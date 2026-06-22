@@ -16,7 +16,7 @@ Hook-driven sequence workflows SHALL be able to declare candidate steps in
 - **AND** `buildRequest` returns a `skillrunner.sequence.v1` payload
 - **THEN** the runtime SHALL execute the steps returned by `buildRequest`
 - **AND** the manifest candidate steps SHALL remain metadata for validation,
-  UI, documentation, and future tooling.
+  UI, documentation, agent-owned handoff, and future tooling.
 
 #### Scenario: Conditional candidate steps use include_if metadata
 
@@ -24,6 +24,15 @@ Hook-driven sequence workflows SHALL be able to declare candidate steps in
   runtime-derived conditions
 - **THEN** the workflow manifest MAY declare `include_if`
 - **AND** the runtime SHALL NOT interpret `include_if` as an execution rule.
+
+#### Scenario: Agent-owned handoff uses candidate steps as context
+
+- **WHEN** Host Bridge packages a workflow for agent-owned execution
+- **AND** the workflow declares sequence candidate steps
+- **THEN** the handoff bundle SHALL expose those candidate steps and handoff
+  bindings as agent-readable context
+- **AND** Host Bridge SHALL NOT evaluate `include_if` or decide the executable
+  sequence for the agent.
 
 ### Requirement: Declared hook-driven sequence candidates SHALL be semantically checked
 
