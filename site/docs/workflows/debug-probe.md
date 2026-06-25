@@ -1,24 +1,71 @@
-# 调试工具
+# Debug Probe
 
-## 用途
+## Purpose
 
-调试工具包，主要用于 Workflow 系统的开发测试和问题诊断。该包包含多个仅用于调试的 workflow。
+The debug probe package is primarily used for Workflow system development testing and problem diagnosis. It contains multiple debug-only workflows covering `applyResult` contract, Sequence Orchestration, interactive execution, and Host Bridge connectivity scenarios.
 
-## 包含的调试 Workflow
+All debug workflows are marked with `debug_only: true` and are only visible in debug mode.
 
-| Workflow | 说明 |
+## Included Debug Workflows
+
+### Apply Contract Debugging
+
+Verify various invocation combinations of `buildRequest` / `applyResult` hooks:
+
+| Workflow | Description |
 |---------|------|
-| Workflow Debug Probe | 检查 Workflow 预执行状态，打开诊断面板 |
-| Debug Sequence Linear Probe | 验证串行执行和默认接力传递 |
-| Debug Sequence Workspace Reuse Probe | 验证跨步骤的工作区复用 |
-| Debug Sequence Context Isolation Probe | 验证显式接力过滤和隔离工作区 |
+| Debug: Apply Single Result | Single job + result retrieval method |
+| Debug: Apply Single Bundle | Single job + bundle retrieval method |
+| Debug: Apply Sequence Result | Multi-step sequence + result retrieval |
+| Debug: Apply Sequence Bundle | Multi-step sequence + bundle retrieval |
+| Debug: Apply Bundle Then Result | Bundle followed by result combined invocation |
+| Debug: Apply Result Then Bundle | Result followed by bundle combined invocation |
 
-## 何时使用
+### Sequence Debugging
 
-- 开发或修改 Workflow 系统后验证行为
-- 排查 Workflow 执行的异常问题
-- 验证 Sequence Orchestration 的接力机制
+Verify the multi-step coordination mechanism of Sequence Orchestration:
 
-## 依赖
+| Workflow | Description |
+|---------|------|
+| Debug Sequence Linear Probe | Verify serial execution and default relay handoff (pass_through) |
+| Debug Sequence Workspace Reuse Probe | Verify cross-step workspace reuse (workspace: reuse-workflow) |
+| Debug Sequence Context Isolation Probe | Verify explicit relay filtering and isolated workspace (workspace: new + handoff selective mapping) |
 
-- **后端**：Skill-Runner 服务
+### Interactive Debugging
+
+Verify interactive workflows that require user replies:
+
+| Workflow | Description |
+|---------|------|
+| Debug: Interactive Choice Probe | Verify the interactive choice flow |
+| Debug: Interactive Then Result | Interactive execution followed by result retrieval |
+
+### Host Bridge Debugging
+
+| Workflow | Description |
+|---------|------|
+| Debug: Host Bridge Connectivity Probe | Verify Host Bridge connectivity and permissions |
+
+### General
+
+| Workflow | Description |
+|---------|------|
+| Workflow Debug Probe | Check Workflow pre-execution state and open the diagnostics panel |
+
+## When to Use
+
+- Verify behavior after developing or modifying the Workflow system
+- Troubleshoot abnormal Workflow execution issues
+- Verify the relay mechanism of Sequence Orchestration
+- Verify whether the `applyResult` hook contract meets expectations
+- Verify Host Bridge connectivity and permission configuration
+
+## Dependencies
+
+- **Backend**: Skill-Runner service
+- All marked as `debug_only`, only appear in debug mode
+
+## Next Steps
+
+- [Debugging & Testing](custom/debugging) — Debugging methods for custom Workflows
+- [Hook System](custom/hooks) — Hook API signatures and usage

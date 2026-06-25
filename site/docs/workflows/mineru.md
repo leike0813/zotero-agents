@@ -1,96 +1,135 @@
-# MinerU PDF 解析
+# MinerU PDF Parsing
 
-## 用途
+## Purpose
 
-调用 MinerU 服务解析 PDF 文档，提取高质量的 Markdown 文本和图片，产出可直接阅读的笔记文件。
+Call the MinerU service to parse PDF documents, extracting high-quality Markdown text and images, producing directly readable note files.
 
-MinerU 是基于深度学习的 PDF 解析工具，能从学术论文中提取高质量的文本和图表。
+MinerU is a deep learning-based PDF parsing tool that extracts high-quality text and figures from academic papers.
 
-## 适用场景
+## Use Cases
 
-- PDF 格式的文献需要转为可编辑的 Markdown
-- 为后续 workflow（如文献分析、深度阅读）准备纯文本文档
-- 提取 PDF 中的图片和表格
+- Converting PDF-format literature into editable Markdown
+- Preparing plain text documents for downstream workflows (e.g., Literature Analysis, Deep Reading)
+- Extracting images and tables from PDFs
 
-## 输入约束
+## Configuring the MinerU Backend
 
-| 约束类型 | 说明 |
+### 1. Register a MinerU Account and Obtain an API Token
+
+1. Visit [mineru.net](https://mineru.net) to register an account
+2. After logging in, go to the **API → API Management** page
+3. Create or copy an API Token
+
+### 2. Add a Backend in Backend Manager
+
+1. Open **Tools → [Backend Manager](../backends/backend-manager)**
+2. Switch to the **Generic HTTP** tab
+3. Click **Add Generic HTTP**
+4. Fill in the following fields:
+
+| Field | Value |
+|------|-----|
+| Display Name | `MinerU Official` (or any name you prefer) |
+| Base URL | `https://mineru.net` |
+| Auth Method | `bearer` |
+| Auth Token | Paste the API Token obtained in the previous step |
+| Timeout | `60000` (60 seconds) |
+
+5. Click **Save** in the bottom-right corner
+
+## Input Constraints
+
+| Constraint Type | Description |
 |---------|------|
-| 输入单元 | 附件（attachment） |
-| 接受类型 | `application/pdf`（仅 PDF） |
-| 冲突检测 | 若同目录已存在同名 `.md` 文件，则跳过该 PDF |
+| Input Unit | Attachment |
+| Accepted Types | `application/pdf` (PDF only) |
+| Conflict Detection | If a `.md` file with the same name already exists in the same directory, the PDF is skipped |
 
-### 触发方式
+### Trigger Methods
 
-- 直接选中一个或多个 PDF 附件
-- 选中父条目，插件自动展开其子 PDF 附件
+- Directly select one or more PDF attachments
+- Select the parent item, and the plugin will automatically expand its child PDF attachments
 
-### 冲突处理
+### Conflict Handling
 
-- 检查目标目录是否存在 `<PDF文件名>.md`
-- 若存在，该输入在预处理阶段被跳过
-- 若所有候选都冲突，workflow 不提交任何任务
+- Checks whether `<PDF filename>.md` exists in the target directory
+- If it exists, the input is skipped during preprocessing
+- If all candidates have conflicts, the workflow does not submit any tasks
 
-## 运行过程
+## Execution Flow
 
 ```
-1. 申请上传 URL
-   └── POST MinerU API 获取 batch_id 和 upload_url
+1. Request Upload URL
+   └── POST to MinerU API to obtain batch_id and upload_url
 
-2. 上传文件
-   └── 二进制上传 PDF 文件
+2. Upload File
+   └── Binary upload of the PDF file
 
-3. 轮询结果
-   └── 重复查询直到处理完成或失败
-       └── 间隔：2 秒
+3. Poll for Results
+   └── Repeated queries until processing completes or fails
+       └── Interval: 2 seconds
 
-4. 下载结果
-   └── 下载 bundle（zip 格式）
+4. Download Results
+   └── Download bundle (zip format)
 
-5. 本地物化
-   └── 解压 bundle
-       └── 提取 Markdown 内容
-       └── 提取图片
-       └── 重写 Markdown 中的图片路径为本地相对路径
-       └── 写入 PDF 同目录
+5. Local Materialization
+   └── Extract bundle
+       └── Extract Markdown content
+       └── Extract images
+       └── Rewrite image paths in Markdown to local relative paths
+       └── Write to the same directory as the PDF
 ```
 
-## 运行产物
+## Outputs
 
-### 1. Markdown 文件
+### 1. Markdown File
 
-- **位置**：PDF 同目录
-- **命名**：`<原文件名>.md`
-- **内容**：解析后的 Markdown 文本
-- **编码**：UTF-8
+- **Location**: Same directory as the PDF
+- **Naming**: `<original filename>.md`
+- **Content**: Parsed Markdown text
+- **Encoding**: UTF-8
 
-### 2. 图片目录
+### 2. Image Directory
 
-- **位置**：PDF 同目录 `Images_<条目Key>/`
-- **内容**：从 PDF 提取的图片文件
+- **Location**: Same directory as the PDF: `Images_<ItemKey>/`
+- **Content**: Image files extracted from the PDF
 
-### 3. 链接附件
+### 3. Linked Attachment
 
-- **类型**：链接到本地文件
-- **位置**：父条目下
-- **目标**：`.md` 文件
+- **Type**: Link to local file
+- **Location**: Under the parent item
+- **Target**: The `.md` file
 
-### 清理逻辑
+### Cleanup Logic
 
-- 若目标目录已存在 `Images_<条目Key>/`，先删除旧目录再写入
-- 避免重复创建已存在的 `.md` 链接附件
+- If `Images_<ItemKey>/` already exists in the target directory, the old directory is deleted before writing
+- Avoids creating duplicate `.md` linked attachments that already exist
 
-## 参数
+## Estimated Duration
 
-MinerU workflow 无用户可配置参数。
+| PDF Size | Estimated Time |
+|---------|---------|
+| Short paper (≤15 pages) | 30 seconds - 1 minute |
+| Standard (15-40 pages) | 1-2 minutes |
+| Long paper (40+ pages) | 2-3 minutes |
 
-## 依赖
+Duration mainly depends on the processing speed of the MinerU service.
 
-- **后端**：MinerU 服务（Generic HTTP 后端）
-- **Backend 配置**：在 Backend Manager 中配置 Generic HTTP 类型的后端
-- **认证**：需要有效的 API Token（Bearer token）
-- **MinerU 服务地址**：`https://api.mineru.cn` 或其他部署实例
+## Parameters
 
-## 相关工作流
+The MinerU workflow has no user-configurable parameters.
 
-- [文献分析](literature-analysis) — 对解析后的 Markdown 生成摘要和引文分析
+## Model Recommendation
+
+No LLM model required. This workflow only calls the MinerU service via HTTP API.
+
+## Dependencies
+
+- **Backend**: MinerU service (Generic HTTP backend)
+- **Backend Configuration**: Configure a Generic HTTP type backend in Backend Manager
+- **Authentication**: A valid API Token (Bearer token) is required
+- **MinerU Service URL**: `https://mineru.net` or another deployed instance
+
+## Related Workflows
+
+- [Literature Analysis](literature-analysis) — Generate digests and citation analysis from the parsed Markdown

@@ -1,91 +1,112 @@
-# 论文写作框架
+# Manuscript Literature Framing
 
-## 用途
+## Purpose
 
-辅助撰写学术论文的 Introduction（引言）和 Related Work（相关工作）部分。通过交互式对话明确论文定位，收集相关文献，分析写作框架，生成 LaTeX 草稿。
+Assist in writing the Introduction and Related Work sections of an academic paper. Through interactive dialogue, clarify the paper's positioning, collect relevant literature, analyze writing frameworks, and generate LaTeX drafts.
 
-## 适用场景
+## Use Cases
 
-- 撰写论文初稿，需要梳理文献框架
-- 确定论文的定位和创新点
-- 生成 Introduction 和 Related Work 的 LaTeX 草稿
+- Drafting a paper and needing to organize the literature framework
+- Determining the paper's positioning and innovations
+- Generating LaTeX drafts for Introduction and Related Work sections
 
-## 输入约束
+## Input Constraints
 
-| 约束类型 | 说明 |
+| Constraint Type | Description |
 |---------|------|
-| 输入单元 | workflow（无需选中条目） |
-| 触发方式 | Dashboard 中直接运行 |
+| Input Unit | workflow (no items need to be selected) |
+| Trigger Method | Run directly from Dashboard |
 
-## 运行过程
+## Execution Flow
 
-该 workflow 为交互式执行，按以下阶段推进：
+This workflow runs interactively, proceeding through the following stages:
 
 ```
-1. 论文信息确认
-   └── 确认论文标题和研究范围
-       └── 明确目标期刊/会议和写作风格
+1. Paper Information Confirmation
+   └── Confirm paper title and research scope
+       └── Clarify target journal/venue and writing style
 
-2. 材料收集
-   └── 从 Zotero 库检索相关文献
-       └── 获取文献元数据和引用信息
+2. Material Collection
+   └── Retrieve relevant literature from the Zotero library
+       └── Obtain literature metadata and citation information
 
-3. 多角度框架分析
-   └── 分析论文在领域中的定位
-       └── 识别可用的写作角度和叙事线
+3. Multi-perspective Framework Analysis
+   └── Analyze the paper's positioning in the field
+       └── Identify available writing angles and narrative threads
 
-4. 写作计划
-   └── 生成 Introduction 结构计划
-       └── 生成 Related Work 组织方案
+4. Writing Plan
+   └── Generate Introduction structure plan
+       └── Generate Related Work organization plan
 
-5. 草稿生成
-   └── 输出 Introduction LaTeX 草稿
-       └── 输出 Related Work LaTeX 草稿
-       └── 附带引用映射和证据清单
+5. Draft Generation
+   └── Output Introduction LaTeX draft
+       └── Output Related Work LaTeX draft
+       └── Include citation mapping and evidence inventory
 ```
 
-### 交互说明
+### Interaction Details
 
-- 每个阶段需要用户确认后再推进
-- 用户可以在对话中调整方向
-- 可在 Dashboard 中查看进度
+- Each stage requires user confirmation before proceeding
+- The user can adjust direction during the conversation
+- Progress can be monitored in the Dashboard
 
-## 运行产物
+## Estimated Duration
 
-执行完成后，产物可通过 Apply Result 钩子写入 Zotero（作为笔记）或下载：
+Depends on the number of conversation turns and the size of the literature library. The AI analysis stage takes approximately 5-10 minutes, plus user confirmation time for each stage.
 
-| 产物 | 格式 | 说明 |
+## Outputs
+
+After execution completes, artifacts can be written to Zotero (as notes) via the Apply Result hook or downloaded:
+
+| Artifact | Format | Description |
 |------|------|------|
-| `introduction.tex` | LaTeX | Introduction 草稿 |
-| `related-work.tex` | LaTeX | Related Work 草稿 |
-| `framing-analysis.json` | JSON | 多角度框架分析 |
-| `writing-plan.json` | JSON | 写作计划 |
-| `evidence-inventory.json` | JSON | 证据/引用清单 |
-| `citation-map.json` | JSON | 引用映射关系 |
-| `intent-brief.json` | JSON | 论文定位摘要 |
+| `introduction.tex` | LaTeX | Introduction draft |
+| `related-work.tex` | LaTeX | Related Work draft |
+| `framing-analysis.json` | JSON | Multi-perspective framework analysis |
+| `writing-plan.json` | JSON | Writing plan |
+| `evidence-inventory.json` | JSON | Evidence/citation inventory |
+| `citation-map.json` | JSON | Citation mapping relationships |
+| `intent-brief.json` | JSON | Paper positioning summary |
 
-## 参数
+:::tip Accessing Artifacts
+Generated LaTeX drafts and other artifacts can be found in the **Dashboard's artifact area**. You can directly place the artifacts into your LaTeX manuscript or export them for further processing.
+:::
 
-| 参数 | 类型 | 说明 | 默认值 |
+## Parameters
+
+| Parameter | Type | Description | Default |
 |------|------|------|--------|
-| `paperTitle` | string | 论文标题 | — |
-| `language` | string | 输出语言 | `auto` |
-| `targetVenue` | string | 目标期刊/会议（可选） | 空 |
-| `articleType` | string | 文章类型 | `original research` |
-| `stylePreference` | string | 写作风格偏好（可选） | 空 |
+| `paperTitle` | string | Paper title | — |
+| `language` | string | Output language | `auto` |
+| `targetVenue` | string | Target journal/venue (optional) | Empty |
+| `articleType` | string | Article type | `original research` |
+| `stylePreference` | string | Writing style preference (optional) | Empty |
 
-### 写作风格示例
+### Writing Style Examples
 
-- `concise`：简洁风格
-- `IEEE-like`：IEEE 风格
-- `Nature-like`：Nature 风格
-- `Chinese draft`：中文草稿
+- `concise`: Concise style
+- `IEEE-like`: IEEE style
+- `Nature-like`: Nature style
+- `Chinese draft`: Chinese draft
 
-## 依赖
+## Dependencies
 
-- **后端**：ACP 后端
-- **Zotero 库**：需要库内有相关文献条目
+- **Backend**: ACP backend
+- **Zotero Library**: Requires related paper items in the library
 
-## 相关工作流
+:::tip Recommended Workflow
+For best results, it is recommended to complete the following preparation before running this workflow:
+1. Collect and ingest a sufficient number of related papers
+2. Run [Literature Analysis](literature-analysis) + [Tag Regulator](tag-regulator) on all papers
+3. Run Advance Matching in the Synthesis Workbench and handle approval items
+4. Create several related [Topic Syntheses](topic-synthesis)
+:::
 
-- [Topic 综合创建](topic-synthesis) — 先创建主题综合，再基于分析结果撰写论文
+## Model Recommendation
+
+🟡 Models with **long context** are recommended. Writing Introduction and Related Work requires integrating digests, citation analysis, and Topic Synthesis results from a large number of papers, placing high demands on the context window.
+
+## Related Workflows
+
+- [Literature Analysis](literature-analysis) — Establish a structured knowledge foundation for papers
+- [Topic Synthesis](topic-synthesis) — Create topic syntheses first, then write the paper based on analysis results
