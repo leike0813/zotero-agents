@@ -1,166 +1,166 @@
-# 后端管理器
+# Backend Manager
 
-后端管理器是管理所有后端配置的统一对话页面。通过管理员可以添加、编辑、删除和验证后端连接。
+The Backend Manager is the unified dialog for managing all backend configurations. Through it, you can add, edit, delete, and verify backend connections.
 
-## 打开方式
+## How to Open
 
-- **菜单**：**工具 → 后端管理器**
+- **Menu**: **Tools → Backend Manager**
 
-## 界面布局
+## Interface Layout
 
 ```
 ┌─────────────────────────────────────────────────┐
-│  后端管理器                          [取消] [保存] │
+│  Backend Manager                        [Cancel] [Save] │
 ├─────────────────────────────────────────────────┤
 │  [ACP] [SkillRunner] [Generic HTTP]              │
 ├─────────────────────────────────────────────────┤
-│  ACP                                   [添加 ACP] │
+│  ACP                                   [Add ACP] │
 │                                                 │
-│  ┌─ 显示名称: [________]  ─┐                    │
-│  │  命令:     [________]    │                    │
-│  │  参数:     参数编辑器     │                    │
-│  │  环境变量:  环境变量编辑器 │  [移除]           │
-│  └──────────────────────────┘                    │
+│  ┌─ Display Name: [________]  ─┐               │
+│  │  Command:      [________]    │               │
+│  │  Arguments:    Arguments Editor │             │
+│  │  Env Variables: Env Var Editor  │  [Remove]  │
+│  └──────────────────────────────┘               │
 │                                                 │
-│  ┌─ 显示名称: [________]  ─┐                    │
-│  │  ...                     │  [移除]           │
-│  └──────────────────────────┘                    │
+│  ┌─ Display Name: [________]  ─┐               │
+│  │  ...                       │  [Remove]      │
+│  └──────────────────────────────┘               │
 └─────────────────────────────────────────────────┘
 ```
 
-## 总体操作
+## General Operations
 
-### Tab 切换
+### Tab Switching
 
-对话顶部有三个 Tab：**ACP**、**SkillRunner**、**Generic HTTP**。点击 Tab 切换到对应类型的后端配置区。每个 Tab 下列出该类型的所有已配置后端。
+There are three tabs at the top of the dialog: **ACP**, **SkillRunner**, and **Generic HTTP**. Click a tab to switch to the corresponding backend type configuration area. Each tab lists all configured backends of that type.
 
-### 添加后端
+### Adding a Backend
 
-点击某个 Tab 下的 **添加** 按钮，在该类型下新增一个空白配置行。填写字段后点击右下角的 **保存** 生效。
+Click the **Add** button under a tab to create a new blank configuration row for that type. Fill in the fields and click **Save** in the bottom-right corner to apply.
 
-### 编辑后端
+### Editing a Backend
 
-直接在配置行中修改字段。未保存的修改不会生效。
+Modify fields directly in the configuration row. Unsaved changes will not take effect.
 
-### 删除后端
+### Deleting a Backend
 
-点击配置行内的 **移除** 按钮删除该后端。删除操作在保存后生效。
+Click the **Remove** button within a configuration row to delete that backend. Deletions take effect after saving.
 
-### 保存与取消
+### Save & Cancel
 
-| 按钮 | 位置 | 作用 |
-|------|------|------|
-| **保存** | 对话框右下角 | 保存所有变更并关闭对话框 |
-| **取消** | 对话框右下角（保存旁） | 放弃所有未保存的变更并关闭对话框 |
+| Button | Location | Function |
+|--------|----------|----------|
+| **Save** | Bottom-right of the dialog | Save all changes and close the dialog |
+| **Cancel** | Bottom-right of the dialog (next to Save) | Discard all unsaved changes and close the dialog |
 
-关闭对话框前如果有未保存的变更，会提示确认。
+If there are unsaved changes before closing the dialog, a confirmation prompt will appear.
 
 ---
 
 ## ACP Tab
 
-ACP 后端是本地运行的 Agent 子进程。配置中指定启动命令，插件负责管理进程的生命周期。
+ACP backends are locally running agent subprocesses. The configuration specifies the launch command, and the plugin manages the process lifecycle.
 
-![ACP 后端配置页面](/img/docs/backends/backend-manager_ACP.png)
+![ACP Backend Configuration Page](/img/docs/backends/backend-manager_ACP.png)
 
-### 字段说明
+### Field Descriptions
 
-| 字段 | 必填 | 说明 |
-|------|------|------|
-| **显示名称** | 是 | 后端的显示名称，用于在 Dashboard 和侧边栏中标识此后端 |
-| **命令** | 是 | 启动 ACP 后端的命令（如 `npx opencode-ai@latest acp`） |
-| **参数** | 否 | 命令的附加参数，通过参数编辑器逐条添加 |
-| **环境变量** | 否 | 额外的环境变量，通过环境变量编辑器逐条添加（键值对） |
+| Field | Required | Description |
+|-------|----------|-------------|
+| **Display Name** | Yes | Display name for the backend, used to identify it in the Dashboard and sidebar |
+| **Command** | Yes | Command to start the ACP backend (e.g., `npx opencode-ai@latest acp`) |
+| **Arguments** | No | Additional arguments for the command, added one by one through the arguments editor |
+| **Environment Variables** | No | Additional environment variables, added one by one through the environment variable editor (key-value pairs) |
 
-### ACP 预置（Preset）
+### ACP Presets
 
-ACP Tab 上方有一个 **Add from Preset** 下拉菜单。选择一个预置后，插件自动填充命令和常用参数。
+There is an **Add from Preset** dropdown at the top of the ACP tab. After selecting a preset, the plugin automatically fills in the command and common parameters.
 
-内建预置：
+Built-in presets:
 
-| 预置 | 命令 |
-|------|------|
+| Preset | Command |
+|--------|---------|
 | **OpenCode** | `npx opencode-ai@latest acp` |
 | **Codex** | `npx codex acp` |
 | **Claude Code** | `npx @anthropic-ai/claude-code acp` |
 | **Gemini CLI** | `npx @google/gemini-cli acp` |
 | **Qwen Code** | `qwen-code acp` |
 
-选择预置后仍可手动修改任何字段。
+You can still manually modify any field after selecting a preset.
 
-### 操作按钮
+### Action Buttons
 
-| 按钮 | 作用 |
-|------|------|
-| **刷新运行时选项** | 重新探测此后端的模型列表、模式列表等运行时能力 |
+| Button | Function |
+|--------|----------|
+| **Refresh Runtime Options** | Re-detect the backend's model list, mode list, and other runtime capabilities |
 
-### 参数编辑器
+### Arguments Editor
 
-**添加参数**：点击添加按钮，输入参数内容。
-**移除参数**：点击参数旁的移除按钮。
+**Add Argument**: Click the add button and enter the argument content.
+**Remove Argument**: Click the remove button next to the argument.
 
-### 环境变量编辑器
+### Environment Variable Editor
 
-**添加环境变量**：点击添加按钮，填写键（Key）和值（Value）。
-**移除环境变量**：点击变量旁的移除按钮。
+**Add Environment Variable**: Click the add button and fill in the Key and Value.
+**Remove Environment Variable**: Click the remove button next to the variable.
 
 ---
 
 ## SkillRunner Tab
 
-SkillRunner 后端通过 HTTP API 与 Skill-Runner 服务通信，支持本地和远程两种部署模式。
+SkillRunner backends communicate with Skill-Runner services via HTTP API, supporting both local and remote deployment modes.
 
-![SkillRunner 后端配置页面](/img/docs/backends/backend-manager_skillrunner.png)
+![SkillRunner Backend Configuration Page](/img/docs/backends/backend-manager_skillrunner.png)
 
-### 字段说明
+### Field Descriptions
 
-| 字段 | 必填 | 说明 |
-|------|------|------|
-| **显示名称** | 是 | 后端的显示名称 |
-| **Base URL** | 是 | Skill-Runner 服务的地址（如 `http://127.0.0.1:29813`） |
-| **认证方式** | 否 | 选择 `none`（无认证）或 `bearer`（Bearer Token 认证） |
-| **认证令牌** | 否 | Bearer Token（仅当认证方式为 bearer 时填写） |
-| **超时时间** | 否 | 请求超时时间（毫秒） |
+| Field | Required | Description |
+|-------|----------|-------------|
+| **Display Name** | Yes | Display name for the backend |
+| **Base URL** | Yes | Address of the Skill-Runner service (e.g., `http://127.0.0.1:29813`) |
+| **Authentication** | No | Select `none` (no authentication) or `bearer` (Bearer Token authentication) |
+| **Auth Token** | No | Bearer Token (only fill in when authentication is set to bearer) |
+| **Timeout** | No | Request timeout (milliseconds) |
 
-### 操作按钮
+### Action Buttons
 
-| 按钮 | 作用 |
-|------|------|
-| **打开管理 UI** | 打开 Skill-Runner 内置的 Web 管理界面 |
-| **刷新模型缓存** | 刷新此后端的模型列表缓存 |
+| Button | Function |
+|--------|----------|
+| **Open Management UI** | Open the Skill-Runner built-in Web management interface |
+| **Refresh Model Cache** | Refresh the model list cache for this backend |
 
 ---
 
 ## Generic HTTP Tab
 
-Generic HTTP 后端用于向任意 HTTP 服务发送请求，主要用于调用外部 API（如 MinerU 文档解析服务）。
+Generic HTTP backends are used to send requests to any HTTP service, primarily for calling external APIs (such as the MinerU document parsing service).
 
-![Generic HTTP 后端配置页面](/img/docs/backends/backend-manager_generic-HTTP.png)
+![Generic HTTP Backend Configuration Page](/img/docs/backends/backend-manager_generic-HTTP.png)
 
-### 字段说明
+### Field Descriptions
 
-| 字段 | 必填 | 说明 |
-|------|------|------|
-| **显示名称** | 是 | 后端的显示名称 |
-| **Base URL** | 是 | HTTP 服务的基础地址 |
-| **认证方式** | 否 | 选择 `none` 或 `bearer` |
-| **认证令牌** | 否 | Bearer Token（仅当认证方式为 bearer 时填写） |
-| **超时时间** | 否 | 请求超时时间（毫秒） |
+| Field | Required | Description |
+|-------|----------|-------------|
+| **Display Name** | Yes | Display name for the backend |
+| **Base URL** | Yes | Base address of the HTTP service |
+| **Authentication** | No | Select `none` or `bearer` |
+| **Auth Token** | No | Bearer Token (only fill in when authentication is set to bearer) |
+| **Timeout** | No | Request timeout (milliseconds) |
 
-## 后端能力探测
+## Backend Capability Detection
 
-保存后端后，插件会在后台自动探测后端能力：
+After saving a backend, the plugin automatically detects backend capabilities in the background:
 
-- **ACP**：检测命令可用性、连接初始化、模型列表、模式列表，计算配置指纹以检测后续改动
-- **SkillRunner**：检测 API 可用性、引擎列表、模型列表
-- **Generic HTTP**：检测 HTTP 端点可达性
+- **ACP**: Checks command availability, connection initialization, model list, mode list, and computes a configuration fingerprint to detect subsequent changes
+- **SkillRunner**: Checks API availability, engine list, model list
+- **Generic HTTP**: Checks HTTP endpoint reachability
 
-探测结果在 Dashboard 和侧边栏中以后端状态指示显示。
+Detection results are displayed as backend status indicators in the Dashboard and sidebar.
 
-## 下一步
+## Next Steps
 
-配置完成后，您可以：
+After configuration is complete, you can:
 
-- 在 [ACP Chat](../sidebar/acp-chat) 或 [ACP Skills](../sidebar/acp-skills) 中使用 ACP 后端
-- 通过 [SkillRunner Tab](../sidebar/skillrunner-tab) 管理 SkillRunner 运行
-- 在 [Workflow 列表](../workflows/) 和 [Dashboard](../dashboard) 中使用配置好的后端执行任务
+- Use the ACP backend in [ACP Chat](../sidebar/acp-chat) or [ACP Skills](../sidebar/acp-skills)
+- Manage SkillRunner runs through the [SkillRunner Tab](../sidebar/skillrunner-tab)
+- Use the configured backends to execute tasks in the [Workflow List](../workflows/) and [Dashboard](../dashboard)

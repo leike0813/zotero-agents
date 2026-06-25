@@ -1,51 +1,51 @@
-# 后端配置概览
+# Backend Configuration Overview
 
-Zotero Agents 支持三种后端类型，每种后端适用于不同的使用场景。
+Zotero Agents supports three backend types, each suited for different use cases.
 
-## 如何选择
+## How to Choose
 
-### 🥇 首选：ACP 后端
+### 🥇 First Choice: ACP Backend
 
-如果你的本机已经安装了任意一款支持 ACP 协议的 Agent 工具（Codex、Claude Code、OpenCode、Hermes Agent、OpenClaw、Qwen Code 等），直接使用 ACP 后端即可。**零额外配置负担**——只需在后端管理器中从预设列表选择对应的 Agent，插件自动管理进程生命周期。
+If you already have any ACP-compatible agent tool installed on your machine (Codex, Claude Code, OpenCode, Hermes Agent, OpenClaw, Qwen Code, etc.), you can use the ACP backend directly. **Zero additional configuration burden** — simply select the corresponding agent from the preset list in the Backend Manager, and the plugin handles process lifecycle management automatically.
 
-部分 Agent（如 OpenCode、Codex）还支持通过环境变量隔离配置目录和 session 持久化目录，方便管理多个工作上下文。
+Some agents (such as OpenCode and Codex) also support isolating configuration directories and session persistence directories through environment variables, making it easy to manage multiple work contexts.
 
-→ [ACP 后端配置](./acp)
+→ [ACP Backend Configuration](./acp)
 
-### 🥈 第二选择：Docker 部署 Skill-Runner
+### 🥈 Second Choice: Docker-deployed Skill-Runner
 
-如果你需要**后台持续运行**的能力（Zotero 关闭后任务继续执行，下次启动时恢复或直接获取结果），或有局域网内自建服务器的条件，推荐使用 Docker 部署 Skill-Runner 作为常驻服务。
+If you need **persistent background execution** (tasks continue running after Zotero is closed, and you can resume or retrieve results on next launch), or you have the ability to set up a server on your local network, it is recommended to deploy Skill-Runner with Docker as a persistent service.
 
-Docker 部署的 Skill Runner 独立于 Zotero 运行，支持多用户共享、Web 管理 UI、引擎管理等功能。
+A Docker-deployed Skill Runner runs independently of Zotero and supports multi-user sharing, a Web management UI, engine management, and more.
 
-→ [Skill-Runner 部署与配置](./skill-runner)
+→ [Skill-Runner Deployment & Configuration](./skill-runner)
 
-### 🥉 仅应急：一键部署本地 Skill-Runner
+### 🥉 Emergency Only: One-click Local Skill-Runner Deployment
 
-仅适合**完全不了解如何安装配置 Agent 工具、也不会使用 Docker** 的用户。一键部署会随插件自动启停——关闭 Zotero 即终止所有任务，无法后台执行。如果你具备安装 Agent 或 Docker 的能力，请优先选择上述两种方案。
+This is only suitable for users who **have no knowledge of how to install and configure agent tools and cannot use Docker**. One-click deployment starts and stops with the plugin — closing Zotero terminates all tasks, and there is no background execution. If you are capable of installing agents or using Docker, please prefer the two options above.
 
-→ [Skill-Runner 部署与配置](./skill-runner)
+→ [Skill-Runner Deployment & Configuration](./skill-runner)
 
 ### Generic HTTP
 
-用于调用特定 HTTP API（如 MinerU 文档解析服务），不涉及 AI 模型执行。按需配置即可。
+Used for calling specific HTTP APIs (such as the MinerU document parsing service) that do not involve AI model execution. Configure as needed.
 
-→ [Generic HTTP 后端配置](./generic-http)
+→ [Generic HTTP Backend Configuration](./generic-http)
 
-## 后端类型对比
+## Backend Type Comparison
 
-| 类型 | 协议 | 执行方式 | 推荐度 | 适用场景 |
-|------|------|---------|--------|---------|
-| **ACP 后端** | Agent Client Protocol | 本地子进程 | 🥇 首选 | 本机有 ACP Agent 工具，零配置负担 |
-| **Skill-Runner（Docker）** | HTTP API | 常驻服务 | 🥈 推荐 | 需要后台持续执行、局域网共享 |
-| **Skill-Runner（一键部署）** | HTTP API | 随插件启停 | 🥉 应急 | 完全不会安装 Agent / Docker |
-| **Generic HTTP** | HTTP | 远程服务 | 按需 | 调用特定 HTTP API（如 MinerU） |
+| Type | Protocol | Execution Mode | Recommendation | Use Case |
+|------|----------|---------------|----------------|----------|
+| **ACP Backend** | Agent Client Protocol | Local subprocess | 🥇 First choice | You have an ACP agent tool, zero configuration burden |
+| **Skill-Runner (Docker)** | HTTP API | Persistent service | 🥈 Recommended | Need persistent background execution, LAN sharing |
+| **Skill-Runner (One-click)** | HTTP API | Starts/stops with plugin | 🥉 Emergency | Cannot install agents / Docker at all |
+| **Generic HTTP** | HTTP | Remote service | As needed | Calling specific HTTP APIs (e.g., MinerU) |
 
-所有后端均通过 **[工具 → 后端管理器](backend-manager)** 进行配置。
+All backends are configured through **[Tools → Backend Manager](backend-manager)**.
 
-## 下一步
+## Next Steps
 
-- [ACP 后端配置](acp)
-- [Skill-Runner 部署与配置](skill-runner)
-- [Generic HTTP 后端配置](generic-http)
-- [后端管理器使用说明](backend-manager)
+- [ACP Backend Configuration](acp)
+- [Skill-Runner Deployment & Configuration](skill-runner)
+- [Generic HTTP Backend Configuration](generic-http)
+- [Backend Manager Usage Guide](backend-manager)

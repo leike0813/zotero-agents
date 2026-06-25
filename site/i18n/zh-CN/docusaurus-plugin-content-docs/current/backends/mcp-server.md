@@ -1,46 +1,46 @@
 # MCP Server
 
-## 概述
+## Overview
 
-MCP（Model Context Protocol）Server 是插件内嵌的标准化协议服务，将 Zotero 文献库和 Synthesis 功能暴露为 40+ 个 MCP 工具。MCP 兼容的客户端（Claude Desktop、Cursor、VS Code 扩展等）可以直接调用 Zotero 数据。
+MCP (Model Context Protocol) Server is an embedded protocol service that exposes your Zotero library and Synthesis capabilities as 40+ MCP tools. MCP-compatible clients (Claude Desktop, Cursor, VS Code extensions, etc.) can directly access Zotero data.
 
-MCP Server 与 Host Bridge 共享底层能力注册表，但遵循 MCP 协议规范（Streamable HTTP 传输、JSON-RPC 2.0）。
+MCP Server shares the underlying Host Bridge capability registry but follows the MCP protocol specification (Streamable HTTP transport, JSON-RPC 2.0).
 
-## 配置
+## Configuration
 
-Zotero → 设置 → Zotero Agents → Host Bridge → **启用 MCP Server**
+Zotero → Settings → Zotero Agents → Host Bridge → **Enable MCP Server**
 
-单个复选框控制启停。默认开启。
+A single checkbox toggles the server on/off. Enabled by default.
 
-### 非可配默认值
+### Non-configurable Defaults
 
-| 设定 | 值 | 原因 |
-|------|-----|------|
-| 监听地址 | `127.0.0.1` | 安全：仅 loopback |
-| Origin 校验 | 严格模式 | 仅允许 `127.0.0.1`、`localhost`、`[::1]` |
-| 请求大小限制 | 1 MB | 内存保护 |
-| 写入保护 | 启用 | 所有写入操作需审批 |
+| Setting | Value | Reason |
+|---------|-------|--------|
+| Listen address | `127.0.0.1` | Security: loopback only |
+| Origin validation | Strict | Only `127.0.0.1`, `localhost`, `[::1]` |
+| Request size limit | 1 MB | Memory protection |
+| Write protection | Enabled | All write operations require approval |
 
-## 安全
+## Security
 
-- **Bearer Token 认证**：与 Host Bridge 共享同一会话 Token / Master Token
-- **loopback 仅限**：无远程访问可能
-- **Origin 校验**：拒绝跨域请求（403）
-- **1 MB 限流**：超大请求体直接 413 拒绝
-- **单线程队列**：1 在跑 + 8 排队，运行超时 45s，排队超时 30s
-- **熔断器**：5 分钟内 3 次失败 → 该工具暂停 60s
+- **Bearer Token auth**: shares the same session/master token as Host Bridge
+- **Loopback only**: no remote access possible
+- **Origin validation**: cross-origin requests rejected (403)
+- **1 MB cap**: oversized bodies rejected at 413
+- **Single-threaded queue**: 1 running + 8 pending, 45s run timeout, 30s queue timeout
+- **Circuit breakers**: 3 failures in 5 minutes → tool paused for 60s
 
-## 连接 MCP 客户端
+## Connecting MCP Clients
 
-### 端点
+### Endpoint
 
 ```
 http://127.0.0.1:<port>/mcp
 ```
 
-端口动态分配（26370-26569 范围）。查看偏好设置中的 Host Bridge 端点获取实际端口号。
+Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in preferences for the actual port.
 
-### Claude Desktop 配置示例
+### Claude Desktop Configuration Example
 
 ```json
 {
@@ -56,106 +56,106 @@ http://127.0.0.1:<port>/mcp
 }
 ```
 
-Token 在偏好设置 → Host Bridge → **复制 Master Token** 获取。
+Get the token from Preferences → Host Bridge → **Copy Master Token**.
 
-### 协议细节
+### Protocol Details
 
-- 传输：Streamable HTTP（`POST /mcp`）
-- 版本：`2025-06-18`
-- 服务标识：`zotero-skills` / `"Zotero Agents Context Broker"` v0.4.0
-- `GET /mcp` → 405（仅接受 POST）
-- 无 `id` 的请求视为通知（无响应）
-- `id: null` → 显式无效
+- Transport: Streamable HTTP (`POST /mcp`)
+- Version: `2025-06-18`
+- Server identity: `zotero-skills` / `"Zotero Agents Context Broker"` v0.4.0
+- `GET /mcp` → 405 (only POST accepted)
+- Requests without `id` → treated as notifications (no response)
+- `id: null` → explicitly invalid
 
-## 工具清单
+## Tool Inventory
 
 <details>
-<summary>全部 40+ 工具</summary>
+<summary>All 40+ tools</summary>
 
-### 读工具
+### Read Tools
 
-| 工具 | 说明 |
-|------|------|
-| `get_current_view` | 当前 Zotero 视图信息 |
-| `get_selected_items` | 当前选中条目摘要 |
-| `search_items` | 搜索条目（limit ≤ 50） |
-| `list_library_items` | 分页列出条目 |
-| `get_item_detail` | 获取条目完整元数据 |
-| `get_item_notes` | 列出条目子笔记 |
-| `get_note_detail` | 读取笔记正文（分块，每块 ≤16k 字符） |
-| `list_note_payloads` | 列出笔记中的 workflow payload |
-| `get_note_payload` | 读取一个 payload |
-| `get_item_attachments` | 获取附件清单（不含文件字节） |
-| `prepare_paper_reading_context` | 聚合一篇论文的元数据、笔记、payload、附件 |
+| Tool | Description |
+|------|-------------|
+| `get_current_view` | Current Zotero view info |
+| `get_selected_items` | Currently selected item summaries |
+| `search_items` | Search items (limit ≤ 50) |
+| `list_library_items` | Paginated item listing |
+| `get_item_detail` | Full item metadata |
+| `get_item_notes` | List child notes |
+| `get_note_detail` | Read note body (chunked, ≤16k chars per chunk) |
+| `list_note_payloads` | List workflow payloads in a note |
+| `get_note_payload` | Read one payload |
+| `get_item_attachments` | List attachment manifests (no file bytes) |
+| `prepare_paper_reading_context` | Aggregate metadata, notes, payloads, attachments for one paper |
 
-### 写工具（需审批）
+### Write Tools (require approval)
 
-| 工具 | 说明 |
-|------|------|
-| `preview_mutation` | 预览写入操作（不执行） |
-| `update_item_fields` | 更新条目的允许字段 |
-| `add_item_tags` | 为一个或多个条目添加标签 |
-| `remove_item_tags` | 移除标签 |
-| `create_child_note` | 创建子笔记 |
-| `update_note` | 更新笔记正文 |
-| `create_markdown_note` | 创建带 HTML 渲染 + base64 markdown payload 的笔记 |
-| `update_markdown_note` | 更新已有的 markdown 笔记 |
-| `ingest_paper` | 通过 DOI/arXiv/PMID/ISBN 导入论文（含 PDF 附件） |
-| `add_items_to_collection` | 将条目加入合集 |
-| `remove_items_from_collection` | 从合集移除条目 |
+| Tool | Description |
+|------|-------------|
+| `preview_mutation` | Preview a write operation without executing |
+| `update_item_fields` | Update allowed fields on one item |
+| `add_item_tags` | Add tags to one or more items |
+| `remove_item_tags` | Remove tags |
+| `create_child_note` | Create a child note |
+| `update_note` | Update a note body |
+| `create_markdown_note` | Create a note with rendered HTML + base64 markdown payload |
+| `update_markdown_note` | Update an existing markdown-backed note |
+| `ingest_paper` | Ingest a paper by DOI/arXiv/PMID/ISBN (with PDF attachment) |
+| `add_items_to_collection` | Add items to a collection |
+| `remove_items_from_collection` | Remove items from a collection |
 
-### 诊断工具
+### Diagnostic Tool
 
-| 工具 | 说明 |
-|------|------|
-| `get_mcp_status` | 服务诊断：队列、熔断器、最近请求 |
+| Tool | Description |
+|------|-------------|
+| `get_mcp_status` | Service diagnostics: queue, circuit breakers, recent requests |
 
-### Synthesis 工具
+### Synthesis Tools
 
-| 工具 | 说明 |
-|------|------|
-| `topics.list` | 列出所有主题 |
-| `topics.find_by_paper_ref` | 按论文引用查找关联主题 |
-| `topics.get_context` | 获取主题完整上下文 |
-| `topics.get_review_input` | 组装主题审核包 |
-| `schemas.get` | 获取 schema 定义 |
-| `concepts.query` | 查询概念知识库 |
-| `citation_graph.query_cluster` | 查询引文簇 |
-| `citation_graph.get_overview` | 图谱概况 |
-| `citation_graph.get_slice` | 提取子图 |
-| `citation_graph.get_metrics` | 图谱指标（pagerank、foundation、frontier） |
-| `citation_graph.rank_external_references` | 排序外部引用 |
-| `citation_graph.rank_library_papers` | 排序库内论文 |
-| `library_index.get` | 库索引（分页） |
-| `resolvers.resolve` | 解析引用/topic 解析器 |
-| `reference_index.get` | 引用索引 |
-| `paper_artifacts.get_manifest` | 获取产物清单 |
-| `paper_artifacts.read` | 读取产物内容 |
-| `paper_artifacts.export_filtered` | 导出过滤产物 |
-| `paper_artifacts.resolve_topic_digest` | 解析主题摘要 |
-| `insights.get_attention_queue` | 获取待关注队列 |
+| Tool | Description |
+|------|-------------|
+| `topics.list` | List all topics |
+| `topics.find_by_paper_ref` | Find topics by paper reference |
+| `topics.get_context` | Get full topic context |
+| `topics.get_review_input` | Assemble topic review package |
+| `schemas.get` | Get schema definitions |
+| `concepts.query` | Query the concept knowledge base |
+| `citation_graph.query_cluster` | Query citation cluster |
+| `citation_graph.get_overview` | Get graph overview |
+| `citation_graph.get_slice` | Extract subgraph slice |
+| `citation_graph.get_metrics` | Compute graph metrics (pagerank, foundation, frontier) |
+| `citation_graph.rank_external_references` | Rank external references |
+| `citation_graph.rank_library_papers` | Rank library papers |
+| `library_index.get` | Paginated library index |
+| `resolvers.resolve` | Resolve reference/topic resolvers |
+| `reference_index.get` | Get reference index |
+| `paper_artifacts.get_manifest` | Get artifact manifest |
+| `paper_artifacts.read` | Read artifact content |
+| `paper_artifacts.export_filtered` | Export filtered artifacts |
+| `paper_artifacts.resolve_topic_digest` | Resolve topic digest |
+| `insights.get_attention_queue` | Get attention queue |
 
 </details>
 
-## 写入保护
+## Write Protection
 
-写入工具遵循与 Host Bridge 相同的审批模型：
+Write tools follow the same approval model as Host Bridge:
 
 ```
-MCP 客户端调用写入工具
+MCP client invokes write tool
   │
-  ├── Bearer Token 校验
-  ├── 提取工具作用域
-  ├── 审批检查：
-  │     ├── 只读工具 → 直接执行
-  │     ├── 已预批准写入 → 直接执行
-  │     └── 需要审批 → 排队到 Zotero UI
-  └── 执行 / 拒绝
+  ├── Bearer Token validated
+  ├── Tool scope extracted
+  ├── Approval check:
+  │     ├── Read-only tool → execute immediately
+  │     ├── Pre-approved write → execute immediately
+  │     └── Approval needed → queue to Zotero UI
+  └── Execute / Deny
 ```
 
-队列限制：最多 50 条待审批；5 分钟内拒绝 >10 条写入 → 触发熔断（禁用 30s）。
+Queue: max 50 pending approvals; >10 denied writes in 5 minutes → circuit breaker (disabled for 30s).
 
-## 下一步
+## Next Steps
 
-- [Host Bridge](host-bridge) — MCP Server 的底层传输和 CLI 工具
-- [偏好设置](../preferences) — 查看 MCP Server 设置项
+- [Host Bridge](host-bridge) — the underlying transport and CLI tool
+- [Preferences](../preferences) — view MCP Server settings

@@ -1,83 +1,83 @@
-# ACP 后端配置
+# ACP Backend Configuration
 
-## 什么是 ACP？
+## What is ACP?
 
-ACP（Agent Client Protocol）是一种用于与 Agent 后端通信的协议。Zotero Agents 通过 ACP 协议与本地运行的 Agent 进程（如 Codex、Claude Code、OpenCode 等）通信，实现对话和技能执行。
+ACP (Agent Client Protocol) is a protocol for communicating with agent backends. Zotero Agents communicates with locally running agent processes (such as Codex, Claude Code, OpenCode, etc.) through the ACP protocol to enable conversations and skill execution.
 
-ACP 后端是**首推**的配置方式——只要本机安装了任意一款支持 ACP 协议的 Agent 工具，即可零额外配置直接使用。
+The ACP backend is the **recommended** configuration method — as long as you have any ACP-compatible agent tool installed on your machine, you can use it directly with zero additional configuration.
 
-## 为什么首选 ACP？
+## Why ACP First?
 
-- **零配置负担**：无需额外部署服务，直接用本机已有的 Agent 工具
-- **自动进程管理**：插件在配置中指定启动命令，自动管理 Agent 进程的生命周期
-- **多 Agent 支持**：同时配置多个不同 Agent 后端，按需切换
-- **配置隔离**：部分 Agent（如 OpenCode、Codex）支持通过环境变量隔离配置目录和 session 持久化目录
+- **Zero configuration burden**: No need to deploy additional services; use the agent tools already on your machine
+- **Automatic process management**: The plugin specifies the launch command in the configuration and automatically manages the agent process lifecycle
+- **Multi-agent support**: Configure multiple different agent backends simultaneously and switch between them as needed
+- **Configuration isolation**: Some agents (such as OpenCode and Codex) support isolating configuration directories and session persistence directories through environment variables
 
-## 配置方法
+## Configuration Steps
 
-1. 确保本机已安装至少一个支持 ACP 的 Agent CLI 工具
-2. 打开 **工具 → [后端管理器](backend-manager)**
-3. 切换到 **ACP** Tab
-4. 从 **Add from Preset** 下拉菜单选择你的 Agent 工具，或点击 **添加 ACP** 手动配置
-5. 填写以下字段：
-   - **显示名称**：一个友好的名称（如"我的 OpenCode"）
-   - **命令**：启动 ACP 后端的命令（预设自动填充，也可手动修改）
-   - **参数**：命令的附加参数（可选）
-   - **环境变量**：额外的环境变量（可选，用于配置隔离等）
-6. 点击右下角 **保存**
+1. Ensure you have at least one ACP-compatible agent CLI tool installed on your machine
+2. Open **Tools → [Backend Manager](backend-manager)**
+3. Switch to the **ACP** tab
+4. Select your agent tool from the **Add from Preset** dropdown, or click **Add ACP** to configure manually
+5. Fill in the following fields:
+   - **Display Name**: A friendly name (e.g., "My OpenCode")
+   - **Command**: Command to start the ACP backend (presets auto-fill, but you can also modify manually)
+   - **Arguments**: Additional arguments for the command (optional)
+   - **Environment Variables**: Additional environment variables (optional, used for configuration isolation, etc.)
+6. Click **Save** in the bottom-right corner
 
-### 连接验证
+### Connection Verification
 
-保存后，插件会自动探测后端的能力：
-- 检查命令是否存在
-- 连接并初始化
-- 获取可用的模型、模式列表
-- 计算配置指纹以检测后续改动
+After saving, the plugin automatically detects the backend's capabilities:
+- Checks if the command exists
+- Connects and initializes
+- Retrieves available models and modes
+- Computes a configuration fingerprint to detect subsequent changes
 
-如果探测失败，检查 Agent CLI 是否正确安装以及命令格式是否正确。
+If detection fails, verify that the agent CLI is installed correctly and the command format is correct.
 
-## 支持的 Agent 预设
+## Supported Agent Presets
 
-插件提供了多个内建预设，可以直接从 **Add from Preset** 下拉菜单选择：
+The plugin provides several built-in presets that you can select directly from the **Add from Preset** dropdown:
 
-| 预设 | 命令 | 说明 |
-|------|------|------|
-| **Codex** | `npx codex acp` | OpenAI 官方 Coding Agent |
-| **Claude Code** | `npx @anthropic-ai/claude-code acp` | Anthropic 官方 CLI |
-| **OpenCode** | `npx opencode-ai@latest acp` | 通用 Agent 框架，支持环境变量隔离 |
+| Preset | Command | Description |
+|--------|---------|-------------|
+| **Codex** | `npx codex acp` | OpenAI's official Coding Agent |
+| **Claude Code** | `npx @anthropic-ai/claude-code acp` | Anthropic's official CLI |
+| **OpenCode** | `npx opencode-ai@latest acp` | General-purpose agent framework with environment variable isolation support |
 | **Gemini CLI** | `npx @google/gemini-cli acp` | Google Gemini |
 | **Hermes** | `npx hermes acp` | Hermes Agent |
-| **Qwen Code** | `qwen-code acp` | 通义千问 Code |
+| **Qwen Code** | `qwen-code acp` | Qwen Code |
 
-选择预设后仍可手动修改任何字段。
+You can still manually modify any field after selecting a preset.
 
-## 环境变量配置建议
+## Environment Variable Configuration Recommendations
 
-部分 Agent 支持通过环境变量实现配置隔离和 session 持久化，在环境变量编辑器中添加即可：
+Some agents support configuration isolation and session persistence through environment variables; simply add them in the environment variable editor:
 
-| 环境变量 | Agent | 用途 |
-|---------|-------|------|
-| `OPENCODE_CONFIG` | OpenCode | 指定独立配置目录 |
-| `OPENCODE_SESSION_DIR` | OpenCode | 指定 session 持久化目录 |
-| `CODEX_CONFIG_DIR` | Codex | 指定独立配置目录 |
+| Environment Variable | Agent | Purpose |
+|---------------------|-------|---------|
+| `OPENCODE_CONFIG` | OpenCode | Specify an independent configuration directory |
+| `OPENCODE_SESSION_DIR` | OpenCode | Specify a session persistence directory |
+| `CODEX_CONFIG_DIR` | Codex | Specify an independent configuration directory |
 
-## 请求类型
+## Request Types
 
-ACP 后端支持两种请求类型：
-- `acp.prompt.v1` — 对话交互（ACP Chat）
-- `acp.skill.run.v1` — 技能执行（ACP Skills）
+The ACP backend supports two request types:
+- `acp.prompt.v1` — Conversational interaction (ACP Chat)
+- `acp.skill.run.v1` — Skill execution (ACP Skills)
 
-同一个 ACP 后端可以同时用于对话和技能运行。
+The same ACP backend can be used for both conversations and skill runs simultaneously.
 
-## 会话管理
+## Session Management
 
-- 每个后端可以有多个会话（conversations），会话持久化存储在插件数据库中
-- 不同 ACP 后端可以同时运行，互不干扰
-- 可在 [ACP Chat](../sidebar/acp-chat) 中管理会话
+- Each backend can have multiple sessions (conversations), which are persistently stored in the plugin database
+- Different ACP backends can run simultaneously without interfering with each other
+- Sessions can be managed in [ACP Chat](../sidebar/acp-chat)
 
-## 下一步
+## Next Steps
 
-配置完成后，您可以：
-- 在 [侧边栏 ACP Chat](../sidebar/acp-chat) 中与后端对话
-- 在 [Dashboard](../dashboard) 中查看 ACP skill run
-- 在 [Workflow 列表](../workflows/) 中使用 ACP 后端执行任务
+After configuration is complete, you can:
+- Chat with the backend in [Sidebar ACP Chat](../sidebar/acp-chat)
+- View ACP skill runs in the [Dashboard](../dashboard)
+- Use the ACP backend to execute tasks in the [Workflow List](../workflows/)

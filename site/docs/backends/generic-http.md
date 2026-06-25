@@ -1,50 +1,50 @@
-# Generic HTTP 后端配置
+# Generic HTTP Backend Configuration
 
-## 用途
+## Purpose
 
-Generic HTTP 后端用于发送原始 HTTP 请求到任意 URL。它不执行 Agent 技能，而是作为通用 HTTP 客户端使用。
+The Generic HTTP backend is used to send raw HTTP requests to any URL. It does not execute agent skills but serves as a general-purpose HTTP client.
 
-## 主要场景：MinerU 文档解析
+## Primary Use Case: MinerU Document Parsing
 
-Generic HTTP 后端的主要用途是支持 **MinerU workflow**——一个 PDF 文档解析工作流。
+The main use of the Generic HTTP backend is to support the **MinerU workflow** — a PDF document parsing workflow.
 
-MinerU 是一个文档解析服务，可以将 PDF 文件转换为 Markdown 格式。MinerU workflow 通过 Generic HTTP 后端向 MinerU 服务发送请求，获取解析结果。
+MinerU is a document parsing service that converts PDF files to Markdown format. The MinerU workflow sends requests to the MinerU service through the Generic HTTP backend to obtain parsing results.
 
-### 配置 MinerU
+### Configuring MinerU
 
-1. 访问 [mineru.net](https://mineru.net) 注册账号，在 **API → API 管理** 页面获取 API Token
-2. 打开 **工具 → [后端管理器](backend-manager)**
-3. 切换到 **Generic HTTP** Tab
-4. 点击 **添加 Generic HTTP**
-5. 填写：
+1. Visit [mineru.net](https://mineru.net) to register an account, and obtain an API Token from the **API → API Management** page
+2. Open **Tools → [Backend Manager](backend-manager)**
+3. Switch to the **Generic HTTP** tab
+4. Click **Add Generic HTTP**
+5. Fill in:
 
-| 字段 | 值 |
-|------|-----|
-| 显示名称 | `MinerU Official` |
+| Field | Value |
+|-------|-------|
+| Display Name | `MinerU Official` |
 | Base URL | `https://mineru.net` |
-| 认证方式 | `bearer` |
-| 认证令牌 | 粘贴 API Token |
-| 超时时间 | `60000`（60 秒） |
+| Authentication | `bearer` |
+| Auth Token | Paste your API Token |
+| Timeout | `60000` (60 seconds) |
 
-6. 点击右下角 **保存**
+6. Click **Save** in the bottom-right corner
 
-## 配置项
+## Configuration Fields
 
-| 字段 | 必填 | 说明 |
-|------|------|------|
-| 显示名称 | 是 | 后端的显示名称 |
-| Base URL | 是 | HTTP 服务的基础地址 |
-| Bearer Token | 否 | 认证令牌 |
-| 超时时间 | 否 | 请求超时（毫秒） |
+| Field | Required | Description |
+|-------|----------|-------------|
+| Display Name | Yes | Display name for the backend |
+| Base URL | Yes | Base address of the HTTP service |
+| Bearer Token | No | Authentication token |
+| Timeout | No | Request timeout (milliseconds) |
 
-## 技术细节
+## Technical Details
 
-Generic HTTP 后端支持：
-- **单步请求**：`generic-http.request.v1` — 发送单个 HTTP 请求
-- **多步流水线**：`generic-http.steps.v1` — 链式请求，支持 JSON 路径提取（`$.*` 表达式），将前一步响应中的值提取作为后续请求的参数
-- **Multipart 上传**：支持文件上传
-- 轮询和重试机制
+The Generic HTTP backend supports:
+- **Single-step requests**: `generic-http.request.v1` — Send a single HTTP request
+- **Multi-step pipelines**: `generic-http.steps.v1` — Chained requests with JSON path extraction (`$.*` expressions), extracting values from previous responses as parameters for subsequent requests
+- **Multipart uploads**: File upload support
+- Polling and retry mechanisms
 
-## 下一步
+## Next Steps
 
-- [了解 Workflow](../workflows/) — Generic HTTP 后端主要用于特定的 workflow
+- [Learn about Workflows](../workflows/) — Generic HTTP backends are primarily used for specific workflows

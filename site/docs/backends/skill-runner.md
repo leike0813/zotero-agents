@@ -1,23 +1,23 @@
-# Skill-Runner 部署与配置
+# Skill-Runner Deployment & Configuration
 
-## 什么是 Skill-Runner？
+## What is Skill-Runner?
 
-Skill-Runner 是一个独立的 Agent 技能执行服务。Zotero Agents 通过 HTTP API 与 Skill-Runner 通信，提交技能请求并获取结果。它支持多种 AI Agent CLI 作为后端引擎，可以部署为独立的 Docker 容器或本地服务。
+Skill-Runner is a standalone agent skill execution service. Zotero Agents communicates with Skill-Runner through the HTTP API to submit skill requests and retrieve results. It supports multiple AI agent CLIs as backend engines and can be deployed as an independent Docker container or local service.
 
-> **🏆 推荐优先级**：如果你的本机已有支持 ACP 协议的 Agent 工具（Codex、OpenCode、Claude Code 等），请优先使用 [ACP 后端](./acp)，零额外配置。Skill-Runner 适合需要后台常驻服务或局域网共享的场景。
+> **🏆 Recommendation Priority**: If you already have an ACP-compatible agent tool on your machine (Codex, OpenCode, Claude Code, etc.), please use the [ACP backend](./acp) first, which requires zero additional configuration. Skill-Runner is suitable for scenarios requiring a persistent background service or LAN sharing.
 
-## 部署模式
+## Deployment Modes
 
-### 推荐：Docker 常驻部署
+### Recommended: Docker Persistent Deployment
 
-Docker 部署的 Skill-Runner 作为独立常驻服务运行，**不受 Zotero 启停影响**——关闭 Zotero 后任务继续后台执行，下次启动 Zotero 时可以恢复或直接获取已完成的结果。
+A Docker-deployed Skill-Runner runs as an independent persistent service, **unaffected by Zotero's start/stop** — closing Zotero allows tasks to continue running in the background, and on next Zotero launch you can resume or directly retrieve completed results.
 
-适合：
-- 需要长时间运行的任务（Topic Synthesis、批量文献分析等）
-- 局域网内多设备共享同一个 Skill-Runner 实例
-- 有 Docker 使用经验的用户
+Suitable for:
+- Long-running tasks (Topic Synthesis, batch literature analysis, etc.)
+- Sharing a single Skill-Runner instance across multiple devices on a LAN
+- Users with Docker experience
 
-#### docker compose（推荐）
+#### docker compose (Recommended)
 
 ```yaml
 version: "3"
@@ -44,11 +44,11 @@ mkdir -p data skills
 docker compose up -d --build
 ```
 
-启动后：
-- **API 服务**：`http://localhost:9813/v1`
-- **管理 UI**：`http://localhost:9813/ui`
+After startup:
+- **API Service**: `http://localhost:9813/v1`
+- **Management UI**: `http://localhost:9813/ui`
 
-#### Docker 直接运行
+#### Docker Direct Run
 
 ```bash
 docker run --rm -p 9813:9813 -p 17681:17681 \
@@ -58,16 +58,16 @@ docker run --rm -p 9813:9813 -p 17681:17681 \
   leike0813/skill-runner:latest
 ```
 
-端口说明：
+Port descriptions:
 
-| 端口 | 用途 |
-|------|------|
-| `9813` | HTTP API + 管理 UI |
-| `17681` | 浏览器内联引擎终端（需 ttyd） |
+| Port | Purpose |
+|------|---------|
+| `9813` | HTTP API + Management UI |
+| `17681` | In-browser inline engine terminal (requires ttyd) |
 
-#### 生产环境配置
+#### Production Configuration
 
-对于公开部署，建议启用 UI Basic Auth：
+For public deployments, it is recommended to enable UI Basic Auth:
 
 ```bash
 docker run --rm -p 9813:9813 \
@@ -78,60 +78,60 @@ docker run --rm -p 9813:9813 \
   leike0813/skill-runner:latest
 ```
 
-建议配合 HTTPS 反向代理（如 Nginx）使用。
+It is recommended to use this with an HTTPS reverse proxy (such as Nginx).
 
-### 应急：一键部署本地模式
+### Emergency: One-click Local Mode Deployment
 
-> ⚠️ 此模式仅适合**完全不了解如何安装 Agent 工具、也不会使用 Docker** 的用户。如果你具备安装 Agent CLI 或 Docker 的能力，请优先选择 [ACP 后端](./acp) 或上方的 Docker 部署。
+> ⚠️ This mode is only suitable for users who **have no knowledge of how to install agent tools and cannot use Docker**. If you are capable of installing agent CLIs or using Docker, please prefer the [ACP backend](./acp) or the Docker deployment above.
 
-一键部署的 Skill-Runner 随 Zotero 插件自动启停——**关闭 Zotero 即终止所有正在执行的任务**，无法后台运行。任务中断后需要重新提交。
+The one-click deployed Skill-Runner starts and stops automatically with the Zotero plugin — **closing Zotero terminates all currently executing tasks**, and there is no background execution. Interrupted tasks need to be resubmitted.
 
-**部署步骤：**
+**Deployment Steps:**
 
-1. 打开 **Zotero → 设置 → Zotero Agents**
-2. 找到 **SkillRunner Local Backend** 区域
-3. 点击 **一键部署**（如果尚未安装）
-   - 插件自动从 GitHub Release 下载最新版本
-   - 安装到插件数据目录
-   - 完成后状态变为"已安装"
-4. 点击 **启动**
-   - 默认地址：`http://127.0.0.1:29813`
-   - 如果端口被占用，自动尝试后续 10 个端口
+1. Open **Zotero → Settings → Zotero Agents**
+2. Find the **SkillRunner Local Backend** section
+3. Click **One-click Deploy** (if not yet installed)
+   - The plugin automatically downloads the latest version from GitHub Releases
+   - Installs to the plugin data directory
+   - Status changes to "Installed" upon completion
+4. Click **Start**
+   - Default address: `http://127.0.0.1:29813`
+   - If the port is occupied, it automatically tries the next 10 ports
 
-**操作按钮说明：**
+**Action Button Descriptions:**
 
-| 按钮 | 功能 |
-|------|------|
-| 部署 | 下载并安装 Skill-Runner 运行时 |
-| 启动 | 启动本地 Skill-Runner 进程 |
-| 停止 | 停止正在运行的 Skill-Runner 进程 |
-| 卸载 | 移除已安装的运行时文件 |
-| 打开管理 UI | 在侧边栏中打开 Skill-Runner 内置 Web 管理界面 |
-| 打开技能文件夹 | 打开存放技能文件的目录 |
-| 刷新模型缓存 | 刷新后端模型列表缓存 |
-| 打开调试控制台 | 查看后端日志输出 |
+| Button | Function |
+|--------|----------|
+| Deploy | Download and install the Skill-Runner runtime |
+| Start | Start the local Skill-Runner process |
+| Stop | Stop the running Skill-Runner process |
+| Uninstall | Remove the installed runtime files |
+| Open Management UI | Open the Skill-Runner built-in Web management interface in the sidebar |
+| Open Skills Folder | Open the directory where skill files are stored |
+| Refresh Model Cache | Refresh the backend model list cache |
+| Open Debug Console | View backend log output |
 
-### 远程模式
+### Remote Mode
 
-连接到远程或云托管的 Skill-Runner 实例。
+Connect to a remote or cloud-hosted Skill-Runner instance.
 
-> ⚠️ **安全提示**：当前版本未对远程连接做额外的安全保护（如 TLS、API 密钥验证等），仅依赖 Bearer Token 认证。**不推荐在非局域网环境中开放远程连接**。局域网内部署时建议配合防火墙限制访问来源。
+> ⚠️ **Security Notice**: The current version does not provide additional security protection for remote connections (such as TLS, API key verification, etc.), relying only on Bearer Token authentication. **Remote connections are not recommended in non-LAN environments**. When deploying within a LAN, it is recommended to use a firewall to restrict access sources.
 
-**配置步骤：**
+**Configuration Steps:**
 
-1. 打开 **工具 → [后端管理器](backend-manager)**
-2. 切换到 **SkillRunner** Tab
-3. 点击 **添加 SkillRunner**
-4. 填写：
-   - **显示名称**：友好的名称
-   - **Base URL**：远程实例地址（如 `http://192.168.1.100:9813`）
-   - **认证方式**：选择 `bearer` 并填写 **认证令牌**（如果后端需要认证）
-   - **超时时间**：请求超时（可选）
-5. 点击右下角 **保存**
+1. Open **Tools → [Backend Manager](backend-manager)**
+2. Switch to the **SkillRunner** tab
+3. Click **Add SkillRunner**
+4. Fill in:
+   - **Display Name**: A friendly name
+   - **Base URL**: Remote instance address (e.g., `http://192.168.1.100:9813`)
+   - **Authentication**: Select `bearer` and fill in the **Auth Token** (if the backend requires authentication)
+   - **Timeout**: Request timeout (optional)
+5. Click **Save** in the bottom-right corner
 
-## 本地部署（无 Docker）
+## Local Deployment (Without Docker)
 
-### 快速部署脚本
+### Quick Deployment Script
 
 ```bash
 # Linux / macOS
@@ -141,28 +141,28 @@ docker run --rm -p 9813:9813 \
 .\scripts\deploy_local.ps1
 ```
 
-前提条件：`uv`、`Node.js`、`npm`。`ttyd` 为可选。
+Prerequisites: `uv`, `Node.js`, `npm`. `ttyd` is optional.
 
-### 控制 CLI
+### Control CLI
 
 ```bash
-# 查看状态
+# Check status
 ./scripts/skill-runnerctl status --mode local --json
 
-# 启动
+# Start
 ./scripts/skill-runnerctl up --mode local --json
 
-# 停止
+# Stop
 ./scripts/skill-runnerctl down --mode local --json
 ```
 
-本地模式默认参数：
-- **Linux/macOS**：`$HOME/.local/share/skill-runner`
-- **Windows**：`%LOCALAPPDATA%\SkillRunner`
-- **端口**：`29813`（备用 `29813-29823`）
-- **绑定**：仅 `127.0.0.1`
+Local mode default parameters:
+- **Linux/macOS**: `$HOME/.local/share/skill-runner`
+- **Windows**: `%LOCALAPPDATA%\SkillRunner`
+- **Port**: `29813` (fallback `29813-29823`)
+- **Bind**: `127.0.0.1` only
 
-### 发布安装程序
+### Release Installer
 
 ```bash
 # Linux / macOS
@@ -172,64 +172,64 @@ docker run --rm -p 9813:9813 \
 .\scripts\skill-runner-install.ps1 -Version v0.4.3
 ```
 
-脚本自动下载 `skill-runner-<version>.tar.gz` + `.sha256`，安装前验证 SHA256 完整性。
+The script automatically downloads `skill-runner-<version>.tar.gz` + `.sha256` and verifies SHA256 integrity before installation.
 
-## 引擎系统
+## Engine System
 
-Skill-Runner 支持多种 AI Agent CLI 作为执行引擎，并提供统一的适配层。
+Skill-Runner supports multiple AI agent CLIs as execution engines and provides a unified adaptation layer.
 
-### 支持的引擎
+### Supported Engines
 
-| 引擎 | 包名 |
-|------|------|
+| Engine | Package Name |
+|--------|-------------|
 | Codex | `@openai/codex` |
 | Gemini CLI | `@google/gemini-cli` |
 | OpenCode | `opencode-ai` |
 | Claude Code | `@anthropic-ai/claude-code` |
 | Qwen | `@qwen-code/qwen-cli` |
 
-### 配置优先级
+### Configuration Priority
 
-引擎配置从四层合并（低→高）：
+Engine configuration is merged from four layers (low → high):
 
-1. **引擎默认值**：引擎适配器内置的默认配置
-2. **技能推荐值**：技能包 `assets/<engine>_config.*` 中的推荐配置
-3. **用户选项**：API 请求体中的参数
-4. **强制配置**：引擎适配器的强制配置（不可覆盖）
+1. **Engine Defaults**: Default configuration built into the engine adapter
+2. **Skill Recommended Values**: Recommended configuration from the skill package `assets/<engine>_config.*`
+3. **User Options**: Parameters from the API request body
+4. **Forced Configuration**: Forced configuration from the engine adapter (cannot be overridden)
 
-### 引擎认证
+### Engine Authentication
 
-| 方式 | 说明 | 推荐度 |
-|------|------|--------|
-| **OAuth 代理** | 通过管理 UI 完成 OAuth，凭据自动存储 | ⭐ 推荐 |
-| **CLI 委托** | 使用引擎内置的本地登录流程 | 备选 |
-| **内联 TUI** | 浏览器中的引擎终端（需 ttyd） | 用于调试 |
-| **导入凭证文件** | 通过 UI 上传凭据文件 | 备选 |
-| **容器 CLI 登录** | 通过 `docker exec` 直接运行 CLI 登录 | 用于容器环境 |
+| Method | Description | Recommendation |
+|--------|-------------|----------------|
+| **OAuth Proxy** | Complete OAuth through the management UI; credentials are stored automatically | ⭐ Recommended |
+| **CLI Delegation** | Use the engine's built-in local login flow | Alternative |
+| **Inline TUI** | Engine terminal in the browser (requires ttyd) | For debugging |
+| **Import Credential File** | Upload credential files through the UI | Alternative |
+| **Container CLI Login** | Run CLI login directly via `docker exec` | For container environments |
 
-## 管理 UI
+## Management UI
 
-内置 Web 管理界面提供对 Skill-Runner 的完整运维能力。
+The built-in Web management interface provides full operational capabilities for Skill-Runner.
 
-访问地址：`http://localhost:<port>/ui`
+Access URL: `http://localhost:<port>/ui`
 
-| 功能 | 说明 |
-|------|------|
-| **技能浏览器** | 查看已安装的技能，检查包结构和文件内容 |
-| **引擎管理** | 监控引擎状态、触发升级、查看各引擎日志 |
-| **模型目录** | 浏览和管理引擎模型快照 |
-| **内联 TUI** | 在浏览器中直接启动引擎终端（需 ttyd） |
-| **设置** | 日志级别、数据保留期、最大目录大小等 |
+| Feature | Description |
+|---------|-------------|
+| **Skill Browser** | View installed skills, inspect package structure and file contents |
+| **Engine Management** | Monitor engine status, trigger upgrades, view engine logs |
+| **Model Catalog** | Browse and manage engine model snapshots |
+| **Inline TUI** | Launch engine terminals directly in the browser (requires ttyd) |
+| **Settings** | Log level, data retention period, maximum directory size, etc. |
 
-## REST API 概览
+## REST API Overview
 
-### 核心执行端点
+### Core Execution Endpoints
 
 ```bash
-# 列出可用技能
+# List available skills
 curl http://localhost:9813/v1/skills
 
-# 创建作业（执行技能）
+# Create a job (execute a skill)
 curl -X POST http://localhost:9813/v1/jobs \
   -H "Content-Type: application/json" \
   -d '{
@@ -239,172 +239,172 @@ curl -X POST http://localhost:9813/v1/jobs \
     "model": "gemini-3-pro-preview"
   }'
 
-# 获取结果
+# Get results
 curl http://localhost:9813/v1/jobs/<request_id>/result
 
-# 取消作业
+# Cancel a job
 curl -X POST http://localhost:9813/v1/jobs/<request_id>/cancel
 ```
 
-### 实时监听（SSE）
+### Real-time Monitoring (SSE)
 
-两个 SSE 通道用于实时观察执行过程：
+Two SSE channels for real-time observation of the execution process:
 
-| 通道 | 端点 | 用途 |
-|------|------|------|
-| Chat | `GET /v1/jobs/{id}/chat?cursor=N` | 聊天气泡流 |
-| Events | `GET /v1/jobs/{id}/events?cursor=N` | 完整协议事件流 |
+| Channel | Endpoint | Purpose |
+|---------|----------|---------|
+| Chat | `GET /v1/jobs/{id}/chat?cursor=N` | Chat bubble stream |
+| Events | `GET /v1/jobs/{id}/events?cursor=N` | Full protocol event stream |
 
-两个通道都支持基于游标的断线重连。
+Both channels support cursor-based reconnection after disconnection.
 
-### 管理 API
+### Management API
 
-稳定的 JSON 管理端点，适合前端集成：
+Stable JSON management endpoints suitable for frontend integration:
 
-| 端点 | 用途 |
-|------|------|
-| `GET /v1/management/skills` | 技能摘要 |
-| `GET /v1/management/engines` | 引擎状态 |
-| `GET /v1/management/runs` | 运行历史（分页） |
-| `GET /v1/management/runs/{id}/chat` | 对话 SSE 流 |
-| `POST /v1/management/runs/{id}/reply` | 向交互式技能提交回复 |
-| `POST /v1/management/runs/{id}/cancel` | 取消运行 |
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /v1/management/skills` | Skill summary |
+| `GET /v1/management/engines` | Engine status |
+| `GET /v1/management/runs` | Run history (paginated) |
+| `GET /v1/management/runs/{id}/chat` | Conversation SSE stream |
+| `POST /v1/management/runs/{id}/reply` | Submit a reply to an interactive skill |
+| `POST /v1/management/runs/{id}/cancel` | Cancel a run |
 
-### 本地运行时租约 API
+### Local Runtime Lease API
 
-本地运行模式使用基于租约的生命周期管理：
+Local runtime mode uses lease-based lifecycle management:
 
-| 端点 | 用途 |
-|------|------|
-| `POST /v1/local-runtime/lease/acquire` | 获取租约 |
-| `POST /v1/local-runtime/lease/heartbeat` | 续租（TTL: 60s） |
-| `POST /v1/local-runtime/lease/release` | 释放租约 |
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /v1/local-runtime/lease/acquire` | Acquire a lease |
+| `POST /v1/local-runtime/lease/heartbeat` | Renew lease (TTL: 60s) |
+| `POST /v1/local-runtime/lease/release` | Release the lease |
 
-租约过期时本地运行时会自动终止。
+The local runtime automatically terminates when the lease expires.
 
-## 技能包管理
+## Skill Package Management
 
-### 持久安装
+### Persistent Installation
 
 ```bash
-# 上传技能包 zip
+# Upload a skill package zip
 curl -X POST http://localhost:9813/v1/skill-packages/install \
   -H "Content-Type: multipart/form-data" \
   -F "file=@my-skill.zip"
 ```
 
-服务端校验规则：
-- 包必须包含顶层目录
-- 必须有 `SKILL.md` + `assets/runner.json`
-- 必须有三个 schema 文件（input / parameter / output）
-- 目录名 == `runner.json.id` == `SKILL.md` frontmatter name（身份一致性）
-- 更新必须严格升版
+Server-side validation rules:
+- The package must contain a top-level directory
+- Must have `SKILL.md` + `assets/runner.json`
+- Must have three schema files (input / parameter / output)
+- Directory name == `runner.json.id` == `SKILL.md` frontmatter name (identity consistency)
+- Updates must be strictly version-increasing
 
-### 临时运行（免安装）
+### Temporary Run (No Installation)
 
 ```bash
-# 创建临时运行
+# Create a temporary run
 curl -X POST http://localhost:9813/v1/temp-skill-runs \
   -H "Content-Type: application/json" \
   -d '{ "engine": "gemini", "parameter": {} }'
 
-# 上传技能包并启动
+# Upload a skill package and start
 curl -X POST http://localhost:9813/v1/temp-skill-runs/<id>/upload \
   -F "skill_package=@my-skill.zip"
 ```
 
-临时运行在终态后自动清理。
+Temporary runs are automatically cleaned up after reaching a terminal state.
 
-## 执行生命周期
+## Execution Lifecycle
 
-一个典型的技能执行包含以下阶段：
+A typical skill execution includes the following stages:
 
 ```
-1. 设置与上传
-   └── 客户端提交 POST /v1/jobs
-       └── 可选上传输入文件
+1. Setup & Upload
+   └── Client submits POST /v1/jobs
+       └── Optionally uploads input files
 
-2. 编排
-   └── 加载技能清单
-       └── 验证参数 schema
-       └── 检查引擎兼容性
-       └── 应用并发限制
+2. Orchestration
+   └── Load skill manifest
+       └── Validate parameter schema
+       └── Check engine compatibility
+       └── Apply concurrency limits
 
-3. 引擎适配
-   └── 准备环境（复制技能包）
-       └── 解析输入文件
-       └── 通过 Jinja2 模板构建提示
-       └── 设置运行目录信任
+3. Engine Adaptation
+   └── Prepare environment (copy skill package)
+       └── Parse input files
+       └── Build prompt via Jinja2 templates
+       └── Set run directory trust
 
-4. 执行
-   └── 引擎 CLI 作为子进程启动
-       └── 隔离工作目录
-       └── stdout/stderr 实时流式传输
+4. Execution
+   └── Engine CLI starts as a subprocess
+       └── Isolated working directory
+       └── stdout/stderr streamed in real-time
 
-5. 完成
-   └── 输出验证（针对 output.schema.json）
-       └── 解析制品文件
-       └── 生成 Bundle（zip + 清单）
-       └── 状态设为 succeeded / failed / canceled
+5. Completion
+   └── Output validation (against output.schema.json)
+       └── Parse artifact files
+       └── Generate Bundle (zip + manifest)
+       └── Status set to succeeded / failed / canceled
 ```
 
-运行失败时，调试 Bundle 包含完整日志和诊断文件。
+When a run fails, the debug bundle contains complete logs and diagnostic files.
 
-## 数据目录结构
+## Data Directory Structure
 
 ```
 data/
-├── runs/<run_id>/              # 运行工作区
-│   ├── .state/state.json       # 运行状态
-│   ├── .audit/                 # 审计日志
-│   ├── result/result.json      # 最终结构化输出
-│   ├── artifacts/              # 技能生成的文件
-│   └── bundle/                 # 打包结果（zip + 清单）
-├── requests/<request_id>/      # 请求阶段数据
-│   ├── uploads/                # 上传的输入文件
-│   └── request.json            # 原始请求参数
-├── logs/                       # 应用日志（按天轮转）
-└── system_settings.json        # UI 可编辑的系统设置
+├── runs/<run_id>/              # Run workspace
+│   ├── .state/state.json       # Run state
+│   ├── .audit/                 # Audit logs
+│   ├── result/result.json      # Final structured output
+│   ├── artifacts/              # Skill-generated files
+│   └── bundle/                 # Packaged results (zip + manifest)
+├── requests/<request_id>/      # Request-phase data
+│   ├── uploads/                # Uploaded input files
+│   └── request.json            # Original request parameters
+├── logs/                       # Application logs (rotated daily)
+└── system_settings.json        # UI-editable system settings
 ```
 
-## 环境变量参考
+## Environment Variable Reference
 
-| 变量 | 说明 | 默认值 |
-|------|------|--------|
-| `SKILL_RUNNER_DATA_DIR` | 运行数据目录 | `./data` |
-| `SKILL_RUNNER_AGENT_HOME` | Agent 隔离配置主目录 | `auto` |
-| `SKILL_RUNNER_RUNTIME_MODE` | 运行模式：local / container | `auto` |
-| `UI_BASIC_AUTH_ENABLED` | 启用 UI Basic Auth | `false` |
-| `UI_BASIC_AUTH_USERNAME` | Basic Auth 用户名 | — |
-| `UI_BASIC_AUTH_PASSWORD` | Basic Auth 密码 | — |
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `SKILL_RUNNER_DATA_DIR` | Run data directory | `./data` |
+| `SKILL_RUNNER_AGENT_HOME` | Agent isolated configuration home directory | `auto` |
+| `SKILL_RUNNER_RUNTIME_MODE` | Runtime mode: local / container | `auto` |
+| `UI_BASIC_AUTH_ENABLED` | Enable UI Basic Auth | `false` |
+| `UI_BASIC_AUTH_USERNAME` | Basic Auth username | — |
+| `UI_BASIC_AUTH_PASSWORD` | Basic Auth password | — |
 
-## 运行状态说明
+## Run Status Descriptions
 
-| 状态 | 说明 |
-|------|------|
-| unknown | 初始状态，尚未检测 |
-| starting | 正在启动 |
-| running | 正常运行 |
-| stopped | 已停止 |
-| degraded | 运行异常 |
-| reconciling_after_heartbeat_fail | 心跳检测失败，正在恢复 |
+| Status | Description |
+|--------|-------------|
+| unknown | Initial state, not yet detected |
+| starting | Starting up |
+| running | Running normally |
+| stopped | Stopped |
+| degraded | Running abnormally |
+| reconciling_after_heartbeat_fail | Heartbeat detection failed, recovering |
 
-## 端口说明
+## Port Descriptions
 
-- 默认端口：`29813`（插件本地区域）
-- 独立部署 API 端口：`9813`
-- 回退范围：连续 10 个端口（29813-29822）
-- 心跳间隔：20 秒
-- 自动启动检测：每 15 秒检查一次
+- Default port: `29813` (plugin local range)
+- Standalone deployment API port: `9813`
+- Fallback range: 10 consecutive ports (29813–29822)
+- Heartbeat interval: 20 seconds
+- Auto-start detection: checks every 15 seconds
 
-## 日志
+## Logs
 
-日志写入 `data/logs/skill_runner.log`（按天轮转）。可以通过管理 UI 的设置页面配置日志级别、保留期和最大目录大小。
+Logs are written to `data/logs/skill_runner.log` (rotated daily). You can configure the log level, retention period, and maximum directory size through the management UI settings page.
 
-容器启动时还会生成结构化的引导诊断日志到 `${SKILL_RUNNER_DATA_DIR}/logs/bootstrap.log` 和 `agent_bootstrap_report.json`。
+On container startup, structured bootstrap diagnostic logs are also generated to `${SKILL_RUNNER_DATA_DIR}/logs/bootstrap.log` and `agent_bootstrap_report.json`.
 
-## 下一步
+## Next Steps
 
-- [了解 Workflow](../workflows/) — Skill-Runner 是执行 Workflow 的主要后端之一
-- [Dashboard 介绍](../dashboard) — 监控任务运行状态
-- [SkillRunner Tab](../sidebar/skillrunner-tab) — 在侧边栏中查看和交互 SkillRunner 运行
+- [Learn about Workflows](../workflows/) — Skill-Runner is one of the main backends for executing workflows
+- [Dashboard Introduction](../dashboard) — Monitor task execution status
+- [SkillRunner Tab](../sidebar/skillrunner-tab) — View and interact with SkillRunner runs in the sidebar

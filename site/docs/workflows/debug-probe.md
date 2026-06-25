@@ -1,71 +1,71 @@
-# 调试工具
+# Debug Probe
 
-## 用途
+## Purpose
 
-调试工具包，主要用于 Workflow 系统的开发测试和问题诊断。该包包含多个仅用于调试的 workflow，覆盖 `applyResult` contract、Sequence Orchestration、交互式执行和 Host Bridge 连接等场景。
+The debug probe package is primarily used for Workflow system development testing and problem diagnosis. It contains multiple debug-only workflows covering `applyResult` contract, Sequence Orchestration, interactive execution, and Host Bridge connectivity scenarios.
 
-所有调试 workflow 均标记为 `debug_only: true`，仅在调试模式下可见。
+All debug workflows are marked with `debug_only: true` and are only visible in debug mode.
 
-## 包含的调试 Workflow
+## Included Debug Workflows
 
-### Apply Contract 调试
+### Apply Contract Debugging
 
-验证 `buildRequest` / `applyResult` hook 的各种调用组合：
+Verify various invocation combinations of `buildRequest` / `applyResult` hooks:
 
-| Workflow | 说明 |
+| Workflow | Description |
 |---------|------|
-| Debug: Apply Single Result | 单 job + result 获取方式 |
-| Debug: Apply Single Bundle | 单 job + bundle 获取方式 |
-| Debug: Apply Sequence Result | 多步骤 sequence + result 获取 |
-| Debug: Apply Sequence Bundle | 多步骤 sequence + bundle 获取 |
-| Debug: Apply Bundle Then Result | bundle 后接 result 的组合调用 |
-| Debug: Apply Result Then Bundle | result 后接 bundle 的组合调用 |
+| Debug: Apply Single Result | Single job + result retrieval method |
+| Debug: Apply Single Bundle | Single job + bundle retrieval method |
+| Debug: Apply Sequence Result | Multi-step sequence + result retrieval |
+| Debug: Apply Sequence Bundle | Multi-step sequence + bundle retrieval |
+| Debug: Apply Bundle Then Result | Bundle followed by result combined invocation |
+| Debug: Apply Result Then Bundle | Result followed by bundle combined invocation |
 
-### Sequence 调试
+### Sequence Debugging
 
-验证 Sequence Orchestration 的多步骤协调机制：
+Verify the multi-step coordination mechanism of Sequence Orchestration:
 
-| Workflow | 说明 |
+| Workflow | Description |
 |---------|------|
-| Debug Sequence Linear Probe | 验证串行执行和默认接力传递（handoff pass_through） |
-| Debug Sequence Workspace Reuse Probe | 验证跨步骤的工作区复用（workspace: reuse-workflow） |
-| Debug Sequence Context Isolation Probe | 验证显式接力过滤和隔离工作区（workspace: new + handoff 选择性映射） |
+| Debug Sequence Linear Probe | Verify serial execution and default relay handoff (pass_through) |
+| Debug Sequence Workspace Reuse Probe | Verify cross-step workspace reuse (workspace: reuse-workflow) |
+| Debug Sequence Context Isolation Probe | Verify explicit relay filtering and isolated workspace (workspace: new + handoff selective mapping) |
 
-### 交互式调试
+### Interactive Debugging
 
-验证需要用户回复的交互式 workflow：
+Verify interactive workflows that require user replies:
 
-| Workflow | 说明 |
+| Workflow | Description |
 |---------|------|
-| Debug: Interactive Choice Probe | 验证交互式选择流程 |
-| Debug: Interactive Then Result | 交互式执行后获取 result |
+| Debug: Interactive Choice Probe | Verify the interactive choice flow |
+| Debug: Interactive Then Result | Interactive execution followed by result retrieval |
 
-### Host Bridge 调试
+### Host Bridge Debugging
 
-| Workflow | 说明 |
+| Workflow | Description |
 |---------|------|
-| Debug: Host Bridge Connectivity Probe | 验证 Host Bridge 的连接通路和权限 |
+| Debug: Host Bridge Connectivity Probe | Verify Host Bridge connectivity and permissions |
 
-### 通用
+### General
 
-| Workflow | 说明 |
+| Workflow | Description |
 |---------|------|
-| Workflow Debug Probe | 检查 Workflow 预执行状态，打开诊断面板 |
+| Workflow Debug Probe | Check Workflow pre-execution state and open the diagnostics panel |
 
-## 何时使用
+## When to Use
 
-- 开发或修改 Workflow 系统后验证行为
-- 排查 Workflow 执行的异常问题
-- 验证 Sequence Orchestration 的接力机制
-- 验证 `applyResult` Hook 的 contract 是否符合预期
-- 验证 Host Bridge 的连接和权限配置
+- Verify behavior after developing or modifying the Workflow system
+- Troubleshoot abnormal Workflow execution issues
+- Verify the relay mechanism of Sequence Orchestration
+- Verify whether the `applyResult` hook contract meets expectations
+- Verify Host Bridge connectivity and permission configuration
 
-## 依赖
+## Dependencies
 
-- **后端**：Skill-Runner 服务
-- 全部标记为 `debug_only`，仅在调试模式下出现
+- **Backend**: Skill-Runner service
+- All marked as `debug_only`, only appear in debug mode
 
-## 下一步
+## Next Steps
 
-- [调试与测试](custom/debugging) — 自定义 Workflow 的调试方法
-- [Hook 系统](custom/hooks) — Hook API 签名和用法
+- [Debugging & Testing](custom/debugging) — Debugging methods for custom Workflows
+- [Hook System](custom/hooks) — Hook API signatures and usage
