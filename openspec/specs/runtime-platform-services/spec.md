@@ -27,6 +27,21 @@ and subprocess execution.
   command/subprocess services
 - **AND** it SHALL NOT implement a separate PATH search fallback.
 
+#### Scenario: Startup command registry is initialized
+- **WHEN** the plugin starts
+- **THEN** the platform layer SHALL preflight `uv`, Python, `node`, `npm`, and
+  `npx` command availability once
+- **AND** it SHALL store the result in memory for the current plugin lifecycle
+- **AND** missing commands SHALL NOT abort plugin startup.
+
+#### Scenario: Startup registry is reused
+- **GIVEN** a startup command registry has been initialized
+- **WHEN** ACP launch or ACP Skills runtime dependency handling needs a known
+  runtime command
+- **THEN** it SHALL reuse the startup registry result for that command
+- **AND** it SHALL NOT re-run executable discovery for that known command during
+  each job.
+
 ### Requirement: Windows runtime behavior remains a golden baseline
 
 The platform services SHALL preserve current Windows runtime behavior while
