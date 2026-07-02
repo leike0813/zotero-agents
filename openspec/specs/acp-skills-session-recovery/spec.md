@@ -22,21 +22,45 @@ ACP Skills SHALL detach local controllers on plugin shutdown without ending remo
 - **AND** the run is not completed as workflow apply success
 - **AND** reconnect or reply can continue the same session.
 
-### Requirement: ACP Skills SHALL recover before replying
-ACP Skills SHALL attempt to restore a missing live controller before sending a reply.
+#### Scenario: Recoverable failure is represented by failed retriable
+- **GIVEN** an ACP Skill run has a recoverable remote session
+- **WHEN** the active prompt chain fails without terminal cancellation or
+  unrecoverable session loss
+- **THEN** the run status SHALL be `failed_retriable`
+- **AND** terminal `failed` SHALL NOT be used to represent that recoverable
+  state.
 
-#### Scenario: Reply recovers controller
-- **GIVEN** a run is recoverable but has no live controller
+### Requirement: ACP Skills SHALL recover before replying
+ACP Skills SHALL attempt to restore a missing live controller before sending a reply only for statuses that are allowed by the ACP Skills run status state machine.
+
+#### Scenario: Reply recovers controller from waiting run
+- **GIVEN** a run is `waiting_user`
+- **AND** it is recoverable but has no live local controller
 - **WHEN** the user sends a reply
 - **THEN** the runner attempts `resumeSession`
 - **AND** falls back to `loadSession`
 - **AND** sends the reply to the recovered session if attach succeeds.
 
+#### Scenario: Reply recovers controller from failed retriable run
+- **GIVEN** a run is `failed_retriable`
+- **AND** it is recoverable but has no live local controller
+- **WHEN** the user sends a reply or explicit reconnect starts continuation
+- **THEN** the runner attempts to recover the original session
+- **AND** successful recovery SHALL move the run to the next non-terminal state
+  required by the resumed workflow.
+
+#### Scenario: Reply does not revive terminal failed
+- **GIVEN** a run has terminal status `failed`
+- **WHEN** the user or Host Bridge attempts to reply or reconnect
+- **THEN** ACP Skills SHALL reject the action or report it unsupported
+- **AND** the terminal run status SHALL remain `failed`.
+
 ### Requirement: ACP Skills SHALL preserve continuation context on recovered workflow replies
 When a recoverable ACP Skill workflow has not completed apply, replies sent after recovery SHALL be wrapped with a continuation guard before being sent to the ACP backend.
 
 #### Scenario: Recovered workflow reply uses continuation guard
-- **GIVEN** an ACP Skill run has a recoverable remote session and a non-terminal workflow task
+- **GIVEN** an ACP Skill run has status `waiting_user` or `failed_retriable`
+- **AND** it has a recoverable remote session and a non-terminal workflow task
 - **AND** the live controller has been lost or detached
 - **WHEN** the user sends a reply and recovery succeeds
 - **THEN** the runner sends the reply to the original `sessionId`
@@ -49,6 +73,12 @@ When a recoverable ACP Skill workflow has not completed apply, replies sent afte
 - **WHEN** the user sends a follow-up reply after recovery
 - **THEN** the runner sends the user text to the recovered session without the workflow continuation guard
 - **AND** workflow apply is not triggered again.
+
+#### Scenario: Terminal failed conversation does not use workflow guard
+- **GIVEN** an ACP Skill run has terminal status `failed`
+- **WHEN** reconnect or reply is attempted
+- **THEN** ACP Skills SHALL NOT send a recovered workflow continuation guard
+- **AND** workflow apply or sequence continuation SHALL NOT restart.
 
 ### Requirement: ACP Skills SHALL expose connection controls
 The ACP Skills panel SHALL show current connection/recovery state and provide Connect and Disconnect controls.
