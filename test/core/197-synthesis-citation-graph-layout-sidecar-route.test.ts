@@ -123,6 +123,9 @@ describe("Synthesis Citation Graph production sidecar route", function () {
     const direct = createInProcessSynthesisCitationGraphLayoutEngine();
     const pool: SynthesisSidecarComputeWorkerPool = {
       runCitationGraphLayout: (input) => direct.compute(input),
+      async runCitationGraphMetrics() {
+        throw new Error("unexpected metrics compute");
+      },
       snapshot: () => ({
         state: "idle",
         active: 0,
