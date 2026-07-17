@@ -1,6 +1,6 @@
 # Library Maintenance
 
-Use the local index as the first pass for repeated library inspection.
+Use the resident local index as the first pass for repeated library inspection. Confirm current facts through Host Bridge before reporting or acting on them.
 
 ## Index
 
@@ -11,12 +11,14 @@ Use the local index as the first pass for repeated library inspection.
 
 ## Triage
 
-Daily inbox triage should report items with `status:0-inbox`, missing tags, missing collections, missing DOI or URL, missing attachments, or missing summary artifacts. It should suggest workflows and not write to Zotero.
+Daily inbox triage reports items with `status:0-inbox`, missing tags, missing collections, missing DOI or URL, missing attachments, or missing summary artifacts. It suggests workflows and does not write to Zotero.
 
 ## Hygiene
 
-Weekly hygiene should report duplicate DOI/title candidates, suspicious mojibake titles, excessive tag counts, orphaned items, empty collections, and unusual item types. It should propose actions and keep mutation behind user approval.
+Weekly hygiene reports duplicate DOI/title candidates, suspicious mojibake titles, excessive tag counts, orphaned items, empty collections, and unusual item types. It proposes actions and keeps mutation behind user approval.
 
 ## Attention Queue
 
-The attention queue combines `zotero-bridge synthesis insight attention-queue` with local index metadata to rank high priority reading, metadata completion, and analysis tasks.
+The attention queue combines `zotero-bridge synthesis insight attention-queue` with local index metadata to rank high-priority reading, metadata completion, and analysis tasks.
+
+Scheduled jobs are read-only unless their reviewed job contract explicitly requires an approval-gated maintenance action.
