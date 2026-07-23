@@ -1,73 +1,63 @@
 ---
 name: zotero-library-agent
-description: Operate a Zotero library and the Zotero Agents plugin through Host Bridge for on-demand inspection, context retrieval, literature and synthesis reads, workflow execution, approved mutations, file transfer, run interaction, diagnostics, and evidence handoff. Use when an agent needs Zotero facts or plugin actions during a current task without becoming a resident library-maintenance service.
+description: Route and coordinate bounded Zotero library research tasks. Use when a request spans, or needs selection among, library query, acquisition, analysis, synthesis, or curation.
 ---
 
 # Zotero Library Agent
 
-Use Host Bridge to inspect Zotero first, keep object and run handles explicit, and apply changes only through reviewed mutation or workflow channels.
+## Goal
 
-## Start Each Task
+Route a bounded Zotero research request to the smallest capable task Skill, or coordinate an explicit sequence of task Skills while preserving identity, evidence, authority, and recovery across their boundaries. Return one truthful task result; do not become a resident service or reproduce CLI mechanics.
 
-1. Read `references/control-invariants.md` before using handles, approvals, files, workflows, or writeback.
-2. Read `references/task-routing.md` to choose the smallest command family that satisfies the request.
-3. Read `references/workflow-execution.md` before submitting, interacting with, or applying a workflow.
-4. Read `references/evidence-handoff.md` when the result will be handed to another agent, framework, or later task.
-5. Use `references/terminology.md` when Zotero, Synthesis, artifact, or run terminology is ambiguous.
-6. Read exactly one matching journey below; each journey points to the bundled `zotero-bridge-cli` command card when exact payload or result fields are needed.
-7. Read the bundled `zotero-bridge-cli` Skill before connection setup, identity comparison, command invocation, paging/file delivery, or failure recovery.
+## Inputs
 
-## Journey references
+- The user's research objective, inclusion boundary, desired deliverable, and freshness requirement.
+- Any supplied current-context phrase, Zotero object, collection, topic, workflow, Product, artifact, file, operation, or run handle.
+- Available source material and current authority for acquisition, workflow submission, mutation, or apply-back.
 
-- `references/journeys/current-context-and-library-read.md`: deictic selection, search versus list, item detail, notes, and attachment evidence.
-- `references/journeys/notes-attachments-and-readiness.md`: note chunks and payloads, annotations, PDF/Markdown/analysis readiness, and generated attachments.
-- `references/journeys/synthesis-research-context.md`: topics, graph views, indexes, resolvers, artifacts, schemas, and attention queues.
-- `references/journeys/host-owned-workflow.md`: describe, requirements, validate, submit, monitor, permissions, interaction, and Product evidence.
-- `references/journeys/agent-owned-handoff.md`: agent-run bundle execution, result validation, apply-back, and receipt recovery.
-- `references/journeys/concrete-writeback.md`: previewed mutations, semantic write commands, approval, and live verification.
-- `references/journeys/products-and-files.md`: local paths, registered files, Dashboard Products, downloads, and attachment delivery.
-- `references/journeys/research-lifecycle.md`: the ordered search-ingest → analysis → sidecar refresh → graph update → topic synthesis → research-bundle journey.
-- `references/helper-script-contract.md`: deterministic evidence construction, validation, and workflow-bundle inspection.
+## Workflow
 
-## Operating Loop
+1. Translate the request into a bounded outcome, source or candidate scope, expected freshness, and any requested Zotero state change. Ask only when a missing choice would materially alter those dimensions.
+2. Use [the research task model](references/research-task-model.md) to select query, acquisition, analysis, synthesis, or curation. Invoke one task Skill when it can own the complete outcome.
+3. For multi-stage work, declare the ordered task sequence and the evidence each stage must produce before the next begins. Reuse stable Zotero refs and bridge-issued handles without changing their type.
+4. When a workflow may execute the task, choose Zotero-managed or self-owned agent execution from the live workflow description. Validate workflow options and provider profile in their separate contracts.
+5. Stop at every new authority boundary. A read, candidate report, local validation, prior approval, or completed predecessor task does not authorize submission, acquisition, mutation, or apply-back.
+6. Require each stage to return `zotero-library-task.result.v1`. Carry only source-oriented evidence, declared artifacts, structured diagnostics, and the handles required by the next stage.
+7. After any operation that is meant to change Zotero, re-read the affected live object or durable receipt before declaring the stage complete.
+8. Consult the bundled `zotero-bridge-cli` Skill for exact argv, input channels, pagination, file transfer, effects, approvals, handles, and recovery. Never reconstruct its command catalog here.
 
-1. Confirm the loaded CLI and profile when command help or connection state is uncertain.
-2. Resolve phrases such as "this paper" or "the selected collection" through Host Bridge context; never infer Zotero object identifiers from titles alone.
-3. Prefer bounded semantic reads and follow returned cursor or file metadata for larger results.
-4. Separate interpretation from action: decide what the result means before choosing a workflow or mutation.
-5. Preview or describe writes when supported, preserve approval boundaries, and stop on denial or structured errors.
-6. Track only handles needed by the current task. Return or persist portable evidence explicitly when another system needs continuity.
+## Hard constraints
 
-## Authority Boundary
+- Resolve current Zotero facts with live Zotero reads; titles, cached summaries, and prior task results are not identity proof.
+- Keep every action bounded to the current request. Do not schedule, poll indefinitely, or create unattended maintenance work.
+- If a scope change would materially change the candidate set or conclusion, obtain a current user decision before continuing.
+- Do not write Zotero data, submit a workflow, or apply agent output without the current request and any approval shown in Zotero.
+- Treat a task's structured `failed` or `canceled` result as a boundary. Do not invent a successful successor result.
+- Never expose credentials, bearer tokens, local database paths, or private attachment contents in the task result.
+- Do not treat workflow termination as proof that expected Products, artifacts, item changes, or synthesis state exist.
+- Do not pass a local path where a file handle, Product ID, workflow artifact, Zotero ref, or run handle is required.
+- Do not monitor a self-owned `agentRunId` through the Zotero-managed run plane or use a `workflowRunId` for agent apply-back.
 
-- Treat Host Bridge as the only Zotero and Zotero Agents control path provided by this Skill.
-- Do not read or write Zotero databases, storage directories, plugin internals, or browser state directly.
-- Do not turn this Skill into a background library service. Perform bounded work for the current request and return control when the result or required user decision is available.
-- Do not make scheduled or unattended writes. A current user request and Host Bridge approval still govern every mutation or apply-back.
-- Do not treat cache entries, generated references, or evidence bundles as live Zotero truth; confirm current facts through Host Bridge when freshness matters.
+## LLM And Tool Responsibilities
 
-## Direct Skill Invocation
+The LLM owns task routing, scope, evidence sufficiency, workflow-mode judgment, interpretation, authority checks, and cross-task handoffs. Task Skills own their domain decisions. The bundled CLI and runner own exact argv, service calls, archive inspection, handle transport, approval exchange, and result-schema validation. Do not invent handles, receipts, command results, or successful Zotero state.
 
-- Return one final result with `status`, `summary`, optional `evidence_file`, and optional structured `diagnostics` when this Skill is invoked through the plugin Skill registry.
-- Set `evidence_file` only to a helper-built, validated evidence bundle that another agent or task can consume. Keep concise task-local findings in `summary` when no portable evidence file is needed.
-- Use `canceled` when authority, input, or user intent is missing, and `failed` when execution cannot complete. Do not fabricate evidence for either state.
-- In interactive mode, use the runner's pending envelope only when a user decision is actually required; the final business result still follows `assets/output.schema.json`.
+## Completion
 
-## Failure Handling
+Return one final `zotero-library-task.result.v1` object. It requires `schema`, `status`, and `summary`: `completed` means every requested stage met its own evidence-based completion condition; `canceled` means a required decision, identity, input, or authority is missing; `failed` means an attempted stage cannot complete safely. Include relevant inline `evidence`, declared `artifacts`, and structured `diagnostics`. Use the runner pending envelope only while a concrete user decision is required.
 
-- Preserve structured error codes and handle fields when reporting a failure.
-- Re-discover a command or object only when the error indicates stale syntax or identity; do not guess alternate handles.
-- When an operation returns a file handle or output path, verify the declared file before using it as evidence or apply-back input.
-- When required authority, input, or user intent is missing, stop at the boundary and state the exact missing decision.
+## Failure handling
 
-## Helper entrypoint
+Preserve the last completed stage, stable source refs, structured errors, operation receipts, and typed handles. Resume at the first stage whose required evidence is absent; do not replay an earlier acquisition, submission, mutation, maintenance operation, or apply-back merely because a later stage failed. Return `canceled` for a missing current decision and `failed` after the declared recovery path cannot complete.
 
-Build and validate a hash-bound evidence record with the packaged helper:
+## Routing
 
-```sh
-python scripts/zotero_library_agent.py evidence build --input evidence-input.json --output evidence.json
-python scripts/zotero_library_agent.py evidence validate --input evidence.json
-python scripts/zotero_library_agent.py provider-profile prepare-default --input provider-profile.json --output default-provider-profile.json
-```
+- Query: `zotero-library-query`
+- Acquisition: `zotero-literature-acquisition`
+- Analysis: `zotero-literature-analysis`
+- Synthesis: `zotero-research-synthesis`
+- Curation: `zotero-library-curation`
 
-Inspect `assets/agent-helper-surface.json` for the package-local command, option, result, error, and effect inventory, and read `references/helper-script-contract.md` before using the helper. The script validates deterministic shape, computes artifact digests, and inspects workflow bundles; the agent remains responsible for command choice, interpretation, evidence sufficiency, and whether a reviewed action is authorized.
+## References
+
+Read [the research task model](references/research-task-model.md) before routing, composing stages, choosing workflow ownership, executing a self-owned handoff, transferring evidence or files, or recovering a multi-stage request. It contains the complete cross-task decision model; task-specific decisions remain in the selected task Skill.
