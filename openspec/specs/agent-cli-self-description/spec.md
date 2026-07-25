@@ -1,30 +1,20 @@
-# agent-cli-self-description Specification
-
-## Purpose
-
-CLI packages expose machine-readable command descriptors and workflow catalog entries that agents can discover and search.
-
-## Requirements
+## MODIFIED Requirements
 
 ### Requirement: Published CLI surfaces SHALL describe every public command and option
-Each published CLI package SHALL expose a machine-readable descriptor whose command inventory exactly matches its parser and whose options have non-empty operational meaning.
+Each published CLI package SHALL expose a versioned machine-readable descriptor whose command inventory exactly matches its parser, whose inherited global and local arguments preserve complete parser metadata, and whose structured inputs, examples, payloads, and command results are governed by strict schemas from one command-contract source.
 
 #### Scenario: Surface is generated
 - **WHEN** a CLI or helper surface is generated
-- **THEN** every public leaf command, local option, and global option has exactly one descriptor entry
-- **AND** missing, duplicate, or orphan semantic bindings fail generation.
+- **THEN** every public leaf command, local option, positional, and global option has exactly one descriptor entry
+- **AND** argument ids, tokens, value arity, possible values, repeatability, environment variables, requirements, conflicts, and help remain available
+- **AND** missing, duplicate, or orphan parser or command-contract bindings fail generation.
 
-### Requirement: Workflow catalog entries SHALL explain purpose
-Every visible workflow SHALL declare a non-empty purpose description that is returned by runtime list/describe and indexed by surface search.
+#### Scenario: Structured input is described
+- **WHEN** a command accepts one or more structured JSON inputs
+- **THEN** each input has a raw JSON Schema object and at least one classified example
+- **AND** the command descriptor exposes the composed payload schema and a strict result schema without generic empty capability or data shells.
 
-#### Scenario: Agent searches for a workflow task
-- **WHEN** an agent searches the offline surface by task intent
-- **THEN** matching workflows include their stable id, localized label, purpose, execution modes, and result evidence.
-
-### Requirement: Helper surfaces SHALL remain package-local
-Library Agent and Librarian helpers SHALL publish separate helper descriptors and SHALL NOT imply that commands from the other package are installed.
-
-#### Scenario: Library Agent helper surface is inspected
-- **WHEN** an agent inspects the Library Agent helper descriptor
-- **THEN** resident-only Librarian commands are absent
-- **AND** every included helper describes its arguments, result, errors, and effects.
+#### Scenario: Example needs live context
+- **WHEN** a valid shape requires a real Zotero id, workflow id, provider state, run handle, or other live prerequisite
+- **THEN** the example is marked `shape-only` and lists its prerequisites
+- **AND** it is not presented as directly executable.
