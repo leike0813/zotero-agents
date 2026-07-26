@@ -1,10 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: R7 typed application parity SHALL be complete before R8
-Migration governance SHALL accept R7 only when Workbench/Topic, Citation/Reference, Tag/Concept/Topic Graph, and Checkpoint/Bundle/WebDAV/Debug each pass their independent typed Node/Rust differential.
+### Requirement: R8 acceptance SHALL stop before production cutover
 
-#### Scenario: Final R7 cluster passes
-- **WHEN** the final cluster passes its local and five-target candidate gates
-- **THEN** governance records R7 application parity as complete
-- **AND** records R8 as eligible to start in a separate change
-- **AND** does not authorize native manifest v2, production cutover, or a new mutation capability
+R8 SHALL require native manifest, installation, lifecycle, worker, isolated
+integration, workflow, provenance, and package-budget evidence while retaining
+the existing production owner.
+
+#### Scenario: Local implementation is complete without remote evidence
+- **WHEN** all local Linux and static workflow gates pass but the five-platform workflow has not been dispatched
+- **THEN** the change SHALL remain active and SHALL NOT claim five-platform acceptance or archive
