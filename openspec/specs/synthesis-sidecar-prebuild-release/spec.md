@@ -1,4 +1,4 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Sidecar prebuilds SHALL be exact content-addressed sets
 
@@ -9,7 +9,11 @@ and a result document using `synthesis-sidecar-runtime-prebuild-result.v1`.
 The sole manually dispatched prebuild workflow SHALL derive its seven target
 builds and pinned Linux Zig/cargo-zigbuild toolchain from one checked-in
 sidecar build recipe, and SHALL NOT depend on runner-installed cross-GCC apt
-packages.
+packages. The workflow SHALL only build a `source_sha` equal to its dispatch
+revision, SHALL compile every worker with that source's Rust fingerprint, and
+SHALL validate the exact archive set and each extracted bundle's target, build
+fingerprint, source provenance, manifest, and file digests before publishing
+the aggregate.
 
 #### Scenario: A requested result identifies another run or source
 - **WHEN** synchronization is given a result whose request ID, run ID, source
@@ -23,23 +27,18 @@ packages.
   path and SHALL continue without installing `gcc-multilib` or
   `gcc-arm-linux-gnueabihf`
 
-### Requirement: Formal sidecar release SHALL require one prepared release set
+#### Scenario: A dispatch requests a source different from its workflow revision
+- **WHEN** a manual prebuild supplies a `source_sha` that is not the exact
+  commit selected by the workflow dispatch ref
+- **THEN** the plan job SHALL fail before any matrix build starts
 
-The release pipeline SHALL only dispatch a manually requested, committed
-release set from clean synchronized `main`, materialize the exact verified
-aggregate, and write a complete receipt before source-main finalization.
+#### Scenario: A worker was compiled without its Rust source fingerprint
+- **WHEN** a native-smoke target starts a worker from a candidate bundle
+- **THEN** its ready frame SHALL report the bundle provenance source fingerprint
+  and the candidate SHALL be rejected when it does not
 
-#### Scenario: A plugin release lacks complete sidecar evidence
-- **WHEN** a plugin release is attempted without a matching complete receipt,
-  release set, materialized inventory, and freshness result
-- **THEN** the release gate SHALL fail closed
-
-### Requirement: Recovery SHALL preserve release identity
-
-Resume operations SHALL reuse the same release set, source SHA, result,
-aggregate, and receipt. A failed release SHALL not be recovered by selecting a
-different successful build.
-
-#### Scenario: A resume requests a different aggregate
-- **WHEN** a resumed release request differs from the prepared aggregate
-- **THEN** it SHALL be rejected as a different release
+#### Scenario: Downloaded prebuild artifacts are incomplete or malformed
+- **WHEN** the publish job receives missing, duplicate, unexpected, unsafe, or
+  source-mismatched target archives
+- **THEN** it SHALL reject them before creating an aggregate or writing the
+  prebuild branch
