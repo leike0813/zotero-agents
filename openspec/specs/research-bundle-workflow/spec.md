@@ -38,7 +38,7 @@ The skill SHALL automatically select related Topics and papers from current Synt
 
 - **WHEN** the automatic skill runs
 - **THEN** its runtime SHALL page current Topic inventory before Topic assessment
-- **AND** SHALL collect every resolved paper from selected Topics before executing the persisted Zotero metadata-anchor plan
+- **AND** SHALL collect every canonical paper from each selected Topic's current `source_papers` before executing the persisted Zotero metadata-anchor plan
 - **AND** SHALL page each executed anchor within declared per-anchor and global discovery budgets
 - **AND** SHALL execute an anchor's persisted fallback anchors only when its primary anchor yields no canonical candidate
 - **AND** SHALL merge Topic and library candidates by `paper_ref` before creating paper-local assessment packets.
@@ -47,7 +47,7 @@ The skill SHALL automatically select related Topics and papers from current Synt
 
 - **WHEN** graph or reference evidence is available for an existing candidate
 - **THEN** the runtime MAY use it for diagnostics, assessment evidence, or score derivation
-- **AND** a graph neighbor SHALL NOT enter the candidate set unless the same paper was resolved by a selected Topic or bounded library discovery.
+- **AND** a graph neighbor SHALL NOT enter the candidate set unless the same paper was declared by a selected Topic's current `source_papers` or bounded library discovery.
 
 #### Scenario: Selection is rendered
 
@@ -58,21 +58,28 @@ The skill SHALL automatically select related Topics and papers from current Synt
 
 #### Scenario: Topic or graph context is incomplete
 
-- **WHEN** a selected Topic context cannot expose a resolved paper set or current graph metrics are unavailable
-- **THEN** graph-independent selection MAY continue with diagnostics when candidate discovery remains reliable
-- **AND** a valid empty Topic paper set SHALL remain distinct from an unavailable or malformed response
-- **AND** unknown Topic resolution SHALL NOT be treated as evidence that the Topic contains no papers.
+- **WHEN** a selected Topic context cannot expose a valid non-empty current `source_papers` table or current graph metrics are unavailable
+- **THEN** graph-independent selection MAY continue with structured diagnostics when candidate discovery produces at least one reliable candidate
+- **AND** valid paper refs from other selected Topics SHALL remain eligible
+- **AND** an incomplete Topic source table SHALL NOT be treated as evidence that the Topic contains no papers.
 
 #### Scenario: Candidate discovery is auditable
 
 - **WHEN** Stage 40 finishes collecting Topic and library candidates
 - **THEN** the runtime SHALL persist whether discovery is `ready`, `empty_confirmed`, or `incomplete`
-- **AND** SHALL preserve stable counts for planned and executed anchors, pages, raw rows, accepted candidates, dropped rows, source failures, source truncation, and candidate-budget truncation
+- **AND** SHALL preserve stable counts for planned and executed anchors, pages, raw rows, accepted candidates, dropped rows, source failures, source truncation, candidate-budget truncation, and incomplete Topic source tables
 - **AND** every accepted candidate SHALL retain its Topic or query provenance.
+
+#### Scenario: Degraded Topic discovery finds candidates
+
+- **WHEN** at least one selected Topic context is unavailable or its current `source_papers` table is missing, malformed, empty, or contains an invalid paper ref
+- **AND** another selected Topic or bounded library discovery produces at least one reliable canonical candidate
+- **THEN** Stage 40 SHALL persist `ready` and continue to Stage 50
+- **AND** SHALL preserve a stable Topic-scoped runtime diagnostic for each incomplete source.
 
 #### Scenario: Candidate discovery is incomplete
 
-- **WHEN** every available source fails, a required response is malformed, a non-empty response yields no canonical identity, or a selected Topic cannot be classified as resolved or confirmed empty
+- **WHEN** every available source fails, a required response is malformed, a non-empty response yields no canonical identity, or degraded Topic discovery finishes without a reliable candidate
 - **THEN** Stage 40 SHALL remain incomplete with a stable diagnostic
 - **AND** Stage 50 SHALL NOT be skipped or marked complete
 - **AND** the workflow SHALL NOT emit a business cancellation.
@@ -80,6 +87,7 @@ The skill SHALL automatically select related Topics and papers from current Synt
 #### Scenario: Confirmed discovery is empty
 
 - **WHEN** every required discovery source completes with a valid, explicitly empty result
+- **AND** no selected Topic has an unavailable, missing, malformed, empty, or partially invalid current source-paper table
 - **THEN** the runtime MAY advance without an assessment packet
 - **AND** SHALL record Stage 50 as skipped because discovery was `empty_confirmed`, rather than as a completed zero-item assessment.
 
@@ -97,7 +105,7 @@ The skill SHALL automatically select related Topics and papers from current Synt
 
 #### Scenario: No related literature is found
 
-- **WHEN** discovery is `empty_confirmed`, or every assessed non-Topic candidate misses the related-literature threshold while no selected Topic resolves a paper
+- **WHEN** discovery is `empty_confirmed`, or every assessed non-Topic candidate misses the related-literature threshold while no selected Topic contributes a valid source paper
 - **THEN** the workflow SHALL return `research_bundle_canceled` with reason `no_related_literature`
 - **AND** SHALL NOT register a Product.
 
@@ -169,11 +177,11 @@ The workflow SHALL register one compact, read-only Research Bundle Product rathe
 
 ### Requirement: Topic-resolved papers are mandatory candidates
 
-The Research Bundle runtime SHALL read each selected Topic's current context, include every unique `paper_ref` from its `resolved_paper_set` before library search, and preserve those papers through candidate assessment and final selection unless the host cannot materialize the referenced Zotero item.
+The Research Bundle runtime SHALL read each selected Topic's current semantic context, include every unique canonical `paper_ref` from its persisted `source_papers` before library search, and preserve those papers through candidate assessment and final selection unless the host cannot materialize the referenced Zotero item.
 
 #### Scenario: Topic paper has low semantic relevance
 
-- **WHEN** a selected Topic resolves a paper whose Stage 50 semantic relevance is below `0.45`
+- **WHEN** a selected Topic declares a source paper whose Stage 50 semantic relevance is below `0.45`
 - **THEN** the paper remains eligible and is normalized into the final `papers` array
 - **AND** its Topic association is recorded in the selection/audit data.
 
@@ -186,7 +194,7 @@ The Research Bundle runtime SHALL read each selected Topic's current context, in
 #### Scenario: Topic context precedes library search
 
 - **WHEN** at least one Topic is selected
-- **THEN** every selected Topic paper set SHALL be collected and persisted before the first library search request is executed.
+- **THEN** every selected Topic semantic context SHALL be read and its valid current source papers persisted before the first library search request is executed.
 
 ### Requirement: Related-paper limits exclude mandatory Topic papers
 
