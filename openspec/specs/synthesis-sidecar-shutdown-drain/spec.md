@@ -8,12 +8,22 @@ Define one bounded shutdown deadline across native workers, transfers, lease los
 
 ### Requirement: Native worker and transfer shutdown SHALL share the existing deadline
 
-Shutdown SHALL stop HTTP and work admission, interrupt every active HTTP socket, wake queued operations, cancel active work, close the worker control pipe, terminate the child, clear transfer staging, and drain HTTP handlers within the existing 500 ms worker budget. A handler that does not drain within that bound MUST NOT keep process shutdown waiting indefinitely or permit an unsafe close of state it still owns.
+Shutdown SHALL stop HTTP, background-task, application, compute, and transfer admission; interrupt active sockets; cancel queued and active work; and drain HTTP handlers plus composition-owned transfer and public maintenance tasks within the existing 500 ms worker budget. Transfer staging and repository/canonical owners SHALL be released only after the work that references them drains.
 
 #### Scenario: Shutdown begins with mixed work
 - **WHEN** one paged transfer is active and two direct or paged operations are queued
 - **THEN** every operation SHALL reach terminal cancellation
 - **AND** no child or transfer attempt SHALL remain after shutdown
+
+#### Scenario: Shutdown begins with detached native work
+- **WHEN** a transfer attempt or public maintenance controller is active
+- **THEN** shutdown SHALL request its cancellation and join it within the shared deadline
+- **AND** no task may retain transfer, repository, or canonical ownership after successful shutdown
+
+#### Scenario: Background drain misses the deadline
+- **WHEN** a registered task does not return before the shared deadline
+- **THEN** shutdown SHALL report a stable incomplete-drain error
+- **AND** SHALL NOT close storage beneath the still-running task
 
 #### Scenario: Lease loss or stdin EOF stops the service
 - **WHEN** either lifecycle signal ends the native process
