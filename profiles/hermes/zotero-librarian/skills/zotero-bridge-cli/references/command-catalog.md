@@ -118,6 +118,7 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge library item get` | Get detailed metadata for one Zotero item | [Open card](commands/library/item/get.md) |
 | `zotero-bridge library item notes` | List child notes for one Zotero item | [Open card](commands/library/item/notes.md) |
 | `zotero-bridge library item search` | Search Zotero library items | [Open card](commands/library/item/search.md) |
+| `zotero-bridge library items export-research-bundle` | Export one or more papers as a research bundle | [Open card](commands/library/items/export-research-bundle.md) |
 | `zotero-bridge library items list` | List compact Zotero library item summaries | [Open card](commands/library/items/list.md) |
 | `zotero-bridge library note get` | Read one Zotero note body chunk | [Open card](commands/library/note/get.md) |
 | `zotero-bridge library note payload` | Read one embedded workflow payload from a Zotero note | [Open card](commands/library/note/payload.md) |
@@ -126,7 +127,7 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge library readiness missing-analysis` | List Zotero items missing literature-analysis generated artifacts | [Open card](commands/library/readiness/missing-analysis.md) |
 | `zotero-bridge library readiness missing-markdown` | List Zotero items missing same-stem source Markdown | [Open card](commands/library/readiness/missing-markdown.md) |
 | `zotero-bridge library readiness missing-pdf` | List Zotero items missing a PDF attachment | [Open card](commands/library/readiness/missing-pdf.md) |
-| `zotero-bridge library snapshot` | Sync a Zotero library metadata snapshot page | [Open card](commands/library/snapshot.md) |
+| `zotero-bridge library snapshot` | Read a fixed Zotero full-library snapshot page | [Open card](commands/library/snapshot.md) |
 
 Selection check:
 
@@ -220,10 +221,12 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge workflow agent-renew` | Renew an unconsumed agent-run lease | [Open card](commands/workflow/agent-renew.md) |
 | `zotero-bridge workflow agent-result validate` | Validate a local agent result directory against an output contract | [Open card](commands/workflow/agent-result/validate.md) |
 | `zotero-bridge workflow agent-run` | Prepare a self-owned agent workflow handoff bundle | [Open card](commands/workflow/agent-run.md) |
+| `zotero-bridge workflow defaults` | Show the saved workflow provider profile candidate | [Open card](commands/workflow/defaults.md) |
 | `zotero-bridge workflow describe` | Describe workflow selection and workflow options | [Open card](commands/workflow/describe.md) |
 | `zotero-bridge workflow list` | List loaded workflows | [Open card](commands/workflow/list.md) |
 | `zotero-bridge workflow profile describe` | Describe the provider profile contract for one backend | [Open card](commands/workflow/profile/describe.md) |
 | `zotero-bridge workflow profile list` | List configured backend provider profiles | [Open card](commands/workflow/profile/list.md) |
+| `zotero-bridge workflow profile refresh` | Refresh an ACP backend provider catalog | [Open card](commands/workflow/profile/refresh.md) |
 | `zotero-bridge workflow profile validate` | Validate and normalize one backend provider profile | [Open card](commands/workflow/profile/validate.md) |
 | `zotero-bridge workflow queue cancel` | Cancel one still-pending Zotero-managed workflow queue unit | [Open card](commands/workflow/queue/cancel.md) |
 | `zotero-bridge workflow queue list` | List pending Zotero-managed workflow queue units | [Open card](commands/workflow/queue/list.md) |
@@ -314,8 +317,10 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge synthesis insight attention-queue` | Read aggregate graph/artifact/reference attention items | [Open card](commands/synthesis/insight/attention-queue.md) |
 | `zotero-bridge synthesis resolver resolve` | Resolve a topic resolver into a paper set | [Open card](commands/synthesis/resolver/resolve.md) |
 | `zotero-bridge synthesis schema get` | Read Synthesis Layer schema metadata | [Open card](commands/synthesis/schema/get.md) |
+| `zotero-bridge synthesis topic export-research-bundle` | Export one or more Topic research bundles | [Open card](commands/synthesis/topic/export-research-bundle.md) |
 | `zotero-bridge synthesis topic find-by-paper-ref` | Find active topic synthesis topics by paper_ref | [Open card](commands/synthesis/topic/find-by-paper-ref.md) |
 | `zotero-bridge synthesis topic get-context` | Read one topic synthesis context | [Open card](commands/synthesis/topic/get-context.md) |
+| `zotero-bridge synthesis topic get-planning-context` | Read the library-wide topic planning context | [Open card](commands/synthesis/topic/get-planning-context.md) |
 | `zotero-bridge synthesis topic get-report` | Read one topic synthesis report markdown body | [Open card](commands/synthesis/topic/get-report.md) |
 | `zotero-bridge synthesis topic get-review-input` | Read review workflow input from Synthesis | [Open card](commands/synthesis/topic/get-review-input.md) |
 | `zotero-bridge synthesis topic list` | List existing topic synthesis topics | [Open card](commands/synthesis/topic/list.md) |

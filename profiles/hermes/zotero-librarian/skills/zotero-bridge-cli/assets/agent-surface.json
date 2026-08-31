@@ -1,6 +1,6 @@
 {
   "cliSchema": "zotero-bridge.cli.v5",
-  "commandCatalogChecksum": "6be20b273b8441291dab98dac627bf75b306879a25cb497da23d7b68c0a7bc30",
+  "commandCatalogChecksum": "876e21a63483d3f9e9d013505c399705894bf5f4099cf83b49b9b50a795aa7ab",
   "commands": [
     {
       "approvalContract": {
@@ -5293,6 +5293,16 @@
             "description": "Result data owned by library.get_item_attachments.",
             "properties": {
               "attachments": {
+                "items": {
+                  "additionalProperties": true,
+                  "not": {
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  "type": "object",
+                  "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                },
                 "type": "array"
               },
               "hasMore": {
@@ -6237,6 +6247,409 @@
         {
           "kind": "capability",
           "target": "library.search_items"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
+        "scope": "No Zotero UI approval; local filesystem destination rules and remote handle delivery still apply.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "One to 100 Zotero item refs as a JSON array, file path, @file, or '-' for stdin",
+          "id": "items",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "--items",
+          "valueNames": [
+            "JSON_OR_FILE"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Absent or empty destination directory for local profiles; omit for remote profiles",
+          "id": "output_dir",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": false,
+          "takesValue": true,
+          "token": "--output-dir",
+          "valueNames": [
+            "DIR"
+          ]
+        }
+      ],
+      "argv": [
+        "library",
+        "items",
+        "export-research-bundle"
+      ],
+      "argvBindings": [
+        {
+          "kind": "option",
+          "property": "items",
+          "required": true,
+          "takesValue": true,
+          "token": "--items",
+          "valueNames": [
+            "JSON_OR_FILE"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "output-dir",
+          "required": false,
+          "takesValue": true,
+          "token": "--output-dir",
+          "valueNames": [
+            "DIR"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "read",
+      "command": "library items export-research-bundle",
+      "composition": {
+        "constants": {},
+        "mappings": [
+          {
+            "argument": "items",
+            "field": "items",
+            "required": true,
+            "transform": "identity"
+          },
+          {
+            "argument": "output_dir",
+            "field": "output_dir",
+            "required": false,
+            "transform": "path-string"
+          }
+        ]
+      },
+      "danger": "none",
+      "effects": [
+        {
+          "description": "Reads Zotero content and either writes a caller-selected local directory or produces a temporary remote download handle.",
+          "kind": "none",
+          "stateChanged": false
+        }
+      ],
+      "handleTransitions": [
+        {
+          "condition": "Produced only by a remote profile after the ZIP is registered.",
+          "direction": "produce",
+          "handle": "fileId",
+          "lifetime": "short-lived",
+          "required": false
+        }
+      ],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {
+        "items": {
+          "examples": [
+            {
+              "description": "One key-based Zotero item selector.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Replace the example with one to 100 Zotero item refs valid in the target library."
+              ],
+              "value": [
+                {
+                  "key": "ABCD1234",
+                  "libraryId": 1
+                }
+              ]
+            }
+          ],
+          "required": true,
+          "requiredWhen": [],
+          "schema": {
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "integer",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "libraryId": {
+                      "type": [
+                        "integer",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "schemaSource": "composition",
+          "token": "--items"
+        },
+        "output_dir": {
+          "examples": [
+            {
+              "description": "Local bundle destination directory.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Use an absent or empty directory on the Host filesystem for a local profile."
+              ],
+              "value": "research-bundle"
+            }
+          ],
+          "required": false,
+          "requiredWhen": [
+            "Required for connectionMode local; forbidden for connectionMode remote."
+          ],
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "schemaSource": "composition",
+          "token": "--output-dir"
+        }
+      },
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "One to 100 Zotero item refs as a JSON array, file path, @file, or '-' for stdin",
+            "type": "string"
+          },
+          "output-dir": {
+            "description": "Absent or empty destination directory for local profiles; omit for remote profiles",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "library items export-research-bundle",
+        "library",
+        "items",
+        "export-research-bundle",
+        "JSON_OR_FILE",
+        "output_dir",
+        "output-dir",
+        "DIR",
+        "paper research bundle"
+      ],
+      "outputBoundary": {
+        "fileField": "data.delivery.bundle",
+        "strategy": "file"
+      },
+      "pagination": "file",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "integer",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "libraryId": {
+                      "type": [
+                        "integer",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "outputDir": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "output_dir": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Correct invalid selectors or destination state; for a returned fileId, rerun the supplied file download command while the handle remains valid.",
+          "nextCommand": "surface describe",
+          "requiresHandles": [],
+          "stateCheck": "command-result",
+          "when": "Materialization fails, a local destination is not empty, or a remote download is interrupted."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "capability": {
+            "const": "items.export_research_bundle"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "delivery": {
+                "additionalProperties": false,
+                "properties": {
+                  "bundle": {
+                    "type": "object"
+                  },
+                  "bytesWritten": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "downloadCommand": {
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "maximum": 5000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "manifestFile": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "local",
+                      "bridge-download"
+                    ]
+                  },
+                  "outputName": {
+                    "type": "string"
+                  },
+                  "unpackHint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "type": "object"
+              },
+              "manifest_file": {
+                "const": "manifest.json"
+              },
+              "summary": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "papers"
+                  },
+                  "paper_count": {
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "topic_count": {
+                    "const": 0
+                  },
+                  "warning_count": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "paper_count",
+                  "topic_count",
+                  "warning_count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "manifest_file",
+              "summary",
+              "delivery"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "capability",
+          "approval",
+          "data"
+        ],
+        "type": "object"
+      },
+      "summary": "Export one or more papers as a research bundle",
+      "targets": [
+        {
+          "kind": "capability",
+          "target": "items.export_research_bundle"
         }
       ]
     },
@@ -8968,56 +9381,48 @@
               "prerequisites": [
                 "Replace example identifiers and values with inputs valid for the selected Zotero library, workflow, provider, or capability before execution."
               ],
-              "value": {}
+              "value": {
+                "batchSize": 500,
+                "libraryId": 1
+              }
             }
           ],
           "required": false,
           "requiredWhen": [],
           "schema": {
             "additionalProperties": false,
+            "dependentRequired": {
+              "cursor": [
+                "snapshotId"
+              ],
+              "snapshotId": [
+                "cursor"
+              ]
+            },
             "properties": {
-              "collection": {},
-              "collectionId": {
-                "type": [
-                  "number",
-                  "string"
-                ]
-              },
-              "collectionKey": {
-                "type": "string"
-              },
-              "collectionLibraryId": {
-                "type": [
-                  "number",
-                  "string"
-                ]
+              "batchSize": {
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
               },
               "cursor": {
-                "type": "string"
-              },
-              "itemType": {
+                "maxLength": 256,
+                "minLength": 1,
                 "type": "string"
               },
               "libraryId": {
-                "type": [
-                  "number",
-                  "string"
-                ]
-              },
-              "limit": {
                 "minimum": 1,
-                "type": [
-                  "number",
-                  "string"
-                ]
+                "type": "integer"
               },
-              "query": {
-                "type": "string"
-              },
-              "tag": {
+              "snapshotId": {
+                "maxLength": 256,
+                "minLength": 1,
                 "type": "string"
               }
             },
+            "required": [
+              "libraryId"
+            ],
             "type": "object"
           },
           "schemaSource": "target-capability",
@@ -9044,64 +9449,55 @@
       ],
       "outputBoundary": {
         "continuation": [
+          "data.snapshotId",
           "data.nextCursor",
           "data.hasMore",
           "data.returned",
-          "data.total",
-          "data.limit"
+          "data.deliveredItems",
+          "data.deliveredBatches",
+          "data.outcome"
         ],
-        "cursorInput": "cursor",
-        "defaultLimit": 25,
-        "maxLimit": 100,
+        "cursorInput": "query",
+        "defaultLimit": 500,
+        "maxLimit": 1000,
         "section": "data.items",
         "strategy": "cursor"
       },
       "pagination": "cursor",
       "payloadSchema": {
         "additionalProperties": false,
+        "dependentRequired": {
+          "cursor": [
+            "snapshotId"
+          ],
+          "snapshotId": [
+            "cursor"
+          ]
+        },
         "properties": {
-          "collection": {},
-          "collectionId": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "collectionKey": {
-            "type": "string"
-          },
-          "collectionLibraryId": {
-            "type": [
-              "number",
-              "string"
-            ]
+          "batchSize": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
           },
           "cursor": {
-            "type": "string"
-          },
-          "itemType": {
+            "maxLength": 256,
+            "minLength": 1,
             "type": "string"
           },
           "libraryId": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "limit": {
             "minimum": 1,
-            "type": [
-              "number",
-              "string"
-            ]
+            "type": "integer"
           },
-          "query": {
-            "type": "string"
-          },
-          "tag": {
+          "snapshotId": {
+            "maxLength": 256,
+            "minLength": 1,
             "type": "string"
           }
         },
+        "required": [
+          "libraryId"
+        ],
         "type": "object"
       },
       "recovery": [
@@ -9124,17 +9520,366 @@
             "const": "library.sync_snapshot"
           },
           "data": {
-            "additionalProperties": true,
-            "description": "Result data owned by library.sync_snapshot.",
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "not": {
+                  "required": [
+                    "completionEvidence"
+                  ]
+                },
+                "properties": {
+                  "hasMore": {
+                    "const": true
+                  },
+                  "nextCursor": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "const": "active"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "hasMore": {
+                    "const": false
+                  },
+                  "nextCursor": {
+                    "type": "null"
+                  },
+                  "outcome": {
+                    "const": "completed"
+                  }
+                },
+                "required": [
+                  "completionEvidence"
+                ]
+              }
+            ],
             "properties": {
+              "batchIndex": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "batchSize": {
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "completionEvidence": {
+                "additionalProperties": false,
+                "properties": {
+                  "completedAt": {
+                    "type": "string"
+                  },
+                  "contentDigest": {
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "libraryId": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "order": {
+                    "const": "stable_identity"
+                  },
+                  "schema": {
+                    "const": "zotero-agents.library-full-index.v1"
+                  },
+                  "scope": {
+                    "const": "top-level-regular"
+                  },
+                  "snapshotId": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "totalBatches": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "totalItems": {
+                    "maximum": 1000000,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "snapshotId",
+                  "schema",
+                  "libraryId",
+                  "scope",
+                  "totalItems",
+                  "totalBatches",
+                  "order",
+                  "contentDigest",
+                  "completedAt"
+                ],
+                "type": "object"
+              },
+              "deliveredBatches": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "deliveredItems": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "hasMore": {
                 "type": "boolean"
               },
               "items": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "annotationCount": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "attachmentCount": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "collectionRefs": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "key": {
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "libraryId": {
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "libraryId",
+                          "key"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "creators": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "creatorType": {
+                                "type": "string"
+                              },
+                              "firstName": {
+                                "type": "string"
+                              },
+                              "lastName": {
+                                "type": "string"
+                              },
+                              "representation": {
+                                "const": "two_field"
+                              }
+                            },
+                            "required": [
+                              "representation",
+                              "creatorType",
+                              "firstName",
+                              "lastName"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "creatorType": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "representation": {
+                                "const": "single_field"
+                              }
+                            },
+                            "required": [
+                              "representation",
+                              "creatorType",
+                              "name"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "identifiers": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "arxiv": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "doi": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isbn": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "issn": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pmid": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "doi",
+                        "isbn",
+                        "issn",
+                        "arxiv",
+                        "pmid"
+                      ],
+                      "type": "object"
+                    },
+                    "itemType": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "regular"
+                    },
+                    "modifiedAt": {
+                      "type": "string"
+                    },
+                    "noteCount": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "parentRef": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "key": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "libraryId": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "libraryId",
+                            "key"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publicationTitle": {
+                      "type": "string"
+                    },
+                    "ref": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "libraryId": {
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "libraryId",
+                        "key"
+                      ],
+                      "type": "object"
+                    },
+                    "revision": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "const": "active"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "year": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ref",
+                    "kind",
+                    "itemType",
+                    "title",
+                    "parentRef",
+                    "state",
+                    "revision",
+                    "tags",
+                    "collectionRefs",
+                    "creators",
+                    "date",
+                    "year",
+                    "publicationTitle",
+                    "identifiers",
+                    "url",
+                    "noteCount",
+                    "attachmentCount",
+                    "annotationCount",
+                    "modifiedAt"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 1000,
                 "type": "array"
               },
-              "limit": {
-                "minimum": 0,
+              "libraryId": {
+                "minimum": 1,
                 "type": "integer"
               },
               "nextCursor": {
@@ -9143,17 +9888,48 @@
                   "null"
                 ]
               },
+              "order": {
+                "const": "stable_identity"
+              },
+              "outcome": {
+                "enum": [
+                  "active",
+                  "completed"
+                ]
+              },
               "returned": {
                 "minimum": 0,
                 "type": "integer"
               },
-              "total": {
-                "minimum": 0,
-                "type": "integer"
+              "schema": {
+                "const": "zotero-agents.library-full-index.v1"
+              },
+              "scope": {
+                "const": "top-level-regular"
+              },
+              "snapshotId": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
               }
             },
-            "type": "object",
-            "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
+            "required": [
+              "schema",
+              "snapshotId",
+              "libraryId",
+              "scope",
+              "order",
+              "batchSize",
+              "batchIndex",
+              "items",
+              "nextCursor",
+              "hasMore",
+              "returned",
+              "deliveredItems",
+              "deliveredBatches",
+              "outcome"
+            ],
+            "type": "object"
           }
         },
         "required": [
@@ -9163,7 +9939,7 @@
         ],
         "type": "object"
       },
-      "summary": "Sync a Zotero library metadata snapshot page",
+      "summary": "Read a fixed Zotero full-library snapshot page",
       "targets": [
         {
           "kind": "capability",
@@ -10329,6 +11105,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -10708,6 +11506,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -11277,6 +12097,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -11656,6 +12498,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -12135,6 +12999,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -12701,6 +13587,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -13227,6 +14135,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -13809,6 +14739,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -14384,6 +15336,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -14982,6 +15956,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -15528,6 +16524,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -15927,6 +16945,28 @@
           "data": {
             "additionalProperties": true,
             "description": "Result data owned by mutation.execute.",
+            "properties": {
+              "result": {
+                "additionalProperties": true,
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "additionalProperties": true,
+                      "not": {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      "type": "object",
+                      "x-openPropertiesReason": "Attachment metadata is capability-specific, while a private filesystem path from the Zotero computer is forbidden in remote results."
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object",
+                "x-openPropertiesReason": "Mutation operations own result fields, while attachment file access is exposed through issued transfer descriptors."
+              }
+            },
             "type": "object",
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
@@ -21785,8 +22825,33 @@
           "requiredWhen": [],
           "schema": {
             "additionalProperties": true,
+            "properties": {
+              "artifact_types": {
+                "items": {
+                  "enum": [
+                    "digest",
+                    "references",
+                    "citation_analysis",
+                    "literature_score"
+                  ]
+                },
+                "type": "array"
+              },
+              "paper_ref": {
+                "type": "string"
+              },
+              "paper_refs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "run_root": {
+                "type": "string"
+              }
+            },
             "type": "object",
-            "x-openPropertiesReason": "The selected domain service owns this capability input vocabulary; the capability boundary still requires a JSON object."
+            "x-openPropertiesReason": "The selected domain service owns aliases for this capability input vocabulary; the capability boundary still requires a JSON object."
           },
           "schemaSource": "target-capability",
           "token": "--query"
@@ -21818,8 +22883,33 @@
       "pagination": "file",
       "payloadSchema": {
         "additionalProperties": true,
+        "properties": {
+          "artifact_types": {
+            "items": {
+              "enum": [
+                "digest",
+                "references",
+                "citation_analysis",
+                "literature_score"
+              ]
+            },
+            "type": "array"
+          },
+          "paper_ref": {
+            "type": "string"
+          },
+          "paper_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "run_root": {
+            "type": "string"
+          }
+        },
         "type": "object",
-        "x-openPropertiesReason": "The selected domain service owns this capability input vocabulary; the capability boundary still requires a JSON object."
+        "x-openPropertiesReason": "The selected domain service owns aliases for this capability input vocabulary; the capability boundary still requires a JSON object."
       },
       "recovery": [
         {
@@ -21994,8 +23084,44 @@
           "requiredWhen": [],
           "schema": {
             "additionalProperties": true,
+            "properties": {
+              "artifact_types": {
+                "items": {
+                  "enum": [
+                    "digest",
+                    "references",
+                    "citation_analysis",
+                    "literature_score"
+                  ]
+                },
+                "type": "array"
+              },
+              "cursor": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "limit": {
+                "maximum": 100,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "paper_ref": {
+                "type": "string"
+              },
+              "paper_refs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
             "type": "object",
-            "x-openPropertiesReason": "The selected domain service owns this capability input vocabulary; the capability boundary still requires a JSON object."
+            "x-openPropertiesReason": "The selected domain service owns aliases for this capability input vocabulary; the capability boundary still requires a JSON object."
           },
           "schemaSource": "target-capability",
           "token": "--query"
@@ -22037,8 +23163,44 @@
       "pagination": "cursor",
       "payloadSchema": {
         "additionalProperties": true,
+        "properties": {
+          "artifact_types": {
+            "items": {
+              "enum": [
+                "digest",
+                "references",
+                "citation_analysis",
+                "literature_score"
+              ]
+            },
+            "type": "array"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "paper_ref": {
+            "type": "string"
+          },
+          "paper_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object",
-        "x-openPropertiesReason": "The selected domain service owns this capability input vocabulary; the capability boundary still requires a JSON object."
+        "x-openPropertiesReason": "The selected domain service owns aliases for this capability input vocabulary; the capability boundary still requires a JSON object."
       },
       "recovery": [
         {
@@ -22182,8 +23344,30 @@
           "requiredWhen": [],
           "schema": {
             "additionalProperties": true,
+            "properties": {
+              "artifact_types": {
+                "items": {
+                  "enum": [
+                    "digest",
+                    "references",
+                    "citation_analysis",
+                    "literature_score"
+                  ]
+                },
+                "type": "array"
+              },
+              "paper_ref": {
+                "type": "string"
+              },
+              "paper_refs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
             "type": "object",
-            "x-openPropertiesReason": "The selected domain service owns this capability input vocabulary; the capability boundary still requires a JSON object."
+            "x-openPropertiesReason": "The selected domain service owns aliases for this capability input vocabulary; the capability boundary still requires a JSON object."
           },
           "schemaSource": "target-capability",
           "token": "--query"
@@ -22215,8 +23399,30 @@
       "pagination": "file",
       "payloadSchema": {
         "additionalProperties": true,
+        "properties": {
+          "artifact_types": {
+            "items": {
+              "enum": [
+                "digest",
+                "references",
+                "citation_analysis",
+                "literature_score"
+              ]
+            },
+            "type": "array"
+          },
+          "paper_ref": {
+            "type": "string"
+          },
+          "paper_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object",
-        "x-openPropertiesReason": "The selected domain service owns this capability input vocabulary; the capability boundary still requires a JSON object."
+        "x-openPropertiesReason": "The selected domain service owns aliases for this capability input vocabulary; the capability boundary still requires a JSON object."
       },
       "recovery": [
         {
@@ -26464,6 +27670,364 @@
     {
       "approvalContract": {
         "kind": "none",
+        "scope": "No Zotero UI approval; local filesystem destination rules and remote handle delivery still apply.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Stable Topic id; repeat to aggregate multiple Topics",
+          "id": "topic_ids",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": true,
+          "required": true,
+          "takesValue": true,
+          "token": "--topic-id",
+          "valueNames": [
+            "TOPIC_IDS"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Absent or empty destination directory for local profiles; omit for remote profiles",
+          "id": "output_dir",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": false,
+          "takesValue": true,
+          "token": "--output-dir",
+          "valueNames": [
+            "DIR"
+          ]
+        }
+      ],
+      "argv": [
+        "synthesis",
+        "topic",
+        "export-research-bundle"
+      ],
+      "argvBindings": [
+        {
+          "kind": "option",
+          "property": "topic-id",
+          "required": true,
+          "takesValue": true,
+          "token": "--topic-id",
+          "valueNames": [
+            "TOPIC_IDS"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "output-dir",
+          "required": false,
+          "takesValue": true,
+          "token": "--output-dir",
+          "valueNames": [
+            "DIR"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "read",
+      "command": "synthesis topic export-research-bundle",
+      "composition": {
+        "constants": {},
+        "mappings": [
+          {
+            "argument": "topic_ids",
+            "field": "topic_ids",
+            "required": true,
+            "transform": "identity"
+          },
+          {
+            "argument": "output_dir",
+            "field": "output_dir",
+            "required": false,
+            "transform": "path-string"
+          }
+        ]
+      },
+      "danger": "none",
+      "effects": [
+        {
+          "description": "Reads Topic reports and paper digests and either writes a caller-selected local directory or produces a temporary remote download handle.",
+          "kind": "none",
+          "stateChanged": false
+        }
+      ],
+      "handleTransitions": [
+        {
+          "condition": "Produced only by a remote profile after the ZIP is registered.",
+          "direction": "produce",
+          "handle": "fileId",
+          "lifetime": "short-lived",
+          "required": false
+        }
+      ],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {
+        "output_dir": {
+          "examples": [
+            {
+              "description": "Local bundle destination directory.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Use an absent or empty directory on the Host filesystem for a local profile."
+              ],
+              "value": "topic-research-bundle"
+            }
+          ],
+          "required": false,
+          "requiredWhen": [
+            "Required for connectionMode local; forbidden for connectionMode remote."
+          ],
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "schemaSource": "composition",
+          "token": "--output-dir"
+        },
+        "topic_ids": {
+          "examples": [
+            {
+              "description": "Repeated Topic selectors for one aggregate bundle.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Use one to 20 stable Topic ids returned by synthesis topic list."
+              ],
+              "value": [
+                "topic-one",
+                "topic-two"
+              ]
+            }
+          ],
+          "required": true,
+          "requiredWhen": [],
+          "schema": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "schemaSource": "composition",
+          "token": "--topic-id"
+        }
+      },
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "output-dir": {
+            "description": "Absent or empty destination directory for local profiles; omit for remote profiles",
+            "type": "string"
+          },
+          "topic-id": {
+            "description": "Stable Topic id; repeat to aggregate multiple Topics",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "topic-id"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "synthesis topic export-research-bundle",
+        "synthesis",
+        "topic",
+        "export-research-bundle",
+        "topic_ids",
+        "topic-id",
+        "TOPIC_ID",
+        "output_dir",
+        "output-dir",
+        "DIR",
+        "Topic research bundle"
+      ],
+      "outputBoundary": {
+        "fileField": "data.delivery.bundle",
+        "strategy": "file"
+      },
+      "pagination": "file",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "topic_ids"
+            ]
+          },
+          {
+            "required": [
+              "topicIds"
+            ]
+          }
+        ],
+        "properties": {
+          "outputDir": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "output_dir": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "topicIds": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "topic_ids": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Refresh the Topic id or destination state; for a returned fileId, rerun the supplied file download command while the handle remains valid.",
+          "nextCommand": "synthesis topic list",
+          "requiresHandles": [],
+          "stateCheck": "command-result",
+          "when": "A Topic/report cannot be resolved, a local destination is not empty, or a remote download is interrupted."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "capability": {
+            "const": "topics.export_research_bundle"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "delivery": {
+                "additionalProperties": false,
+                "properties": {
+                  "bundle": {
+                    "type": "object"
+                  },
+                  "bytesWritten": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "downloadCommand": {
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "maximum": 5000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "manifestFile": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "local",
+                      "bridge-download"
+                    ]
+                  },
+                  "outputName": {
+                    "type": "string"
+                  },
+                  "unpackHint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "type": "object"
+              },
+              "manifest_file": {
+                "const": "manifest.json"
+              },
+              "summary": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "topics"
+                  },
+                  "paper_count": {
+                    "maximum": 500,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "topic_count": {
+                    "maximum": 20,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "warning_count": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "paper_count",
+                  "topic_count",
+                  "warning_count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "manifest_file",
+              "summary",
+              "delivery"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "capability",
+          "approval",
+          "data"
+        ],
+        "type": "object"
+      },
+      "summary": "Export one or more Topic research bundles",
+      "targets": [
+        {
+          "kind": "capability",
+          "target": "topics.export_research_bundle"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
         "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
         "timing": "none"
       },
@@ -26981,6 +28545,208 @@
         {
           "kind": "capability",
           "target": "topics.get_context"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
+        "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [
+            "input"
+          ],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Read query as inline JSON, a file path, @file, or '-' for stdin",
+          "id": "query",
+          "kind": "option",
+          "longHelp": "Read query. Use inline JSON by default, such as '{\"cursor\":1}'. Use a file path containing JSON, @file syntax, or '-' for stdin only when that input source is intentional. Omit for {}.",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": false,
+          "takesValue": true,
+          "token": "--query",
+          "valueNames": [
+            "JSON_OR_FILE"
+          ]
+        }
+      ],
+      "argv": [
+        "synthesis",
+        "topic",
+        "get-planning-context"
+      ],
+      "argvBindings": [
+        {
+          "kind": "option",
+          "property": "query",
+          "required": false,
+          "takesValue": true,
+          "token": "--query",
+          "valueNames": [
+            "JSON_OR_FILE"
+          ]
+        }
+      ],
+      "binding": "passthrough",
+      "category": "read",
+      "command": "synthesis topic get-planning-context",
+      "composition": null,
+      "danger": "none",
+      "effects": [
+        {
+          "description": "Reads state without changing Zotero-managed data.",
+          "kind": "none",
+          "stateChanged": false
+        }
+      ],
+      "handleTransitions": [],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {
+        "query": {
+          "examples": [
+            {
+              "description": "Minimal JSON shape for --query.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Replace limits with values valid for the active connection profile before execution."
+              ],
+              "value": {}
+            }
+          ],
+          "required": false,
+          "requiredWhen": [],
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "maximum": 5000,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "schemaSource": "target-capability",
+          "token": "--query"
+        }
+      },
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Read query as inline JSON, a file path, @file, or '-' for stdin",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "synthesis topic get-planning-context",
+        "synthesis",
+        "topic",
+        "get-planning-context",
+        "planning",
+        "coverage",
+        "query"
+      ],
+      "outputBoundary": {
+        "fileField": "data.delivery.bundle",
+        "strategy": "file"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Retry the read, then run the returned downloadCommand with the new file handle.",
+          "nextCommand": "file download",
+          "requiresHandles": [],
+          "stateCheck": "command-result",
+          "when": "The registered planning snapshot cannot be downloaded."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "capability": {
+            "const": "topics.get_planning_context"
+          },
+          "data": {
+            "additionalProperties": false,
+            "description": "Planning snapshot summary and registered file delivery owned by topics.get_planning_context.",
+            "properties": {
+              "delivery": {
+                "additionalProperties": false,
+                "properties": {
+                  "bundle": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "downloadCommand": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "bridge-download"
+                    ]
+                  }
+                },
+                "required": [
+                  "mode",
+                  "bundle",
+                  "downloadCommand"
+                ],
+                "type": "object"
+              },
+              "diagnostics": {
+                "additionalProperties": true,
+                "type": "object",
+                "x-openPropertiesReason": "The planning application owns diagnostic fields while the command envelope remains closed."
+              },
+              "summary": {
+                "additionalProperties": true,
+                "type": "object",
+                "x-openPropertiesReason": "The planning application owns bounded summary counters while the command envelope remains closed."
+              }
+            },
+            "required": [
+              "delivery"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "capability",
+          "approval",
+          "data"
+        ],
+        "type": "object"
+      },
+      "summary": "Read the library-wide topic planning context",
+      "targets": [
+        {
+          "kind": "capability",
+          "target": "topics.get_planning_context"
         }
       ]
     },
@@ -29226,6 +30992,126 @@
     {
       "approvalContract": {
         "kind": "none",
+        "scope": "No Zotero UI approval.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Workflow id whose saved provider profile candidate is disclosed",
+          "id": "workflow",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "--workflow",
+          "valueNames": [
+            "WORKFLOW"
+          ]
+        }
+      ],
+      "argv": [
+        "workflow",
+        "defaults"
+      ],
+      "argvBindings": [
+        {
+          "kind": "option",
+          "property": "workflow",
+          "required": true,
+          "takesValue": true,
+          "token": "--workflow",
+          "valueNames": [
+            "WORKFLOW"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "read",
+      "command": "workflow defaults",
+      "composition": null,
+      "danger": "none",
+      "effects": [
+        {
+          "description": "Reads a saved workflow provider profile candidate without authorizing submission.",
+          "kind": "none",
+          "stateChanged": false
+        }
+      ],
+      "handleTransitions": [],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {},
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "workflow": {
+            "description": "Workflow id whose saved provider profile candidate is disclosed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "workflow defaults",
+        "workflow",
+        "defaults",
+        "WORKFLOW"
+      ],
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "workflow": {
+            "description": "Workflow id whose saved provider profile candidate is disclosed",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Inspect the structured error and retry only when retryable is true.",
+          "nextCommand": "surface describe",
+          "requiresHandles": [],
+          "stateCheck": "none",
+          "when": "The read fails or returns incomplete evidence."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "response": {
+            "additionalProperties": true,
+            "description": "Response object returned by POST /bridge/v2/workflows/defaults.",
+            "type": "object",
+            "x-openPropertiesReason": "The workflow defaults endpoint owns the response fields."
+          }
+        },
+        "type": "object",
+        "x-openPropertiesReason": "The endpoint returns a command-specific object."
+      },
+      "summary": "Show the saved workflow provider profile candidate",
+      "targets": [
+        {
+          "kind": "endpoint",
+          "target": "POST /bridge/v2/workflows/defaults"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
         "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
         "timing": "none"
       },
@@ -29688,6 +31574,129 @@
     {
       "approvalContract": {
         "kind": "none",
+        "scope": "No Zotero library write approval; the ACP backend probe may start a provider session.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Configured ACP backend id to probe and refresh",
+          "id": "backend",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "--backend",
+          "valueNames": [
+            "BACKEND"
+          ]
+        }
+      ],
+      "argv": [
+        "workflow",
+        "profile",
+        "refresh"
+      ],
+      "argvBindings": [
+        {
+          "kind": "option",
+          "property": "backend",
+          "required": true,
+          "takesValue": true,
+          "token": "--backend",
+          "valueNames": [
+            "BACKEND"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "write",
+      "command": "workflow profile refresh",
+      "composition": null,
+      "danger": "review",
+      "effects": [
+        {
+          "description": "Refreshes the persisted ACP runtime option catalog for one backend.",
+          "kind": "workflow-control",
+          "stateChanged": true
+        }
+      ],
+      "handleTransitions": [],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {},
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "description": "Configured ACP backend id to probe and refresh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "workflow profile refresh",
+        "workflow",
+        "profile",
+        "refresh",
+        "backend",
+        "BACKEND"
+      ],
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "description": "Configured ACP backend id to probe and refresh",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Inspect the structured refresh error and retry only when retryable is true.",
+          "nextCommand": "workflow profile describe",
+          "requiresHandles": [],
+          "stateCheck": "none",
+          "when": "The probe fails or its result is uncertain."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "response": {
+            "additionalProperties": true,
+            "description": "Response object returned by POST /bridge/v2/workflows/provider-profiles/refresh.",
+            "type": "object",
+            "x-openPropertiesReason": "The ACP refresh endpoint owns the response fields."
+          }
+        },
+        "type": "object",
+        "x-openPropertiesReason": "The endpoint returns a command-specific object."
+      },
+      "summary": "Refresh an ACP backend provider catalog",
+      "targets": [
+        {
+          "kind": "endpoint",
+          "target": "POST /bridge/v2/workflows/provider-profiles/refresh"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
         "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
         "timing": "none"
       },
@@ -29761,14 +31770,6 @@
               "backendId": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "backendType": {
-                "enum": [
-                  "acp",
-                  "skillrunner",
-                  "generic-http",
-                  "pass-through"
-                ]
               },
               "providerOptions": {
                 "additionalProperties": true,
@@ -30866,6 +32867,40 @@
           "conflictsWith": [],
           "defaultValues": [],
           "global": false,
+          "help": "Bind an uploaded opaque file handle to a workflow input resource slot; repeat for multiple files",
+          "id": "input_resource",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": true,
+          "required": false,
+          "takesValue": true,
+          "token": "--input-resource",
+          "valueNames": [
+            "SLOT=FILE_ID"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Request bridge-download delivery for a workflow output resource slot",
+          "id": "output_resource",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": true,
+          "required": false,
+          "takesValue": true,
+          "token": "--output-resource",
+          "valueNames": [
+            "SLOT=bridge-download"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
           "help": "Maximum concurrently admitted units for this native Host queue submission; 0 means unlimited",
           "id": "max_concurrency",
           "kind": "option",
@@ -30936,6 +32971,26 @@
         },
         {
           "kind": "option",
+          "property": "input-resource",
+          "required": false,
+          "takesValue": true,
+          "token": "--input-resource",
+          "valueNames": [
+            "SLOT=FILE_ID"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "output-resource",
+          "required": false,
+          "takesValue": true,
+          "token": "--output-resource",
+          "valueNames": [
+            "SLOT=bridge-download"
+          ]
+        },
+        {
+          "kind": "option",
           "property": "max-concurrency",
           "required": false,
           "takesValue": true,
@@ -30966,6 +33021,13 @@
           "required": false
         },
         {
+          "condition": "Consumed only when supplied through --input-resource after file upload.",
+          "direction": "consume",
+          "handle": "fileId",
+          "lifetime": "one-shot",
+          "required": false
+        },
+        {
           "condition": "Returned when direct admission starts workflow jobs.",
           "direction": "produce",
           "handle": "workflowRunId",
@@ -30978,10 +33040,57 @@
           "handle": "submissionId",
           "lifetime": "response",
           "required": false
+        },
+        {
+          "condition": "Returned in resourceOutputs when a bound output slot is published.",
+          "direction": "produce",
+          "handle": "fileId",
+          "lifetime": "short-lived",
+          "required": false
         }
       ],
       "hiddenFromIntentSearch": false,
       "inputSchemas": {
+        "input_resource": {
+          "examples": [
+            {
+              "description": "Bind one uploaded file to the source slot.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Run file upload first and replace file-example with the returned opaque fileId."
+              ],
+              "value": "source=file-example"
+            }
+          ],
+          "required": false,
+          "requiredWhen": [],
+          "schema": {
+            "description": "One workflow resource slot and opaque handle returned by file upload. Repeat the flag to bind multiple files in order.",
+            "pattern": "^[A-Za-z0-9._-]+=file-[A-Za-z0-9-]+$",
+            "type": "string"
+          },
+          "schemaSource": "inline",
+          "token": "--input-resource"
+        },
+        "output_resource": {
+          "examples": [
+            {
+              "description": "Request bridge-download delivery for the result slot.",
+              "kind": "shape-only",
+              "prerequisites": [],
+              "value": "result=bridge-download"
+            }
+          ],
+          "required": false,
+          "requiredWhen": [],
+          "schema": {
+            "description": "One workflow output slot whose completed artifact is returned as an opaque download descriptor.",
+            "pattern": "^[A-Za-z0-9._-]+=bridge-download$",
+            "type": "string"
+          },
+          "schemaSource": "inline",
+          "token": "--output-resource"
+        },
         "provider_profile": {
           "examples": [
             {
@@ -31001,14 +33110,6 @@
               "backendId": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "backendType": {
-                "enum": [
-                  "acp",
-                  "skillrunner",
-                  "generic-http",
-                  "pass-through"
-                ]
               },
               "providerOptions": {
                 "additionalProperties": true,
@@ -31145,6 +33246,13 @@
           }
         ],
         "properties": {
+          "input-resource": {
+            "description": "Bind an uploaded opaque file handle to a workflow input resource slot; repeat for multiple files",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "max-concurrency": {
             "description": "Maximum concurrently admitted units for this native Host queue submission; 0 means unlimited",
             "type": "string"
@@ -31152,6 +33260,13 @@
           "none": {
             "description": "Submit a no-selection workflow",
             "type": "boolean"
+          },
+          "output-resource": {
+            "description": "Request bridge-download delivery for a workflow output resource slot",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "provider-profile": {
             "description": "Provider profile JSON object with backendId and providerOptions",
@@ -31188,6 +33303,12 @@
         "workflow-options",
         "provider_profile",
         "provider-profile",
+        "input_resource",
+        "input-resource",
+        "SLOT=FILE_ID",
+        "output_resource",
+        "output-resource",
+        "SLOT=bridge-download",
         "max_concurrency",
         "max-concurrency",
         "MAX_CONCURRENCY"
@@ -31199,8 +33320,16 @@
       "payloadSchema": {
         "additionalProperties": false,
         "properties": {
+          "input_resource": {
+            "description": "Repeatable workflow input resource binding in SLOT=FILE_ID form",
+            "type": "string"
+          },
           "max_concurrency": {
             "description": "Maximum concurrently admitted units for this native Host queue submission; 0 means unlimited",
+            "type": "string"
+          },
+          "output_resource": {
+            "description": "Workflow output resource delivery binding in SLOT=bridge-download form",
             "type": "string"
           },
           "provider_profile": {
@@ -31224,6 +33353,13 @@
         "type": "object"
       },
       "recovery": [
+        {
+          "action": "Treat the process-local transfer handle as invalid, upload the input again, and validate fresh bindings before any replacement submission.",
+          "nextCommand": "file upload",
+          "requiresHandles": [],
+          "stateCheck": "none",
+          "when": "An input resource fileId is unavailable after expiry or service restart."
+        },
         {
           "action": "Inspect the active native submission without inventing a workflow run id.",
           "nextCommand": "workflow submission get",
@@ -31291,6 +33427,59 @@
           "queuedUnits": {
             "type": "integer"
           },
+          "resourceOutputs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "contentType": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "downloadCommand": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string"
+                },
+                "fileId": {
+                  "pattern": "^file-[A-Za-z0-9-]+$",
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^sha256:[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "size": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "slotId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sourceKind": {
+                  "const": "workflow-artifact"
+                }
+              },
+              "required": [
+                "slotId",
+                "fileId",
+                "sourceKind",
+                "displayName",
+                "contentType",
+                "createdAt",
+                "expiresAt",
+                "downloadCommand"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "runUrl": {
             "type": "string"
           },
@@ -31326,7 +33515,8 @@
           "workflowId",
           "workflowLabel",
           "admission",
-          "permission"
+          "permission",
+          "resourceOutputs"
         ],
         "type": "object"
       },
@@ -31421,6 +33611,40 @@
           "valueNames": [
             "JSON_OR_FILE"
           ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Validate an uploaded opaque file handle binding; repeat for multiple files",
+          "id": "input_resource",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": true,
+          "required": false,
+          "takesValue": true,
+          "token": "--input-resource",
+          "valueNames": [
+            "SLOT=FILE_ID"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Validate bridge-download delivery for a workflow output resource slot",
+          "id": "output_resource",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": true,
+          "required": false,
+          "takesValue": true,
+          "token": "--output-resource",
+          "valueNames": [
+            "SLOT=bridge-download"
+          ]
         }
       ],
       "argv": [
@@ -31467,6 +33691,26 @@
           "valueNames": [
             "JSON_OR_FILE"
           ]
+        },
+        {
+          "kind": "option",
+          "property": "input-resource",
+          "required": false,
+          "takesValue": true,
+          "token": "--input-resource",
+          "valueNames": [
+            "SLOT=FILE_ID"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "output-resource",
+          "required": false,
+          "takesValue": true,
+          "token": "--output-resource",
+          "valueNames": [
+            "SLOT=bridge-download"
+          ]
         }
       ],
       "binding": "overlay",
@@ -31484,6 +33728,46 @@
       "handleTransitions": [],
       "hiddenFromIntentSearch": false,
       "inputSchemas": {
+        "input_resource": {
+          "examples": [
+            {
+              "description": "Validate one uploaded file binding.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Run file upload first and replace file-example with the returned opaque fileId."
+              ],
+              "value": "source=file-example"
+            }
+          ],
+          "required": false,
+          "requiredWhen": [],
+          "schema": {
+            "description": "One workflow resource slot and opaque handle returned by file upload. Repeat the flag to validate multiple files in order.",
+            "pattern": "^[A-Za-z0-9._-]+=file-[A-Za-z0-9-]+$",
+            "type": "string"
+          },
+          "schemaSource": "inline",
+          "token": "--input-resource"
+        },
+        "output_resource": {
+          "examples": [
+            {
+              "description": "Validate bridge-download delivery for the result slot.",
+              "kind": "shape-only",
+              "prerequisites": [],
+              "value": "result=bridge-download"
+            }
+          ],
+          "required": false,
+          "requiredWhen": [],
+          "schema": {
+            "description": "One workflow output slot requesting bridge-download delivery.",
+            "pattern": "^[A-Za-z0-9._-]+=bridge-download$",
+            "type": "string"
+          },
+          "schemaSource": "inline",
+          "token": "--output-resource"
+        },
         "selection": {
           "examples": [
             {
@@ -31603,9 +33887,23 @@
           }
         ],
         "properties": {
+          "input-resource": {
+            "description": "Validate an uploaded opaque file handle binding; repeat for multiple files",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "none": {
             "description": "Validate a no-selection workflow",
             "type": "boolean"
+          },
+          "output-resource": {
+            "description": "Validate bridge-download delivery for a workflow output resource slot",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "selection": {
             "description": "Workflow selection item refs as a JSON array, file path, @file, or '-' for stdin",
@@ -31635,7 +33933,13 @@
         "none",
         "NONE",
         "workflow_options",
-        "workflow-options"
+        "workflow-options",
+        "input_resource",
+        "input-resource",
+        "SLOT=FILE_ID",
+        "output_resource",
+        "output-resource",
+        "SLOT=bridge-download"
       ],
       "outputBoundary": {
         "strategy": "fixed"
@@ -31644,6 +33948,14 @@
       "payloadSchema": {
         "additionalProperties": false,
         "properties": {
+          "input_resource": {
+            "description": "Repeatable workflow input resource binding in SLOT=FILE_ID form",
+            "type": "string"
+          },
+          "output_resource": {
+            "description": "Workflow output resource delivery binding in SLOT=bridge-download form",
+            "type": "string"
+          },
           "selection": {
             "description": "Workflow selection item refs as a JSON array, file path, @file, or '-' for stdin",
             "type": "string"
