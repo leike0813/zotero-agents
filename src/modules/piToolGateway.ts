@@ -80,6 +80,8 @@ export type PiGatewayExecution = {
 
 export type PiGatewayPreflightContext = {
   signal: AbortSignal;
+  /** Trusted grants admitted for this call, never model-supplied arguments. */
+  authorizedKeys?: readonly string[];
   onUpdate: (update: JsonValue) => void;
   callId?: string;
   sourceTurnId?: string;
@@ -143,6 +145,7 @@ export type PiGatewayToolDefinition = {
     context: {
       signal: AbortSignal;
       onUpdate: (update: JsonValue) => void;
+      authorizedKeys?: readonly string[];
       callId?: string;
       sourceTurnId?: string;
       trackPhysical?: (settlement: Promise<PiPhysicalSettlement>) => void;
@@ -234,7 +237,6 @@ export type PiGatewayPendingCall = {
 export type PiGatewayTurnInput = {
   owner: PiGatewayAttemptReceipt["owner"];
   turnId: string;
-  hiddenCatalogDigest?: string;
   definitions: PiGatewayToolDefinition[];
   policy: PiGatewayPolicy;
   runtimeCapability: { identity: string; availableCapabilityIds: string[] };
@@ -647,6 +649,9 @@ export async function freezePiToolGatewayTurn(
       minimumEffects: [...definition.minimumEffects].sort(),
       maxResultBytes: definition.maxResultBytes,
       batchMode: definition.batchMode || "ordinary",
+      timeLimitMs:
+        definition.timeLimitMs ??
+        piGatewayToolDeadline(definition.deadlineCategory || "ordinary"),
       requiresForegroundConversation:
         !!definition.requiresForegroundConversation,
       ...(definition.identityDigest
@@ -717,15 +722,8 @@ export async function freezePiToolGatewayTurn(
       schema,
     })),
   );
-  if (
-    input.hiddenCatalogDigest !== undefined &&
-    (typeof input.hiddenCatalogDigest !== "string" ||
-      !/^sha256:[a-f0-9]+$/i.test(input.hiddenCatalogDigest))
-  )
-    throw new Error("pi_gateway_catalog_identity_invalid");
   const catalogDigest = await digest({
     definitions: visible.map(({ descriptorDigest }) => descriptorDigest),
-    hiddenCatalogDigest: input.hiddenCatalogDigest || null,
   });
   const catalog = Object.freeze({ digest: catalogDigest, tools });
   const envelopeDigest = await digest(policy as unknown as JsonValue);
@@ -1211,6 +1209,7 @@ export async function freezePiToolGatewayTurn(
         const dispatched = plan
           ? plan.execute({
               signal,
+              authorizedKeys: Object.freeze([...claims.authorizationKeys]),
               callId: call.callId,
               sourceTurnId,
               onUpdate,
@@ -1218,6 +1217,7 @@ export async function freezePiToolGatewayTurn(
             })
           : definition.execute(call.arguments, {
               signal,
+              authorizedKeys: Object.freeze([...claims.authorizationKeys]),
               callId: call.callId,
               sourceTurnId,
               onUpdate,

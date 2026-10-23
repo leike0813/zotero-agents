@@ -304,14 +304,13 @@ export function samePiInput(
   );
 }
 
-export async function appendPiTranscript(
+async function appendPiTranscript(
   ref: PiOwnerRef,
   input: PiTranscriptInput,
-  root?: string,
+  root: string | undefined,
+  inspection: PiInspection,
 ) {
   validatePiEntryInput(input);
-  // ponytail: Full integrity scan on append is O(history); use a validated tail checkpoint if large owners need higher throughput.
-  const inspection = await inspectPiTranscript(ref, root);
   if (inspection.status !== "valid")
     throw new Error(`pi_transcript_${inspection.status}`);
   const existing = inspection.entries.find(
@@ -459,15 +458,15 @@ export async function readPiTranscriptPage(
   return { entries, nextCursor, total: rows.length };
 }
 
-export async function appendPiTranscriptBatch(
+async function appendPiTranscriptBatch(
   ref: PiOwnerRef,
   inputs: PiTranscriptInput[],
-  root?: string,
+  root: string | undefined,
+  inspection: PiInspection,
 ) {
   if (!Array.isArray(inputs) || inputs.length === 0)
     throw new Error("pi_batch_empty");
   for (const input of inputs) validatePiEntryInput(input);
-  const inspection = await inspectPiTranscript(ref, root);
   if (inspection.status !== "valid")
     throw new Error(`pi_transcript_${inspection.status}`);
   const inBatch = new Set<string>();
@@ -535,6 +534,71 @@ export async function appendPiTranscriptBatch(
   return { entries: processed, inspection };
 }
 
+/** The validated history and append capabilities live only inside this owner lock. */
+export function withPiTranscriptWrite<T>(
+  ref: PiOwnerRef,
+  root: string | undefined,
+  work: (transaction: {
+    inspect: () => Promise<PiInspection>;
+    append: (input: PiTranscriptInput) => ReturnType<typeof appendPiTranscript>;
+    appendBatch: (
+      inputs: PiTranscriptInput[],
+    ) => ReturnType<typeof appendPiTranscriptBatch>;
+    updateIndex: () => Promise<void>;
+  }) => Promise<T>,
+) {
+  return withPiOwnerWrite(ref, root, async () => {
+    let inspectionPromise: Promise<PiInspection> | undefined;
+    let priorRows = "";
+    let priorCount = 0;
+    let active = true;
+    const assertActive = () => {
+      if (!active) throw new Error("pi_write_transaction_closed");
+    };
+    const inspect = () => {
+      assertActive();
+      return (inspectionPromise ??= inspectPiTranscript(ref, root).then(
+        (inspection) => {
+          priorRows = inspection.index
+            .map((row) => `${JSON.stringify(row)}\n`)
+            .join("");
+          priorCount = inspection.index.length;
+          return inspection;
+        },
+      ));
+    };
+    try {
+      return await work({
+        inspect,
+        append: async (input) =>
+          appendPiTranscript(ref, input, root, await inspect()),
+        appendBatch: async (inputs) =>
+          appendPiTranscriptBatch(ref, inputs, root, await inspect()),
+        updateIndex: async () => {
+          assertActive();
+          const inspection = await inspect();
+          const path = piOwnerPaths(ref, root).index;
+          let prior: string | undefined;
+          try {
+            prior = await readRuntimeTextFile(path);
+          } catch {
+            /* Rebuild missing projections. */
+          }
+          if (prior !== priorRows) return rebuildPiIndex(ref, inspection, root);
+          const added = inspection.index.slice(priorCount);
+          if (added.length)
+            await appendRuntimeTextFile(
+              path,
+              added.map((row) => `${JSON.stringify(row)}\n`).join(""),
+            );
+        },
+      });
+    } finally {
+      active = false;
+    }
+  });
+}
+
 export async function readPiVisibleTranscriptPage(
   ref: PiOwnerRef,
   options: { cursor?: number; limit?: number } = {},
@@ -554,17 +618,32 @@ export async function readPiVisibleTranscriptPage(
     throw new Error("pi_page_invalid");
   // Page-first, tail-first: an unspecified cursor lands on the newest page,
   // computed from the index alone (no bodies read) before one bounded read.
-  const cursor = options.cursor ?? Math.max(0, visible.length - limit);
+  let cursor = options.cursor ?? visible.length;
   if (!Number.isSafeInteger(cursor) || cursor < 0)
     throw new Error("pi_page_invalid");
-  const selected: IndexRow[] = [];
+  let end = cursor;
   let bytes = 0;
-  for (const row of visible.slice(cursor, cursor + limit)) {
-    if (bytes + row.length > MAX_PAGE_BYTES) break;
-    selected.push(row);
-    bytes += row.length;
+  if (options.cursor === undefined) {
+    while (cursor > 0 && end - cursor < limit) {
+      const row = visible[cursor - 1];
+      if (bytes + row.length > MAX_PAGE_BYTES) break;
+      cursor -= 1;
+      bytes += row.length;
+    }
+  } else {
+    while (end < visible.length && end - cursor < limit) {
+      const row = visible[end];
+      if (bytes + row.length > MAX_PAGE_BYTES) break;
+      end += 1;
+      bytes += row.length;
+    }
   }
-  if (cursor < visible.length && selected.length === 0)
+  const selected = visible.slice(cursor, end);
+  if (
+    selected.length === 0 &&
+    ((options.cursor === undefined && visible.length > 0) ||
+      cursor < visible.length)
+  )
     throw new Error("pi_page_entry_too_large");
   const text = await readRuntimeTextRanges(
     piOwnerPaths(ref, root).log,

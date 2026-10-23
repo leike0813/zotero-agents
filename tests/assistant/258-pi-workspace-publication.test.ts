@@ -294,6 +294,59 @@ describe("Pi Conversation workspace publication", function () {
     await coordinator.dispose();
   });
 
+  it("offers only the selected model's supported reasoning levels", async function () {
+    const priorConfig = getPref("piProviderConfigurationJson");
+    setPref("piProviderConfigurationJson", "");
+    savePiModelFixture(
+      {
+        id: "deterministic",
+        label: "Fixture",
+        provider: "openai",
+        modelId: "gpt-mapped",
+        authVariant: "api-key",
+        credentialRef: "key",
+        enabled: true,
+      },
+      {
+        models: [
+          {
+            provider: "openai",
+            id: "gpt-mapped",
+            name: "Mapped",
+            api: "openai-responses",
+            baseUrl: "https://api.openai.com/v1",
+            contextWindow: 32000,
+            maxTokens: 2048,
+            input: ["text"],
+            supportsTools: true,
+            reasoning: ["off", "low", "high"],
+            thinkingLevelMap: { low: null },
+            source: "bundled" as const,
+          },
+        ],
+      },
+    );
+    const coordinator = createCoordinator();
+    const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+    try {
+      await coordinator.create();
+      const regions = await adapter.readOwnerRegions({
+        owner: createPiConversationWorkspaceOwner(coordinator.selectedId!),
+        kinds: ["composer"],
+      });
+      const reasoning = regions.composer!.runtimeOptions.reasoningEffort;
+      assert.deepEqual(
+        reasoning.options.map((option) => option.optionId),
+        ["off", "high"],
+      );
+      assert.equal(reasoning.selectedOptionId, "off");
+      assert.isTrue(reasoning.enabled);
+    } finally {
+      await coordinator.dispose();
+      setPref("piProviderConfigurationJson", priorConfig as string);
+    }
+  });
+
   it("maps live transcript deltas and reads the canonical page first", async function () {
     const coordinator = createCoordinator("Streamed answer");
     const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
@@ -1129,6 +1182,75 @@ describe("Pi Skill Run workspace publication", function () {
       const terminal = await composerFor("succeeded");
       assert.isFalse(terminal.runtimeOptions.model.enabled);
       assert.equal(terminal.reply.status, "disabled");
+    } finally {
+      setPref("piProviderConfigurationJson", priorConfig as string);
+    }
+  });
+
+  it("offers only the selected model's supported reasoning levels", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const result = await coordinator.execute(request());
+    const original = await coordinator.readModel(result.requestId);
+    const mutable = coordinator as unknown as {
+      readModel: (requestId: string) => Promise<unknown>;
+    };
+    mutable.readModel = async () => ({
+      ...original,
+      status: "suspended",
+      model: { ...MODEL, configurationId: "surface-fixture" },
+    });
+    const priorConfig = getPref("piProviderConfigurationJson");
+    setPref("piProviderConfigurationJson", "");
+    savePiModelFixture(
+      {
+        id: "surface-fixture",
+        label: "Fixture",
+        provider: "openai",
+        modelId: "gpt-mapped",
+        authVariant: "api-key",
+        credentialRef: "key",
+        enabled: true,
+      },
+      {
+        models: [
+          {
+            provider: "openai",
+            id: "gpt-mapped",
+            name: "Mapped",
+            api: "openai-responses",
+            baseUrl: "https://api.openai.com/v1",
+            contextWindow: 32000,
+            maxTokens: 2048,
+            input: ["text"],
+            supportsTools: true,
+            reasoning: ["off", "low", "high"],
+            thinkingLevelMap: { low: null },
+            source: "bundled" as const,
+          },
+        ],
+      },
+    );
+    try {
+      const regions = await adapter.readOwnerRegions({
+        owner: createPiSkillRunsWorkspaceOwner(result.requestId),
+        kinds: ["composer"],
+      });
+      const reasoning = regions.composer!.runtimeOptions.reasoningEffort;
+      assert.deepEqual(
+        reasoning.options.map((option) => option.optionId),
+        ["off", "high"],
+      );
+      assert.equal(reasoning.selectedOptionId, "off");
+      assert.isTrue(reasoning.enabled);
     } finally {
       setPref("piProviderConfigurationJson", priorConfig as string);
     }

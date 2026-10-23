@@ -796,6 +796,24 @@ describe("Pi provider configuration", function () {
     );
   });
 
+  it("projects only the reasoning levels the selected model declares and maps", function () {
+    const mapped = {
+      ...model,
+      id: "gpt-mapped",
+      name: "Mapped",
+      reasoning: ["off", "low", "high"] as const,
+      thinkingLevelMap: { low: null },
+    };
+    upsertPiProviderConnection(connection({ credentialRef: "key-a" }));
+    upsertPiModelConfiguration(card({ modelId: "gpt-mapped" }), {
+      models: [mapped],
+    });
+    assert.deepEqual(listPiModelConfigurationChoices()[0].reasoning, [
+      "off",
+      "high",
+    ]);
+  });
+
   it("projects execution capability instead of guessing from a provider name", function () {
     assert.deepEqual(getPiProviderConnectionSupport({ provider: "openai" }), {
       supported: true,

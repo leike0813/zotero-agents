@@ -416,6 +416,35 @@ describe("Pi Tool Gateway shared behavior", function () {
     }
   });
 
+  it("invalidates approval when effective execution deadline changes", async function () {
+    const item = fixture({
+      classify: () => ({
+        effects: ["bounded-read", "workspace-mutation"],
+        authorizationKeys: ["write"],
+        resourceKeys: ["file:p"],
+        cost: 1,
+      }),
+    });
+    const first = await turn([item.definition], {
+      policy: { authorizedEffects: ["bounded-read"] },
+    });
+    const pending = (
+      await first.executeBatch([
+        { callId: "deadline", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).pending[0];
+    assert.isDefined(pending);
+    const second = await turn([{ ...item.definition, timeLimitMs: 1000 }], {
+      turnId: "turn-two",
+      policy: { authorizedEffects: ["bounded-read"] },
+    });
+    assert.equal(
+      (await second.continueCall(pending, "approve")).result.status,
+      "permission_required",
+    );
+    assert.equal(item.executions(), 0);
+  });
+
   it("binds hidden MCP catalog identity and admits external mutation as its own effect", async function () {
     const item = fixture({
       execute: async () => ({
@@ -430,38 +459,42 @@ describe("Pi Tool Gateway shared behavior", function () {
         cost: 1,
       }),
     });
-    const first = await turn([item.definition], {
-      hiddenCatalogDigest: "sha256:aaaa",
-      policy: {
-        systemAllowedEffects: [
-          "bounded-read",
-          "external-egress",
-          "external-mutation",
-        ],
-        authorizedEffects: [
-          "bounded-read",
-          "external-egress",
-          "external-mutation",
-        ],
-        authorizedKeys: ["mcp:source"],
+    const first = await turn(
+      [{ ...item.definition, identityDigest: "sha256:aaaa" }],
+      {
+        policy: {
+          systemAllowedEffects: [
+            "bounded-read",
+            "external-egress",
+            "external-mutation",
+          ],
+          authorizedEffects: [
+            "bounded-read",
+            "external-egress",
+            "external-mutation",
+          ],
+          authorizedKeys: ["mcp:source"],
+        },
       },
-    });
-    const second = await turn([item.definition], {
-      hiddenCatalogDigest: "sha256:bbbb",
-      policy: {
-        systemAllowedEffects: [
-          "bounded-read",
-          "external-egress",
-          "external-mutation",
-        ],
-        authorizedEffects: [
-          "bounded-read",
-          "external-egress",
-          "external-mutation",
-        ],
-        authorizedKeys: ["mcp:source"],
+    );
+    const second = await turn(
+      [{ ...item.definition, identityDigest: "sha256:bbbb" }],
+      {
+        policy: {
+          systemAllowedEffects: [
+            "bounded-read",
+            "external-egress",
+            "external-mutation",
+          ],
+          authorizedEffects: [
+            "bounded-read",
+            "external-egress",
+            "external-mutation",
+          ],
+          authorizedKeys: ["mcp:source"],
+        },
       },
-    });
+    );
     assert.notEqual(first.catalog.digest, second.catalog.digest);
     const result = await first.executeBatch([
       { callId: "mcp", name: "fixture_read", arguments: { path: "p" } },

@@ -23,9 +23,7 @@ import type {
   PiGatewayEffect,
   PiGatewayExecution,
   PiGatewayToolDefinition,
-  PiGatewayTurnInput,
 } from "./piToolGateway";
-import { freezePiToolGatewayTurn } from "./piToolGateway";
 import type { PiPhysicalSettlement } from "./piRuntimeLifecycle";
 import type { JsonValue } from "../workflows/types";
 
@@ -555,6 +553,7 @@ export function piMcpGatewayDefinitions(
   });
   const proxy: PiGatewayToolDefinition = {
     capabilityId: "mcp.proxy",
+    identityDigest: catalog.digest,
     name: "mcp",
     description: "Search, describe, or call admitted MCP tools",
     schema: {
@@ -636,19 +635,4 @@ export function piMcpGatewayDefinitions(
     },
   };
   return [proxy];
-}
-
-export function freezePiMcpGatewayTurn(
-  catalog: PiMcpTurnCatalog,
-  runtime: ReturnType<typeof createPiMcpToolSources>,
-  input: Omit<PiGatewayTurnInput, "hiddenCatalogDigest">,
-) {
-  return freezePiToolGatewayTurn({
-    ...input,
-    definitions: [
-      ...input.definitions,
-      ...piMcpGatewayDefinitions(catalog, runtime),
-    ],
-    hiddenCatalogDigest: catalog.digest,
-  });
 }

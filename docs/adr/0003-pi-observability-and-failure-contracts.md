@@ -19,6 +19,12 @@ Runtime audit evidence never duplicates prompts, literature content, tool payloa
 
 ## Failure core
 
+Runtime canonical event callbacks are awaited execution barriers. Synchronous and asynchronous failures stop further Provider/tool dispatch; even failure to persist the terminal leaves exactly one observable, sanitized `persistence_failed` result. Best-effort audit and UI notifications are separate from this barrier. The common owner turn recorder commits invocation, assistant/thought and incomplete-visible facts before owners publish their projections.
+
+Late tool settlement callbacks propagate canonical write failures to the Gateway, which retains unknown physical holds until recovery can establish durable evidence. Executor completion alone cannot release capacity when its required evidence failed to commit.
+
+Every physical Provider retry settles the preceding invocation evidence before requesting another durable invocation reservation. Retry and ordinary dispatch share the invocation limit and remaining turn lease. ChatGPT quota suspension and authentication failures retain their declared non-retryable codes through the shared model failure policy.
+
 One observed failure gets one `PiFailureCore` (`src/shared/piFailureContract.ts`): a `failureId`, an `origin`, a `code`, a `category`, a `retryable` flag and an optional `effectCertainty`. The owning module commits it to its own canonical transcript; every higher projection — turn, owner, audit, export — references the same `failureId` rather than re-classifying or re-describing the cause. A core carries no message, stack, exception cause, credential or free-form detail, so a failure propagated upward can never smuggle private content into a new surface.
 
 Classification and severity come from one `POLICY` table. A code that table has not seen is a gap in the table, not a benign event: it resolves to `error` severity, `execution` category, non-retryable, and never degrades to info. Effect certainty describes what already happened (`not_started`, `not_applicable`, `settled`, `unknown`) and is independent of the cause, so `tool_effect_unknown` and `recovery_required` stay effect/recovery states rather than failure causes.

@@ -408,58 +408,62 @@ describe("Pi Skill Run integration", function () {
     );
   });
 
-  it("persists provider incomplete text as visible history on a failed run", async function () {
-    const base = createPiTextProviderSource({
-      steps: [{ text: "unfinished response" }],
-    });
-    const coordinator = createPiSkillRunCoordinator({
-      root,
-      prepare,
-      resolveModel: async () => model,
-      definitions: async () => [],
-      execution: () => ({
-        model: base.model,
-        source: async (request) => {
-          const stream = createAssistantMessageEventStream();
-          request.onProviderTerminal?.({
-            status: "incomplete",
-            reason: "max_output_tokens",
-          });
-          for await (const event of await base.source(request))
-            if (event.type === "done")
-              stream.push({
-                type: "error",
-                reason: "error",
-                error: {
-                  ...event.message,
-                  stopReason: "error",
-                  errorMessage: "provider_stream_error",
-                },
-              });
-            else stream.push(event);
-          return stream;
-        },
-      }),
-    });
-
-    const result = await coordinator.execute(request());
-    assert.equal(result.status, "failed");
-    const entries = (
-      await inspectPiOwner(
-        { kind: "skill_run", ownerId: result.requestId },
+  for (const terminal of ["incomplete", "failed", "disconnected"] as const)
+    it(`persists provider ${terminal} text as visible history on a failed run`, async function () {
+      const base = createPiTextProviderSource({
+        steps: [{ text: "unfinished response" }],
+      });
+      const coordinator = createPiSkillRunCoordinator({
         root,
-      )
-    ).entries;
-    const incomplete = entries.find(
-      (entry) =>
-        entry.kind === "message" &&
-        (entry.payload as { status?: string }).status === "incomplete-visible",
-    );
-    assert.equal(
-      (incomplete?.payload as { text?: string } | undefined)?.text,
-      "unfinished response",
-    );
-  });
+        prepare,
+        resolveModel: async () => model,
+        definitions: async () => [],
+        execution: () => ({
+          model: base.model,
+          source: async (request) => {
+            const stream = createAssistantMessageEventStream();
+            if (terminal !== "disconnected")
+              request.onProviderTerminal?.(
+                terminal === "incomplete"
+                  ? { status: "incomplete", reason: "max_output_tokens" }
+                  : { status: "failed", code: "provider_response_failed" },
+              );
+            for await (const event of await base.source(request))
+              if (event.type === "done")
+                stream.push({
+                  type: "error",
+                  reason: "error",
+                  error: {
+                    ...event.message,
+                    stopReason: "error",
+                    errorMessage: "provider_stream_error",
+                  },
+                });
+              else stream.push(event);
+            return stream;
+          },
+        }),
+      });
+
+      const result = await coordinator.execute(request());
+      assert.equal(result.status, "failed");
+      const entries = (
+        await inspectPiOwner(
+          { kind: "skill_run", ownerId: result.requestId },
+          root,
+        )
+      ).entries;
+      const incomplete = entries.find(
+        (entry) =>
+          entry.kind === "message" &&
+          (entry.payload as { status?: string }).status ===
+            "incomplete-visible",
+      );
+      assert.equal(
+        (incomplete?.payload as { text?: string } | undefined)?.text,
+        "unfinished response",
+      );
+    });
 
   it("restores field-level usage presence by purpose without repricing history", async function () {
     const coordinator = createPiSkillRunCoordinator({
@@ -1920,6 +1924,87 @@ describe("Pi Skill Run integration", function () {
       started.map((item) => item?.catalogRevision),
       ["catalog-1", "catalog-2"],
     );
+    await coordinator.dispose();
+  });
+
+  it("validates a selection before persisting it and refreshes the displayed model", async function () {
+    let requestId = "";
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async (selection) => {
+        if (selection?.reasoning === "max")
+          throw new Error("Unsupported Pi reasoning level");
+        return {
+          ...model,
+          configurationId: selection?.configurationId || model.configurationId,
+          modelId:
+            selection?.configurationId === "next-card"
+              ? "next-model"
+              : model.modelId,
+          reasoning: selection?.reasoning || model.reasoning,
+        };
+      },
+      definitions: async () => [],
+      execution: () => {
+        const execution = createPiTextProviderSource({
+          steps: [{ text: "pending" }],
+        });
+        return {
+          model: execution.model,
+          source: async (input) => {
+            release();
+            await new Promise<void>((resolve) =>
+              input.signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+            return execution.source(input);
+          },
+        };
+      },
+    });
+    const args = request();
+    args.onProgress = (event) => {
+      if (event.type === "request-created") requestId = String(event.requestId);
+    };
+    const running = coordinator.execute(args);
+    await entered;
+    await coordinator.interrupt(requestId);
+    assert.equal((await running).status, "deferred");
+
+    const selections = async () =>
+      (
+        await inspectPiOwner({ kind: "skill_run", ownerId: requestId }, root)
+      ).entries
+        .filter((entry) => entry.kind === "skill_run_selection")
+        .map((entry) => entry.payload);
+    const before = await selections();
+    try {
+      await coordinator.setReasoning(requestId, "max");
+      assert.fail("an unsupported level must be refused before persistence");
+    } catch (error) {
+      assert.include(String(error), "reasoning");
+    }
+    assert.deepEqual(await selections(), before);
+    assert.equal(
+      (await coordinator.readModel(requestId)).model?.reasoning,
+      "off",
+    );
+
+    await coordinator.setReasoning(requestId, "high");
+    assert.equal(
+      (await coordinator.readModel(requestId)).model?.reasoning,
+      "high",
+    );
+    await coordinator.setModel(requestId, { configurationId: "next-card" });
+    const refreshed = await coordinator.readModel(requestId);
+    assert.equal(refreshed.model?.configurationId, "next-card");
+    assert.equal(refreshed.model?.modelId, "next-model");
     await coordinator.dispose();
   });
 });

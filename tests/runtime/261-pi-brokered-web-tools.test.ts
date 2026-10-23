@@ -732,6 +732,59 @@ describe("Pi Brokered Web Tools", function () {
     assert.equal(dispatched, 0);
   });
 
+  it("keeps local-network approval on each duplicate fetch call", async function () {
+    const origins: (string | undefined)[] = [];
+    const service = createPiBrokeredWebTools({
+      inspect: async () => ({
+        origin: "http://127.0.0.1",
+        location: "loopback",
+      }),
+      request: async (input) => {
+        origins.push(input.localNetworkApprovedOrigin);
+        return {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+          body: new TextEncoder().encode("ok"),
+        };
+      },
+    });
+    const definitions = service.definitions(
+      await service.freezeForTurn(),
+      async () => {},
+    );
+    const gateway = await freezePiToolGatewayTurn({
+      owner: { kind: "conversation", ownerId: "local-fetch" },
+      turnId: "turn",
+      definitions,
+      runtimeCapability: {
+        identity: "fixture",
+        availableCapabilityIds: ["web.fetch"],
+      },
+      policy: {
+        mode: "automatic",
+        systemAllowedEffects: ["external-egress", "local-network"],
+        authorizedEffects: ["external-egress", "local-network"],
+        authorizedKeys: ["network:http://127.0.0.1"],
+        maxCalls: 2,
+        maxConcurrent: 2,
+        maxCost: 2,
+      },
+      hooks: {
+        recordStarted: async () => {},
+        recordReceipt: async () => {},
+        recordPermission: async () => {},
+      },
+    });
+    await gateway.executeBatch(
+      ["one", "two"].map((callId) => ({
+        callId,
+        name: "web_fetch",
+        arguments: { url: "http://127.0.0.1/" },
+      })),
+    );
+    assert.deepEqual(origins, ["http://127.0.0.1", "http://127.0.0.1"]);
+  });
+
   it("settles cancellation while a dispatched source is silent without starting fallback", async function () {
     const controller = new AbortController();
     const attempts: any[] = [];

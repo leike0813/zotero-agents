@@ -185,6 +185,10 @@ export function createPiConversationWorkspaceSurfaceAdapter(
         usageSummary.owner.unknownInvocations === 0
           ? usageSummary.owner.knownSubtotal
           : null;
+      const modelChoices = listPiModelConfigurationChoices();
+      const selectedChoice = modelChoices.find(
+        (item) => item.id === model.model?.configurationId,
+      );
       const replyable =
         model.lifecycle === "active" &&
         ["idle", "failed"].includes(model.status) &&
@@ -298,16 +302,17 @@ export function createPiConversationWorkspaceSurfaceAdapter(
             runtimeOptions: {
               mode: optionGroup([], undefined),
               model: optionGroup(
-                listPiModelConfigurationChoices().map((item) => ({
+                modelChoices.map((item) => ({
                   id: item.id,
                   name: item.label,
                 })),
                 model.model?.configurationId,
               ),
               reasoningEffort: optionGroup(
-                ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(
-                  (id) => ({ id, name: id }),
-                ),
+                (selectedChoice?.reasoning ?? []).map((id) => ({
+                  id,
+                  name: id,
+                })),
                 model.model?.reasoning,
               ),
             },

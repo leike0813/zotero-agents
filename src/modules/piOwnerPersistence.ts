@@ -52,8 +52,7 @@ import {
   type PiSkillRunReservationScalars,
 } from "./pluginStateStore";
 import {
-  appendPiTranscriptBatch,
-  appendPiTranscript,
+  withPiTranscriptWrite,
   createPiTranscript,
   inspectPiTranscript,
   piOwnerPaths,
@@ -302,9 +301,10 @@ async function project(
   ref: PiOwnerRef,
   inspection: PiInspection,
   root?: string,
+  updateIndex?: () => Promise<void>,
 ): Promise<"ready" | "pending"> {
   try {
-    await rebuildPiIndex(ref, inspection, root);
+    await (updateIndex ? updateIndex() : rebuildPiIndex(ref, inspection, root));
     const updatedAt =
       inspection.entries.at(-1)?.createdAt || inspection.header!.createdAt;
     const skillRun =
@@ -353,11 +353,11 @@ export async function appendPiOwnerEntry(
   input: PiTranscriptInput,
   root?: string,
 ) {
-  return withPiOwnerWrite(ref, root, async () => {
-    const { entry, inspection } = await appendPiTranscript(ref, input, root);
+  return withPiTranscriptWrite(ref, root, async (transaction) => {
+    const { entry, inspection } = await transaction.append(input);
     return {
       sequence: entry.seq,
-      projection: await project(ref, inspection, root),
+      projection: await project(ref, inspection, root, transaction.updateIndex),
     };
   });
 }
@@ -2145,7 +2145,7 @@ export async function appendPiConversationFact(
 ) {
   if (typeof fact.kind !== "string" || !fact.kind)
     throw new Error("pi_fact_kind_invalid");
-  return withPiOwnerWrite(ref, root, async () => {
+  return withPiTranscriptWrite(ref, root, async (transaction) => {
     const metadata = getPiConversationMetadata(ref.ownerId);
     if (ref.kind === "conversation" && !metadata)
       throw new Error("pi_conversation_missing");
@@ -2154,7 +2154,7 @@ export async function appendPiConversationFact(
       metadata?.lifecycle === "cleanup_pending"
     )
       throw new Error("pi_conversation_lifecycle_frozen");
-    const inspection = await inspectPiTranscript(ref, root);
+    const inspection = await transaction.inspect();
     requireValidPiTranscript(inspection);
     const existing = fact.entryId
       ? inspection.entries.find((entry) => entry.entryId === fact.entryId)
@@ -2163,18 +2163,14 @@ export async function appendPiConversationFact(
       ? existing.parentEntryId
       : inspection.entries.at(-1)?.entryId;
     const seq = inspection.entries.length + 1;
-    const { entry, inspection: after } = await appendPiTranscript(
-      ref,
-      {
-        entryId: fact.entryId || `fact-${seq}-${fact.kind}`,
-        kind: fact.kind,
-        payload: fact.payload,
-        ...(fact.turnId ? { turnId: fact.turnId } : {}),
-        ...(parent ? { parentEntryId: parent } : {}),
-      },
-      root,
-    );
-    await project(ref, after, root);
+    const { entry, inspection: after } = await transaction.append({
+      entryId: fact.entryId || `fact-${seq}-${fact.kind}`,
+      kind: fact.kind,
+      payload: fact.payload,
+      ...(fact.turnId ? { turnId: fact.turnId } : {}),
+      ...(parent ? { parentEntryId: parent } : {}),
+    });
+    await project(ref, after, root, transaction.updateIndex);
     return { entry, basis: transcriptBasisOf(after) };
   });
 }
@@ -2197,12 +2193,12 @@ export async function admitPiConversationTurn(
   const frozen = admission.frozen
     ? sanitizeFrozenTurn(admission.frozen)
     : undefined;
-  return withPiOwnerWrite(ref, root, async () => {
+  return withPiTranscriptWrite(ref, root, async (transaction) => {
     const metadata = getPiConversationMetadata(ref.ownerId);
     if (!metadata) throw new Error("pi_conversation_missing");
     if (metadata.lifecycle !== "active")
       throw new Error("pi_conversation_lifecycle_frozen");
-    const inspection = await inspectPiTranscript(ref, root);
+    const inspection = await transaction.inspect();
     requireValidPiTranscript(inspection);
     assertPiTranscriptBasis(inspection, admission.expectedBasis);
     const openTurn = openPiConversationTurnId(inspection.entries);
@@ -2229,12 +2225,8 @@ export async function admitPiConversationTurn(
         turnId: admission.turnId,
       },
     ];
-    const { entries, inspection: after } = await appendPiTranscriptBatch(
-      ref,
-      batch,
-      root,
-    );
-    await project(ref, after, root);
+    const { entries, inspection: after } = await transaction.appendBatch(batch);
+    await project(ref, after, root, transaction.updateIndex);
     try {
       const fresh = getPiConversationMetadata(ref.ownerId);
       if (fresh)
@@ -2309,7 +2301,7 @@ export function createPiConversationPreparationAdapter(
 ): Pick<PiTurnPreparationPorts, "record" | "commitCompaction"> {
   return {
     async record(record: TurnPreparationRecord, expected: PiTranscriptBasis) {
-      return withPiOwnerWrite(ref, root, async () => {
+      return withPiTranscriptWrite(ref, root, async (transaction) => {
         const metadata = getPiConversationMetadata(ref.ownerId);
         if (ref.kind === "conversation" && !metadata)
           throw new Error("pi_conversation_missing");
@@ -2324,24 +2316,20 @@ export function createPiConversationPreparationAdapter(
           !(titlePreparation && metadata?.lifecycle === "archived")
         )
           throw new Error("pi_conversation_lifecycle_frozen");
-        const inspection = await inspectPiTranscript(ref, root);
+        const inspection = await transaction.inspect();
         requireValidPiTranscript(inspection);
         if (piVisibleRevision(inspection) !== expected.revision)
           throw new Error("pi_conversation_basis_mismatch");
         const parent = inspection.entries.at(-1)?.entryId;
-        const result = await appendPiTranscript(
-          ref,
-          {
-            entryId: `turn-preparation-${inspection.entries.length + 1}-${
-              record.kind
-            }`,
-            kind: "turn_preparation",
-            payload: record as unknown as JsonValue,
-            ...(parent ? { parentEntryId: parent } : {}),
-          },
-          root,
-        );
-        await project(ref, result.inspection, root);
+        const result = await transaction.append({
+          entryId: `turn-preparation-${inspection.entries.length + 1}-${
+            record.kind
+          }`,
+          kind: "turn_preparation",
+          payload: record as unknown as JsonValue,
+          ...(parent ? { parentEntryId: parent } : {}),
+        });
+        await project(ref, result.inspection, root, transaction.updateIndex);
         // A preparation record is durable but not model-visible, so the CAS
         // basis the caller holds is unchanged.
         return { revision: expected.revision, activeLeaf: expected.activeLeaf };
@@ -2350,9 +2338,9 @@ export function createPiConversationPreparationAdapter(
     async commitCompaction({ owner, turnId, expectedRevision, summary }) {
       if (owner.kind !== ref.kind || owner.ownerId !== ref.ownerId)
         throw new Error("pi_conversation_owner_mismatch");
-      return withPiOwnerWrite(ref, root, async () => {
+      return withPiTranscriptWrite(ref, root, async (transaction) => {
         const metadata = getPiConversationMetadata(ref.ownerId);
-        const inspection = await inspectPiTranscript(ref, root);
+        const inspection = await transaction.inspect();
         const basis =
           inspection.status === "valid" ? transcriptBasisOf(inspection) : null;
         if (
@@ -2363,21 +2351,18 @@ export function createPiConversationPreparationAdapter(
         )
           return { status: "stale" as const };
         const parent = inspection.entries.at(-1)?.entryId;
-        await appendPiTranscript(
-          ref,
-          {
-            entryId: `compaction-${inspection.entries.length + 1}`,
-            turnId,
-            kind: "compaction",
-            payload: {
-              schemaVersion: 1,
-              inputDigest: summary.inputDigest,
-              summary,
-            } as unknown as JsonValue,
-            ...(parent ? { parentEntryId: parent } : {}),
-          },
-          root,
-        );
+        await transaction.append({
+          entryId: `compaction-${inspection.entries.length + 1}`,
+          turnId,
+          kind: "compaction",
+          payload: {
+            schemaVersion: 1,
+            inputDigest: summary.inputDigest,
+            summary,
+          } as unknown as JsonValue,
+          ...(parent ? { parentEntryId: parent } : {}),
+        });
+        await project(ref, inspection, root, transaction.updateIndex);
         // Recorded only after the compaction entry is durable, so the evidence
         // never claims a summary the transcript does not contain.
         recordPiRuntimeAudit({
@@ -2415,8 +2400,8 @@ export function commitPiOwnerFacts(
   ) => PiTranscriptInput[] | Promise<PiTranscriptInput[]>,
   root?: string,
 ) {
-  return withPiOwnerWrite(ref, root, async () => {
-    const inspection = await inspectPiTranscript(ref, root);
+  return withPiTranscriptWrite(ref, root, async (transaction) => {
+    const inspection = await transaction.inspect();
     requireValidPiTranscript(inspection);
     const inputs = await decide(inspection.entries);
     if (!inputs.length) return [];
@@ -2426,8 +2411,8 @@ export function commitPiOwnerFacts(
       parent = input.entryId;
       return result;
     });
-    const result = await appendPiTranscriptBatch(ref, linked, root);
-    await project(ref, result.inspection, root);
+    const result = await transaction.appendBatch(linked);
+    await project(ref, result.inspection, root, transaction.updateIndex);
     return result.entries;
   });
 }
