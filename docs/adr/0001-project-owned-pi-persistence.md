@@ -34,6 +34,10 @@ The following are projections and never independent history stores:
 
 ## Physical storage
 
+Owner writes hold one serialized transaction and reuse its validated canonical inspection for domain checks, append and projection. The inspection expires with the transaction. Related assistant/thought or incomplete/terminal facts append as one bounded batch. Index updates append only after verifying the existing index against the inspected prefix; missing or inconsistent indexes rebuild from the same canonical facts. This avoids duplicate scans and normal-path whole-index writes without a cross-transaction history cache.
+
+An omitted visible-page cursor selects the newest suffix under both entry and UTF-8 byte bounds, returning chronological entries and their actual starting cursor. Explicit cursors retain forward paging. Partial output from failed, canceled or timed-out invocations remains `incomplete-visible` and is excluded from ordinary context reconstruction.
+
 The complete transcript payload is stored once in a versioned per-owner JSONL log. Its header binds the log to the owner identifier, owner kind and schema generation. A compact sidecar index may contain byte offsets, entry identifiers and page metadata, but no message, tool-result or compaction body.
 
 SQLite contains separate owner-registry rows for Pi Conversations and Pi Skill Runs. These rows hold owner-level lifecycle and relationship facts needed for catalog, workflow, archive, retention and cleanup operations. Database tables must not mirror transcript entries, message bodies, tool payloads, compaction summaries or branch history.

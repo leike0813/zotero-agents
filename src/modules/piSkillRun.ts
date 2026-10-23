@@ -1,4 +1,5 @@
 import type { ProviderExecuteArgs } from "../providers/types";
+import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
 import type {
   ProviderExecutionResult,
   SkillRunnerJobRequestV1,
@@ -364,7 +365,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   ) => {
     if (requestId && states.has(requestId))
       publishProjection(states.get(requestId)!);
-    for (const listener of listeners) listener({ requestId, kinds, ...extra });
+    for (const listener of listeners) {
+      try {
+        listener({ requestId, kinds, ...extra });
+      } catch {
+        /* UI observers do not own canonical persistence. */
+      }
+    }
   };
   const serialize = <T>(
     requestId: string,
@@ -397,18 +404,22 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
       options.root,
     );
+    projectFact(requestId, result.entry);
+    return result.entry;
+  };
+  function projectFact(requestId: string, entry: PiTranscriptEntry) {
     const state = states.get(requestId);
     if (state) {
-      state.updatedAt = result.entry.createdAt;
-      const contribution = piOwnerUsageTotalsFor([result.entry]);
+      state.updatedAt = entry.createdAt;
+      const contribution = piOwnerUsageTotalsFor([entry]);
       for (const purpose of ["main", "compaction", "title"] as const) {
         const delta = contribution[purpose];
         if (!delta.invocations) continue;
-        const payload = result.entry.payload as Record<string, unknown>;
+        const payload = entry.payload as Record<string, unknown>;
         const invocationId =
           typeof payload.invocationId === "string" && payload.invocationId
             ? payload.invocationId
-            : result.entry.entryId;
+            : entry.entryId;
         if (state.usageInvocationIds.has(invocationId)) continue;
         const nested = payload.usage;
         const usage =
@@ -424,8 +435,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         state.usageInvocationIds.add(invocationId);
       }
     }
-    return result.entry;
-  };
+  }
   /**
    * One observed failure gets one canonical core, committed before any audit
    * evidence or higher projection references it. The caller that observed the
@@ -1394,7 +1404,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
               : {}),
           },
           evidence.turnId,
-        ).catch(() => undefined);
+        );
       },
       runtimeCapability: {
         identity: "pi-skill-runtime:v1",
@@ -2156,11 +2166,22 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       });
       let assistantId = id("assistant");
       let streamingText = "";
-      let assistantMessagePersisted = false;
       // Declared before the turn exists: the Runtime may emit events while the
       // session is still being built, and a temporal dead zone there would drop
       // every canonical fact of the turn.
-      const openInvocations = new Set<string>();
+      const recorder = createPiOwnerTurnRecorder({
+        turnId,
+        commit: async (facts) => {
+          const entries = await commitPiOwnerFacts(
+            ref(state.requestId),
+            () => facts,
+            options.root,
+          );
+          for (const entry of entries) projectFact(state.requestId, entry);
+          return entries;
+        },
+      });
+      const { openInvocations } = recorder;
       const turn = session.runTurn({
         turnId,
         toolAttemptAccounting: "gateway",
@@ -2176,7 +2197,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         async prepareInvocation({ invocationId, invocationIndex, signal }) {
           assistantId = id("assistant");
           streamingText = "";
-          assistantMessagePersisted = false;
           return {
             ...(await prepareInvocation(
               state,
@@ -2215,101 +2235,36 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
          * still continue, and it never fabricates a result.
          */
         async onInvocationSettled({ invocationId }) {
-          openInvocations.delete(invocationId);
           // A closing process must not reopen owner storage from a late
           // callback. The provider really exited, but a fact written after
           // shutdown belongs to the next start's explicit recovery instead.
           if (lifecycle.closed || disposed)
             throw new Error("pi_shutdown_evidence_pending");
-          await fact(
-            state.requestId,
-            "model_invocation_settled",
-            { invocationId, physicalOutcome: "settled" },
-            turnId,
-          );
+          await recorder.settled(invocationId);
         },
         async onEvent(event) {
-          if (event.kind === "invocation_started") {
-            openInvocations.add(event.invocationId);
-            await fact(
-              state.requestId,
-              "model_invocation_started",
-              { invocationId: event.invocationId },
-              turnId,
-            );
-          } else if (event.kind === "invocation_terminal") {
-            openInvocations.delete(event.invocationId);
-            if (
-              event.providerTerminal?.status === "incomplete" &&
-              streamingText &&
-              !assistantMessagePersisted
-            ) {
-              await fact(
-                state.requestId,
-                "message",
-                {
-                  role: "assistant",
-                  text: streamingText,
-                  status: "incomplete-visible",
-                },
-                turnId,
-                assistantId,
-              );
-              assistantMessagePersisted = true;
+          const entries = await recorder.record(event, {
+            itemId: assistantId,
+            text: streamingText,
+          });
+          if (
+            event.kind === "invocation_terminal" ||
+            event.kind === "terminal"
+          ) {
+            if (entries.some((entry) => entry.kind === "message")) {
               state.counts.assistant++;
               emit(state.requestId, ["transcript"], {
                 sourceEventSeq: ++state.revision,
               });
             }
-            await fact(
-              state.requestId,
-              "model_invocation_terminal",
-              {
-                invocationId: event.invocationId,
-                stopReason: event.stopReason,
-                ...(event.providerTerminal
-                  ? { providerTerminal: event.providerTerminal }
-                  : {}),
-                ...(event.usage ? { usage: event.usage, purpose: "main" } : {}),
-              },
-              turnId,
-            );
-            if (event.usage) {
+            if (event.kind === "invocation_terminal" && event.usage) {
               state.usage.main += event.usage.totalTokens;
               if (event.usage.costEstimate === null)
                 state.usage.costUnknown += 1;
               else state.usage.cost += event.usage.costEstimate;
             }
           } else if (event.kind === "assistant_message") {
-            assistantMessagePersisted = true;
-            await fact(
-              state.requestId,
-              "message",
-              {
-                role: "assistant",
-                text: event.text,
-                toolCalls: await Promise.all(
-                  event.toolCalls.map(async (call) => ({
-                    ...call,
-                    argumentsDigest: await digest(call.arguments),
-                  })),
-                ),
-                usage: event.usage,
-                // The contribution identity keeps one invocation's usage and
-                // cost a single canonical fact across replays and rebuilds.
-                invocationId: event.invocationId,
-                purpose: "main",
-              },
-              turnId,
-              assistantId,
-            );
             if (event.thinking) {
-              await fact(
-                state.requestId,
-                "thought",
-                { text: event.thinking },
-                turnId,
-              );
               state.counts.thought++;
             }
             state.counts.assistant++;
@@ -2763,8 +2718,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     callId: string,
     decision: "approve" | "deny",
   ) {
-    return serialize(requestId, async () => {
-      const state = await loadPaused(requestId, "waiting_permission");
+    await loadPaused(requestId, "waiting_permission");
+    const reserved = await serialize(requestId, async () => {
+      const state = await load(requestId);
       if (state.status !== "waiting_permission" || state.active)
         throw new Error("pi_permission_not_pending");
       const pending = state.pending.find((item) => item.call.callId === callId);
@@ -2772,122 +2728,165 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       const Controller = resolveNativeAbortControllerConstructor();
       if (!Controller) throw new Error("pi_signal_unavailable");
       const turnId = id("permission-turn");
-      const guard = createPiRuntimeLoopGuard({
-        state: state.guard,
-        persist: (value) =>
-          fact(requestId, "skill_run_guard", value, turnId).then(() => {}),
-      });
-      const tools = await gateway(
-        state,
-        turnId,
-        [
-          ...(await definitions(state)),
-          await resultDefinition(state),
-          ...(state.mode === "interactive" ? [askDefinition] : []),
-        ],
-        new Controller().signal,
-        async (attempts) => {
-          if (!guard.allowsToolBatch(attempts))
-            throw new PiRuntimeToolAttemptLimitError();
-          await guard.commitToolAttempts(attempts);
-        },
-      );
-      let continued: Awaited<ReturnType<PiGatewayTurn["continueCall"]>>;
-      try {
-        continued = await tools.continueCall(pending, decision);
-      } catch (error) {
-        await recordRefusedCleanup(state, error, turnId);
-        if (error instanceof PiRuntimeToolAttemptLimitError)
-          return sealOutcome(state, failureResult(state, error.code));
-        throw error;
-      }
-      state.pending = state.pending.filter((item) => item !== pending);
-      if (continued.pending) {
-        state.pending.push(continued.pending);
-        emit(requestId, ["permission", "control", "resources"]);
-        return deferred(state);
-      }
-      await fact(
-        requestId,
-        "permission_resolved",
-        { id: callId, decision },
-        turnId,
-      );
-      // The decision is durable, so its structural evidence can be recorded.
-      // Only the decision itself is kept; the reviewed arguments are not.
-      recordPiRuntimeAudit({
-        operation:
-          decision === "approve"
-            ? "interaction.continued"
-            : "interaction.declined",
-        origin: "skill_run",
-        owner: ref(requestId),
-        ...(options.root ? { root: options.root } : {}),
-        ...(state.workspace
-          ? { workspaceDir: state.workspace.workspaceDir }
-          : {}),
-        correlation: { ...(turnId ? { turnId } : {}), callId },
-        attributes: { kind: decision },
-      });
-      await recordResult(state, toolResult(continued.result), turnId);
-      if (continued.result.effectCertainty === "unknown") {
-        await setStatus(state, "recovery_required", "tool_effect_unknown");
-        return deferred(state);
-      }
-      if (state.pending.length) {
-        emit(requestId, ["permission", "control", "resources"]);
-        return deferred(state);
-      }
-      const inspection = await inspectPiOwner(ref(requestId), options.root);
-      const assistant = [...inspection.entries]
-        .reverse()
-        .find(
-          (entry) =>
-            entry.kind === "message" &&
-            (entry.payload as { role?: string }).role === "assistant",
-        );
-      const calls =
-        (assistant?.payload as { toolCalls?: PiRuntimeToolCall[] })
-          ?.toolCalls || [];
-      const unanswered = calls.filter(
-        (call) =>
-          call.name === "ask_user" &&
-          !inspection.entries.some(
-            (entry) =>
-              entry.kind === "tool_result" &&
-              (entry.payload as { callId?: string }).callId === call.callId,
-          ),
-      );
-      if (unanswered.length) {
-        const inputs = unanswered.map((call) =>
-          parseAskUserModelInputV1(call.arguments),
-        );
-        if (
-          inputs.every(Boolean) &&
-          inputs.reduce(
-            (sum, input) => sum + (input?.questions.length || 0),
-            0,
-          ) <= 16
-        ) {
-          await createInteraction(state, unanswered);
-          return deferred(state);
-        }
-        for (const call of unanswered)
-          await recordResult(
+      const controller = new Controller();
+      let resume = false;
+      let admitted = false;
+      const work = (async () => {
+        try {
+          if (decision === "approve")
+            await admit(state, turnId, "foreground", controller.signal);
+          admitted = true;
+          const signal =
+            anySignal([controller.signal, leases.get(requestId)?.signal]) ??
+            controller.signal;
+          const guard = createPiRuntimeLoopGuard({
+            state: state.guard,
+            persist: (value) =>
+              fact(requestId, "skill_run_guard", value, turnId).then(() => {}),
+          });
+          const tools = await gateway(
             state,
-            {
-              callId: call.callId,
-              name: call.name,
-              text: JSON.stringify({ code: "ask_user_invalid" }),
-              isError: true,
+            turnId,
+            [
+              ...(await definitions(state)),
+              await resultDefinition(state),
+              ...(state.mode === "interactive" ? [askDefinition] : []),
+            ],
+            signal,
+            async (attempts) => {
+              if (!guard.allowsToolBatch(attempts))
+                throw new PiRuntimeToolAttemptLimitError();
+              await guard.commitToolAttempts(attempts);
             },
+          );
+          let continued: Awaited<ReturnType<PiGatewayTurn["continueCall"]>>;
+          try {
+            continued = await tools.continueCall(pending, decision);
+          } catch (error) {
+            await recordRefusedCleanup(state, error, turnId);
+            if (error instanceof PiRuntimeToolAttemptLimitError)
+              return sealOutcome(state, failureResult(state, error.code));
+            throw error;
+          }
+          if (state.outcome || state.status === "canceled")
+            return state.outcome || deferred(state);
+          state.pending = state.pending.filter((item) => item !== pending);
+          if (continued.pending) {
+            state.pending.push(continued.pending);
+            emit(requestId, ["permission", "control", "resources"]);
+            return deferred(state);
+          }
+          await fact(
+            requestId,
+            "permission_resolved",
+            { id: callId, decision },
             turnId,
           );
-      }
-      await setStatus(state, "suspended");
-      void start(state).catch(() => {});
-      return deferred(state);
+          // The decision is durable, so its structural evidence can be recorded.
+          // Only the decision itself is kept; the reviewed arguments are not.
+          recordPiRuntimeAudit({
+            operation:
+              decision === "approve"
+                ? "interaction.continued"
+                : "interaction.declined",
+            origin: "skill_run",
+            owner: ref(requestId),
+            ...(options.root ? { root: options.root } : {}),
+            ...(state.workspace
+              ? { workspaceDir: state.workspace.workspaceDir }
+              : {}),
+            correlation: { ...(turnId ? { turnId } : {}), callId },
+            attributes: { kind: decision },
+          });
+          await recordResult(state, toolResult(continued.result), turnId);
+          if (continued.result.effectCertainty === "unknown") {
+            await setStatus(state, "recovery_required", "tool_effect_unknown");
+            return deferred(state);
+          }
+          if (state.pending.length) {
+            emit(requestId, ["permission", "control", "resources"]);
+            return deferred(state);
+          }
+          const inspection = await inspectPiOwner(ref(requestId), options.root);
+          const assistant = [...inspection.entries]
+            .reverse()
+            .find(
+              (entry) =>
+                entry.kind === "message" &&
+                (entry.payload as { role?: string }).role === "assistant",
+            );
+          const calls =
+            (assistant?.payload as { toolCalls?: PiRuntimeToolCall[] })
+              ?.toolCalls || [];
+          const unanswered = calls.filter(
+            (call) =>
+              call.name === "ask_user" &&
+              !inspection.entries.some(
+                (entry) =>
+                  entry.kind === "tool_result" &&
+                  (entry.payload as { callId?: string }).callId === call.callId,
+              ),
+          );
+          if (unanswered.length) {
+            const inputs = unanswered.map((call) =>
+              parseAskUserModelInputV1(call.arguments),
+            );
+            if (
+              inputs.every(Boolean) &&
+              inputs.reduce(
+                (sum, input) => sum + (input?.questions.length || 0),
+                0,
+              ) <= 16
+            ) {
+              await createInteraction(state, unanswered);
+              return deferred(state);
+            }
+            for (const call of unanswered)
+              await recordResult(
+                state,
+                {
+                  callId: call.callId,
+                  name: call.name,
+                  text: JSON.stringify({ code: "ask_user_invalid" }),
+                  isError: true,
+                },
+                turnId,
+              );
+          }
+          await setStatus(state, "suspended");
+          resume = true;
+          return deferred(state);
+        } catch (error) {
+          if (admitted && !state.outcome) {
+            await setStatus(state, "recovery_required", "persistence_failed");
+          }
+          throw error;
+        } finally {
+          await checkpoint(
+            state,
+            turnId,
+            !state.outcome && state.status !== "recovery_required",
+          );
+        }
+      })();
+      state.active = work;
+      state.abort = () => controller.abort();
+      const completion = work.finally(() => {
+        state.active = undefined;
+        state.abort = undefined;
+        if (
+          resume &&
+          state.status === "suspended" &&
+          !state.outcome &&
+          !controller.signal.aborted
+        )
+          void start(state).catch(() => {});
+        emit(requestId, ["permission", "control", "resources"]);
+      });
+      // Return a container so the command queue releases before long execution.
+      return { completion };
     });
+    return reserved.completion;
   }
   async function cancel(requestId: string) {
     const state = await load(requestId);
@@ -3788,6 +3787,41 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       sourceEventSeq: states.get(requestId)?.revision || 0,
     };
   }
+  /**
+   * Resolve a selection before persisting it, inside the owner's command queue.
+   * The owner is checked again after the await: a resume or approval may have
+   * started while the model was being resolved.
+   */
+  async function commitSelection(
+    requestId: string,
+    selectionOf: (state: State) => PiSelection,
+    kinds: PiSkillRunChange["kinds"],
+  ) {
+    await serialize(requestId, async () => {
+      const selectable = (state: State) =>
+        !state.active &&
+        ["suspended", "waiting_user", "waiting_permission"].includes(
+          state.status,
+        );
+      const state = await load(requestId);
+      if (!selectable(state)) throw new Error("pi_selection_frozen");
+      const selection = selectionOf(state);
+      const model = options.resolveModel
+        ? await options.resolveModel(selection)
+        : resolvePiModelSelection({
+            kind: "skillRun",
+            explicit: selection,
+            catalog: await loadPiModelCatalog(),
+            credentials: listPiCredentials(),
+          });
+      const current = await load(requestId);
+      if (!selectable(current)) throw new Error("pi_selection_frozen");
+      await fact(requestId, "skill_run_selection", selection);
+      current.selection = selection;
+      current.model = model;
+      emit(requestId, kinds);
+    });
+  }
   return {
     get selectedId() {
       return selectedId;
@@ -3886,38 +3920,23 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       requestId: string,
       payload: AssistantInteractionDeclinePayloadV1,
     ) => interactionMutation(requestId, payload, "decline"),
-    async setModel(requestId: string, selection: PiSelection) {
-      const state = await load(requestId);
-      if (
-        !["suspended", "waiting_user", "waiting_permission"].includes(
-          state.status,
-        ) ||
-        state.active
-      )
-        throw new Error("pi_selection_frozen");
-      await fact(requestId, "skill_run_selection", selection);
-      state.selection = selection;
-      emit(requestId, ["resources", "presentation"]);
-    },
-    async setReasoning(requestId: string, reasoning: PiReasoningLevel) {
-      const state = await load(requestId);
-      if (
-        !["suspended", "waiting_user", "waiting_permission"].includes(
-          state.status,
-        ) ||
-        state.active
-      )
-        throw new Error("pi_selection_frozen");
-      const selection = {
-        ...state.selection,
-        configurationId:
-          state.selection?.configurationId || state.model?.configurationId,
-        reasoning,
-      } as PiSelection;
-      await fact(requestId, "skill_run_selection", selection);
-      state.selection = selection;
-      emit(requestId, ["resources"]);
-    },
+    setModel: (requestId: string, selection: PiSelection) =>
+      commitSelection(requestId, () => selection, [
+        "resources",
+        "presentation",
+      ]),
+    setReasoning: (requestId: string, reasoning: PiReasoningLevel) =>
+      commitSelection(
+        requestId,
+        (state) =>
+          ({
+            ...state.selection,
+            configurationId:
+              state.selection?.configurationId || state.model?.configurationId,
+            reasoning,
+          }) as PiSelection,
+        ["resources"],
+      ),
     async dispose() {
       disposed = true;
       for (const state of states.values()) state.abort?.();

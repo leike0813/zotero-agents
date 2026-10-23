@@ -1,0 +1,912 @@
+{
+  "generatedAt": "2026-10-23T12:39:51.295Z",
+  "head": "b761719550c616e24451c6e810fb16b0a2c7c0dc",
+  "baselineCommit": "b761719550c616e24451c6e810fb16b0a2c7c0dc",
+  "sampleCount": 5,
+  "measuredFiles": [
+    "src/modules/piOwnerPersistence.ts",
+    "src/modules/piTranscriptStore.ts"
+  ],
+  "hashes": {
+    "current": {
+      "src/modules/piOwnerPersistence.ts": "a7524f2be2e853d5077b1d360839023145429735af686985382d917087f3d606",
+      "src/modules/piTranscriptStore.ts": "b11b3fafdd1fce3eee95ce06c9f01a3418b7054d67dcd1316c1b2fd785996ead"
+    },
+    "baseline": {
+      "src/modules/piOwnerPersistence.ts": "965abe12d34d368d8fdd5f3125b883f9556454fb1b6752584df9bdec261ce909",
+      "src/modules/piTranscriptStore.ts": "a09c65411b5edd9574af0f199595da607fefa0f7386c0ece7c00de873014ffc5"
+    }
+  },
+  "aggregates": [
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "append",
+      "samples": 5,
+      "medianMs": 36.21168999999986,
+      "minMs": 35.15917300000001,
+      "maxMs": 43.55235799999991,
+      "transcriptBytesBefore": 187776,
+      "transcriptBytesAfter": 187971,
+      "indexBytesBefore": 69300,
+      "indexBytesAfter": 69371,
+      "indexBytesWritten": 69371,
+      "indexReplacements": 5,
+      "entriesAfter": 1001
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "append",
+      "samples": 5,
+      "medianMs": 25.37751500000013,
+      "minMs": 23.781240000000253,
+      "maxMs": 29.078501999999844,
+      "transcriptBytesBefore": 187776,
+      "transcriptBytesAfter": 187971,
+      "indexBytesBefore": 69300,
+      "indexBytesAfter": 69371,
+      "indexBytesWritten": 71,
+      "indexReplacements": 0,
+      "entriesAfter": 1001
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "commit",
+      "samples": 5,
+      "medianMs": 42.34588800000006,
+      "minMs": 39.05671900000016,
+      "maxMs": 68.24868199999992,
+      "transcriptBytesBefore": 187776,
+      "transcriptBytesAfter": 187971,
+      "indexBytesBefore": 69300,
+      "indexBytesAfter": 69371,
+      "indexBytesWritten": 69371,
+      "indexReplacements": 5,
+      "entriesAfter": 1001
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "commit",
+      "samples": 5,
+      "medianMs": 24.149337000000287,
+      "minMs": 22.396425999999792,
+      "maxMs": 30.723015000000032,
+      "transcriptBytesBefore": 187776,
+      "transcriptBytesAfter": 187971,
+      "indexBytesBefore": 69300,
+      "indexBytesAfter": 69371,
+      "indexBytesWritten": 71,
+      "indexReplacements": 0,
+      "entriesAfter": 1001
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "append",
+      "samples": 5,
+      "medianMs": 165.90314099999978,
+      "minMs": 152.59124199999997,
+      "maxMs": 196.36141100000032,
+      "transcriptBytesBefore": 1906778,
+      "transcriptBytesAfter": 1906975,
+      "indexBytesBefore": 713048,
+      "indexBytesAfter": 713121,
+      "indexBytesWritten": 713121,
+      "indexReplacements": 5,
+      "entriesAfter": 10001
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "append",
+      "samples": 5,
+      "medianMs": 98.79074500000024,
+      "minMs": 81.32980399999997,
+      "maxMs": 160.69689299999982,
+      "transcriptBytesBefore": 1906778,
+      "transcriptBytesAfter": 1906975,
+      "indexBytesBefore": 713048,
+      "indexBytesAfter": 713121,
+      "indexBytesWritten": 73,
+      "indexReplacements": 0,
+      "entriesAfter": 10001
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "commit",
+      "samples": 5,
+      "medianMs": 170.52891999999974,
+      "minMs": 150.61800900000026,
+      "maxMs": 198.47008800000003,
+      "transcriptBytesBefore": 1906778,
+      "transcriptBytesAfter": 1906975,
+      "indexBytesBefore": 713048,
+      "indexBytesAfter": 713121,
+      "indexBytesWritten": 713121,
+      "indexReplacements": 5,
+      "entriesAfter": 10001
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "commit",
+      "samples": 5,
+      "medianMs": 98.61612500000001,
+      "minMs": 76.78238800000008,
+      "maxMs": 112.1576369999998,
+      "transcriptBytesBefore": 1906778,
+      "transcriptBytesAfter": 1906975,
+      "indexBytesBefore": 713048,
+      "indexBytesAfter": 713121,
+      "indexBytesWritten": 73,
+      "indexReplacements": 0,
+      "entriesAfter": 10001
+    }
+  ],
+  "samples": [
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "append",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 35.15917300000001,
+        "seedMs": 39.65300399999978,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7652154,
+        "indexInodeAfter": 7652155,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "append",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 28.591100000000097,
+        "seedMs": 40.08463800000027,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7652247,
+        "indexInodeAfter": 7652247,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 39.05671900000016,
+        "seedMs": 45.96259800000007,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7652315,
+        "indexInodeAfter": 7652316,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 22.396425999999792,
+        "seedMs": 56.50040200000012,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7652343,
+        "indexInodeAfter": 7652343,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "append",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 196.36141100000032,
+        "seedMs": 1084.935912,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7652396,
+        "indexInodeAfter": 7652399,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "append",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 81.32980399999997,
+        "seedMs": 1112.1500499999997,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7652467,
+        "indexInodeAfter": 7652467,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 170.52891999999974,
+        "seedMs": 934.177576,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7652568,
+        "indexInodeAfter": 7652572,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 1,
+      "result": {
+        "elapsedMs": 111.21901000000025,
+        "seedMs": 955.7936800000002,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7652610,
+        "indexInodeAfter": 7652610,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "append",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 36.08123300000034,
+        "seedMs": 43.76733400000012,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7652692,
+        "indexInodeAfter": 7652694,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "append",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 24.421470000000227,
+        "seedMs": 45.18421399999988,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7652723,
+        "indexInodeAfter": 7652723,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 40.373417000000245,
+        "seedMs": 43.50074300000006,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7653094,
+        "indexInodeAfter": 7653096,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 30.723015000000032,
+        "seedMs": 43.95358900000019,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7653220,
+        "indexInodeAfter": 7653220,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "append",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 164.055922,
+        "seedMs": 1073.8391370000004,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7653505,
+        "indexInodeAfter": 7653535,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "append",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 160.69689299999982,
+        "seedMs": 954.3511719999997,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7653839,
+        "indexInodeAfter": 7653839,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 162.2667409999999,
+        "seedMs": 894.56918,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7654301,
+        "indexInodeAfter": 7654341,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 2,
+      "result": {
+        "elapsedMs": 98.61612500000001,
+        "seedMs": 886.4400539999997,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7654648,
+        "indexInodeAfter": 7654648,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "append",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 41.213348000000224,
+        "seedMs": 40.88981399999966,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7654860,
+        "indexInodeAfter": 7654861,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "append",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 29.078501999999844,
+        "seedMs": 39.70823900000005,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7655065,
+        "indexInodeAfter": 7655065,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 44.07972800000016,
+        "seedMs": 45.882486999999855,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7655142,
+        "indexInodeAfter": 7655143,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 26.379091999999673,
+        "seedMs": 44.810451999999714,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7655250,
+        "indexInodeAfter": 7655250,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "append",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 165.90314099999978,
+        "seedMs": 1066.9347549999998,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7655298,
+        "indexInodeAfter": 7655332,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "append",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 93.05445700000018,
+        "seedMs": 1180.740926,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7655526,
+        "indexInodeAfter": 7655526,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 150.61800900000026,
+        "seedMs": 1056.3763589999999,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7655681,
+        "indexInodeAfter": 7655684,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 3,
+      "result": {
+        "elapsedMs": 76.78238800000008,
+        "seedMs": 1066.514376,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7655713,
+        "indexInodeAfter": 7655713,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "append",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 43.55235799999991,
+        "seedMs": 40.672567999999956,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7655791,
+        "indexInodeAfter": 7655794,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "append",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 23.781240000000253,
+        "seedMs": 45.04448000000002,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7655833,
+        "indexInodeAfter": 7655833,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 68.24868199999992,
+        "seedMs": 49.17406099999971,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7656064,
+        "indexInodeAfter": 7656068,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 22.717817000000196,
+        "seedMs": 40.116349999999784,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7656141,
+        "indexInodeAfter": 7656141,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "append",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 176.61622800000032,
+        "seedMs": 1129.0862620000003,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7656231,
+        "indexInodeAfter": 7656234,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "append",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 98.79074500000024,
+        "seedMs": 1093.515691,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7656443,
+        "indexInodeAfter": 7656443,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 173.76362199999994,
+        "seedMs": 1079.9698749999998,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7656542,
+        "indexInodeAfter": 7656545,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 4,
+      "result": {
+        "elapsedMs": 83.55830199999991,
+        "seedMs": 1144.1025329999998,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7656674,
+        "indexInodeAfter": 7656674,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "append",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 36.21168999999986,
+        "seedMs": 50.59351000000015,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7656709,
+        "indexInodeAfter": 7656710,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "append",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 25.37751500000013,
+        "seedMs": 40.168844000000036,
+        "history": 1000,
+        "operation": "append",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7656954,
+        "indexInodeAfter": 7656954,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 42.34588800000006,
+        "seedMs": 39.62572100000011,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7657067,
+        "indexInodeAfter": 7657070,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 1000,
+      "operation": "commit",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 24.149337000000287,
+        "seedMs": 44.16183499999988,
+        "history": 1000,
+        "operation": "commit",
+        "transcriptBytesBefore": 187776,
+        "transcriptBytesAfter": 187971,
+        "indexBytesBefore": 69300,
+        "indexBytesAfter": 69371,
+        "indexInodeBefore": 7657095,
+        "indexInodeAfter": 7657095,
+        "entriesAfter": 1001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "append",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 152.59124199999997,
+        "seedMs": 1179.136806,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7657198,
+        "indexInodeAfter": 7657265,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "append",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 109.47204900000042,
+        "seedMs": 1025.5609239999999,
+        "history": 10000,
+        "operation": "append",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7657492,
+        "indexInodeAfter": 7657492,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "baseline",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 198.47008800000003,
+        "seedMs": 1057.4288579999998,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7657648,
+        "indexInodeAfter": 7657651,
+        "entriesAfter": 10001
+      }
+    },
+    {
+      "variant": "current",
+      "history": 10000,
+      "operation": "commit",
+      "sample": 5,
+      "result": {
+        "elapsedMs": 112.1576369999998,
+        "seedMs": 1075.944763,
+        "history": 10000,
+        "operation": "commit",
+        "transcriptBytesBefore": 1906778,
+        "transcriptBytesAfter": 1906975,
+        "indexBytesBefore": 713048,
+        "indexBytesAfter": 713121,
+        "indexInodeBefore": 7657736,
+        "indexInodeAfter": 7657736,
+        "entriesAfter": 10001
+      }
+    }
+  ]
+}

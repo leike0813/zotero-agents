@@ -926,6 +926,17 @@ function reasoningSupported(
 }
 
 /**
+ * The reasoning levels one model actually offers. The declared list and the
+ * frozen thinking map are the only sources; a level is offered only when the
+ * same check the executor applies accepts it.
+ */
+function supportedReasoningLevels(model: PiCatalogModel): PiReasoningLevel[] {
+  return PI_REASONING_LEVELS.filter((level) =>
+    reasoningSupported(model, level),
+  );
+}
+
+/**
  * Offline capture. The first resolution of a card against the effective
  * directory records the target this connection is already using. A connection
  * that declares its own endpoint already has one; a connection with neither is
@@ -1157,6 +1168,7 @@ export function listPiModelConfigurationChoices(
   label: string;
   enabled: boolean;
   purposes: string[];
+  reasoning: PiReasoningLevel[];
 }[] {
   const state = args.state || loadPiProviderConfigurationState();
   const connections = new Map(
@@ -1171,6 +1183,7 @@ export function listPiModelConfigurationChoices(
     .map((card) => {
       const connection = connections.get(card.connectionId);
       const label = text(connection?.label);
+      const bound = connection ? boundModelOf(connection, card) : undefined;
       return {
         id: card.id,
         connectionId: card.connectionId,
@@ -1180,6 +1193,7 @@ export function listPiModelConfigurationChoices(
         purposes: PI_DEFAULT_KEYS.filter(
           (key) => state.defaults[key]?.configurationId === card.id,
         ),
+        reasoning: bound ? supportedReasoningLevels(bound) : [],
       };
     });
 }

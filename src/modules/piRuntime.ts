@@ -49,43 +49,11 @@ import {
   type PiCostState,
 } from "../shared/piUsageContract";
 import type { PiModelCost } from "../shared/piProviderContract";
-
-export type PiModelFailureCode =
-  | "credential_missing"
-  | "provider_auth_failed"
-  | "unsupported_provider"
-  | "unsupported_model"
-  | "provider_unavailable"
-  | "provider_rate_limited"
-  | "provider_network_error"
-  | "provider_http_error"
-  | "provider_stream_error"
-  | "provider_response_incomplete"
-  | "provider_response_failed"
-  | "provider_terminal_missing"
-  | "provider_plan_quota_exceeded"
-  | "provider_chatgpt_auth_failed"
-  | "provider_timeout"
-  | "aborted";
-
-const KNOWN_FAILURE_CODES = new Set<string>([
-  "credential_missing",
-  "provider_auth_failed",
-  "unsupported_provider",
-  "unsupported_model",
-  "provider_unavailable",
-  "provider_rate_limited",
-  "provider_network_error",
-  "provider_http_error",
-  "provider_stream_error",
-  "provider_response_incomplete",
-  "provider_response_failed",
-  "provider_terminal_missing",
-  "provider_timeout",
-  "preparation_failed",
-  "agent_loop_limit_exceeded",
-  "aborted",
-]);
+import {
+  isPiModelFailureCode,
+  type PiModelFailureCode,
+} from "../shared/piFailureContract";
+export type { PiModelFailureCode } from "../shared/piFailureContract";
 
 export class PiModelStreamFailure extends Error {
   constructor(
@@ -358,6 +326,7 @@ export type PiRuntimeProviderSource = {
 
 export type PiTurnFailureCode =
   | "model_failed"
+  | "persistence_failed"
   | "runtime_failed"
   | "preparation_failed"
   | "agent_loop_limit_exceeded"
@@ -1194,7 +1163,7 @@ export class PiRuntime {
         turnId,
         sequence: ++counter.sequence,
       } as PiRuntimeEvent;
-      if (onEvent) await Promise.resolve(onEvent(event)).catch(() => undefined);
+      if (onEvent) await onEvent(event);
       events.push(event);
       return event;
     };
@@ -1272,7 +1241,7 @@ export class PiRuntime {
           if (
             nativeFailure &&
             event.message.errorMessage &&
-            KNOWN_FAILURE_CODES.has(event.message.errorMessage)
+            isPiModelFailureCode(event.message.errorMessage)
           )
             nativeFailureCode = event.message.errorMessage as PiTurnFailureCode;
         }
@@ -1364,23 +1333,67 @@ export class PiRuntime {
       let suspending = false;
       let guardBlocked = false;
       let failure: PiTurnFailureCode | undefined;
+      let persistenceFailed = false;
       const physicalProviders: Promise<void | "unknown">[] = [];
-      const emit = (payload: PiRuntimeEventPayload) =>
-        emitInto(events, input.turnId, counter, payload, input.onEvent);
+      const persistenceResult = (): PiTurnResult => ({
+        status: "failed",
+        failure: {
+          code: "persistence_failed",
+          message: "Canonical persistence failed",
+        },
+      });
+      const admitInvocation = async () => {
+        if (loopGuard.isInvocationBlocked()) {
+          failure = "agent_loop_limit_exceeded";
+          return false;
+        }
+        try {
+          await loopGuard.commitInvocation();
+          return true;
+        } catch {
+          failure = "persistence_failed";
+          return false;
+        }
+      };
+      const emit = async (payload: PiRuntimeEventPayload) => {
+        try {
+          if (persistenceFailed) throw new Error("persistence_failed");
+          return await emitInto(
+            events,
+            input.turnId,
+            counter,
+            payload,
+            input.onEvent,
+          );
+        } catch {
+          persistenceFailed = true;
+          failure = "persistence_failed";
+          agent.abort();
+          throw new Error("persistence_failed");
+        }
+      };
       const finish = async (result: PiTurnResult) => {
         if (terminal) return;
         terminal = true;
-        auditRecord({
-          operation: "turn.terminal",
-          origin: "runtime",
-          correlation: {
-            sessionId,
-            turnId: input.turnId,
-            ...(invocationId ? { invocationId } : {}),
-          },
-          attributes: { status: result.status },
-        });
-        await emit({ kind: "terminal", result });
+        try {
+          await emit({ kind: "terminal", result });
+          auditRecord({
+            operation: "turn.terminal",
+            origin: "runtime",
+            correlation: {
+              sessionId,
+              turnId: input.turnId,
+              ...(invocationId ? { invocationId } : {}),
+            },
+            attributes: { status: result.status },
+          });
+        } catch {
+          // Completion must remain observable even when its canonical sink fails.
+          await emitInto(events, input.turnId, counter, {
+            kind: "terminal",
+            result: persistenceResult(),
+          });
+        }
       };
       const beginBatch = (assistant: AssistantMessage) => {
         if (batchAssistant === assistant) return;
@@ -1398,6 +1411,7 @@ export class PiRuntime {
       };
       const ensureBatch = (signal: AbortSignal) =>
         (batchPromise ??= (async () => {
+          if (persistenceFailed) throw new Error("persistence_failed");
           const calls = batchCalls.slice();
           const mediated = input.toolAttemptAccounting === "gateway";
           if (!mediated) {
@@ -1492,6 +1506,7 @@ export class PiRuntime {
       const toolExecute =
         (tool: PiRuntimeTool): AgentTool["execute"] =>
         async (callId, params, signal) => {
+          if (persistenceFailed) throw new Error("persistence_failed");
           const name = tool.name;
           const abortSignal = signal ?? agent.signal!;
           if (!input.executeTools) {
@@ -1606,12 +1621,9 @@ export class PiRuntime {
           failure = "provider_stream_error";
           return failureStream(streamModel, "provider_stream_error");
         }
-        try {
-          await loopGuard.commitInvocation();
-        } catch {
+        if (!(await admitInvocation())) {
           invocationSuppressed = true;
-          failure = "runtime_failed";
-          return failureStream(streamModel, "runtime_failed");
+          return failureStream(streamModel, failure!);
         }
         invocationStarted = true;
         invocationSettled = false;
@@ -1620,6 +1632,8 @@ export class PiRuntime {
           invocationId,
           invocationIndex: invocationIndexValue,
         });
+        if (signal.aborted || terminal)
+          return failureStream(streamModel, "aborted", true);
         // The owner has observed invocation_started through its canonical
         // event callback; only now does the structural fact exist.
         auditRecord({
@@ -1701,12 +1715,6 @@ export class PiRuntime {
                 }) => {
                   if (signal.aborted || terminal || invocationSettled)
                     return false;
-                  try {
-                    await loopGuard.commitInvocation();
-                  } catch {
-                    failure = "agent_loop_limit_exceeded";
-                    return false;
-                  }
                   const priorId = invocationId;
                   invocationSettled = true;
                   await emit({
@@ -1741,6 +1749,7 @@ export class PiRuntime {
                         invocationId: priorId,
                       }),
                     );
+                  if (!(await admitInvocation())) return false;
                   const nextIndex = invocationCount++;
                   invocationIndexValue = nextIndex;
                   invocationId = input.turnId + ":invocation:" + nextIndex;
@@ -1872,10 +1881,10 @@ export class PiRuntime {
           if (
             nativeFailure &&
             message.errorMessage &&
-            KNOWN_FAILURE_CODES.has(message.errorMessage)
+            isPiModelFailureCode(message.errorMessage)
           )
             nativeFailureCode = message.errorMessage as PiTurnFailureCode;
-          if (nativeFailure) failure = nativeFailureCode;
+          if (nativeFailure && !failure) failure = nativeFailureCode;
           const text = contentText(message.content);
           if (text) finalText = text;
           const usage = normalizeUsage(message.usage, {
@@ -1946,26 +1955,30 @@ export class PiRuntime {
           active = false;
           activeAbort = null;
         }
-        if (!terminal && invocationStarted && !invocationSettled) {
-          invocationSettled = true;
-          await emit({
-            kind: "invocation_terminal",
-            invocationId,
-            stopReason: "aborted",
-            usage: normalizeUsage(EMPTY_USAGE, {
-              pricing: usageBasis.pricing,
-              usageKnown: false,
-            }),
-            ...(providerTerminal ? { providerTerminal } : {}),
-          });
-          auditRecord({
-            operation: "model.invocation_terminal",
-            origin: "provider",
-            correlation: { sessionId, turnId: input.turnId, invocationId },
-            attributes: { reason: "aborted" },
-          });
+        try {
+          if (!terminal && invocationStarted && !invocationSettled) {
+            invocationSettled = true;
+            await emit({
+              kind: "invocation_terminal",
+              invocationId,
+              stopReason: "aborted",
+              usage: normalizeUsage(EMPTY_USAGE, {
+                pricing: usageBasis.pricing,
+                usageKnown: false,
+              }),
+              ...(providerTerminal ? { providerTerminal } : {}),
+            });
+            auditRecord({
+              operation: "model.invocation_terminal",
+              origin: "provider",
+              correlation: { sessionId, turnId: input.turnId, invocationId },
+              attributes: { reason: "aborted" },
+            });
+          }
+        } catch {
+          result = persistenceResult();
         }
-        await finish(result);
+        await finish(persistenceFailed ? persistenceResult() : result);
       };
       const logicalAgentCompletion = agent.continue().then(
         () =>

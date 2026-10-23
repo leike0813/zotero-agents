@@ -1,3 +1,4 @@
+import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
 import type {
   PiModelSelectionSnapshot,
   PiSelection,
@@ -91,6 +92,7 @@ import {
   markPiConversationDeleting,
   cleanupPiConversation,
   appendPiConversationFact,
+  commitPiOwnerFacts,
   admitPiConversationTurn,
   readPiConversationTranscriptSnapshot,
   createPiConversationPreparationAdapter,
@@ -298,8 +300,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
     extra: Partial<PiConversationChange> = {},
   ) => {
     if (!disposed)
-      for (const listener of listeners)
-        listener({ conversationId, kinds, ...extra });
+      for (const listener of listeners) {
+        try {
+          listener({ conversationId, kinds, ...extra });
+        } catch {
+          /* UI observers do not own canonical persistence. */
+        }
+      }
   };
   const resolveModel =
     options.resolveModel ||
@@ -1000,7 +1007,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
               : {}),
           },
           options.root,
-        ).catch(() => undefined);
+        );
         // A call canceled while its executor was still running never emits a
         // result event, so its durable result would otherwise be lost and the
         // next turn's context would miss a tool message for a call the
@@ -1013,10 +1020,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         const name =
           tools.find((tool) => tool.capabilityId === evidence.capabilityId)
             ?.name ?? evidence.capabilityId;
-        const already = await inspectPiOwner(
-          ref(conversationId),
-          options.root,
-        ).catch(() => null);
+        const already = await inspectPiOwner(ref(conversationId), options.root);
         // Identity is turn plus call: two turns can legitimately use the same
         // callId, so a bare callId would suppress a real result.
         if (
@@ -1040,7 +1044,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
             effectCertainty: outcome.effectCertainty,
           },
           evidence.turnId,
-        ).catch(() => undefined);
+        );
       },
       hooks: {
         recordStarted: (value) =>
@@ -1369,8 +1373,12 @@ export function createPiConversationCoordinator(options: Options = {}) {
     // Declared before the turn exists: the Runtime may emit events while the
     // session is still being built, and a temporal dead zone there would drop
     // every canonical fact of the turn.
-    const openInvocations = new Set<string>();
-    let assistantMessagePersisted = false;
+    const recorder = createPiOwnerTurnRecorder({
+      turnId,
+      commit: (facts) =>
+        commitPiOwnerFacts(ref(conversationId), () => facts, options.root),
+    });
+    const { openInvocations } = recorder;
     const turn = session.runTurn({
       turnId,
       messages: [],
@@ -1393,7 +1401,6 @@ export function createPiConversationCoordinator(options: Options = {}) {
         );
         current.itemId = id("assistant");
         current.text = "";
-        assistantMessagePersisted = false;
         const messages: PiRuntimeMessage[] = context.messages.map((message) => {
           if (message.role === "tool")
             return {
@@ -1469,18 +1476,12 @@ export function createPiConversationCoordinator(options: Options = {}) {
        * continue, and it never fabricates a result.
        */
       async onInvocationSettled({ invocationId }) {
-        openInvocations.delete(invocationId);
         // A closing process must not reopen owner storage from a late
         // callback. The provider really exited, but a fact written after
         // shutdown belongs to the next start's explicit recovery instead.
         if (lifecycle.closed || disposed)
           throw new Error("pi_shutdown_evidence_pending");
-        await fact(
-          conversationId,
-          "model_invocation_settled",
-          { invocationId, physicalOutcome: "settled" },
-          turnId,
-        );
+        await recorder.settled(invocationId);
       },
       async onEvent(event) {
         try {
@@ -1488,18 +1489,15 @@ export function createPiConversationCoordinator(options: Options = {}) {
             current.turnId !== turnId ||
             (current.status === "cancelling" &&
               event.kind !== "invocation_terminal" &&
+              event.kind !== "terminal" &&
               event.kind !== "tool_result")
           )
             return;
-          if (event.kind === "invocation_started") {
-            openInvocations.add(event.invocationId);
-            await fact(
-              conversationId,
-              "model_invocation_started",
-              { invocationId: event.invocationId },
-              turnId,
-            );
-          } else if (event.kind === "text_delta") {
+          const entries = await recorder.record(event, {
+            itemId: current.itemId,
+            text: current.text,
+          });
+          if (event.kind === "text_delta") {
             if (!current.text)
               publishItem(conversationId, {
                 itemId: current.itemId,
@@ -1528,29 +1526,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
               });
             current.text += event.text;
           } else if (event.kind === "assistant_message") {
-            assistantMessagePersisted = true;
-            const toolCalls = await Promise.all(
-              event.toolCalls.map(async (call) => ({
-                ...call,
-                argumentsDigest: await digest(call.arguments),
-              })),
-            );
-            const entry = await fact(
-              conversationId,
-              "message",
-              {
-                role: "assistant",
-                text: event.text,
-                toolCalls,
-                usage: event.usage,
-                // The contribution identity keeps one invocation's usage and
-                // cost a single canonical fact across replays and rebuilds.
-                invocationId: event.invocationId,
-                purpose: "main",
-              },
-              turnId,
-              current.itemId,
-            );
+            const entry = entries.find((entry) => entry.kind === "message")!;
             current.usage.main += event.usage.totalTokens;
             current.usage.input += event.usage.input;
             current.usage.output += event.usage.output;
@@ -1560,13 +1536,10 @@ export function createPiConversationCoordinator(options: Options = {}) {
               current.usage.costUnknown += 1;
             else current.usage.cost += event.usage.costEstimate;
             if (event.thinking) {
-              const thought = await fact(
-                conversationId,
-                "thought",
-                { text: event.thinking },
-                turnId,
-              );
-              publishItem(conversationId, messageItem(thought.entry)!);
+              const thought = entries.find(
+                (entry) => entry.kind === "thought",
+              )!;
+              publishItem(conversationId, messageItem(thought)!);
             }
             if (current.text)
               emit(conversationId, ["transcript"], {
@@ -1583,7 +1556,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
                   },
                 ],
               });
-            else publishItem(conversationId, messageItem(entry.entry)!);
+            else publishItem(conversationId, messageItem(entry)!);
             if (selectedId !== conversationId) current.unread = true;
           } else if (event.kind === "tool_result") {
             const result = JSON.parse(event.text) as PiGatewayCallResult;
@@ -1605,41 +1578,16 @@ export function createPiConversationCoordinator(options: Options = {}) {
             if (result.effectCertainty === "unknown")
               current.status = "recovery_required";
             publishItem(conversationId, messageItem(entry.entry)!);
-          } else if (event.kind === "invocation_terminal") {
-            openInvocations.delete(event.invocationId);
-            if (
-              event.providerTerminal?.status === "incomplete" &&
-              current.text &&
-              !assistantMessagePersisted
-            ) {
-              const incomplete = await fact(
-                conversationId,
-                "message",
-                {
-                  role: "assistant",
-                  text: current.text,
-                  status: "incomplete-visible",
-                },
-                turnId,
-                current.itemId,
-              );
-              assistantMessagePersisted = true;
-              publishItem(conversationId, messageItem(incomplete.entry)!);
-            }
-            await fact(
-              conversationId,
-              "model_invocation_terminal",
-              {
-                invocationId: event.invocationId,
-                stopReason: event.stopReason,
-                ...(event.providerTerminal
-                  ? { providerTerminal: event.providerTerminal }
-                  : {}),
-                ...(event.usage ? { usage: event.usage, purpose: "main" } : {}),
-              },
-              turnId,
+          } else if (
+            event.kind === "invocation_terminal" ||
+            event.kind === "terminal"
+          ) {
+            const incomplete = entries.find(
+              (entry) => entry.kind === "message",
             );
-            if (event.usage) {
+            if (incomplete)
+              publishItem(conversationId, messageItem(incomplete)!);
+            if (event.kind === "invocation_terminal" && event.usage) {
               current.usage.main += event.usage.totalTokens;
               current.usage.input += event.usage.input;
               current.usage.output += event.usage.output;
@@ -1652,6 +1600,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
           current.failure = "persistence_failed";
           current.status = "recovery_required";
           current.abort?.();
+          throw new Error("persistence_failed");
         }
       },
     });
@@ -2143,134 +2092,188 @@ export function createPiConversationCoordinator(options: Options = {}) {
     current.status = "busy";
     current.abort = () => controller.abort();
     emit(conversationId, ["control", "permission"]);
-    // A permission decision is a continuation of the same turn, so it rejoins
-    // foreground capacity under the remaining budget instead of a new one.
-    await admit(conversationId, turnId, "foreground", controller.signal, true);
-    let tools: PiGatewayTurn;
-    let result: PiGatewayCallResult;
-    let renewed: PiGatewayPendingCall | undefined;
+    let runtimeOwnsAbort = false;
     try {
-      tools = await gateway(
+      // A permission decision is a continuation of the same turn, so it rejoins
+      // foreground capacity under the remaining budget instead of a new one.
+      let tools: PiGatewayTurn;
+      let result: PiGatewayCallResult;
+      let renewed: PiGatewayPendingCall | undefined;
+      let admitted = false;
+      try {
+        if (decision === "approve")
+          await admit(
+            conversationId,
+            turnId,
+            "foreground",
+            controller.signal,
+            true,
+          );
+        admitted = true;
+        tools = await gateway(
+          conversationId,
+          turnId,
+          current.definitions,
+          anySignal(controller.signal, leaseOf.get(conversationId)?.signal) ??
+            controller.signal,
+        );
+        const snapshot = await readPiConversationTranscriptSnapshot(
+          ref(conversationId),
+          options.root,
+        );
+        await admitPiConversationTurn(
+          ref(conversationId),
+          {
+            turnId,
+            expectedBasis: {
+              revision: snapshot.revision,
+              activeLeaf: snapshot.activeLeaf,
+            },
+            entries: [
+              {
+                entryId: id("permission"),
+                kind: "permission_resolved",
+                payload: { id: requestId, decision },
+              },
+            ],
+          },
+          options.root,
+        );
+        const continuation = await tools.continueCall(pending, decision);
+        result = continuation.result;
+        renewed = continuation.pending;
+      } catch {
+        current.status = admitted ? "recovery_required" : "waiting_permission";
+        current.abort = undefined;
+        await releaseLease(conversationId, false);
+        if (admitted) {
+          current.invalidateNavigation?.();
+          current.invalidateNavigation = undefined;
+          current.navigationTarget = undefined;
+          current.definitions = [];
+        }
+        emit(conversationId, ["control", "permission", "navigation"]);
+        return;
+      }
+      if (result.status !== "permission_required") {
+        const entry = await fact(
+          conversationId,
+          "tool_result",
+          {
+            callId: result.callId,
+            name: result.name,
+            text: JSON.stringify(result),
+            status: result.status,
+            effectCertainty: result.effectCertainty,
+          },
+          turnId,
+        );
+        publishItem(conversationId, messageItem(entry.entry)!);
+      }
+      current.pending = current.pending.flatMap((item) =>
+        item === pending ? (renewed ? [renewed] : []) : [item],
+      );
+      if (
+        result.effectCertainty === "unknown" ||
+        current.pending.length ||
+        controller.signal.aborted
+      ) {
+        current.status =
+          result.effectCertainty === "unknown"
+            ? "recovery_required"
+            : controller.signal.aborted
+              ? "idle"
+              : "waiting_permission";
+        await fact(
+          conversationId,
+          "turn_terminal",
+          {
+            turnId,
+            status:
+              result.effectCertainty === "unknown"
+                ? "state_unknown"
+                : controller.signal.aborted
+                  ? "canceled"
+                  : "waiting_permission",
+          },
+          turnId,
+        );
+        current.abort = undefined;
+        if (current.status !== "waiting_permission") {
+          current.invalidateNavigation?.();
+          current.invalidateNavigation = undefined;
+          current.navigationTarget = undefined;
+          current.definitions = [];
+        }
+        // Waiting is a lifecycle boundary: settle any queued evidence before the
+        // owner goes idle, so a later export never races a pending write.
+        if (current.status === "waiting_permission")
+          await flushPiRuntimeAuditOwner(ref(conversationId), options.root);
+        // Waiting on a permission decision is a durable pause, not a terminal:
+        // the consumed budget is checkpointed and the same turn continues later.
+        await checkpoint(
+          conversationId,
+          turnId,
+          current.status !== "recovery_required",
+        );
+        emit(conversationId, ["permission", "control", "navigation"]);
+        return;
+      }
+      if (decision === "deny") {
+        // Denial is control-only; subsequent inference still needs admission.
+        try {
+          await admit(
+            conversationId,
+            turnId,
+            "foreground",
+            controller.signal,
+            true,
+          );
+        } catch {
+          await fact(
+            conversationId,
+            "turn_terminal",
+            { turnId, status: "canceled" },
+            turnId,
+          );
+          current.status = "idle";
+          current.abort = undefined;
+          emit(conversationId, ["permission", "control"]);
+          return;
+        }
+        // The denial gateway predates admission; inference needs the new lease.
+        tools = await gateway(
+          conversationId,
+          turnId,
+          current.definitions,
+          anySignal(controller.signal, leaseOf.get(conversationId)?.signal) ??
+            controller.signal,
+        );
+      }
+      current.frozen = { ...current.frozen, turnId };
+      emit(conversationId, ["permission", "control", "navigation"]);
+      const started = await startRuntime(
         conversationId,
         turnId,
-        current.definitions,
-        controller.signal,
+        current.frozen.model,
+        tools,
       );
-      const snapshot = await readPiConversationTranscriptSnapshot(
-        ref(conversationId),
-        options.root,
-      );
-      await admitPiConversationTurn(
-        ref(conversationId),
-        {
-          turnId,
-          expectedBasis: {
-            revision: snapshot.revision,
-            activeLeaf: snapshot.activeLeaf,
-          },
-          entries: [
-            {
-              entryId: id("permission"),
-              kind: "permission_resolved",
-              payload: { id: requestId, decision },
-            },
-          ],
-        },
-        options.root,
-      );
-      const continuation = await tools.continueCall(pending, decision);
-      result = continuation.result;
-      renewed = continuation.pending;
+      const abortRuntime = started.abort;
+      current.abort = () => {
+        controller.abort();
+        abortRuntime();
+      };
+      started.abort = current.abort;
+      runtimeOwnsAbort = true;
+      return started;
     } catch {
       current.status = "recovery_required";
-      current.abort = undefined;
+      current.failure = "persistence_failed";
       await releaseLease(conversationId, false);
-      current.invalidateNavigation?.();
-      current.invalidateNavigation = undefined;
-      current.navigationTarget = undefined;
-      current.definitions = [];
-      emit(conversationId, ["control", "permission", "navigation"]);
-      return;
+    } finally {
+      if (!runtimeOwnsAbort) current.abort = undefined;
+      emit(conversationId, ["control", "permission"]);
     }
-    if (result.status !== "permission_required") {
-      const entry = await fact(
-        conversationId,
-        "tool_result",
-        {
-          callId: result.callId,
-          name: result.name,
-          text: JSON.stringify(result),
-          status: result.status,
-          effectCertainty: result.effectCertainty,
-        },
-        turnId,
-      );
-      publishItem(conversationId, messageItem(entry.entry)!);
-    }
-    current.pending = current.pending.flatMap((item) =>
-      item === pending ? (renewed ? [renewed] : []) : [item],
-    );
-    if (
-      result.effectCertainty === "unknown" ||
-      current.pending.length ||
-      controller.signal.aborted
-    ) {
-      current.status =
-        result.effectCertainty === "unknown"
-          ? "recovery_required"
-          : controller.signal.aborted
-            ? "idle"
-            : "waiting_permission";
-      await fact(
-        conversationId,
-        "turn_terminal",
-        {
-          turnId,
-          status:
-            result.effectCertainty === "unknown"
-              ? "state_unknown"
-              : controller.signal.aborted
-                ? "canceled"
-                : "waiting_permission",
-        },
-        turnId,
-      );
-      current.abort = undefined;
-      if (current.status !== "waiting_permission") {
-        current.invalidateNavigation?.();
-        current.invalidateNavigation = undefined;
-        current.navigationTarget = undefined;
-        current.definitions = [];
-      }
-      // Waiting is a lifecycle boundary: settle any queued evidence before the
-      // owner goes idle, so a later export never races a pending write.
-      if (current.status === "waiting_permission")
-        await flushPiRuntimeAuditOwner(ref(conversationId), options.root);
-      // Waiting on a permission decision is a durable pause, not a terminal:
-      // the consumed budget is checkpointed and the same turn continues later.
-      await checkpoint(
-        conversationId,
-        turnId,
-        current.status !== "recovery_required",
-      );
-      emit(conversationId, ["permission", "control", "navigation"]);
-      return;
-    }
-    current.frozen = { ...current.frozen, turnId };
-    emit(conversationId, ["permission", "control", "navigation"]);
-    const started = await startRuntime(
-      conversationId,
-      turnId,
-      current.frozen.model,
-      tools,
-    );
-    const abortRuntime = started.abort;
-    current.abort = () => {
-      controller.abort();
-      abortRuntime();
-    };
-    started.abort = current.abort;
-    return started;
   }
   async function title(
     conversationId: string,

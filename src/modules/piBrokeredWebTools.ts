@@ -1702,7 +1702,6 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         retryable: false,
       };
     };
-    const fetchApprovals = new Map<string, string>();
     return [
       {
         capabilityId: "web.search",
@@ -1788,8 +1787,6 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         classify: async (args) => {
           const url = (args as { url: string }).url;
           const facts = await inspect(url);
-          if (facts.location !== "public")
-            fetchApprovals.set(url, facts.origin);
           return {
             effects: [
               "external-egress",
@@ -1805,8 +1802,10 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         },
         execute: async (args, context) => {
           const url = (args as { url: string }).url;
-          const approval = fetchApprovals.get(url);
-          fetchApprovals.delete(url);
+          const origin = new URL(url).origin;
+          const approval = context.authorizedKeys?.includes(`network:${origin}`)
+            ? origin
+            : undefined;
           try {
             return {
               status: "completed",

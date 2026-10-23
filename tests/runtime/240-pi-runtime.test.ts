@@ -7,11 +7,13 @@ import {
   createPiRuntimeLoopGuard,
   createPiTextProviderSource,
   PiRuntime,
+  PiModelStreamFailure,
   type PiRuntimeEvent,
   type PiTurnResult,
 } from "../../src/modules/piRuntime";
 import { fauxTurn } from "../fixtures/pi/fauxTurn";
 import { estimatePiInvocationCost } from "../../src/shared/piUsageContract";
+import { getPiFailurePolicy } from "../../src/shared/piFailureContract";
 import { createPiOwner } from "../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import {
@@ -36,6 +38,119 @@ async function observe(events: AsyncIterable<PiRuntimeEvent>) {
 }
 
 describe("PiRuntime physical settlement", function () {
+  it("refuses a physical retry at the invocation limit while retaining prior terminal evidence", async function () {
+    const base = createPiTextProviderSource({ steps: [{ text: "ok" }] });
+    const state = { invocations: 0, toolAttempts: 0, cycles: [] };
+    let retryAllowed: boolean | undefined;
+    const session = new PiRuntime().openSession({
+      sessionId: "retry-limit",
+      model: base.model,
+      source: async (request) => {
+        retryAllowed = await request.onProviderRetry?.({
+          terminal: { status: "failed", code: "provider_unavailable" },
+          usage: {
+            input: 2,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 2,
+            cost: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 0,
+            },
+          },
+          usageCompleteness: "partial",
+        });
+        return base.source(request);
+      },
+    });
+    const turn = session.runTurn({
+      turnId: "retry",
+      messages: [],
+      loopGuard: { state, trustedLimits: { invocations: 1 } },
+    });
+    const events = observe(turn.events);
+    const result = await turn.result;
+    await turn.settled;
+    assert.isFalse(retryAllowed);
+    assert.equal(state.invocations, 1);
+    assert.equal(result.status, "failed");
+    if (result.status === "failed")
+      assert.equal(result.failure.code, "agent_loop_limit_exceeded");
+    const terminals = (await events).filter(
+      (event) => event.kind === "invocation_terminal",
+    );
+    assert.lengthOf(terminals, 1);
+    assert.equal(terminals[0].usage?.input, 2);
+    session.dispose();
+  });
+  for (const code of [
+    "provider_plan_quota_exceeded",
+    "provider_chatgpt_auth_failed",
+  ] as const) {
+    it(`preserves safe non-retryable provider failure ${code}`, async function () {
+      const base = createPiTextProviderSource({ steps: [] });
+      const session = new PiRuntime().openSession({
+        sessionId: code,
+        model: base.model,
+        source: () => {
+          throw new PiModelStreamFailure(code);
+        },
+      });
+      const turn = session.runTurn({ turnId: "failure", messages: [] });
+      const result = await turn.result;
+      await turn.settled;
+      assert.equal(result.status, "failed");
+      if (result.status === "failed") assert.equal(result.failure.code, code);
+      assert.isFalse(getPiFailurePolicy(code).retryable);
+      session.dispose();
+    });
+  }
+  for (const failedKind of [
+    "invocation_started",
+    "assistant_message",
+    "terminal",
+  ]) {
+    for (const asynchronous of [false, true]) {
+      it(`fails closed when ${failedKind} persistence fails (async: ${asynchronous})`, async function () {
+        const base = createPiTextProviderSource({ steps: [{ text: "ok" }] });
+        let calls = 0;
+        const session = new PiRuntime().openSession({
+          sessionId: "canonical-failure",
+          model: base.model,
+          source: (request) => {
+            calls++;
+            return base.source(request);
+          },
+        });
+        const turn = session.runTurn({
+          turnId: "turn",
+          messages: [{ role: "user", text: "go" }],
+          onEvent: (event) => {
+            if (event.kind !== failedKind) return;
+            if (asynchronous)
+              return Promise.reject(new Error("private storage failure"));
+            throw new Error("private storage failure");
+          },
+        });
+        const observed = observe(turn.events);
+        const result = await turn.result;
+        assert.equal(result.status, "failed");
+        if (result.status === "failed")
+          assert.equal(result.failure.code, "persistence_failed");
+        await turn.settled;
+        assert.lengthOf(
+          (await observed).filter((event) => event.kind === "terminal"),
+          1,
+        );
+        assert.equal(calls, failedKind === "invocation_started" ? 0 : 1);
+        session.dispose();
+      });
+    }
+  }
   it("ends an inactive invocation while awaiting actual provider settlement", async function () {
     const base = createPiTextProviderSource({ steps: [{ text: "late" }] });
     let release!: () => void;

@@ -36,6 +36,7 @@ import { resetPiRuntimeAuditForTests } from "../../src/modules/piRuntimeAudit";
 import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
 import type { ProviderExecuteArgs } from "../../src/providers/types";
 import { removeRuntimePath } from "../../src/modules/runtimePersistence";
+import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import {
   createPiSkillRunsWorkspaceOwner,
   createPiSkillRunsWorkspaceSurfaceAdapter,
@@ -165,6 +166,359 @@ describe("Pi owner lifecycle integration", function () {
     }
     assert.equal(code, "runtime_closed");
     await coordinator.dispose();
+  });
+
+  it("refuses Skill Run permission effects after lifecycle admission closes", async function () {
+    const lifecycle = createPiRuntimeLifecycle();
+    let effects = 0;
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      lifecycle,
+      prepare: prepareFor(root, "interactive"),
+      resolveModel: async () => model,
+      definitions: async () => [
+        {
+          capabilityId: "approval-write",
+          name: "approval_write",
+          description: "Write",
+          schema: {
+            type: "object",
+            properties: {},
+            additionalProperties: false,
+          },
+          minimumEffects: ["external-mutation"],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: ["external-mutation"],
+            authorizationKeys: [],
+            resourceKeys: [],
+            cost: 1,
+          }),
+          execute: async () => {
+            effects++;
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+              value: {},
+            };
+          },
+        },
+      ],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                { callId: "write", name: "approval_write", arguments: {} },
+              ],
+            },
+          ],
+        }),
+    });
+    const args = skillRunArgs();
+    (args.request as { runtime_options?: unknown }).runtime_options = {
+      execution_mode: "interactive",
+    };
+    const initial = await coordinator.execute(args);
+    assert.equal(initial.status, "deferred");
+    lifecycle.closeAdmission();
+    await coordinator
+      .resolvePermission(initial.requestId, "write", "approve")
+      .catch(() => undefined);
+    assert.equal(effects, 0);
+    assert.equal(lifecycle.activeCount, 0);
+    await coordinator.dispose();
+  });
+
+  for (const evidenceAvailable of [true, false])
+    it(`holds Skill Run capacity through cancellation with ${evidenceAvailable ? "durable" : "failed"} physical evidence`, async function () {
+      const lifecycle = createPiRuntimeLifecycle({ capacity: 4 });
+      const observed: Promise<unknown>[] = [];
+      const acquire = lifecycle.acquire;
+      lifecycle.acquire = async (input) => {
+        const lease = await acquire(input);
+        const track = lease.trackPhysical;
+        lease.trackPhysical = (settlement) => {
+          observed.push(settlement);
+          track(settlement);
+        };
+        return lease;
+      };
+      let invocations = 0;
+      let enteredTool!: () => void;
+      let releaseTool!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enteredTool = resolve;
+      });
+      const physicallySettled = new Promise<void>((resolve) => {
+        releaseTool = resolve;
+      });
+      const coordinator = createPiSkillRunCoordinator({
+        root,
+        lifecycle,
+        prepare: prepareFor(root, "interactive"),
+        resolveModel: async () => model,
+        definitions: async () => [
+          {
+            capabilityId: "approval-hold",
+            name: "approval_hold",
+            description: "Hold an approved effect",
+            schema: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+            },
+            minimumEffects: ["external-mutation"],
+            maxResultBytes: 1024,
+            classify: () => ({
+              effects: ["external-mutation"],
+              authorizationKeys: [],
+              resourceKeys: [],
+              cost: 1,
+            }),
+            execute: async () => {
+              enteredTool();
+              await physicallySettled;
+              return {
+                status: "completed",
+                effectCertainty: "confirmed_complete",
+                value: {},
+              };
+            },
+          },
+        ],
+        execution: () => {
+          invocations += 1;
+          return createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: [
+                  {
+                    callId: "approval-hold",
+                    name: "approval_hold",
+                    arguments: {},
+                  },
+                ],
+              },
+            ],
+          });
+        },
+      });
+      const args = skillRunArgs();
+      (args.request as { runtime_options?: unknown }).runtime_options = {
+        execution_mode: "interactive",
+      };
+      const initial = await coordinator.execute(args);
+      assert.equal(initial.status, "deferred");
+      let approval: Promise<unknown> | undefined;
+      try {
+        approval = coordinator.resolvePermission(
+          initial.requestId,
+          "approval-hold",
+          "approve",
+        );
+        await withDeadlockTimeout(entered, "approved tool did not start");
+        assert.equal(lifecycle.activeCount, 1, "the approved tool owns a slot");
+        assert.isTrue(
+          lifecycle.hasPhysicalHold({
+            kind: "skill_run",
+            ownerId: initial.requestId,
+          }),
+        );
+
+        const canceled = await withDeadlockTimeout(
+          coordinator.cancel(initial.requestId),
+          "cancel waited for the tool to settle",
+        );
+        assert.equal(canceled.status, "canceled");
+        assert.equal(
+          lifecycle.activeCount,
+          1,
+          "capacity stays held until the tool physically settles",
+        );
+        await withDeadlockTimeout(
+          approval,
+          "permission continuation did not stop after cancel",
+        );
+        assert.equal(lifecycle.activeCount, 1);
+        assert.equal(invocations, 1, "cancel starts no new model invocation");
+
+        if (!evidenceAvailable)
+          await fs.appendFile(
+            piOwnerPaths(
+              { kind: "skill_run", ownerId: initial.requestId },
+              root,
+            ).log,
+            "{broken",
+          );
+        releaseTool();
+        const settlements = await withDeadlockTimeout(
+          Promise.all(observed),
+          "physical evidence did not settle",
+        );
+        if (evidenceAvailable) {
+          await waitForActiveCount(lifecycle, 0);
+        } else {
+          assert.include(settlements, "unknown");
+          assert.equal(
+            lifecycle.activeCount,
+            1,
+            "missing durable evidence retains capacity",
+          );
+        }
+        assert.equal(invocations, 1);
+      } finally {
+        releaseTool();
+        await approval?.catch(() => undefined);
+        await coordinator.dispose();
+        lifecycle.closeAdmission();
+      }
+    });
+
+  it("keeps a Conversation permission pending when closed admission refuses continuation", async function () {
+    const lifecycle = createPiRuntimeLifecycle();
+    let effects = 0;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      lifecycle,
+      resolveModel: async () => model,
+      definitions: async () => [
+        {
+          capabilityId: "conversation-write",
+          name: "write_fact",
+          description: "Apply a controlled effect",
+          schema: {
+            type: "object",
+            properties: {},
+            additionalProperties: false,
+          },
+          minimumEffects: ["external-mutation"],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: ["external-mutation"],
+            authorizationKeys: [],
+            resourceKeys: ["external"],
+            cost: 1,
+          }),
+          execute: async () => {
+            effects += 1;
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+              value: { ok: true },
+            };
+          },
+        },
+      ],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                { callId: "write-1", name: "write_fact", arguments: {} },
+              ],
+            },
+            { text: "Finished" },
+          ],
+        }),
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    assert.equal(
+      (await (await coordinator.send(id, "First")).result).status,
+      "waiting_permission",
+    );
+    lifecycle.closeAdmission();
+
+    assert.isUndefined(await coordinator.permission(id, "write-1", "approve"));
+    const waiting = await coordinator.readModel(id);
+    assert.equal(waiting.status, "waiting_permission");
+    assert.deepEqual(
+      waiting.pending.map((item) => item.call.callId),
+      ["write-1"],
+    );
+    assert.equal(effects, 0, "closed admission executes no effect");
+    await coordinator.dispose();
+  });
+
+  it("retains physical tool capacity when inference continues after a denial", async function () {
+    const lifecycle = createPiRuntimeLifecycle();
+    let release!: () => void;
+    const physical = new Promise<"settled">((resolve) => {
+      release = () => resolve("settled");
+    });
+    let invocations = 0;
+    let deniedEffects = 0;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      lifecycle,
+      resolveModel: async () => model,
+      definitions: async () =>
+        (["write", "read"] as const).map((name) => ({
+          capabilityId: name,
+          name,
+          description: name,
+          schema: {
+            type: "object",
+            properties: {},
+            additionalProperties: false,
+          },
+          minimumEffects: [
+            name === "write" ? "external-mutation" : "bounded-read",
+          ],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: [name === "write" ? "external-mutation" : "bounded-read"],
+            authorizationKeys: [],
+            resourceKeys: [],
+            cost: 1,
+          }),
+          execute: async (_args, context) => {
+            if (name === "write") deniedEffects++;
+            else context.trackPhysical?.(physical);
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+              value: {},
+            };
+          },
+        })),
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: `call-${invocations}`,
+                  name: invocations++ ? "read" : "write",
+                  arguments: {},
+                },
+              ],
+            },
+            { text: "Done" },
+          ],
+        }),
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    try {
+      assert.equal(
+        (await (await coordinator.send(id, "Start")).result).status,
+        "waiting_permission",
+      );
+      const resumed = await coordinator.permission(id, "call-0", "deny");
+      assert.equal((await resumed!.result).status, "completed");
+      assert.equal(deniedEffects, 0);
+      assert.isTrue(
+        lifecycle.hasPhysicalHold({ kind: "conversation", ownerId: id }),
+      );
+      assert.equal(lifecycle.activeCount, 1);
+    } finally {
+      release();
+      await waitForActiveCount(lifecycle, 0);
+      await coordinator.dispose();
+      lifecycle.closeAdmission();
+    }
   });
 
   for (const mode of ["auto", "interactive"] as const) {
@@ -1206,6 +1560,31 @@ function skillRunArgs(): ProviderExecuteArgs {
       submissionUnitId: "test-queue-1",
     },
   } as ProviderExecuteArgs;
+}
+
+function withDeadlockTimeout<T>(
+  promise: Promise<T>,
+  message: string,
+  timeoutMs = 1000,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function waitForActiveCount(
+  lifecycle: ReturnType<typeof createPiRuntimeLifecycle>,
+  expected: number,
+  timeoutMs = 1000,
+) {
+  const deadline = Date.now() + timeoutMs;
+  while (lifecycle.activeCount !== expected) {
+    if (Date.now() >= deadline)
+      throw new Error(`lifecycle active count did not reach ${expected}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 function prepareFor(root: string, mode: "auto" | "interactive" = "auto") {

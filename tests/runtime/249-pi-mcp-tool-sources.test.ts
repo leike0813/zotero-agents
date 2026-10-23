@@ -30,12 +30,12 @@ import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeS
 import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
 import {
   createPiMcpToolSources,
-  freezePiMcpGatewayTurn,
   normalizePiMcpCallResult,
   openPiMcpSource,
   piMcpGatewayDefinitions,
   resolvePiMcpRequestHeaders,
 } from "../../src/modules/piMcpToolSources";
+import { freezePiToolGatewayTurn } from "../../src/modules/piToolGateway";
 import http from "node:http";
 
 function httpInput(
@@ -1047,15 +1047,67 @@ describe("Pi MCP Tool Sources runtime", function () {
     await save({ id: "gateway" });
     const catalog = await runtime.getCatalogForTurn();
     const definitions = piMcpGatewayDefinitions(catalog, runtime);
+    const pendingTurn = (catalogDigest: string, turnId: string) =>
+      freezePiToolGatewayTurn({
+        owner: { kind: "conversation", ownerId: "mcp-owner" },
+        turnId,
+        definitions: piMcpGatewayDefinitions(
+          { ...catalog, digest: catalogDigest },
+          runtime,
+        ),
+        runtimeCapability: {
+          identity: "mcp-test",
+          availableCapabilityIds: ["mcp.proxy"],
+        },
+        policy: {
+          mode: "interactive",
+          systemAllowedEffects: [
+            "bounded-read",
+            "external-egress",
+            "external-mutation",
+          ],
+          authorizedEffects: ["bounded-read"],
+          authorizedKeys: [],
+          maxCalls: 2,
+          maxConcurrent: 1,
+          maxCost: 2,
+        },
+        hooks: {
+          recordStarted: async () => {},
+          recordReceipt: async () => {},
+          recordPermission: async () => {},
+        },
+      });
+    const prior = await pendingTurn(catalog.digest, "prior");
+    const pending = (
+      await prior.executeBatch([
+        {
+          callId: "changed-catalog",
+          name: "mcp",
+          arguments: {
+            action: "call",
+            sourceId: "gateway",
+            name: "write",
+            arguments: {},
+          },
+        },
+      ])
+    ).pending[0];
+    const changed = await pendingTurn("sha256:changed", "later");
+    assert.equal(
+      (await changed.continueCall(pending, "approve")).result.status,
+      "permission_required",
+    );
+    assert.equal(calls, 0);
     assert.deepEqual(
       definitions.map((item) => item.capabilityId),
       ["mcp.proxy"],
     );
     const receipts: string[] = [];
-    const turn = await freezePiMcpGatewayTurn(catalog, runtime, {
+    const turn = await freezePiToolGatewayTurn({
       owner: { kind: "conversation", ownerId: "mcp-owner" },
       turnId: "mcp-turn",
-      definitions: [],
+      definitions,
       runtimeCapability: {
         identity: "mcp-test",
         availableCapabilityIds: ["mcp.proxy"],

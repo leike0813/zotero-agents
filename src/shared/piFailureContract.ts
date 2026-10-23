@@ -62,7 +62,7 @@ export type PiFailureKind = (typeof PI_FAILURE_KINDS)[number];
 // the Tool Gateway project through this table, so a code means one thing
 // everywhere. `origin` is accepted (and ignored) so callers can pass their own
 // origin for readability without forking the policy.
-const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
+const MODEL_POLICY = {
   // Provider / model availability
   credential_missing: {
     level: "error",
@@ -120,12 +120,34 @@ const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
     category: "integrity",
     retryable: false,
   },
-  // Runtime / preparation
+  provider_plan_quota_exceeded: {
+    level: "warn",
+    category: "availability",
+    retryable: false,
+  },
+  provider_chatgpt_auth_failed: {
+    level: "error",
+    category: "availability",
+    retryable: false,
+  },
   provider_timeout: {
     level: "warn",
     category: "availability",
     retryable: true,
   },
+  aborted: { level: "info", category: "lifecycle", retryable: true },
+} satisfies Record<string, PiFailurePolicy>;
+
+export type PiModelFailureCode = keyof typeof MODEL_POLICY;
+export function isPiModelFailureCode(
+  code: unknown,
+): code is PiModelFailureCode {
+  return typeof code === "string" && Object.hasOwn(MODEL_POLICY, code);
+}
+
+const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
+  ...MODEL_POLICY,
+  // Runtime / preparation
   model_failed: { level: "error", category: "execution", retryable: true },
   runtime_failed: { level: "error", category: "execution", retryable: true },
   preparation_failed: {
@@ -160,7 +182,6 @@ const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
   // outcome stays unknown until the physical claim settles.
   execution_timeout: { level: "warn", category: "lifecycle", retryable: true },
   // Cancellation / lifecycle
-  aborted: { level: "info", category: "lifecycle", retryable: true },
   canceled: { level: "info", category: "lifecycle", retryable: true },
   // Integrity
   transcript_integrity_failed: {

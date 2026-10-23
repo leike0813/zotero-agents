@@ -92,6 +92,36 @@ describe("Pi owner persistence in Node", function () {
 
   piOwnerPersistenceSharedTests(() => root);
 
+  it("repairs a corrupt derived index during the next canonical append", async function () {
+    installPluginStateNodeSqliteAdapter();
+    const owner = { kind: "conversation" as const, ownerId: "index-append" };
+    await createPiConversationOwner({ conversationId: owner.ownerId }, root);
+    await appendPiConversationFact(
+      owner,
+      {
+        entryId: "first",
+        kind: "message",
+        payload: { role: "assistant", text: "first" },
+      },
+      root,
+    );
+    await fs.writeFile(piOwnerPaths(owner, root).index, "invalid index\n");
+    await appendPiConversationFact(
+      owner,
+      {
+        entryId: "second",
+        kind: "message",
+        payload: { role: "assistant", text: "second" },
+      },
+      root,
+    );
+    const page = await readPiConversationPage(owner, {}, root);
+    assert.deepEqual(
+      page.entries.map((entry) => entry.entryId),
+      ["first", "second"],
+    );
+  });
+
   it("reports a torn tail, repairs only on request, and rebuilds projections", async function () {
     const owner = { kind: "conversation" as const, ownerId: "tail" };
     await createPiOwner(owner, root);
@@ -1064,6 +1094,45 @@ describe("Pi owner persistence in Node", function () {
       root,
     );
     assert.equal(earlier.nextCursor, 2);
+  });
+
+  it("selects the newest visible suffix within the page byte budget", async function () {
+    const created = await createPiConversationOwner(
+      { conversationId: "paging-bytes" },
+      root,
+    );
+    const largeText = "x".repeat(900 * 1024);
+    for (let index = 1; index <= 6; index += 1) {
+      await appendPiConversationFact(
+        created.ref,
+        {
+          entryId: `e${index}`,
+          kind: "message",
+          payload: { role: "user", text: `${index}${largeText}` },
+        },
+        root,
+      );
+    }
+
+    const tail = await readPiConversationPage(created.ref, {}, root);
+    assert.equal(tail.cursor, 2);
+    assert.deepEqual(
+      tail.entries.map((entry) => entry.entryId),
+      ["e3", "e4", "e5", "e6"],
+    );
+    assert.isNull(tail.nextCursor);
+
+    const forward = await readPiConversationPage(
+      created.ref,
+      { cursor: 0 },
+      root,
+    );
+    assert.equal(forward.cursor, 0);
+    assert.deepEqual(
+      forward.entries.map((entry) => entry.entryId),
+      ["e1", "e2", "e3", "e4"],
+    );
+    assert.equal(forward.nextCursor, 4);
   });
 
   it("fails closed on a corrupted lifecycle row instead of throwing a type error", async function () {

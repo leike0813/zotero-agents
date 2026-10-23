@@ -335,84 +335,88 @@ describe("Pi Conversation integration", function () {
     await coordinator.dispose();
   });
 
-  it("retains failed streamed text as visible incomplete history without reusing it", async function () {
-    const contexts: string[][] = [];
-    const coordinator = createPiConversationCoordinator({
-      root,
-      resolveModel: async () => model,
-      execution: () => {
-        const base = createPiTextProviderSource({
-          steps: [{ text: "unfinished answer" }],
-        });
-        return {
-          model: base.model,
-          source: async (request) => {
-            contexts.push(
-              request.context.messages.map((message) =>
-                typeof message.content === "string"
-                  ? message.content
-                  : message.content
-                      .map((part) => (part.type === "text" ? part.text : ""))
-                      .join(""),
-              ),
-            );
-            if (contexts.length > 1) {
-              const recovered = createPiTextProviderSource({
-                steps: [{ text: "Recovered" }],
-              });
-              return recovered.source(request);
-            }
-            const stream = createAssistantMessageEventStream();
-            request.onProviderTerminal?.({
-              status: "incomplete",
-              reason: "max_output_tokens",
-            });
-            for await (const event of await base.source(request))
-              if (event.type === "done")
-                stream.push({
-                  type: "error",
-                  reason: "error",
-                  error: {
-                    ...event.message,
-                    stopReason: "error",
-                    errorMessage: "provider_stream_error",
-                  },
+  for (const terminal of ["incomplete", "failed", "disconnected"] as const)
+    it(`retains ${terminal} streamed text as visible incomplete history without reusing it`, async function () {
+      const contexts: string[][] = [];
+      const coordinator = createPiConversationCoordinator({
+        root,
+        resolveModel: async () => model,
+        execution: () => {
+          const base = createPiTextProviderSource({
+            steps: [{ text: "unfinished answer" }],
+          });
+          return {
+            model: base.model,
+            source: async (request) => {
+              contexts.push(
+                request.context.messages.map((message) =>
+                  typeof message.content === "string"
+                    ? message.content
+                    : message.content
+                        .map((part) => (part.type === "text" ? part.text : ""))
+                        .join(""),
+                ),
+              );
+              if (contexts.length > 1) {
+                const recovered = createPiTextProviderSource({
+                  steps: [{ text: "Recovered" }],
                 });
-              else stream.push(event);
-            return stream;
-          },
-        };
-      },
-      definitions: async () => [],
+                return recovered.source(request);
+              }
+              const stream = createAssistantMessageEventStream();
+              if (terminal !== "disconnected")
+                request.onProviderTerminal?.(
+                  terminal === "incomplete"
+                    ? { status: "incomplete", reason: "max_output_tokens" }
+                    : { status: "failed", code: "provider_response_failed" },
+                );
+              for await (const event of await base.source(request))
+                if (event.type === "done")
+                  stream.push({
+                    type: "error",
+                    reason: "error",
+                    error: {
+                      ...event.message,
+                      stopReason: "error",
+                      errorMessage: "provider_stream_error",
+                    },
+                  });
+                else stream.push(event);
+              return stream;
+            },
+          };
+        },
+        definitions: async () => [],
+      });
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+
+      assert.equal(
+        (await (await coordinator.send(id, "First")).result).status,
+        "failed",
+      );
+      const entries = (
+        await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+      ).entries;
+      const incomplete = entries.find(
+        (entry) =>
+          entry.kind === "message" &&
+          (entry.payload as { status?: string }).status ===
+            "incomplete-visible",
+      );
+      assert.equal(
+        (incomplete?.payload as { text?: string } | undefined)?.text,
+        "unfinished answer",
+      );
+
+      assert.equal(
+        (await (await coordinator.send(id, "Second")).result).status,
+        "completed",
+      );
+      assert.includeMembers(contexts.at(-1)!, ["First", "Second"]);
+      assert.notInclude(contexts.at(-1)!, "unfinished answer");
+      await coordinator.dispose();
     });
-    await coordinator.create();
-    const id = coordinator.selectedId!;
-
-    assert.equal(
-      (await (await coordinator.send(id, "First")).result).status,
-      "failed",
-    );
-    const entries = (
-      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
-    ).entries;
-    const incomplete = entries.find(
-      (entry) =>
-        entry.kind === "message" &&
-        (entry.payload as { status?: string }).status === "incomplete-visible",
-    );
-    assert.equal(
-      (incomplete?.payload as { text?: string } | undefined)?.text,
-      "unfinished answer",
-    );
-
-    assert.equal(
-      (await (await coordinator.send(id, "Second")).result).status,
-      "completed",
-    );
-    assert.includeMembers(contexts.at(-1)!, ["First", "Second"]);
-    assert.notInclude(contexts.at(-1)!, "unfinished answer");
-    await coordinator.dispose();
-  });
 
   it("requires recovery instead of a fictional terminal when the failure fact cannot commit", async function () {
     const response = createPiTextProviderSource({ steps: [{ text: "nope" }] });
@@ -1669,7 +1673,6 @@ describe("Pi Conversation integration", function () {
           calls++;
           if (calls === 1) {
             yield "Partial";
-            entered();
             await new Promise<void>((resolve) => {
               release = resolve;
               input.signal.addEventListener("abort", resolve, { once: true });
@@ -1680,8 +1683,19 @@ describe("Pi Conversation integration", function () {
     });
     await coordinator.create();
     const id = coordinator.selectedId!;
+    const unsubscribePartial = coordinator.subscribe((change) => {
+      if (
+        change.transcriptEvents?.some(
+          (event) =>
+            event.mutation.op === "upsert_item" &&
+            event.mutation.item.text === "Partial",
+        )
+      )
+        entered();
+    });
     const first = await coordinator.send(id, "First");
     await begun;
+    unsubscribePartial();
     try {
       await coordinator.send(id, "Queued");
       assert.fail("busy owner accepted another prompt");
@@ -1706,6 +1720,14 @@ describe("Pi Conversation integration", function () {
       2,
     );
     assert.notInclude(JSON.stringify(entries), "Late");
+    assert.isTrue(
+      entries.some(
+        (entry) =>
+          entry.kind === "message" &&
+          (entry.payload as any).status === "incomplete-visible" &&
+          (entry.payload as any).text === "Partial",
+      ),
+    );
     await coordinator.dispose();
   });
 
@@ -1758,16 +1780,18 @@ describe("Pi Conversation integration", function () {
     // that silently reads as free.
     assert.isNull(presentation.usage.costText);
     assert.equal(presentation.usage.used, 1000);
-    const usageRows = details.sections
-      .find((section) =>
+    const usageItems =
+      details.sections.find((section) =>
         section.items.some((item) => item.fieldId === "usage-main"),
-      )
-      ?.items.map((item) => item.fieldId);
-    assert.deepEqual(usageRows, [
-      "usage-main",
-      "usage-title",
-      "usage-compaction",
-    ]);
+      )?.items ?? [];
+    assert.includeMembers(
+      usageItems.map((item) => item.fieldId),
+      ["usage-main", "usage-title", "usage-compaction"],
+    );
+    assert.equal(
+      usageItems.find((item) => item.fieldId === "cost")?.value,
+      "?",
+    );
     await coordinator.dispose();
   });
 });
