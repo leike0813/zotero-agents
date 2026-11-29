@@ -2382,6 +2382,7 @@ export type FluentMessageId =
   | 'workflow-execute-toast-start'
   | 'workflow-execute-toast-waiting'
   | 'workflow-execute-unknown-error'
+  | 'workflow-input-check-failed'
   | 'workflow-queue-cancel'
   | 'workflow-queue-section-title'
   | 'workflow-queue-state'
