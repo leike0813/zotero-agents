@@ -531,6 +531,8 @@ describe`、`workflow validate-input`、`workflow profile describe` 与
 
 confirmed planning 是执行正确性的唯一事实源；menu/preview 只应用 availability-safe 规则。即使未声明 candidate count，零候选也会以“无合法输入”结束。
 
+触发菜单仅将已识别的禁用原因映射为本地化文案。缺失或未识别的原因显示“未知错误”；读取选择或检查输入失败时显示“无法检查工作流输入”。异常细节记录在运行日志中。
+
 文献源选择只在宿主标记为可读取的 Markdown 和 PDF 中应用原有优先顺序。
 受管笔记读取报告旧版、损坏或缺失 payload 时，规划继续检查其余笔记。这些
 旧件不参与导出、摘要配图和已有工件就绪判定。工件详情仍提供类型化诊断。
