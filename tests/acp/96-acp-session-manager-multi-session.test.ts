@@ -718,6 +718,41 @@ describe("acp session manager", function () {
     );
   });
 
+  it("authenticates and resumes the same remote session after a restore challenge", async function () {
+    await sendAcpConversationPrompt({ message: "Persist remote context" });
+    const conversationId = getAcpConversationSnapshot().conversationId;
+    resetAcpSessionManagerForTests();
+    const method = { id: "work-account", name: "Work account" };
+    const adapter = new FakeAcpConnectionAdapter();
+    adapter.canResumeSession = true;
+    const resume = adapter.resumeSession.bind(adapter);
+    adapter.resumeSession = async (args) => {
+      if (!adapter.authenticateCalls.includes(method.id)) {
+        throw new AcpAuthRequiredError("Authentication required", [method]);
+      }
+      return resume(args);
+    };
+    setAcpConnectionAdapterFactoryForTests(async () => adapter);
+    await setActiveAcpConversation({ conversationId });
+    let failure: unknown;
+    try {
+      await reconnectAcpConversation();
+    } catch (error) {
+      failure = error;
+    }
+    assert.instanceOf(failure, AcpAuthRequiredError);
+    assert.equal(getAcpConversationSnapshot().status, "auth-required");
+    assert.equal(getAcpConversationSnapshot().remoteSessionId, "session-1");
+    assert.isEmpty(adapter.sessionIds);
+    await authenticateAcpConversation({ methodId: method.id });
+    assert.equal(
+      getAcpConversationSnapshot().remoteSessionRestoreStatus,
+      "resumed",
+    );
+    assert.deepEqual(adapter.resumeSessionIds, ["session-1"]);
+    assert.isEmpty(adapter.sessionIds);
+  });
+
   it("falls back to a new remote ACP session when restore fails", async function () {
     await sendAcpConversationPrompt({ message: "Persist resumable context" });
     const conversationId = getAcpConversationSnapshot().conversationId;

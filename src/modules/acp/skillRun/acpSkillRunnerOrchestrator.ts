@@ -107,6 +107,7 @@ import {
   buildAcpSkillOutputValidationFailureDetails,
   buildRunPrompt,
   createAcpHardTimeoutMonitor,
+  createAcpSkillRunUserWait,
   errorMessage,
   findWorkspaceActivitySnapshot,
   handleAcpSkillRunPermissionRequest,
@@ -1175,6 +1176,13 @@ export async function executeAcpSkillRunnerJob(args: {
 
   const createAdapter =
     args.dependencies?.createAdapter || createAcpConnectionAdapter;
+  let hardTimeoutMonitor: ReturnType<
+    typeof createAcpHardTimeoutMonitor
+  > | null = null;
+  const userWait = createAcpSkillRunUserWait(
+    workspace.requestId,
+    () => hardTimeoutMonitor,
+  );
   const canceledBeforeAdapter = await settleIfSetupCanceled();
   if (canceledBeforeAdapter) {
     return canceledBeforeAdapter;
@@ -1190,6 +1198,8 @@ export async function executeAcpSkillRunnerJob(args: {
       workspaceDir: workspace.workspaceDir,
       runtimeDir: workspace.runtimeDir,
       performanceProfileRequestId: workspace.requestId,
+      onElicitation:
+        executionMode === "interactive" ? userWait.onElicitation : undefined,
       startup: {
         signal: setupAbortController.signal,
         timeoutMs: ACP_SKILL_STARTUP_PHASE_TIMEOUT_MS,
@@ -1308,10 +1318,6 @@ export async function executeAcpSkillRunnerJob(args: {
   let unsubscribeUpdate: () => void = () => undefined;
   let unsubscribeDiagnostics: () => void = () => undefined;
   let unsubscribeClose: () => void = () => undefined;
-  let hardTimeoutMonitor: ReturnType<
-    typeof createAcpHardTimeoutMonitor
-  > | null = null;
-  const pendingPermissionPauseIds = new Set<string>();
   let promoteLiveController: ((sessionId: string) => Promise<void>) | null =
     null;
   let liveControllerPromoted = false;
@@ -2107,16 +2113,8 @@ export async function executeAcpSkillRunnerJob(args: {
   unsubscribePermission = adapter.onPermissionRequest((request) => {
     const wrappedRequest = wrapAcpSkillRunPermissionRequestForTimeoutPause({
       request,
-      pause: (permissionRequestId) => {
-        pendingPermissionPauseIds.add(permissionRequestId);
-        hardTimeoutMonitor?.pause();
-      },
-      resume: (permissionRequestId) => {
-        pendingPermissionPauseIds.delete(permissionRequestId);
-        if (pendingPermissionPauseIds.size === 0) {
-          hardTimeoutMonitor?.resume();
-        }
-      },
+      pause: userWait.pause,
+      resume: userWait.resume,
     });
     handleAcpSkillRunPermissionRequest({
       requestId: workspace.requestId,

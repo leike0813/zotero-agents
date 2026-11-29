@@ -1,4 +1,5 @@
 import { loadBackendsRegistry } from "../../../backends/registry";
+import { createAcpWorkspaceElicitationHandler } from "../acpWorkspaceElicitation";
 import { createAcpChatWorkspaceOwner } from "../../assistant/publication/assistantWorkspacePublication";
 import {
   failAssistantReplySubmission,
@@ -368,6 +369,18 @@ function resolveSessionRuntimeConversationId(
 
 function compactError(error: unknown) {
   return describeAcpError(error, "unknown error").replace(/\s+/g, " ").trim();
+}
+
+function applyAcpAuthRequired(
+  sessionRuntime: AcpChatSessionRuntime,
+  error: AcpAuthRequiredError,
+) {
+  sessionRuntime.snapshot.busy = false;
+  sessionRuntime.snapshot.status = "auth-required";
+  sessionRuntime.snapshot.authMethods = error.authMethods.map((entry) => ({
+    ...entry,
+  }));
+  sessionRuntime.snapshot.lastError = error.message;
 }
 
 function serializeRuntimeHost() {
@@ -2126,6 +2139,16 @@ async function ensureAdapter(backendId?: string, conversationId?: string) {
       sessionCwd: sessionRuntime.snapshot.sessionCwd,
       workspaceDir: sessionRuntime.snapshot.workspaceDir,
       runtimeDir: sessionRuntime.snapshot.runtimeDir,
+      onElicitation: createAcpWorkspaceElicitationHandler(
+        createAcpChatWorkspaceOwner(
+          sessionRuntime.backendId,
+          sessionRuntime.snapshot.conversationId,
+        ),
+        () =>
+          notifyAcpChatWorkspaceListeners(
+            buildAcpChatWorkspaceChange(sessionRuntime, ["elicitation"]),
+          ),
+      ),
       ...(__acp_runtime_semantic_trace_recorder_enabled__ &&
       (typeof __debug_mode__ === "undefined"
         ? isDebugModeEnabled()
@@ -2353,6 +2376,11 @@ async function ensureSession(
         sessionRuntime.snapshot.remoteSessionRestoreStatus = "failed";
         sessionRuntime.snapshot.remoteSessionRestoreMessage =
           compactError(error);
+        if (error instanceof AcpAuthRequiredError) {
+          applyAcpAuthRequired(sessionRuntime, error);
+          emitSessionRuntimeSnapshot(sessionRuntime);
+          throw error;
+        }
         appendErrorDiagnostic({
           sessionRuntime,
           kind: "session_restore_failed",
@@ -2384,6 +2412,11 @@ async function ensureSession(
         sessionRuntime.snapshot.remoteSessionRestoreStatus = "failed";
         sessionRuntime.snapshot.remoteSessionRestoreMessage =
           compactError(error);
+        if (error instanceof AcpAuthRequiredError) {
+          applyAcpAuthRequired(sessionRuntime, error);
+          emitSessionRuntimeSnapshot(sessionRuntime);
+          throw error;
+        }
         appendErrorDiagnostic({
           sessionRuntime,
           kind: "session_restore_failed",
@@ -2446,12 +2479,7 @@ async function ensureSession(
     return finishAttach("new");
   } catch (error) {
     if (error instanceof AcpAuthRequiredError) {
-      sessionRuntime.snapshot.busy = false;
-      sessionRuntime.snapshot.status = "auth-required";
-      sessionRuntime.snapshot.authMethods = error.authMethods.map((entry) => ({
-        ...entry,
-      }));
-      sessionRuntime.snapshot.lastError = error.message;
+      applyAcpAuthRequired(sessionRuntime, error);
       emitSessionRuntimeSnapshot(sessionRuntime);
     } else {
       sessionRuntime.snapshot.busy = false;
@@ -3189,11 +3217,7 @@ async function sendAcpConversationPromptOnce(args: {
       finalizeAcpChatStreamingItems(sessionRuntime, "error", "cancelled");
     }
     if (error instanceof AcpAuthRequiredError) {
-      sessionRuntime.snapshot.status = "auth-required";
-      sessionRuntime.snapshot.authMethods = error.authMethods.map((entry) => ({
-        ...entry,
-      }));
-      sessionRuntime.snapshot.lastError = error.message;
+      applyAcpAuthRequired(sessionRuntime, error);
     } else {
       sessionRuntime.snapshot.status = "error";
       sessionRuntime.snapshot.lastError = compactError(error);
@@ -3588,7 +3612,14 @@ export async function authenticateAcpConversation(args: {
   ensured.sessionRuntime.snapshot.lastError = "";
   ensured.sessionRuntime.snapshot.prerequisiteError = "";
   emitSessionRuntimeSnapshot(ensured.sessionRuntime);
-  await ensured.adapter.authenticate({ methodId });
+  try {
+    await ensured.adapter.authenticate({ methodId });
+  } catch (error) {
+    ensured.sessionRuntime.snapshot.status = "auth-required";
+    ensured.sessionRuntime.snapshot.lastError = compactError(error);
+    emitSessionRuntimeSnapshot(ensured.sessionRuntime);
+    throw error;
+  }
   ensured.sessionRuntime.snapshot.sessionId = "";
   await ensureSession(
     ensured.sessionRuntime.backendId,

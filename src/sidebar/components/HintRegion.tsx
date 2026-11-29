@@ -23,7 +23,7 @@ function truncateText(value: unknown, maxLength: number): string {
 
 function hintLedTone(kind: string): string {
   if (kind === "running" || kind === "repairing") return "is-running";
-  if (kind === "permission" || kind === "auth" || kind === "waiting_user") {
+  if (["permission", "auth", "waiting_user", "elicitation"].includes(kind)) {
     return "is-warning";
   }
   if (kind === "disconnected" || kind === "error") return "is-error";
@@ -298,6 +298,11 @@ export const HintRegion = memo(
       kind === "waiting_user" && safeText(pending.prompt)
         ? safeText(pending.prompt)
         : hintText(interaction, kind, labelOf);
+    const authenticationMethods = Array.isArray(
+      interaction.authenticationMethods,
+    )
+      ? (interaction.authenticationMethods as Array<Record<string, unknown>>)
+      : [];
     const actions = Array.isArray(interaction.actions)
       ? (interaction.actions as Array<Record<string, unknown>>)
       : [];
@@ -341,6 +346,35 @@ export const HintRegion = memo(
             onAction={onAction}
             labelOf={labelOf}
           />
+        ) : null}
+        {authenticationMethods.length > 0 ? (
+          <div class="assistant-panel-hint-options">
+            {authenticationMethods.map((method) => {
+              const methodId = safeText(method.id);
+              const description = safeText(method.description);
+              return (
+                <button
+                  type="button"
+                  class="asst-button-compact assistant-panel-auth-method"
+                  key={methodId}
+                  title={description || undefined}
+                  disabled={interaction.canAuthenticate !== true}
+                  onClick={() => onAction("authenticate", { methodId })}
+                >
+                  {safeText(method.name) || methodId}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        {interaction.elicitationAvailable === true ? (
+          <button
+            type="button"
+            class="asst-button-compact"
+            onClick={() => onAction("open-elicitation", {})}
+          >
+            {labelOf("elicitation.review", "Review form")}
+          </button>
         ) : null}
         {(kind === "permission" || kind === "auth") && actions.length > 0 ? (
           <div class="assistant-panel-hint-options assistant-panel-permission-actions">

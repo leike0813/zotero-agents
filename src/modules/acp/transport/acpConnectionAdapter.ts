@@ -1,5 +1,7 @@
+import { version } from "../../../../package.json";
 import { ACP_PROMPT_REQUEST_KIND } from "../../../config/defaults";
 import type { BackendInstance } from "../../../backends/types";
+import type { AssistantElicitationForm } from "../../../shared/assistantInteractionContract";
 import type {
   AcpAuthMethod,
   AcpDiagnosticsEntry,
@@ -14,6 +16,10 @@ import {
 } from "./acpClientConnection";
 import { createAcpNdJsonMessageStream } from "./acpMessageStream";
 import {
+  projectAcpElicitationForm,
+  type AcpElicitationResponse,
+} from "./acpElicitation";
+import {
   launchAcpTransport,
   type AcpTransportDiagnosticCaptureOptions,
   type AcpTransportLifecycle,
@@ -27,6 +33,7 @@ import {
   serializeAcpError,
 } from "../diagnostics/acpDiagnostics";
 import {
+  ACP_AUTH_REQUIRED_CODE,
   ACP_PROTOCOL_VERSION,
   type AcpSessionConfigCategory,
   type AcpSessionConfigOption,
@@ -69,6 +76,7 @@ import {
   createCancellationController,
   waitForBoundedPromise,
   type BoundedWaitStartupOptions,
+  type CancellationSignal,
 } from "../../../utils/wait";
 
 const ACP_STARTUP_PHASE_TIMEOUT_MS = 60_000;
@@ -104,6 +112,10 @@ export type AcpConnectionAdapterFactoryArgs = {
   performanceProfileRequestId?: string;
   semanticTraceContext?: AcpConnectionSemanticTraceContext;
   startup?: BoundedWaitStartupOptions;
+  onElicitation?: (
+    form: AssistantElicitationForm,
+    signal: CancellationSignal,
+  ) => Promise<AcpElicitationResponse>;
 };
 
 export type AcpConnectionSemanticTraceBinding = {
@@ -270,11 +282,11 @@ export type AcpConnectionAdapter = {
   close: () => Promise<void>;
 };
 
-export class AcpAuthRequiredError extends Error {
+export class AcpAuthRequiredError extends RequestError {
   readonly authMethods: AcpAuthMethod[];
 
-  constructor(message: string, authMethods?: AcpAuthMethod[]) {
-    super(message);
+  constructor(message: string, authMethods?: AcpAuthMethod[], data?: unknown) {
+    super(ACP_AUTH_REQUIRED_CODE, message, data);
     this.name = "AcpAuthRequiredError";
     this.authMethods = Array.isArray(authMethods) ? authMethods : [];
   }
@@ -446,6 +458,7 @@ function normalizeAuthMethods(value: unknown) {
   }
   const normalized: AcpAuthMethod[] = [];
   for (const entry of value) {
+    if (entry?.type != null && entry.type !== "agent") continue;
     const id = String(entry?.id || "").trim();
     const name = String(entry?.name || "").trim();
     if (!id || !name) {
@@ -1179,7 +1192,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       commandLabel: this.transport.getCommandLabel(),
       commandLine: this.transport.getCommandLine(),
       exitCode: this.transport.getExitCode(),
-      stdoutText: this.transport.getStdoutText(),
+      stdoutText: this.args.onElicitation ? "" : this.transport.getStdoutText(),
       stderrText: this.transport.getStderrText(),
       transportLifecycle: this.transport.getLifecycle(),
     };
@@ -1196,8 +1209,24 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     };
   }
 
-  private buildClient(): AcpClientHandler {
+  private buildClient(connection: AcpClientConnection): AcpClientHandler {
     return {
+      createElicitation: this.args.onElicitation
+        ? (params, signal) =>
+            this.args.onElicitation!(
+              projectAcpElicitationForm(
+                params,
+                nextOpaqueId("acp-elicitation"),
+                this.agentName ||
+                  this.args.backend.displayName ||
+                  this.args.backend.id,
+                (sessionId) =>
+                  sessionId === this.currentSessionId ||
+                  connection.isAttachingSession(sessionId),
+              ),
+              signal,
+            )
+        : undefined,
       requestPermission: async (params) => {
         const normalizedOptions = Array.isArray(params.options)
           ? params.options.reduce(
@@ -1341,7 +1370,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       commandLabel: transport.getCommandLabel(),
       commandLine: transport.getCommandLine(),
       exitCode: transport.getExitCode(),
-      stdoutText: transport.getStdoutText(),
+      stdoutText: this.args.onElicitation ? "" : transport.getStdoutText(),
       stderrText: transport.getStderrText(),
       transportLifecycle: transport.getLifecycle(),
     };
@@ -1518,7 +1547,14 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             launchAcpTransport({
               backend,
               cwd: this.args.agentWorkspaceDir || this.args.sessionCwd,
-              diagnosticCapture: this.args.diagnosticCapture,
+              diagnosticCapture:
+                this.args.onElicitation && this.args.diagnosticCapture
+                  ? {
+                      ...this.args.diagnosticCapture,
+                      captureStdout: false,
+                      onStdoutChunk: undefined,
+                    }
+                  : this.args.diagnosticCapture,
               performanceProfileRequestId:
                 this.args.performanceProfileRequestId,
               startup: {
@@ -1546,7 +1582,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             transport.stdout,
           );
           connection = new AcpClientConnection(
-            () => this.buildClient(),
+            (clientConnection) => this.buildClient(clientConnection),
             stream,
             {
               onTrace: (event) => this.emitTrace(event),
@@ -1558,7 +1594,14 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           const response = await this.waitForStartupPhase(
             connection.initialize({
               protocolVersion: ACP_PROTOCOL_VERSION,
-              clientCapabilities: {},
+              clientInfo: {
+                name: "zotero-agents",
+                title: "Zotero Agents",
+                version,
+              },
+              clientCapabilities: this.args.onElicitation
+                ? { elicitation: { form: {} } }
+                : {},
             }),
             "acp-initialize",
           );
@@ -1732,8 +1775,38 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     }
   }
 
+  private async withAuthenticationRequired<T>(request: Promise<T>): Promise<T> {
+    try {
+      return await request;
+    } catch (error) {
+      if (error instanceof AcpAuthRequiredError) throw error;
+      const requestError = isRequestError(error) ? error : null;
+      if (
+        requestError?.code === ACP_AUTH_REQUIRED_CODE ||
+        /authentication required/i.test(
+          requestError?.message || compactError(error),
+        )
+      ) {
+        const message =
+          requestError?.message ||
+          compactError(error) ||
+          "Authentication required";
+        this.emitDiagnostic({ kind: "auth_required", level: "warn", message });
+        throw new AcpAuthRequiredError(
+          message,
+          this.authMethods,
+          requestError?.data,
+        );
+      }
+      throw error;
+    }
+  }
+
   async newSession() {
-    return this.waitForStartupPhase(this.newSessionOnce(), "acp-session-new");
+    return this.waitForStartupPhase(
+      this.withAuthenticationRequired(this.newSessionOnce()),
+      "acp-session-new",
+    );
   }
 
   private async newSessionOnce() {
@@ -1799,20 +1872,6 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           models: response.models || null,
         };
       }
-      if (
-        (isRequestError(error) && error.code === -32000) ||
-        /authentication required/i.test(compactError(error))
-      ) {
-        this.emitDiagnostic({
-          kind: "auth_required",
-          level: "warn",
-          message: compactError(error) || "Authentication required",
-        });
-        throw new AcpAuthRequiredError(
-          compactError(error) || "Authentication required",
-          this.authMethods,
-        );
-      }
       this.emitErrorDiagnostic({
         kind: "session_created",
         message: "Failed to create ACP session",
@@ -1825,7 +1884,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
 
   async loadSession(args: { sessionId: string }) {
     return this.waitForStartupPhase(
-      this.loadSessionOnce(args),
+      this.withAuthenticationRequired(this.loadSessionOnce(args)),
       "acp-session-load",
     );
   }
@@ -1906,7 +1965,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
 
   async resumeSession(args: { sessionId: string }) {
     return this.waitForStartupPhase(
-      this.resumeSessionOnce(args),
+      this.withAuthenticationRequired(this.resumeSessionOnce(args)),
       "acp-session-resume",
     );
   }
@@ -1993,6 +2052,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       kind: "prompt_started",
       message: `Prompt started for ${args.sessionId}`,
     });
+    const connection = this.connection!;
     const sessionId = normalizeString(args.sessionId);
     this.clearPromptCapture(sessionId);
     const capture = this.beginPromptCapture(sessionId);
@@ -2000,18 +2060,20 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       this.activePromptSessions.add(sessionId);
     }
     try {
-      const response = await this.connection!.prompt({
-        sessionId: args.sessionId,
-        prompt: [
-          {
-            type: "text",
-            text: buildPromptText(args.message, this.mcpCompatibilityMode()),
-            _meta: {
-              requestKind: ACP_PROMPT_REQUEST_KIND,
+      const response = await this.withAuthenticationRequired(
+        connection.prompt({
+          sessionId: args.sessionId,
+          prompt: [
+            {
+              type: "text",
+              text: buildPromptText(args.message, this.mcpCompatibilityMode()),
+              _meta: {
+                requestKind: ACP_PROMPT_REQUEST_KIND,
+              },
             },
-          },
-        ],
-      });
+          ],
+        }),
+      );
       await this.flushClaudeRawSdkAssistantText(args.sessionId);
       this.emitDiagnostic({
         kind: "prompt_finished",
@@ -2045,6 +2107,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       });
       throw error;
     } finally {
+      connection.cancelSessionElicitations(sessionId);
       this.clearPromptCapture(args.sessionId);
     }
   }
@@ -2221,6 +2284,9 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   async authenticate(args: { methodId: string }) {
     if (!this.connection) {
       await this.initialize();
+    }
+    if (!this.authMethods.some((method) => method.id === args.methodId)) {
+      throw RequestError.invalidParams();
     }
     await this.connection!.authenticate({
       methodId: args.methodId,

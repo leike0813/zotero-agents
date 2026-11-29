@@ -40,7 +40,16 @@ export type AcpBackendPresetId =
   | "kiro-cli"
   | "pi-acp"
   | "amp-acp"
-  | "oh-my-pi";
+  | "oh-my-pi"
+  | "antigravity"
+  | "bob"
+  | "devin"
+  | "autohand"
+  | "costrict"
+  | "prime-agent"
+  | "sourcecraft-code-assistant"
+  | "trae-cli"
+  | "command-code";
 
 export type AcpBackendPresetOptions = {
   useNpx?: boolean;
@@ -460,6 +469,92 @@ export const ACP_BACKEND_PRESETS: readonly AcpBackendPreset[] = [
     bareArgs: ["acp"],
     defaultUseNpx: false,
     supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "antigravity",
+    displayName: "Antigravity CLI ACP",
+    bareCommand: "agy",
+    bareArgs: ["acp"],
+    defaultUseNpx: false,
+    supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "bob",
+    displayName: "IBM Bob ACP",
+    bareCommand: "bob",
+    bareArgs: ["acp"],
+    npxPackage: "@ibm/bob@latest",
+    npxArgs: ["acp"],
+    defaultUseNpx: false,
+    supportsNpx: true,
+    agentFamily: "unknown",
+  },
+  {
+    id: "devin",
+    displayName: "Devin ACP",
+    bareCommand: "devin",
+    bareArgs: ["acp"],
+    defaultUseNpx: false,
+    supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "autohand",
+    displayName: "Autohand ACP",
+    bareCommand: "autohand",
+    bareArgs: ["--acp"],
+    defaultUseNpx: false,
+    supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "costrict",
+    displayName: "CoStrict ACP",
+    bareCommand: "cs",
+    bareArgs: ["acp"],
+    npxPackage: "@costrict/cs@latest",
+    npxArgs: ["acp"],
+    defaultUseNpx: false,
+    supportsNpx: true,
+    agentFamily: "unknown",
+  },
+  {
+    id: "prime-agent",
+    displayName: "Prime Agent ACP",
+    bareCommand: "prime-agent",
+    bareArgs: ["--mode", "acp"],
+    defaultUseNpx: false,
+    supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "sourcecraft-code-assistant",
+    displayName: "SourceCraft Code Assistant ACP",
+    bareCommand: "src",
+    bareArgs: ["code", "--", "acp"],
+    defaultUseNpx: false,
+    supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "trae-cli",
+    displayName: "TRAE CLI ACP (China)",
+    bareCommand: "traecli",
+    bareArgs: ["acp", "serve"],
+    defaultUseNpx: false,
+    supportsNpx: false,
+    agentFamily: "unknown",
+  },
+  {
+    id: "command-code",
+    displayName: "Command Code ACP",
+    bareCommand: "cmdc",
+    bareArgs: ["acp"],
+    npxArgs: ["--package", "command-code@latest", "cmdc", "acp"],
+    defaultUseNpx: true,
+    supportsNpx: true,
     agentFamily: "unknown",
   },
   {

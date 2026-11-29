@@ -1,5 +1,6 @@
 import {
   ACP_AGENT_METHODS,
+  ACP_CANCEL_REQUEST_METHOD,
   ACP_CLIENT_METHODS,
   type AcpInitializeRequest,
   type AcpInitializeResponse,
@@ -21,6 +22,12 @@ import {
   isJsonRpcResponse,
 } from "../../acpProtocol";
 import { isDebugModeEnabled } from "../../debugMode";
+import {
+  createCancellationController,
+  type CancellationController,
+  type CancellationSignal,
+} from "../../../utils/wait";
+import type { AcpElicitationResponse } from "./acpElicitation";
 import { incrementAcpRuntimeMetric } from "../diagnostics/acpRuntimePerformanceProfiler";
 
 type AcpMessageReader<T> = {
@@ -47,6 +54,12 @@ type AcpMessageStream = {
 type PendingResponse = {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
+  attachingSessionId?: string;
+};
+
+type IncomingRequest = {
+  cancellation?: CancellationController;
+  scope?: { sessionId?: string; requestId?: JsonRpcId };
 };
 
 export type AcpClientTraceEvent = {
@@ -62,6 +75,10 @@ export type AcpClientHandler = {
   requestPermission: (
     params: RequestPermissionRequest,
   ) => Promise<{ outcome: RequestPermissionOutcome }>;
+  createElicitation?: (
+    params: unknown,
+    signal: CancellationSignal,
+  ) => Promise<AcpElicitationResponse>;
   sessionUpdate: (params: SessionNotification) => Promise<void>;
   providerNotification?: (notification: JsonRpcNotification) => Promise<void>;
 };
@@ -73,6 +90,7 @@ export type AcpClientConnectionCloseResult = {
 
 export class AcpClientConnection {
   private readonly pendingResponses = new Map<JsonRpcId, PendingResponse>();
+  private readonly incomingRequests = new Map<JsonRpcId, IncomingRequest>();
   private readonly client: AcpClientHandler;
   private nextRequestId = 0;
   private writeQueue = Promise.resolve();
@@ -102,6 +120,11 @@ export class AcpClientConnection {
       return;
     }
     this.closedResolved = true;
+    this.acceptingWrites = false;
+    for (const incoming of this.incomingRequests.values()) {
+      incoming.cancellation?.abort();
+    }
+    this.incomingRequests.clear();
     const reason = result.reason;
     const closeError =
       reason instanceof Error
@@ -127,6 +150,9 @@ export class AcpClientConnection {
         if (done) {
           break;
         }
+        if (this.closedResolved) {
+          break;
+        }
         if (!value) {
           continue;
         }
@@ -147,11 +173,8 @@ export class AcpClientConnection {
   private async processMessage(message: JsonRpcMessage) {
     this.traceMessage("in", message);
     if (isJsonRpcRequest(message)) {
-      const response = await this.tryHandleRequest(message);
-      await this.sendMessage({
-        jsonrpc: "2.0",
-        id: message.id,
-        ...response,
+      void this.respondToRequest(message).catch((error) => {
+        this.resolveClosed({ origin: "receive-error", reason: error });
       });
       return;
     }
@@ -164,7 +187,33 @@ export class AcpClientConnection {
     }
   }
 
-  private async tryHandleRequest(request: JsonRpcRequest) {
+  private async respondToRequest(request: JsonRpcRequest) {
+    if (this.incomingRequests.has(request.id)) return;
+    const incoming: IncomingRequest =
+      request.method === ACP_CLIENT_METHODS.elicitation_create
+        ? {
+            scope: (request.params || {}) as IncomingRequest["scope"],
+            cancellation: createCancellationController(),
+          }
+        : {};
+    this.incomingRequests.set(request.id, incoming);
+    try {
+      const response = await this.tryHandleRequest(request, incoming);
+      if (this.closedResolved) return;
+      await this.sendMessage({
+        jsonrpc: "2.0",
+        id: request.id,
+        ...response,
+      });
+    } finally {
+      this.incomingRequests.delete(request.id);
+    }
+  }
+
+  private async tryHandleRequest(
+    request: JsonRpcRequest,
+    incoming: IncomingRequest,
+  ) {
     try {
       switch (request.method) {
         case ACP_CLIENT_METHODS.session_request_permission:
@@ -173,6 +222,21 @@ export class AcpClientConnection {
               (request.params || {}) as RequestPermissionRequest,
             ),
           };
+        case ACP_CLIENT_METHODS.elicitation_create: {
+          const signal = incoming.cancellation?.signal;
+          const scope = incoming.scope;
+          if (
+            !this.client.createElicitation ||
+            !signal ||
+            (scope?.requestId !== undefined &&
+              !this.pendingResponses.has(scope.requestId))
+          ) {
+            throw RequestError.invalidParams();
+          }
+          return {
+            result: await this.client.createElicitation(request.params, signal),
+          };
+        }
         default:
           throw RequestError.methodNotFound(request.method);
       }
@@ -184,6 +248,15 @@ export class AcpClientConnection {
   private async tryHandleNotification(notification: JsonRpcNotification) {
     try {
       switch (notification.method) {
+        case ACP_CANCEL_REQUEST_METHOD: {
+          const params = notification.params as
+            | { requestId?: JsonRpcId }
+            | undefined;
+          if (params?.requestId !== undefined) {
+            this.incomingRequests.get(params.requestId)?.cancellation?.abort();
+          }
+          return;
+        }
         case ACP_CLIENT_METHODS.session_update:
           await this.client.sessionUpdate(
             (notification.params || {}) as SessionNotification,
@@ -217,6 +290,11 @@ export class AcpClientConnection {
       return;
     }
     this.pendingResponses.delete(response.id);
+    for (const incoming of this.incomingRequests.values()) {
+      if (incoming.scope?.requestId === response.id) {
+        incoming.cancellation?.abort();
+      }
+    }
     if ("error" in response) {
       pending.reject(RequestError.fromJsonRpc(response.error));
       return;
@@ -330,6 +408,7 @@ export class AcpClientConnection {
   private async sendRequest<TResponse>(
     method: string,
     params?: unknown,
+    attachingSessionId?: string,
   ): Promise<TResponse> {
     if (!this.acceptingWrites) {
       throw new Error("ACP connection is closing");
@@ -337,6 +416,7 @@ export class AcpClientConnection {
     const id = this.nextRequestId++;
     const response = new Promise<TResponse>((resolve, reject) => {
       this.pendingResponses.set(id, {
+        attachingSessionId,
         resolve: (value) => resolve(value as TResponse),
         reject,
       });
@@ -364,10 +444,33 @@ export class AcpClientConnection {
   }
 
   async initialize(params: AcpInitializeRequest) {
-    return await this.sendRequest<AcpInitializeResponse>(
+    const response = await this.sendRequest<AcpInitializeResponse>(
       ACP_AGENT_METHODS.initialize,
       params,
     );
+    if (
+      response?.protocolVersion !== undefined &&
+      response.protocolVersion !== params.protocolVersion
+    ) {
+      throw new Error(
+        `Unsupported ACP protocol version: ${String(response.protocolVersion)}`,
+      );
+    }
+    return response;
+  }
+
+  isAttachingSession(sessionId: string) {
+    return Array.from(this.pendingResponses.values()).some(
+      (pending) => pending.attachingSessionId === sessionId,
+    );
+  }
+
+  cancelSessionElicitations(sessionId: string) {
+    for (const incoming of this.incomingRequests.values()) {
+      if (incoming.scope?.sessionId === sessionId) {
+        incoming.cancellation?.abort();
+      }
+    }
   }
 
   async newSession(params: {
@@ -390,6 +493,7 @@ export class AcpClientConnection {
     return await this.sendRequest<SessionAttachResponse>(
       ACP_AGENT_METHODS.session_load,
       params,
+      params.sessionId,
     );
   }
 
@@ -402,6 +506,7 @@ export class AcpClientConnection {
     return await this.sendRequest<SessionAttachResponse>(
       ACP_AGENT_METHODS.session_resume,
       params,
+      params.sessionId,
     );
   }
 
@@ -413,7 +518,11 @@ export class AcpClientConnection {
   }
 
   async notifySessionCancel(params: { sessionId: string }) {
-    await this.sendNotification(ACP_AGENT_METHODS.session_cancel, params);
+    try {
+      await this.sendNotification(ACP_AGENT_METHODS.session_cancel, params);
+    } finally {
+      this.cancelSessionElicitations(params.sessionId);
+    }
   }
 
   async setSessionMode(params: { sessionId: string; modeId: string }) {

@@ -1,4 +1,5 @@
 import { getAssistantExecutionDisplayMode } from "../../assistant/publication/assistantExecutionDisplayPolicy";
+import { getAcpWorkspaceElicitation } from "../acpWorkspaceElicitation";
 import {
   ASSISTANT_INTERACTION_FILE_MAX_BYTES,
   ASSISTANT_INTERACTION_TOTAL_MAX_BYTES,
@@ -65,6 +66,7 @@ export const ACP_SKILL_RUN_CHANGE_PUBLICATION_MAPPING = {
     "owner-presentation",
   ],
   transcript: ["transcript"],
+  elicitation: ["owner-control"],
   plan: ["plan"],
   progress: ["message-counts"],
   "runtime-options": ["composer"],
@@ -410,6 +412,10 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           interaction: interactionState.waitingForUser
             ? projectAcpSkillRunPendingInteraction(record)
             : null,
+          elicitation: getAcpWorkspaceElicitation({
+            source: "acp-skills",
+            ownerKey: record.requestId,
+          }),
           connection: {
             status: String(
               record.connectionActionState ||

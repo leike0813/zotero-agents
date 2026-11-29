@@ -479,6 +479,7 @@ export type AcpSkillRunRuntimeCatalog = {
 
 export type AcpSkillRunWorkspaceChangeKind =
   | "run"
+  | "elicitation"
   | "transcript"
   | "plan"
   | "progress"

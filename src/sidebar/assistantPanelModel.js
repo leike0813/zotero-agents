@@ -1482,14 +1482,21 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       payload: {},
     });
   }
-  if (source.source === "acp-chat" && owner && control.authentication) {
+  const chatAuth =
+    source.source === "acp-chat" && owner ? control.authentication : null;
+  const authMethods =
+    Array.isArray(chatAuth?.methods) &&
+    (chatAuth.required === true || control.hint?.kind === "auth")
+      ? chatAuth.methods.filter((method) => safeText(method?.id))
+      : [];
+  if (chatAuth && authMethods.length === 0) {
     contextActions.push({
       action: "authenticate",
       label: labelFrom(labelSource, "actions.authenticate", "Authenticate"),
       enabled:
-        control.authentication.canAuthenticate === true &&
-        Boolean(safeText(control.authentication.methodId)),
-      payload: { methodId: safeText(control.authentication.methodId) },
+        chatAuth.canAuthenticate === true &&
+        Boolean(safeText(chatAuth.methodId)),
+      payload: { methodId: safeText(chatAuth.methodId) },
     });
   }
   if (source.source === "acp-chat" && owner && control.permissionPolicy) {
@@ -1565,6 +1572,14 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           },
         ])
     : [];
+  const elicitation =
+    owner && source.source !== "skillrunner" && control.elicitation?.id
+      ? control.elicitation
+      : null;
+  const elicitationState =
+    elicitation && local.elicitationDrawer?.id === elicitation.id
+      ? local.elicitationDrawer
+      : null;
   let interaction = (function () {
     if (request) {
       return {
@@ -1746,6 +1761,24 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       kind: "notice",
       message: labelFrom(labelSource, "reply.submitting", "Submitting…"),
     };
+  }
+  if (elicitation) {
+    if (interaction.kind !== "permission" && interaction.kind !== "auth") {
+      interaction = {
+        kind: "elicitation",
+        message: labelFrom(
+          labelSource,
+          "elicitation.waiting",
+          "Agent is waiting for form input.",
+        ),
+      };
+    }
+    interaction.elicitationAvailable = true;
+  }
+  if (authMethods.length > 0) {
+    if (interaction.kind === "hidden") interaction = { kind: "auth" };
+    interaction.authenticationMethods = authMethods;
+    interaction.canAuthenticate = chatAuth.canAuthenticate === true;
   }
   const replyCancelling = replyStatus === "cancelling";
   const replyBusy = replyStatus === "busy" || replyCancelling;
@@ -1982,6 +2015,14 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           }
         : null,
       permissionRequestOpen: local.permissionRequestOpen === true && !!request,
+      elicitationRequest: elicitationState
+        ? {
+            ownerKey: owner.ownerKey,
+            form: elicitation,
+            pending: elicitationState.pending === true,
+            failed: elicitationState.failed === true,
+          }
+        : null,
     },
     actions: {
       toolbar: [

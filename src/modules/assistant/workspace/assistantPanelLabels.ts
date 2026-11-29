@@ -444,6 +444,43 @@ export function buildAssistantPanelLabels() {
         "Backend unavailable",
       ),
     },
+    elicitation: {
+      accept: l("assistant-panel-elicitation-accept", "Submit"),
+      decline: l("assistant-panel-elicitation-decline", "Decline"),
+      cancel: l("assistant-panel-elicitation-cancel", "Cancel"),
+      review: l("assistant-panel-elicitation-review", "Review form"),
+      viewPermission: l(
+        "assistant-panel-elicitation-view-permission",
+        "Review permission request",
+      ),
+      invalidValue: l(
+        "assistant-panel-elicitation-invalid-value",
+        "Enter a valid value.",
+      ),
+      required: l(
+        "assistant-panel-elicitation-required",
+        "Provide a value for this field.",
+      ),
+      minItems: l(
+        "assistant-panel-elicitation-min-items",
+        "Select at least {count} options.",
+      ),
+      maxItems: l(
+        "assistant-panel-elicitation-max-items",
+        "Select at most {count} options.",
+      ),
+      unset: l("assistant-panel-elicitation-unset", "Not provided"),
+      yes: l("assistant-panel-elicitation-yes", "Yes"),
+      no: l("assistant-panel-elicitation-no", "No"),
+      includeEmpty: l(
+        "assistant-panel-elicitation-include-empty",
+        "Include if empty",
+      ),
+      failed: l(
+        "assistant-panel-elicitation-failed",
+        "Could not send the form response. Try again.",
+      ),
+    },
     permission: {
       title: l("assistant-panel-permission-title", "Permission request"),
       zoteroWriteApproval: l(
