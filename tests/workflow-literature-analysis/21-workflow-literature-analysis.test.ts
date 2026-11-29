@@ -1475,6 +1475,79 @@ describe("workflow: literature-analysis", function () {
     assert.lengthOf(parent.getNotes(), 0);
   });
 
+  it("settles a coded skill error before reading artifacts or changing status", async function () {
+    const parent = await handlers.item.create({
+      itemType: "journalArticle",
+      fields: { title: "Workflow Coded Skill Error Parent" },
+    });
+    const attachment = await createApplySourceAttachment(parent);
+    const workflow = await getLiteratureDigestWorkflow();
+    const reads: string[] = [];
+    let statusTransitions = 0;
+    let thrown: unknown = null;
+
+    try {
+      await executeApplyResult({
+        workflow,
+        parent: itemRef(parent),
+        bundleReader: {
+          async readText(entryPath: string) {
+            reads.push(entryPath);
+            if (entryPath === "result/result.json") {
+              return JSON.stringify({
+                status: "failed",
+                data: {
+                  digest_path: "artifacts/digest.md",
+                  references_path: "artifacts/references.json",
+                  citation_analysis_path: "artifacts/citation_analysis.json",
+                  error: {
+                    code: "EXTRACTION_FAILED",
+                    message: "agent could not read the paper",
+                  },
+                },
+              });
+            }
+            throw new Error(`unexpected artifact read: ${entryPath}`);
+          },
+        },
+        request: {
+          targetParentRef: itemRef(parent),
+          sourceAttachmentRefs: [itemRef(attachment)],
+        },
+        runtime: {
+          hostApi: {
+            ...createWorkflowHostApi(),
+            statusTags: {
+              getPolicy: () => ({}),
+              transition: async () => {
+                statusTransitions += 1;
+                return { changed: true };
+              },
+            },
+          } as any,
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    assert.equal(
+      (thrown as { code?: string } | null)?.code,
+      "EXTRACTION_FAILED",
+    );
+    assert.include(
+      String((thrown as { message?: string } | null)?.message),
+      "EXTRACTION_FAILED",
+    );
+    assert.include(
+      String((thrown as { message?: string } | null)?.message),
+      "agent could not read the paper",
+    );
+    assert.deepEqual(reads, ["result/result.json"]);
+    assert.equal(statusTransitions, 0);
+    assert.lengthOf(parent.getNotes(), 0);
+  });
+
   it("applies valid artifacts when skill output includes a non-null error diagnostic", async function () {
     const parent = await handlers.item.create({
       itemType: "journalArticle",
