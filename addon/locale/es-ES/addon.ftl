@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }: exportación parcial ({ $
 workflow-execute-toast-missing-context-apply-skipped = La tarea se completó, pero el contexto no estaba disponible tras el reinicio, por lo que el resultado no se pudo aplicar automáticamente. Vuelva a ejecutar esta tarea.
 workflow-execute-no-selection = No hay elementos seleccionados.
 workflow-execute-cannot-run = El flujo de trabajo { $workflowLabel } no puede ejecutarse: { $reason }
+workflow-input-check-failed = No se pueden comprobar las entradas del flujo de trabajo
 workflow-execute-cannot-run-context-unavailable = El flujo de trabajo { $workflowLabel } no puede ejecutarse: el contexto de ejecución no está disponible
 workflow-duplicate-confirm-title = Se detectó un trabajo duplicado en ejecución
 workflow-duplicate-confirm-message = La entrada "{ $inputLabel }" ya tiene un trabajo en ejecución en el flujo de trabajo "{ $workflowLabel }" (tarea en ejecución: "{ $runningTaskLabel }"). ¿Continuar y enviar otro trabajo?

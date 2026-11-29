@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }: Teilweiser Export ({ $par
 workflow-execute-toast-missing-context-apply-skipped = Aufgabe abgeschlossen, aber der Kontext ging nach dem Neustart verloren, sodass das Ergebnis nicht automatisch angewendet werden konnte. Bitte führen Sie diese Aufgabe erneut aus.
 workflow-execute-no-selection = Keine Elemente ausgewählt.
 workflow-execute-cannot-run = Workflow { $workflowLabel } kann nicht ausgeführt werden: { $reason }
+workflow-input-check-failed = Workflow-Eingaben können nicht geprüft werden
 workflow-execute-cannot-run-context-unavailable = Workflow { $workflowLabel } kann nicht ausgeführt werden: Ausführungskontext ist nicht verfügbar
 workflow-duplicate-confirm-title = Doppelte laufende Aufgabe erkannt
 workflow-duplicate-confirm-message = Eingabe "{ $inputLabel }" hat bereits eine laufende Aufgabe im Workflow "{ $workflowLabel }" (laufende Aufgabe: "{ $runningTaskLabel }"). Fortfahren und eine weitere Aufgabe übermitteln?

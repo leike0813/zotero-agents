@@ -1,8 +1,7 @@
 import {
   inspectManagedNote,
   deriveCitationHealth,
-  ManagedNoteOwnerError,
-  MANAGED_NOTE_PAYLOAD_TYPES,
+  managedNoteReadIssue,
 } from "./zoteroManagedNotes";
 import type { JsonValue, ManagedNoteKind } from "../../workflows/types";
 import {
@@ -17,7 +16,6 @@ import type {
 } from "../../workflows/types";
 import { yieldToEventLoop } from "../../utils/runtimeCompatibility";
 import { queryZoteroChildItemPage } from "./zoteroLibraryPageQuery";
-import { ZoteroNotePayloadResourceLimitError } from "./notePayloadCodec";
 
 export type LibraryArtifactKind =
   | "source-markdown"
@@ -218,31 +216,14 @@ async function detachArtifactNote(
       issue: null,
     };
   } catch (error) {
-    const code =
-      error instanceof ZoteroNotePayloadResourceLimitError
-        ? "resource_limited"
-        : error instanceof ManagedNoteOwnerError &&
-            [
-              "invalid_artifact",
-              "legacy_artifact_requires_migration",
-              "resource_limited",
-            ].includes(error.code)
-          ? error.code
-          : null;
-    if (!code) throw error;
-    const details =
-      error instanceof ManagedNoteOwnerError ? error.details : undefined;
-    const kind = details?.noteKind ?? details?.managedType;
+    const issue = managedNoteReadIssue(error);
+    if (!issue) throw error;
     return {
       ...detached,
       title: "",
-      noteKind:
-        typeof kind === "string" &&
-        Object.hasOwn(MANAGED_NOTE_PAYLOAD_TYPES, kind)
-          ? (kind as ManagedNoteKind)
-          : null,
+      noteKind: issue.noteKind,
       payload: null,
-      issue: code,
+      issue: issue.code,
     };
   }
 }
@@ -581,20 +562,22 @@ async function evaluateGeneratedNoteArtifact(
   spec: WorkflowGeneratedNoteArtifactSpec,
   options: LibraryArtifactReadOptions,
 ): Promise<WorkflowGeneratedNoteReadinessResult["artifacts"][string]> {
-  const candidates = notes.filter((note) => spec.noteKinds.includes(note.kind));
-  const noteIds = candidates
+  const matching = notes.filter((note) => spec.noteKinds.includes(note.kind));
+  const candidates = matching.filter((note) => !note.item.issue);
+  const noteIds = (candidates.length ? candidates : matching)
     .map((candidate) => Number(candidate.item.id))
     .filter(Number.isFinite);
-  if (!candidates.length) {
+  if (!matching.length) {
     return { status: "missing", noteIds, diagnostics: [] };
   }
-  if (candidates.length > 1 || candidates[0].item.issue) {
+  if (candidates.length !== 1) {
     return {
       status: "invalid",
       noteIds,
-      diagnostics: [
-        candidates.length > 1 ? "ambiguous_state" : candidates[0].item.issue!,
-      ],
+      diagnostics:
+        candidates.length > 1
+          ? ["ambiguous_state"]
+          : [...new Set(matching.map(({ item }) => item.issue!))],
     };
   }
   if (!spec.payload) {
@@ -603,8 +586,8 @@ async function evaluateGeneratedNoteArtifact(
   const diagnostics: string[] = [];
   for (const candidate of candidates) {
     try {
-      if (candidate.item.issue || candidate.item.payload === null) {
-        diagnostics.push(candidate.item.issue || "invalid_artifact");
+      if (candidate.item.payload === null) {
+        diagnostics.push("invalid_artifact");
         continue;
       }
       const payload = candidate.item.payload;
@@ -726,15 +709,17 @@ async function resolveGeneratedNoteArtifacts(
   let score: LiteratureScoreSummary | null = null;
   let scoreStatus: "available" | "missing" | "invalid" = "missing";
   const counts = new Map<string, number>();
-  for (const note of notes) {
-    if (note.noteKind)
+  const checked = withCitationHealth(notes);
+  for (const note of checked) {
+    if (note.noteKind && !note.issue)
       counts.set(note.noteKind, (counts.get(note.noteKind) || 0) + 1);
   }
-  for (const note of withCitationHealth(notes)) {
+  for (const note of checked) {
     checkArtifactRead(options);
     const noteKind = await resolveGeneratedNoteKind(note, options);
     if (note.issue || (noteKind && counts.get(noteKind) !== 1)) {
-      if (note.noteKind === "literature-score") scoreStatus = "invalid";
+      if (note.noteKind === "literature-score" && scoreStatus !== "available")
+        scoreStatus = "invalid";
       continue;
     }
     if (noteKind === "digest") {
@@ -760,11 +745,10 @@ async function resolveGeneratedNoteArtifacts(
 function withCitationHealth<T extends LibraryArtifactGeneratedNoteFacts>(
   notes: ReadonlyArray<T>,
 ): T[] {
-  const references = notes.filter((note) => note.noteKind === "references");
-  const payload =
-    references.length === 1 && !references[0].issue
-      ? references[0].payload
-      : null;
+  const references = notes.filter(
+    (note) => note.noteKind === "references" && !note.issue,
+  );
+  const payload = references.length === 1 ? references[0].payload : null;
   return notes.map((note) =>
     note.noteKind === "citation-analysis" &&
     !note.issue &&

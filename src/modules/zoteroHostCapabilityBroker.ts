@@ -172,6 +172,7 @@ import {
   inspectManagedNote,
   classifyManagedNoteContent,
   managedNoteKindHint,
+  managedNoteReadIssue,
   managedNoteTransferProvenance,
   managedArtifactContent,
   assertManagedWriteWithinLimit,
@@ -7949,10 +7950,16 @@ function normalizeManagedSemanticRequest(
   };
 }
 
+type AnalysisArtifactReplacement = {
+  ref: ZoteroHostItemRefInput;
+  revision: string;
+};
+
 async function managedChildNotes(
   parent: Zotero.Item,
   kind: ManagedNoteKind,
   control?: WorkflowCallControl,
+  unavailable?: "skip" | "replace",
 ) {
   const ids = await withZoteroHostSlice(control, () =>
     getChildItemIds(parent, "getNotes"),
@@ -7970,7 +7977,8 @@ async function managedChildNotes(
   }
   const notes: Array<{
     note: Zotero.Item;
-    inspection: Awaited<ReturnType<typeof inspectManagedNote>>;
+    inspection: Awaited<ReturnType<typeof inspectManagedNote>> | null;
+    replacement?: AnalysisArtifactReplacement;
   }> = [];
   for (const id of ids) {
     const note = await withZoteroHostSlice(control, () =>
@@ -7981,11 +7989,29 @@ async function managedChildNotes(
       managedNoteKindHint(note.getNote?.()),
     );
     if (kindHint && kindHint !== kind) continue;
-    const inspection = await inspectManagedNote(note, {
-      runNativeSlice: (run) => withZoteroHostSlice(control, run),
-      checkCanceled: () => throwIfWorkflowCallCanceled(control),
-    });
-    notes.push({ note, inspection });
+    try {
+      const inspection = await inspectManagedNote(note, {
+        runNativeSlice: (run) => withZoteroHostSlice(control, run),
+        checkCanceled: () => throwIfWorkflowCallCanceled(control),
+      });
+      notes.push({ note, inspection });
+    } catch (error) {
+      const issue = unavailable && managedNoteReadIssue(error);
+      if (!issue) throw error;
+      if (unavailable !== "replace") continue;
+      const rejectedKind = issue.noteKind || kindHint;
+      if (rejectedKind !== kind) continue;
+      const replacement =
+        issue.noteKind === kind &&
+        (issue.code === "invalid_artifact" ||
+          issue.code === "legacy_artifact_requires_migration")
+          ? await withZoteroHostSlice(control, () => ({
+              ref: canonicalItemRef(note),
+              revision: canonicalNoteVersion(note).revision,
+            }))
+          : undefined;
+      notes.push({ note, inspection: null, replacement });
+    }
   }
   return notes;
 }
@@ -7994,6 +8020,7 @@ async function managedSingleton(
   parentRef: ZoteroHostItemRefInput,
   kind: ManagedNoteKind,
   control?: WorkflowCallControl,
+  unavailable?: "skip" | "replace",
 ) {
   const parent = await withZoteroHostSlice(control, () =>
     requireItem(parentRef, "artifact parent"),
@@ -8005,9 +8032,10 @@ async function managedSingleton(
       "artifact parent must be a regular item",
     );
   }
-  const matches = (await managedChildNotes(parent, kind, control)).filter(
+  const children = await managedChildNotes(parent, kind, control, unavailable);
+  const matches = children.filter(
     ({ inspection }) =>
-      inspection.kind === "managed" && inspection.noteKind === kind,
+      inspection?.kind === "managed" && inspection.noteKind === kind,
   );
   if (matches.length > 1) {
     throw capabilityError("conflict", "managed artifact is ambiguous", {
@@ -8015,10 +8043,26 @@ async function managedSingleton(
       kind: "note",
     });
   }
+  let replacement: AnalysisArtifactReplacement | undefined;
+  if (unavailable === "replace" && matches.length === 0) {
+    const rejected = children.filter((child) => child.inspection === null);
+    if (rejected.length > 1 || (rejected.length && !rejected[0].replacement)) {
+      throw capabilityError(
+        "conflict",
+        "Analysis replacement target is ambiguous",
+        {
+          reason: "ambiguous_state",
+          kind: "note",
+        },
+      );
+    }
+    replacement = rejected[0]?.replacement;
+  }
   return {
     parent,
     note: matches[0]?.note || null,
     inspection: matches[0]?.inspection || null,
+    replacement,
   };
 }
 
@@ -10582,10 +10626,10 @@ async function executeLegacyMigrationCleanupDirect(
   };
 }
 
-function migrationCleanupRepairError(
+function managedCleanupRepairError(
   error: unknown,
   plans: ReadonlyArray<{ note: Zotero.Item | null }>,
-  cleanup: LegacyMigrationCleanupPlan,
+  refs: readonly ZoteroHostItemRefInput[],
 ): MutationAuthorityExecutionError {
   const affectedRefs: MutationEntityRef[] = [
     ...plans.flatMap((plan) =>
@@ -10593,11 +10637,7 @@ function migrationCleanupRepairError(
         ? [{ kind: "item" as const, ref: canonicalItemRef(plan.note) }]
         : [],
     ),
-    ...cleanup.notes.map((entry) => ({
-      kind: "item" as const,
-      ref: entry.ref,
-    })),
-    ...cleanup.payloadRefs.map((ref) => ({ kind: "item" as const, ref })),
+    ...refs.map((ref) => ({ kind: "item" as const, ref })),
   ];
   const residualRefs =
     error instanceof MutationAuthorityExecutionError ? error.residualRefs : [];
@@ -10614,7 +10654,7 @@ function migrationCleanupRepairError(
     },
     error instanceof Error
       ? error.message
-      : "legacy migration cleanup requires repair",
+      : "managed note cleanup requires repair",
     affectedRefs,
     residualRefs,
   );
@@ -10638,6 +10678,9 @@ async function executeManagedParentSetMutation(
   // cannot expose it as a seventh wire mutation.
   const operation: WorkflowHostMutationReceiptOperation =
     "managed_note.apply_parent_set";
+  const analysisReadMode = input.replaceInvalidAnalysisArtifacts
+    ? "skip"
+    : undefined;
   const migrationCleanup = input.migrationCleanup
     ? normalizeLegacyMigrationCleanupPlan(input.migrationCleanup)
     : undefined;
@@ -10779,6 +10822,7 @@ async function executeManagedParentSetMutation(
               input.parentRef,
               "references",
               control,
+              analysisReadMode,
             );
             if (!refs.inspection || refs.inspection.kind !== "managed") {
               throw capabilityError(
@@ -10831,6 +10875,7 @@ async function executeManagedParentSetMutation(
                   input.parentRef,
                   "references",
                   control,
+                  analysisReadMode,
                 );
                 if (refs.inspection?.kind === "managed") {
                   citationPayload = attachReferencesBasis(
@@ -10866,6 +10911,7 @@ async function executeManagedParentSetMutation(
               parent: Zotero.Item;
               note: Zotero.Item | null;
               before: ReturnType<typeof canonicalNoteVersion> | null;
+              replacement?: AnalysisArtifactReplacement;
               beforeHtml: string;
               beforeTags: string[];
               payloadBlocks: ZoteroNotePayloadBlock[];
@@ -10885,6 +10931,77 @@ async function executeManagedParentSetMutation(
                 PreparedNativeAttachmentFile
               >;
             };
+            async function resolveParentSetTarget(entry: ParentSetEntry) {
+              if (
+                !entry.migrationSourceRef &&
+                entry.noteKind !== "custom" &&
+                entry.noteKind !== "conversation-note"
+              ) {
+                return managedSingleton(
+                  input.parentRef,
+                  entry.noteKind,
+                  control,
+                  input.replaceInvalidAnalysisArtifacts ? "replace" : undefined,
+                );
+              }
+              return withZoteroHostSlice(control, () => {
+                const parent = requireItem(input.parentRef, "note parent");
+                const note = entry.migrationSourceRef
+                  ? requireNote(entry.migrationSourceRef)
+                  : null;
+                const targetParentId = note
+                  ? Number(note.parentID || note.parentItemID || 0)
+                  : 0;
+                if (note && !targetParentId) {
+                  throw capabilityError(
+                    "invalid_request",
+                    "migration target note has no parent",
+                    {
+                      reason: "invalid_value",
+                      field: "entries.migrationSourceRef",
+                    },
+                  );
+                }
+                if (note && targetParentId !== Number(parent.id)) {
+                  throw capabilityError(
+                    "conflict",
+                    "migration target note belongs to a different parent",
+                    { reason: "basis_mismatch", kind: "note" },
+                  );
+                }
+                return { parent, note, replacement: undefined };
+              });
+            }
+
+            async function revalidateParentSetTarget(
+              plan: PreparedParentSetEntry,
+            ) {
+              const current = await resolveParentSetTarget(plan.entry);
+              const currentRef = current.note
+                ? canonicalItemRef(current.note)
+                : null;
+              const plannedRef = plan.note ? canonicalItemRef(plan.note) : null;
+              const currentRevision = current.note
+                ? await withZoteroHostSlice(
+                    control,
+                    () => canonicalNoteVersion(current.note!).revision,
+                  )
+                : undefined;
+              if (
+                currentRef?.key !== plannedRef?.key ||
+                currentRef?.libraryId !== plannedRef?.libraryId ||
+                currentRevision !== plan.before?.revision ||
+                current.replacement?.ref.key !== plan.replacement?.ref.key ||
+                current.replacement?.revision !== plan.replacement?.revision
+              ) {
+                throw capabilityError(
+                  "conflict",
+                  "managed parent set changed during preparation",
+                  { reason: "revision_mismatch", kind: "note" },
+                );
+              }
+              return current;
+            }
 
             const singletonKinds = new Set<ManagedNoteKind>([
               "digest",
@@ -10930,6 +11047,7 @@ async function executeManagedParentSetMutation(
                     input.parentRef,
                     "citation-analysis",
                     control,
+                    analysisReadMode,
                   ),
                 );
                 if (existingCitation.inspection?.kind === "managed") {
@@ -10978,6 +11096,7 @@ async function executeManagedParentSetMutation(
                   input.parentRef,
                   "references",
                   control,
+                  analysisReadMode,
                 );
                 if (existingReferences.inspection?.kind !== "managed") {
                   throw capabilityError(
@@ -11231,57 +11350,7 @@ async function executeManagedParentSetMutation(
                   );
                 }
               }
-              const migrationTarget = entry.migrationSourceRef
-                ? await withZoteroHostSlice(control, () => {
-                    const parent = requireItem(input.parentRef, "note parent");
-                    const target = requireNote(entry.migrationSourceRef);
-                    const targetParentId = Number(
-                      (
-                        target as unknown as {
-                          parentID?: unknown;
-                          parentItemID?: unknown;
-                        }
-                      ).parentID ||
-                        (target as unknown as { parentItemID?: unknown })
-                          .parentItemID ||
-                        0,
-                    );
-                    if (!targetParentId) {
-                      throw capabilityError(
-                        "invalid_request",
-                        "migration target note has no parent",
-                        {
-                          reason: "invalid_value",
-                          field: "entries.migrationSourceRef",
-                        },
-                      );
-                    }
-                    if (targetParentId !== Number(parent.id)) {
-                      throw capabilityError(
-                        "conflict",
-                        "migration target note belongs to a different parent",
-                        { reason: "basis_mismatch", kind: "note" },
-                      );
-                    }
-                    return { parent, note: target, inspection: null };
-                  })
-                : null;
-              const singleton =
-                migrationTarget ||
-                (artifactKind === "custom" ||
-                artifactKind === "conversation-note"
-                  ? {
-                      parent: await withZoteroHostSlice(control, () =>
-                        requireItem(input.parentRef, "note parent"),
-                      ),
-                      note: null,
-                      inspection: null,
-                    }
-                  : await managedSingleton(
-                      input.parentRef,
-                      artifactKind,
-                      control,
-                    ));
+              const singleton = await resolveParentSetTarget(entry);
               const note = singleton.note;
               const before = note
                 ? await withZoteroHostSlice(control, () =>
@@ -11541,6 +11610,7 @@ async function executeManagedParentSetMutation(
                 parent: singleton.parent,
                 note,
                 before,
+                replacement: singleton.replacement,
                 beforeHtml,
                 beforeTags,
                 payloadBlocks: [],
@@ -11576,85 +11646,7 @@ async function executeManagedParentSetMutation(
             // Re-read the prepared scope immediately before the native transaction.
             // This keeps the private composition seam from applying a stale scan.
             for (const plan of plans) {
-              const current = plan.entry.migrationSourceRef
-                ? await withZoteroHostSlice(control, () => {
-                    const parent = requireItem(input.parentRef, "note parent");
-                    const target = requireNote(plan.entry.migrationSourceRef!);
-                    const targetParentId = Number(
-                      (
-                        target as unknown as {
-                          parentID?: unknown;
-                          parentItemID?: unknown;
-                        }
-                      ).parentID ||
-                        (target as unknown as { parentItemID?: unknown })
-                          .parentItemID ||
-                        0,
-                    );
-                    if (
-                      !targetParentId ||
-                      targetParentId !== Number(parent.id)
-                    ) {
-                      throw capabilityError(
-                        "conflict",
-                        "migration target note belongs to a different parent",
-                        { reason: "basis_mismatch", kind: "note" },
-                      );
-                    }
-                    return { parent, note: target, inspection: null };
-                  })
-                : plan.entry.noteKind === "custom" ||
-                    plan.entry.noteKind === "conversation-note"
-                  ? {
-                      parent: await withZoteroHostSlice(control, () =>
-                        requireItem(input.parentRef, "note parent"),
-                      ),
-                      note: null,
-                      inspection: null,
-                    }
-                  : await managedSingleton(
-                      input.parentRef,
-                      plan.entry.noteKind,
-                      control,
-                    );
-              const currentRef = current.note
-                ? canonicalItemRef(current.note)
-                : null;
-              const preparedRef = plan.note
-                ? canonicalItemRef(plan.note)
-                : null;
-              const sameRef =
-                currentRef === preparedRef ||
-                (currentRef !== null &&
-                  preparedRef !== null &&
-                  currentRef.libraryId === preparedRef.libraryId &&
-                  currentRef.key === preparedRef.key);
-              if (!sameRef) {
-                throw capabilityError(
-                  "conflict",
-                  "managed parent set changed during preparation",
-                  {
-                    reason: "revision_mismatch",
-                    kind: "note",
-                  },
-                );
-              }
-              if (plan.note && plan.before) {
-                const currentRevision = await withZoteroHostSlice(
-                  control,
-                  () => canonicalNoteVersion(current.note!).revision,
-                );
-                if (currentRevision !== plan.before.revision) {
-                  throw capabilityError(
-                    "conflict",
-                    "managed parent set changed during preparation",
-                    {
-                      reason: "revision_mismatch",
-                      kind: "note",
-                    },
-                  );
-                }
-              }
+              const current = await revalidateParentSetTarget(plan);
               plan.parent = current.parent;
               plan.note = current.note;
               if (plan.note) {
@@ -11731,6 +11723,31 @@ async function executeManagedParentSetMutation(
                 });
               }
             }
+            const replacedArtifacts = plans.flatMap((plan) =>
+              plan.replacement
+                ? [
+                    {
+                      parent: plan.parent,
+                      kind: plan.entry.noteKind,
+                      ...plan.replacement,
+                    },
+                  ]
+                : [],
+            );
+            const analysisParent = replacedArtifacts[0]?.parent;
+            const readAnalysisSiblingBasis = () =>
+              JSON.stringify(
+                analysisParent
+                  .getNotes()
+                  .slice()
+                  .sort((a, b) => a - b)
+                  .map((id) => {
+                    const note = resolveZotero().Items.get(id);
+                    return [id, note?.version, note?.dateModified];
+                  }),
+              );
+            let analysisSiblingBasis: string | undefined;
+            let analysisRetirement: PreparedHostTrashMutation | undefined;
             const stagedParentSetPaths = new Set<string>();
             const preparedStorage = new Map<string, string>();
             try {
@@ -11796,84 +11813,14 @@ async function executeManagedParentSetMutation(
               // Staging can yield to the runtime and therefore cannot be the
               // final admission check. Revalidate parent/note revisions and every
               // migration source payload immediately before the native write.
+              if (analysisParent) {
+                analysisSiblingBasis = await withZoteroHostSlice(
+                  control,
+                  readAnalysisSiblingBasis,
+                );
+              }
               for (const plan of plans) {
-                const current = plan.entry.migrationSourceRef
-                  ? await withZoteroHostSlice(control, () => {
-                      const parent = requireItem(
-                        input.parentRef,
-                        "note parent",
-                      );
-                      const target = requireNote(
-                        plan.entry.migrationSourceRef!,
-                      );
-                      const targetParentId = Number(
-                        (
-                          target as unknown as {
-                            parentID?: unknown;
-                            parentItemID?: unknown;
-                          }
-                        ).parentID ||
-                          (target as unknown as { parentItemID?: unknown })
-                            .parentItemID ||
-                          0,
-                      );
-                      if (
-                        !targetParentId ||
-                        targetParentId !== Number(parent.id)
-                      ) {
-                        throw capabilityError(
-                          "conflict",
-                          "migration target note belongs to a different parent",
-                          { reason: "basis_mismatch", kind: "note" },
-                        );
-                      }
-                      return { parent, note: target };
-                    })
-                  : plan.entry.noteKind === "custom" ||
-                      plan.entry.noteKind === "conversation-note"
-                    ? {
-                        parent: await withZoteroHostSlice(control, () =>
-                          requireItem(input.parentRef, "note parent"),
-                        ),
-                        note: null,
-                      }
-                    : await managedSingleton(
-                        input.parentRef,
-                        plan.entry.noteKind,
-                        control,
-                      );
-                const currentRef = current.note
-                  ? canonicalItemRef(current.note)
-                  : null;
-                const preparedRef = plan.note
-                  ? canonicalItemRef(plan.note)
-                  : null;
-                const sameRef =
-                  currentRef === preparedRef ||
-                  (currentRef !== null &&
-                    preparedRef !== null &&
-                    currentRef.libraryId === preparedRef.libraryId &&
-                    currentRef.key === preparedRef.key);
-                if (!sameRef) {
-                  throw capabilityError(
-                    "conflict",
-                    "managed parent set changed during staging",
-                    { reason: "revision_mismatch", kind: "note" },
-                  );
-                }
-                if (plan.note && plan.before) {
-                  const currentRevision = await withZoteroHostSlice(
-                    control,
-                    () => canonicalNoteVersion(current.note!).revision,
-                  );
-                  if (currentRevision !== plan.before.revision) {
-                    throw capabilityError(
-                      "conflict",
-                      "managed parent set changed during staging",
-                      { reason: "revision_mismatch", kind: "note" },
-                    );
-                  }
-                }
+                await revalidateParentSetTarget(plan);
                 if (plan.entry.migrationSourceRef && plan.note) {
                   const currentBlocks = await readMigrationPayloadsBeforeWrite(
                     plan.note,
@@ -11890,6 +11837,16 @@ async function executeManagedParentSetMutation(
                     );
                   }
                 }
+              }
+              if (replacedArtifacts.length) {
+                analysisRetirement = await withZoteroHostSlice(control, () =>
+                  prepareCanonicalTrashMutation({
+                    operation: "trash.setItemsState",
+                    operationId: input.operationId,
+                    itemRefs: replacedArtifacts.map(({ ref }) => ref),
+                    state: "trashed",
+                  }),
+                );
               }
             } catch (error) {
               await cleanupPreparedNativeAttachmentDirectories(
@@ -12096,6 +12053,24 @@ async function executeManagedParentSetMutation(
               // they do not queue a second FIFO host slice while this one is held.
               await withZoteroHostSlice(control, async () => {
                 await db.executeTransaction(async () => {
+                  if (
+                    analysisSiblingBasis !== undefined &&
+                    (readAnalysisSiblingBasis() !== analysisSiblingBasis ||
+                      replacedArtifacts.some(
+                        ({ ref, revision }) =>
+                          canonicalNoteVersion(requireNote(ref)).revision !==
+                          revision,
+                      ))
+                  ) {
+                    throw new MutationAuthorityExecutionError(
+                      "failed",
+                      "conflict",
+                      "read",
+                      "refresh_and_retry_new_operation",
+                      { reason: "revision_mismatch", kind: "note" },
+                      "Analysis replacement targets changed before writing",
+                    );
+                  }
                   for (const plan of plans) {
                     throwIfWorkflowCallCanceled(control);
                     if (!committedPlans.includes(plan))
@@ -12415,7 +12390,10 @@ async function executeManagedParentSetMutation(
                 // Cleanup planning is part of the required migration tail.
                 // Canonical notes have already been verified, so a bounded
                 // plan failure must retain them as repair_required too.
-                throw migrationCleanupRepairError(error, plans, cleanupInput);
+                throw managedCleanupRepairError(error, plans, [
+                  ...cleanupInput.notes.map(({ ref }) => ref),
+                  ...cleanupInput.payloadRefs,
+                ]);
               }
             }
             if (cleanupPlan) {
@@ -12434,7 +12412,56 @@ async function executeManagedParentSetMutation(
                 // Canonical notes are deliberately retained. The parent-set
                 // authority must settle as repair_required when this required
                 // migration tail cannot be completed.
-                throw migrationCleanupRepairError(error, plans, cleanupPlan);
+                throw managedCleanupRepairError(error, plans, [
+                  ...cleanupPlan.notes.map(({ ref }) => ref),
+                  ...cleanupPlan.payloadRefs,
+                ]);
+              }
+            }
+            if (analysisRetirement) {
+              try {
+                for (const {
+                  parent,
+                  kind,
+                  ref,
+                  revision,
+                } of replacedArtifacts) {
+                  const children = await managedChildNotes(
+                    parent,
+                    kind,
+                    control,
+                    "replace",
+                  );
+                  if (
+                    !children.some(
+                      ({ replacement }) =>
+                        replacement?.ref.key === ref.key &&
+                        replacement.revision === revision,
+                    )
+                  ) {
+                    throw capabilityError(
+                      "conflict",
+                      "Old analysis note changed before retirement",
+                      {
+                        reason: "revision_mismatch",
+                        kind: "note",
+                      },
+                    );
+                  }
+                }
+                const retired = await withZoteroHostSlice(control, () =>
+                  executeHostTrashMutation(analysisRetirement, {
+                    resolve: resolveItem,
+                    version: canonicalItemVersion,
+                  }),
+                );
+                changes.push(...retired.changes);
+              } catch (error) {
+                throw managedCleanupRepairError(
+                  error,
+                  plans,
+                  replacedArtifacts.map(({ ref }) => ref),
+                );
               }
             }
 
@@ -18850,7 +18877,12 @@ export function createZoteroHostCapabilityBroker(
     descriptor: SynthesisHostEvidenceDescriptor;
     content: string;
   } | null> => {
-    const singleton = await managedSingleton(parentRef, artifactType);
+    const singleton = await managedSingleton(
+      parentRef,
+      artifactType,
+      undefined,
+      "skip",
+    );
     if (!singleton.note || singleton.inspection?.kind !== "managed")
       return null;
     const { note, inspection } = singleton;
@@ -20734,6 +20766,7 @@ async function enrichManagedNoteDetail(
       detail.parentRef,
       "references",
       control,
+      "skip",
     );
   } catch (error) {
     // A damaged, legacy, or ambiguous References dependency makes Citation

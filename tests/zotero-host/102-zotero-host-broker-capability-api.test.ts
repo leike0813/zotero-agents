@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { installNodeZoteroTransactionStub } from "../helpers/nodeZoteroTransactionStub";
 import { runInNewContext } from "node:vm";
 import { withMockCanonicalIngestIdentityDatabase } from "../helpers/canonicalIngestIdentityDatabase";
 import { brokerMutationPrimitives } from "../../src/modules/zoteroHost/zoteroHostBrokerPrimitives";
@@ -3576,6 +3577,182 @@ describe("zotero host broker capability api", function () {
       assert.propertyVal(rejected, "code", "invalid_request");
     }
     assert.lengthOf(parent.getNotes(), 0);
+  });
+
+  async function addInvalidReferences(parent: Zotero.Item) {
+    const note = new Zotero.Item("note");
+    note.parentID = parent.id;
+    note.setNote(
+      `<div data-zs-note-kind="references">${renderPayloadBlock({
+        payloadType: "references-json",
+        payload: { invalid: true },
+      })}</div>`,
+    );
+    await note.saveTx();
+    return note;
+  }
+
+  for (const retirementFails of [false, true]) {
+    it(`regenerates invalid References when retirement ${retirementFails ? "fails" : "succeeds"}`, async function () {
+      const parent = await createParentItem("Analysis with invalid References");
+      const parentRef = { libraryId: parent.libraryID, key: parent.key };
+      const oldNote = await addInvalidReferences(parent);
+      const missingPayload = retirementFails
+        ? null
+        : await Zotero.Attachments.importEmbeddedImage({
+            blob: new Blob([new Uint8Array([1])], { type: "image/png" }),
+            parentItemID: oldNote.id,
+          });
+      if (missingPayload) {
+        oldNote.setNote(
+          `<div data-zs-note-kind="references"><img data-attachment-key="${missingPayload.key}" data-zs-payload-anchor="references-json"></div>`,
+        );
+        await oldNote.saveTx();
+        assert.isTrue(
+          await removeRuntimePath(
+            String(await missingPayload.getFilePathAsync()),
+          ),
+        );
+      }
+      const oldHtml = oldNote.getNote();
+      const restoreTransaction = installNodeZoteroTransactionStub();
+      if ((Zotero as any).__parity?.runtime === "node-mock") {
+        Object.defineProperty(oldNote, "deleted", {
+          configurable: true,
+          writable: true,
+          value: false,
+        });
+      }
+      const originalSave = Zotero.Item.prototype.save;
+      if (retirementFails) {
+        Zotero.Item.prototype.save = async function (...args) {
+          if (this.id === oldNote.id && this.deleted) {
+            this.deleted = false;
+            throw new Error("Injected old-artifact retirement failure");
+          }
+          return originalSave.apply(this, args);
+        };
+      }
+      try {
+        const host = createWorkflowHostApi();
+        const references = sourceReferences();
+        const result = await host.literatureArtifacts.applyAnalysis({
+          operationId: `regenerate-invalid-references-${retirementFails}`,
+          parentRef,
+          references,
+          citationAnalysis: citationAnalysis(),
+        });
+        assert.equal(
+          result.outcome,
+          retirementFails ? "repair_required" : "committed",
+          result.attempt && "error" in result.attempt
+            ? JSON.stringify(result.attempt.error)
+            : undefined,
+        );
+        assert.equal(oldNote.deleted === true, !retirementFails);
+        assert.equal(oldNote.getNote(), oldHtml);
+        if (missingPayload) {
+          assert.equal(
+            Zotero.Items.get(missingPayload.id)?.parentID,
+            oldNote.id,
+          );
+        }
+        const { notes } = await host.library.getItemNotes(parentRef, {
+          limit: 10,
+        });
+        const details = await Promise.all(
+          notes
+            .filter(({ ref }) => ref.key !== oldNote.key)
+            .map(({ ref }) =>
+              host.library.getNoteDetail(ref, { format: "html" }),
+            ),
+        );
+        const newReferences = details.find(
+          (detail) =>
+            detail.kind === "managed" && detail.noteKind === "references",
+        );
+        const newCitation = details.find(
+          (detail) =>
+            detail.kind === "managed" &&
+            detail.noteKind === "citation-analysis",
+        );
+        assert.deepInclude(newReferences, {
+          kind: "managed",
+          noteKind: "references",
+          payload: references,
+        });
+        assert.deepInclude(newCitation, {
+          kind: "managed",
+          noteKind: "citation-analysis",
+        });
+        assert.equal(
+          newCitation?.kind === "managed" && newCitation.health?.state,
+          "current",
+        );
+      } finally {
+        Zotero.Item.prototype.save = originalSave;
+        if ((Zotero as any).__parity?.runtime === "node-mock") {
+          Reflect.deleteProperty(oldNote, "deleted");
+        }
+        restoreTransaction();
+      }
+    });
+  }
+
+  it("preserves both old notes when an analysis replacement is ambiguous", async function () {
+    const parent = await createParentItem("Ambiguous analysis replacement");
+    const first = await addInvalidReferences(parent);
+    const second = await addInvalidReferences(parent);
+    const restoreTransaction = installNodeZoteroTransactionStub();
+    try {
+      const result =
+        await createWorkflowHostApi().literatureArtifacts.applyAnalysis({
+          operationId: "ambiguous-analysis-replacement",
+          parentRef: { libraryId: parent.libraryID, key: parent.key },
+          references: sourceReferences(),
+        });
+      assert.equal(result.outcome, "failed");
+      const error =
+        result.attempt && "error" in result.attempt
+          ? result.attempt.error
+          : null;
+      assert.propertyVal(error, "code", "conflict");
+      assert.sameMembers(parent.getNotes(), [first.id, second.id]);
+    } finally {
+      restoreTransaction();
+    }
+  });
+
+  it("keeps an old note changed between analysis staging and commit", async function () {
+    const parent = await createParentItem("Changed analysis replacement");
+    const oldNote = await addInvalidReferences(parent);
+    const restoreTransaction = installNodeZoteroTransactionStub();
+    const executeTransaction = Zotero.DB.executeTransaction;
+    Zotero.DB.executeTransaction = async function (run, options) {
+      Zotero.DB.executeTransaction = executeTransaction;
+      oldNote.setNote("<p>Edited after staging</p>");
+      await oldNote.saveTx();
+      return executeTransaction.call(this, run, options);
+    };
+    try {
+      const result =
+        await createWorkflowHostApi().literatureArtifacts.applyAnalysis({
+          operationId: "changed-analysis-replacement",
+          parentRef: { libraryId: parent.libraryID, key: parent.key },
+          references: sourceReferences(),
+        });
+      assert.equal(result.outcome, "failed");
+      const error =
+        result.attempt && "error" in result.attempt
+          ? result.attempt.error
+          : null;
+      assert.propertyVal(error, "code", "conflict");
+      assert.deepEqual(parent.getNotes(), [oldNote.id]);
+      assert.include(oldNote.getNote(), "Edited after staging");
+    } finally {
+      Zotero.DB.executeTransaction = executeTransaction;
+      restoreTransaction();
+    }
   });
 
   it("consumes prepared-image slots inside one replay-safe note mutation", async function () {

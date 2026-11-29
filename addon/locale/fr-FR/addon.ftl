@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel } : export partiel ({ $parti
 workflow-execute-toast-missing-context-apply-skipped = La tâche est terminée, mais le contexte de reprise manquait après le redémarrage, donc le résultat n’a pas pu être appliqué automatiquement. Veuillez relancer cette tâche.
 workflow-execute-no-selection = Aucun élément sélectionné.
 workflow-execute-cannot-run = Le workflow { $workflowLabel } ne peut pas s'exécuter: { $reason }
+workflow-input-check-failed = Impossible de vérifier les entrées du workflow
 workflow-execute-cannot-run-context-unavailable = Le workflow { $workflowLabel } ne peut pas s'exécuter: le contexte d'exécution est indisponible
 workflow-duplicate-confirm-title = Double exécution de tâche détectée
 workflow-duplicate-confirm-message = L'entrée "{ $inputLabel }" a déjà une tâche en cours dans le workflow "{ $workflowLabel }" (tâche en cours: "{ $runningTaskLabel }"). Continuer et soumettre une autre tâche ?

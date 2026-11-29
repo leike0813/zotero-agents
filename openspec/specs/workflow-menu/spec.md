@@ -5,30 +5,31 @@ TBD - created by archiving change optimize-workflow-menu-multiselect-availabilit
 ## Requirements
 ### Requirement: Workflow menu multi-select availability MUST use lazy validation
 
-The workflow action menu MUST avoid per-workflow request-building preflight when
-it is opened with multiple selected Zotero items, and it SHALL defer
-workflow-specific input filtering until the user triggers a workflow.
+The workflow action menu SHALL use structured availability state and reason codes. With zero or one selected item, it SHALL check availability without building requests. With multiple selected items it SHALL defer workflow-specific input filtering until invocation. Unexpected availability and preparation failures SHALL use localized generic feedback, with exception details recorded in runtime diagnostics.
 
 #### Scenario: Single selection keeps precise menu validation
 
-- **WHEN** the workflow menu is opened with exactly one selected item
-- **THEN** the system SHALL continue checking whether each workflow can build a
-  request for that item
-- **AND** workflows with invalid input SHALL be rendered disabled with a reason.
+- **WHEN** a single selected item has no eligible input for a workflow, including a file-analysis item with no available source attachment
+- **THEN** the workflow entry SHALL be disabled with the localized no-valid-input reason
+- **AND** the availability check SHALL run without invoking request-building hooks.
+
+#### Scenario: Availability evaluation throws
+
+- **WHEN** workflow input availability evaluation throws an unexpected error
+- **THEN** the workflow entry SHALL be disabled with the localized input-check failure reason
+- **AND** the exception details SHALL be recorded in the runtime log.
 
 #### Scenario: Multiple selection skips request preflight
 
 - **WHEN** the workflow menu is opened with more than one selected item
-- **THEN** the system SHALL NOT call request-building preflight for each workflow
-- **AND** visible workflows SHALL be rendered enabled unless rejected by global
-  no-selection rules.
+- **THEN** visible workflows SHALL be available for invocation with input filtering deferred until preparation.
 
 #### Scenario: Submit-time filtering still applies
 
-- **WHEN** a user triggers a workflow from the menu after multi-select lazy
-  rendering
-- **THEN** normal workflow execution preparation SHALL still build requests,
-  filter invalid input units, and report skips or no-valid-input outcomes.
+- **WHEN** a workflow is triggered from the menu
+- **THEN** preparation SHALL build requests for eligible input units and report skips or no-valid-input outcomes
+- **AND** unexpected preparation failures SHALL show localized generic feedback with exception details in the runtime log
+- **AND** failures during business execution SHALL follow execution failure reporting.
 
 ### Requirement: Workflow Menu Avoids Heavy Dynamic Option Reads
 The workflow menu SHALL build and preflight menu entries without resolving heavyweight dynamic workflow parameter options, including Synthesis topic options that require full Workbench snapshots.

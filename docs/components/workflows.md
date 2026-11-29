@@ -531,6 +531,10 @@ describe`、`workflow validate-input`、`workflow profile describe` 与
 
 confirmed planning 是执行正确性的唯一事实源；menu/preview 只应用 availability-safe 规则。即使未声明 candidate count，零候选也会以“无合法输入”结束。
 
+文献源选择只在宿主标记为可读取的 Markdown 和 PDF 中应用原有优先顺序。
+受管笔记读取报告旧版、损坏或缺失 payload 时，规划继续检查其余笔记。这些
+旧件不参与导出、摘要配图和已有工件就绪判定。工件详情仍提供类型化诊断。
+
 `generated-note-readiness` 的 payload requirements 按 JSON Pointer 读取字段；
 `const`、`enum`、`type`、数值范围与数组长度同时声明时必须全部满足。
 `enum` 只接受 JSON primitive 候选。Literature Analysis 的评分 readiness
@@ -818,6 +822,10 @@ Literature Score 使用 `literatureArtifacts` 的四个 upsert；同父条目同
 文献分析使用 Workflow 本地 `literatureArtifacts.applyAnalysis` 提交父集合。
 References 与 Citation 共用操作身份与终态证据，调用方通过
 `mutations.getOperation` 观察结果。这个组合入口不属于 Bridge/MCP 的公开操作。
+重跑时，已有有效工件的条目键继续用于更新。同类工件仅剩一个可按受管元数据
+识别的失效旧件时，事务写入新的受管笔记，验证通过后再将旧笔记移入回收站，
+原附件保留在旧笔记下。无法唯一确认的同类替换目标会在写入前报冲突。
+回收失败以 `repair_required` 结算，已验证的新件可供正常读取。
 内置 literature-analysis 会显式启用 Citation snippet 压缩：默认上限为 512 个
 Unicode code point，最终 envelope 若仍超限则由 Broker 继续收紧。返回值携带压缩
 计数与最终上限；sidecar 只接收已经落库并带 References basis 的 Citation payload。

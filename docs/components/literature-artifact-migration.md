@@ -256,6 +256,13 @@ is retained and the set is `repair_required`; a failed cleanup never deletes or
 overwrites the original representation. Ordinary notes and ordinary
 `notes.updateContent` remain protected by the Broker.
 
+Workflow input planning skips legacy or invalid artifacts and continues checking
+other notes under the same parent. A Literature Analysis rerun can regenerate a
+uniquely identified invalid artifact. It verifies a new canonical note before
+moving the superseded note to Zotero Trash, with its attachments still linked.
+The Dashboard migration history continues to describe the original attempts,
+and a fresh scan evaluates the current library.
+
 When a legacy note is reused, only its old attachment-backed v1 payload and the
 new v2 payload may coexist until verification finishes. A superseded v2
 attachment also stays available until the replacement is verified. The

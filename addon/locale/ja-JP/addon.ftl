@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }：一部エクスポート
 workflow-execute-toast-missing-context-apply-skipped = タスクは完了しましたが、再起動後に復元コンテキストが不足しているため結果を自動適用できませんでした。タスクを再実行してください。
 workflow-execute-no-selection = アイテムが選択されていません。
 workflow-execute-cannot-run = ワークフロー { $workflowLabel } を実行できません: { $reason }
+workflow-input-check-failed = ワークフローの入力を確認できません
 workflow-execute-cannot-run-context-unavailable = ワークフロー { $workflowLabel } を実行できません: 実行コンテキストが利用できません
 workflow-duplicate-confirm-title = 重複実行ジョブを検出
 workflow-duplicate-confirm-message = 入力 "{ $inputLabel }" にはワークフロー "{ $workflowLabel }" に既に実行中のジョブがあります (実行中タスク: "{ $runningTaskLabel }")。続行して別のジョブを提交しますか？

@@ -19,6 +19,7 @@ import {
   type ZoteroNotePayloadBlock,
 } from "./notePayloadCodec";
 import {
+  collectPayloadAnchors,
   listNotePayloadBlocksForItemPage,
   selectPreferredNotePayloadBlock,
   ZoteroNotePayloadAttachmentMissingError,
@@ -103,6 +104,39 @@ export class ManagedNoteOwnerError extends Error {
     this.name = "ManagedNoteOwnerError";
     this.retryable = retryable;
   }
+}
+
+export function managedNoteReadIssue(error: unknown) {
+  if (error instanceof ZoteroNotePayloadResourceLimitError) {
+    return { code: "resource_limited" as const, noteKind: null };
+  }
+  if (!error || typeof error !== "object" || !("code" in error)) return null;
+  const details =
+    "details" in error && error.details && typeof error.details === "object"
+      ? (error.details as Record<string, unknown>)
+      : {};
+  const code = error.code;
+  if (
+    code !== "invalid_artifact" &&
+    code !== "legacy_artifact_requires_migration" &&
+    !(code === "resource_limited" && details.resource === "bytes") &&
+    !(
+      code === "conflict" &&
+      details.kind === "note" &&
+      details.reason === "ambiguous_state"
+    )
+  ) {
+    return null;
+  }
+  const kind = details.noteKind ?? details.managedType;
+  return {
+    code,
+    noteKind:
+      typeof kind === "string" &&
+      Object.hasOwn(MANAGED_NOTE_PAYLOAD_TYPES, kind)
+        ? (kind as ManagedNoteKind)
+        : null,
+  };
 }
 
 export type ManagedNoteHealth = {
@@ -853,10 +887,11 @@ export function classifyManagedNoteContent(
   const normalizedTitle = title || textFromHtml(html).slice(0, 80);
   if (candidates.length === 0) {
     if (reservedMarker(html)) {
+      const kind = managedNoteKindHint(html) || "unknown";
       throw new ManagedNoteOwnerError(
         "legacy_artifact_requires_migration",
         "note contains a legacy managed artifact",
-        { managedType: "unknown", noteKind: "unknown" },
+        { managedType: kind, noteKind: kind },
       );
     }
     return { kind: "ordinary", title: normalizedTitle };
@@ -1589,7 +1624,22 @@ export async function inspectManagedNote(
         checkCanceled: options.checkCanceled,
         ignoredAttachmentKeys: options.ignoredMigrationPayloadAttachmentKeys,
       },
-    );
+    ).catch((error) => {
+      if (!(error instanceof ZoteroNotePayloadAttachmentMissingError))
+        throw error;
+      const payloadType = [...collectPayloadAnchors(html)].find(
+        ([, key]) => key === error.attachmentKey,
+      )?.[0];
+      const hint = managedNoteKindHint(html);
+      const kind =
+        hint && MANAGED_NOTE_PAYLOAD_TYPES[hint] === payloadType
+          ? hint
+          : "unknown";
+      throw new ManagedNoteOwnerError("invalid_artifact", error.message, {
+        noteKind: kind,
+        managedType: kind,
+      });
+    });
     blocks.push(...page.blocks);
     if (!page.hasMore) break;
     if (!page.nextCursor) {
@@ -1961,6 +2011,8 @@ export function canonicalManagedPayloadHash(payload: JsonValue) {
 
 export type ManagedParentSetSemanticInput = {
   parentRef: PortableItemRef;
+  /** Local analysis regeneration policy, selected by the Workflow owner. */
+  replaceInvalidAnalysisArtifacts?: true;
   /** Trusted apply/migration policy; direct public Citation upsert stays strict. */
   compactCitationSnippets?: true;
   entries?: Array<{

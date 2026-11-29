@@ -77,6 +77,14 @@ export class ZipBundleReader {
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
 
+  private async cleanupExtraction(scope: RuntimeTemporaryDirectory) {
+    try {
+      await scope.cleanup();
+    } finally {
+      scope.release();
+    }
+  }
+
   constructor(private readonly bundlePath: string) {}
 
   private async reserveExtractionDirectory(entryNames: string[]) {
@@ -85,7 +93,7 @@ export class ZipBundleReader {
       relativePaths: extractionRelativePaths(entryNames),
     });
     if (this.disposed) {
-      await scope.cleanup();
+      await this.cleanupExtraction(scope).catch(() => undefined);
       throw new Error("Zip bundle reader is disposed");
     }
     scope.path = absoluteOrdinaryPath(scope.path);
@@ -191,7 +199,7 @@ export class ZipBundleReader {
           scope = null;
           return extractedDir;
         } catch (error) {
-          if (scope) await scope.cleanup().catch(() => false);
+          if (scope) await this.cleanupExtraction(scope).catch(() => undefined);
           throw error;
         } finally {
           zipReader.close();
@@ -255,7 +263,7 @@ export class ZipBundleReader {
             scope = null;
             return tmpDir;
           } catch (error) {
-            if (scope) await scope.cleanup().catch(() => false);
+            if (scope) await this.cleanupExtraction(scope).catch(() => undefined);
             throw error;
           }
         },
@@ -290,7 +298,7 @@ export class ZipBundleReader {
         }
         const scope = this.extractedDirScope;
         this.extractedDirScope = null;
-        if (scope) await scope.cleanup();
+        if (scope) await this.cleanupExtraction(scope);
       })();
     }
     return this.disposePromise;

@@ -18,6 +18,7 @@ import {
 } from "../../../../src/modules/literatureArtifactMigration";
 import { resetPluginStateStoreForTests } from "../../../../src/modules/pluginStateStore";
 import { convertLegacyArtifactSet } from "../../../../src/modules/literatureArtifactMigration/converter";
+import { createWorkflowHostApi } from "../../../../src/workflows/hostApi";
 
 function isRealZoteroRuntime() {
   const runtime = globalThis as {
@@ -180,6 +181,88 @@ async function queryChildIds(parentId: number) {
 }
 
 describeZotero("managed note transaction in Zotero", function () {
+  for (const failVerification of [false, true]) {
+    it(`regenerates missing legacy payloads with verification ${failVerification ? "failure" : "success"}`, async function () {
+      this.timeout(120000);
+      const parent = await createParent(
+        "Analysis regeneration after failed migration",
+      );
+      const source = await createLegacyAttachmentPayloadNote({
+        parent,
+        title: "References",
+        noteKind: "references",
+        payloadType: "references-json",
+        payload: { items: [{ title: "Old study", year: 2024 }] },
+      });
+      const originalHtml = source.note.getNote();
+      const originalPath = String(await source.attachment.getFilePathAsync());
+      const originalBytes = await IOUtils.read(originalPath);
+      const db = Zotero.DB as any;
+      const executeTransaction = db.executeTransaction;
+      let removedReplacement = false;
+      try {
+        await removeRuntimePathStrict(originalPath);
+        if (failVerification) {
+          db.executeTransaction = async function (...args: unknown[]) {
+            const result = await executeTransaction.apply(this, args);
+            const replacementId = parent
+              .getNotes()
+              .find((id) => id !== source.note.id);
+            if (!removedReplacement && replacementId) {
+              const replacement = Zotero.Items.get(replacementId);
+              const payloadId = replacement?.getAttachments()[0];
+              const path =
+                payloadId &&
+                (await Zotero.Items.get(payloadId)?.getFilePathAsync());
+              if (path) {
+                await removeRuntimePathStrict(path);
+                removedReplacement = true;
+              }
+            }
+            return result;
+          };
+        }
+        const host = createWorkflowHostApi();
+        const result = await host.literatureArtifacts.applyAnalysis({
+          operationId: operationId("regenerate-references"),
+          parentRef: parentRef(parent),
+          references: {
+            schema: "source_reference_artifact.v1",
+            references: [],
+          },
+        });
+        assert.equal(result.outcome, failVerification ? "failed" : "committed");
+        assert.equal(
+          Zotero.Items.get(source.note.id)?.deleted === true,
+          !failVerification,
+        );
+        assert.equal(Zotero.Items.get(source.note.id)?.getNote(), originalHtml);
+        assert.equal(
+          Zotero.Items.get(source.attachment.id)?.parentID,
+          source.note.id,
+        );
+        if (failVerification) {
+          assert.isTrue(removedReplacement);
+          assert.deepEqual(parent.getNotes(), [source.note.id]);
+        } else {
+          const { notes } = await host.library.getItemNotes(parentRef(parent), {
+            limit: 10,
+          });
+          assert.lengthOf(notes, 1);
+          assert.notEqual(notes[0].ref.key, source.note.key);
+          const detail = await host.library.getNoteDetail(notes[0].ref, {
+            format: "html",
+          });
+          assert.include(detail, { kind: "managed", noteKind: "references" });
+        }
+      } finally {
+        db.executeTransaction = executeTransaction;
+        await writeRuntimeBytes(originalPath, originalBytes);
+        await Zotero.Items.trashTx([parent.id]);
+      }
+    });
+  }
+
   it("continues with the next parent when a legacy payload disappears before writing", async function () {
     this.timeout(120000);
     const missing = await createParent("Migration temporarily missing payload");
