@@ -46,6 +46,7 @@ import {
   clearRuntimeLogs,
   listRuntimeLogs,
 } from "../../src/modules/runtimeLogManager";
+import { listNotificationHubEvents } from "../../src/modules/notificationHub";
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -4420,10 +4421,16 @@ describe("gui: workflow context menu", function () {
       }
     ).addon.hooks.onPrefsEvent = async (type, data) => {
       calls.push({ type, data });
-      throw new Error("install crashed");
+      throw new Error("private install diagnostic");
     };
 
     const win = createMainWindow([]);
+    const notifications = () =>
+      listNotificationHubEvents({
+        includeSuppressed: true,
+        matches: (entry) => entry.source === "zotero-alert-window",
+      }).notifications;
+    const existingIds = new Set(notifications().map((entry) => entry.eventId));
     ensureWorkflowMenuForWindow(win);
     const popup = win.document.getElementById(
       `${config.addonRef}-workflows-popup`,
@@ -4446,6 +4453,12 @@ describe("gui: workflow context menu", function () {
       null,
       "menu install item should be usable again after an unexpected rejection",
     );
+    const alerts = notifications().filter(
+      (entry) => !existingIds.has(entry.eventId),
+    );
+    assert.lengthOf(alerts, 1);
+    assert.match(alerts[0].text || "", /unknown error|未知错误/i);
+    assert.notInclude(alerts[0].text || "", "private install diagnostic");
   });
 
   it("keeps pass-through workflow menu item enabled without backend profile", async function () {
@@ -4707,10 +4720,34 @@ describe("gui: workflow context menu", function () {
       logs.some(
         (entry) =>
           entry.stage === "workflow-menu-input-check-failed" &&
-          /raw menu validation secret/.test(JSON.stringify(entry.details)),
+          /raw menu validation secret/.test(entry.error?.message || ""),
       ),
       `missing sanitized menu failure runtime log: ${JSON.stringify(logs)}`,
     );
+  });
+
+  it("context menu disables workflows with a readable hint when selection cannot be read", async function () {
+    setWorkflowState([
+      makeLoadedWorkflow("unreadable-menu", "Unreadable Menu"),
+    ]);
+    const win = createMainWindow([]);
+    win.ZoteroPane!.getSelectedItems = () => {
+      throw new Error("private selection diagnostic");
+    };
+    ensureWorkflowMenuForWindow(win);
+    const popup = win.document.getElementById(
+      `${config.addonRef}-workflows-popup`,
+    ) as FakeXULElement;
+
+    await rebuildWorkflowActionPopup(win, popup as unknown as XULElement);
+
+    const workflowItem = popup.children.find((child) =>
+      (child.getAttribute("label") || "").startsWith("Unreadable Menu"),
+    );
+    assert.equal(workflowItem?.getAttribute("disabled"), "true");
+    const label = workflowItem?.getAttribute("label") || "";
+    assert.match(label, /Unable to check workflow inputs|无法检查工作流输入/);
+    assert.notInclude(label, "private selection diagnostic");
   });
 
   it("context menu ignores parameterized artifact exclusion before settings confirmation", async function () {
