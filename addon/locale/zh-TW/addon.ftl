@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }：部分匯出（{ $partia
 workflow-execute-toast-missing-context-apply-skipped = 任務已完成，但重新啟動後上下文遺失，無法自動套用結果。請重新執行此任務。
 workflow-execute-no-selection = 未選取任何項目。
 workflow-execute-cannot-run = 工作流程 { $workflowLabel } 無法執行：{ $reason }
+workflow-input-check-failed = 無法檢查工作流程輸入
 workflow-execute-cannot-run-context-unavailable = 工作流程 { $workflowLabel } 無法執行：執行上下文不可用
 workflow-duplicate-confirm-title = 偵測到重複的執行中作業
 workflow-duplicate-confirm-message = 輸入「{ $inputLabel }」在工作流程「{ $workflowLabel }」中已有執行中的作業（執行中的任務：「{ $runningTaskLabel }」）。是否繼續並提交另一個作業？

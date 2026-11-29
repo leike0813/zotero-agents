@@ -15,11 +15,7 @@ import {
   buildParentSnapshot,
   selectIdentifier,
 } from "../../lib/metadataCurator.mjs";
-import {
-  parseImportedCitationArtifact,
-  parseImportedReferencesArtifact,
-  parseImportedScoreArtifact,
-} from "../../lib/importSchemas.mjs";
+import { parseImportedScoreArtifact } from "../../lib/importSchemas.mjs";
 function normalizeString(value) {
   return String(value || "").trim();
 }
@@ -76,68 +72,20 @@ function resolveReadinessSpec(manifest) {
 
 async function readManagedNote(host, note) {
   try {
-    const detail = await host.library.getNoteDetail(note.ref, { format: "html" });
+    const detail = await host.library.getNoteDetail(note.ref, {
+      format: "html",
+    });
     return detail.kind === "managed" ? detail : null;
   } catch (error) {
-    if (["invalid_artifact", "legacy_artifact_requires_migration"].includes(error?.code)) {
-      // Citation detail enrichment scans the parent set to compute basis
-      // health. An unrelated malformed score must not hide otherwise
-      // readable readiness facts, so fall back to the payload owner for the
-      // one note being inspected. References/Citation remain canonical
-      // validated here; score validation remains the readiness rule below so
-      // an invalid score stays an invalid score candidate.
-      const candidates = [
-        {
-          noteKind: "digest",
-          payloadType: "digest-markdown",
-          parse: (value) => value,
-        },
-        {
-          noteKind: "references",
-          payloadType: "references-json",
-          parse: parseImportedReferencesArtifact,
-        },
-        {
-          noteKind: "citation-analysis",
-          payloadType: "citation-analysis-json",
-          parse: (value) => {
-            const canonical =
-              value && typeof value === "object" && !Array.isArray(value)
-                ? (() => {
-                    const { referencesBasis: _referencesBasis, ...rest } = value;
-                    return rest;
-                  })()
-                : value;
-            return parseImportedCitationArtifact(canonical);
-          },
-        },
-        {
-          noteKind: "literature-score",
-          payloadType: "literature-score-json",
-          parse: (value) => value,
-        },
-      ];
-      for (const candidate of candidates) {
-        try {
-          const payload = await host.library.getNotePayload(note.ref, {
-            payloadType: candidate.payloadType,
-          });
-          if (payload?.summary?.noteKind !== candidate.noteKind) continue;
-          const value = candidate.parse(payload.value);
-          return {
-            kind: "managed",
-            noteKind: candidate.noteKind,
-            title: note.title || candidate.noteKind,
-            payload: value,
-            payloadBytes: 0,
-            detailBytes: 0,
-            revision: note.revision || "",
-          };
-        } catch {
-          // Try the next declared payload type. The owner remains the
-          // authority for decoding and canonical validation.
-        }
-      }
+    if (
+      error?.code === "invalid_artifact" ||
+      error?.code === "legacy_artifact_requires_migration" ||
+      (error?.code === "resource_limited" &&
+        error.details?.resource === "bytes") ||
+      (error?.code === "conflict" &&
+        error.details?.kind === "note" &&
+        error.details?.reason === "ambiguous_state")
+    ) {
       return null;
     }
     throw error;

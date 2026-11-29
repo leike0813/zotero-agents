@@ -1044,6 +1044,39 @@ describe("workflow: literature-analysis", function () {
     }
   });
 
+  it("does not use payload fallback to count a rejected artifact as existing analysis", async function () {
+    const workflow = await getLiteratureDigestWorkflow();
+    const { parent, attachment } = await createDigestAttachmentParent({
+      title: "Analysis with rejected Digest",
+    });
+    await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+    const host = createWorkflowHostApi();
+    const requests = (await executeBuildRequests({
+      workflow,
+      selectionContext: await buildSelectionContext([attachment]),
+      executionOptions: { workflowParams: { auto_tag_regulator: false } },
+      runtime: {
+        hostApi: {
+          ...host,
+          library: {
+            ...host.library,
+            async getNoteDetail(...args) {
+              const detail = await host.library.getNoteDetail(...args);
+              if (detail.kind === "managed" && detail.noteKind === "digest") {
+                throw Object.assign(new Error("Legacy Digest"), {
+                  code: "legacy_artifact_requires_migration",
+                  details: { noteKind: "digest" },
+                });
+              }
+              return detail;
+            },
+          },
+        },
+      },
+    })) as LiteratureAnalysisSequenceRequest[];
+    assert.equal(requests[0]?.steps?.[0]?.parameter?.score_only, false);
+  });
+
   it("repairs invalid or unknown-version score payloads through score-only mode", async function () {
     const workflow = await getLiteratureDigestWorkflow();
     const invalidScorePayloads = [

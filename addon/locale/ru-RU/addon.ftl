@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }: частичный экс
 workflow-execute-toast-missing-context-apply-skipped = Задача завершена, но контекст отсутствовал после перезапуска, поэтому результат не мог быть применён автоматически. Пожалуйста, перезапустите эту задачу.
 workflow-execute-no-selection = Нет выбранных элементов.
 workflow-execute-cannot-run = Воркфлоу { $workflowLabel } не может быть запущен: { $reason }
+workflow-input-check-failed = Не удалось проверить входные данные воркфлоу
 workflow-execute-cannot-run-context-unavailable = Воркфлоу { $workflowLabel } не может быть запущен: контекст выполнения недоступен
 workflow-duplicate-confirm-title = Обнаружен дубликат выполняющегося задания
 workflow-duplicate-confirm-message = Ввод "{ $inputLabel }" уже имеет выполняющееся задание в воркфлоу "{ $workflowLabel }" (выполняющаяся задача: "{ $runningTaskLabel }"). Продолжить и отправить ещё одно задание?

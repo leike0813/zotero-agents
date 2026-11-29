@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }: 부분 내보내기(미�
 workflow-execute-toast-missing-context-apply-skipped = 작업이 완료되었지만 재시작 후 컨텍스트가 유실되어 결과를 자동으로 적용할 수 없습니다. 이 작업을 다시 실행하세요.
 workflow-execute-no-selection = 선택된 항목이 없습니다.
 workflow-execute-cannot-run = 워크플로 { $workflowLabel }을(를) 실행할 수 없습니다: { $reason }
+workflow-input-check-failed = 워크플로 입력을 확인할 수 없습니다
 workflow-execute-cannot-run-context-unavailable = 워크플로 { $workflowLabel }을(를) 실행할 수 없습니다: 실행 컨텍스트를 사용할 수 없습니다
 workflow-duplicate-confirm-title = 중복 실행 중인 작업 감지
 workflow-duplicate-confirm-message = 입력 "{ $inputLabel }"에 워크플로 "{ $workflowLabel }"에서 이미 실행 중인 작업이 있습니다(실행 중 작업: "{ $runningTaskLabel }"). 계속하여 다른 작업을 제출하시겠습니까?

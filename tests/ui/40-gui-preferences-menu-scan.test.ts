@@ -42,6 +42,10 @@ import { createMockZoteroLibrarySourcePageQueryAdapter } from "../helpers/zotero
 import { isZoteroRuntime } from "../zotero/workflow-test-utils";
 import { resolveSynthesisEmbeddingEndpoints } from "../../src/modules/synthesis/synthesisEmbeddingProtocol";
 import { SYNTHESIS_EMBEDDING_PRESETS } from "../../src/modules/synthesis/synthesisEmbeddingProvider";
+import {
+  clearRuntimeLogs,
+  listRuntimeLogs,
+} from "../../src/modules/runtimeLogManager";
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -4654,6 +4658,59 @@ describe("gui: workflow context menu", function () {
       /^Workflow A \((no valid input|无合法输入)\)$/,
     );
     assert.equal(workflowItem!.getAttribute("disabled"), "true");
+  });
+
+  it("context menu uses a safe disabled hint for unexpected input check failures", async function () {
+    const parent = await handlers.item.create({
+      itemType: "journalArticle",
+      fields: { title: "Unexpected Menu Input Check Parent" },
+    });
+    const workflow = makeLoadedWorkflow(
+      "unsafe-menu-error",
+      "Unsafe Menu Error",
+    );
+    Object.defineProperty(workflow.manifest, "validateSelection", {
+      configurable: true,
+      get() {
+        throw new Error("raw menu validation secret");
+      },
+    });
+    await clearRuntimeLogs();
+    setWorkflowState([workflow]);
+    const win = createMainWindow([parent]);
+    ensureWorkflowMenuForWindow(win);
+    const popup = win.document.getElementById(
+      `${config.addonRef}-workflows-popup`,
+    ) as FakeXULElement;
+
+    await rebuildWorkflowActionPopup(win, popup as unknown as XULElement, {
+      includeSkillRunnerSidebarItem: false,
+      includeWorkspaceItem: false,
+      includeSynthesisWorkbenchItem: false,
+    });
+
+    const workflowItem = popup.children.find((child) =>
+      (child.getAttribute("label") || "").startsWith("Unsafe Menu Error"),
+    );
+    assert.isOk(workflowItem);
+    assert.equal(workflowItem!.getAttribute("disabled"), "true");
+    assert.match(
+      workflowItem!.getAttribute("label") || "",
+      /Unable to check workflow inputs|无法检查工作流输入/,
+    );
+    assert.notInclude(
+      workflowItem!.getAttribute("label") || "",
+      "raw menu validation secret",
+    );
+    const logs = listRuntimeLogs({ workflowId: "unsafe-menu-error" });
+    assert.isTrue(
+      logs.some(
+        (entry) =>
+          entry.stage === "workflow-menu-input-check-failed" &&
+          /raw menu validation secret/.test(JSON.stringify(entry.details)),
+      ),
+      `missing sanitized menu failure runtime log: ${JSON.stringify(logs)}`,
+    );
   });
 
   it("context menu ignores parameterized artifact exclusion before settings confirmation", async function () {

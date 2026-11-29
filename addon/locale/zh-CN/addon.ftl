@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }：部分导出（{ $partia
 workflow-execute-toast-missing-context-apply-skipped = 任务已完成，但插件重启后缺少恢复上下文，无法自动应用结果。请重新执行该任务。
 workflow-execute-no-selection = 未选择任何条目。
 workflow-execute-cannot-run = Workflow { $workflowLabel } 无法执行：{ $reason }
+workflow-input-check-failed = 无法检查工作流输入
 workflow-execute-cannot-run-context-unavailable = Workflow { $workflowLabel } 无法执行：执行上下文不可用
 workflow-duplicate-confirm-title = 检测到重复运行中的任务
 workflow-duplicate-confirm-message = 输入“{ $inputLabel }”在 Workflow “{ $workflowLabel }”中已有运行中任务（当前任务：{ $runningTaskLabel }）。是否仍要继续提交一个重复任务？

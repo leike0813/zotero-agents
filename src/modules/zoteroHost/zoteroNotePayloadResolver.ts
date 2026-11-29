@@ -59,7 +59,7 @@ async function readAttachmentPath(attachment: any, checkCanceled?: () => void) {
 }
 
 export class ZoteroNotePayloadAttachmentMissingError extends Error {
-  constructor() {
+  constructor(readonly attachmentKey: string) {
     super("Embedded payload attachment file is missing");
     this.name = "ZoteroNotePayloadAttachmentMissingError";
   }
@@ -70,12 +70,14 @@ async function readAttachmentBytes(
   checkCanceled?: () => void,
   maxBytes = NOTE_PAYLOAD_MAX_BYTES,
 ) {
+  const missing = () =>
+    new ZoteroNotePayloadAttachmentMissingError(attachment.key);
   try {
     const path = await readAttachmentPath(attachment, checkCanceled);
-    if (!path) throw new ZoteroNotePayloadAttachmentMissingError();
+    if (!path) throw missing();
     const stat = await statRuntimePathStrict(path);
     checkCanceled?.();
-    if (!stat.exists) throw new ZoteroNotePayloadAttachmentMissingError();
+    if (!stat.exists) throw missing();
     if (stat.isDir)
       throw new Error("Embedded payload attachment is a directory");
     if (stat.size > maxBytes) {
@@ -86,7 +88,7 @@ async function readAttachmentBytes(
     return bytes;
   } catch (error) {
     if (isRuntimePathMissingError(error)) {
-      throw new ZoteroNotePayloadAttachmentMissingError();
+      throw missing();
     }
     throw error;
   }

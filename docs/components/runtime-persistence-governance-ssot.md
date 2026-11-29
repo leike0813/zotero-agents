@@ -128,8 +128,15 @@ retention ownership. Provider-input materialization releases to existing
 temporary retention after writing; it does not delete input at hook completion.
 Result ZIP readers retain extraction ownership until their caller disposes the
 reader. Workflow result handles and Host Bridge apply paths dispose readers on
-completion or failure. Compatibility retention removes the complete owned
-directory only when all its files, including the ownership marker, have expired.
+completion or failure. ZIP extraction cleanup remains recursive and releases
+its reservation lease even when removal fails. The separate workflow-result
+bundle staging directory removes only the bundle file it holds, then attempts
+non-recursive removal of the empty root. Any unexpected child, including a
+compatibility `.owner.json` marker, retains the root for later retention.
+The staging lease is released when the reader finishes. Cleanup failures are
+diagnostic only and cannot replace workflow success or the original workflow
+error. Compatibility retention removes the complete owned directory only when
+all its files, including the ownership marker, have expired.
 
 Native write, copy, move, append, and directory-creation entry points enforce
 the budget before effects. Directory moves inspect every descendant destination

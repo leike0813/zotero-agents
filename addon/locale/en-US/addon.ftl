@@ -566,6 +566,7 @@ workflow-execute-toast-apply-partial = { $taskLabel }: partial export ({ $partia
 workflow-execute-toast-missing-context-apply-skipped = Task completed, but context was missing after restart so result could not be applied automatically. Please rerun this task.
 workflow-execute-no-selection = No items selected.
 workflow-execute-cannot-run = Workflow { $workflowLabel } cannot run: { $reason }
+workflow-input-check-failed = Unable to check workflow inputs
 workflow-execute-cannot-run-context-unavailable = Workflow { $workflowLabel } cannot run: execution context is unavailable
 workflow-duplicate-confirm-title = Duplicate running job detected
 workflow-duplicate-confirm-message = Input "{ $inputLabel }" already has a running job in workflow "{ $workflowLabel }" (running task: "{ $runningTaskLabel }"). Continue and submit another job?

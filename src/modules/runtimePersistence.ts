@@ -492,6 +492,7 @@ export function runtimeTemporaryFilename(
 export type RuntimeTemporaryDirectory = {
   path: string;
   cleanup(): Promise<void>;
+  cleanupEmpty(): Promise<void>;
   release(): void;
 };
 
@@ -638,6 +639,18 @@ export async function reserveRuntimeTemporaryDirectory(args: {
             }
             cleaned = true;
             release();
+          },
+          async cleanupEmpty() {
+            try {
+              if (!(await runtimePathExistsStrict(directory))) return;
+              if ((await listRuntimeChildrenStrict(directory)).length) return;
+              cleaned = await removeRuntimePathWithoutRecursion(
+                directory,
+                "directory",
+              );
+            } finally {
+              release();
+            }
           },
         };
       }
@@ -2578,6 +2591,76 @@ export async function removeRuntimePath(pathRaw: string) {
       });
     }
   }
+}
+
+export async function removeRuntimeFile(path: string) {
+  try {
+    const stat = await statRuntimePathInternal(path, true, false);
+    if (!stat.exists || stat.isDir || stat.isSymlink) return;
+    await removeRuntimePathWithoutRecursion(path, "file");
+  } catch (error) {
+    if (!isRuntimePathMissingError(error)) throw error;
+  }
+}
+
+function isRuntimeDirectoryNotEmptyError(error: unknown) {
+  if (error === null || typeof error !== "object") return false;
+  return (
+    ("code" in error &&
+      (error.code === "ENOTEMPTY" ||
+        error.code === "EEXIST" ||
+        error.code === "NS_ERROR_FILE_DIR_NOT_EMPTY")) ||
+    ("name" in error &&
+      error.name === "OperationError" &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      error.message.endsWith("(NS_ERROR_FILE_DIR_NOT_EMPTY)"))
+  );
+}
+
+async function removeRuntimePathWithoutRecursion(
+  path: string,
+  kind: "file" | "directory",
+) {
+  assertNativeRuntimeFsPath(path, "remove runtime path");
+  const runtime = globalThis as {
+    IOUtils?: {
+      remove?: (path: string, options?: unknown) => Promise<void>;
+    };
+    OS?: {
+      File?: {
+        remove?: (path: string, options?: unknown) => Promise<void>;
+        removeEmptyDir?: (path: string, options?: unknown) => Promise<void>;
+      };
+    };
+  };
+  const nativePath = toRuntimeNativeFsPath(path);
+  try {
+    if (typeof runtime.IOUtils?.remove === "function") {
+      await runtime.IOUtils.remove(nativePath, {
+        recursive: false,
+        ignoreAbsent: true,
+      });
+    } else {
+      const fs = await tryNodeFs();
+      if (fs) {
+        if (kind === "file") await fs.unlink(path);
+        else await fs.rmdir(path);
+      } else {
+        const owner = runtime.OS?.File;
+        const remove = kind === "file" ? owner?.remove : owner?.removeEmptyDir;
+        if (!remove) throw new Error("Runtime path removal is unavailable");
+        await remove.call(owner, nativePath, { ignoreAbsent: true });
+      }
+    }
+  } catch (error) {
+    if (isRuntimePathMissingError(error)) return true;
+    if (kind === "directory" && isRuntimeDirectoryNotEmptyError(error)) {
+      return false;
+    }
+    throw error;
+  }
+  return true;
 }
 
 export async function removeRuntimePathStrict(pathRaw: string) {

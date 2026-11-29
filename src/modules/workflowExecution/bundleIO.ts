@@ -1,8 +1,10 @@
 import { joinPath } from "../../utils/path";
 import { ZipBundleReader } from "../../workflows/zipBundleReader";
+import { appendRuntimeLog } from "../runtimeLogManager";
 import {
   readRuntimeBytes,
   readRuntimeTextFile,
+  removeRuntimeFile,
   reserveRuntimeTemporaryDirectory,
   runtimePathExists,
   writeRuntimeBytes,
@@ -68,6 +70,45 @@ export type RunResultBundleReaderHandle = {
   dispose: () => Promise<void>;
 };
 
+function recordBundleCleanupFailure(
+  requestId: string,
+  step: string,
+  error: unknown,
+) {
+  try {
+    appendRuntimeLog({
+      level: "warn",
+      scope: "system",
+      component: "workflow-result-bundle",
+      operation: "dispose",
+      requestId,
+      stage: "workflow-result-bundle-cleanup",
+      message: "Workflow result bundle cleanup failed",
+      details: { step },
+      error,
+    });
+  } catch {
+    /* Cleanup diagnostics must not affect workflow completion. */
+  }
+}
+
+async function cleanupStagedBundle(
+  scope: RuntimeTemporaryDirectory,
+  bundlePath: string,
+  requestId: string,
+) {
+  try {
+    await removeRuntimeFile(bundlePath);
+  } catch (error) {
+    recordBundleCleanupFailure(requestId, "bundle-file", error);
+  }
+  try {
+    await scope.cleanupEmpty();
+  } catch (error) {
+    recordBundleCleanupFailure(requestId, "staging-root", error);
+  }
+}
+
 export async function openRunResultBundleReader(args: {
   result: RunResultBundleSource;
   requestId: string;
@@ -86,7 +127,7 @@ export async function openRunResultBundleReader(args: {
     try {
       await writeRuntimeBytes(bundlePath, args.result.bundleBytes);
     } catch (error) {
-      await scope.cleanup().catch(() => undefined);
+      await cleanupStagedBundle(scope, bundlePath, args.requestId);
       throw error;
     }
     bundleReader = new ZipBundleReader(bundlePath);
@@ -105,8 +146,11 @@ export async function openRunResultBundleReader(args: {
       disposed = true;
       try {
         await bundleReader.dispose?.();
-      } finally {
-        await scope?.cleanup();
+      } catch (error) {
+        recordBundleCleanupFailure(args.requestId, "bundle-reader", error);
+      }
+      if (scope) {
+        await cleanupStagedBundle(scope, bundlePath, args.requestId);
       }
     },
   };

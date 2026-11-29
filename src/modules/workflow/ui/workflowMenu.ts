@@ -11,6 +11,10 @@ import { resolveWorkflowExecutionOptionsPreview } from "../settings/workflowSett
 import { appendRuntimeLog } from "../../runtimeLogManager";
 import { alertWindow } from "../../workflowExecution/feedbackSeam";
 import { shouldShowWorkflowNotifications } from "../../workflowExecution/feedbackPolicy";
+import {
+  buildWorkflowCannotRunMessage,
+  buildWorkflowInputCheckFailureMessage,
+} from "../../workflowExecution/messageFormatter";
 import { getVisibleLoadedWorkflowEntries } from "../catalog/workflowVisibility";
 import type { LoadedWorkflow } from "../../../workflows/types";
 import { canWorkflowRunWithoutSelection } from "../../../workflows/triggerPolicy";
@@ -203,42 +207,11 @@ function compactError(error: unknown) {
   return text.length > 72 ? `${text.slice(0, 72)}...` : text;
 }
 
-function isNoValidInputUnitsError(error: unknown) {
-  if (
-    error &&
-    typeof error === "object" &&
-    (error as { code?: unknown }).code === "NO_VALID_INPUT_UNITS"
-  ) {
-    return true;
+function resolveDisabledReason(reasonCode?: string) {
+  if (reasonCode === "no-selection") {
+    return getMenuLabel("menu-workflow-no-selection", "no selection");
   }
-  return /has no valid input units after filtering/i.test(String(error || ""));
-}
-
-function resolveDisabledReason(error: unknown) {
-  if (isNoValidInputUnitsError(error)) {
-    return getMenuLabel("menu-workflow-no-valid-input", "no valid input");
-  }
-  return compactError(error);
-}
-
-function buildTriggerFailureMessage(workflowLabel: string, error: unknown) {
-  const reason = compactError(error);
-  try {
-    const localized = String(
-      getString("workflow-execute-cannot-run" as any, {
-        args: {
-          workflowLabel,
-          reason,
-        },
-      }),
-    ).trim();
-    if (localized && !localized.includes("workflow-execute-cannot-run")) {
-      return localized;
-    }
-  } catch {
-    // ignore localization failures
-  }
-  return `Workflow ${workflowLabel} cannot run: ${reason}`;
+  return getMenuLabel("menu-workflow-no-valid-input", "no valid input");
 }
 
 export async function triggerWorkflowFromUnifiedEntry(args: {
@@ -270,7 +243,10 @@ export async function triggerWorkflowFromUnifiedEntry(args: {
     if (shouldShowWorkflowNotifications(args.workflow.manifest)) {
       alertWindow(
         args.win,
-        buildTriggerFailureMessage(localizeWorkflowLabel(args.workflow), error),
+        buildWorkflowCannotRunMessage({
+          workflowLabel: localizeWorkflowLabel(args.workflow),
+          reason: buildWorkflowInputCheckFailureMessage(),
+        }),
       );
     }
   }
@@ -350,14 +326,25 @@ export async function rebuildWorkflowActionPopup(
           },
         });
         if (selectionValidation.state === "disabled") {
-          const error = new Error(
-            `Workflow ${workflow.manifest.id} has no valid input units after filtering`,
+          disabledReason = resolveDisabledReason(
+            selectionValidation.reasonCode,
           );
-          (error as { code?: string }).code = "NO_VALID_INPUT_UNITS";
-          throw error;
         }
       } catch (error) {
-        disabledReason = resolveDisabledReason(error);
+        appendRuntimeLog({
+          level: "error",
+          scope: "workflow-trigger",
+          workflowId: workflow.manifest.id,
+          providerId: String(workflow.manifest.provider || "").trim(),
+          stage: "workflow-menu-input-check-failed",
+          message: "workflow input availability check failed",
+          details: {
+            reason: compactError(error),
+            source: "workflow-menu",
+          },
+          error,
+        });
+        disabledReason = buildWorkflowInputCheckFailureMessage();
       }
     }
 
