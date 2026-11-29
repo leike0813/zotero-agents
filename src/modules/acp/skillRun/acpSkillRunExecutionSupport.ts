@@ -1,4 +1,6 @@
 import type { BackendInstance } from "../../../backends/types";
+import { createAcpWorkspaceElicitationHandler } from "../acpWorkspaceElicitation";
+import { notifyAcpSkillRunElicitationChanged } from "./acpSkillRunWorkspaceDataPlane";
 import { ACP_SKILL_RUN_REQUEST_KIND } from "../../../config/defaults";
 import type { AcpSkillRunRequestV1 } from "../../../providers/contracts";
 import { appendRuntimeLog } from "../../runtimeLogManager";
@@ -1025,6 +1027,32 @@ export function handleAcpSkillRunPermissionRequest(args: {
     }
   }
   setAcpSkillRunPermissionRequest(args.requestId, args.request);
+}
+
+export function createAcpSkillRunUserWait(
+  requestId: string,
+  getTimeoutMonitor: () => ReturnType<
+    typeof createAcpHardTimeoutMonitor
+  > | null,
+) {
+  const pending = new Set<string>();
+  const pause = (id: string) => {
+    pending.add(id);
+    getTimeoutMonitor()?.pause();
+  };
+  const resume = (id: string) => {
+    pending.delete(id);
+    if (pending.size === 0) getTimeoutMonitor()?.resume();
+  };
+  const onElicitation = createAcpWorkspaceElicitationHandler(
+    { source: "acp-skills", ownerKey: requestId },
+    (hasForm) => {
+      if (hasForm) pause("elicitation");
+      else resume("elicitation");
+      notifyAcpSkillRunElicitationChanged(requestId);
+    },
+  );
+  return { pause, resume, onElicitation };
 }
 
 export function wrapAcpSkillRunPermissionRequestForTimeoutPause(args: {

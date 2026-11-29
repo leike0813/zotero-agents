@@ -837,6 +837,76 @@ describe("Assistant Workspace ACP UI v1", function () {
     });
   }
 
+  for (const source of ["acp-chat", "acp-skills"] as const) {
+    it(`routes a ${source} form response to its owner and preserves the draft across updates`, function () {
+      const { child, apply, control, selected, page } = seedReplyChild(
+        source,
+        () => new Promise(() => {}),
+      );
+      try {
+        const elicitation = {
+          id: "elicitation-1",
+          agent: "Antigravity",
+          message: "Choose the scope",
+          fields: [
+            { id: "scope", title: "Scope", type: "string", required: true },
+          ],
+        };
+        const publication = apply("owner-control", { ...control, elicitation });
+        assert.notEqual(publication?.outcome, "rejected");
+        const openForm = child.document.querySelector<HTMLButtonElement>(
+          '[data-role="interaction"] button',
+        );
+        assert.isOk(openForm);
+        openForm!.click();
+        const form = child.document.querySelector<HTMLFormElement>(
+          "form.assistant-panel-elicitation",
+        )!;
+        assert.isOk(form);
+        const input =
+          form.querySelector<HTMLInputElement>('input[type="text"]')!;
+        input.value = "Selected scope";
+        apply("transcript", {
+          owner: selected,
+          status: "ready",
+          error: null,
+          transcriptRevision: 2,
+          page,
+        });
+        assert.strictEqual(
+          child.document.querySelector("form.assistant-panel-elicitation"),
+          form,
+        );
+        assert.equal(input.value, "Selected scope");
+        const submit = form.querySelector<HTMLButtonElement>(
+          'button[type="submit"]',
+        )!;
+        submit.click();
+        submit.click();
+        const actions = child.actions.filter(
+          (action) => action.action === "resolve-elicitation",
+        );
+        assert.lengthOf(actions, 1);
+        assert.deepEqual(actions[0].owner, selected);
+        assert.deepEqual(actions[0].payload, {
+          elicitationId: elicitation.id,
+          outcome: "accept",
+          content: { scope: "Selected scope" },
+        });
+        assert.lengthOf(
+          child.document.querySelectorAll('[data-assistant-role="user"]'),
+          0,
+        );
+        apply("owner-control", control);
+        assert.isNull(
+          child.document.querySelector("form.assistant-panel-elicitation"),
+        );
+      } finally {
+        child.dispose();
+      }
+    });
+  }
+
   it("submits an authentication method once without echoing credentials", function () {
     const { child, apply, control } = seedReplyChild(
       "skillrunner",

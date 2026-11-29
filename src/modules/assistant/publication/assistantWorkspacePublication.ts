@@ -38,11 +38,11 @@ import {
   ASSISTANT_WORKSPACE_FORBIDDEN_WIRE_FIELDS,
   ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS,
   ASSISTANT_WORKSPACE_PUBLICATION_ENVELOPE_KEYS,
-  ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS,
   ASSISTANT_WORKSPACE_PUBLICATION_SCHEMA,
   ASSISTANT_WORKSPACE_TRANSCRIPT_DELTA_KEYS,
   ASSISTANT_WORKSPACE_TRANSCRIPT_SNAPSHOT_KEYS,
   isAssistantReplySubmission,
+  assistantWorkspacePublicationPayloadKeys,
 } from "../../../shared/assistantWireContract";
 
 import type {
@@ -277,6 +277,11 @@ export const ASSISTANT_WORKSPACE_ACTION_REGISTRY = {
     sources: ["acp-chat", "acp-skills", "skillrunner"],
     payloadKeys: ["permissionRequestId", "outcome", "optionId"],
   },
+  "resolve-elicitation": {
+    scope: "selected-owner",
+    sources: ["acp-chat", "acp-skills"],
+    payloadKeys: ["elicitationId", "outcome", "content"],
+  },
   "set-mode": {
     scope: "selected-owner",
     sources: ["acp-chat", "acp-skills"],
@@ -482,6 +487,9 @@ export type AssistantWorkspaceOwnerControl = {
     message: string | null;
   };
   interaction: AssistantPendingInteraction | null;
+  elicitation?:
+    | import("../../../shared/assistantInteractionContract").AssistantElicitationForm
+    | null;
   connection: {
     status: string;
     sessionAvailable: boolean;
@@ -497,6 +505,7 @@ export type AssistantWorkspaceOwnerControl = {
     required: boolean;
     canAuthenticate: boolean;
     methodId: string | null;
+    methods?: Array<{ id: string; name: string; description?: string }>;
   };
   permissionPolicy: {
     autoApprove: boolean;
@@ -1480,7 +1489,7 @@ function assertPublicationPayloadInvariant(
   }
   assertExactObjectKeys(
     payload,
-    ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS[kind],
+    assistantWorkspacePublicationPayloadKeys(kind, payload),
     `assistant-workspace-${kind}-payload`,
   );
   if (kind === "owner-control") {
@@ -1536,7 +1545,12 @@ function assertPublicationPayloadInvariant(
     );
     assertExactObjectKeys(
       baseline.authentication,
-      ["required", "canAuthenticate", "methodId"],
+      [
+        "required",
+        "canAuthenticate",
+        "methodId",
+        ...(Array.isArray(baseline.authentication?.methods) ? ["methods"] : []),
+      ],
       "assistant-workspace-owner-control-authentication",
     );
     assertExactObjectKeys(

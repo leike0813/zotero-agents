@@ -34,6 +34,7 @@ import {
   resetRuntimeEnvironmentSnapshotForTests,
   seedRuntimeEnvironmentSnapshotForTests,
 } from "../../src/platform/env";
+import type { CancellationSignal } from "../../src/utils/wait";
 
 function redefineGlobalProperty(key: string, value: unknown) {
   const runtime = globalThis as Record<string, unknown>;
@@ -171,12 +172,21 @@ async function createFakeClaudeAcpServerScript(root: string) {
       "const unknownFailedUpdate = process.env.UNKNOWN_FAILED_UPDATE === '1';",
       "const promptRequestError = process.env.PROMPT_REQUEST_ERROR === '1';",
       "const requestPermission = process.env.REQUEST_PERMISSION === '1';",
+      "const testForm = process.env.TEST_FORM === '1';",
+      "let canAskForm = false;",
+      "let formSetupRequestId;",
       "let pendingPromptId = null;",
       "function send(message) { process.stdout.write(JSON.stringify(message) + '\\n'); }",
       "const rl = readline.createInterface({ input: process.stdin });",
       "rl.on('line', (line) => {",
       "  if (!line.trim()) return;",
       "  const request = JSON.parse(line);",
+      "  if (request.id === 901 && formSetupRequestId !== undefined) {",
+      "    const accepted = request.result?.action === 'accept' && request.result?.content?.count === 3;",
+      "    send({ jsonrpc: '2.0', id: formSetupRequestId, result: { sessionId: accepted ? 'form-accepted' : 'form-invalid' } });",
+      "    formSetupRequestId = undefined;",
+      "    return;",
+      "  }",
       "  if (request.id === 900 && request.result && pendingPromptId !== null) {",
       "    send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'end_turn' } });",
       "    pendingPromptId = null;",
@@ -188,10 +198,24 @@ async function createFakeClaudeAcpServerScript(root: string) {
       "    return;",
       "  }",
       "  if (request.method === 'initialize') {",
+      "    if (testForm) {",
+      "      canAskForm = !!request.params?.clientCapabilities?.elicitation?.form && request.params?.clientInfo?.name === 'zotero-agents';",
+      "      send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1' }, authMethods: [{ id: 'oauth', name: 'Sign in' }, { id: 'work', name: 'Work login', type: 'agent' }, { id: 'tty', name: 'Terminal login', type: 'terminal' }] } });",
+      "      return;",
+      "    }",
       "    send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1' }, agentCapabilities: { sessionCapabilities: { resume: {} }, loadSession: true, mcpCapabilities: { http: true } }, authMethods: [] } });",
       "    return;",
       "  }",
       "  if (request.method === 'session/new') {",
+      "    if (testForm) {",
+      "      if (canAskForm) {",
+      "        formSetupRequestId = request.id;",
+      "        send({ jsonrpc: '2.0', id: 901, method: 'elicitation/create', params: { requestId: request.id, mode: 'form', message: 'Private form marker', requestedSchema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] } } });",
+      "      } else {",
+      "        send({ jsonrpc: '2.0', id: request.id, result: { sessionId: 'form-unavailable' } });",
+      "      }",
+      "      return;",
+      "    }",
       "    newSessionAttempts += 1;",
       "    if (rejectMeta && request.params && request.params._meta) {",
       "      send({ jsonrpc: '2.0', id: request.id, error: { code: -32602, message: 'Invalid params: unknown _meta' } });",
@@ -525,6 +549,36 @@ describe("acp client connection", function () {
     );
     harness.closeInbound();
     await connection.closed;
+  });
+
+  it("rejects an explicitly unsupported protocol version", async function () {
+    const harness = createMessageHarness();
+    const connection = new AcpClientConnection(
+      () => ({
+        requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+        sessionUpdate: async () => undefined,
+      }),
+      harness.stream,
+    );
+    try {
+      const response = connection.initialize({
+        protocolVersion: ACP_PROTOCOL_VERSION,
+      });
+      const request = (await harness.nextOutbound()) as { id: number };
+      const rejected = response.then(
+        () => null,
+        (error: unknown) => error,
+      );
+      harness.pushInbound({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 2 },
+      });
+      assert.instanceOf(await rejected, Error);
+    } finally {
+      harness.closeInbound();
+      await connection.close();
+    }
   });
 
   it("rejects pending requests with the underlying stream read error", async function () {
@@ -878,6 +932,239 @@ describe("acp client connection", function () {
     });
     harness.closeInbound();
     await connection.closed;
+  });
+
+  it("reads replies and cancels a form while a permission request is pending", async function () {
+    const harness = createMessageHarness();
+    let releasePermission!: () => void;
+    let updates = 0;
+    const connection = new AcpClientConnection(
+      () => ({
+        async requestPermission() {
+          await new Promise<void>((resolve) => {
+            releasePermission = resolve;
+          });
+          return { outcome: { outcome: "cancelled" } };
+        },
+        async createElicitation(_params: unknown, signal: CancellationSignal) {
+          await new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          return { action: "cancel" as const };
+        },
+        async sessionUpdate() {
+          updates++;
+        },
+      }),
+      harness.stream,
+    );
+    try {
+      const prompt = connection.prompt({ sessionId: "s1", prompt: [] });
+      const outgoing = await harness.nextOutbound();
+      assert.property(outgoing, "id");
+      const requestId = (outgoing as { id: number }).id;
+      harness.pushInbound({
+        jsonrpc: "2.0",
+        id: 98,
+        method: "session/request_permission",
+        params: { sessionId: "s1", options: [] },
+      });
+      harness.pushInbound({
+        jsonrpc: "2.0",
+        id: "form",
+        method: "elicitation/create",
+        params: {
+          sessionId: "s1",
+          mode: "form",
+          message: "Choose a scope",
+          requestedSchema: { type: "object", properties: {} },
+        },
+      });
+      harness.pushInbound({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "s1", update: { sessionUpdate: "plan" } },
+      });
+      harness.pushInbound({
+        jsonrpc: "2.0",
+        method: "$/cancel_request",
+        params: { requestId: "form" },
+      });
+      harness.pushInbound({
+        jsonrpc: "2.0",
+        id: requestId,
+        result: { stopReason: "end_turn" },
+      });
+      assert.equal((await prompt).stopReason, "end_turn");
+      assert.equal(updates, 1);
+      assert.deepEqual(await harness.nextOutbound(), {
+        jsonrpc: "2.0",
+        id: "form",
+        result: { action: "cancel" },
+      });
+      releasePermission();
+      assert.deepEqual(await harness.nextOutbound(), {
+        jsonrpc: "2.0",
+        id: 98,
+        result: { outcome: { outcome: "cancelled" } },
+      });
+    } finally {
+      releasePermission?.();
+      harness.closeInbound();
+      await connection.close();
+    }
+  });
+
+  it("keeps form responses scoped to the current owner request and validates values", async function () {
+    const {
+      createAcpWorkspaceElicitationHandler,
+      getAcpWorkspaceElicitation,
+      resolveAcpWorkspaceElicitation,
+    } = await import("../../src/modules/acp/acpWorkspaceElicitation");
+    const { createCancellationController } =
+      await import("../../src/utils/wait");
+    const { projectAcpElicitationForm } =
+      await import("../../src/modules/acp/transport/acpElicitation");
+    const owner = {
+      source: "acp-chat",
+      ownerKey: "backend\nconversation",
+    } as const;
+    const signal = createCancellationController();
+    let changes = 0;
+    const handle = createAcpWorkspaceElicitationHandler(owner, () => changes++);
+    const form = projectAcpElicitationForm(
+      {
+        mode: "form",
+        sessionId: "session",
+        message: "Choose a scope",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            scope: {
+              type: "string",
+              oneOf: [{ const: "local", title: "Local only" }],
+            },
+            attempts: { type: "integer", minimum: 1, maximum: 4, default: 2 },
+            details: { type: "boolean" },
+            files: { type: "array", items: { enum: ["pdf", "note"] } },
+          },
+          required: ["scope", "attempts"],
+        },
+      },
+      "form-id",
+      "Test Agent",
+      (id) => id === "session",
+    );
+    const pending = handle(form, signal.signal);
+    try {
+      assert.equal(getAcpWorkspaceElicitation(owner)?.id, form.id);
+      assert.equal(
+        form.fields.find((field) => field.id === "attempts")?.defaultValue,
+        2,
+      );
+      const other = { ...owner, ownerKey: "backend\nother" };
+      assert.isFalse(
+        resolveAcpWorkspaceElicitation(other, form.id, "cancel", {}),
+      );
+      assert.throws(
+        () =>
+          resolveAcpWorkspaceElicitation(owner, form.id, "accept", {
+            scope: "local",
+            attempts: 0,
+          }),
+        RequestError,
+      );
+      const { handleAcpChatAction } =
+        await import("../../src/modules/assistant/workspace/assistantWorkspaceActionRouter");
+      const failure = await handleAcpChatAction(
+        {
+          owner: {
+            ...owner,
+            backendId: "backend",
+            conversationId: "conversation",
+          },
+          source: owner.source,
+          payload: {
+            elicitationId: form.id,
+            outcome: "accept",
+            content: { scope: "local", attempts: 0 },
+          },
+        } as Parameters<typeof handleAcpChatAction>[0],
+        "resolve-elicitation",
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      assert.instanceOf(failure, RequestError);
+      assert.equal(getAcpWorkspaceElicitation(owner)?.id, form.id);
+      const content = {
+        scope: "local",
+        attempts: 2,
+        details: false,
+        files: ["pdf"],
+      };
+      assert.isTrue(
+        resolveAcpWorkspaceElicitation(owner, form.id, "accept", content),
+      );
+      assert.deepEqual(await pending, { action: "accept", content });
+      assert.isFalse(
+        resolveAcpWorkspaceElicitation(owner, form.id, "cancel", {}),
+      );
+      assert.equal(changes, 2);
+      assert.isNull(getAcpWorkspaceElicitation(owner));
+    } finally {
+      signal.abort();
+    }
+  });
+
+  it("negotiates form capability for an interactive adapter and returns the typed setup answer", async function () {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "zs-acp-form-"));
+    try {
+      const scriptPath = await createFakeClaudeAcpServerScript(root);
+      for (const interactive of [false, true]) {
+        const adapter = await createAcpConnectionAdapter({
+          backend: createClaudeBackend(scriptPath, { TEST_FORM: "1" }),
+          agentWorkspaceDir: root,
+          sessionCwd: root,
+          workspaceDir: root,
+          runtimeDir: root,
+          onElicitation: interactive
+            ? async (form) => {
+                assert.equal(form.agent, "fake");
+                assert.deepEqual(
+                  form.fields.map(({ id, type }) => ({ id, type })),
+                  [{ id: "count", type: "integer" }],
+                );
+                return { action: "accept", content: { count: 3 } };
+              }
+            : undefined,
+        });
+        try {
+          const initialized = await adapter.initialize();
+          assert.deepEqual(
+            initialized.authMethods.map((entry) => entry.id),
+            ["oauth", "work"],
+          );
+          assert.equal(
+            (await adapter.newSession()).sessionId,
+            interactive ? "form-accepted" : "form-unavailable",
+          );
+          assert.notInclude(
+            adapter.getTransportSnapshot?.()?.stdoutText ?? "",
+            "Private form marker",
+          );
+        } finally {
+          await adapter.close();
+        }
+      }
+    } finally {
+      await fs.rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
   });
 
   it("sends session/resume and session/load requests with cwd and MCP server params", async function () {

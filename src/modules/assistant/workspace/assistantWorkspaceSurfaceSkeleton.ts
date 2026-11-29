@@ -86,6 +86,7 @@ export function createWorkspaceOwnerControl(args: {
   busy: boolean;
   hint: AssistantWorkspaceOwnerControl["hint"];
   interaction: AssistantWorkspaceOwnerControl["interaction"];
+  elicitation?: AssistantWorkspaceOwnerControl["elicitation"];
   connection: AssistantWorkspaceOwnerControl["connection"];
   execution: AssistantWorkspaceOwnerControl["execution"];
   authentication: AssistantWorkspaceOwnerControl["authentication"];
@@ -98,6 +99,7 @@ export function createWorkspaceOwnerControl(args: {
     busy: args.busy,
     hint: args.hint,
     interaction: args.interaction,
+    ...(args.elicitation ? { elicitation: args.elicitation } : {}),
     connection: args.connection,
     execution: args.execution,
     authentication: args.authentication,

@@ -332,7 +332,7 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
     const selector = Array.from(
       page.root.querySelectorAll(".backend-preset-selector-item"),
     );
-    assert.equal(selector.length, 29);
+    assert.equal(selector.length, listAcpBackendPresets().length);
     assert.equal(selector[0].textContent, "OpenCode ACP");
     assert.equal(
       selector[selector.length - 1].textContent,
@@ -615,9 +615,36 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
     assert.equal(page.actions[page.actions.length - 1].action, "draft-changed");
   });
 
-  for (const { id, useNpx } of [
-    { id: "minimax-code", useNpx: true },
-    { id: "openhands", useNpx: false },
+  for (const { id, useNpx, command, args } of [
+    { id: "antigravity", useNpx: false, command: "agy", args: ["acp"] },
+    { id: "bob", useNpx: false, command: "bob", args: ["acp"] },
+    { id: "devin", useNpx: false, command: "devin", args: ["acp"] },
+    { id: "autohand", useNpx: false, command: "autohand", args: ["--acp"] },
+    { id: "costrict", useNpx: false, command: "cs", args: ["acp"] },
+    {
+      id: "prime-agent",
+      useNpx: false,
+      command: "prime-agent",
+      args: ["--mode", "acp"],
+    },
+    {
+      id: "sourcecraft-code-assistant",
+      useNpx: false,
+      command: "src",
+      args: ["code", "--", "acp"],
+    },
+    {
+      id: "trae-cli",
+      useNpx: false,
+      command: "traecli",
+      args: ["acp", "serve"],
+    },
+    {
+      id: "command-code",
+      useNpx: true,
+      command: "npx",
+      args: ["-y", "--package", "command-code@latest", "cmdc", "acp"],
+    },
   ]) {
     it(`previews and confirms ${id} launch options without rewriting saved profiles`, function () {
       const page = createPage();
@@ -645,10 +672,11 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
       const selector = page.root.querySelectorAll(
         ".backend-preset-selector-item",
       );
-      assert.equal(selector.length, 29);
+      assert.equal(selector.length, presets.length);
       clickButton(selector[presets.findIndex((preset) => preset.id === id)]);
 
-      if (useNpx) {
+      const preset = presets.find((entry) => entry.id === id)!;
+      if (useNpx !== preset.defaultUseNpx) {
         const npm = page.root.querySelector<HTMLInputElement>(
           ".backend-preset-options input[type='checkbox']",
         )!;
@@ -669,6 +697,9 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
       assert.equal(previewValue(panel, "Profile ID"), expected.id);
       assert.equal(previewValue(panel, "Command"), expected.command);
       assert.deepEqual(previewValue(panel, "Args").split(" "), expected.args);
+      assert.equal(expected.command, command);
+      assert.deepEqual(expected.args, args);
+      assert.equal(expected.acp?.agentFamily, "unknown");
       const environment = Object.fromEntries(
         previewValue(panel, "Env")
           .split("\n")
@@ -677,7 +708,7 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
             return [entry.slice(0, separator), entry.slice(separator + 1)];
           }),
       );
-      assert.deepEqual(environment, expected.env);
+      assert.deepEqual(environment, expected.env || { "": "-" });
 
       clickButton(
         panel.querySelector(
@@ -687,7 +718,7 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
       assert.equal(page.actions[0].action, "add-acp-preset");
       assert.equal(page.actions[0].payload.presetId, id);
       assert.equal(page.actions[0].payload.useNpx, useNpx);
-      assert.equal(page.actions[0].payload.isolated, true);
+      assert.equal(page.actions[0].payload.isolated, false);
       const preserved = (page.actions[0].payload.rows as typeof rows)[0];
       assert.equal(preserved.internalId, rows[0].internalId);
       assert.equal(preserved.command, rows[0].command);

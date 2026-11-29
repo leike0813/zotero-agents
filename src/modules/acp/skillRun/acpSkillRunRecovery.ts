@@ -110,6 +110,7 @@ import {
   buildAcpSkillOutputValidationFailureDetails,
   cloneJsonObject,
   createAcpHardTimeoutMonitor,
+  createAcpSkillRunUserWait,
   errorMessage,
   isConfirmedAcpPromptInterruption,
   isObservableAcpPromptOutputUpdateKind,
@@ -1263,6 +1264,13 @@ export async function recoverAcpSkillRunConversation(args: {
   }
   const createAdapter =
     args.dependencies?.createAdapter || createAcpConnectionAdapter;
+  let recoveredHardTimeoutMonitor: ReturnType<
+    typeof createAcpHardTimeoutMonitor
+  > | null = null;
+  const userWait = createAcpSkillRunUserWait(
+    requestId,
+    () => recoveredHardTimeoutMonitor,
+  );
   const auditFiles = resolveAcpSkillRunAuditTrailFiles(runtimeDir);
   const detailedAuditEnabled = shouldWriteDetailedAcpAuditArtifacts();
   const adapter = await createAdapter({
@@ -1272,6 +1280,10 @@ export async function recoverAcpSkillRunConversation(args: {
     workspaceDir,
     runtimeDir,
     performanceProfileRequestId: requestId,
+    onElicitation:
+      (record.executionMode || "interactive") === "interactive"
+        ? userWait.onElicitation
+        : undefined,
     startup: {
       signal: setupAbortController.signal,
       timeoutMs: ACP_SKILL_RECOVERY_STARTUP_TIMEOUT_MS,
@@ -1309,11 +1321,7 @@ export async function recoverAcpSkillRunConversation(args: {
   let unsubscribeUpdate: () => void = () => undefined;
   let unsubscribeDiagnostics: () => void = () => undefined;
   let unsubscribeClose: () => void = () => undefined;
-  let recoveredHardTimeoutMonitor: ReturnType<
-    typeof createAcpHardTimeoutMonitor
-  > | null = null;
   const assistantTurnAccumulator = createAssistantTurnAccumulator(requestId);
-  const pendingPermissionPauseIds = new Set<string>();
   const detach = async (
     state: "closed" | "ended" | "error" = "closed",
     error?: string,
@@ -2065,16 +2073,8 @@ export async function recoverAcpSkillRunConversation(args: {
   unsubscribePermission = adapter.onPermissionRequest((request) => {
     const wrappedRequest = wrapAcpSkillRunPermissionRequestForTimeoutPause({
       request,
-      pause: (permissionRequestId) => {
-        pendingPermissionPauseIds.add(permissionRequestId);
-        recoveredHardTimeoutMonitor?.pause();
-      },
-      resume: (permissionRequestId) => {
-        pendingPermissionPauseIds.delete(permissionRequestId);
-        if (pendingPermissionPauseIds.size === 0) {
-          recoveredHardTimeoutMonitor?.resume();
-        }
-      },
+      pause: userWait.pause,
+      resume: userWait.resume,
     });
     handleAcpSkillRunPermissionRequest({
       requestId,

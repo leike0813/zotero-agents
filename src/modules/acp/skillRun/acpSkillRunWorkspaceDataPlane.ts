@@ -44,6 +44,7 @@ export type { AcpSkillRunWorkspaceDataPlaneHost } from "./acpSkillRunHosts";
 const ACP_SKILL_RUN_WORKSPACE_CHANGE_KINDS =
   new Set<AcpSkillRunWorkspaceChangeKind>([
     "run",
+    "elicitation",
     "transcript",
     "plan",
     "progress",
@@ -228,6 +229,10 @@ export function acpSkillRunWorkspaceChange(
   });
 }
 
+export function notifyAcpSkillRunElicitationChanged(requestId: string) {
+  emitWorkspaceChanged(acpSkillRunWorkspaceChange(requestId, ["elicitation"]));
+}
+
 export function emitWorkspaceChanged(change?: AcpSkillRunWorkspaceChange) {
   if (changedEmitTimer) {
     clearTimeout(changedEmitTimer);
@@ -252,7 +257,8 @@ export function emitWorkspaceChanged(change?: AcpSkillRunWorkspaceChange) {
       const requestId = emittedChange.requestIds?.[0];
       for (const kind of emittedChange.kinds || ["global"]) {
         incrementAcpRuntimeMetric(requestId, "change_emitted", {
-          changeKind: kind === "selection" ? "other" : kind,
+          changeKind:
+            kind === "selection" || kind === "elicitation" ? "other" : kind,
         });
       }
     }
@@ -276,7 +282,8 @@ export function scheduleWorkspaceChangedEmit(
     const requestId = immutableChange.requestIds?.[0];
     for (const kind of immutableChange.kinds || ["global"]) {
       incrementAcpRuntimeMetric(requestId, "change_requested", {
-        changeKind: kind === "selection" ? "other" : kind,
+        changeKind:
+          kind === "selection" || kind === "elicitation" ? "other" : kind,
       });
     }
     if (changedEmitTimer) {

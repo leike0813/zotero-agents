@@ -3,6 +3,7 @@ import {
   type AssistantExecutionDisplayMode,
 } from "../../assistant/publication/assistantExecutionDisplayPolicy";
 import { getAssistantReplySubmission } from "../../assistant/workspace/assistantWorkspaceReplySubmission";
+import { getAcpWorkspaceElicitation } from "../acpWorkspaceElicitation";
 import {
   getAcpChatExecutionProgress,
   getAcpChatWorkspaceOwnerNavigation,
@@ -73,6 +74,7 @@ export const ACP_CHAT_CHANGE_PUBLICATION_MAPPING = {
   "active-scope": ["owner-navigation"],
   status: ["owner-control", "composer"],
   permission: ["permission", "owner-control"],
+  elicitation: ["owner-control"],
   "session-list": ["owner-navigation"],
   "transcript-boundary": ["transcript"],
   "transcript-append": ["transcript"],
@@ -125,6 +127,7 @@ export function shouldPublishAcpChatWorkspaceChange(
       "backend",
       "global",
       "permission",
+      "elicitation",
       "runtime-options",
       "session-list",
       "status",
@@ -492,6 +495,7 @@ export async function readAcpChatWorkspaceRegions(args: {
           busy: snapshot.busy === true,
           hint: acpChatHint(snapshot),
           interaction: null,
+          elicitation: getAcpWorkspaceElicitation(args.owner),
           connection: {
             status: connecting
               ? "connecting"
@@ -513,6 +517,18 @@ export async function readAcpChatWorkspaceRegions(args: {
               snapshot.status === "auth-required" &&
               snapshot.authMethods.length > 0,
             methodId: snapshot.authMethods[0]?.id || null,
+            ...(snapshot.status === "auth-required" &&
+            snapshot.authMethods.length
+              ? {
+                  methods: snapshot.authMethods.map(
+                    ({ id, name, description }) => ({
+                      id,
+                      name,
+                      ...(description ? { description } : {}),
+                    }),
+                  ),
+                }
+              : {}),
           },
           permissionPolicy: {
             autoApprove: snapshot.autoApproveAcpPermissions,

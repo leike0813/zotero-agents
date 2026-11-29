@@ -49,8 +49,8 @@ agent-family metadata.
 #### Scenario: Preset launch options update the preview
 
 - **WHEN** the user selects an agent preset
-- **THEN** Codex, Claude Code, Factory Droid, Pi ACP, and Amp ACP SHALL default
-  `use npx` to enabled
+- **THEN** Codex, Claude Code, Factory Droid, Pi ACP, Amp ACP, and Command Code
+  SHALL default `use npx` to enabled
 - **AND** other agent presets SHALL default `use npx` to disabled
 - **AND** `isolated environment` SHALL default to disabled for every preset.
 
@@ -113,6 +113,29 @@ agent-family metadata.
 - **AND** the selector SHALL also offer Cursor native ACP, Kimi Code, MiniMax
   Code, Mistral Vibe, OpenHands, DeepSeek Harness, Factory Droid, Goose, Junie,
   Kiro CLI, Pi ACP, Amp ACP, and Oh My Pi.
+
+#### Scenario: Antigravity uses the installed Google CLI
+
+- **WHEN** the user creates a Google Antigravity preset profile
+- **THEN** the launch command SHALL be `agy` with the argument `acp`
+- **AND** Backend Manager SHALL offer neither npm launch nor managed isolation for this preset
+- **AND** the profile SHALL use the CLI's configured credentials and permissions.
+
+#### Scenario: Additional catalog entries preview their supported launch modes
+
+- **WHEN** the user selects one of the following ACP presets
+- **THEN** Backend Manager SHALL offer the launch commands in this table, with Command Code using npm by default
+
+| Preset ID | Installed command | Optional npm command |
+| --- | --- | --- |
+| `bob` | `bob acp` | `npx -y @ibm/bob@latest acp` |
+| `devin` | `devin acp` | |
+| `autohand` | `autohand --acp` | |
+| `costrict` | `cs acp` | `npx -y @costrict/cs@latest acp` |
+| `prime-agent` | `prime-agent --mode acp` | |
+| `sourcecraft-code-assistant` | `src code -- acp` | |
+| `trae-cli` | `traecli acp serve` | |
+| `command-code` | `cmdc acp` | `npx -y --package command-code@latest cmdc acp` |
 
 #### Scenario: Updated existing launch entries use current ACP arguments
 

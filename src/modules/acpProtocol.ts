@@ -16,9 +16,13 @@ export const ACP_AGENT_METHODS = {
 } as const;
 
 export const ACP_CLIENT_METHODS = {
+  elicitation_create: "elicitation/create",
   session_request_permission: "session/request_permission",
   session_update: "session/update",
 } as const;
+
+export const ACP_CANCEL_REQUEST_METHOD = "$/cancel_request";
+export const ACP_AUTH_REQUIRED_CODE = -32000;
 
 export type JsonRpcVersion = "2.0";
 export type JsonRpcId = string | number | null;
@@ -64,6 +68,7 @@ export type AcpAuthMethod = {
   id: string;
   name: string;
   description?: string | null;
+  type?: string | null;
 };
 
 export type AcpAgentInfo = {
@@ -89,6 +94,7 @@ export type AcpAgentCapabilities = {
 export type AcpInitializeRequest = {
   protocolVersion: number;
   clientCapabilities?: Record<string, unknown>;
+  clientInfo?: { name: string; title?: string; version: string };
 };
 
 export type AcpInitializeResponse = {
