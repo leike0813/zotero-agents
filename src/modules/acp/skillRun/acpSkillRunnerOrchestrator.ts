@@ -206,6 +206,7 @@ export type AcpPromptOutcome = {
   observedAcpActivity: boolean;
   standardAssistantTextSeen?: boolean;
   backendError?: AcpPromptBackendError;
+  piSession?: boolean;
 };
 
 export type AcpPromptFailureDiagnostic = {
@@ -335,14 +336,15 @@ export function classifyAcpPromptFailure(
   if (
     stopReason === "end_turn" &&
     !normalizeString(outcome.assistantText) &&
-    !outcome.observedAcpActivity
+    (!outcome.observedAcpActivity || outcome.piSession)
   ) {
     return {
       stage: "acp-prompt-no-output",
       message:
         "ACP backend ended the prompt without returning observable ACP output for validation.",
-      error:
-        "ACP prompt ended without observable output. Check backend authentication, model availability, quota, or retry the run.",
+      error: outcome.piSession
+        ? "Pi ACP ended the turn without workflow output. Connect to check for a result or resume the session."
+        : "ACP prompt ended without observable output. Check backend authentication, model availability, quota, or retry the run.",
       details: {
         stopReason,
       },
@@ -382,6 +384,7 @@ export async function runPrompt(args: {
   observedAcpActivity?: boolean;
   standardAssistantTextSeen?: boolean;
   backendError?: AcpPromptBackendError;
+  piSession?: boolean;
 }> {
   let sessionId = String(args.sessionId || "").trim();
   if (!sessionId) {
@@ -523,6 +526,7 @@ export async function runPrompt(args: {
     observedAcpActivity: response.observedAcpActivity,
     standardAssistantTextSeen: response.standardAssistantTextSeen,
     backendError: response.backendError,
+    piSession: response.piSession,
   };
 }
 
@@ -2149,6 +2153,7 @@ export async function executeAcpSkillRunnerJob(args: {
     }
     if (
       captureAssistantText &&
+      !event.piRetryProgress &&
       normalizeString(update.sessionUpdate) === "agent_message_chunk"
     ) {
       const content = (

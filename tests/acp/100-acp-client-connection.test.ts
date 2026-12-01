@@ -203,7 +203,7 @@ async function createFakeClaudeAcpServerScript(root: string) {
       "      send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1' }, authMethods: [{ id: 'oauth', name: 'Sign in' }, { id: 'work', name: 'Work login', type: 'agent' }, { id: 'tty', name: 'Terminal login', type: 'terminal' }] } });",
       "      return;",
       "    }",
-      "    send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1' }, agentCapabilities: { sessionCapabilities: { resume: {} }, loadSession: true, mcpCapabilities: { http: true } }, authMethods: [] } });",
+      "    send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1, agentInfo: { name: process.env.PI_PROGRESS === 'non-pi' || !process.env.PI_PROGRESS ? 'fake' : 'pi-acp', version: '1' }, agentCapabilities: { sessionCapabilities: { resume: {} }, loadSession: true, mcpCapabilities: { http: true } }, authMethods: [] } });",
       "    return;",
       "  }",
       "  if (request.method === 'session/new') {",
@@ -243,6 +243,11 @@ async function createFakeClaudeAcpServerScript(root: string) {
       "      return;",
       "    }",
       "    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' } } } });",
+      "    if (process.env.PI_PROGRESS) {",
+      "      const texts = ['Retrying (attempt 1/3, waiting 2s)...', 'Retry finished, resuming.'];",
+      "      if (process.env.PI_PROGRESS === 'mixed') texts.push('{\"__SKILL_DONE__\":true}');",
+      "      for (const text of texts) send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });",
+      "    }",
       "    if (errorUpdate) {",
       "      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: request.params.sessionId, update: { sessionUpdate: 'backend_error', status: 'failed', error: { name: 'BackendStreamError', code: 'stream_error', message: 'backend stream failed' } } } });",
       "    }",
@@ -253,7 +258,7 @@ async function createFakeClaudeAcpServerScript(root: string) {
       "    if (unknownFailedUpdate) {",
       "      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_progress', status: 'failed', error: { message: 'non-prompt failed update' } } } });",
       "    }",
-      "    if (rawEnabled) {",
+      "    if (rawEnabled && !process.env.PI_PROGRESS) {",
       "      send({ jsonrpc: '2.0', method: '_claude/sdkMessage', params: { sessionId: request.params.sessionId, message: { type: 'assistant', message: { content: [{ type: 'text', text: '{\"probe\":\"raw\",\"ok\":true}' }] } } } });",
       "    }",
       "    send({ jsonrpc: '2.0', id: request.id, result: { stopReason: 'end_turn' } });",
@@ -1602,6 +1607,61 @@ describe("acp client connection", function () {
         }
       },
     );
+  }
+
+  for (const mode of ["only", "mixed", "non-pi", "error"]) {
+    it(`keeps ${mode} retry text visible while identifying Pi workflow progress`, async function () {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "zs-acp-client-"));
+      const script = await createFakeClaudeAcpServerScript(root);
+      const adapter = await createAcpConnectionAdapter({
+        backend: createClaudeBackend(script, {
+          PI_PROGRESS: mode,
+          ...(mode === "error" ? { ERROR_UPDATE: "1" } : {}),
+        }),
+        agentWorkspaceDir: root,
+        sessionCwd: root,
+        workspaceDir: root,
+        runtimeDir: root,
+      });
+      const updates: AcpConnectionUpdate[] = [];
+      adapter.onUpdate((update) => {
+        updates.push(update);
+      });
+      try {
+        const session = await adapter.newSession();
+        const response = await adapter.prompt({
+          sessionId: session.sessionId,
+          message: "run",
+        });
+        assert.equal(Boolean(response.piSession), mode !== "non-pi");
+        assert.equal(
+          response.standardAssistantTextSeen,
+          mode === "mixed" || mode === "non-pi",
+        );
+        assert.equal(
+          response.backendError?.code,
+          mode === "error" ? "stream_error" : undefined,
+        );
+        assert.lengthOf(
+          updates.filter((entry) => entry.piRetryProgress),
+          mode === "non-pi" ? 0 : 2,
+        );
+        assert.lengthOf(
+          updates.filter(
+            (entry) => entry.update.sessionUpdate === "agent_message_chunk",
+          ),
+          mode === "mixed" ? 4 : 3,
+        );
+      } finally {
+        await adapter.close().catch(() => undefined);
+        await fs.rm(root, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        });
+      }
+    });
   }
 
   it("captures error-like session updates in prompt outcome diagnostics", async function () {

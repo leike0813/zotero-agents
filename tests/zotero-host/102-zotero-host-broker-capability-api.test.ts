@@ -4681,6 +4681,62 @@ describe("zotero host broker capability api", function () {
     );
   });
 
+  it("allows custom status tags while protecting builtin status tags", async function () {
+    const item = await createParentItem("Custom Status Tag Item");
+    const broker = createZoteroHostCapabilityBroker();
+    const scope = { ownerId: "custom-status-tag-test" };
+    const itemRef = { libraryId: item.libraryID, key: item.key };
+
+    const added = await broker.mutations.execute(
+      {
+        operation: "item.updateTags",
+        operationId: "custom-status-tag-add",
+        itemRef,
+        add: ["status:0-inbox"],
+        remove: [],
+      },
+      scope,
+    );
+    assert.strictEqual(added.outcome, "committed");
+    assert.include(
+      item.getTags().map((entry: { tag: string }) => entry.tag),
+      "status:0-inbox",
+    );
+
+    const removed = await broker.mutations.execute(
+      {
+        operation: "item.updateTags",
+        operationId: "custom-status-tag-remove",
+        itemRef,
+        add: [],
+        remove: ["status:0-inbox"],
+      },
+      scope,
+    );
+    assert.strictEqual(removed.outcome, "committed");
+    assert.notInclude(
+      item.getTags().map((entry: { tag: string }) => entry.tag),
+      "status:0-inbox",
+    );
+
+    const rejected = await broker.mutations.execute(
+      {
+        operation: "item.updateTags",
+        operationId: "builtin-status-tag-rejected",
+        itemRef,
+        add: ["status:need-fulltext"],
+        remove: [],
+      },
+      scope,
+    );
+    assert.strictEqual(rejected.outcome, "failed");
+    assert.strictEqual(rejected.attempt.error.code, "invalid_request");
+    assert.notInclude(
+      item.getTags().map((entry: { tag: string }) => entry.tag),
+      "status:need-fulltext",
+    );
+  });
+
   it("routes stored attachment creation through canonical replay and preserves cleanup evidence", async function () {
     const parent = await createParentItem("Attachment Authority Parent");
     const root = await mkTempDir("attachment-create-canonical");

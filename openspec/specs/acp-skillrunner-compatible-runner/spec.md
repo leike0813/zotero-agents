@@ -764,10 +764,19 @@ SkillRunner output contract failures and SHALL NOT trigger output repair.
 - **AND** the prompt turn produced no non-empty assistant message text
 - **AND** the plugin observed ACP `session/update` activity during that prompt
   turn
+- **AND** the backend is outside the Pi ACP empty-turn compatibility case
 - **THEN** the run SHALL continue through normal result-file fallback and output
   validation
 - **AND** invalid or missing structured output SHALL remain eligible for bounded
   output repair.
+
+#### Scenario: Pi transport retry notices do not supply workflow output
+
+- **GIVEN** the ACP handshake or current session update identifies Pi ACP
+- **WHEN** the adapter emits standalone retry notices as assistant chunks
+- **THEN** the notices SHALL remain observable and SHALL be excluded from the workflow output candidate
+- **AND** `end_turn` with no remaining assistant text SHALL attempt eligible result-file recovery before reporting a recoverable prompt failure
+- **AND** progress-only turns and structured backend errors SHALL consume no output repair round.
 
 #### Scenario: Protocol stop reason produces no repair
 
@@ -947,10 +956,11 @@ as detached recoverable runs, not as active prompt turns.
 - **THEN** the composer SHALL NOT emit current-turn interrupt
 - **AND** the current-turn cancel button SHALL NOT appear enabled.
 
-#### Scenario: Explicit connect starts recovered continuation
+#### Scenario: Explicit connect starts recovered continuation when no owned result is ready
 
 - **GIVEN** a detached recoverable ACP Skills run has workflow output convergence context
 - **AND** it has no pending user interaction or pending permission request
+- **AND** it has no eligible validated workspace result
 - **WHEN** the user connects the run
 - **THEN** Host SHALL attach the existing ACP session
 - **AND** Host SHALL send the recovered continuation guard prompt
