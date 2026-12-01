@@ -81,7 +81,9 @@ import {
 
 const ACP_STARTUP_PHASE_TIMEOUT_MS = 60_000;
 
-export type AcpConnectionUpdate = SessionNotification;
+export type AcpConnectionUpdate = SessionNotification & {
+  piRetryProgress?: true;
+};
 export type AcpConnectionUpdateListener = (
   update: AcpConnectionUpdate,
 ) => void | Promise<void>;
@@ -243,6 +245,12 @@ export type AcpPromptResult = {
   observedAcpActivity?: boolean;
   standardAssistantTextSeen?: boolean;
   backendError?: AcpPromptBackendError;
+  piSession?: boolean;
+};
+
+type AcpPromptCapture = Pick<AcpPromptResult, "backendError" | "piSession"> & {
+  observedAcpActivity: boolean;
+  standardAssistantTextSeen: boolean;
 };
 
 export type AcpConnectionAdapter = {
@@ -496,6 +504,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   private commandLine = "";
   private agentName = "";
   private agentVersion = "";
+  private piAdapter = false;
   private canLoadSession = false;
   private canResumeSession = false;
   private canUseHttpMcp = false;
@@ -508,11 +517,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   private readonly rawAssistantTextBySession = new Map<string, string[]>();
   private readonly promptCapturesBySession = new Map<
     string,
-    {
-      observedAcpActivity: boolean;
-      standardAssistantTextSeen: boolean;
-      backendError?: AcpPromptBackendError;
-    }
+    AcpPromptCapture
   >();
   private closing = false;
   private readonly startupController = createCancellationController();
@@ -812,8 +817,18 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           reason?: unknown;
           configOptions?: unknown;
           content?: { type?: string | null; text?: string | null };
+          _meta?: unknown;
         }
       | undefined;
+    const kind = normalizeString(update?.sessionUpdate);
+    if (
+      capture &&
+      kind === "session_info_update" &&
+      isJsonObject(update?._meta) &&
+      isJsonObject(update._meta.piAcp)
+    ) {
+      capture.piSession = true;
+    }
     if (
       __acp_runtime_semantic_trace_recorder_enabled__ &&
       (typeof __debug_mode__ === "undefined"
@@ -832,7 +847,6 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         ? isDebugModeEnabled()
         : __debug_mode__)
     ) {
-      const kind = String(update?.sessionUpdate || "").trim();
       incrementAcpRuntimeMetric(
         this.args.performanceProfileRequestId,
         "session_update",
@@ -854,7 +868,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         },
       );
     }
-    if (String(update?.sessionUpdate || "").trim() === "config_option_update") {
+    if (kind === "config_option_update") {
       this.updateLatestConfigOptions(update?.configOptions);
     }
     const backendError = this.extractBackendErrorFromSessionUpdate(update);
@@ -870,18 +884,29 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         code: backendError.code,
       });
     }
-    if (
-      String(update?.sessionUpdate || "").trim() === "agent_message_chunk" &&
-      normalizeString(update?.content?.type) === "text" &&
-      String(update?.content?.text || "").length > 0
-    ) {
+    const assistantText =
+      kind === "agent_message_chunk" &&
+      normalizeString(update?.content?.type) === "text"
+        ? String(update?.content?.text || "")
+        : "";
+    // pi-acp 0.0.35 emits each retry notice as a standalone assistant chunk.
+    const piRetryProgress =
+      (this.piAdapter || capture?.piSession) &&
+      (assistantText === "Retry finished, resuming." ||
+        /^Retrying \(attempt \d+\/\d+, waiting \d+(?:\.\d+)?s\)\.\.\.$/.test(
+          assistantText,
+        ));
+    if (assistantText && !piRetryProgress) {
       this.standardAssistantTextSessions.add(sessionId);
       if (capture) {
         capture.standardAssistantTextSeen = true;
       }
     }
+    const event: AcpConnectionUpdate = piRetryProgress
+      ? { ...params, piRetryProgress: true }
+      : params;
     for (const listener of this.updateListeners) {
-      await listener(params);
+      await listener(event);
     }
   }
 
@@ -981,14 +1006,11 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     this.promptCapturesBySession.delete(sessionId);
   }
 
-  private beginPromptCapture(sessionId: string): {
-    observedAcpActivity: boolean;
-    standardAssistantTextSeen: boolean;
-    backendError?: AcpPromptBackendError;
-  } {
-    const capture = {
+  private beginPromptCapture(sessionId: string): AcpPromptCapture {
+    const capture: AcpPromptCapture = {
       observedAcpActivity: false,
       standardAssistantTextSeen: false,
+      piSession: this.piAdapter || undefined,
     };
     this.promptCapturesBySession.set(sessionId, capture);
     return capture;
@@ -1620,6 +1642,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             String(response.agentInfo?.title || "").trim() ||
             String(response.agentInfo?.name || "").trim();
           this.agentVersion = String(response.agentInfo?.version || "").trim();
+          this.piAdapter = response.agentInfo?.name === "pi-acp";
           this.canLoadSession =
             response.agentCapabilities?.loadSession === true;
           this.canResumeSession =
@@ -2084,6 +2107,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         observedAcpActivity: capture.observedAcpActivity,
         standardAssistantTextSeen: capture.standardAssistantTextSeen,
         backendError: capture.backendError,
+        ...(capture.piSession ? { piSession: true } : {}),
       };
     } catch (error) {
       const requestError = isRequestError(error)

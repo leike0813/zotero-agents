@@ -197,6 +197,7 @@ import {
   getBuiltinStatusPolicy,
   getBuiltinStatusTag,
   isBuiltinStatusKey,
+  isBuiltinStatusTag,
 } from "./synthesis/builtinTagPolicy";
 import {
   assertWorkflowHostStrictJsonValue,
@@ -6673,7 +6674,7 @@ async function executeOtherCanonicalMutation(
               add.some((tag) => !tag) ||
               remove.some((tag) => !tag) ||
               add.some((tag) => remove.includes(tag)) ||
-              [...add, ...remove].some((tag) => tag.startsWith("status:"))
+              [...add, ...remove].some(isBuiltinStatusTag)
             ) {
               throw new MutationAuthorityExecutionError(
                 "failed",

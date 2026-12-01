@@ -2512,6 +2512,36 @@ describe("Assistant Workspace ACP UI v1", function () {
     assertRegionSubtreesPreserved(stableRegions, stableSubtrees);
   });
 
+  it("preserves unrelated managed regions when a connected skill can check its result", async function () {
+    const domEnv = createSidebarDomEnvironment();
+    const { document } = domEnv;
+    const model = await loadPanelModel();
+    const renderer = await loadPanelRenderer(domEnv);
+    const { root, regions } = createPanelManagedRegions(document);
+    const state = canonicalState("acp-skills") as any;
+    state.selection.control.status = "failed_retriable";
+    state.selection.control.busy = false;
+    const render = () => {
+      const panel = model.projectAssistantWorkspacePanel(state, {}, {});
+      chromePanelRenderer(renderer)(panel, {
+        managed: true,
+        root,
+        regions,
+        onAction() {},
+      });
+      return panel.context.actions.find(
+        ({ action }) => action === "connect-run",
+      );
+    };
+
+    assert.isFalse(render()?.enabled);
+    const { banner: _banner, ...stableRegions } = regions;
+    const stableSubtrees = captureRegionSubtrees(stableRegions);
+    state.selection.control.connection.canConnect = true;
+    assert.isTrue(render()?.enabled);
+    assertRegionSubtreesPreserved(stableRegions, stableSubtrees);
+  });
+
   it("preserves managed drawer identity when only an empty navigation backend is added", async function () {
     const domEnv = createSidebarDomEnvironment();
     const { document } = domEnv;

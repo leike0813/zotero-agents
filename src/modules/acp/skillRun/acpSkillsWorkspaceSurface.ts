@@ -47,7 +47,10 @@ import type { QueuedWorkflowUnitSnapshot } from "../../../jobQueue/workflowSubmi
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
 import { listBackendInstancesSync } from "../../../backends/registry";
 import { resolveBackendDisplayName } from "../../../backends/displayName";
-import { canEditAcpSkillRunModelConfiguration } from "./acpSkillRunActions";
+import {
+  canCheckAcpSkillRunWorkspaceResult,
+  canEditAcpSkillRunModelConfiguration,
+} from "./acpSkillRunActions";
 import {
   ensureAcpSkillRunWorkspaceSelection,
   getSelectedAcpSkillRunRequestId,
@@ -202,6 +205,9 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
   if (!record) return {};
   const connected = isAcpSkillRunConnected(record);
   const interactionState = acpSkillRunInteractionState(record, connected);
+  const canCheckWorkspaceResult =
+    record.status === "failed_retriable" &&
+    canCheckAcpSkillRunWorkspaceResult(record.requestId);
   return readWorkspaceOwnerRegions({
     kinds: args.kinds,
     readers: {
@@ -220,6 +226,7 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           : options?.modelOptions;
         const replyAllowed =
           connected &&
+          !canCheckWorkspaceResult &&
           (interactionState.waitingForUser ||
             record.status === "failed_retriable" ||
             isEligibleForPostTerminalAcpSkillRunConversation(record));
@@ -431,7 +438,7 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
                   String(record.status || ""),
                 ) &&
                   Boolean(record.sessionId))) &&
-              !connected &&
+              (!connected || canCheckWorkspaceResult) &&
               !connectionChanging &&
               record.conversationState !== "ended" &&
               record.conversationRecoveryState !== "unavailable" &&

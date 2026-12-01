@@ -583,6 +583,7 @@ export type AcpSkillRunDiagnosticsDto = Readonly<{
 
 export type AcpSkillRunController = {
   cancel: () => Promise<void>;
+  checkWorkspaceResult?: () => Promise<void>;
   interruptTurn?: () => Promise<void>;
   reply?: (message: string) => Promise<void>;
   replyRequest?: (request: AcpSkillRunReplyRequest) => Promise<void>;

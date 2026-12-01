@@ -39,6 +39,7 @@ import {
 } from "./acpSkillOutputConvergence";
 import { readAcpSkillRunContextPayload } from "./acpSkillRunPayloadStore";
 import { resolveAcpSkillResultFileFallback } from "./acpSkillResultFileFallback";
+import { getBaseName } from "../../../utils/path";
 import {
   createAcpConnectionAdapter,
   type AcpConnectionAdapter,
@@ -910,6 +911,21 @@ function canContinueRecoveredWorkflowTask(
   );
 }
 
+function ownedAutoWorkspaceCreatedAt(
+  record: NonNullable<ReturnType<typeof getAcpSkillRunRecord>>,
+): number | undefined {
+  const createdAt = Date.parse(record.createdAt);
+  if (
+    record.executionMode === "auto" &&
+    record.workflowId &&
+    getBaseName(normalizeString(record.workspaceDir)) === record.requestId &&
+    Number.isFinite(createdAt)
+  ) {
+    return createdAt;
+  }
+  return undefined;
+}
+
 async function buildRecoveredContinuationPrompt(args: {
   userMessage: string;
   record: NonNullable<ReturnType<typeof getAcpSkillRunRecord>>;
@@ -1484,6 +1500,7 @@ export async function recoverAcpSkillRunConversation(args: {
   const promptRecoveredSession = async (
     message: string,
   ): Promise<AcpPromptOutcome> => {
+    let keepHardTimeout = false;
     await assistantTurnAccumulator.reset();
     currentTurnObservedAcpActivity = false;
     captureAssistantText = true;
@@ -1538,10 +1555,21 @@ export async function recoverAcpSkillRunConversation(args: {
       }
       const result = guarded.value;
       liveSessionId = result.sessionId;
-      const assistantText = await assistantTurnAccumulator.read();
+      const assistantText =
+        (await assistantTurnAccumulator.read()) || result.assistantText || "";
+      const current = getAcpSkillRunRecord(requestId);
+      keepHardTimeout = Boolean(
+        result.piSession &&
+        result.stopReason === "end_turn" &&
+        !normalizeString(assistantText) &&
+        !result.backendError &&
+        current &&
+        ownedAutoWorkspaceCreatedAt(current) !== undefined &&
+        canContinueRecoveredWorkflowTask(current),
+      );
       return {
         ...result,
-        assistantText: assistantText || result.assistantText || "",
+        assistantText,
         observedAcpActivity:
           currentTurnObservedAcpActivity || result.observedAcpActivity === true,
       };
@@ -1549,9 +1577,148 @@ export async function recoverAcpSkillRunConversation(args: {
       captureAssistantText = false;
       recoveredPromptActive = false;
       recoveredPromptTimeoutDrain = null;
-      if (!recoveredHardTimeoutMonitor?.isTriggered()) {
+      if (!keepHardTimeout && !recoveredHardTimeoutMonitor?.isTriggered()) {
         recoveredHardTimeoutMonitor?.clear();
       }
+    }
+  };
+  type RecoveredRun = NonNullable<ReturnType<typeof getAcpSkillRunRecord>>;
+  type FinalOutput = Extract<
+    AcpSkillOutputConvergenceResult,
+    { kind: "final" }
+  >;
+  const resolveWorkspaceResult = async (
+    latest: RecoveredRun,
+    runnerJson: Record<string, unknown>,
+    primarySkillDir: string,
+    rootResultCreatedAt?: number,
+  ): Promise<FinalOutput | null> => {
+    const workspaceDir = normalizeString(latest.workspaceDir);
+    const fallback = await resolveAcpSkillResultFileFallback({
+      skillId:
+        normalizeString(latest.requestedSkillId) ||
+        normalizeString(latest.skillId),
+      runnerJson,
+      workspaceDir,
+      rootResultCreatedAt,
+      validator: (payload) =>
+        validateAcpSkillFinalPayload({
+          payload,
+          runnerJson,
+          primarySkillDir,
+          workspaceDir,
+        }),
+    });
+    if (fallback.warnings.length) {
+      upsertAcpSkillRun({
+        requestId,
+        event: {
+          stage: fallback.payload
+            ? "result-file-fallback-succeeded"
+            : "result-file-fallback-skipped",
+          message: fallback.payload
+            ? "Recovered final output from package result file."
+            : "Package result file fallback did not produce valid output.",
+          level: fallback.payload ? "warn" : "info",
+          details: {
+            selectedPath: fallback.selectedPath,
+            warnings: fallback.warnings,
+            recovered: true,
+          },
+        },
+      });
+    }
+    return fallback.payload
+      ? {
+          kind: "final",
+          resultJson: fallback.payload,
+          candidateText: JSON.stringify(fallback.payload),
+          warnings: fallback.warnings.map((entry) =>
+            [entry.code, entry.detail].filter(Boolean).join(": "),
+          ),
+        }
+      : null;
+  };
+  const settleRecoveredFinal = async (
+    convergence: FinalOutput,
+    repairRound: number,
+    previousRepairRounds: number,
+  ) => {
+    const latest = getAcpSkillRunRecord(requestId);
+    if (
+      cleanupDone ||
+      recoveredCancellationRequested ||
+      !latest ||
+      !canContinueRecoveredWorkflowTask(latest)
+    ) {
+      return;
+    }
+    if (!latest.resultJsonPath) {
+      throw new Error("Recovered ACP skill run is missing resultJsonPath.");
+    }
+    await writeAcpSkillRunnerResultEnvelope({
+      resultJsonPath: latest.resultJsonPath,
+      resultJson: convergence.resultJson,
+    });
+    const current = getAcpSkillRunRecord(requestId);
+    if (
+      cleanupDone ||
+      recoveredCancellationRequested ||
+      !current ||
+      !canContinueRecoveredWorkflowTask(current)
+    ) {
+      return;
+    }
+    if (recoveredController) {
+      recoveredController.checkWorkspaceResult = undefined;
+    }
+    recoveredHardTimeoutMonitor?.clear();
+    projectAcpSkillRunOutputEnvelopeToTranscript({
+      requestId,
+      kind: "final",
+      resultJson: convergence.resultJson,
+      candidateText: convergence.candidateText,
+      repairRound,
+    });
+    upsertAcpSkillRun({
+      requestId,
+      status: "running",
+      statusReason: "validation_succeeded",
+      activePrompt: false,
+      conversationState: "active",
+      error: "",
+      validationStatus: "valid",
+      validationErrors: [],
+      outputConvergenceState: "final",
+      repairRounds: repairRound,
+      pendingInteraction: null,
+      lastTurnOutput: convergence.candidateText,
+      resultJson: convergence.resultJson,
+      applyResultState: "pending",
+      event: {
+        stage: "recovered-output-validation-succeeded",
+        message:
+          repairRound > previousRepairRounds
+            ? `Recovered output repair round ${repairRound} succeeded.`
+            : "Recovered ACP skill output validation succeeded.",
+        level: "info",
+        details: {
+          resultJsonPath: latest.resultJsonPath,
+          repairRounds: repairRound,
+        },
+      },
+    });
+    const afterFinal = getAcpSkillRunRecord(requestId);
+    if (afterFinal && canContinueRecoveredWorkflowTask(afterFinal)) {
+      await continueRecoveredSequenceStep({
+        record: {
+          ...afterFinal,
+          status: "succeeded",
+          resultJson: convergence.resultJson,
+        },
+        resultJson: convergence.resultJson,
+        dependencies: args.dependencies,
+      });
     }
   };
   const convergeRecoveredReply = async (
@@ -1560,6 +1727,7 @@ export async function recoverAcpSkillRunConversation(args: {
       appendUserReply?: boolean;
       startedStage?: string;
       startedMessage?: string;
+      checkWorkspaceResult?: "before-prompt" | "only";
     },
   ) => {
     const displayMessage =
@@ -1571,6 +1739,49 @@ export async function recoverAcpSkillRunConversation(args: {
       throw new Error(`ACP skill run not found: ${requestId}`);
     }
     const shouldContinueWorkflow = canContinueRecoveredWorkflowTask(latest);
+    const runnerJsonForConvergence = latest.runnerJson || contextRunnerJson;
+    const primarySkillDir =
+      normalizeString(latest.primarySkillDir) ||
+      normalizeString(recoveredContext?.primarySkillDir);
+    const executionMode = latest.executionMode || "interactive";
+    const ownedWorkspaceCreatedAt = ownedAutoWorkspaceCreatedAt(latest);
+    if (options?.checkWorkspaceResult) {
+      if (
+        cleanupDone ||
+        !shouldContinueWorkflow ||
+        latest.pendingPermission ||
+        latest.pendingInteraction
+      ) {
+        return;
+      }
+      if (
+        ownedWorkspaceCreatedAt !== undefined &&
+        runnerJsonForConvergence &&
+        primarySkillDir
+      ) {
+        const final = await resolveWorkspaceResult(
+          latest,
+          runnerJsonForConvergence,
+          primarySkillDir,
+          ownedWorkspaceCreatedAt,
+        );
+        if (final) {
+          await settleRecoveredFinal(
+            final,
+            latest.repairRounds || 0,
+            latest.repairRounds || 0,
+          );
+          return;
+        }
+      }
+      if (
+        options.checkWorkspaceResult === "only" ||
+        cleanupDone ||
+        recoveredCancellationRequested
+      ) {
+        return;
+      }
+    }
     if (options?.appendUserReply !== false) {
       appendAcpSkillRunUserReply({ requestId, message: displayMessage });
     }
@@ -1814,16 +2025,11 @@ export async function recoverAcpSkillRunConversation(args: {
       );
       return;
     }
-    const runnerJsonForConvergence = latest.runnerJson || contextRunnerJson;
-    const primarySkillDir =
-      normalizeString(latest.primarySkillDir) ||
-      normalizeString(recoveredContext?.primarySkillDir);
     if (!runnerJsonForConvergence || !primarySkillDir) {
       throw new Error(
         "Recovered waiting run is missing output convergence context.",
       );
     }
-    const executionMode = latest.executionMode || "interactive";
     const maxRepairRounds = Math.max(
       0,
       args.dependencies?.maxRepairRounds ?? 3,
@@ -1834,52 +2040,71 @@ export async function recoverAcpSkillRunConversation(args: {
       let convergence: AcpSkillOutputConvergenceResult;
       let promptOutcomeForDiagnostics = promptOutcome;
       if (promptFailure?.stage === "acp-prompt-no-output") {
-        const fallback = await resolveAcpSkillResultFileFallback({
-          skillId:
-            normalizeString(latest.requestedSkillId) ||
-            normalizeString(latest.skillId),
-          runnerJson: runnerJsonForConvergence as Record<string, unknown>,
-          workspaceDir: normalizeString(latest.workspaceDir),
-          validator: (payload) =>
-            validateAcpSkillFinalPayload({
-              payload,
-              runnerJson: runnerJsonForConvergence as Record<string, unknown>,
-              primarySkillDir,
-              workspaceDir: normalizeString(latest.workspaceDir),
-            }),
-        });
-        if (fallback.warnings.length > 0) {
+        const piAutoWorkflow =
+          promptOutcome.piSession &&
+          executionMode === "auto" &&
+          latest.workflowId;
+        const fallback =
+          piAutoWorkflow && ownedWorkspaceCreatedAt === undefined
+            ? null
+            : await resolveWorkspaceResult(
+                latest,
+                runnerJsonForConvergence,
+                primarySkillDir,
+                piAutoWorkflow ? ownedWorkspaceCreatedAt : undefined,
+              );
+        const current = getAcpSkillRunRecord(requestId);
+        if (
+          cleanupDone ||
+          recoveredCancellationRequested ||
+          !current ||
+          !canContinueRecoveredWorkflowTask(current)
+        ) {
+          return;
+        }
+        if (fallback) {
+          convergence = fallback;
+        } else if (
+          piAutoWorkflow &&
+          recoveredController &&
+          !promptOutcome.backendError &&
+          ownedWorkspaceCreatedAt !== undefined
+        ) {
+          // Pi can acknowledge end_turn while its work is still writing artifacts.
+          recoveredController.checkWorkspaceResult = () => {
+            const check = promptChain
+              .catch(() => undefined)
+              .then(async () => {
+                if (recoveredController?.checkWorkspaceResult) {
+                  await convergeRecoveredReply("", {
+                    appendUserReply: false,
+                    checkWorkspaceResult: "only",
+                  });
+                }
+              });
+            promptChain = check;
+            return check;
+          };
           upsertAcpSkillRun({
             requestId,
+            status: "failed_retriable",
+            statusReason: "prompt_failed_retriable",
+            activePrompt: false,
+            conversationState: "active",
+            conversationRecoveryState: "connected",
+            error: promptFailure.error,
             event: {
-              stage: fallback.payload
-                ? "result-file-fallback-succeeded"
-                : "result-file-fallback-skipped",
-              message: fallback.payload
-                ? "Recovered final output from package result file."
-                : "Package result file fallback did not produce valid output.",
-              level: fallback.payload ? "warn" : "info",
-              details: {
-                selectedPath: fallback.selectedPath,
-                warnings: fallback.warnings,
-                recovered: true,
-              },
+              stage: promptFailure.stage,
+              message: promptFailure.message,
+              level: "warn",
+              details: { ...promptFailure.details, recovered: true },
             },
           });
-        }
-        if (!fallback.payload) {
+          return;
+        } else {
           await failRecoveredAcpPrompt(promptFailure);
           throw new Error(promptFailure.error);
         }
-        const fallbackPayload = fallback.payload;
-        convergence = {
-          kind: "final",
-          resultJson: fallbackPayload,
-          candidateText: JSON.stringify(fallbackPayload),
-          warnings: fallback.warnings.map((entry) =>
-            [entry.code, entry.detail].filter(Boolean).join(": "),
-          ),
-        };
       } else if (promptFailure) {
         await failRecoveredAcpPrompt(promptFailure);
         throw new Error(promptFailure.error);
@@ -1930,64 +2155,11 @@ export async function recoverAcpSkillRunConversation(args: {
         return;
       }
       if (convergence.kind === "final") {
-        if (!latest.resultJsonPath) {
-          throw new Error("Recovered ACP skill run is missing resultJsonPath.");
-        }
-        await writeAcpSkillRunnerResultEnvelope({
-          resultJsonPath: latest.resultJsonPath,
-          resultJson: convergence.resultJson,
-        });
-        projectAcpSkillRunOutputEnvelopeToTranscript({
-          requestId,
-          kind: "final",
-          resultJson: convergence.resultJson,
-          candidateText: convergence.candidateText,
+        await settleRecoveredFinal(
+          convergence,
           repairRound,
-        });
-        upsertAcpSkillRun({
-          requestId,
-          status:
-            latest.applyResultState === "succeeded" ? "succeeded" : "running",
-          statusReason:
-            latest.applyResultState === "succeeded"
-              ? "apply_succeeded"
-              : "validation_succeeded",
-          activePrompt: false,
-          conversationState: "active",
-          validationStatus: "valid",
-          validationErrors: [],
-          outputConvergenceState: "final",
-          repairRounds: repairRound,
-          pendingInteraction: null,
-          lastTurnOutput: convergence.candidateText,
-          resultJson: convergence.resultJson,
-          applyResultState:
-            latest.applyResultState === "succeeded" ? "succeeded" : "pending",
-          event: {
-            stage: "recovered-output-validation-succeeded",
-            message:
-              repairRound > (latest.repairRounds || 0)
-                ? `Recovered output repair round ${repairRound} succeeded.`
-                : "Recovered ACP skill output validation succeeded.",
-            level: "info",
-            details: {
-              resultJsonPath: latest.resultJsonPath,
-              repairRounds: repairRound,
-            },
-          },
-        });
-        const afterFinal = getAcpSkillRunRecord(requestId) || latest;
-        if (afterFinal.applyResultState !== "succeeded") {
-          await continueRecoveredSequenceStep({
-            record: {
-              ...afterFinal,
-              status: "succeeded",
-              resultJson: convergence.resultJson,
-            },
-            resultJson: convergence.resultJson,
-            dependencies: args.dependencies,
-          });
-        }
+          latest.repairRounds || 0,
+        );
         return;
       }
       recordAcpSkillRunOutputRevision({
@@ -2109,6 +2281,7 @@ export async function recoverAcpSkillRunConversation(args: {
     }
     if (
       captureAssistantText &&
+      !event.piRetryProgress &&
       normalizeString(update.sessionUpdate) === "agent_message_chunk"
     ) {
       const content = (
@@ -2302,12 +2475,21 @@ export async function recoverAcpSkillRunConversation(args: {
       replyRequest: async (reply) => {
         const nextPrompt = promptChain
           .catch(() => undefined)
-          .then(() => convergeRecoveredReply(reply));
+          .then(() => {
+            if (recoveredController?.checkWorkspaceResult) {
+              throw new Error(
+                "Connect to check the unfinished ACP turn's result before replying.",
+              );
+            }
+            return convergeRecoveredReply(reply);
+          });
         promptChain = nextPrompt;
         try {
           await nextPrompt;
         } catch (error) {
-          promptChain = Promise.resolve();
+          if (promptChain === nextPrompt) {
+            promptChain = Promise.resolve();
+          }
           throw error;
         }
       },
@@ -2437,6 +2619,7 @@ export async function recoverAcpSkillRunConversation(args: {
             "Continue the interrupted ACP Skills workflow from the last recoverable state.",
             {
               appendUserReply: false,
+              checkWorkspaceResult: "before-prompt",
               startedStage: "recovered-auto-continuation-started",
               startedMessage:
                 "Recovered session connected; starting automatic ACP skill continuation.",
