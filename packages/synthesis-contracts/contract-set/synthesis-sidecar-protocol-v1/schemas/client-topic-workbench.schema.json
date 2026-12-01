@@ -1558,6 +1558,16 @@
         { "type": "null" }
       ]
     },
+    "TopicGraphEvidenceValues": {
+      "type": "array",
+      "maxItems": 25000,
+      "items": {
+        "anyOf": [
+          { "$ref": "#/$defs/WorkbenchEvidence" },
+          { "$ref": "#/$defs/TopicPlanningEvidence" }
+        ]
+      }
+    },
     "TopicGraphEdge": {
       "type": "object",
       "additionalProperties": false,
@@ -1589,8 +1599,8 @@
           "enum": ["suggested", "confirmed", "rejected", "stale", "deleted"]
         },
         "confidence": { "$ref": "#/$defs/NullableConfidence" },
-        "provenance": { "$ref": "#/$defs/WorkbenchEvidenceValues" },
-        "evidence_refs": { "$ref": "#/$defs/WorkbenchEvidenceValues" },
+        "provenance": { "$ref": "#/$defs/TopicGraphEvidenceValues" },
+        "evidence_refs": { "$ref": "#/$defs/TopicGraphEvidenceValues" },
         "created_at": { "type": "string", "maxLength": 64 },
         "updated_at": { "type": "string", "maxLength": 64 }
       }
@@ -1620,8 +1630,8 @@
         "target_title": { "type": "string", "maxLength": 16384 },
         "relation": { "$ref": "#/$defs/TopicGraphEdge/properties/relation" },
         "confidence": { "$ref": "#/$defs/NullableConfidence" },
-        "provenance": { "$ref": "#/$defs/WorkbenchEvidenceValues" },
-        "evidence_refs": { "$ref": "#/$defs/WorkbenchEvidenceValues" },
+        "provenance": { "$ref": "#/$defs/TopicGraphEvidenceValues" },
+        "evidence_refs": { "$ref": "#/$defs/TopicGraphEvidenceValues" },
         "created_at": { "type": "string", "maxLength": 64 },
         "updated_at": { "type": "string", "maxLength": 64 },
         "resolved_at": { "type": "string", "maxLength": 64 }

@@ -1783,14 +1783,49 @@
               "created_at": "2026-08-27T00:00:00Z",
               "updated_at": "2026-08-27T00:00:00Z",
               "planning": {}
+            },
+            {
+              "topic_id": "topic:2",
+              "title": "Topic Two",
+              "definition": "Planned topic definition",
+              "aliases": [],
+              "node_type": "placeholder",
+              "definition_status": "placeholder",
+              "current_artifact_path": "",
+              "is_root": false,
+              "level": "normal",
+              "paper_count": 0,
+              "last_synthesis_at": "",
+              "created_at": "2026-08-27T00:00:00Z",
+              "updated_at": "2026-08-27T00:00:00Z",
+              "planning": { "lifecycle": "planned" }
             }
           ],
-          "edges": [],
+          "edges": [
+            {
+              "edge_id": "edge:1",
+              "source_topic_id": "topic:1",
+              "target_topic_id": "topic:2",
+              "relation": "related_to",
+              "status": "suggested",
+              "confidence": 0.5,
+              "provenance": [
+                { "producer": "topic-planner", "reason": "Shared evidence" },
+                { "quote_or_summary": "Earlier evidence" }
+              ],
+              "evidence_refs": [
+                "1:FIXTURE1",
+                { "hash": "fixture-hash", "path": "coverage/fixture.json" }
+              ],
+              "created_at": "2026-08-27T00:00:00Z",
+              "updated_at": "2026-08-27T00:00:00Z"
+            }
+          ],
           "reviewItems": [],
           "manifest": {
             "manifest_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "node_count": 1,
-            "edge_count": 0,
+            "node_count": 2,
+            "edge_count": 1,
             "review_count": 0,
             "updated_at": "2026-08-27T00:00:00Z"
           },
