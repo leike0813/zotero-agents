@@ -118,7 +118,7 @@ export function createPiAcquisitionTools(
           return {
             status: "completed",
             value: result as JsonValue,
-            effectCertainty: read ? "not_applicable" : "confirmed_complete",
+            effectCertainty: "confirmed_complete",
           };
         } catch (error) {
           return {

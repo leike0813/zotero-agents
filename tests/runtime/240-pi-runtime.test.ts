@@ -738,6 +738,136 @@ describe("PiRuntime structured agent turn", function () {
     session.dispose();
   });
 
+  for (const scenario of [
+    {
+      label: "declared tool with invalid arguments",
+      name: "fixture_read",
+      arguments: { secret: "sdk-private-argument" },
+      code: "invalid_request",
+      tools: [
+        {
+          name: "fixture_read",
+          description: "Read",
+          schema: {
+            type: "object",
+            properties: { query: { type: "string" } },
+            required: ["query"],
+            additionalProperties: false,
+          },
+        },
+      ],
+    },
+    {
+      label: "undeclared tool",
+      name: "unknown_private_tool",
+      arguments: { secret: "sdk-private-argument" },
+      code: "capability_unavailable",
+      tools: [],
+    },
+    {
+      label: "SDK-truncated undeclared call",
+      name: "unknown_private_tool",
+      arguments: { secret: "sdk-private-argument" },
+      code: "invalid_request",
+      tools: [],
+      truncated: true,
+    },
+  ] as const) {
+    it(`sanitizes SDK pre-dispatch failure for ${scenario.label}`, async function () {
+      const callId = "pre-dispatch-failure";
+      const { model, source } = createPiTextProviderSource({
+        steps: [
+          {
+            toolCalls: [
+              { callId, name: scenario.name, arguments: scenario.arguments },
+            ],
+          },
+          { text: "continued" },
+        ],
+      });
+      const providerToolResults: string[][] = [];
+      const originalSource = source;
+      const session = new PiRuntime().openSession({
+        sessionId: `pre-dispatch-${scenario.code}`,
+        model,
+        source: async (request) => {
+          providerToolResults.push(
+            request.context.messages
+              .filter((message) => message.role === "toolResult")
+              .flatMap((message) =>
+                message.content.map((item) =>
+                  item.type === "text" ? item.text : "",
+                ),
+              ),
+          );
+          const original = await originalSource(request);
+          if (!scenario.truncated) return original;
+          const truncated = createAssistantMessageEventStream();
+          for await (const event of original) {
+            truncated.push(
+              event.type === "done"
+                ? {
+                    ...event,
+                    reason: "length",
+                    message: { ...event.message, stopReason: "length" },
+                  }
+                : event,
+            );
+          }
+          return truncated;
+        },
+      });
+      let effects = 0;
+      const durableEvents: PiRuntimeEvent[] = [];
+      const turn = session.runTurn({
+        turnId: "pre-dispatch",
+        messages: [{ role: "user", text: "run tool" }],
+        tools: scenario.tools,
+        toolAttemptAccounting: "gateway",
+        executeTools: async () => {
+          effects += 1;
+          return { results: [] };
+        },
+        onEvent: (event) => durableEvents.push(event),
+      });
+      const events = await observe(turn.events);
+      assert.equal((await turn.result).status, "completed");
+      assert.equal(effects, 0);
+      assert.lengthOf(providerToolResults, 2);
+      assert.notInclude(
+        providerToolResults[1].join("\n"),
+        "sdk-private-argument",
+      );
+      assert.notInclude(providerToolResults[1].join("\n"), "Tool ");
+      const result = events.find(
+        (event) => event.kind === "tool_result" && event.callId === callId,
+      );
+      assert.isOk(result);
+      if (!result || result.kind !== "tool_result") return;
+      assert.isTrue(result.isError);
+      assert.deepEqual(JSON.parse(result.text), {
+        callId,
+        name: scenario.name,
+        status: "failed",
+        effectCertainty: "not_started",
+        failure: {
+          origin: "tool_gateway",
+          category:
+            scenario.code === "invalid_request" ? "input" : "availability",
+          code: scenario.code,
+          retryable: scenario.code === "capability_unavailable",
+          effectCertainty: "not_started",
+        },
+      });
+      const durableResult = durableEvents.find(
+        (event) => event.kind === "tool_result" && event.callId === callId,
+      );
+      assert.deepEqual(durableResult, result);
+      assert.notInclude(result.text, "sdk-private-argument");
+      session.dispose();
+    });
+  }
+
   it("fails closed when preparation throws without a canonical invocation or assistant message", async function () {
     const { model, source } = createPiTextProviderSource({
       steps: [{ text: "unused" }],
