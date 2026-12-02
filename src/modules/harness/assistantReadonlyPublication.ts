@@ -43,10 +43,12 @@ import {
   projectAssistantPendingInteraction,
   projectAssistantPendingInteractionAuth,
   projectAssistantPendingInteractionFromHints,
+  type AssistantElicitationForm,
   type AssistantInteractionOption,
   type AssistantPendingInteraction,
   type AssistantPendingInteractionAuth,
 } from "../../shared/assistantInteractionContract";
+import type { AssistantReplySubmission } from "../../shared/assistantWireContract";
 import {
   createPluginStateReadonlyStore,
   cleanHarnessString,
@@ -117,6 +119,17 @@ export type AssistantReadonlyPublicationBootstrap = {
     ReturnType<typeof buildAssistantWorkspacePublicationLabels>
   >;
   publications: AssistantWorkspacePublication[];
+};
+
+export type AssistantReadonlyEphemeralControl = {
+  owner: AssistantWorkspaceOwner;
+  replySubmission?: AssistantReplySubmission;
+  elicitation?: AssistantElicitationForm;
+};
+
+/** Test-only, session-local owner-control overlays. */
+export type AssistantReadonlyEphemeralFixture = {
+  controls?: AssistantReadonlyEphemeralControl[];
 };
 
 export type AssistantReadonlyMockAction = {
@@ -606,6 +619,116 @@ function optionList(options: any[]) {
     .filter((option) => option.id);
 }
 
+const READONLY_SENSITIVE_ACTION_KEY_PARTS = [
+  "password",
+  "passwd",
+  "token",
+  "secret",
+  "authorization",
+  "credential",
+  "apikey",
+  "contentbase64",
+] as const;
+
+function normalizeReadonlyActionKey(value: unknown) {
+  return cleanString(value)
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase();
+}
+
+function isSensitiveReadonlyActionKey(value: unknown) {
+  const normalized = normalizeReadonlyActionKey(value);
+  return READONLY_SENSITIVE_ACTION_KEY_PARTS.some((part) =>
+    normalized.includes(part),
+  );
+}
+
+function redactReadonlyActionValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(redactReadonlyActionValue);
+  }
+  if (!value || typeof value !== "object") return value;
+  const redacted: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    redacted[key] = isSensitiveReadonlyActionKey(key)
+      ? "[redacted]"
+      : redactReadonlyActionValue(entry);
+  }
+  return redacted;
+}
+
+function redactReadonlyMockActionPayload(
+  action: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (action === "reply-run" && payload.mode === "auth")
+    return { mode: "auth" };
+  if (action === "auth-import-run" || action === "open-auth-url") return {};
+  if (action === "authenticate")
+    return { methodId: cleanString(payload.methodId) };
+  const redacted = redactReadonlyActionValue(payload) as Record<
+    string,
+    unknown
+  >;
+  return action === "resolve-elicitation"
+    ? { ...redacted, content: "[redacted]" }
+    : redacted;
+}
+
+function ephemeralOwnerKey(owner: AssistantWorkspaceOwner) {
+  return `${owner.source}\n${owner.ownerKey}`;
+}
+
+function cloneEphemeralReplySubmission(
+  value: AssistantReplySubmission,
+): AssistantReplySubmission {
+  return {
+    actionId: value.actionId,
+    phase: value.phase,
+    transcriptItemId: value.transcriptItemId,
+    error: value.error,
+    displayText: value.displayText,
+    ...(value.transcriptLinks
+      ? {
+          transcriptLinks: value.transcriptLinks.map((link) => ({
+            actionId: link.actionId,
+            transcriptItemId: link.transcriptItemId,
+          })),
+        }
+      : {}),
+  };
+}
+
+function cloneEphemeralElicitationForm(
+  value: AssistantElicitationForm,
+): AssistantElicitationForm {
+  return {
+    ...value,
+    fields: value.fields.map((field) => {
+      const sensitive =
+        isSensitiveReadonlyActionKey(field.id) ||
+        isSensitiveReadonlyActionKey(field.title);
+      return {
+        ...field,
+        ...(field.defaultValue !== undefined
+          ? {
+              defaultValue: sensitive
+                ? "[redacted]"
+                : Array.isArray(field.defaultValue)
+                  ? [...field.defaultValue]
+                  : field.defaultValue,
+            }
+          : {}),
+        ...(field.options
+          ? {
+              options: field.options.map((option) => ({ ...option })),
+            }
+          : {}),
+      };
+    }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------
@@ -614,6 +737,7 @@ export async function createAssistantReadonlyPublicationSession(args: {
   pluginDbPath: string;
   workflowsDir?: string;
   builtinWorkflowsDir?: string;
+  ephemeralFixture?: AssistantReadonlyEphemeralFixture;
 }) {
   const store: PluginStateReadonlyStore = await createPluginStateReadonlyStore(
     args.pluginDbPath,
@@ -628,6 +752,15 @@ export async function createAssistantReadonlyPublicationSession(args: {
     (backend) => cleanString(backend.type) === ACP_BACKEND_TYPE,
   );
   const workflows = await loadHarnessWorkflows(args);
+  const ephemeralControls = new Map<
+    string,
+    AssistantReadonlyEphemeralControl
+  >();
+  for (const control of args.ephemeralFixture?.controls || []) {
+    if (control?.owner && cleanString(control.owner.ownerKey)) {
+      ephemeralControls.set(ephemeralOwnerKey(control.owner), control);
+    }
+  }
 
   const selection: HarnessSelection = {
     "acp-chat": null,
@@ -644,6 +777,23 @@ export async function createAssistantReadonlyPublicationSession(args: {
 
   function drainPublications() {
     return deliveryQueue.splice(0, deliveryQueue.length);
+  }
+
+  function ephemeralOwnerControlArgs(owner: AssistantWorkspaceOwner) {
+    const control = ephemeralControls.get(ephemeralOwnerKey(owner));
+    if (!control) return {};
+    return {
+      ...(control.replySubmission
+        ? {
+            replySubmission: cloneEphemeralReplySubmission(
+              control.replySubmission,
+            ),
+          }
+        : {}),
+      ...(control.elicitation
+        ? { elicitation: cloneEphemeralElicitationForm(control.elicitation) }
+        : {}),
+    };
   }
 
   function readAcpChatData(): AcpChatData {
@@ -903,6 +1053,7 @@ export async function createAssistantReadonlyPublicationSession(args: {
           }),
           "owner-control": () =>
             createWorkspaceOwnerControl({
+              ...ephemeralOwnerControlArgs(owner),
               status: conversation.status,
               busy: conversation.busy,
               hint: acpChatHint(conversation),
@@ -1149,6 +1300,7 @@ export async function createAssistantReadonlyPublicationSession(args: {
           }),
           "owner-control": () =>
             createWorkspaceOwnerControl({
+              ...ephemeralOwnerControlArgs(owner),
               status: run.status,
               busy:
                 run.status === "running" ||
@@ -1832,7 +1984,10 @@ export async function createAssistantReadonlyPublicationSession(args: {
       if (action && action !== "ready") {
         return {
           publications: [],
-          mockAction: { action, payload },
+          mockAction: {
+            action,
+            payload: redactReadonlyMockActionPayload(action, payload),
+          },
         };
       }
       return { publications: [], mockAction: null };
@@ -1943,7 +2098,10 @@ export async function createAssistantReadonlyPublicationSession(args: {
     // record it on the mock-action log and never execute it.
     return {
       publications: drainPublications(),
-      mockAction: { action, payload: actionPayload },
+      mockAction: {
+        action,
+        payload: redactReadonlyMockActionPayload(action, actionPayload),
+      },
     };
   }
 

@@ -257,7 +257,7 @@
     "test:node:ui": "tsx scripts/run-node-test-shards.ts --domain ui",
     "test:node:workflow": "tsx scripts/run-node-test-shards.ts --domain workflow",
     "test:node:zotero-host": "tsx scripts/run-node-test-shards.ts --domain zotero-host",
-    "test:node:ui:harness": "tsx node_modules/mocha/bin/mocha \"tests/ui/156-ui-readonly-harness.test.ts\" --require tests/setup/zotero-mock.ts",
+    "test:node:ui:harness": "tsx node_modules/mocha/bin/mocha \"tests/{ui,assistant,dashboard,synthesis}/*readonly*.test.ts\" --require tests/setup/zotero-mock.ts --timeout 15000",
     "test:literature-deep-reading:detr-visual": "tsx node_modules/mocha/bin/mocha \"tests/ui/157-literature-deep-reading-detr-visual.test.ts\" --require tests/setup/zotero-mock.ts --timeout 90000 --exit",
     "start:raw": "zotero-plugin serve",
     "test:zotero:cli": "zotero-plugin test",

@@ -81,6 +81,9 @@ import type {
 
 import {
   applySynthesisUiAction,
+  resolveSynthesisIndexPage,
+  synthesisIndexHasNextPage,
+  synthesisWorkbenchReadSurface as surfaceForTab,
   buildSynthesisUiSnapshot,
   createDefaultSynthesisUiState,
   getSynthesisUiOperationKey,
@@ -751,17 +754,6 @@ function buildSnapshotErrorInput(error: unknown): SynthesisUiSnapshotInput {
       backgroundJobs: [],
     },
   };
-}
-
-function surfaceForTab(
-  tab: SynthesisUiTab,
-): SynthesisWorkbenchSurfaceName | null {
-  if (tab === "retrieval") return null;
-  if (tab === "overview") return "home";
-  if (tab === "artifacts") return "topics";
-  if (tab === "registry") return "index";
-  if (tab === "reviews") return "review";
-  return tab;
 }
 
 function snapshotForRuntime(runtime: SynthesisWorkbenchRuntime) {
@@ -2817,10 +2809,7 @@ function updateIndexWindow(runtime: SynthesisWorkbenchRuntime) {
         offset: state.windowIndex * INDEX_PAGE_SIZE,
         total,
         hasPrevious: state.windowIndex > 0,
-        hasNext:
-          !state.queryFailed &&
-          (state.count > (state.windowIndex + 1) * INDEX_PAGE_SIZE ||
-            !state.complete),
+        hasNext: indexHasNext(state),
         status:
           state.input.registry?.window?.status === "failed"
             ? "failed"
@@ -2835,6 +2824,15 @@ function updateIndexWindow(runtime: SynthesisWorkbenchRuntime) {
       },
     },
   };
+}
+
+function indexHasNext(
+  state: NonNullable<SynthesisWorkbenchRuntime["indexState"]>,
+) {
+  return (
+    !state.queryFailed &&
+    synthesisIndexHasNextPage(state.windowIndex, state.count, state.total)
+  );
 }
 
 function indexPageReady(runtime: SynthesisWorkbenchRuntime) {
@@ -2966,6 +2964,7 @@ async function scanIndex(
     isActiveSurface(runtime, "index") &&
     (!locatePage || pageGeneration === state.pageGeneration)
   ) {
+    const publishedHasNext = state.input.registry?.window?.hasNext;
     const result = await client.workbench.readSurface({
       surface: "index",
       state: toSynthesisWorkbenchReadState(runtime.state, {
@@ -3067,7 +3066,12 @@ async function scanIndex(
     else await fillIndexPage(runtime);
     if (!indexCurrent(runtime, state)) return;
     state.windowReady = indexPageReady(runtime);
-    if (!state.input.registry?.window || !page.hasMore || inlineRows.length) {
+    if (
+      !state.input.registry?.window ||
+      !page.hasMore ||
+      inlineRows.length ||
+      publishedHasNext !== indexHasNext(state)
+    ) {
       updateIndexWindow(runtime);
       rememberIndexPage(runtime);
       mergeRuntimeSnapshotInput(runtime, state.input);
@@ -3217,22 +3221,13 @@ async function navigateIndexWindow(
     !state.basis
   )
     return;
-  let nextIndex = state.windowIndex;
-  if (payload.direction === "first") nextIndex = 0;
-  else if (payload.direction === "previous") nextIndex--;
-  else if (payload.direction === "next") nextIndex++;
-  else if (payload.direction === "last" && state.complete)
-    nextIndex = Math.max(0, Math.ceil(state.count / INDEX_PAGE_SIZE) - 1);
-  else if (Number.isSafeInteger(payload.page) && state.complete)
-    nextIndex = Number(payload.page) - 1;
-  else return;
-  if (
-    nextIndex < 0 ||
-    nextIndex === state.windowIndex ||
-    (state.complete &&
-      nextIndex >= Math.max(1, Math.ceil(state.count / INDEX_PAGE_SIZE)))
-  )
-    return;
+  const nextIndex = resolveSynthesisIndexPage(
+    state.windowIndex,
+    indexHasNext(state),
+    state.complete ? state.count : null,
+    payload,
+  );
+  if (nextIndex === state.windowIndex) return;
   const previous = {
     input: state.input,
     index: state.windowIndex,
