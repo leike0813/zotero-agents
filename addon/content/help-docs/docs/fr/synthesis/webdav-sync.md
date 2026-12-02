@@ -86,18 +86,19 @@ La détection des conflits est basée sur la comparaison de hashs au niveau des 
 - Divergence d'éléments de révision
 - Divergence de cible de liaison/redirection de référence
 
-**Actions de résolution :**
+Depuis l’accueil du Workbench, ouvrez la résolution des conflits et examinez l’élément concerné.
 
 | Action | Description |
 |--------|-------------|
-| `keep_local` | Conserver l'état local, fermer la porte de conflit, mettre en file d'attente le prochain export |
-| `clear_after_manual_edit` | Après la fusion manuelle, re-valider ; effacer le marqueur de conflit lorsque résolu |
-
-Le panneau de synchronisation de la page Home du Workbench affiche les détails du conflit et les boutons d'action.
+| **Garder local** | Conserve la version locale et programme le prochain export. |
+| **Revérifier** | Relance la synchronisation après une modification manuelle pour vérifier si le conflit est résolu. |
+| **Enregistrer la copie distante** | Le bouton peut sembler actif. Le service actuel refuse la demande. Aucune copie n’est créée et le conflit reste ouvert. |
+| **Utiliser le distant** | Option indisponible dans le service actuel. La version distante n’est pas importée. |
+| **Marquer à vérifier** | Option indisponible dans le service actuel. L’élément n’est pas marqué pour examen. |
 
 ## Sécurité
 
-- **Chiffrement des identifiants** : AES-256-GCM, clé dérivée du jeton maître Host Bridge (PBKDF2-SHA256, 100 000 itérations)
+- Le mot de passe ou le jeton d’application est chiffré localement avec AES-256-GCM. Enregistrez-le sur chaque appareil à synchroniser.
 - **Le texte en clair n'est jamais retourné** : l'identifiant n'est pas lisible après l'enregistrement
 - **Assainissement de l'URL** : les identifiants sont supprimés de la sortie du journal
 - **Authentification basique HTTP** : authentification basique standard sur HTTPS

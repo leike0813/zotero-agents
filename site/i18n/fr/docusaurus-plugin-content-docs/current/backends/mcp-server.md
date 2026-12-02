@@ -12,22 +12,22 @@ Zotero → Paramètres → Zotero Agents → Host Bridge → **Activer le serveu
 
 Une seule case à cocher active/désactive le serveur. Activé par défaut.
 
-### Valeurs par défaut non configurables
+### Paramètres réseau et de requêtes
 
 | Paramètre | Valeur | Raison |
 |-----------|--------|--------|
-| Adresse d'écoute | `127.0.0.1` | Sécurité : loopback uniquement |
-| Validation de l'origine | Stricte | Uniquement `127.0.0.1`, `localhost`, `[::1]` |
+| Adresse d'écoute | Adresse Host Bridge | Loopback par défaut ; le mode LAN expose l'adresse de liaison de Host Bridge |
+| Validation de l'origine | Stricte par défaut | En dehors du mode LAN, seules les origines loopback sont acceptées |
 | Limite de taille de requête | 1 Mo | Protection de la mémoire |
 | Protection d'écriture | Activée | Toutes les opérations d'écriture nécessitent une approbation |
 
 ## Sécurité
 
-- **Authentification par Bearer Token** : partage le même jeton de session/jeton maître que Host Bridge
-- **Loopback uniquement** : aucun accès distant possible
-- **Validation de l'origine** : requêtes cross-origin rejetées (403)
+- **Authentification par Bearer Token** : accepte le jeton de session Host Bridge actif ou le jeton maître
+- **Loopback par défaut** : l'accès distant suit le paramètre **Activer l'accès LAN** de Host Bridge
+- **Validation de l'origine** : dans le mode loopback par défaut, les origines non-loopback sont rejetées avec un code 403
 - **Limite de 1 Mo** : corps trop volumineux rejetés avec 413
-- **File d'attente mono-threadée** : 1 en exécution + 8 en attente, délai d'exécution de 45s, délai d'attente en file de 30s
+- **Admission simultanée** : jusqu'à 9 gestionnaires d'outils s'exécutent simultanément, avec un délai d'exécution de 45 s ; les appels au-delà de cette limite sont immédiatement rejetés sans attendre dans une file
 - **Disjoncteurs** : 3 échecs en 5 minutes → outil suspendu pendant 60s
 
 ## Connexion des clients MCP
@@ -38,7 +38,7 @@ Une seule case à cocher active/désactive le serveur. Activé par défaut.
 http://127.0.0.1:<port>/mcp
 ```
 
-Le port est attribué automatiquement (plage 26370-26569). Consultez le point d'accès Host Bridge dans les préférences pour connaître le port réel.
+Par défaut, le port est attribué aléatoirement entre 26570 et 26769. Le mode LAN exige un port fixe. Si le port fixe est activé, utilisez le port configuré dans Host Bridge. Consultez l'adresse et le port réels au point d'accès Host Bridge dans les préférences.
 
 ### Exemple de configuration pour Claude Desktop
 
@@ -47,7 +47,7 @@ Le port est attribué automatiquement (plage 26370-26569). Consultez le point d'
   "mcpServers": {
     "zotero-skills": {
       "type": "http",
-      "url": "http://127.0.0.1:26370/mcp",
+      "url": "http://127.0.0.1:26570/mcp",
       "headers": {
         "Authorization": "Bearer <your-token>"
       }
@@ -56,7 +56,7 @@ Le port est attribué automatiquement (plage 26370-26569). Consultez le point d'
 }
 ```
 
-Obtenez le jeton depuis Préférences → Host Bridge → **Copier le jeton maître**.
+Cet exemple utilise 26570, valeur par défaut du paramètre de port fixe. Activez **Utiliser un port fixe** dans les préférences et remplacez l'URL par le point d'accès réel qui y est affiché. Obtenez un jeton persistant dans Préférences → Host Bridge → **Copier le Master Token**, ou utilisez le jeton de session Host Bridge actif.
 
 ### Détails du protocole
 

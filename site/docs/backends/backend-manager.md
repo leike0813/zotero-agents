@@ -76,7 +76,7 @@ ACP backends are locally running agent subprocesses. The configuration specifies
 
 There is an **Add from Preset** dropdown at the top of the ACP tab. After selecting a preset, the plugin automatically fills in the command and common parameters.
 
-Examples of preset default commands; see [ACP presets](./acp.md) for the complete 28-preset catalog, installation requirements and isolation scope.
+Examples of preset default commands; see [ACP presets](./acp.md) for the complete preset catalog, installation requirements and isolation scope.
 
 <!-- prettier-ignore -->
 | Preset | Command |

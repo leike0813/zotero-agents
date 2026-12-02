@@ -65,13 +65,13 @@ Runs during regular operations (e.g., after digest application), scans sidecar s
 
 - Trigger: After workflow execution completes and writes artifacts, or via explicit refresh operation
 - Scope: Incremental (only changed references)
-- Algorithm: Simple identifier matching (DOI, arXiv, ISBN)
+- Match by `citeKey` or by an exact normalized title and year.
 
 #### Stage 2: Advanced Citation Matching
 
 An explicitly triggered deep matching operation. Builds a complete citation match index and runs comprehensive matching and deduplication algorithms.
 
-- Trigger: Manual trigger by user, periodic maintenance
+- Start Advanced Reference Matching in the Workbench and confirm the run.
 - Scope: Full
 - Algorithm: Multi-strategy matching + clustering deduplication
 
@@ -85,9 +85,12 @@ Advanced citation matching, refreshing the index, and rebuilding the Citation Gr
 |----------|-------------|------------|-------------|
 | DOI Matching | DOI identifier | Deterministic | Exact match, auto-accepted |
 | arXiv Matching | arXiv ID | Deterministic | Exact match, auto-accepted |
-| ISBN Matching | ISBN number | Deterministic | Exact match, auto-accepted |
 | Title Similarity | Fuzzy title matching | High / Medium / Low | Uses standardized titles and compact titles for similarity calculation |
 | Author + Year | Author names and publication year | Medium / Low | Combines author normalization and year range for matching |
+
+Advanced Reference Matching can also use DOI, arXiv and URL-derived identifiers, citeKey, compact title, title/author/year evidence, and controlled fuzzy comparisons. Deterministic or high-confidence binding facts may be written automatically. Low, suggested, or ambiguous results become review proposals. External fuzzy deduplication is review-only and cannot create redirects automatically.
+
+Lightweight Sidecar Binding stays narrower. It binds a unique exact normalized `citeKey`, or resolves a unique record from the exact `normalized_title` plus year map. It does not perform DOI, arXiv, or ISBN matching and does not run the advanced deduplication pipeline.
 
 ### Confidence Levels
 
@@ -106,13 +109,52 @@ The advanced matching stage performs clustering deduplication on canonical refer
 1. Build a deduplication record for each canonical reference (including eligibility filtering and bibliographic noise analysis)
 2. Pairwise comparison produces cluster edges (identifier exact match, title canonical match, fuzzy title match, etc.)
 3. Edges are aggregated into clusters and sub-clusters
-4. Generates automatic redirects or review proposals for deduplication
+4. Records deterministic or high-confidence facts and creates review proposals for low, suggested, or ambiguous cases
 
-Safety constraint: Low-confidence matches (e.g., `contained_extension_risk`) never trigger automatic redirects and require user review.
+Low-confidence matches (for example `contained_extension_risk`) never trigger automatic redirects and require user review. External fuzzy deduplication remains review-only.
 
 ### Review Surface
 
 In the [Review Hub](review), you can view and process citation match proposals, accepting or rejecting them one by one.
+
+## Vector Search {#vector-search}
+
+**Vector Search** is the Synthesis Workbench tab for semantic retrieval. In Preferences, the matching configuration section is named **Vector Retrieval**; on Home, its service card is named **Semantic Retrieval**. All three views use the same Host-owned embedding configuration and published index state.
+
+### Configure and test embeddings
+
+1. Open **Zotero → Settings → Zotero Agents → Vector Retrieval** ([Preferences](../preferences#vector-retrieval)). Turn on **Enable vector retrieval**.
+2. Add a connection or select an existing one. Give it a name that identifies the endpoint and model.
+3. Choose the protocol: OpenAI-compatible, Ollama, TEI, Cohere, Voyage, or Gemini.
+4. Enter the service URL and the exact model ID. You may use **Discover models** to list models advertised by the service, but discovery does not establish embedding dimensions.
+5. Configure authentication as none, a bearer token, or one custom header. Credentials are stored separately and encrypted.
+6. In **Advanced options**, set dimensions only when the service requires an explicit output size. Configure optional query and document prefixes plus `common`, `query`, and `document` JSON parameters when the model expects them.
+7. Under **Primary and fallback connections**, select the primary connection and add fallbacks in the desired order.
+8. Select index sources: **Item metadata**, **Attachment full text**, **Analysis content**, and **Include topic sections** as needed. To index only Topics, clear all three paper sources.
+9. Choose **Save** to persist the draft without network access or index work, or **Save and test** to run the fixed synthetic query/document probe.
+
+A successful test records the endpoint, authentication, model, actual dimensions, prefixes, and effective encoding options. A failed test leaves the configuration saved and marks it saved but unverified. Changing the endpoint or credential invalidates the prior test. Changing encoding options changes the index identity and requires an explicit rebuild.
+
+### Build, publish, and maintain the index
+
+1. Open **Vector Search** from the Workbench tab or follow the Home **Semantic Retrieval** card.
+2. Expand **Index details and maintenance**. Compare the published scope with pending settings before choosing an operation.
+3. If no usable index is published, choose **Build index**.
+4. If the active and pending identities and scopes are compatible with the published index, choose **Update index** for incremental work.
+5. If the identity or scope differs, or any effective encoding option changed, choose **Rebuild index**.
+6. While work is running, use **Cancel** when it must stop. If a task requires continuation, use **Continue**. For a failed or canceled task, use **Retry**.
+7. **Clean up / retry candidates** repairs candidate state separately from publication.
+
+Build and rebuild operations publish source group by source group. Compact metadata and full-text groups are published atomically with their own completeness checks, while Topic and analysis groups use the same source-group boundary. For a large index, group-by-group publication can run across a substantial period after the early groups become usable. Cleanup runs as an independent post-publication tail. A failed latest maintenance or cleanup does not invalidate an earlier usable publication by itself. Completion, coverage gaps, failures, and a separate tail issue are reported independently.
+
+### Query the index
+
+1. In **Vector Search → Semantic search**, enter a question or phrase.
+2. Choose **Papers** or **Topics** as the target.
+3. Optionally set **Minimum cosine similarity** to filter weak results.
+4. Open a result in Zotero, or open the relevant Topic section in the Reader.
+
+The foreground query budget is five minutes, including admission to the shared embedding queue. Inside that limit, query encoding has 90 seconds, exact scoring has 30 seconds, and source verification has 30 seconds. A timed-out phase preserves verified hits and reports reduced coverage. **Index contents** filters by library, source type, and status before paging. Expanding a row shows navigable fragment ranges only for sources whose current content still verifies against the published index.
 
 ## Citation Graph
 

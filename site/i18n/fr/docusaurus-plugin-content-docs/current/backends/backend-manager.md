@@ -83,7 +83,7 @@ En haut de l'onglet ACP se trouve un bouton **Ajouter depuis un préréglage**. 
 
 La zone d'aperçu est en lecture seule et inclut l'ID du profil, le nom d'affichage, la commande, les paramètres, les variables d'environnement et la famille d'agent. La ligne de configuration ajoutée peut toujours être modifiée comme un backend ACP ordinaire.
 
-Exemples de commandes par défaut des préréglages ; voir [Préréglages ACP](./acp.md) pour le catalogue complet des 28 préréglages, les prérequis d'installation et la portée de l'isolation.
+Exemples de commandes par défaut des préréglages ; voir [Préréglages ACP](./acp.md) pour le catalogue complet des préréglages, les prérequis d'installation et la portée de l'isolation.
 
 <!-- prettier-ignore -->
 | Préréglage | Commande par défaut | Description |

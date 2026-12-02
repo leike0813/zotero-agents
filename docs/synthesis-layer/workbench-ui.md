@@ -496,7 +496,7 @@ Conflict actions are service-defined semantic commands: `keep_local`,
 `use_remote`, `save_remote_copy`, `mark_needs_attention`, and
 `clear_after_manual_edit`. Workbench must not locally invent behavior.
 
-`keep_local` closes the current report and queues export without writing remote facts into SQLite. `save_remote_copy` writes a review copy and leaves sync blocked. `clear_after_manual_edit` reruns validation and import preview before unblocking. `use_remote` and `mark_needs_attention` require backend guarantees for safe single-entity apply or durable review marking; otherwise they remain disabled.
+The native resolution request accepts `keep_local` and `clear_after_manual_edit`. The first resolves the report and queues export. The second retries sync and can encounter the conflict again. The service advertises `save_remote_copy` for a blocked conflict, but the request decoder rejects that action before a file is written. The conflict remains open. The service does not advertise `use_remote` or `mark_needs_attention`.
 
 ## Graph UI
 

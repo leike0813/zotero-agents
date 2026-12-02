@@ -1,6 +1,6 @@
 {
   "schema": "zotero-agents.help-docs.v1",
-  "generated_at": "2026-10-29T16:13:10.985Z",
+  "generated_at": "2026-12-02T00:57:43.837Z",
   "default_doc": "installation",
   "locales": ["en", "de", "es", "fr", "it", "ja", "ko", "ru", "zh-CN"],
   "docs": [
@@ -919,7 +919,7 @@
     {
       "id": "workflows/export-import-notes",
       "locale": "es",
-      "title": "Export/Import Notes",
+      "title": "Exportar/Importar notas",
       "path": "docs/es/workflows/export-import-notes.md"
     },
     {
@@ -979,7 +979,7 @@
     {
       "id": "workflows/manuscript-literature-framing",
       "locale": "es",
-      "title": "Manuscript Literature Framing",
+      "title": "Cómo situar un manuscrito en la literatura",
       "path": "docs/es/workflows/manuscript-literature-framing.md"
     },
     {
@@ -1003,13 +1003,13 @@
     {
       "id": "workflows/tag-regulator",
       "locale": "es",
-      "title": "Tag Regulator",
+      "title": "Regulador de etiquetas",
       "path": "docs/es/workflows/tag-regulator.md"
     },
     {
       "id": "workflows/topic-synthesis",
       "locale": "es",
-      "title": "Topic Synthesis",
+      "title": "Síntesis temática",
       "path": "docs/es/workflows/topic-synthesis.md"
     },
     {
@@ -2053,13 +2053,13 @@
     {
       "id": "backends/index",
       "locale": "ko",
-      "title": "Backend Configuration Overview",
+      "title": "백엔드 구성 개요",
       "path": "docs/ko/backends/index.md"
     },
     {
       "id": "backends/mcp-server",
       "locale": "ko",
-      "title": "MCP Server",
+      "title": "MCP 서버",
       "path": "docs/ko/backends/mcp-server.md"
     },
     {
@@ -2263,7 +2263,7 @@
     {
       "id": "workflows/export-import-notes",
       "locale": "ko",
-      "title": "Export/Import Notes",
+      "title": "분석 노트 내보내기와 가져오기",
       "path": "docs/ko/workflows/export-import-notes.md"
     },
     {
@@ -2545,7 +2545,7 @@
     {
       "id": "workflows/custom/index",
       "locale": "ru",
-      "title": "Custom Workflow Architecture Overview",
+      "title": "Архитектура пользовательских рабочих процессов",
       "path": "docs/ru/workflows/custom/index.md"
     },
     {
@@ -2851,7 +2851,7 @@
     {
       "id": "synthesis/webdav-sync",
       "locale": "zh-CN",
-      "title": "WebDAV Sync",
+      "title": "WebDAV 同步",
       "path": "docs/zh-CN/synthesis/webdav-sync.md"
     },
     {
@@ -3125,6 +3125,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Interactive Literature Explainer"
               },
@@ -3155,8 +3165,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "Export/Import Notes"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -3384,6 +3409,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Interactive Literature Explainer"
               },
@@ -3414,8 +3449,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "Export/Import Notes"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -3651,6 +3701,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Interactive Literature Explainer"
               },
@@ -3677,12 +3737,27 @@
               {
                 "type": "doc",
                 "id": "workflows/tag-regulator",
-                "label": "Tag Regulator"
+                "label": "Regulador de etiquetas"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
               },
               {
                 "type": "doc",
                 "id": "workflows/export-import-notes",
-                "label": "Export/Import Notes"
+                "label": "Exportar/Importar notas"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -3692,12 +3767,12 @@
               {
                 "type": "doc",
                 "id": "workflows/topic-synthesis",
-                "label": "Topic Synthesis"
+                "label": "Síntesis temática"
               },
               {
                 "type": "doc",
                 "id": "workflows/manuscript-literature-framing",
-                "label": "Manuscript Literature Framing"
+                "label": "Cómo situar un manuscrito en la literatura"
               },
               {
                 "type": "doc",
@@ -3926,6 +4001,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Interactive Literature Explainer"
               },
@@ -3956,8 +4041,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "Export/Import Notes"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -4201,6 +4301,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Spiegatore interattivo della letteratura"
               },
@@ -4231,8 +4341,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "Esporta/Importa note"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -4472,6 +4597,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Interactive Literature Explainer"
               },
@@ -4502,8 +4637,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "Export/Import Notes"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -4666,7 +4816,7 @@
           {
             "type": "doc",
             "id": "backends/index",
-            "label": "Backend Configuration Overview"
+            "label": "백엔드 구성 개요"
           },
           {
             "type": "doc",
@@ -4693,7 +4843,7 @@
             "id": "backends/hermes-profiles",
             "label": "Zotero Librarian Hermes 프로필"
           },
-          { "type": "doc", "id": "backends/mcp-server", "label": "MCP Server" },
+          { "type": "doc", "id": "backends/mcp-server", "label": "MCP 서버" },
           {
             "type": "doc",
             "id": "backends/generic-http",
@@ -4727,6 +4877,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Interactive Literature Explainer"
               },
@@ -4757,8 +4917,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
-                "label": "Export/Import Notes"
+                "label": "분석 노트 내보내기와 가져오기"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -4982,6 +5157,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "Literature Metadata Curator"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "Literature Translator"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "Интерактивный пояснитель литературы"
               },
@@ -5012,8 +5197,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "Tag Auditor"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "Экспорт/Импорт заметок"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "Export/Import Literature Bundle"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "Export Research Bundle"
               },
               {
                 "type": "doc",
@@ -5044,7 +5244,7 @@
               {
                 "type": "doc",
                 "id": "workflows/custom/index",
-                "label": "Custom Workflow Architecture Overview"
+                "label": "Архитектура пользовательских рабочих процессов"
               },
               {
                 "type": "doc",
@@ -5237,6 +5437,16 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/literature-metadata-curator",
+                "label": "文献元数据整理"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/literature-translator",
+                "label": "文献翻译"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/literature-explainer",
                 "label": "交互式文献解读"
               },
@@ -5267,8 +5477,23 @@
               },
               {
                 "type": "doc",
+                "id": "workflows/tag-auditor",
+                "label": "标签审计"
+              },
+              {
+                "type": "doc",
                 "id": "workflows/export-import-notes",
                 "label": "导出/导入笔记"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-import-literature-bundle",
+                "label": "导出/导入文献包"
+              },
+              {
+                "type": "doc",
+                "id": "workflows/export-research-bundle",
+                "label": "导出研究包"
               },
               {
                 "type": "doc",
@@ -5380,7 +5605,7 @@
           {
             "type": "doc",
             "id": "synthesis/webdav-sync",
-            "label": "WebDAV Sync"
+            "label": "WebDAV 同步"
           },
           { "type": "doc", "id": "synthesis/tags", "label": "Tags 管理" },
           {

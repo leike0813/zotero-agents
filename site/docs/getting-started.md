@@ -14,7 +14,7 @@ You can also install or update the official packages at any time from **Zotero �
 
 ### ACP Backend (Recommended)
 
-This is the most recommended approach — as long as you have any ACP-compatible agent tool installed on your machine, it requires zero additional configuration.
+Choose ACP if you already use a compatible agent. Check the preset’s installation and sign-in requirements before adding it in Backend Manager.
 
 1. Open **Tools → [Backend Manager](backends/backend-manager)**
 2. Switch to the **ACP** tab
@@ -40,7 +40,7 @@ The MinerU workflow can convert PDFs to Markdown, making it the ideal preprocess
 1. Visit [mineru.net](https://mineru.net) to register an account, and obtain an API Token from **API → API Management**
 2. Open **Tools → [Backend Manager](backends/backend-manager)**
 3. Switch to the **Generic HTTP** tab, click **Add Generic HTTP Profile from Preset**, and choose `MinerU Official`
-4. Replace the token placeholder with your API Token and keep Timeout `600000`
+4. Enter your API token and keep the preset’s `bearer` authentication and `600000` ms timeout
 5. Click **Save** in the bottom-right corner
 
 → See [MinerU Usage Guide](workflows/mineru) for details
@@ -65,21 +65,26 @@ Find the newly generated `.md` file in the Zotero attachment list and **double-c
 
 → See [Built-in Markdown Reader](markdown-reader) for details
 
+Before starting a workflow, confirm that the intended backend, model, and mode are selected in its run settings. For the first MinerU run, process one paper and open the generated Markdown attachment to verify the result before batch processing.
+
 ### Step 3: Run Literature Analysis
 
-Right-click this paper (or directly right-click the `.md` attachment), and select **Zotero Agents → Literature Analysis**. The agent will automatically generate three artifacts; upon completion, three note attachments will appear under the item:
+Right-click this paper (or directly right-click the `.md` attachment), and select **Zotero Agents → Literature Analysis**. A complete run generates four artifacts and creates or updates four notes under the item:
 
 | Note | Content |
 |------|---------|
 | **Digest** | Paper digest — research background, methods, results, and conclusions |
 | **References** | Structured references — a tabular citation list |
 | **Citation Analysis** | Citation analysis report — citation context and citation intent classification |
+| **Literature Score** | Paper score — total score, confidence, and rubric dimensions |
+
+The workflow skips an item when all four valid results already exist. If only the score is missing or invalid, it regenerates the score and leaves the other notes unchanged. If any of the first three results is missing, it runs the full analysis.
 
 → See [Literature Analysis](workflows/literature-analysis) for details
 
 ### Step 4: Interactive Literature Explainer
 
-If you have any questions about this paper, right-click and select **Zotero Agents → Literature Explainer**. The sidebar will automatically open the chat panel, where you can freely converse with the agent about the paper's content. The agent's answers go through a verification gateway, so you don't need to worry about fabrication. After the conversation, the Q&A record will be generated as study notes.
+If you have any questions about this paper, right-click and select **Zotero Agents → Literature Explainer**. The sidebar opens the chat panel, where you can converse with the agent about the paper's content. Answers are checked against source evidence, and citations and uncertainty flags let you inspect the basis and decide what to rely on. Ask for a study note if you want to keep one.
 
 → See [Literature Explainer](workflows/literature-explainer) for details
 
@@ -93,7 +98,7 @@ When you need to thoroughly and systematically read an important paper, right-cl
 
 Once your library has reached a certain size and the relevant papers have all undergone literature analysis and tag normalization, you can create a Topic Synthesis.
 
-Run **Create Topic Synthesis** from the Dashboard, enter a description of your research direction, and the agent will automatically identify relevant papers in your library and generate an extremely rigorous, accurate, and comprehensive synthesis report. This report is written entirely based on your library content, far more precise and reliable than generic AI responses.
+In the Dashboard, run **Create Topic Synthesis** and describe the question you want to investigate. Open the report’s references to check which papers support each claim and where your library has gaps.
 
 → See [Topic Synthesis](workflows/topic-synthesis) for details
 

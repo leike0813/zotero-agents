@@ -14,7 +14,7 @@ Vous pouvez également installer ou mettre à jour les packages officiels à tou
 
 ### Backend ACP (recommandé)
 
-C'est l'approche la plus recommandée — tant que vous avez un outil d'agent compatible ACP installé sur votre machine, cela ne nécessite aucune configuration supplémentaire.
+Choisissez ACP si vous utilisez déjà un agent compatible. Avant de l’ajouter dans le gestionnaire de backends, vérifiez les conditions d’installation et d’authentification du préréglage.
 
 1. Ouvrez **Outils → [Gestionnaire de backends](#doc/backends%2Fbackend-manager)**
 2. Basculez sur l'onglet **ACP**
@@ -39,8 +39,8 @@ Le workflow MinerU peut convertir des PDF en Markdown, ce qui en fait une étape
 
 1. Visitez [mineru.net](https://mineru.net) pour créer un compte, et obtenez un jeton API depuis **API → API Management**
 2. Ouvrez **Outils → [Gestionnaire de backends](#doc/backends%2Fbackend-manager)**
-3. Basculez sur l'onglet **Generic HTTP**, cliquez sur **Ajouter Generic HTTP**
-4. Remplissez : Nom d'affichage `MinerU Official` · URL de base `https://mineru.net` · Authentification `bearer` · Jeton d'authentification : collez votre jeton API · Délai d'attente `600000`
+3. Dans l’onglet **Generic HTTP**, cliquez sur **Ajouter un profil Generic HTTP depuis un preset**, puis choisissez `MinerU Official`.
+4. Saisissez votre jeton API. Gardez l’authentification `bearer` et le délai de `600000` ms.
 5. Cliquez sur **Enregistrer** dans le coin inférieur droit
 
 → Voir [Guide d'utilisation de MinerU](#doc/workflows%2Fmineru) pour plus de détails
@@ -59,6 +59,8 @@ Voici un workflow complet de bout en bout. Il est recommandé d'essayer chaque �
 
 Faites un clic droit sur cet article (ou directement sur sa pièce jointe PDF), et sélectionnez **Zotero Agents → MinerU**. Après un court instant, un fichier `.md` du contenu de l'article sera généré dans le même répertoire que le PDF.
 
+Pour le premier essai, sélectionnez le profil MinerU et traitez un seul PDF. Ouvrez la pièce jointe Markdown obtenue et vérifiez que vous y retrouvez le texte de l’article avant de lancer un lot.
+
 ### Étape 2 : Essayer le lecteur Markdown intégré
 
 Trouvez le fichier `.md` nouvellement généré dans la liste des pièces jointes de Zotero et **double-cliquez pour l'ouvrir dans le lecteur intégré** — avec navigation par le plan, recherche, rendu des formules mathématiques et coloration syntaxique du code. Si vous préférez ne pas utiliser le lecteur intégré, vous pouvez le désactiver dans les Préférences et revenir à l'ouverture par défaut du système.
@@ -67,19 +69,24 @@ Trouvez le fichier `.md` nouvellement généré dans la liste des pièces jointe
 
 ### Étape 3 : Exécuter l'analyse littéraire
 
-Faites un clic droit sur cet article (ou directement sur la pièce jointe `.md`), et sélectionnez **Zotero Agents → Literature Analysis**. L'agent générera automatiquement trois artefacts ; une fois terminé, trois notes de pièces jointes apparaîtront sous la notice :
+Dans les paramètres d’exécution, choisissez le backend Skill-Runner ou ACP, le modèle et le mode avant de lancer le workflow.
+
+Faites un clic droit sur cet article (ou directement sur la pièce jointe `.md`), et sélectionnez **Zotero Agents → Literature Analysis**. Une analyse complète crée ou met à jour quatre notes sous la notice parente.
 
 | Note | Contenu |
 |------|---------|
 | **Digest** | Résumé de l'article — contexte de recherche, méthodes, résultats et conclusions |
 | **References** | Références structurées — une liste de citations sous forme de tableau |
 | **Citation Analysis** | Rapport d'analyse des citations — contexte de citation et classification des intentions de citation |
+| **Évaluation de l’article** | Score total, niveau de confiance et détail par critère. |
+
+Si les quatre résultats sont disponibles et le score valide, l’analyse est ignorée. Si seul le score manque ou est invalide, le workflow recalcule le score sans modifier les trois autres notes ni lancer Tag Regulator. Si le résumé, les références ou l’analyse des citations manquent, il relance l’analyse complète.
 
 → Voir [Literature Analysis](#doc/workflows%2Fliterature-analysis) pour plus de détails
 
 ### Étape 4 : Literature Explainer interactif
 
-Si vous avez des questions sur cet article, faites un clic droit et sélectionnez **Zotero Agents → Literature Explainer**. La barre latérale ouvrira automatiquement le panneau de chat, où vous pourrez converser librement avec l'agent sur le contenu de l'article. Les réponses de l'agent passent par une passerelle de vérification, vous n'avez donc pas à vous soucier des fabrications. Après la conversation, l'enregistrement des questions-réponses sera généré sous forme de notes d'étude.
+Si vous avez des questions sur cet article, faites un clic droit et sélectionnez **Zotero Agents → Literature Explainer**. Les réponses sont confrontées aux sources. Consultez les passages cités et les incertitudes signalées avant de reprendre une affirmation. Dans la barre latérale, vous pouvez demander une note d’étude avant de terminer la conversation.
 
 → Voir [Literature Explainer](#doc/workflows%2Fliterature-explainer) pour plus de détails
 
@@ -93,7 +100,7 @@ Lorsque vous avez besoin de lire de manière approfondie et systématique un art
 
 Une fois que votre bibliothèque a atteint une certaine taille et que les articles pertinents ont tous subi une analyse littéraire et une normalisation des balises, vous pouvez créer une synthèse de sujets.
 
-Exécutez **Créer une synthèse de sujets** depuis le tableau de bord, entrez une description de votre direction de recherche, et l'agent identifiera automatiquement les articles pertinents dans votre bibliothèque et générera un rapport de synthèse extrêmement rigoureux, précis et complet. Ce rapport est entièrement rédigé à partir du contenu de votre bibliothèque, bien plus précis et fiable que les réponses IA génériques.
+Lancez **Créer une synthèse de sujets** depuis le tableau de bord et formulez votre question de recherche. Consultez les références du rapport pour vérifier quels articles étayent chaque conclusion et repérer les lacunes de votre bibliothèque.
 
 → Voir [Synthèse de sujets](#doc/workflows%2Ftopic-synthesis) pour plus de détails
 
