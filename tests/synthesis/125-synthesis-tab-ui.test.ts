@@ -383,9 +383,8 @@ describe("Synthesis tab UI model", function () {
         await waitUntil(() =>
           messages(scenario.surface).some(
             (message) =>
-              message.payload?.snapshot?.[scenario.key]?.[
-                scenario.visibleList
-              ]?.length === scenario.expectedVisibleCount,
+              message.payload?.snapshot?.[scenario.key]?.[scenario.visibleList]
+                ?.length === scenario.expectedVisibleCount,
           ),
         );
         assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);

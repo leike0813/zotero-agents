@@ -363,6 +363,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # 内置 Pi Provider 执行硬约束
 
+- Pi Skill Run 的全文采集授权来自已准入工作流的 `execution.zoteroHostAccess` 声明。每次采集和附件导入都要核对活跃任务；下载文件只可挂到同一授权下已确认的父条目。文献入库和附件导入各走既有 Gateway 写入审批。取消、删除、终态与关闭时撤销授权，重启后不得凭历史记录恢复授权。
+
 - `src/modules/piProviderExecution.ts` 只接受 C03 已解析的冻结选择快照；每次调用仅读取该快照引用的加密凭据，显式无密钥的 OpenAI 兼容自定义端点在发请求前移除授权头。本地端点须先通过调用方的 Local Network 授权。
 - Provider 响应正文、头、原生异常和密钥不得进入 `PiRuntime` 终态、Backend Manager 快照、页面消息或日志；失败只传项目自有的结构化码。连接测试须由用户动作触发，并按请求 ID 关联结果。
 - 插件浏览器包只允许精确的 `provider-env.js → node:fs` 不可达导入 guard；其它 Node/Bun builtin 继续由浏览器构建拒绝。Provider 版本或导入图变动后，重跑构建和真实 Zotero 定向用例。

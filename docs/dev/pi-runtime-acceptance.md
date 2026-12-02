@@ -48,7 +48,9 @@ npm run test:zotero:compatibility:run -- \
   --suite=full --previous-xpi .scaffold/pi-acceptance/baseline-v0.9.0.xpi
 ```
 
-安装链的真实目录 HTTP 观察可显式加 `ZOTERO_PI_CATALOG_HTTP=1` 和 `ZOTERO_PI_CATALOG_OBSERVATION_PATH=<existing-receipt-root>/installed-catalog-http.json`。它通过安装插件的独立设置窗口执行 `pi-catalog-refresh-public`，检查采纳状态与实际 Runtime，保存官方 revision 和实际宿主版本；测试模块不执行目录刷新。这个独立文件只证明 `official-http`，不自动补齐 A/B、分用途用量或其它目录观察。
+安装链的真实目录 HTTP 观察可显式加 `ZOTERO_PI_CATALOG_HTTP=1` 和 `ZOTERO_PI_CATALOG_OBSERVATION_PATH=<existing-receipt-root>/installed-catalog-http.json`。它通过安装插件的独立设置窗口执行一次 `pi-catalog-refresh-public`，检查采纳状态与实际 Runtime，保存官方 revision 和实际宿主版本；测试模块不执行目录刷新。该文件只证明 `official-http`，不自动补齐其它目录观察。
+
+安装态 A/B 采集单独使用 `ZOTERO_PI_CATALOG_AB_OBSERVATION_PATH=<existing-receipt-root>/installed-catalog-ab.json`，并设置 `ZOTERO_PI_CATALOG_HOST_ID=<compatibility-target-id>`。A/B 通过安装插件 Settings UI 采纳两份受控 overlay 元数据；若同时设置 HTTP 开关，两种工件共用一次官方目录刷新并写入各自路径。用量项只在公开 owner-details UI 显示完整、已知的分项 token 汇总时记录为 observed；原始显示值始终留在 A/B 工件中，未知或不完整值不会计为通过。
 
 `--families=PI` 只筛 compatibility worker 的 Phase 1 family，不限制 full E2E 中的其他 test suites。开发行为定向运行使用 `ZOTERO_TEST_GREP='System E2E (runner foundation|Phase 3 builtin Pi runtime)'`，保留 foundation 的实际宿主身份。安装链还须在 grep 中保留 `formal XPI compatibility smoke`。`release` gate 只接受 tag 候选；开发行为使用 main gate，安装完整候选使用 acceptance gate，不伪造 tag。XPI smoke 的升级路径使用 main gate，基线先于候选安装。
 

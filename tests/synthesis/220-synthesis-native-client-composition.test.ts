@@ -143,12 +143,14 @@ describe("Synthesis foreground sidecar admission", function () {
         if (body.capability === "library.retrieval.execute") {
           return firstFetch.promise;
         }
-        return new Response(JSON.stringify({
-          ok: true,
-          requestId: body.requestId,
-          serviceInstanceId: "service",
-          data: {},
-        }));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            requestId: body.requestId,
+            serviceInstanceId: "service",
+            data: {},
+          }),
+        );
       }) as typeof fetch,
     });
     const connection = {
@@ -157,7 +159,10 @@ describe("Synthesis foreground sidecar admission", function () {
       clientToken: "token",
       serviceInstanceId: "service",
     };
-    const execute = (capability: "library.retrieval.execute" | "client.getRetrievalState", signal?: AbortSignal) =>
+    const execute = (
+      capability: "library.retrieval.execute" | "client.getRetrievalState",
+      signal?: AbortSignal,
+    ) =>
       rpc.call({
         connection,
         capability,
@@ -177,14 +182,24 @@ describe("Synthesis foreground sidecar admission", function () {
       (error: unknown) => error,
     );
     assert.instanceOf(queuedFailure, SynthesisSidecarRpcError);
-    assert.equal((queuedFailure as SynthesisSidecarRpcError).code, "worker_canceled");
-    assert.deepEqual(calls, ["client.getRetrievalState", "library.retrieval.execute"]);
-    firstFetch.resolve(new Response(JSON.stringify({
-      ok: true,
-      requestId: requestIds[1],
-      serviceInstanceId: "service",
-      data: {},
-    })));
+    assert.equal(
+      (queuedFailure as SynthesisSidecarRpcError).code,
+      "worker_canceled",
+    );
+    assert.deepEqual(calls, [
+      "client.getRetrievalState",
+      "library.retrieval.execute",
+    ]);
+    firstFetch.resolve(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          requestId: requestIds[1],
+          serviceInstanceId: "service",
+          data: {},
+        }),
+      ),
+    );
     await first;
   });
 
@@ -198,12 +213,14 @@ describe("Synthesis foreground sidecar admission", function () {
         requestIds.push(body.requestId);
         fetchCount += 1;
         if (fetchCount === 1) return firstFetch.promise;
-        return new Response(JSON.stringify({
-          ok: true,
-          requestId: body.requestId,
-          serviceInstanceId: "service",
-          data: {},
-        }));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            requestId: body.requestId,
+            serviceInstanceId: "service",
+            data: {},
+          }),
+        );
       }) as typeof fetch,
     });
     const args = {
@@ -224,14 +241,24 @@ describe("Synthesis foreground sidecar admission", function () {
       (error: unknown) => error,
     );
     assert.instanceOf(overflow, SynthesisSidecarRpcError);
-    assert.equal((overflow as SynthesisSidecarRpcError).details.reason, "foreground_search_queue_full");
-    assert.equal((overflow as SynthesisSidecarRpcError).details.retryable, true);
-    firstFetch.resolve(new Response(JSON.stringify({
-      ok: true,
-      requestId: requestIds[0],
-      serviceInstanceId: "service",
-      data: {},
-    })));
+    assert.equal(
+      (overflow as SynthesisSidecarRpcError).details.reason,
+      "foreground_search_queue_full",
+    );
+    assert.equal(
+      (overflow as SynthesisSidecarRpcError).details.retryable,
+      true,
+    );
+    firstFetch.resolve(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          requestId: requestIds[0],
+          serviceInstanceId: "service",
+          data: {},
+        }),
+      ),
+    );
     await Promise.all([first, ...waiting]);
     assert.equal(fetchCount, 9);
   });
@@ -252,12 +279,14 @@ describe("Synthesis foreground sidecar admission", function () {
         calls.push(body.capability);
         requestIds.push(body.requestId);
         if (calls.length === 1) return firstFetch.promise;
-        return new Response(JSON.stringify({
-          ok: true,
-          requestId: body.requestId,
-          serviceInstanceId: "service",
-          data: {},
-        }));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            requestId: body.requestId,
+            serviceInstanceId: "service",
+            data: {},
+          }),
+        );
       }) as typeof fetch,
     });
     const connection = {
@@ -285,12 +314,16 @@ describe("Synthesis foreground sidecar admission", function () {
     await Promise.resolve();
     await Promise.resolve();
     assert.lengthOf(calls, 1);
-    firstFetch.resolve(new Response(JSON.stringify({
-      ok: true,
-      requestId: requestIds[0],
-      serviceInstanceId: "service",
-      data: {},
-    })));
+    firstFetch.resolve(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          requestId: requestIds[0],
+          serviceInstanceId: "service",
+          data: {},
+        }),
+      ),
+    );
     await Promise.all(pending);
     assert.lengthOf(calls, searches.length);
     const events = readSynthesisSidecarTraceSnapshot().traces.flatMap(
@@ -2167,10 +2200,7 @@ describe("Synthesis native client composition", function () {
       "client.searchSemanticEvidence",
       "client.recommendSimilarPapers",
     ] as const) {
-      assert.equal(
-        synthesisProductionOperationDeadlineMs(capability),
-        300_000,
-      );
+      assert.equal(synthesisProductionOperationDeadlineMs(capability), 300_000);
     }
     assert.equal(
       synthesisProductionOperationDeadlineMs("client.listTopics"),
@@ -3745,7 +3775,10 @@ describe("private Library retrieval failure audit", function () {
       getReadyConnection: () => connection,
       observeHealth: async () => {
         healthChecks += 1;
-        return { lifecycle: "unavailable", serviceInstanceId: "service" } as never;
+        return {
+          lifecycle: "unavailable",
+          serviceInstanceId: "service",
+        } as never;
       },
       recoverReadyConnection: async () => {
         recoveries += 1;
@@ -3905,11 +3938,11 @@ describe("private Library retrieval failure audit", function () {
       );
 
     assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).details?.retryable, true);
     assert.equal(
-      (failure as SynthesisClientError).details?.retryable,
-      true,
+      (failure as SynthesisClientError).details?.sidecarReason,
+      "foreground_search_queue_full",
     );
-    assert.equal((failure as SynthesisClientError).details?.sidecarReason, "foreground_search_queue_full");
     assert.equal(calls, 1);
     assert.equal(healthChecks, 0);
     await composition.dispose();
@@ -3922,7 +3955,11 @@ describe("private Library retrieval failure audit", function () {
         recoveryState: "scheduled",
         retryable: true,
       },
-      { lifecycle: "incompatible", recoveryState: "manual-recovery-required", retryable: false },
+      {
+        lifecycle: "incompatible",
+        recoveryState: "manual-recovery-required",
+        retryable: false,
+      },
     ] as const) {
       const composition = createNativeSynthesisClientComposition({
         getReadyConnection: () => null,
@@ -3941,7 +3978,10 @@ describe("private Library retrieval failure audit", function () {
           (error: unknown) => error,
         );
       assert.instanceOf(failure, SynthesisClientError);
-      assert.equal((failure as SynthesisClientError).details?.reason, "service_not_ready");
+      assert.equal(
+        (failure as SynthesisClientError).details?.reason,
+        "service_not_ready",
+      );
       assert.equal(
         (failure as SynthesisClientError).details?.retryable,
         state.retryable,
