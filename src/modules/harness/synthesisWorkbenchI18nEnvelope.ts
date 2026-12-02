@@ -35,7 +35,6 @@ const localeAlias = new Map<string, SupportedSynthesisHarnessLocale>(
   }),
 );
 
-const messageKeySet = new Set<string>(SYNTHESIS_WORKBENCH_MESSAGE_KEYS);
 const envelopeCache = new Map<string, SynthesisWorkbenchI18nEnvelope>();
 
 export function resolveHarnessSynthesisLocale(
@@ -74,7 +73,7 @@ export function buildHarnessSynthesisI18nEnvelope(
   const messages: Record<SynthesisWorkbenchMessageKey, string> = {
     ...SYNTHESIS_WORKBENCH_DEFAULT_MESSAGES,
   };
-  const localeMessages = readSynthesisFtlMessages(rootDir, locale);
+  const localeMessages = readHarnessFtlMessages(rootDir, locale);
   for (const key of SYNTHESIS_WORKBENCH_MESSAGE_KEYS) {
     const value = localeMessages[key];
     if (value) {
@@ -86,20 +85,20 @@ export function buildHarnessSynthesisI18nEnvelope(
   return envelope;
 }
 
-function readSynthesisFtlMessages(
+export function readHarnessFtlMessages(
   rootDir: string,
   locale: SupportedSynthesisHarnessLocale,
-) {
+): Record<string, string> {
   const filePath = path.join(rootDir, "addon", "locale", locale, "addon.ftl");
   try {
-    return parseSynthesisFtlMessages(readFileSync(filePath, "utf8"));
+    return parseHarnessFtlMessages(readFileSync(filePath, "utf8"));
   } catch {
     return {};
   }
 }
 
-function parseSynthesisFtlMessages(content: string) {
-  const messages: Partial<Record<SynthesisWorkbenchMessageKey, string>> = {};
+function parseHarnessFtlMessages(content: string) {
+  const messages: Record<string, string> = Object.create(null);
   let currentKey = "";
   let currentValue: string[] = [];
 
@@ -107,7 +106,7 @@ function parseSynthesisFtlMessages(content: string) {
     if (!currentKey) return;
     const value = currentValue.join("\n").trim();
     if (value) {
-      messages[currentKey as SynthesisWorkbenchMessageKey] = value;
+      messages[currentKey] = value;
     }
     currentKey = "";
     currentValue = [];
@@ -117,11 +116,8 @@ function parseSynthesisFtlMessages(content: string) {
     const message = line.match(/^([a-zA-Z0-9][a-zA-Z0-9-]*)\s*=\s*(.*)$/);
     if (message) {
       flush();
-      const key = message[1] || "";
-      if (messageKeySet.has(key)) {
-        currentKey = key;
-        currentValue = [message[2]?.trim() || ""];
-      }
+      currentKey = message[1] || "";
+      currentValue = [message[2]?.trim() || ""];
       continue;
     }
     if (!currentKey) continue;

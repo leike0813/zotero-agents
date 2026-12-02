@@ -32,6 +32,7 @@ import {
   executeBuildRequests,
 } from "../../src/workflows/runtime";
 import { executeWorkflowFromCurrentSelection } from "../../src/modules/workflow/ui/workflowExecute";
+import { evaluateWorkflowSelection } from "../../src/workflows/workflowInputPlanning";
 import { ZipBundleReader } from "../../src/workflows/zipBundleReader";
 import { createWorkflowHostApi } from "../../src/workflows/hostApi";
 import { createWorkflowHostError } from "../../src/workflows/workflowHostErrorContract";
@@ -757,6 +758,120 @@ describe("workflow: literature-analysis", function () {
     });
   }
 
+  async function addCanonicalGeneratedTriplet(
+    parent: Zotero.Item,
+    references = canonicalReferencesArtifact(),
+  ) {
+    const host = createWorkflowHostApi();
+    const applied = await host.literatureArtifacts.applyAnalysis({
+      operationId: `test-analysis:${parent.key}`,
+      parentRef: itemRef(parent),
+      digest: { markdown: "# Digest\n\nGenerated digest." },
+      references,
+      citationAnalysis: canonicalCitationArtifact(),
+    });
+    assert.equal(applied.outcome, "committed", JSON.stringify(applied));
+    assert.equal("result" in applied, true, JSON.stringify(applied));
+    const citation =
+      "result" in applied
+        ? applied.result.notes.find(
+            (note) => note.noteKind === "citation-analysis",
+          )
+        : undefined;
+    assert.isOk(citation, "applyAnalysis should publish Citation metadata");
+    assert.equal(citation!.health?.state, "current");
+    return citation!;
+  }
+
+  for (const healthState of ["current", "stale"] as const) {
+    for (const scoreState of ["missing", "invalid", "valid"] as const) {
+      itFullOnly(
+        `aligns Citation health ${healthState} with ${scoreState} score in menu and request`,
+        async function () {
+          const workflow = await getLiteratureDigestWorkflow();
+          const { parent, attachment } = await createDigestAttachmentParent({
+            title: `Citation ${healthState} with ${scoreState} score`,
+          });
+          const host = createWorkflowHostApi();
+          const citation = await addCanonicalGeneratedTriplet(parent);
+          const parentRef = itemRef(parent);
+          assert.equal(citation.noteKind, "citation-analysis");
+          assert.equal(citation.health?.state, "current");
+
+          if (healthState === "stale") {
+            const changed = await host.literatureArtifacts.upsertReferences({
+              operationId: `changed-references:${parent.key}`,
+              parentRef,
+              references: canonicalReferencesArtifact([
+                {
+                  id: "changed-reference",
+                  title: "A newly cited paper",
+                  authors: ["Ada Example"],
+                  year: 2026,
+                },
+              ]),
+            });
+            assert.equal(changed.outcome, "committed");
+            const refreshed = await host.library.getNoteDetail(
+              citation.ref,
+              { format: "html" },
+            );
+            assert.equal(refreshed.kind, "managed");
+            assert.equal(refreshed.kind === "managed" && refreshed.health?.state, "stale");
+          }
+
+          if (scoreState === "invalid") {
+            await addGeneratedScoreNote(parent, {
+              ...literatureScoreArtifact,
+              schema: "literature_score.v9",
+            });
+          } else if (scoreState === "valid") {
+            await addGeneratedScoreNote(parent, literatureScoreArtifact);
+          }
+
+          const selectionContext = await buildSelectionContext([attachment]);
+          const menu = await evaluateWorkflowSelection({
+            workflow,
+            selectionContext,
+            mode: "menu",
+            executionOptions: {
+              workflowParams: { auto_tag_regulator: false },
+            },
+          });
+          const hasCompleteArtifacts =
+            healthState === "current" && scoreState === "valid";
+          assert.equal(menu.state, hasCompleteArtifacts ? "disabled" : "enabled");
+
+          if (hasCompleteArtifacts) {
+            let thrown: unknown = null;
+            try {
+              await executeBuildRequests({ workflow, selectionContext });
+            } catch (error) {
+              thrown = error;
+            }
+            const rejection = thrown as { name?: string; code?: string } | null;
+            assert.equal(rejection?.name, "NoValidInputUnitsError");
+            assert.equal(rejection?.code, "NO_VALID_INPUT_UNITS");
+            return;
+          }
+
+          const requests = (await executeBuildRequests({
+            workflow,
+            selectionContext,
+            executionOptions: {
+              workflowParams: { auto_tag_regulator: false },
+            },
+          })) as LiteratureAnalysisSequenceRequest[];
+          assert.lengthOf(requests, 1);
+          assert.equal(
+            requests[0]?.steps?.[0]?.parameter?.score_only,
+            healthState === "current",
+          );
+        },
+      );
+    }
+  }
+
   itNodeOnly(
     "loads literature-analysis workflow manifest from workflows directory",
     async function () {
@@ -980,7 +1095,6 @@ describe("workflow: literature-analysis", function () {
         label: "generated note-kind markers",
         title: "Workflow Skip Parent",
         fields: { DOI: "10.1000/score-only-parent" },
-        noteContents: canonicalGeneratedTriplet(),
       },
     ];
 
@@ -989,7 +1103,7 @@ describe("workflow: literature-analysis", function () {
         title: entry.title,
         fields: entry.fields,
       });
-      await addGeneratedDigestNotes(parent, entry.noteContents);
+      await addCanonicalGeneratedTriplet(parent);
       const context = await buildSelectionContext([attachment]);
 
       const requests = (await executeBuildRequests({
@@ -1013,6 +1127,51 @@ describe("workflow: literature-analysis", function () {
     }
   });
 
+  it("uses the current Citation when a stale Citation also exists", async function () {
+    const workflow = await getLiteratureDigestWorkflow();
+    const { parent, attachment } = await createDigestAttachmentParent({
+      title: "Current Citation with stale duplicate",
+    });
+    const currentCitation = await addCanonicalGeneratedTriplet(parent);
+    const staleNote = await handlers.parent.addNote(parent, {
+      content: canonicalGeneratedNoteContent(
+        "citation-analysis",
+        canonicalCitationArtifact(),
+      ),
+    });
+    const host = createWorkflowHostApi();
+    const staleCitation = await host.library.getNoteDetail(itemRef(staleNote), {
+      format: "html",
+    });
+    assert.equal(staleCitation.kind, "managed");
+    assert.equal(
+      staleCitation.kind === "managed" && staleCitation.health?.state,
+      "stale",
+    );
+    assert.equal(currentCitation.health?.state, "current");
+
+    const selectionContext = await buildSelectionContext([attachment]);
+    const menu = await evaluateWorkflowSelection({
+      workflow,
+      selectionContext,
+      mode: "menu",
+      executionOptions: {
+        workflowParams: { auto_tag_regulator: false },
+      },
+    });
+    assert.equal(menu.state, "enabled");
+
+    const requests = (await executeBuildRequests({
+      workflow,
+      selectionContext,
+      executionOptions: {
+        workflowParams: { auto_tag_regulator: false },
+      },
+    })) as LiteratureAnalysisSequenceRequest[];
+    assert.lengthOf(requests, 1);
+    assert.equal(requests[0]?.steps?.[0]?.parameter?.score_only, true);
+  });
+
   it("rejects parents whose canonical artifact triplet and valid score are complete", async function () {
     const workflow = await getLiteratureDigestWorkflow();
     for (const [label, score] of [
@@ -1022,7 +1181,7 @@ describe("workflow: literature-analysis", function () {
       const { parent, attachment } = await createDigestAttachmentParent({
         title: `Workflow Fully Scored Parent ${label}`,
       });
-      await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+      await addCanonicalGeneratedTriplet(parent);
       await addGeneratedScoreNote(parent, score);
 
       let thrown: unknown = null;
@@ -1036,11 +1195,9 @@ describe("workflow: literature-analysis", function () {
       }
 
       assert.isOk(thrown, label);
-      assert.match(
-        String(thrown),
-        /input already has all generated artifacts/,
-        label,
-      );
+      const rejection = thrown as { name?: string; code?: string } | null;
+      assert.equal(rejection?.name, "NoValidInputUnitsError", label);
+      assert.equal(rejection?.code, "NO_VALID_INPUT_UNITS", label);
     }
   });
 
@@ -1104,7 +1261,7 @@ describe("workflow: literature-analysis", function () {
       const { parent, attachment } = await createDigestAttachmentParent({
         title: `Workflow Invalid Score Parent ${label}`,
       });
-      await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+      await addCanonicalGeneratedTriplet(parent);
       await addGeneratedScoreNote(parent, payload);
 
       const requests = (await executeBuildRequests({
@@ -3791,7 +3948,7 @@ describe("workflow: literature-analysis", function () {
         mimeType: "text/markdown",
       });
 
-      await addGeneratedDigestNotes(parentSkipped, canonicalGeneratedTriplet());
+      await addCanonicalGeneratedTriplet(parentSkipped);
 
       const context = await buildSelectionContext([parentSkipped, parentRun]);
       const workflow = await getLiteratureDigestWorkflow();
@@ -3844,7 +4001,7 @@ describe("workflow: literature-analysis", function () {
             const { parent, attachment } = await createDigestAttachmentParent({
               title: "Workflow Execute Skip Parent",
             });
-            await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+            await addCanonicalGeneratedTriplet(parent);
             return [attachment];
           },
           expectedSkipped: 1,
@@ -3960,7 +4117,7 @@ describe("workflow: literature-analysis", function () {
       const { parent, attachment } = await createDigestAttachmentParent({
         title: "Workflow Parent Selection Skip",
       });
-      await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+      await addCanonicalGeneratedTriplet(parent);
 
       const context = await buildSelectionContext([parent]);
       const requests = (await executeBuildRequests({

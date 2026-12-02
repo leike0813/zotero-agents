@@ -112,26 +112,6 @@
   function installWorkspaceBridge(frame) {
     const win = frame && frame.contentWindow;
     if (!win) return;
-    if (!win.__zsReadonlyHarnessNestedBridgeInstalled) {
-      win.__zsReadonlyHarnessNestedBridgeInstalled = true;
-      win.addEventListener("message", (event) => {
-        const data = event.data || {};
-        if (data.type === "dashboard:action") {
-          void handleDashboardAction(
-            frameForSource(event.source) || state.frames["workspace-dashboard"],
-            data.action || "",
-            data.payload || {},
-          );
-        }
-        if (data.type === "synthesis:action") {
-          void handleSynthesisAction(
-            frameForSource(event.source) || state.frames["workspace-synthesis"],
-            data.action || "",
-            data.payload || {},
-          );
-        }
-      });
-    }
     win.__zoteroSkillsWorkspaceBridge = {
       postMessage(action, payload) {
         return handleWorkspaceAction(frame, action, payload || {});
@@ -167,11 +147,7 @@
     frame.style.width = "100%";
     frame.style.height = "100%";
     frame.style.border = "0";
-    frame.addEventListener("load", () => {
-      if (view === "synthesis") installSynthesisBridge(frame);
-      if (view === "dashboard") void initDashboard(frame);
-      if (view === "synthesis") initSynthesisWithRetries(frame);
-    });
+
     frame.src = frameSources[view];
     return frame;
   }
@@ -209,33 +185,28 @@
     return { ok: true };
   }
 
-  async function initSynthesis(frame) {
-    installSynthesisBridge(frame);
-    await handleSynthesisAction(frame, "ready", {});
-  }
-
-  function initSynthesisWithRetries(frame, attempts = 4) {
-    void initSynthesis(frame);
-    if (attempts <= 0) return;
-    window.setTimeout(
-      () => initSynthesisWithRetries(frame, attempts - 1),
-      attempts === 4 ? 100 : 500,
-    );
-  }
-
+  let synthesisGeneration = 0;
   async function handleSynthesisAction(frame, action, payload) {
-    const result = await api("/api/harness/synthesis/action", {
+    const generation = ++synthesisGeneration;
+    let result = await api("/api/harness/synthesis/action", {
       action,
       payload,
     });
-    (result.messages || []).forEach((message) =>
-      sendFrame(frame, message.type, message.payload),
-    );
-    (result.actionLog || []).forEach(appendLog);
-    markFrameState("synthesis", {
-      lastAction: action,
-      messageTypes: (result.messages || []).map((message) => message.type),
-    });
+    do {
+      (result.actionLog || []).forEach(appendLog);
+      if (generation !== synthesisGeneration) break;
+      for (const message of result.messages || []) {
+        sendFrame(frame, message.type, message.payload);
+      }
+      markFrameState("synthesis", {
+        lastAction: action,
+        messageTypes: (result.messages || []).map((message) => message.type),
+      });
+      if (!result.continuation) break;
+      result = await api("/api/harness/synthesis/action", {
+        continuation: result.continuation,
+      });
+    } while (generation === synthesisGeneration);
     return { ok: true };
   }
 
@@ -281,28 +252,6 @@
     const child = createChildFrame(view, doc);
     state.frames["workspace-" + view] = child;
     mount.appendChild(child);
-    if (view === "synthesis") {
-      installSynthesisBridge(child);
-      initSynthesisWithRetries(child);
-    }
-    if (view === "dashboard") {
-      void initDashboard(child);
-    }
-  }
-
-  function ensureWorkspaceChildren(workspaceFrame, attempts) {
-    if (!workspaceFrame) return;
-    sendFrame(workspaceFrame, "workspace:init", {
-      selectedView: state.selectedWorkspaceView,
-    });
-    mountWorkspaceChild(workspaceFrame, "dashboard");
-    mountWorkspaceChild(workspaceFrame, "synthesis");
-    if (attempts > 0) {
-      window.setTimeout(
-        () => ensureWorkspaceChildren(workspaceFrame, attempts - 1),
-        150,
-      );
-    }
   }
 
   function deliverAssistantPublications(frame, publications) {
@@ -351,11 +300,6 @@
     return queued;
   }
 
-  async function initAssistant(frame) {
-    installAssistantBridge(frame);
-    await queueAssistantBootstrap(frame);
-  }
-
   async function handleAssistantMessage(frame, type, payload) {
     if (type === "assistant-workspace:action" && payload.action === "set-tab") {
       state.assistantActiveTab =
@@ -383,7 +327,9 @@
     });
     if (result.logEntry) appendLog(result.logEntry);
     deliverAssistantPublications(frame, result.publications);
-    return { ok: true, readonly: true };
+    return result.logEntry
+      ? { ok: false, readonly: true, error: result.logEntry.message }
+      : { ok: true };
   }
 
   function refreshSynthesisLocale() {
@@ -413,6 +359,8 @@
       syncLocaleToUrl();
       markFrameState("harness", { locale: state.locale });
       refreshSynthesisLocale();
+      const dashboard = state.frames["workspace-dashboard"];
+      if (dashboard) void handleDashboardAction(dashboard, "ready", {});
     });
     markFrameState("harness", { locale: state.locale });
   }
@@ -445,28 +393,32 @@
     });
   }
 
+  let initializedWorkspace;
   window.addEventListener("message", (event) => {
     const data = event.data || {};
-    if (data.type === "dashboard:action") {
-      void handleDashboardAction(
-        frameForSource(event.source) || state.frames["workspace-dashboard"],
-        data.action || "",
-        data.payload || {},
-      );
+    const frame = frameForSource(event.source);
+    if (!frame) return;
+    if (
+      data.type === "dashboard:action" &&
+      frame === state.frames["workspace-dashboard"]
+    ) {
+      if (data.action === "ready") void initDashboard(frame);
+      else void handleDashboardAction(frame, data.action, data.payload || {});
     }
-    if (data.type === "synthesis:action") {
-      void handleSynthesisAction(
-        frameForSource(event.source) || state.frames["workspace-synthesis"],
-        data.action || "",
-        data.payload || {},
-      );
+    if (
+      data.type === "synthesis:action" &&
+      frame === state.frames["workspace-synthesis"]
+    ) {
+      installSynthesisBridge(frame);
+      void handleSynthesisAction(frame, data.action, data.payload || {});
     }
-    if (data.type === "workspace:action") {
-      void handleWorkspaceAction(
-        state.frames.workspace,
-        data.action || "",
-        data.payload || {},
-      );
+    if (data.type === "workspace:action" && frame === state.frames.workspace) {
+      installWorkspaceBridge(frame);
+      if (data.action === "ready") {
+        if (initializedWorkspace === frame.contentDocument) return;
+        initializedWorkspace = frame.contentDocument;
+      }
+      void handleWorkspaceAction(frame, data.action, data.payload || {});
     }
     if (String(data.type || "").startsWith("assistant-workspace:")) {
       void handleAssistantMessage(
@@ -483,16 +435,10 @@
     state.frames.workspace = document.getElementById("harness-workspace-frame");
     state.frames.assistant = document.getElementById("harness-assistant-frame");
 
-    state.frames.workspace?.addEventListener("load", () => {
-      installWorkspaceBridge(state.frames.workspace);
-      ensureWorkspaceChildren(state.frames.workspace, 12);
-    });
-    state.frames.assistant?.addEventListener("load", () => {
-      void initAssistant(state.frames.assistant);
-    });
-
-    installWorkspaceBridge(state.frames.workspace);
-    ensureWorkspaceChildren(state.frames.workspace, 12);
-    void initAssistant(state.frames.assistant);
+    state.frames.assistant.addEventListener("load", () =>
+      installAssistantBridge(state.frames.assistant),
+    );
+    state.frames.workspace.src = state.frames.workspace.dataset.src;
+    state.frames.assistant.src = state.frames.assistant.dataset.src;
   });
 })();

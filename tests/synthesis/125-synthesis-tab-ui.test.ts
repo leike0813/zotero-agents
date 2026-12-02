@@ -316,6 +316,7 @@ describe("Synthesis tab UI model", function () {
           : fixture(
               `workbench-${scenario.surface}-surface-snake-case-positive`,
             );
+      const expectedRows = own[scenario.key][scenario.list].length;
       const review = {
         libraryId: 1,
         [scenario.key]:
@@ -381,10 +382,11 @@ describe("Synthesis tab UI model", function () {
           messages(scenario.surface).some(
             (message) =>
               message.payload?.snapshot?.[scenario.key]?.[scenario.visibleList]
-                ?.length === 1,
+                ?.length === expectedRows,
           ),
         );
-        assert.lengthOf(visibleRows(), 1);
+        const initialRows = visibleRows();
+        assert.isAbove(initialRows.length, 0);
         const firstMessageCount = messages(scenario.surface).length;
         for (let round = 0; round < 2; round += 1) {
           const reviewMessageCount = messages("review").length;
@@ -398,7 +400,7 @@ describe("Synthesis tab UI model", function () {
               messages(scenario.surface).length >=
               firstMessageCount + round + 1,
           );
-          assert.lengthOf(visibleRows(), 1);
+          assert.deepEqual(visibleRows(), initialRows);
         }
         assert.deepEqual(
           reads,
@@ -419,7 +421,7 @@ describe("Synthesis tab UI model", function () {
             reads.filter((surface) => surface === scenario.surface).length ===
             (scenario.surface === "index" ? 4 : 2),
         );
-        assert.lengthOf(visibleRows(), 1);
+        assert.deepEqual(visibleRows(), initialRows);
         assert.deepEqual(
           reads,
           scenario.surface === "index"
@@ -6512,6 +6514,168 @@ describe("Synthesis tab UI model", function () {
         ),
       );
     };
+
+    it("keeps an exact 100-result Index on its only page while the trailing batch is pending", async function () {
+      const trailingGate = deferred<void>();
+      const reads: any[] = [];
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      for (let offset = 0; offset < 100; offset += 25) {
+        pages[`library|${offset ? `c${offset}` : ""}`] = {
+          rows: Array.from({ length: 25 }, (_, index) =>
+            indexRow(`1:P${String(offset + index).padStart(3, "0")}`),
+          ),
+          hasMore: true,
+          nextCursor: `c${offset + 25}`,
+          total: 100,
+        };
+      }
+      pages["library|c100"] = {
+        rows: [],
+        hasMore: false,
+        total: 100,
+        gate: trailingGate.promise,
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const snapshot = () =>
+        indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            reads.some((read) => read.cursor === "c100") &&
+            snapshot()?.window?.status === "ready" &&
+            lastIndexRows(workbench).length === 100,
+        );
+        assert.equal(snapshot().window.queryStatus, "loading");
+        assert.equal(snapshot().window.total, 100);
+        assert.isFalse(snapshot().window.hasNext);
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        assert.equal(snapshot().window.number, 1);
+
+        trailingGate.resolve();
+        await waitUntil(() => snapshot()?.window?.queryStatus === "ready");
+        assert.equal(snapshot().window.number, 1);
+        assert.isFalse(snapshot().window.hasNext);
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        assert.equal(snapshot().window.number, 1);
+      } finally {
+        trailingGate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("publishes Index Next when a trailing batch reveals the 101st match", async function () {
+      const trailingGate = deferred<void>();
+      const reads: any[] = [];
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      for (let offset = 0; offset < 100; offset += 25) {
+        pages[`library|${offset ? `c${offset}` : ""}`] = {
+          rows: Array.from({ length: 25 }, (_, index) =>
+            indexRow(`1:P${String(offset + index).padStart(3, "0")}`),
+          ),
+          hasMore: true,
+          nextCursor: `c${offset + 25}`,
+          total: 100,
+        };
+      }
+      pages["library|c100"] = {
+        rows: [indexRow("1:P100")],
+        hasMore: true,
+        nextCursor: "c101",
+        total: 100,
+      };
+      pages["library|c101"] = {
+        rows: [],
+        hasMore: false,
+        total: 100,
+        gate: trailingGate.promise,
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const snapshot = () =>
+        indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            reads.some((read) => read.cursor === "c101") &&
+            snapshot()?.window?.status === "ready" &&
+            lastIndexRows(workbench).length === 100,
+        );
+        assert.equal(snapshot().window.queryStatus, "loading");
+        assert.isTrue(snapshot().window.hasNext);
+
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        assert.equal(snapshot().window.number, 1);
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "loading" &&
+            snapshot().window.queryStatus === "loading" &&
+            lastIndexRows(workbench).length === 1,
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P100"],
+        );
+
+        trailingGate.resolve();
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready" &&
+            snapshot().window.queryStatus === "ready",
+        );
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "first",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 1 &&
+            snapshot().window.status === "ready",
+        );
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready" &&
+            snapshot().window.queryStatus === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P100"],
+        );
+      } finally {
+        trailingGate.resolve();
+        await workbench.cleanup();
+      }
+    });
 
     it("searches beyond the first source window and jumps through globally matching parents", async function () {
       const refs = Array.from(
