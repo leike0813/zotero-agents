@@ -206,6 +206,139 @@ async function createWorkflowRoot(args: {
 }
 
 describe("workflow execution seams", function () {
+  it("settles a submitted step during an open run and reuses its durable receipt", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    let finish!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const barrier = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let writes = 0;
+    let authorized = true;
+    const adapter = {
+      executionRef: "test-open-run/step",
+      authorize: async () => {
+        if (!authorized) throw new Error("revoked");
+        return { step: 1 };
+      },
+      prepare: async (result: string) => ({
+        identity: result,
+        resource: { value: result },
+        discard: async () => {},
+      }),
+      apply: async () => {
+        writes++;
+        started();
+        await barrier;
+        return { status: "succeeded" as const };
+      },
+    };
+    const execution = openWorkflowAgentExecution(adapter);
+    assert.deepEqual((await execution.acquire()).context, { step: 1 });
+    const accepted = await execution.submitResult("validated-result");
+    assert.equal(accepted.status, "accepted");
+    await entered;
+    const duplicate = await execution.submitResult("validated-result");
+    assert.equal(duplicate.submissionId, accepted.submissionId);
+    assert.equal(duplicate.status, "applying");
+    finish();
+    assert.equal((await execution.waitForProcessing())?.nextAction, "complete");
+    const reopened = openWorkflowAgentExecution(adapter);
+    assert.equal(
+      (await reopened.reportFailure("backend exited"))?.status,
+      "succeeded",
+    );
+    assert.equal(
+      (await reopened.submitResult("validated-result")).status,
+      "succeeded",
+    );
+    assert.equal(writes, 1);
+    authorized = false;
+    let denied = false;
+    try {
+      await reopened.getSubmission();
+    } catch {
+      denied = true;
+    }
+    assert.isTrue(denied);
+  });
+
+  it("resumes accepted custody after revalidation and keeps a corrected submission linked to its predecessor", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    let definitionAvailable = false;
+    let sourceAvailable = true;
+    const applied: string[] = [];
+    const adapter = {
+      executionRef: "test-recovery/step",
+      authorize: async (action: string) => {
+        if (action === "apply" && !definitionAvailable)
+          throw new Error("definition unavailable");
+      },
+      prepare: async (value: string) => {
+        if (!sourceAvailable) throw new Error("source removed");
+        return { identity: value, resource: value, discard: async () => {} };
+      },
+      apply: async (value: string) => {
+        applied.push(value);
+        return value === "first"
+          ? {
+              status: "failed" as const,
+              correction: "safe-to-revise" as const,
+              evidence: { effects: "rolled_back" },
+            }
+          : { status: "succeeded" as const };
+      },
+    };
+    const first = openWorkflowAgentExecution(adapter);
+    const accepted = await first.submitResult("first");
+    assert.equal((await first.waitForProcessing())?.nextAction, "needs_user");
+    sourceAvailable = false;
+    definitionAvailable = true;
+    const reopened = openWorkflowAgentExecution(adapter);
+    const failed = await reopened.resumeAccepted();
+    assert.equal(failed?.nextAction, "revise");
+    sourceAvailable = true;
+    const second = await reopened.submitResult("fixed");
+    assert.equal(second.supersedes, accepted.submissionId);
+    await reopened.waitForProcessing();
+    assert.deepEqual(await reopened.submitResult("first"), failed);
+    assert.deepEqual(applied, ["first", "fixed"]);
+  });
+
+  it("preserves an indeterminate write across recovery and subsequent failure reports", async function () {
+    const { openWorkflowAgentExecution, recoverWorkflowAgentExecutions } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    let effects = 0;
+    const execution = openWorkflowAgentExecution({
+      executionRef: "test-unknown/step",
+      authorize: async () => {},
+      prepare: async (value: string) => ({
+        identity: value,
+        resource: value,
+        discard: async () => {},
+      }),
+      apply: async () => {
+        effects++;
+        throw new Error("effect acknowledgment lost");
+      },
+    });
+    await execution.submitResult("result");
+    const unknown = await execution.waitForProcessing();
+    assert.equal(unknown?.status, "outcome_unknown");
+    assert.equal(unknown?.nextAction, "needs_user");
+    recoverWorkflowAgentExecutions();
+    assert.deepEqual(await execution.resumeAccepted(), unknown);
+    assert.deepEqual(
+      await execution.reportFailure("connection closed"),
+      unknown,
+    );
+    assert.equal(effects, 1);
+  });
   for (const sequence of [false, true])
     it(`binds acquisition to SkillRunner ${sequence ? "sequence" : "single"} dispatch and revokes it on submission failure`, async function () {
       let scope: ReturnType<typeof acquisitionScopeFromPermission>;

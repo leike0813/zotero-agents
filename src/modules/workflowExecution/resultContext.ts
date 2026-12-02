@@ -327,6 +327,7 @@ function addNamespacedPathCandidates(args: {
 }
 
 function buildArtifactCandidates(args: {
+  bundleOnly?: boolean;
   rawPath?: unknown;
   fallbackPath?: string;
   workspaceDir: string;
@@ -360,7 +361,9 @@ function buildArtifactCandidates(args: {
     baseEntryPath: args.resultArtifactBasePath,
     rawPath: args.fallbackPath,
   });
-  return candidates;
+  return args.bundleOnly
+    ? candidates.filter((candidate) => candidate.kind === "bundle-entry")
+    : candidates;
 }
 
 async function readLocalArtifact(path: string) {
@@ -371,6 +374,7 @@ async function readLocalArtifact(path: string) {
 }
 
 async function tryReadResultJson(args: {
+  bundleOnly?: boolean;
   runResult?: RunResultLike;
   bundleReader: BundleReader;
   manifest: WorkflowResultManifestLike;
@@ -385,7 +389,11 @@ async function tryReadResultJson(args: {
   }
 
   const resultJsonPath = resolveResultJsonPath(args.runResult);
-  if (resultJsonPath && (await runtimePathExists(resultJsonPath))) {
+  if (
+    !args.bundleOnly &&
+    resultJsonPath &&
+    (await runtimePathExists(resultJsonPath))
+  ) {
     return {
       resultJson: normalizeResultJson(
         await readRuntimeTextFile(resultJsonPath),
@@ -440,6 +448,7 @@ async function tryReadResultJson(args: {
 }
 
 export async function createWorkflowResultContext(args: {
+  bundleOnly?: boolean;
   runResult?: RunResultLike;
   bundleReader: BundleReader;
   manifest: WorkflowResultManifestLike;
@@ -452,6 +461,7 @@ export async function createWorkflowResultContext(args: {
   const resultJsonPath = resolveResultJsonPath(args.runResult);
   const resultArtifactBasePath = resolveResultArtifactBasePath(args.runResult);
   const resolvedResultJson = await tryReadResultJson({
+    bundleOnly: args.bundleOnly,
     runResult: args.runResult,
     bundleReader: args.bundleReader,
     manifest: args.manifest,
@@ -464,6 +474,7 @@ export async function createWorkflowResultContext(args: {
     fallbackPath,
   }) => {
     const candidates = buildArtifactCandidates({
+      bundleOnly: args.bundleOnly,
       rawPath,
       fallbackPath,
       workspaceDir,
@@ -520,6 +531,7 @@ export async function createWorkflowResultContext(args: {
   const resolveArtifactBytes: WorkflowResultContext["resolveArtifactBytes"] =
     async ({ fieldName, rawPath, fallbackPath }) => {
       const candidates = buildArtifactCandidates({
+        bundleOnly: args.bundleOnly,
         rawPath,
         fallbackPath,
         workspaceDir,

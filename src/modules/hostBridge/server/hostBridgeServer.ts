@@ -90,6 +90,7 @@ import {
   type HostBridgeOperationResponse,
 } from "./hostBridgeOperationStore";
 import { recoverHostBridgeAgentRunStoreAfterRestart } from "../workflow/hostBridgeWorkflowAgentRunStore";
+import { recoverWorkflowAgentExecutions } from "../../workflowExecution/workflowAgentExecution";
 import {
   HostBridgePermissionError,
   getHostBridgePermissionProjection,
@@ -161,6 +162,7 @@ import { matchHostBridgeCapabilityRoute } from "./routes/hostBridgeCapabilityRou
 import { matchHostBridgeWorkflowActivityRoute } from "./routes/hostBridgeWorkflowActivityRoutes";
 import { matchHostBridgeFileRoute } from "./routes/hostBridgeFileRoutes";
 import { matchHostBridgeSynthesisRoute } from "./routes/hostBridgeSynthesisRoutes";
+import { resolveHostBridgeExecutionOwner } from "./hostBridgeExecutionOwner";
 
 export { redactHostBridgeToken };
 
@@ -249,6 +251,7 @@ let serverSocketFactory: (port: number, bindMode: HostBridgeBindMode) => any =
   createServerSocket;
 let state: HostBridgeServerState = createEmptyState("idle");
 let startingPromise: Promise<HostBridgeStatusSnapshot> | null = null;
+let recoveredDurableExecutions = false;
 let synthesisClientResolverForTests:
   | (() => SynthesisClient | Promise<SynthesisClient>)
   | undefined = undefined;
@@ -568,6 +571,23 @@ function isOperationReceiptPath(path: string) {
   return path.startsWith("/bridge/v2/operations/");
 }
 
+function isWorkflowAgentRunOperationPath(path: string) {
+  return (
+    path === "/bridge/v2/workflows/agent-run" ||
+    /^\/bridge\/v2\/workflows\/agent-runs\/[^/]+\/(apply|renew|abandon)$/.test(
+      path,
+    )
+  );
+}
+
+function bindOperationDigestToOwner(requestDigest: string, owner: string) {
+  return `${requestDigest}:owner:${owner}`;
+}
+
+function operationDigestMatchesOwner(requestDigest: string, owner: string) {
+  return requestDigest.endsWith(`:owner:${owner}`);
+}
+
 function operationResponseFromRaw(
   raw: RawHttpResponse,
 ): HostBridgeOperationResponse | null {
@@ -666,6 +686,56 @@ function parseConnectionModeHeader(
   return transportContext.peerLocality === "local" && value !== "remote"
     ? "local"
     : "remote";
+}
+
+function resolveExecutionOwnerForRequest(
+  request: HttpRequest,
+  transportContext: HostBridgeTransportContext,
+) {
+  return resolveHostBridgeExecutionOwner({
+    headers: request.headers,
+    expectedToken: state.token,
+    connectionMode: parseConnectionModeHeader(request, transportContext),
+  });
+}
+
+function executionOwnerErrorResponse(error: unknown) {
+  const code = String((error as { code?: unknown })?.code || "").trim();
+  if (
+    code !== "permission_denied" &&
+    code !== "invalid_request" &&
+    code !== "unavailable"
+  ) {
+    return null;
+  }
+  const status =
+    code === "permission_denied" ? 403 : code === "invalid_request" ? 400 : 503;
+  const reason =
+    status === 403
+      ? "Forbidden"
+      : status === 400
+        ? "Bad Request"
+        : "Service Unavailable";
+  const message =
+    code === "permission_denied"
+      ? "Host Bridge execution owner is unavailable"
+      : code === "invalid_request"
+        ? "Host Bridge execution scope is invalid"
+        : "Host Bridge could not verify the execution owner";
+  return response(
+    status,
+    reason,
+    hostBridgeError(
+      code as HostBridgeErrorCode,
+      message,
+      status >= 500
+        ? "internal"
+        : code === "permission_denied"
+          ? "auth"
+          : "validation",
+    ),
+    code as HostBridgeErrorCode,
+  );
 }
 
 function isLoopbackPeerHost(hostRaw: unknown) {
@@ -961,6 +1031,31 @@ async function handleHttpRequestImpl(
         "operation_not_found",
       );
     }
+    if (isWorkflowAgentRunOperationPath(record.path)) {
+      let executionOwner: string;
+      try {
+        executionOwner = await resolveExecutionOwnerForRequest(
+          request,
+          transportContext,
+        );
+      } catch (error) {
+        const ownerErrorResponse = executionOwnerErrorResponse(error);
+        if (ownerErrorResponse) return ownerErrorResponse;
+        throw error;
+      }
+      if (!operationDigestMatchesOwner(record.requestDigest, executionOwner)) {
+        return response(
+          403,
+          "Forbidden",
+          hostBridgeError(
+            "permission_denied",
+            "Host Bridge execution owner is unavailable",
+            "auth",
+          ),
+          "permission_denied",
+        );
+      }
+    }
     const { runtimeInstanceId: _runtimeInstanceId, ...receipt } = record;
     return response(200, "OK", hostBridgeOk(receipt));
   }
@@ -995,6 +1090,8 @@ async function handleHttpRequestImpl(
     matchHostBridgeWorkflowActivityRoute(request, {
       respond: response,
       getPermissionScope: () => parsePermissionScopeHeader(request),
+      getExecutionOwner: () =>
+        resolveExecutionOwnerForRequest(request, transportContext),
       permissionErrorResponse,
     }) ||
     matchHostBridgeSynthesisRoute(request, {
@@ -1062,7 +1159,7 @@ async function handleHttpRequestImpl(
         "invalid_operation_id",
       );
     }
-    const requestDigest = await hostBridgeOperationRequestDigest(
+    let requestDigest = await hostBridgeOperationRequestDigest(
       request,
       transportContext,
     );
@@ -1077,6 +1174,20 @@ async function handleHttpRequestImpl(
         ),
         "internal_error",
       );
+    }
+    if (isWorkflowAgentRunOperationPath(request.path)) {
+      let executionOwner: string;
+      try {
+        executionOwner = await resolveExecutionOwnerForRequest(
+          request,
+          transportContext,
+        );
+      } catch (error) {
+        const ownerErrorResponse = executionOwnerErrorResponse(error);
+        if (ownerErrorResponse) return ownerErrorResponse;
+        throw error;
+      }
+      requestDigest = bindOperationDigestToOwner(requestDigest, executionOwner);
     }
     const reservation = reserveHostBridgeOperation({
       operationId,
@@ -1555,8 +1666,13 @@ async function publishWellKnownProfileAfterListen(args: {
 }
 
 async function startServer() {
-  recoverHostBridgeOperationStoreAfterRestart();
-  recoverHostBridgeAgentRunStoreAfterRestart();
+  // Rebinding the socket leaves in-flight package hooks running in this process.
+  if (!recoveredDurableExecutions) {
+    recoverHostBridgeOperationStoreAfterRestart();
+    recoverWorkflowAgentExecutions();
+    recoverHostBridgeAgentRunStoreAfterRestart();
+    recoveredDurableExecutions = true;
+  }
   const config = resolveHostBridgeStartConfig();
   updateState({
     status: "starting",
@@ -1826,6 +1942,7 @@ export function getHostBridgeServerStatus(): HostBridgeStatusSnapshot {
 }
 
 export function resetHostBridgeServerForTests() {
+  recoveredDurableExecutions = false;
   void shutdownHostBridgeServer();
   supervisorEnabled = false;
   controlledShutdown = false;

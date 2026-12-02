@@ -37,6 +37,21 @@ import {
   type SequenceStepRunState,
 } from "../../workflowExecution/sequenceStateStore";
 import { createLocalizedMessageFormatter } from "../../workflowExecution/messageFormatter";
+import { scanPluginSkillRegistry } from "../../workflow/catalog/pluginSkillRegistry";
+import {
+  openWorkflowAgentExecution,
+  getWorkflowExecutionReceiptForRecovery,
+  type WorkflowExecutionReceipt,
+} from "../../workflowExecution/workflowAgentExecution";
+import {
+  stageWorkflowSubmissionBundle,
+  verifyWorkflowSubmissionBundle,
+} from "../../workflowExecution/managedSubmissionBundle";
+import {
+  buildWorkflowExecutionBinding,
+  bindWorkflowInputFiles,
+  validateWorkflowSubmissionResult,
+} from "./hostBridgeWorkflowExecutionBinding";
 import { buildWorkflowSettingsUiDescriptor } from "../../workflow/settings/workflowSettings";
 import {
   assertRequiredWorkflowParameters,
@@ -61,6 +76,7 @@ import {
 } from "./hostBridgeWorkflowAgentRun";
 import {
   acquireHostBridgeAgentRunApplyLease,
+  resolveAcceptedAgentBatchStep,
   abandonHostBridgeAgentRunRecord,
   createHostBridgeAgentRunRecord,
   finishHostBridgeAgentRunRecord,
@@ -68,11 +84,13 @@ import {
   getHostBridgeAgentRunApplyReceipt,
   getHostBridgeAgentRunRecord,
   hasCompleteHostBridgeWorkflowSelection,
-  recordHostBridgeAgentRunApplyReceipt,
+  projectAcceptedAgentBatch,
   releaseHostBridgeAgentRunApplyLease,
   renewHostBridgeAgentRunRecord,
+  resumeAcceptedHostBridgeAgentRunRecord,
   sealHostBridgeAgentRunRecord,
   type HostBridgeAgentRunPreparedRequest,
+  type HostBridgeAgentRunRecord,
 } from "./hostBridgeWorkflowAgentRunStore";
 import type { SelectionContext } from "../../selectionContext";
 import type {
@@ -87,7 +105,6 @@ import {
   executeApplyResult,
   executeBuildRequests,
 } from "../../../workflows/runtime";
-import { ZipBundleReader } from "../../../workflows/zipBundleReader";
 import { projectWorkflowManifestContract } from "../../../workflows/manifestContract";
 import {
   createHostBridgeWorkflowResourceApi,
@@ -227,15 +244,18 @@ export type HostBridgeWorkflowAgentRunRequest = {
 
 export type HostBridgeWorkflowAgentApplyRequest = {
   results?: unknown;
+  resumeAccepted?: unknown;
 };
 
-export type HostBridgeWorkflowAgentApplyResultRef = {
-  agentRequestId: string;
-  bundle: {
-    kind: "local_path";
-    path: string;
-  };
-};
+export type HostBridgeWorkflowAgentApplyResultRef =
+  | {
+      agentRequestId: string;
+      bundle: {
+        kind: "local_path";
+        path: string;
+      };
+    }
+  | { agentRequestId: string; result: unknown };
 
 export type HostBridgeWorkflowAgentApplyResult = {
   agentRunId: string;
@@ -257,7 +277,7 @@ export type HostBridgeWorkflowAgentApplyResult = {
     error?: string;
   }>;
   warnings: string[];
-  stateChange: "unchanged" | "changed";
+  stateChange: "unchanged" | "changed" | "unknown";
   handleConsumption: "consumed";
 };
 
@@ -1502,6 +1522,7 @@ function buildAgentRunPreparedRequests(args: {
 
 export async function buildHostBridgeWorkflowAgentRun(args: {
   payload: HostBridgeWorkflowAgentRunRequest;
+  getExecutionOwner: () => Promise<string>;
 }): Promise<HostBridgeWorkflowAgentRunResult> {
   const { plan, workflow } = await prepareHostBridgeWorkflowAgentRun(
     args.payload,
@@ -1526,22 +1547,42 @@ export async function buildHostBridgeWorkflowAgentRun(args: {
     selectionContext,
     preparedRequests,
   });
+  const inputFiles = await bindWorkflowInputFiles(preparedHandoff.bundleFiles);
+  const registry = await scanPluginSkillRegistry();
+  for (const request of preparedHandoff.preparedRequests) {
+    request.definitionBinding = await buildWorkflowExecutionBinding(
+      workflow,
+      request,
+      inputFiles,
+      registry,
+    );
+  }
   const record = createHostBridgeAgentRunRecord({
+    inputFiles,
+    executionOwner: await args.getExecutionOwner(),
     workflowId: workflow.manifest.id,
     selection: plan.selection,
     requests: preparedHandoff.preparedRequests,
   });
-  return buildHostBridgeWorkflowAgentRunHandoff({
-    agentRunId: record.agentRunId,
-    expiresAt: record.expiresAt,
-    workflow,
-    selection: plan.selection,
-    selectionContext,
-    applyStatus,
-    preparedRequests: preparedHandoff.preparedRequests,
-    selectedFiles: preparedHandoff.selectedFiles,
-    bundleFiles: preparedHandoff.bundleFiles,
-  });
+  try {
+    const handoff = await buildHostBridgeWorkflowAgentRunHandoff({
+      agentRunId: record.agentRunId,
+      expiresAt: record.expiresAt,
+      workflow,
+      selection: plan.selection,
+      selectionContext,
+      applyStatus,
+      preparedRequests: record.requests,
+      selectedFiles: preparedHandoff.selectedFiles,
+      bundleFiles: inputFiles,
+      registry,
+    });
+    assertExecutionOwner(record, await args.getExecutionOwner());
+    return handoff;
+  } catch (error) {
+    abandonHostBridgeAgentRunRecord(record.agentRunId);
+    throw error;
+  }
 }
 
 function parseAgentApplyResults(
@@ -1562,6 +1603,17 @@ function parseAgentApplyResults(
         );
       }
       const agentRequestId = normalizeString(entry.agentRequestId);
+      if (
+        agentRequestId &&
+        Object.prototype.hasOwnProperty.call(entry, "result")
+      ) {
+        if ("bundle" in entry)
+          throw codedWorkflowValidationError(
+            "invalid_agent_run_apply_request",
+            "Choose one result source",
+          );
+        return { agentRequestId, result: entry.result };
+      }
       const bundle = isObject(entry.bundle) ? entry.bundle : {};
       const kind = normalizeString(bundle.kind);
       const path = normalizeString(bundle.path);
@@ -1602,17 +1654,6 @@ function codedAgentApplyError(
   return error;
 }
 
-function bundlePathLooksZip(bundlePath: string) {
-  return bundlePath.toLowerCase().endsWith(".zip");
-}
-
-function createAgentApplyBundleReader(bundlePath: string): BundleReader {
-  if (bundlePathLooksZip(bundlePath)) {
-    return new ZipBundleReader(bundlePath);
-  }
-  return createDirectoryBundleReader(bundlePath);
-}
-
 async function readRequiredBundleJson(args: {
   bundleReader: BundleReader;
   entryPath: string;
@@ -1643,12 +1684,19 @@ async function validateAgentApplyBundle(args: {
   bundleReader: BundleReader;
   prepared: HostBridgeAgentRunPreparedRequest;
 }) {
-  await readRequiredBundleJson({
+  const result = await readRequiredBundleJson({
     bundleReader: args.bundleReader,
     entryPath: args.prepared.resultJsonPath,
     errorCode: "invalid_bundle",
   });
   const manifestPath = `bundle/${args.prepared.namespace}/manifest.json`;
+  if (!args.prepared.definitionBinding)
+    throw codedAgentApplyError("conflict", "Missing bound workflow contract");
+  await validateWorkflowSubmissionResult(
+    args.prepared.definitionBinding,
+    result,
+    args.bundleReader,
+  );
   const manifest = await readRequiredBundleJson({
     bundleReader: args.bundleReader,
     entryPath: manifestPath,
@@ -1688,271 +1736,491 @@ async function requestAgentRunApplyPermission(args: {
   });
 }
 
+function assertExecutionOwner(
+  record: HostBridgeAgentRunRecord,
+  owner: string | undefined,
+) {
+  if (!owner || !record.executionOwner || record.executionOwner !== owner) {
+    throw codedAgentApplyError(
+      "permission_denied",
+      "Execution belongs to a different or unavailable assignment",
+    );
+  }
+}
+
+async function requireBoundWorkflow(
+  record: HostBridgeAgentRunRecord,
+  prepared: HostBridgeAgentRunPreparedRequest,
+  batch?: {
+    files: Awaited<ReturnType<typeof bindWorkflowInputFiles>>;
+    registry: Awaited<ReturnType<typeof scanPluginSkillRegistry>>;
+  },
+) {
+  const workflow = getWorkflowById(record.workflowId);
+  if (!workflow || !prepared.definitionBinding) {
+    throw codedAgentApplyError(
+      "unavailable",
+      "The assigned workflow definition is unavailable",
+    );
+  }
+  const paths = new Set(
+    prepared.definitionBinding.inputs.map((file) => file.path),
+  );
+  const files =
+    batch?.files ??
+    (await bindWorkflowInputFiles(
+      (record.inputFiles || []).filter((file) => paths.has(file.bundlePath)),
+    ));
+  const current = await buildWorkflowExecutionBinding(
+    workflow,
+    prepared,
+    files,
+    batch?.registry,
+  );
+  if (JSON.stringify(current) !== JSON.stringify(prepared.definitionBinding)) {
+    throw codedAgentApplyError(
+      "conflict",
+      "The assigned workflow definition or inputs changed",
+    );
+  }
+  return workflow;
+}
+
+async function applyManagedAgentBundle(
+  path: string,
+  workflow: LoadedWorkflow,
+  prepared: HostBridgeAgentRunPreparedRequest,
+) {
+  const bundleReader = createDirectoryBundleReader(path);
+  const warnings: string[] = [];
+  const runResult = {
+    status: "succeeded",
+    requestId: prepared.agentRequestId,
+    resultJsonPath: prepared.resultJsonPath,
+    resultArtifactBasePath: `result/${prepared.namespace}`,
+    workspaceDir: path,
+    bundleDir: path,
+    responseJson: {
+      provider: "agent-run",
+      namespace: prepared.namespace,
+      resultJsonPath: prepared.resultJsonPath,
+    },
+  };
+  const resultContext = await createWorkflowResultContext({
+    bundleOnly: true,
+    runResult,
+    bundleReader,
+    manifest: workflow.manifest,
+  });
+  await executeApplyResult({
+    workflow,
+    parent: resolveTargetParentRefFromRequest(prepared.request),
+    bundleReader,
+    resultContext,
+    request: prepared.request,
+    runResult,
+  });
+  // Feedback follows the business write. Its failure cannot revoke successful apply.
+  try {
+    await collectSkillRunFeedbackSidecar({
+      workflow,
+      request: prepared.request,
+      runResult,
+      resultContext,
+      bundleReader,
+      jobId: prepared.agentRequestId,
+    });
+  } catch (error) {
+    warnings.push(String(error));
+  }
+  warnings.push(
+    ...resultContext.warnings.map(
+      (warning) => `${warning.code}: ${warning.message}`,
+    ),
+  );
+  return {
+    status: "succeeded" as const,
+    evidence: { warnings, errorCount: resultContext.errors.length },
+  };
+}
+
+type StagedAgentBundle = Awaited<
+  ReturnType<typeof stageWorkflowSubmissionBundle>
+>;
+
+async function prepareAgentSubmission(
+  result: HostBridgeWorkflowAgentApplyResultRef,
+  prepared: HostBridgeAgentRunPreparedRequest,
+) {
+  const bundle = await stageWorkflowSubmissionBundle(
+    "bundle" in result
+      ? result.bundle.path
+      : { inlineJson: JSON.stringify(result.result) },
+    prepared.resultJsonPath,
+  );
+  try {
+    await validateAgentApplyBundle({
+      bundleReader: createDirectoryBundleReader(bundle.path),
+      prepared,
+    });
+    return bundle;
+  } catch (error) {
+    await bundle.dispose();
+    throw error;
+  }
+}
+
+async function runAcceptedAgentBatch(
+  record: HostBridgeAgentRunRecord,
+  getOwner: () => Promise<string>,
+  recovery: boolean,
+) {
+  const { agentRunId, workflowId } = record;
+  const batch = record.acceptedBatch!;
+  const diagnostics = new Map<string, string>();
+  const warnings: string[] = [];
+  const ids = Object.keys(batch.identities);
+  const requests = new Map(
+    record.requests.map((req) => [req.agentRequestId, req]),
+  );
+  for (const id of ids) {
+    if (
+      recovery &&
+      !["accepted", "not_started"].includes(
+        resolveAcceptedAgentBatchStep(record, id).status,
+      )
+    )
+      continue;
+    const prepared = requests.get(id)!;
+    const ref = prepared.executionRef!;
+    const path = batch.paths[id];
+    let boundWorkflow: LoadedWorkflow;
+    const execution = openWorkflowAgentExecution({
+      executionRef: ref,
+      authorize: async (action) => {
+        if (action === "apply") {
+          boundWorkflow = await requireBoundWorkflow(record, prepared);
+          const selectionContext = await buildSelectionContext(
+            selectionRefsForSelection(record.selection),
+          );
+          const status = await evaluateAgentRunApplyStatus({
+            workflow: boundWorkflow,
+            selectionContext,
+          });
+          if (!status.allowed)
+            throw codedAgentApplyError("apply_not_allowed", status.message);
+        }
+        const owner = await getOwner();
+        const live = getHostBridgeAgentRunRecord(agentRunId);
+        if (!live)
+          throw codedAgentApplyError("agent_run_expired", "Execution expired");
+        assertExecutionOwner(live, owner);
+        if (
+          action !== "get_submission" &&
+          (live.state !== "applying" ||
+            live.acceptedBatch?.identities[id] !== batch.identities[id])
+        ) {
+          throw codedAgentApplyError(
+            "permission_denied",
+            "Execution has no active apply grant",
+          );
+        }
+        return {
+          executionRef: ref,
+          workflowId,
+          request: prepared.request,
+          binding: prepared.definitionBinding,
+        };
+      },
+      prepare: async () => ({
+        identity: batch.identities[id],
+        resource: { kind: "managed-bundle" as const, path },
+        // The sealed batch already owns this copy.
+        discard: async () => {},
+      }),
+      apply: (resource) =>
+        applyManagedAgentBundle(resource.path, boundWorkflow, prepared),
+    });
+    let receipt: WorkflowExecutionReceipt | undefined;
+    let diagnostic: string | undefined;
+    try {
+      receipt = await execution.getSubmission();
+      if (receipt?.status === "accepted" || !receipt) {
+        if (recovery) {
+          // Verify the protected bytes before resuming a write the Host knows never started.
+          await verifyWorkflowSubmissionBundle(
+            path,
+            prepared.resultJsonPath,
+            batch.identities[id],
+          );
+        }
+        if (receipt) receipt = await execution.resumeAccepted();
+        else {
+          await execution.submitResult(undefined);
+          receipt = await execution.waitForProcessing();
+        }
+      }
+    } catch (error) {
+      diagnostic = String(error);
+      receipt = getWorkflowExecutionReceiptForRecovery(ref);
+    }
+    if (diagnostic) diagnostics.set(id, diagnostic);
+    if (receipt?.status === "succeeded") {
+      try {
+        await execution.releaseConsumedResult();
+      } catch (error) {
+        warnings.push(String(error));
+      }
+    }
+  }
+  const { outcome, applyReceipt, batchResult } = projectAcceptedAgentBatch(
+    record,
+    diagnostics,
+    warnings,
+  );
+  if (
+    !finishHostBridgeAgentRunRecord({
+      agentRunId,
+      outcome,
+      batchResult,
+      receipt: applyReceipt,
+    })
+  ) {
+    throw codedAgentApplyError(
+      "conflict",
+      "Batch receipt changed during apply",
+    );
+  }
+  assertExecutionOwner(record, await getOwner());
+  return batchResult;
+}
+
+function pendingAgentBatch(record: HostBridgeAgentRunRecord): never {
+  const receipt = getHostBridgeAgentRunApplyReceipt(record.agentRunId);
+  throw codedAgentApplyError(
+    "agent_run_submission_pending",
+    "Read the durable submission receipt",
+    {
+      status: receipt?.status,
+      stateChange: receipt?.stateChange,
+      handleConsumption: receipt?.handleConsumption,
+      receiptUrl: `/bridge/v2/workflows/agent-runs/${encodeURIComponent(record.agentRunId)}/apply`,
+    },
+  );
+}
+
 export async function applyHostBridgeWorkflowAgentRun(args: {
   agentRunId: string;
   payload: HostBridgeWorkflowAgentApplyRequest;
   scope?: HostBridgePermissionScope | null;
+  getExecutionOwner?: () => Promise<string>;
 }): Promise<HostBridgeWorkflowAgentApplyResult> {
   const agentRunId = normalizeString(args.agentRunId);
-  const results = parseAgentApplyResults(args.payload);
-  const expired = getExpiredHostBridgeAgentRunRecord(agentRunId);
-  if (expired) {
-    throw codedAgentApplyError("agent_run_expired", "agent-run has expired", {
-      agentRunId,
-    });
-  }
   const record = getHostBridgeAgentRunRecord(agentRunId);
   if (!record) {
-    throw codedAgentApplyError("agent_run_not_found", "agent-run not found", {
-      agentRunId,
-    });
-  }
-  if (record.sealedAt) {
+    const expired = getExpiredHostBridgeAgentRunRecord(agentRunId);
+    if (expired)
+      assertExecutionOwner(expired, await args.getExecutionOwner?.());
     throw codedAgentApplyError(
-      "agent_run_already_consumed",
-      "agent-run has already been consumed",
+      expired ? "agent_run_expired" : "agent_run_not_found",
+      "Agent-run is unavailable",
       { agentRunId },
     );
   }
   if (!hasCompleteHostBridgeWorkflowSelection(record.selection)) {
     throw codedAgentApplyError(
       "agent_run_selection_incomplete",
-      "agent-run selection does not contain complete portable refs",
-      { agentRunId },
+      "Agent-run selection lacks complete portable refs",
     );
   }
-  const workflow = getWorkflowById(record.workflowId);
-  if (!workflow) {
-    throw codedAgentApplyError("workflow_not_found", "workflow not found", {
-      workflowId: record.workflowId,
-    });
-  }
-
-  const preparedById = new Map(
-    record.requests.map((request) => [request.agentRequestId, request]),
-  );
-  for (const result of results) {
-    if (!preparedById.has(result.agentRequestId)) {
-      throw codedAgentApplyError(
-        "unknown_request",
-        "agent-run apply result references an unknown request",
-        { agentRequestId: result.agentRequestId },
-      );
-    }
-  }
-
-  const lease = acquireHostBridgeAgentRunApplyLease(agentRunId);
-  if (!lease) {
+  const getOwner = args.getExecutionOwner;
+  if (!getOwner)
     throw codedAgentApplyError(
-      record.state === "applying" || record.sealedAt
-        ? "agent_run_already_consumed"
-        : "agent_run_lifecycle_conflict",
-      "agent-run is not available for apply",
-      { agentRunId, state: record.state },
+      "permission_denied",
+      "Authenticated execution owner required",
     );
-  }
+  assertExecutionOwner(record, await getOwner());
+  if (record.state === "abandoned")
+    throw codedAgentApplyError(
+      "agent_run_lifecycle_conflict",
+      "This assignment was abandoned",
+    );
+  if (record.sealedAt && !record.acceptedBatch)
+    throw codedAgentApplyError(
+      "agent_run_already_consumed",
+      "Agent-run has already been consumed",
+    );
 
-  const preflight = [] as Array<{
-    result: HostBridgeWorkflowAgentApplyResultRef;
-    prepared: HostBridgeAgentRunPreparedRequest;
-    bundleReader: BundleReader;
-  }>;
-  let permission: HostBridgePermissionDecision;
-  try {
+  const workflow = getWorkflowById(record.workflowId);
+  async function checkApplyAllowed() {
+    if (!workflow)
+      throw codedAgentApplyError(
+        "workflow_not_found",
+        "Assigned workflow is unavailable",
+      );
     const selectionContext = await buildSelectionContext(
-      selectionRefsForSelection(record.selection),
+      selectionRefsForSelection(record!.selection),
     );
-    const applyStatus = await evaluateAgentRunApplyStatus({
+    const status = await evaluateAgentRunApplyStatus({
       workflow,
       selectionContext,
     });
-    if (!applyStatus.allowed) {
+    if (!status.allowed)
+      throw codedAgentApplyError("apply_not_allowed", status.message, {
+        reasonCode: status.reasonCode,
+      });
+    return workflow;
+  }
+  if (args.payload?.resumeAccepted === true) {
+    if (Object.keys(args.payload).length !== 1 || !record.acceptedBatch)
       throw codedAgentApplyError(
-        "apply_not_allowed",
-        applyStatus.message ||
-          "workflow agent-run apply is not currently allowed",
-        { reasonCode: applyStatus.reasonCode },
+        "invalid_agent_run_apply_request",
+        "Recovery requires a previously accepted batch",
       );
-    }
-    for (const result of results) {
-      const prepared = preparedById.get(result.agentRequestId)!;
-      const bundleReader = createAgentApplyBundleReader(result.bundle.path);
-      preflight.push({ result, prepared, bundleReader });
-      await validateAgentApplyBundle({ bundleReader, prepared });
-    }
-    recordHostBridgeAgentRunApplyReceipt(agentRunId, {
-      agentRunId,
-      workflowId: record.workflowId,
-      status: "preflight",
-      stateChange: "unchanged",
-      handleConsumption: "unconsumed",
-      recoverable: true,
-      results: [],
-    });
-    permission = await requestAgentRunApplyPermission({
-      workflow,
-      resultCount: results.length,
+    if (record.state === "applying") pendingAgentBatch(record);
+    const bound = await checkApplyAllowed();
+    await requestAgentRunApplyPermission({
+      workflow: bound,
+      resultCount: Object.keys(record.acceptedBatch.identities).length,
       scope: args.scope,
     });
-  } catch (error) {
-    await Promise.allSettled(
-      preflight.map(({ bundleReader }) => bundleReader.dispose?.()),
-    );
-    releaseHostBridgeAgentRunApplyLease(agentRunId);
-    throw error;
+    assertExecutionOwner(record, await getOwner());
+    const resumed = resumeAcceptedHostBridgeAgentRunRecord(agentRunId);
+    if (!resumed) {
+      if (record.batchResult) return record.batchResult;
+      pendingAgentBatch(record);
+    }
+    return runAcceptedAgentBatch(resumed, getOwner, true);
   }
-  if (!sealHostBridgeAgentRunRecord(agentRunId)) {
-    await Promise.allSettled(
-      preflight.map(({ bundleReader }) => bundleReader.dispose?.()),
-    );
-    releaseHostBridgeAgentRunApplyLease(agentRunId);
-    throw codedAgentApplyError(
-      "agent_run_already_consumed",
-      "agent-run apply lease was lost before write-back",
-      { agentRunId },
-    );
-  }
-  recordHostBridgeAgentRunApplyReceipt(agentRunId, {
-    agentRunId,
-    workflowId: record.workflowId,
-    status: "applying",
-    stateChange: "unchanged",
-    handleConsumption: "consumed",
-    recoverable: false,
-    results: [],
+  const results = parseAgentApplyResults(args.payload);
+  const requests = new Map(
+    record.requests.map((request) => [request.agentRequestId, request]),
+  );
+  const submitted = new Set<string>();
+  const units = results.map((result) => {
+    const prepared = requests.get(result.agentRequestId);
+    if (!prepared)
+      throw codedAgentApplyError("unknown_request", "Unknown assigned request");
+    if (submitted.has(result.agentRequestId))
+      throw codedAgentApplyError(
+        "invalid_agent_run_apply_request",
+        "Repeated request in batch",
+      );
+    submitted.add(result.agentRequestId);
+    if (!prepared.executionRef || !prepared.definitionBinding)
+      throw codedAgentApplyError(
+        "conflict",
+        "This handoff requires a new execution",
+      );
+    return { prepared, result };
   });
-
-  const appliedAt = new Date().toISOString();
-  const perRequest: HostBridgeWorkflowAgentApplyResult["results"] = [];
-  const warnings: string[] = [];
-  let succeeded = 0;
-  let failed = 0;
-  for (const { result, prepared, bundleReader } of preflight) {
-    try {
-      const workspaceDir =
-        typeof bundleReader.getExtractedDir === "function"
-          ? await bundleReader.getExtractedDir()
-          : result.bundle.path;
-      const runResult = {
-        status: "succeeded",
-        backendStatus: "succeeded",
-        requestId: prepared.agentRequestId,
-        resultJsonPath: prepared.resultJsonPath,
-        resultArtifactBasePath: `result/${prepared.namespace}`,
-        workspaceDir,
-        bundleDir: workspaceDir,
-        responseJson: {
-          provider: "agent-run",
-          namespace: prepared.namespace,
-          resultJsonPath: prepared.resultJsonPath,
-        },
-      };
-      const resultContext = await createWorkflowResultContext({
-        runResult,
-        bundleReader,
-        manifest: workflow.manifest,
-      });
-      const parent = resolveTargetParentRefFromRequest(prepared.request);
-      await executeApplyResult({
-        workflow,
-        parent,
-        bundleReader,
-        resultContext,
-        request: prepared.request,
-        runResult,
-      });
-      await collectSkillRunFeedbackSidecar({
-        workflow,
-        request: prepared.request,
-        runResult,
-        resultContext,
-        bundleReader,
-        jobId: prepared.agentRequestId,
-      });
-      if (resultContext.warnings.length > 0) {
-        warnings.push(
-          ...resultContext.warnings.map(
-            (warning) =>
-              `${prepared.agentRequestId}: ${warning.code}: ${warning.message}`,
+  const staged = new Map<string, StagedAgentBundle>();
+  let leased = false;
+  try {
+    if (!record.acceptedBatch) {
+      await checkApplyAllowed();
+      const paths = new Set(
+        units.flatMap(({ prepared }) =>
+          prepared.definitionBinding!.inputs.map((file) => file.path),
+        ),
+      );
+      const batch = {
+        files: await bindWorkflowInputFiles(
+          (record.inputFiles || []).filter((file) =>
+            paths.has(file.bundlePath),
           ),
+        ),
+        registry: await scanPluginSkillRegistry(),
+      };
+      for (const { prepared } of units)
+        await requireBoundWorkflow(record, prepared, batch);
+    }
+    for (const { result, prepared } of units) {
+      staged.set(
+        result.agentRequestId,
+        await prepareAgentSubmission(result, prepared),
+      );
+    }
+    const owner = await getOwner();
+    const current = getHostBridgeAgentRunRecord(agentRunId);
+    if (!current)
+      throw codedAgentApplyError("agent_run_expired", "Execution expired");
+    assertExecutionOwner(current, owner);
+    const identities = Object.fromEntries(
+      Array.from(staged, ([id, bundle]) => [id, bundle.identity]),
+    );
+    if (current.acceptedBatch) {
+      const accepted = current.acceptedBatch.identities;
+      if (
+        Object.keys(accepted).length !== staged.size ||
+        Object.entries(identities).some(
+          ([id, identity]) => accepted[id] !== identity,
+        )
+      ) {
+        throw codedAgentApplyError(
+          "conflict",
+          "This attempt already has a different submission",
         );
       }
-      succeeded += 1;
-      perRequest.push({
-        agentRequestId: prepared.agentRequestId,
-        requestIndex: prepared.requestIndex,
-        namespace: prepared.namespace,
-        succeeded: true,
-        warningCount: resultContext.warnings.length,
-        errorCount: resultContext.errors.length,
-      });
-    } catch (error) {
-      failed += 1;
-      const message =
-        error instanceof Error ? error.message : String(error || "");
-      perRequest.push({
-        agentRequestId: prepared.agentRequestId,
-        requestIndex: prepared.requestIndex,
-        namespace: prepared.namespace,
-        succeeded: false,
-        warningCount: 0,
-        errorCount: 1,
-        error: message,
-      });
-    } finally {
-      try {
-        await bundleReader.dispose?.();
-      } catch (error) {
-        warnings.push(`${prepared.agentRequestId}: ${String(error)}`);
-      }
+      if (current.batchResult) return current.batchResult;
+      pendingAgentBatch(current);
     }
+    if (!acquireHostBridgeAgentRunApplyLease(agentRunId))
+      throw codedAgentApplyError(
+        "agent_run_lifecycle_conflict",
+        "Batch is awaiting admission",
+      );
+    leased = true;
+    const bound = await checkApplyAllowed();
+    const permission = await requestAgentRunApplyPermission({
+      workflow: bound,
+      resultCount: units.length,
+      scope: args.scope,
+    });
+    assertExecutionOwner(record, await getOwner());
+    const paths = Object.fromEntries(
+      Array.from(staged, ([id, bundle]) => [id, bundle.path]),
+    );
+    const sealed = sealHostBridgeAgentRunRecord(
+      agentRunId,
+      {
+        agentRunId,
+        workflowId: record.workflowId,
+        recoverable: false,
+        handleConsumption: "consumed",
+        status: "applying",
+        stateChange: "unchanged",
+        results: units.map(({ prepared }) => ({
+          agentRequestId: prepared.agentRequestId,
+          status: "pending",
+        })),
+      },
+      { identities, paths, appliedAt: new Date().toISOString(), permission },
+    );
+    if (!sealed)
+      throw codedAgentApplyError(
+        "agent_run_lifecycle_conflict",
+        "Batch admission expired",
+      );
+    leased = false;
+    staged.clear(); // The sealed record owns every path, including requests waiting for their turn.
+    return await runAcceptedAgentBatch(sealed, getOwner, false);
+  } finally {
+    if (leased) releaseHostBridgeAgentRunApplyLease(agentRunId);
+    await Promise.allSettled(
+      Array.from(staged.values(), (bundle) => bundle.dispose()),
+    );
   }
-
-  const receiptStatus =
-    failed === 0 ? "succeeded" : succeeded > 0 ? "partial" : "failed";
-  finishHostBridgeAgentRunRecord({
-    agentRunId,
-    outcome: receiptStatus,
-    ...(failed > 0 ? { error: `${failed} apply-back request(s) failed` } : {}),
-  });
-  recordHostBridgeAgentRunApplyReceipt(agentRunId, {
-    agentRunId,
-    workflowId: record.workflowId,
-    status: receiptStatus,
-    stateChange: succeeded > 0 ? "changed" : "unchanged",
-    handleConsumption: "consumed",
-    recoverable: false,
-    results: perRequest.map((entry) => ({
-      agentRequestId: entry.agentRequestId,
-      status: entry.succeeded ? "succeeded" : "failed",
-      ...(entry.error ? { error: entry.error } : {}),
-      ...(!entry.succeeded
-        ? {
-            safeNextAction:
-              "Inspect this receipt before preparing a new agent run.",
-          }
-        : {}),
-    })),
-  });
-
-  return {
-    agentRunId,
-    workflowId: record.workflowId,
-    appliedAt,
-    permission,
-    summary: {
-      total: results.length,
-      succeeded,
-      failed,
-    },
-    results: perRequest,
-    warnings,
-    stateChange: succeeded > 0 ? "changed" : "unchanged",
-    handleConsumption: "consumed",
-  };
 }
 
-export function getHostBridgeWorkflowAgentRunApplyReceipt(agentRunId: string) {
+export function getHostBridgeWorkflowAgentRunApplyReceipt(
+  agentRunId: string,
+  owner?: string,
+) {
+  const record =
+    getHostBridgeAgentRunRecord(agentRunId) ||
+    getExpiredHostBridgeAgentRunRecord(agentRunId);
+  if (record?.executionOwner) assertExecutionOwner(record, owner);
   return getHostBridgeAgentRunApplyReceipt(normalizeString(agentRunId));
 }
 
@@ -1976,6 +2244,7 @@ function projectAgentRunLifecycle(
 function changeHostBridgeWorkflowAgentRunLifecycle(
   agentRunIdInput: string,
   action: "renew" | "abandon",
+  owner?: string,
 ) {
   const agentRunId = normalizeString(agentRunIdInput);
   const existing =
@@ -1986,6 +2255,7 @@ function changeHostBridgeWorkflowAgentRunLifecycle(
       agentRunId,
     });
   }
+  assertExecutionOwner(existing, owner);
   const updated =
     action === "renew"
       ? renewHostBridgeAgentRunRecord(agentRunId)
@@ -2000,12 +2270,22 @@ function changeHostBridgeWorkflowAgentRunLifecycle(
   return projectAgentRunLifecycle(updated);
 }
 
-export function renewHostBridgeWorkflowAgentRun(agentRunId: string) {
-  return changeHostBridgeWorkflowAgentRunLifecycle(agentRunId, "renew");
+export function renewHostBridgeWorkflowAgentRun(
+  agentRunId: string,
+  owner?: string,
+) {
+  return changeHostBridgeWorkflowAgentRunLifecycle(agentRunId, "renew", owner);
 }
 
-export function abandonHostBridgeWorkflowAgentRun(agentRunId: string) {
-  return changeHostBridgeWorkflowAgentRunLifecycle(agentRunId, "abandon");
+export function abandonHostBridgeWorkflowAgentRun(
+  agentRunId: string,
+  owner?: string,
+) {
+  return changeHostBridgeWorkflowAgentRunLifecycle(
+    agentRunId,
+    "abandon",
+    owner,
+  );
 }
 
 async function evaluateAgentRunApplyStatus(args: {

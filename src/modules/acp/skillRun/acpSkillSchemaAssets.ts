@@ -254,7 +254,7 @@ function formatMetaSchemaErrors(args: {
   );
 }
 
-function compileAndValidate(args: {
+export function validateSkillSchemaInstance(args: {
   schema: Record<string, unknown>;
   payload: Record<string, unknown>;
   prefix: string;
@@ -365,7 +365,7 @@ export async function validateAcpSkillRunRequestAgainstSchemas(args: {
           }
         }
         errors.push(
-          ...compileAndValidate({
+          ...validateSkillSchemaInstance({
             schema,
             payload: inputContext,
             prefix: "input validation error",
@@ -403,7 +403,7 @@ export async function validateAcpSkillRunRequestAgainstSchemas(args: {
           }
         }
         errors.push(
-          ...compileAndValidate({
+          ...validateSkillSchemaInstance({
             schema,
             payload: requestParameter,
             prefix: "parameter validation error",

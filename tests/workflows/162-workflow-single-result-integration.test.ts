@@ -23,7 +23,14 @@ import {
 } from "../../src/modules/workflowExecution/preparationSeam";
 import { runWorkflowExecutionSeam } from "../../src/modules/workflowExecution/runSeam";
 import { runWorkflowApplySeam } from "../../src/modules/workflowExecution/applySeam";
-import type { PreparedWorkflowExecution } from "../../src/modules/workflowExecution/contracts";
+import type {
+  PreparedWorkflowExecution,
+  WorkflowApplySummary,
+} from "../../src/modules/workflowExecution/contracts";
+import {
+  executePreparedWorkflowUnit,
+  type PreparedWorkflowUnitDeps,
+} from "../../src/modules/workflowExecution/submissionSeam";
 import {
   buildWorkflowTaskRecordFromJob,
   listWorkflowTasks,
@@ -1613,5 +1620,193 @@ describe("workflow single-result behavior integration", function () {
       ).requestId,
       requestId,
     );
+  });
+});
+
+describe("workflow unit settlement identity", function () {
+  function makeApplySummary(
+    overrides: Partial<WorkflowApplySummary> = {},
+  ): WorkflowApplySummary {
+    return {
+      succeeded: 1,
+      failed: 0,
+      pending: 0,
+      failureReasons: [],
+      jobOutcomes: [],
+      ...overrides,
+    };
+  }
+
+  function makeDeps(args: {
+    runState: Record<string, unknown>;
+    onApply: () => void;
+    onBuild?: () => void;
+  }): PreparedWorkflowUnitDeps {
+    return {
+      buildPreparedUnit: async () => {
+        args.onBuild?.();
+        return { status: "ready", built: {} as any };
+      },
+      runPreparedUnit: () => args.runState as any,
+      applyPreparedUnit: async () => {
+        args.onApply();
+        return makeApplySummary();
+      },
+    };
+  }
+
+  it("settles an explicit host agent submission without waiting for a backend terminal", async function () {
+    let settleTerminal!: (failure?: Error) => void;
+    let resolveBusinessEffect!: (summary: WorkflowApplySummary) => void;
+    let businessEffects = 0;
+    let oldApplyCalls = 0;
+    const terminalFailure = new Promise<void>((resolve, reject) => {
+      settleTerminal = (failure) => {
+        if (failure) reject(failure);
+        else resolve();
+      };
+    });
+    void terminalFailure.catch(() => undefined);
+    const agentSubmissionCompletion = new Promise<WorkflowApplySummary>(
+      (resolve) => {
+        resolveBusinessEffect = (summary) => {
+          businessEffects += 1;
+          resolve(summary);
+        };
+      },
+    );
+    const runState = {
+      terminalPromise: terminalFailure,
+      agentSubmissionCompletion,
+    };
+    const execution = executePreparedWorkflowUnit(
+      {
+        prepared: {
+          executionContext: {
+            backend: { type: "skillrunner", id: "explicit-host-agent" },
+          },
+        } as any,
+        unit: {} as any,
+        messageFormatter: (() => "") as any,
+        submissionContext: {
+          submissionId: "submission-a" as never,
+          submissionUnitId: "unit-a" as never,
+          slot: {
+            yield: () => false,
+            ensureSlot: async () => assert.fail("seam must not take the slot"),
+            runWithPrioritySlot: async () => false,
+            cancelPendingResumption: () =>
+              assert.fail("seam must not cancel resumption"),
+            snapshot: () => null,
+          },
+        },
+      },
+      makeDeps({
+        runState,
+        onApply: () => {
+          oldApplyCalls += 1;
+        },
+      }),
+    );
+
+    await waitForAsyncWork();
+    assert.equal(oldApplyCalls, 0);
+    resolveBusinessEffect(makeApplySummary());
+    const result = await execution;
+
+    assert.deepInclude(result.outcome, { status: "succeeded" });
+    assert.equal(result.applySummary?.succeeded, 1);
+
+    settleTerminal(new Error("backend failed after business settlement"));
+    settleTerminal();
+    await waitForAsyncWork();
+    assert.equal(businessEffects, 1);
+    assert.equal(oldApplyCalls, 0);
+    assert.deepInclude(result.outcome, { status: "succeeded" });
+  });
+
+  it("maps explicit host agent business failure without invoking legacy apply", async function () {
+    let resolveBusinessEffect!: (summary: WorkflowApplySummary) => void;
+    let oldApplyCalls = 0;
+    const agentSubmissionCompletion = new Promise<WorkflowApplySummary>(
+      (resolve) => {
+        resolveBusinessEffect = resolve;
+      },
+    );
+    const runState = {
+      terminalPromise: new Promise<void>(() => {}),
+      agentSubmissionCompletion,
+    };
+    const execution = executePreparedWorkflowUnit(
+      {
+        prepared: {} as any,
+        unit: {} as any,
+        messageFormatter: (() => "") as any,
+        submissionContext: {
+          submissionId: "submission-a" as never,
+          submissionUnitId: "unit-a" as never,
+          slot: {
+            yield: () => false,
+            ensureSlot: async () => assert.fail("seam must not take the slot"),
+            runWithPrioritySlot: async () => false,
+            cancelPendingResumption: () =>
+              assert.fail("seam must not cancel resumption"),
+            snapshot: () => null,
+          },
+        },
+      },
+      makeDeps({
+        runState,
+        onApply: () => {
+          oldApplyCalls += 1;
+        },
+      }),
+    );
+
+    await waitForAsyncWork();
+    assert.equal(oldApplyCalls, 0);
+    resolveBusinessEffect(
+      makeApplySummary({
+        succeeded: 0,
+        failed: 1,
+        failureReasons: ["business write failed"],
+      }),
+    );
+    const result = await execution;
+
+    assert.deepInclude(result.outcome, {
+      status: "failed",
+      reasonCode: "workflow-unit-execution-or-apply-failed",
+    });
+    assert.equal(result.applySummary?.failed, 1);
+    assert.equal(oldApplyCalls, 0);
+  });
+
+  it("retains terminal wait and legacy apply when no explicit settlement is supplied", async function () {
+    let resolveTerminal!: () => void;
+    let applyCalls = 0;
+    const terminal = new Promise<void>((resolve) => {
+      resolveTerminal = resolve;
+    });
+    const execution = executePreparedWorkflowUnit(
+      {
+        prepared: {} as any,
+        unit: {} as any,
+        messageFormatter: (() => "") as any,
+      },
+      makeDeps({
+        runState: { terminalPromise: terminal },
+        onApply: () => {
+          applyCalls += 1;
+        },
+      }),
+    );
+
+    await waitForAsyncWork();
+    assert.equal(applyCalls, 0);
+    resolveTerminal();
+    const result = await execution;
+    assert.deepInclude(result.outcome, { status: "succeeded" });
+    assert.equal(applyCalls, 1);
   });
 });
