@@ -7,6 +7,17 @@ export type AssistantPanelLabels = ReturnType<typeof buildAssistantPanelLabels>;
 export function buildAssistantPanelLabels() {
   const l = (key: string, fallback: string) => localize(key as any, fallback);
   return {
+    modelPicker: {
+      search: l("assistant-panel-model-search", "Search models"),
+      favorites: l("assistant-panel-model-favorites", "Favorites"),
+      otherModels: l("assistant-panel-model-other", "Other models"),
+      addFavorite: l("assistant-panel-model-add-favorite", "Add to favorites"),
+      removeFavorite: l(
+        "assistant-panel-model-remove-favorite",
+        "Remove from favorites",
+      ),
+      noResults: l("assistant-panel-model-no-results", "No matching models"),
+    },
     actions: {
       send: l("assistant-panel-action-send", "Send"),
       cancel: l("assistant-panel-action-cancel", "Cancel"),
@@ -400,6 +411,7 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-reply-action-error",
         "The action could not be completed.",
       ),
+      submitting: l("assistant-panel-reply-submitting", "Submitting…"),
       placeholderAcpSkill: l(
         "assistant-panel-reply-placeholder-acp-skill",
         "Reply to this ACP skill conversation...",
@@ -508,6 +520,43 @@ export function buildAssistantPanelLabels() {
       backendUnavailable: l(
         "assistant-panel-interaction-backend-unavailable",
         "Backend unavailable",
+      ),
+    },
+    elicitation: {
+      accept: l("assistant-panel-elicitation-accept", "Submit"),
+      decline: l("assistant-panel-elicitation-decline", "Decline"),
+      cancel: l("assistant-panel-elicitation-cancel", "Cancel"),
+      review: l("assistant-panel-elicitation-review", "Review form"),
+      viewPermission: l(
+        "assistant-panel-elicitation-view-permission",
+        "Review permission request",
+      ),
+      invalidValue: l(
+        "assistant-panel-elicitation-invalid-value",
+        "Enter a valid value.",
+      ),
+      required: l(
+        "assistant-panel-elicitation-required",
+        "Provide a value for this field.",
+      ),
+      minItems: l(
+        "assistant-panel-elicitation-min-items",
+        "Select at least {count} options.",
+      ),
+      maxItems: l(
+        "assistant-panel-elicitation-max-items",
+        "Select at most {count} options.",
+      ),
+      unset: l("assistant-panel-elicitation-unset", "Not provided"),
+      yes: l("assistant-panel-elicitation-yes", "Yes"),
+      no: l("assistant-panel-elicitation-no", "No"),
+      includeEmpty: l(
+        "assistant-panel-elicitation-include-empty",
+        "Include if empty",
+      ),
+      failed: l(
+        "assistant-panel-elicitation-failed",
+        "Could not send the form response. Try again.",
       ),
     },
     permission: {

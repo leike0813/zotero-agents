@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { systemE2ECase } from "../../systemE2ECases";
 import {
   deletePiCredential,
   listPiCredentials,
@@ -139,6 +140,7 @@ async function loadMinimaxCatalog(): Promise<PiCatalog> {
 }
 
 describe("Pi live ChatGPT smoke", function () {
+  if (readDiagnosticsEnv("ZOTERO_PI_LIVE_SMOKE") !== "chatgpt") return;
   this.timeout(180_000);
   let selection: PiModelSelectionSnapshot;
   let previousDocument: unknown;
@@ -155,7 +157,6 @@ describe("Pi live ChatGPT smoke", function () {
   }
 
   before(async function () {
-    if (readDiagnosticsEnv("ZOTERO_PI_LIVE_SMOKE") !== "chatgpt") this.skip();
     assert.equal(Number(String(Zotero.version).split(".")[0]), 10);
     previousDocument = getPref("piProviderConfigurationJson");
     previousSources = getPref("piWebSourcesJson");
@@ -283,7 +284,8 @@ describe("Pi live ChatGPT smoke", function () {
       );
   });
 
-  it("reuses the selected ChatGPT authorization for a durable streaming turn", async function () {
+  // prettier-ignore
+  systemE2ECase("pi-live-chatgpt-stream", "PI", "reuses the selected ChatGPT authorization for a durable streaming turn", async function () {
     const coordinator = getPiConversationCoordinator();
     const owner = await coordinator.create();
     assert.equal(owner.status, "created", "selected model must be executable");
@@ -310,7 +312,8 @@ describe("Pi live ChatGPT smoke", function () {
     }
   });
 
-  it("completes a real namespaced function call and its full-context result continuation", async function () {
+  // prettier-ignore
+  systemE2ECase("pi-live-chatgpt-function", "PI", "completes a real namespaced function call and its full-context result continuation", async function () {
     const Controller = new AbortController();
     const timer = setTimeout(() => Controller.abort(), 120_000);
     const tool = {
@@ -475,7 +478,8 @@ describe("Pi live ChatGPT smoke", function () {
     }
   });
 
-  it("returns real native search grounding and supplied citations through the sealed network boundary", async function () {
+  // prettier-ignore
+  systemE2ECase("pi-live-chatgpt-search", "PI", "returns real native search grounding and supplied citations through the sealed network boundary", async function () {
     const transport: Array<Record<string, unknown>> = [];
     const service = createPiBrokeredWebTools({
       request: async (input) => {
@@ -630,11 +634,11 @@ describe("Pi live ChatGPT smoke", function () {
 });
 
 describe("Pi live MiniMax smoke", function () {
+  if (readDiagnosticsEnv("ZOTERO_PI_LIVE_SMOKE") !== "minimax-cn") return;
   this.timeout(180_000);
 
-  it("reuses a China-region token-plan key for a durable streaming turn", async function () {
-    if (readDiagnosticsEnv("ZOTERO_PI_LIVE_SMOKE") !== "minimax-cn")
-      this.skip();
+  // prettier-ignore
+  systemE2ECase("pi-live-minimax-stream", "PI", "reuses a China-region token-plan key for a durable streaming turn", async function () {
     assert.equal(Number(String(Zotero.version).split(".")[0]), 10);
     // Isolation: restore the prior defaults/configuration and remove the key
     // credential even when setup fails, so the copied profile keeps no key.

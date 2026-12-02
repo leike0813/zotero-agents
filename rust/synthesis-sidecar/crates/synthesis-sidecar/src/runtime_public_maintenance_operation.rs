@@ -8,11 +8,12 @@ use std::thread;
 use synthesis_application::RepositoryPort;
 use synthesis_canonical_store::canonical_json_hash;
 use synthesis_protocol::{unix_millis_from_utc_iso8601, utc_now_iso8601};
-use synthesis_repository::{OperationQuery, OperationRecord};
+use synthesis_repository::{OperationQuery, OperationRecord, Repository};
 
 use crate::runtime_background_tasks::{BackgroundTaskOwner, current_task_canceled};
 use crate::runtime_diagnostics::{
-    NativeDiagnosticEvent, child_observation_context, emit_debug, with_observation_context,
+    NativeDiagnosticEvent, child_observation_context, emit_debug, emit_structured_diagnostic,
+    with_observation_context,
 };
 use crate::runtime_production_client::{
     ProductionClientCatalog, ProductionClientSemanticSuccess, ResolvedMaintenanceRoute,
@@ -63,7 +64,7 @@ fn current_operation_id() -> Option<String> {
 struct PublicMaintenanceBasis {
     pub capability: String,
     pub args: Vec<Value>,
-    pub deadline_ms: u64,
+    pub deadline_ms: Option<u64>,
     pub source_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predecessor_operation_id: Option<String>,
@@ -244,6 +245,56 @@ pub(crate) fn read(
         .filter(|row| row.basis_kind == PUBLIC_MAINTENANCE_BASIS_KIND)
         .map(|row| maintenance_operation_view(&row))
         .transpose()
+}
+
+const RETRIEVAL_MAINTENANCE_TYPES: [&str; 4] = [
+    "client.buildRetrievalIndex",
+    "client.rebuildRetrievalIndex",
+    "client.updateRetrievalIndex",
+    "client.cleanupRetrievalIndex",
+];
+
+fn retrieval_operation_query(include_completed: bool) -> OperationQuery {
+    OperationQuery {
+        operation_types: RETRIEVAL_MAINTENANCE_TYPES.map(str::to_owned).into(),
+        basis_kinds: vec![PUBLIC_MAINTENANCE_BASIS_KIND.into()],
+        include_completed,
+        limit: 1,
+        ..OperationQuery::default()
+    }
+}
+
+pub(crate) fn read_retrieval_maintenance(
+    apps: &ProductionApplications,
+) -> Result<Option<MaintenanceOperationView>, String> {
+    apps.repository.with_reader(|repository| {
+        let active = repository.list_operations(&retrieval_operation_query(false))?;
+        let row = if let Some(row) = active.into_iter().next() {
+            Some(row)
+        } else {
+            repository
+                .list_operations(&retrieval_operation_query(true))?
+                .into_iter()
+                .next()
+        };
+        row.as_ref().map(maintenance_operation_view).transpose()
+    })
+}
+
+fn check_retrieval_admission(
+    repository: &Repository,
+    kind: &str,
+    operation_id: &str,
+) -> Result<(), String> {
+    if RETRIEVAL_MAINTENANCE_TYPES.contains(&kind)
+        && repository
+            .list_operations(&retrieval_operation_query(false))?
+            .first()
+            .is_some_and(|active| active.operation_id != operation_id)
+    {
+        return Err("retrieval_maintenance_busy".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn submit(
@@ -456,6 +507,33 @@ fn emit_public_maintenance_event(
     outcome: &'static str,
     code: Option<&str>,
 ) {
+    if phase == "maintenance-terminal"
+        && matches!(row.status.as_str(), "failed" | "timed_out")
+        && matches!(
+            row.operation_type.as_str(),
+            "client.buildRetrievalIndex"
+                | "client.rebuildRetrievalIndex"
+                | "client.updateRetrievalIndex"
+                | "client.cleanupRetrievalIndex"
+        )
+    {
+        let code = code
+            .filter(|value| {
+                value.len() <= 128
+                    && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.-".contains(&byte)
+                    })
+            })
+            .unwrap_or("retrieval_maintenance_failed");
+        emit_structured_diagnostic(&json!({
+            "schema": "synthesis-maintenance-failure.v1",
+            "capability": row.operation_type,
+            "operationId": row.operation_id,
+            "status": row.status,
+            "code": code,
+        }));
+    }
     emit_debug(|| {
         let event = NativeDiagnosticEvent::new("operation", phase, outcome)
             .capability(&row.operation_type)
@@ -474,7 +552,7 @@ fn begin_public_maintenance_operation(
     operation_type: &str,
     args: &[Value],
     source_hash: &str,
-    deadline_ms: u64,
+    deadline_ms: Option<u64>,
     now: &str,
 ) -> Result<(OperationRecord, bool), String> {
     let paper_refs = args
@@ -523,12 +601,16 @@ fn begin_public_maintenance_operation(
         updated_at: now.into(),
         ..OperationRecord::default()
     };
-    let (stored, inserted) = apps
-        .repository
-        .owner()
+    let owner = apps.repository.owner();
+    let repository = owner
         .lock()
-        .map_err(|_| "repository_unavailable".to_owned())?
-        .insert_operation_if_absent(&row)?;
+        .map_err(|_| "repository_unavailable".to_owned())?;
+    if let Some(exact) = repository.get_operation(operation_id)? {
+        return Ok((exact, false));
+    }
+    check_retrieval_admission(&repository, operation_type, operation_id)?;
+    let (stored, inserted) = repository.insert_operation_if_absent(&row)?;
+    drop(repository);
     if inserted {
         emit_public_maintenance_event(&stored, "maintenance-started", "started", None);
     }
@@ -760,6 +842,53 @@ pub(crate) fn checkpoint_current_before_promotion(
     checkpoint_current_before_promotion_in_repository(apps.repository.as_ref())
 }
 
+/// Tail work can stop after publication, but cannot terminalize the successful
+/// domain effect as canceled or timed out. Its caller records a recovery issue
+/// in the completed receipt instead.
+pub(crate) fn checkpoint_current_after_promotion(
+    apps: &ProductionApplications,
+) -> Result<(), String> {
+    checkpoint_current_after_promotion_in_repository(apps.repository.as_ref(), &utc_now_iso8601())
+}
+
+fn checkpoint_current_after_promotion_in_repository(
+    repository: &RepositoryPort,
+    now: &str,
+) -> Result<(), String> {
+    if current_task_canceled() {
+        return Err("operation_canceled".into());
+    }
+    let Some(operation_id) = current_operation_id() else {
+        return Ok(());
+    };
+    let row = repository
+        .with_reader(|repository| repository.get_operation(&operation_id))?
+        .ok_or_else(|| "operation_receipt_missing".to_owned())?;
+    if row.phase == "cancel_requested" {
+        return Err("operation_canceled".into());
+    }
+    if is_terminal(&row.status) {
+        return Err("operation_terminal".into());
+    }
+    if maintenance_deadline_elapsed(&row, now)? {
+        return Err("operation_timeout".into());
+    }
+    Ok(())
+}
+
+fn maintenance_deadline_elapsed(row: &OperationRecord, now: &str) -> Result<bool, String> {
+    let basis = decode_basis(row)?;
+    let Some(deadline) = basis.deadline_ms else {
+        return Ok(false);
+    };
+    let invalid = || "operation_basis_invalid".to_owned();
+    let created_at = unix_millis_from_utc_iso8601(&row.created_at).ok_or_else(invalid)?;
+    let expires_at = created_at
+        .checked_add(i64::try_from(deadline).map_err(|_| invalid())?)
+        .ok_or_else(invalid)?;
+    Ok(unix_millis_from_utc_iso8601(now).ok_or_else(invalid)? > expires_at)
+}
+
 pub(crate) fn checkpoint_current_before_promotion_in_repository(
     repository: &RepositoryPort,
 ) -> Result<(), String> {
@@ -784,17 +913,7 @@ fn checkpoint_before_promotion_in_repository(
     let Some(mut row) = repository.get_operation(operation_id)? else {
         return Err("operation_receipt_missing".into());
     };
-    let basis = decode_basis(&row)?;
-    let created_at = unix_millis_from_utc_iso8601(&row.created_at)
-        .ok_or_else(|| "operation_basis_invalid".to_owned())?;
-    let deadline_at = created_at
-        .checked_add(
-            i64::try_from(basis.deadline_ms).map_err(|_| "operation_basis_invalid".to_owned())?,
-        )
-        .ok_or_else(|| "operation_basis_invalid".to_owned())?;
-    let now_millis =
-        unix_millis_from_utc_iso8601(now).ok_or_else(|| "operation_basis_invalid".to_owned())?;
-    if now_millis > deadline_at {
+    if maintenance_deadline_elapsed(&row, now)? {
         row.status = "timed_out".into();
         row.phase = "timed_out".into();
         row.phase_label = "Timed out".into();
@@ -946,7 +1065,12 @@ pub(crate) fn control(
     command: &MaintenanceControlCommand,
     now: &str,
 ) -> Result<MaintenanceOperationView, String> {
-    let outcome = control_in_repository(apps.repository.as_ref(), command, now)?;
+    let policy = |capability: &str| {
+        catalog
+            .resolve_maintenance(capability)
+            .map(|route| route.work_deadline_ms())
+    };
+    let outcome = control_with_policy(apps.repository.as_ref(), command, now, policy)?;
     let Some(pending_dispatch) = outcome.dispatch else {
         return Ok(outcome.view);
     };
@@ -966,10 +1090,20 @@ pub(crate) fn control(
         .ok_or_else(|| "operation_receipt_missing".to_owned())
 }
 
+#[cfg(test)]
 fn control_in_repository(
     repository: &RepositoryPort,
     command: &MaintenanceControlCommand,
     now: &str,
+) -> Result<PublicMaintenanceControlOutcome, String> {
+    control_with_policy(repository, command, now, |_| None)
+}
+
+fn control_with_policy(
+    repository: &RepositoryPort,
+    command: &MaintenanceControlCommand,
+    now: &str,
+    deadline_policy: impl FnOnce(&str) -> Option<Option<u64>>,
 ) -> Result<PublicMaintenanceControlOutcome, String> {
     let operation_id = command.operation_id();
     let repository = repository.owner();
@@ -1029,6 +1163,12 @@ fn control_in_repository(
         MaintenanceControlCommand::Continue { .. }
             if row.status == "pending" && row.phase == "continuation_required" =>
         {
+            check_retrieval_admission(&repository, &row.operation_type, operation_id)?;
+            if let Some(deadline_ms) = deadline_policy(&row.operation_type) {
+                let mut basis = decode_basis(&row)?;
+                basis.deadline_ms = deadline_ms;
+                row.basis_value = encode_basis(&basis)?;
+            }
             row.phase = "queued".into();
             row.phase_label = "Queued".into();
             row.message.clear();
@@ -1054,12 +1194,19 @@ fn control_in_repository(
             let mut basis = decode_basis(&row)?;
             basis.predecessor_operation_id = Some(predecessor.clone());
             basis.retry_key = Some(retry_key.clone());
-            let basis_value = encode_basis(&basis)?;
             let identity = canonical_json_hash(&json!({
                 "predecessorOperationId": predecessor,
                 "retryKey": retry_key,
             }))?;
             let successor_id = format!("maintenance:retry:{}", &identity[7..31]);
+            if let Some(exact) = repository.get_operation(&successor_id)? {
+                return control_outcome(exact, false);
+            }
+            check_retrieval_admission(&repository, &row.operation_type, &successor_id)?;
+            if let Some(deadline_ms) = deadline_policy(&row.operation_type) {
+                basis.deadline_ms = deadline_ms;
+            }
+            let basis_value = encode_basis(&basis)?;
             let source_hash = canonical_json_hash(
                 &serde_json::from_str::<Value>(&basis_value)
                     .map_err(|_| "operation_basis_invalid")?,
@@ -1215,7 +1362,7 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
     use synthesis_canonical_store::{CanonicalIdentity, CanonicalStore};
-    use synthesis_repository::{Repository, RepositoryIdentity};
+    use synthesis_repository::RepositoryIdentity;
     use synthesis_test_support::TestRoot;
 
     use crate::runtime_production_ports::build_production_applications;
@@ -1304,11 +1451,193 @@ mod tests {
     }
 
     #[test]
+    fn pending_cancel_is_durable_and_prevents_late_dispatch() {
+        let root = TestRoot::new("synthesis-public-maintenance-pending-cancel");
+        let apps = test_applications(&root);
+        let tasks = BackgroundTaskOwner::new();
+        let catalog = ProductionClientCatalog::from_embedded().expect("catalog");
+        let route = catalog
+            .resolve_maintenance("client.syncWebDavNow")
+            .expect("route");
+        let mut canceled = None;
+        submit_with_checkpoint(
+            &apps,
+            &tasks,
+            route,
+            "cancel-before-dispatch",
+            Vec::new(),
+            || {
+                let rows = apps
+                    .repository
+                    .owner()
+                    .lock()
+                    .expect("lock")
+                    .list_operations(&OperationQuery::default())
+                    .expect("accepted operation");
+                assert_eq!(rows.len(), 1);
+                let command = MaintenanceControlCommand::Cancel {
+                    operation_id: rows[0].operation_id.clone(),
+                };
+                let view = control(
+                    &apps,
+                    &tasks,
+                    &catalog,
+                    "cancel",
+                    &command,
+                    &utc_now_iso8601(),
+                )
+                .expect("pending cancel");
+                assert_eq!(view.status, "canceled");
+                assert_eq!(
+                    view.receipt.as_ref().expect("receipt")["state_changed"],
+                    false
+                );
+                let duplicate = control(
+                    &apps,
+                    &tasks,
+                    &catalog,
+                    "cancel-again",
+                    &command,
+                    &utc_now_iso8601(),
+                )
+                .expect("repeat cancel");
+                assert_eq!(
+                    serde_json::to_value(&view).unwrap(),
+                    serde_json::to_value(duplicate).unwrap()
+                );
+                canceled = Some(view);
+            },
+        )
+        .expect("submission returns");
+        assert_eq!(
+            tasks
+                .stop_and_drain_until(Instant::now() + Duration::from_secs(2))
+                .remaining,
+            0
+        );
+        let canceled = canceled.expect("canceled view");
+        let stored = read(apps.as_ref(), &canceled.operation_id)
+            .expect("read")
+            .expect("stored");
+        assert_eq!(
+            serde_json::to_value(stored).unwrap(),
+            serde_json::to_value(canceled).unwrap()
+        );
+    }
+
+    #[test]
+    fn rejected_dispatch_publishes_one_spawn_failure_terminal() {
+        crate::runtime_diagnostics::configure_debug_events(true);
+        crate::runtime_diagnostics::take_captured_diagnostic_events();
+        let root = TestRoot::new("synthesis-public-maintenance-spawn-failure");
+        let apps = test_applications(&root);
+        let tasks = BackgroundTaskOwner::new();
+        tasks.stop_admission();
+        let route = ProductionClientCatalog::from_embedded()
+            .expect("catalog")
+            .resolve_maintenance("client.syncWebDavNow")
+            .expect("route");
+
+        let view = submit_with_checkpoint(&apps, &tasks, route, "spawn-failure", Vec::new(), || {})
+            .expect("spawn failure is durably terminalized");
+        assert_eq!(view.receipt.as_ref().expect("receipt")["outcome"], "failed");
+        assert_eq!(
+            view.receipt.as_ref().expect("receipt")["diagnostics"][0]["code"],
+            "operation_spawn_failed"
+        );
+        let terminals = crate::runtime_diagnostics::take_captured_diagnostic_events()
+            .into_iter()
+            .map(|source| serde_json::from_str::<Value>(&source).expect("diagnostic event"))
+            .filter(|event| {
+                event["phase"] == "maintenance-terminal"
+                    && event["identities"]["operation"] == view.operation_id
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(terminals[0]["outcome"], "failed");
+        assert_eq!(terminals[0]["code"], "operation_spawn_failed");
+    }
+
+    #[test]
+    fn terminal_storage_failure_preserves_the_admitted_operation_identity() {
+        let root = TestRoot::new("synthesis-public-maintenance-terminal-storage");
+        let apps = test_applications(&root);
+        let tasks = BackgroundTaskOwner::new();
+        tasks.stop_admission();
+        let route = ProductionClientCatalog::from_embedded()
+            .expect("catalog")
+            .resolve_maintenance("client.syncWebDavNow")
+            .expect("route");
+        let error =
+            submit_with_checkpoint(
+                &apps,
+                &tasks,
+                route.clone(),
+                "storage-failure",
+                Vec::new(),
+                || {
+                    apps.repository.owner().lock().expect("lock").execute(
+                "CREATE TRIGGER fail_maintenance_terminal BEFORE UPDATE ON synt_operation
+                 WHEN NEW.status IN ('completed','failed','canceled','timed_out')
+                 BEGIN SELECT RAISE(ABORT, 'forced terminal failure'); END",
+                &[],
+            ).expect("storage fault");
+                },
+            )
+            .expect_err("terminal persistence must report uncertainty");
+        let rows = apps
+            .repository
+            .owner()
+            .lock()
+            .expect("lock")
+            .list_operations(&OperationQuery::default())
+            .expect("durable admission");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            error,
+            format!(
+                "operation_terminal_state_uncertain:{}",
+                rows[0].operation_id
+            )
+        );
+        assert_eq!(rows[0].status, "pending");
+        let admitted = read(apps.as_ref(), &rows[0].operation_id)
+            .expect("read")
+            .expect("admitted");
+        assert!(admitted.receipt.is_none());
+        apps.repository
+            .owner()
+            .lock()
+            .expect("lock")
+            .execute("DROP TRIGGER fail_maintenance_terminal", &[])
+            .expect("restore storage");
+        let replay =
+            submit_with_checkpoint(&apps, &tasks, route, "storage-failure", Vec::new(), || {
+                panic!("replay must not dispatch")
+            })
+            .expect("replay observes admitted operation");
+        assert_eq!(
+            serde_json::to_value(replay).unwrap(),
+            serde_json::to_value(admitted).unwrap()
+        );
+        assert_eq!(
+            apps.repository
+                .owner()
+                .lock()
+                .expect("lock")
+                .list_operations(&OperationQuery::default())
+                .expect("single identity")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn persisted_basis_round_trips_the_retry_inputs() {
         let basis = PublicMaintenanceBasis {
             capability: "client.syncWebDavNow".into(),
             args: vec![json!({"scope":"library"})],
-            deadline_ms: 10_000,
+            deadline_ms: Some(10_000),
             source_hash: "sha256:fixture".into(),
             predecessor_operation_id: Some("maintenance:one".into()),
             retry_key: Some("retry-1".into()),
@@ -1428,7 +1757,7 @@ mod tests {
         let basis = PublicMaintenanceBasis {
             capability: "client.syncWebDavNow".into(),
             args: Vec::new(),
-            deadline_ms: 10_000,
+            deadline_ms: Some(10_000),
             source_hash: "sha256:fixture".into(),
             predecessor_operation_id: None,
             retry_key: None,
@@ -1546,7 +1875,58 @@ mod tests {
     }
 
     #[test]
+    fn retrieval_work_survives_the_old_deadline_and_has_one_owner() {
+        let root = TestRoot::new("retrieval-long-work");
+        let apps = test_applications(&root);
+        let kind = "client.buildRetrievalIndex";
+        let initial = "2026-08-02T00:00:00.000Z";
+        let later = "2026-08-02T02:00:00.000Z";
+        let (row, inserted) = begin_public_maintenance_operation(
+            &apps,
+            "maintenance:retrieval:a",
+            kind,
+            &[],
+            "sha256:a",
+            None,
+            initial,
+        )
+        .expect("admission");
+        assert!(inserted);
+        mark_public_maintenance_running(&apps, &row.operation_id, initial).unwrap();
+        checkpoint_before_promotion_in_repository(&apps.repository, &row.operation_id, later)
+            .expect("the old whole-operation deadline must not end this job");
+        assert!(
+            !begin_public_maintenance_operation(
+                &apps,
+                &row.operation_id,
+                kind,
+                &[],
+                "sha256:a",
+                None,
+                later,
+            )
+            .unwrap()
+            .1
+        );
+        assert_eq!(
+            begin_public_maintenance_operation(
+                &apps,
+                "maintenance:retrieval:b",
+                "client.rebuildRetrievalIndex",
+                &[],
+                "sha256:b",
+                None,
+                later,
+            )
+            .unwrap_err(),
+            "retrieval_maintenance_busy",
+        );
+    }
+
+    #[test]
     fn phase_deadline_publishes_one_retryable_timeout_terminal() {
+        crate::runtime_diagnostics::configure_debug_events(true);
+        crate::runtime_diagnostics::take_captured_diagnostic_events();
         let root = TestRoot::new("synthesis-public-maintenance-timeout");
         let repository = Repository::open(
             &root,
@@ -1558,9 +1938,9 @@ mod tests {
         .expect("repository");
         let repository = RepositoryPort::new(Arc::new(Mutex::new(repository)));
         let basis = PublicMaintenanceBasis {
-            capability: "client.refreshReferenceSidecarNow".into(),
+            capability: "client.buildRetrievalIndex".into(),
             args: Vec::new(),
-            deadline_ms: 1_000,
+            deadline_ms: Some(1_000),
             source_hash: "sha256:fixture".into(),
             predecessor_operation_id: None,
             retry_key: None,
@@ -1587,6 +1967,56 @@ mod tests {
             .expect("seed");
 
         assert_eq!(
+            with_operation_context(&row.operation_id, || {
+                checkpoint_current_after_promotion_in_repository(
+                    &repository,
+                    "2026-08-02T00:00:02.000Z",
+                )
+            }),
+            Err("operation_timeout".into())
+        );
+        assert_eq!(
+            repository
+                .with_reader(|repository| repository.get_operation(&row.operation_id))
+                .expect("read")
+                .expect("operation")
+                .status,
+            "running"
+        );
+
+        let mut canceled_tail = row.clone();
+        canceled_tail.phase = "cancel_requested".into();
+        repository
+            .owner()
+            .lock()
+            .expect("lock")
+            .upsert_operation(&canceled_tail)
+            .expect("cancel tail");
+        assert_eq!(
+            with_operation_context(&row.operation_id, || {
+                checkpoint_current_after_promotion_in_repository(
+                    &repository,
+                    "2026-08-02T00:00:00.500Z",
+                )
+            }),
+            Err("operation_canceled".into())
+        );
+        assert_eq!(
+            repository
+                .with_reader(|repository| repository.get_operation(&row.operation_id))
+                .expect("read")
+                .expect("operation")
+                .status,
+            "running"
+        );
+        repository
+            .owner()
+            .lock()
+            .expect("lock")
+            .upsert_operation(&row)
+            .expect("restore");
+
+        assert_eq!(
             checkpoint_before_promotion_in_repository(
                 &repository,
                 &row.operation_id,
@@ -1603,6 +2033,37 @@ mod tests {
             .expect("terminal");
         assert_eq!(terminal.status, "timed_out");
         assert!(retry_allowed(&terminal));
+
+        finish_public_maintenance_operation(
+            &test_applications(&root),
+            &row.operation_id,
+            Err("late_failure"),
+            None,
+            "2026-08-02T00:00:03.000Z",
+        )
+        .expect("late terminal is ignored");
+        let events = crate::runtime_diagnostics::take_captured_diagnostic_events()
+            .into_iter()
+            .map(|source| serde_json::from_str::<Value>(&source).expect("diagnostic event"))
+            .collect::<Vec<_>>();
+        let terminals = events
+            .iter()
+            .filter(|event| {
+                event["phase"] == "maintenance-terminal"
+                    && event["identities"]["operation"] == row.operation_id
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(terminals[0]["outcome"], "timed-out");
+        assert_eq!(terminals[0]["code"], "operation_timeout");
+        let failures = events
+            .iter()
+            .filter(|event| event["schema"] == "synthesis-maintenance-failure.v1")
+            .collect::<Vec<_>>();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0]["operationId"], row.operation_id);
+        assert_eq!(failures[0]["status"], "timed_out");
+        assert_eq!(failures[0]["code"], "operation_timeout");
 
         let mut late_completion = terminal.clone();
         late_completion.status = "completed".into();

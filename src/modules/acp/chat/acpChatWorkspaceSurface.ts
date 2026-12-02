@@ -2,6 +2,8 @@ import {
   getAssistantExecutionDisplayMode,
   type AssistantExecutionDisplayMode,
 } from "../../assistant/publication/assistantExecutionDisplayPolicy";
+import { getAssistantReplySubmission } from "../../assistant/workspace/assistantWorkspaceReplySubmission";
+import { getAcpWorkspaceElicitation } from "../acpWorkspaceElicitation";
 import {
   getAcpChatExecutionProgress,
   getAcpChatWorkspaceOwnerNavigation,
@@ -14,12 +16,14 @@ import {
 } from "./acpSessionManager";
 import type { AcpSidebarTarget } from "../../acpTypes";
 import type { AssistantWorkspaceTab } from "../../../shared/assistantWireContract";
+import { getAcpModelFavorites } from "../acpModelFavorites";
 import {
   createAcpChatWorkspaceOwner,
   createFailedTranscriptRegion,
   createIdleTranscriptRegion,
   createLoadingTranscriptRegion,
   projectAssistantWorkspaceOptionGroup,
+  projectAssistantWorkspaceModelOptionGroup,
   projectAssistantWorkspacePermissionRequest,
   createReadyTranscriptRegion,
   type AssistantWorkspacePublicationKind,
@@ -71,6 +75,7 @@ export const ACP_CHAT_CHANGE_PUBLICATION_MAPPING = {
   "active-scope": ["owner-navigation"],
   status: ["owner-control", "composer", "owner-navigation"],
   permission: ["permission", "owner-control", "owner-navigation"],
+  elicitation: ["owner-control"],
   "session-list": ["owner-navigation"],
   "transcript-boundary": ["transcript"],
   "transcript-append": ["transcript"],
@@ -123,6 +128,7 @@ export function shouldPublishAcpChatWorkspaceChange(
       "backend",
       "global",
       "permission",
+      "elicitation",
       "runtime-options",
       "session-list",
       "status",
@@ -290,9 +296,13 @@ export async function readAcpChatWorkspaceRegions(args: {
         ),
       }),
       composer: () => {
-        const connectionChanging = ["connecting", "disconnecting"].includes(
-          String(snapshot.status || ""),
-        );
+        const connectionChanging = [
+          "checking-command",
+          "spawning",
+          "initializing",
+          "connecting",
+          "disconnecting",
+        ].includes(String(snapshot.status || ""));
         const pendingPermission = Boolean(snapshot.pendingPermissionRequest);
         const connected = snapshot.connected === true;
         const modelConfigurationEditable = connected && !snapshot.busy;
@@ -302,13 +312,15 @@ export async function readAcpChatWorkspaceRegions(args: {
         return {
           reply: {
             status:
-              snapshot.promptInterruptState === "requested"
-                ? "cancelling"
-                : snapshot.busy
-                  ? "busy"
-                  : !connectionChanging && !pendingPermission
-                    ? "enabled"
-                    : "disabled",
+              getAssistantReplySubmission(args.owner)?.phase === "submitting"
+                ? "submitting"
+                : snapshot.promptInterruptState === "requested"
+                  ? "cancelling"
+                  : snapshot.busy
+                    ? "busy"
+                    : !connectionChanging && !pendingPermission
+                      ? "enabled"
+                      : "disabled",
           },
           runtimeOptions: {
             mode: projectAssistantWorkspaceOptionGroup(
@@ -316,10 +328,11 @@ export async function readAcpChatWorkspaceRegions(args: {
               snapshot.currentMode?.id,
               connected && snapshot.modeOptions.length > 0,
             ),
-            model: projectAssistantWorkspaceOptionGroup(
+            model: projectAssistantWorkspaceModelOptionGroup(
               connected ? modelOptions : [],
               snapshot.currentDisplayModel?.id || snapshot.currentModel?.id,
               modelConfigurationEditable && modelOptions.length > 0,
+              getAcpModelFavorites(snapshot.backendId),
             ),
             reasoningEffort: projectAssistantWorkspaceOptionGroup(
               connected ? snapshot.reasoningEffortOptions : [],
@@ -469,16 +482,25 @@ export async function readAcpChatWorkspaceRegions(args: {
       },
       "owner-control": () => {
         const connected = snapshot.connected === true;
-        const connectionChanging = ["connecting", "disconnecting"].includes(
-          String(snapshot.status || ""),
-        );
+        const connecting = [
+          "checking-command",
+          "spawning",
+          "initializing",
+          "connecting",
+        ].includes(String(snapshot.status || ""));
+        const connectionChanging =
+          connecting || snapshot.status === "disconnecting";
         return createWorkspaceOwnerControl({
+          replySubmission: getAssistantReplySubmission(args.owner),
           status: String(snapshot.status || "idle"),
           busy: snapshot.busy === true,
           hint: acpChatHint(snapshot),
           interaction: null,
+          elicitation: getAcpWorkspaceElicitation(args.owner),
           connection: {
-            status: String(snapshot.status || "idle"),
+            status: connecting
+              ? "connecting"
+              : String(snapshot.status || "idle"),
             sessionAvailable: Boolean(
               snapshot.sessionId || snapshot.remoteSessionId,
             ),
@@ -496,6 +518,18 @@ export async function readAcpChatWorkspaceRegions(args: {
               snapshot.status === "auth-required" &&
               snapshot.authMethods.length > 0,
             methodId: snapshot.authMethods[0]?.id || null,
+            ...(snapshot.status === "auth-required" &&
+            snapshot.authMethods.length
+              ? {
+                  methods: snapshot.authMethods.map(
+                    ({ id, name, description }) => ({
+                      id,
+                      name,
+                      ...(description ? { description } : {}),
+                    }),
+                  ),
+                }
+              : {}),
           },
           permissionPolicy: {
             autoApprove: snapshot.autoApproveAcpPermissions,

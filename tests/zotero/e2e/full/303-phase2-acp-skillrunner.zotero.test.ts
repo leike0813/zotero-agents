@@ -18,6 +18,8 @@ import {
 import { executeAcpSkillRunnerJob } from "../../../../src/modules/acp/skillRun/acpSkillRunnerOrchestrator";
 import { ACP_SKILL_RUN_REQUEST_KIND } from "../../../../src/config/defaults";
 import { readAcpSkillRunTranscriptItems } from "../../../../src/modules/acp/skillRun/acpSkillRunTranscriptStore";
+import { resolveAcpSkillRunAuditTrailFiles } from "../../../../src/modules/acp/skillRun/acpSkillRunAuditTrail";
+import type { AcpTransportLifecycle } from "../../../../src/modules/acp/transport/acpTransport";
 import {
   listSkillRunnerRunRecords,
   listSkillRunnerRunEvents,
@@ -33,7 +35,10 @@ import { createWorkflowHostApi } from "../../../../src/workflows/hostApi";
 import { getPref, setPref } from "../../../../src/utils/prefs";
 import { setDebugModeOverrideForTests } from "../../../../src/modules/debugMode";
 import { listRuntimeLogs } from "../../../../src/modules/runtimeLogManager";
-import { removeRuntimePath } from "../../../../src/modules/runtimePersistence";
+import {
+  readRuntimeTextFile,
+  removeRuntimePath,
+} from "../../../../src/modules/runtimePersistence";
 import {
   connectAcpConversation,
   deleteActiveAcpConversation,
@@ -75,9 +80,14 @@ import {
   focusSkillRunnerWorkspace,
 } from "../../../../src/modules/skillRunner/surface/skillRunnerRunDialog";
 import { runFamilyLifecycle } from "../../../../scripts/system-e2e/familyLifecycle";
-import { observeSystemE2EHealth } from "../../../../scripts/system-e2e/healthGate";
+import {
+  observeSystemE2EHealth,
+  processIsAlive,
+  waitUntil,
+} from "../../../../scripts/system-e2e/healthGate";
 import { emitZoteroTestDebug, isSystemE2ERun } from "../../diagnosticBridge";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { systemE2ECase } from "../../systemE2ECases";
 
 function startAcpDiagnosticRun(
   backend: BackendInstance,
@@ -232,11 +242,11 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
   this.timeout(240_000);
 
   before(function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     assert.isTrue(isSystemE2ERun());
   });
 
-  it("AC-01 applies a normal ACP Skills run through the workflow", async function () {
+  // prettier-ignore
+  systemE2ECase("AC-01", "AC", "AC-01 applies a normal ACP Skills run through the workflow", async function () {
     const familyId = "AC";
     const caseId = "AC-01";
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
@@ -441,7 +451,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AC-02 cancels a stalled ACP startup and admits a follow-up", async function () {
+  // prettier-ignore
+  systemE2ECase("AC-02", "AC", "AC-02 cancels a stalled ACP startup and admits a follow-up", async function () {
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const nodePath = readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_NODE_PATH");
     const fixturePath = PathUtils.join(
@@ -820,7 +831,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AC-03 records an unexpected ACP child exit during a turn", async function () {
+  // prettier-ignore
+  systemE2ECase("AC-03", "AC", "AC-03 records an unexpected ACP child exit during a turn", async function () {
     const caseId = "AC-03";
     const nodePath = readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_NODE_PATH");
     const fixturePath = PathUtils.join(
@@ -892,34 +904,25 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             run!.events.map((event) => event.stage),
             "acp-connection-closed",
           );
-          const exited = listRuntimeLogs({ requestId, limit: 100 }).find(
-            (entry) => entry.stage === "exited",
-          );
-          assert.isOk(exited);
-          const snapshot = JSON.parse(
-            String(exited!.details?.detail || "{}"),
-          ) as {
-            exitCode?: number;
-            transportLifecycle?: {
-              exitSource?: string;
-              closeTimedOut?: boolean;
-              closedAt?: string;
-              childPid?: number;
-              stdoutChars?: number;
-              stderrChars?: number;
+          assert.isNotEmpty(run!.runtimeDir);
+          const { finalState } = resolveAcpSkillRunAuditTrailFiles(run!.runtimeDir!);
+          const lifecycle = await waitUntil(async () => {
+            const text = await readRuntimeTextFile(finalState);
+            if (!text) return;
+            const snapshot = JSON.parse(text) as {
+              transportLifecycle?: AcpTransportLifecycle;
             };
-          };
-          assert.equal(snapshot.exitCode, 17);
-          assert.equal(snapshot.transportLifecycle?.exitSource, "natural-exit");
-          assert.notEqual(snapshot.transportLifecycle?.closeTimedOut, true);
-          assert.isNotEmpty(snapshot.transportLifecycle?.closedAt);
-          assert.isAtLeast(snapshot.transportLifecycle?.stdoutChars || 0, 0);
-          assert.isAtLeast(snapshot.transportLifecycle?.stderrChars || 0, 0);
-          if (!Zotero.isWin && snapshot.transportLifecycle?.childPid) {
+            return snapshot.transportLifecycle;
+          }, 10_000, "AC-03 transport lifecycle");
+          assert.equal(lifecycle.exitCode, 17);
+          assert.equal(lifecycle.exitSource, "natural-exit");
+          assert.notEqual(lifecycle.closeTimedOut, true);
+          assert.isNotEmpty(lifecycle.closedAt);
+          assert.isAtLeast(lifecycle.stdoutChars, 0);
+          assert.isAtLeast(lifecycle.stderrChars, 0);
+          if (!Zotero.isWin && lifecycle.childPid) {
             assert.isFalse(
-              await IOUtils.exists(
-                `/proc/${snapshot.transportLifecycle.childPid}`,
-              ),
+              await IOUtils.exists(`/proc/${lifecycle.childPid}`),
             );
           }
           const peer = (await IOUtils.readUTF8(evidencePath))
@@ -982,7 +985,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AC-04 retains a non-cancelled result after an interrupt race", async function () {
+  // prettier-ignore
+  systemE2ECase("AC-04", "AC", "AC-04 retains a non-cancelled result after an interrupt race", async function () {
     const nodePath = readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_NODE_PATH");
     const fixturePath = PathUtils.join(
       PathUtils.parent(readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR")),
@@ -1118,7 +1122,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AO-01 keeps two Host Bridge write approvals conversation-owned", async function () {
+  // prettier-ignore
+  systemE2ECase("AO-01", "AO", "AO-01 keeps two Host Bridge write approvals conversation-owned", async function () {
     const backendId = "system-e2e-ao-01";
     const operationIds = [
       "system-e2e:ao:01:approved",
@@ -1369,7 +1374,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             backendId,
             conversationId: entry.id,
           });
-          if (entry.workspaceDir) await removeRuntimePath(entry.workspaceDir);
         }
         for (const parent of parents) await parent.eraseTx();
         setPref("backendsConfigJson", previousBackendConfig);
@@ -1419,7 +1423,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AT-01 keeps ACP Chat and Skills text continuous through side channels in chrome", async function () {
+  // prettier-ignore
+  systemE2ECase("AT-01", "AT", "AT-01 keeps ACP Chat and Skills text continuous through side channels in chrome", async function () {
     const backendId = "system-e2e-at-01";
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const nodePath = readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_NODE_PATH");
@@ -1431,7 +1436,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
       "acp-composer-reply-agent.mjs",
     );
     let conversationId = "";
-    let chatWorkspaceDir = "";
     let requestId = "";
     let skillWorkspaceDir = "";
     let caseError = "";
@@ -1473,7 +1477,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
           await connectAcpConversation({ backendId });
           const connected = getAcpConversationSnapshot();
           conversationId = connected.conversationId;
-          chatWorkspaceDir = connected.agentWorkspaceDir || "";
           assert.isNotEmpty(conversationId);
           await setActiveAcpConversation({ backendId, conversationId });
           assert.equal(
@@ -1607,7 +1610,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
           await disconnectAcpConversation({ backendId, conversationId });
           await deleteActiveAcpConversation({ backendId, conversationId });
         }
-        if (chatWorkspaceDir) await removeRuntimePath(chatWorkspaceDir);
         setPref("backendsConfigJson", previousBackendConfig);
         return conversationId && requestId ? "passed" : "indeterminate";
       },
@@ -1645,7 +1647,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("SR-01 submits through SkillRunner and applies one broker mutation", async function () {
+  // prettier-ignore
+  systemE2ECase("SR-01", "SR", "SR-01 submits through SkillRunner and applies one broker mutation", async function () {
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const previousRunKeys = new Set(
       listSkillRunnerRunRecords().map((run) => run.runKey),
@@ -1824,7 +1827,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("SR-03 reconciles a request lost by a same-port peer restart", async function () {
+  // prettier-ignore
+  systemE2ECase("SR-03", "SR", "SR-03 reconciles a request lost by a same-port peer restart", async function () {
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const previousRunKeys = new Set(
       listSkillRunnerRunRecords().map((run) => run.runKey),
@@ -2001,7 +2005,11 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
           const terminalEvents = listSkillRunnerRunEvents(first!.runKey).filter(
             (event) => event.type === "run.terminal_client_error",
           );
-          assert.lengthOf(terminalEvents, 1);
+          assert.lengthOf(
+            terminalEvents,
+            1,
+            JSON.stringify(terminalEvents.map((event) => event.payload)),
+          );
           assert.include(
             String(terminalEvents[0].payload?.reason || ""),
             "404",
@@ -2081,7 +2089,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("SR-04 keeps execution preflight on the submit lane during a busy handshake", async function () {
+  // prettier-ignore
+  systemE2ECase("SR-04", "SR", "SR-04 keeps execution preflight on the submit lane during a busy handshake", async function () {
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const previousRunKeys = new Set(
       listSkillRunnerRunRecords().map((run) => run.runKey),
@@ -2259,7 +2268,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AW-01 preserves SkillRunner publication identity across live detach and reattach", async function () {
+  // prettier-ignore
+  systemE2ECase("AW-01", "AW", "AW-01 preserves SkillRunner publication identity across live detach and reattach", async function () {
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const previousRunKeys = new Set(
       listSkillRunnerRunRecords().map((run) => run.runKey),
@@ -2545,7 +2555,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.equal(result.result, "passed", caseError);
   });
 
-  it("AW-02 renders a completed SkillRunner transcript in the Linux chrome iframe", async function () {
+  // prettier-ignore
+  systemE2ECase("AW-02", "AW", "AW-02 renders a completed SkillRunner transcript in the Linux chrome iframe", async function () {
     if (!Zotero.isLinux) this.skip();
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const previousRunKeys = new Set(
@@ -2689,9 +2700,10 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     });
     assert.isFalse(result.abort, caseError);
     assert.equal(result.result, "passed", caseError);
-  });
+  }, Zotero.isLinux ? undefined : "platform_unsupported");
 
-  it("AP-01 materializes ACP Chat Skills before readiness", async function () {
+  // prettier-ignore
+  systemE2ECase("AP-01", "AP", "AP-01 materializes ACP Chat Skills before readiness", async function () {
     const backendId = "system-e2e-ap-01";
     const previousBackendConfig = String(getPref("backendsConfigJson") || "");
     const nodePath = readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_NODE_PATH");
@@ -2849,9 +2861,8 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
 describe("System E2E Phase 2 ACP owner restart", function () {
   this.timeout(240_000);
 
-  it("AC-05 reconciles an interrupted active ACP run once", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === "SR-02")
-      this.skip();
+  // prettier-ignore
+  systemE2ECase("AC-05", "AC", "AC-05 reconciles an interrupted active ACP run once", async function () {
     const operationId = "system-e2e:ac:05";
     const statePath = PathUtils.join(
       Zotero.DataDirectory.dir,
@@ -3063,6 +3074,7 @@ describe("System E2E Phase 2 ACP owner restart", function () {
         operationId,
         processId,
       });
+      await Zotero.Promise.delay(30_000);
       throw new Error("system_e2e_owner_restart_not_performed");
     }
 
@@ -3094,7 +3106,7 @@ describe("System E2E Phase 2 ACP owner restart", function () {
       },
       execute: async () => {
         try {
-          assert.isFalse(await IOUtils.exists(`/proc/${state.processId}`));
+          assert.isFalse(await processIsAlive(state.processId));
           const run = listAcpSkillRuns().find(
             (entry) => entry.requestId === state.requestId,
           );
@@ -3187,7 +3199,8 @@ describe("System E2E Phase 2 ACP owner restart", function () {
 describe("System E2E Phase 2 SkillRunner apply restart", function () {
   this.timeout(240_000);
 
-  it("SR-02 classifies a killed in-progress apply without replay", async function () {
+  // prettier-ignore
+  systemE2ECase("SR-02", "SR", "SR-02 classifies a killed in-progress apply without replay", async function () {
     const operationId = "system-e2e:sr:02";
     const statePath = PathUtils.join(
       Zotero.DataDirectory.dir,
@@ -3226,9 +3239,24 @@ describe("System E2E Phase 2 SkillRunner apply restart", function () {
           createBackendsPrefsDocument([...configured.backends, backend]),
         ),
       );
+      let applyEntered = false;
+      let releaseApply!: () => void;
+      const applyHold = new Promise<void>((resolve) => {
+        releaseApply = resolve;
+      });
       const pending = executeWorkflowFromCurrentSelection({
         win: Zotero.getMainWindow() as _ZoteroTypes.MainWindow,
-        workflow: workflow!,
+        workflow: {
+          ...workflow!,
+          hooks: {
+            ...workflow!.hooks,
+            async applyResult(args) {
+              applyEntered = true;
+              await applyHold;
+              return workflow!.hooks.applyResult(args);
+            },
+          },
+        },
         executionOptionsOverride: { backendId: backend.id },
       });
       const findRun = () =>
@@ -3336,7 +3364,6 @@ describe("System E2E Phase 2 SkillRunner apply restart", function () {
       parentRef: { libraryId: number; key: string };
       previousBackendConfig: string;
       processId: number;
-      checkpointUsed: boolean;
     };
     let caseError = "";
     const result = await runFamilyLifecycle({
@@ -3349,7 +3376,7 @@ describe("System E2E Phase 2 SkillRunner apply restart", function () {
       },
       execute: async () => {
         try {
-          assert.isFalse(await IOUtils.exists(`/proc/${state.processId}`));
+          assert.isFalse(await processIsAlive(state.processId));
           const run = listSkillRunnerRunRecords().find(
             (entry) => entry.runKey === state.runKey,
           );
@@ -3385,7 +3412,7 @@ describe("System E2E Phase 2 SkillRunner apply restart", function () {
             state.parentRef.key,
           );
           assert.isOk(parent);
-          assert.isAtMost(parent!.getTags().length, 1);
+          assert.isEmpty(parent!.getTags());
           assert.isFalse(
             listActiveWorkflowTasks().some(
               (task) => task.requestId === state.requestId,

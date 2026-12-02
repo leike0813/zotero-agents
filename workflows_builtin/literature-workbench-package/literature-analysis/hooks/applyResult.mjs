@@ -372,16 +372,24 @@ async function applyResultImpl({
   runResult,
   runtime,
 }) {
-  const parentItem = (
-    await requireHostApi(runtime).library.getItemDetail(portableItemRef(parent))
-  ).item;
-  const workflowParameter = resolveWorkflowParameter({ request, runResult });
   const result = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:readResultJson",
     {},
     () => readResultJson({ resultContext, bundleReader }),
   );
   const skillOutputDiagnostics = collectSkillOutputDiagnostics(result);
+  const skillError = skillOutputDiagnostics.skill_diagnostics?.error;
+  const code = typeof skillError?.code === "string" ? skillError.code.trim() : "";
+  const message =
+    typeof skillError?.message === "string" ? skillError.message.trim() : "";
+  if (code && message) {
+    throw Object.assign(new Error(`[${code}] ${message}`), { code });
+  }
+
+  const parentItem = (
+    await requireHostApi(runtime).library.getItemDetail(portableItemRef(parent))
+  ).item;
+  const workflowParameter = resolveWorkflowParameter({ request, runResult });
   const scoreOnly = workflowParameter.score_only === true;
   const sourceAttachmentRefs = collectSourceAttachmentRefsFromRequest(request);
   if (sourceAttachmentRefs.length === 0) {
@@ -512,13 +520,30 @@ async function applyResultImpl({
           references: quality.accepted,
         },
         quality: quality.summary,
+        rejectedSourceReferenceIds: new Set(
+          quality.rejected.map((entry) => parsed.references[entry.index].sourceReferenceId),
+        ),
       };
     },
   );
   const citationPayload = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:validateCitationArtifact",
     {},
-    async () => parseImportedCitationArtifact(JSON.parse(citationAnalysisResolved.text)),
+    async () => {
+      const parsed = parseImportedCitationArtifact(JSON.parse(citationAnalysisResolved.text));
+      const rejected = referencesPayload.rejectedSourceReferenceIds;
+      if (!rejected.size) return parsed;
+      return {
+        ...parsed,
+        items: parsed.items.filter((entry) => !rejected.has(entry.sourceReferenceId)),
+        timeline: Object.fromEntries(
+          Object.entries(parsed.timeline).map(([bucket, value]) => [bucket, {
+            ...value,
+            sourceReferenceIds: value.sourceReferenceIds.filter((id) => !rejected.has(id)),
+          }]),
+        ),
+      };
+    },
   );
   const sourceAttachmentItemKey = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:resolveSourceAttachment",

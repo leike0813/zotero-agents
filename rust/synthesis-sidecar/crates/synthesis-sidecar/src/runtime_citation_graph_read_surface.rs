@@ -14,13 +14,17 @@ use synthesis_protocol::canonical_sha256;
 use synthesis_repository::{CitationEdgeRecord, CitationNodeRecord};
 
 const CACHE_KEY: &str = "citation-graph:library";
-const LAYOUT_VERSION: i64 = 2;
+const LAYOUT_VERSION: i64 = synthesis_citation_layout::LAYOUT_VERSION as i64;
 const MAX_LIMIT: usize = 500;
 const DEFAULT_NODE_LIMIT: usize = 200;
 const DEFAULT_EDGE_LIMIT: usize = 400;
 const DEFAULT_HOVER_NODE_LIMIT: usize = 100;
 const DEFAULT_HOVER_EDGE_LIMIT: usize = 200;
 const GRAPH_RESPONSE_BUDGET_BYTES: usize = 768 * 1024;
+const CLUSTER_DEFAULT_NODE_LIMIT: usize = 100;
+const CLUSTER_MAX_NODE_LIMIT: usize = 500;
+const CLUSTER_DEFAULT_EDGE_LIMIT: usize = 200;
+const CLUSTER_MAX_EDGE_LIMIT: usize = 500;
 const DEFAULT_TOPIC_SCOPE_LIMIT: usize = 50;
 const MAX_TOPIC_SCOPE_LIMIT: usize = 250;
 
@@ -123,6 +127,42 @@ struct GraphQueryDto {
     topic_scope_cursor: Option<CursorValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     topic_scope_limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "max_nodes")]
+    max_nodes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "max_edges")]
+    max_edges: Option<Value>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "source_paper_refs"
+    )]
+    source_paper_refs: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "paper_refs")]
+    paper_refs: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "paper_ref")]
+    paper_ref: Option<Value>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "cluster_policy"
+    )]
+    cluster_policy: Option<ClusterPolicyDto>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "max_external_nodes"
+    )]
+    max_external_nodes: Option<Value>,
+    #[serde(default, alias = "include_external")]
+    include_external: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ClusterPolicyDto {
+    SourceOnly,
+    IncludeExternal,
+    BoundedExternal,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -191,6 +231,8 @@ struct GraphLayoutReadDto {
     max_edges: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     allow_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allow_stale: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -215,13 +257,157 @@ struct GraphMetricsDto {
     paper_refs: Option<Vec<String>>,
 }
 
-fn typed_request<T>(args: &[Value]) -> Result<Map<String, Value>, String>
+fn graph_request_schema() -> &'static Value {
+    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| serde_json::from_str(include_str!(
+        "../../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/client-citation-graph.schema.json"
+    )).expect("embedded Citation Graph schema"))
+}
+
+// Serde owns closed DTO shapes; shared schemas own presence and field bounds.
+fn graph_field_limits(value: &Value, rule: &Value, schema: &Value) -> bool {
+    let accepted = graph_rule_matches(value, rule, schema);
+    #[cfg(test)]
+    crate::runtime_wire_schema::record_schema_predicate(schema, rule, value, accepted);
+    accepted
+}
+
+fn graph_rule_matches(value: &Value, rule: &Value, schema: &Value) -> bool {
+    if let Some(reference) = rule["$ref"].as_str() {
+        let (file, pointer) = reference.split_once('#').expect("graph field reference");
+        let schema = match file {
+            "" => schema,
+            "common.schema.json" => {
+                static COMMON: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+                COMMON.get_or_init(|| serde_json::from_str(include_str!(
+                    "../../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/common.schema.json"
+                )).expect("embedded common schema"))
+            }
+            _ => panic!("unsupported graph field reference"),
+        };
+        return graph_field_limits(
+            value,
+            schema.pointer(pointer).expect("graph field rule"),
+            schema,
+        );
+    }
+    if let Some(branches) = rule["oneOf"].as_array() {
+        return branches
+            .iter()
+            .filter(|branch| graph_field_limits(value, branch, schema))
+            .count()
+            == 1;
+    }
+    if let Some(required) = rule["required"].as_array()
+        && required.iter().any(|field| {
+            field
+                .as_str()
+                .is_none_or(|field| value.get(field).is_none())
+        })
+    {
+        return false;
+    }
+    if rule.get("const").is_some_and(|expected| expected != value)
+        || rule["enum"]
+            .as_array()
+            .is_some_and(|allowed| !allowed.contains(value))
+    {
+        return false;
+    }
+    if value.is_null() {
+        return rule["type"] == "null";
+    }
+    match rule["type"].as_str() {
+        Some("string") if !value.is_string() => return false,
+        Some("integer") if value.as_u64().is_none() => return false,
+        Some("array") if !value.is_array() => return false,
+        Some("object") if !value.is_object() => return false,
+        Some("boolean") if !value.is_boolean() => return false,
+        _ => {}
+    }
+    if let Some(text) = value.as_str() {
+        let count = text.chars().count() as u64;
+        if count < rule["minLength"].as_u64().unwrap_or(0)
+            || count > rule["maxLength"].as_u64().unwrap_or(u64::MAX)
+            || rule["pattern"]
+                .as_str()
+                .is_some_and(|pattern| !crate::runtime_wire_schema::pattern_matches(pattern, text))
+        {
+            return false;
+        }
+    }
+    if let Some(number) = value.as_u64()
+        && (number < rule["minimum"].as_u64().unwrap_or(0)
+            || number > rule["maximum"].as_u64().unwrap_or(u64::MAX))
+    {
+        return false;
+    }
+    if let Some(values) = value.as_array() {
+        if values.len() as u64 > rule["maxItems"].as_u64().unwrap_or(u64::MAX)
+            || (values.len() as u64) < rule["minItems"].as_u64().unwrap_or(0)
+        {
+            return false;
+        }
+        if rule["uniqueItems"] == true {
+            let mut seen = std::collections::HashSet::new();
+            if values.iter().any(|value| !seen.insert(value.to_string())) {
+                return false;
+            }
+        }
+        if let Some(items) = rule.get("items")
+            && values
+                .iter()
+                .any(|value| !graph_field_limits(value, items, schema))
+        {
+            return false;
+        }
+    }
+    if let Some(object) = value.as_object()
+        && let Some(fields) = rule["properties"].as_object()
+        && fields.iter().any(|(name, field)| {
+            object
+                .get(name)
+                .is_some_and(|value| !graph_field_limits(value, field, schema))
+        })
+    {
+        return false;
+    }
+    if let Some(object) = value.as_object()
+        && rule["additionalProperties"] == false
+        && object
+            .keys()
+            .any(|name| rule["properties"].get(name).is_none())
+    {
+        return false;
+    }
+    if let Some(object) = value.as_object()
+        && (object.len() as u64 > rule["maxProperties"].as_u64().unwrap_or(u64::MAX)
+            || (object.len() as u64) < rule["minProperties"].as_u64().unwrap_or(0))
+    {
+        return false;
+    }
+    true
+}
+
+pub(super) fn validate_graph_request_fields(value: &Value, definition: &str) -> Result<(), String> {
+    let schema = graph_request_schema();
+    if graph_field_limits(value, &schema["$defs"][definition], schema) {
+        Ok(())
+    } else {
+        Err("invalid_request".into())
+    }
+}
+
+fn typed_request<T>(args: &[Value], definition: &str) -> Result<Map<String, Value>, String>
 where
     T: DeserializeOwned + Serialize + Default,
 {
     let decoded = match args {
         [] => T::default(),
-        [value] => serde_json::from_value(value.clone()).map_err(|_| "invalid_request")?,
+        [value] => {
+            validate_graph_request_fields(value, definition)?;
+            serde_json::from_value(value.clone()).map_err(|_| "invalid_request")?
+        }
         _ => return Err("invalid_request".into()),
     };
     match serde_json::to_value(decoded).map_err(|_| "invalid_request")? {
@@ -1002,6 +1188,370 @@ fn bounded_overview(
     Ok(result)
 }
 
+fn paper_reference(value: &Value) -> Result<String, String> {
+    let reference = value
+        .as_str()
+        .or_else(|| {
+            value
+                .as_object()
+                .and_then(|object| string_field(object, &["paperRef", "paper_ref"]))
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "invalid_request".to_owned())?;
+    Ok(reference.to_owned())
+}
+
+fn cluster_paper_refs(request: &Map<String, Value>) -> Result<Vec<String>, String> {
+    let mut refs = BTreeSet::new();
+    for name in [
+        "sourcePaperRefs",
+        "source_paper_refs",
+        "paperRefs",
+        "paper_refs",
+        "paperRef",
+        "paper_ref",
+    ] {
+        let Some(value) = request.get(name) else {
+            continue;
+        };
+        if let Some(values) = value.as_array() {
+            refs.extend(
+                values
+                    .iter()
+                    .map(paper_reference)
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        } else {
+            refs.insert(paper_reference(value)?);
+        }
+    }
+    if refs.len() > 250 {
+        return Err("invalid_request".into());
+    }
+    Ok(refs.into_iter().collect())
+}
+
+fn cluster_limit(request: &Map<String, Value>) -> Result<usize, String> {
+    let Some(value) = request
+        .get("maxExternalNodes")
+        .or_else(|| request.get("max_external_nodes"))
+    else {
+        return Ok(50);
+    };
+    let limit = value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|value| *value <= 250)
+        .ok_or_else(|| "invalid_request".to_owned())?;
+    Ok(limit)
+}
+
+fn bounded_cluster_limit(
+    request: &Map<String, Value>,
+    camel: &str,
+    snake: &str,
+    default: usize,
+    hard_max: usize,
+) -> Result<(usize, bool), String> {
+    let Some(value) = request.get(camel).or_else(|| request.get(snake)) else {
+        return Ok((default, false));
+    };
+    let requested = value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| "invalid_request".to_owned())?;
+    Ok((requested.min(hard_max), requested > hard_max))
+}
+
+fn resolve_cluster_paper_ref_aliases(
+    apps: &ProductionApplications,
+    paper_refs: &[String],
+) -> Result<BTreeMap<String, String>, String> {
+    let doi_refs = paper_refs
+        .iter()
+        .filter_map(|paper_ref| {
+            let doi = paper_ref
+                .strip_prefix("DOI:")
+                .or_else(|| paper_ref.strip_prefix("doi:"))?
+                .trim()
+                .to_lowercase();
+            (!doi.is_empty()).then(|| (paper_ref.clone(), format!("ref:doi:{doi}")))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if doi_refs.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    apps.repository
+        .with_reader(|repository| repository.list_citation_nodes())?
+        .into_iter()
+        .filter_map(|node| {
+            let summary: Value = serde_json::from_str(&node.summary_json).ok()?;
+            let aliases = summary["aliases"].as_array()?;
+            let requested = doi_refs.iter().find_map(|(original, alias)| {
+                aliases
+                    .iter()
+                    .any(|candidate| candidate.as_str() == Some(alias))
+                    .then(|| (original.clone(), node.literature_item_id.clone()))
+            });
+            requested
+        })
+        .try_fold(BTreeMap::new(), |mut resolved, (original, node_id)| {
+            if resolved.insert(original, node_id).is_some() {
+                return Err("citation_graph_alias_ambiguous".to_owned());
+            }
+            Ok(resolved)
+        })
+}
+
+fn bounded_cluster(
+    apps: &ProductionApplications,
+    request: &Map<String, Value>,
+) -> Result<Value, String> {
+    let paper_refs = cluster_paper_refs(request)?;
+    let (node_limit, node_clamped) = bounded_cluster_limit(
+        request,
+        "maxNodes",
+        "max_nodes",
+        CLUSTER_DEFAULT_NODE_LIMIT,
+        CLUSTER_MAX_NODE_LIMIT,
+    )?;
+    let (edge_limit, edge_clamped) = bounded_cluster_limit(
+        request,
+        "maxEdges",
+        "max_edges",
+        CLUSTER_DEFAULT_EDGE_LIMIT,
+        CLUSTER_MAX_EDGE_LIMIT,
+    )?;
+    if paper_refs.is_empty() {
+        let mut result = bounded_overview(apps, request)?;
+        result["cluster"] = json!({
+            "status":"ready", "scope":"overview", "policy":"source_only",
+            "source_paper_refs":[], "source_count":0, "external_count":0,
+            "edge_count":result["edges"].as_array().map_or(0, Vec::len),
+            "canonical_reference_count":0, "unresolved_count":0, "stale":false
+        });
+        result["externalRefs"] = json!([]);
+        return Ok(result);
+    }
+
+    let requested_policy = string_field(request, &["clusterPolicy", "cluster_policy"]);
+    let include_external = request
+        .get("includeExternal")
+        .or_else(|| request.get("include_external"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let policy = match requested_policy {
+        Some("source_only") => "source_only",
+        Some("include_external") => "include_external",
+        Some("bounded_external") => "bounded_external",
+        Some(_) => return Err("invalid_request".into()),
+        None if include_external => "include_external",
+        None if request.contains_key("maxExternalNodes")
+            || request.contains_key("max_external_nodes") =>
+        {
+            "bounded_external"
+        }
+        None => "source_only",
+    };
+    let external_limit = match policy {
+        "source_only" => 0,
+        "include_external" => 5000,
+        _ => cluster_limit(request)?,
+    };
+
+    let view = apps.citations.read()?;
+    let alias_nodes = resolve_cluster_paper_ref_aliases(apps, &paper_refs)?;
+    let query_paper_refs = paper_refs
+        .iter()
+        .filter(|paper_ref| !paper_ref.starts_with("DOI:") && !paper_ref.starts_with("doi:"))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut source_ids = BTreeSet::new();
+    let mut resolved_refs = BTreeSet::new();
+    let mut stale = false;
+    if !query_paper_refs.is_empty() {
+        let mut cursor = 0;
+        loop {
+            let page = view.metrics(CitationMetricsPageRequest {
+                cursor,
+                limit: 100,
+                sort_by: ApplicationCitationMetricsSort::Foundation,
+                paper_refs: query_paper_refs.clone(),
+            })?;
+            stale |= page.stale;
+            for record in page.records {
+                source_ids.insert(record.node_id);
+                if !record.paper_ref.is_empty() {
+                    resolved_refs.insert(record.paper_ref);
+                }
+            }
+            let Some(next) = page.next_cursor else { break };
+            cursor = next;
+        }
+    }
+    source_ids.extend(alias_nodes.values().cloned());
+    resolved_refs.extend(alias_nodes.keys().cloned());
+    if !query_paper_refs.is_empty() {
+        let direct = view.explicit(
+            &query_paper_refs,
+            200,
+            &ApplicationCitationGraphFilter::default(),
+        )?;
+        source_ids.extend(
+            direct
+                .nodes
+                .into_iter()
+                .filter(|node| node.has_zotero_binding)
+                .map(|node| {
+                    resolved_refs.insert(node.node_id.clone());
+                    node.node_id
+                }),
+        );
+    }
+
+    let mut truncated = node_clamped || edge_clamped;
+    let mut external_ids = BTreeSet::new();
+    let external_limit = external_limit.min(5000usize.saturating_sub(source_ids.len()));
+    if external_limit > 0 {
+        for source_id in &source_ids {
+            let neighborhood = view.neighborhood(CitationGraphNeighborhoodRequest {
+                depth: 1,
+                start_node_id: source_id.clone(),
+                direction: synthesis_application::citation_graph::CitationDirection::Both,
+                max_nodes: node_limit.max(1),
+                max_edges: edge_limit.max(1),
+                filter: ApplicationCitationGraphFilter::default(),
+            })?;
+            truncated |= neighborhood.truncated;
+            external_ids.extend(
+                neighborhood
+                    .nodes
+                    .into_iter()
+                    .filter(|node| !node.has_zotero_binding)
+                    .map(|node| node.node_id),
+            );
+        }
+    }
+    if external_ids.len() > external_limit {
+        external_ids = external_ids.into_iter().take(external_limit).collect();
+        truncated = true;
+    }
+    if source_ids.len() > node_limit {
+        source_ids = source_ids.into_iter().take(node_limit).collect();
+        truncated = true;
+    }
+    let mut selected = source_ids.clone();
+    selected.extend(external_ids.iter().cloned());
+    if selected.len() > node_limit {
+        selected = selected.into_iter().take(node_limit).collect();
+        external_ids.retain(|node_id| selected.contains(node_id));
+        truncated = true;
+    }
+    let graph = if selected.is_empty() {
+        None
+    } else {
+        Some(view.explicit(
+            &selected.into_iter().collect::<Vec<_>>(),
+            edge_limit,
+            &ApplicationCitationGraphFilter::default(),
+        )?)
+    };
+    let mut nodes = graph
+        .as_ref()
+        .map(|graph| {
+            graph
+                .nodes
+                .iter()
+                .map(window_public_node)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut edges = graph
+        .as_ref()
+        .map(|graph| {
+            graph
+                .edges
+                .iter()
+                .map(window_public_edge)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let graph_truncated = graph.as_ref().is_some_and(|graph| graph.truncated);
+    truncated |= graph_truncated;
+    if nodes.len() > node_limit {
+        nodes.truncate(node_limit);
+        truncated = true;
+    }
+    if edges.len() > edge_limit {
+        edges.truncate(edge_limit);
+        truncated = true;
+    }
+    let canonical_refs = graph
+        .as_ref()
+        .into_iter()
+        .flat_map(|graph| {
+            graph
+                .edges
+                .iter()
+                .map(|edge| edge.reference_instance_id.clone())
+        })
+        .collect::<BTreeSet<_>>();
+    let unresolved = graph
+        .as_ref()
+        .into_iter()
+        .flat_map(|graph| graph.edges.iter())
+        .filter(|edge| edge.status != "accepted")
+        .map(|edge| edge.target.clone())
+        .collect::<BTreeSet<_>>();
+    let unknown_refs = paper_refs
+        .iter()
+        .filter(|paper_ref| !resolved_refs.contains(*paper_ref))
+        .cloned()
+        .collect::<Vec<_>>();
+    let node_count = nodes.len();
+    let edge_count = edges.len();
+    let external_count = external_ids.len();
+    let query_signature =
+        canonical_sha256(&json!({"paperRefs":paper_refs,"policy":policy})).unwrap_or_default();
+    let result = json!({
+        "schema_id":"synthesis.unified_citation_graph", "schema_version":"1.0.0",
+        "graph_hash":view.basis().graph_hash, "nodes":nodes, "edges":edges,
+        "hover_only_nodes":[], "hover_only_edges":[],
+        "externalRefs":external_ids,
+        "summary":{
+            "semantic_slice":"source_paper_cluster","displayed_node_count":node_count,
+            "displayed_edge_count":edge_count,"hover_only_node_count":0,"hover_only_edge_count":0
+        },
+        "pagination":{"cursor":"","nextCursor":"","hasMore":false},
+        "page":{
+            "hasMore":truncated,"totalNodes":node_count,"totalEdges":edge_count,
+            "totalHoverNodes":0,"totalHoverEdges":0,"returnedNodes":node_count,
+            "returnedEdges":edge_count,"returnedHoverNodes":0,"returnedHoverEdges":0,
+            "querySignature":query_signature,"layoutStatus":"missing","windowStatus":"complete",
+            "roleOptions":[],"responseBudgetBytes":GRAPH_RESPONSE_BUDGET_BYTES,
+            "nodeLimit":node_limit,"edgeLimit":edge_limit,"nodeCursor":"","edgeCursor":""
+        },
+        "cluster":{
+            "status":"ready", "scope":"topic", "policy":policy,
+            "source_paper_refs":paper_refs, "source_count":source_ids.len(),
+            "external_count":external_count, "edge_count":edge_count,
+            "canonical_reference_count":canonical_refs.len(), "unresolved_count":unresolved.len(), "stale":stale
+        },
+        "diagnostics":{"storage":"sqlite","bounded":true,"truncated":truncated,"unknown_paper_refs":unknown_refs,"warnings":[]}
+    });
+    if serde_json::to_vec(&result)
+        .map_err(|_| "response_invalid".to_owned())?
+        .len()
+        > GRAPH_RESPONSE_BUDGET_BYTES
+    {
+        return Err("response_body_too_large".into());
+    }
+    Ok(result)
+}
+
 fn bounded_slice(
     apps: &ProductionApplications,
     request: &Map<String, Value>,
@@ -1031,6 +1581,7 @@ fn bounded_slice(
         return Err("basis_mismatch".into());
     }
     let rows = view.neighborhood(CitationGraphNeighborhoodRequest {
+        depth: request.get("depth").and_then(Value::as_u64).unwrap_or(1) as usize,
         start_node_id: start.into(),
         direction: match direction {
             "incoming" => synthesis_application::citation_graph::CitationDirection::Incoming,
@@ -1051,7 +1602,7 @@ fn bounded_slice(
         "edges":rows.edges.iter().map(window_public_edge).collect::<Vec<_>>(),
         "diagnostics":{
             "snapshot_found":!graph_hash.is_empty(),
-            "depth":1,
+            "depth":request.get("depth").and_then(Value::as_u64).unwrap_or(1),
             "direction":direction,
             "node_count":rows.nodes.len(),
             "edge_count":rows.edges.len(),
@@ -1195,6 +1746,10 @@ fn layout_result(
         .or_else(|| request.get("allow_truncated"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let allow_stale = request
+        .get("allowStale")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let explicit = {
         let mut values = string_list_field(request, &["nodeIds", "node_ids"])?;
         values.extend(string_list_field(request, &["paperRefs", "paper_refs"])?);
@@ -1236,7 +1791,7 @@ fn layout_result(
 
     let layout_key = format!("{view_key}:{algorithm}");
     let view = apps.citations.read()?;
-    let initial_layout = view.layout(&layout_key, &[])?;
+    let initial_layout = view.layout(&layout_key, &[], allow_stale)?;
     let graph_hash = view.basis().graph_hash.clone();
     let layout_found = initial_layout.is_some();
     let layout_hash = initial_layout
@@ -1270,7 +1825,7 @@ fn layout_result(
     if graph_hash.is_empty() {
         return Ok(empty_layout_result("missing", false, layout_basis));
     }
-    if layout_status != "ready" {
+    if layout_status != "ready" && !(allow_stale && layout_status == "stale") {
         return Ok(empty_layout_result(layout_status, false, layout_basis));
     }
     let filter = ApplicationCitationGraphFilter {
@@ -1286,6 +1841,7 @@ fn layout_result(
         "slice" => {
             let direction = string_field(request, &["direction"]).unwrap_or("both");
             let rows = view.neighborhood(CitationGraphNeighborhoodRequest {
+                depth: request.get("depth").and_then(Value::as_u64).unwrap_or(1) as usize,
                 start_node_id: start.clone().unwrap_or_default(),
                 direction: match direction {
                     "incoming" => {
@@ -1297,8 +1853,8 @@ fn layout_result(
                     "both" => synthesis_application::citation_graph::CitationDirection::Both,
                     _ => return Err("invalid_request".into()),
                 },
-                max_nodes: max_nodes.saturating_add(1),
-                max_edges: max_edges.saturating_add(1),
+                max_nodes,
+                max_edges,
                 filter: filter.clone(),
             })?;
             (rows.nodes, rows.edges, rows.truncated)
@@ -1342,7 +1898,7 @@ fn layout_result(
     selected_edges.truncate(max_edges);
 
     let node_ids = retained.into_iter().collect::<Vec<_>>();
-    let Some(layout) = view.layout(&layout_key, &node_ids)? else {
+    let Some(layout) = view.layout(&layout_key, &node_ids, allow_stale)? else {
         return Ok(empty_layout_result(
             "missing",
             truncated,
@@ -1370,9 +1926,10 @@ fn layout_result(
     let coordinates = layout
         .points
         .iter()
+        .filter(|point| point.x.is_finite() && point.y.is_finite())
         .map(|point| (point.node_id.as_str(), (point.x, point.y)))
         .collect::<BTreeMap<_, _>>();
-    let layout_nodes = if status == "ready" {
+    let layout_nodes = if status == "ready" || (allow_stale && status == "stale") {
         selected_nodes
             .iter()
             .filter_map(|node| {
@@ -1389,9 +1946,17 @@ fn layout_result(
     } else {
         Vec::new()
     };
-    let layout_edges = if status == "ready" {
+    let drawable_ids = layout_nodes
+        .iter()
+        .filter_map(|node| node["node_id"].as_str())
+        .collect::<HashSet<_>>();
+    let layout_edges = if !layout_nodes.is_empty() {
         selected_edges
             .iter()
+            .filter(|edge| {
+                drawable_ids.contains(edge.source.as_str())
+                    && drawable_ids.contains(edge.target.as_str())
+            })
             .map(window_public_edge)
             .map(|edge| {
                 json!({
@@ -1423,30 +1988,34 @@ fn layout_result(
     Ok(result)
 }
 
+pub(super) fn read_request(capability: &str, args: &[Value]) -> Result<Map<String, Value>, String> {
+    match capability {
+        "client.queryCitationGraph" | "client.queryCitationGraphCluster" => {
+            typed_request::<GraphQueryDto>(args, "GraphQuery")
+        }
+        "client.getCitationGraphSlice" => typed_request::<GraphSliceDto>(args, "SliceQuery"),
+        "client.getCitationGraphLayout" => {
+            typed_request::<GraphLayoutReadDto>(args, "LayoutReadQuery")
+        }
+        "client.getCitationGraphMetrics" | "client.rankLibraryPapers" => {
+            typed_request::<GraphMetricsDto>(args, "MetricsQuery")
+        }
+        _ => Err("unsupported_capability".into()),
+    }
+}
+
 pub(crate) fn dispatch(
     apps: &ProductionApplications,
     capability: &str,
     args: &[Value],
 ) -> Result<Value, String> {
+    let request = read_request(capability, args)?;
     match capability {
-        "client.queryCitationGraph" => {
-            bounded_overview(apps, &typed_request::<GraphQueryDto>(args)?)
-        }
-        "client.queryCitationGraphCluster" => {
-            let request = typed_request::<GraphQueryDto>(args)?;
-            let mut result = bounded_overview(apps, &request)?;
-            result["cluster"] = json!({"status":"ready","scope":"overview"});
-            Ok(result)
-        }
-        "client.getCitationGraphSlice" => {
-            bounded_slice(apps, &typed_request::<GraphSliceDto>(args)?)
-        }
-        "client.getCitationGraphLayout" => {
-            layout_result(apps, &typed_request::<GraphLayoutReadDto>(args)?)
-        }
-        "client.getCitationGraphMetrics" | "client.rankLibraryPapers" => {
-            metrics(apps, &typed_request::<GraphMetricsDto>(args)?)
-        }
+        "client.queryCitationGraph" => bounded_overview(apps, &request),
+        "client.queryCitationGraphCluster" => bounded_cluster(apps, &request),
+        "client.getCitationGraphSlice" => bounded_slice(apps, &request),
+        "client.getCitationGraphLayout" => layout_result(apps, &request),
+        "client.getCitationGraphMetrics" | "client.rankLibraryPapers" => metrics(apps, &request),
         _ => Err("unsupported_capability".into()),
     }
 }
@@ -1454,6 +2023,125 @@ pub(crate) fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_receiver_preserves_wire_bounds_and_nullability() {
+        for (capability, value) in [
+            (
+                "client.queryCitationGraph",
+                json!({"window":{"nodeLimit":0}}),
+            ),
+            (
+                "client.queryCitationGraph",
+                json!({"window":{"nodeLimit":10001}}),
+            ),
+            (
+                "client.queryCitationGraph",
+                json!({"window":{"edgeLimit":null}}),
+            ),
+            ("client.queryCitationGraph", json!({"filters":null})),
+            (
+                "client.queryCitationGraph",
+                json!({"filters":{"search":"x".repeat(513)}}),
+            ),
+            (
+                "client.queryCitationGraph",
+                json!({"filters":{"nodeKinds":["library_paper","library_paper"]}}),
+            ),
+            ("client.getCitationGraphSlice", json!({"depth":0})),
+            ("client.getCitationGraphLayout", json!({"scope":"other"})),
+            ("client.getCitationGraphMetrics", json!({"limit":101})),
+            (
+                "client.rankLibraryPapers",
+                json!({"paperRefs":["bad\nref"]}),
+            ),
+        ] {
+            assert_eq!(
+                read_request(capability, &[value]),
+                Err("invalid_request".into()),
+                "{capability}"
+            );
+        }
+        assert!(
+            read_request(
+                "client.queryCitationGraph",
+                &[json!({"filters":{"search":"😀".repeat(512)}})]
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn cluster_request_accepts_public_paper_aliases_and_rejects_invalid_bounds() {
+        for value in [
+            json!({"source_paper_refs":["1:A"]}),
+            json!({"sourcePaperRefs":["1:A"]}),
+            json!({"paper_refs":["1:A"]}),
+            json!({"paperRefs":["1:A"]}),
+            json!({"paper_ref":"1:A"}),
+            json!({"paperRef":"zotero:item:HOSTREF1"}),
+            json!({"paperRef":{"paper_ref":"1:A"}}),
+            json!({"cluster_policy":"source_only"}),
+            json!({"clusterPolicy":"bounded_external","maxExternalNodes":"0"}),
+            json!({"max_external_nodes":"250"}),
+            json!({"source_paper_refs":["DOI:10.1000/xyz123"],"cluster_policy":"include_external"}),
+            json!({"maxNodes":1,"maxEdges":0}),
+        ] {
+            assert!(
+                read_request("client.queryCitationGraphCluster", &[value.clone()]).is_ok(),
+                "rejected {value}"
+            );
+        }
+        let too_many_refs = vec![json!("1:A"); 251];
+        for value in [
+            json!({"cluster_policy":"all"}),
+            json!({"max_external_nodes":251}),
+            json!({"max_external_nodes":""}),
+            json!({"maxExternalNodes":"01"}),
+            json!({"maxExternalNodes":"251"}),
+            json!({"maxNodes":"1a"}),
+            json!({"source_paper_refs":too_many_refs}),
+            json!({"paperRef":{"unexpected":"1:A"}}),
+        ] {
+            assert_eq!(
+                read_request("client.queryCitationGraphCluster", &[value]),
+                Err("invalid_request".into())
+            );
+        }
+    }
+
+    #[test]
+    fn shared_request_cases_use_the_production_graph_receiver() {
+        let (Ok(cases_path), Ok(results_path)) = (
+            std::env::var("SYNTHESIS_GRAPH_QUERY_CODEC_CASES"),
+            std::env::var("SYNTHESIS_GRAPH_QUERY_CODEC_RESULTS"),
+        ) else {
+            return;
+        };
+        let cases: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(cases_path).expect("read graph cases"))
+                .expect("graph case container");
+        assert!(!cases.is_empty());
+        let results: Vec<_> = cases
+            .iter()
+            .map(|case| {
+                let (outcome, predicate) = crate::runtime_wire_schema::with_schema_probe(case, || {
+                    read_request(
+                        case["capability"].as_str().expect("capability"),
+                        case["value"]["args"]
+                            .as_array()
+                            .expect("nested graph arguments"),
+                    )
+                });
+                json!({"id":case["id"],"accepted":outcome.is_ok(),"reason":outcome.err(),"predicateAccepted":predicate})
+            })
+            .collect();
+        std::fs::write(
+            results_path,
+            serde_json::to_vec(&results).expect("encode graph results"),
+        )
+        .expect("write graph results");
+    }
 
     #[test]
     fn sanitizes_graph_authors_for_the_wire_contract() {

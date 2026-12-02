@@ -30,7 +30,8 @@ type OperationManifest = {
   controlTargetBytes: number;
   deadlineMs: number;
   deadlineOverridesMs: Record<string, number>;
-  workDeadlineMs: Record<string, number>;
+  hostCapabilities: Record<string, string>;
+  workDeadlineMs: Record<string, number | null>;
   receiptQueryCapability: string;
   policyDefaults: OperationPolicy;
   policyOverrides: Record<string, Partial<OperationPolicy>>;
@@ -54,6 +55,7 @@ const OPERATION_MANIFEST_FIELDS = [
   "controlTargetBytes",
   "deadlineMs",
   "deadlineOverridesMs",
+  "hostCapabilities",
   "workDeadlineMs",
   "receiptQueryCapability",
   "policyDefaults",
@@ -181,7 +183,7 @@ function extractPortCapabilities() {
   if (!declaration) {
     return [];
   }
-  return declaration.members
+  const publicCapabilities = declaration.members
     .map((member) =>
       member.name &&
       (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
@@ -189,6 +191,31 @@ function extractPortCapabilities() {
         : "",
     )
     .filter(Boolean);
+  const privatePath = path.join(
+    ROOT,
+    "src/modules/synthesisClient/nativeComposition.ts",
+  );
+  const privateSource = ts.createSourceFile(
+    privatePath,
+    fs.readFileSync(privatePath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const privateCapabilities = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteral(node) && /^client\.[A-Za-z]\w*$/.test(node.text)) {
+      privateCapabilities.add(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  const retrievalAdapter = privateSource.statements.find(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) &&
+      node.name?.text === "createNativeSynthesisRetrievalPort",
+  );
+  if (retrievalAdapter) visit(retrievalAdapter);
+  return [...new Set([...publicCapabilities, ...privateCapabilities])];
 }
 
 type ProductionCapabilityInspectionOptions = {
@@ -331,19 +358,26 @@ export function inspectSynthesisProductionCapabilities(
         operations.deadlineMs <= 60_000 &&
         Object.entries(operations.deadlineOverridesMs || {}).every(
           ([capability, deadline]) =>
-            capability in operations.access &&
+            (capability in operations.access ||
+              capability === "library.retrieval.execute") &&
             Number.isSafeInteger(deadline) &&
             deadline >= 100 &&
-            deadline <= 60_000,
+            deadline <= 300_000,
+        ) &&
+        Object.values(operations.hostCapabilities || {}).every(
+          (capability) =>
+            capability in operations.access ||
+            capability === "library.retrieval.execute",
         ) &&
         Object.entries(operations.workDeadlineMs || {}).every(
           ([capability, deadline]) =>
             capability in operations.access &&
             operationPolicy(operations, capability).receipt ===
               "public-maintenance-operation" &&
-            Number.isSafeInteger(deadline) &&
-            deadline >= 100 &&
-            deadline <= 30 * 60_000,
+            (deadline === null ||
+              (Number.isSafeInteger(deadline) &&
+                deadline >= 100 &&
+                deadline <= 30 * 60_000)),
         ) &&
         Object.keys(operations.access).every(
           (capability) =>

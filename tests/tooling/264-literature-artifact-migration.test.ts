@@ -20,6 +20,7 @@ import type {
 } from "../../src/workflows/types";
 import { generateSourceReferenceId } from "../../packages/synthesis-contracts/src/sourceReferenceArtifact";
 import {
+  configurePluginMutationAuthorityStorageFaultForTests,
   getLiteratureArtifactMigrationRun,
   listLiteratureArtifactMigrationRuns,
   listLiteratureArtifactMigrationSets,
@@ -53,6 +54,257 @@ describe("literature artifact migration", function () {
     resetPluginStateStoreForTests();
     resetLiteratureArtifactMigrationRuntimeForTests();
     resetRuntimeLogHydrationForTests();
+  });
+
+  it("keeps every choice and selection unchanged when a batch cannot validate", async function () {
+    const duplicate = { title: "Synthetic", year: 2024, authors: ["Example"] };
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () => [
+          {
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: "FIRST" },
+            references: [duplicate, duplicate],
+          },
+          {
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: "INVALID" },
+            references: [
+              { ...duplicate, title: "x".repeat(1_100_000) },
+              { ...duplicate, title: "x".repeat(1_100_000) },
+            ],
+          },
+        ],
+        applySet: async () => {
+          throw new Error("review must not write");
+        },
+      },
+    });
+    const preview = await service.scan({ libraryId: 1 });
+    assert.isTrue(preview.ok);
+    if (!preview.ok) throw new Error("scan failed");
+    const before = structuredClone(
+      service.listCandidatePage({ runId: preview.runId }),
+    );
+    const args = {
+      scanOperationId: preview.operationId,
+      reasonCode: "duplicate_reference",
+      kind: "merge_duplicates",
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = service.resolveCandidateIssuesBulk(args);
+      assert.isFalse(result.ok);
+      if (result.ok) throw new Error("invalid decision accepted");
+      assert.equal(result.code, "decision_failed");
+      assert.deepEqual(
+        service.listCandidatePage({ runId: preview.runId }).items,
+        before.items,
+      );
+      assert.deepEqual(
+        service.listCandidatePage({ runId: preview.runId }).summary,
+        before.summary,
+      );
+    }
+    assert.isTrue(
+      service.resolveCandidateIssuesBulk({ ...args, kind: "skip_candidate" })
+        .ok,
+    );
+    assert.isTrue(
+      service
+        .listCandidatePage({ runId: preview.runId })
+        .items.every((item) => item.disposition === "skip"),
+    );
+  });
+
+  it("cancels cooperative decisions without publishing a partial batch and releases ownership", async function () {
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () =>
+          Array.from({ length: 30 }, (_, index) => ({
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: `C${index}` },
+            references: [
+              { title: "Synthetic", year: 2024, authors: ["Example"] },
+            ],
+            citation: { mentions: [{ rawCitation: "Unknown (2020)" }] },
+          })),
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+    const preview = await service.scan({ libraryId: 1 });
+    if (!preview.ok) throw new Error("scan failed");
+    const before = structuredClone(
+      service.listCandidatePage({ runId: preview.runId }).items,
+    );
+    const pending = service.resolveCandidateIssuesBulkAsync({
+      scanOperationId: preview.operationId,
+      reasonCode: "unresolved_linkage",
+      kind: "keep_unresolved",
+    });
+    assert.equal(service.getActiveSnapshot()?.phase, "deciding");
+    const busy = service.setCandidateSelection({
+      scanOperationId: preview.operationId,
+      candidateId: before[0]!.candidateId,
+      selected: true,
+    });
+    assert.isFalse(busy.ok);
+    assert.isTrue(service.stop({ runId: preview.runId }).ok);
+    const stopped = await pending;
+    assert.isFalse(stopped.ok);
+    if (stopped.ok) throw new Error("stop ignored");
+    assert.equal(stopped.code, "stopped");
+    assert.deepEqual(
+      service.listCandidatePage({ runId: preview.runId }).items,
+      before,
+    );
+    assert.isNull(service.getActiveSnapshot());
+    assert.isTrue(
+      (
+        await service.resolveCandidateIssuesBulkAsync({
+          scanOperationId: preview.operationId,
+          reasonCode: "unresolved_linkage",
+          kind: "keep_unresolved",
+        })
+      ).ok,
+    );
+    assert.equal(
+      service.listCandidatePage({ runId: preview.runId }).summary.selected,
+      30,
+    );
+  });
+
+  it("reopens bounded decision evidence for included and excluded terminal sets", async function () {
+    const inputs = ["INCLUDED", "EXCLUDED"].map((key) => ({
+      libraryId: 1,
+      parentRef: { libraryId: 1, key },
+      references: [{ title: "Synthetic", year: 2024, authors: ["Example"] }],
+      citation: { mentions: [{ rawCitation: "Unknown (2020)" }] },
+    }));
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () => inputs,
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+    const preview = await service.scan({ libraryId: 1 });
+    if (!preview.ok) throw new Error("scan failed");
+    assert.isTrue(
+      service.resolveCandidateIssuesBulk({
+        scanOperationId: preview.operationId,
+        reasonCode: "unresolved_linkage",
+        kind: "keep_unresolved",
+      }).ok,
+    );
+    assert.isTrue(
+      service.setCandidateSelection({
+        scanOperationId: preview.operationId,
+        candidateId: preview.candidates[1]!.candidateId,
+        selected: false,
+      }).ok,
+    );
+    assert.isTrue(
+      (await service.apply({ scanOperationId: preview.operationId })).ok,
+    );
+    resetLiteratureArtifactMigrationRuntimeForTests();
+    const page = service.listCandidatePage({ runId: preview.runId });
+    assert.equal(page.items[0]!.outcome, "applied");
+    assert.equal(page.items[1]!.outcome, "skipped");
+    assert.equal(page.items[1]!.selectionSource, "individual");
+    assert.deepEqual(page.items[0]!.originalReasonCodes, [
+      "unresolved_linkage",
+    ]);
+    assert.equal(page.items[0]!.issues[0]!.decisionSource, "batch");
+    assert.equal(page.items[0]!.issues[0]!.options[0]!.kind, "keep_unresolved");
+    assert.isFalse(service.getPreviewForRun(preview.runId)?.ok === true);
+  });
+
+  it("retains individual exceptions while changing a full-plan group policy", async function () {
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () =>
+          Array.from({ length: 27 }, (_, index) => ({
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: `P${index}` },
+            references: [
+              { title: "Synthetic", year: 2024, authors: ["Example"] },
+            ],
+            citation: { mentions: [{ rawCitation: "Unknown (2020)" }] },
+          })),
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+    const preview = await service.scan({ libraryId: 1 });
+    if (!preview.ok) throw new Error("scan failed");
+    const initial = service.listCandidatePage({ runId: preview.runId });
+    const candidate = initial.items[0]!;
+    const issue = candidate.issues.find(
+      (entry) => entry.reasonCode === "unresolved_linkage",
+    )!;
+    const skip = issue.options.find(
+      (entry) => entry.kind === "skip_candidate",
+    )!;
+    assert.isTrue(
+      service.resolveCandidateIssue({
+        scanOperationId: preview.operationId,
+        candidateId: candidate.candidateId,
+        issueId: issue.issueId,
+        optionId: skip.optionId,
+      }).ok,
+    );
+    const bulk = service.resolveCandidateIssuesBulk({
+      scanOperationId: preview.operationId,
+      reasonCode: "unresolved_linkage",
+      kind: "keep_unresolved",
+    });
+    assert.isTrue(bulk.ok);
+    if (!bulk.ok) throw new Error("bulk failed");
+    assert.equal(bulk.affected, 26);
+    const after = service.listCandidatePage({ runId: preview.runId });
+    assert.equal(after.summary.selected, 26);
+    assert.equal(after.items[0]?.disposition, "skip");
+    assert.equal(after.items[1]?.issues[0]?.decisionSource, "batch");
+    assert.equal(after.items[0]?.issues[0]?.decisionSource, "individual");
+    assert.isTrue(
+      service.resolveCandidateIssuesBulk({
+        scanOperationId: preview.operationId,
+        reasonCode: "unresolved_linkage",
+        kind: "drop_unresolved",
+      }).ok,
+    );
+    assert.equal(
+      service.listCandidatePage({ runId: preview.runId }).items[0]?.disposition,
+      "skip",
+    );
+    assert.isTrue(
+      service.resolveCandidateIssue({
+        scanOperationId: preview.operationId,
+        candidateId: candidate.candidateId,
+        issueId: issue.issueId,
+        optionId: "",
+      }).ok,
+    );
+    const reset = service.listCandidatePage({ runId: preview.runId });
+    assert.equal(reset.summary.selected, 27);
+    assert.equal(reset.items[0]?.issues[0]?.decisionSource, "batch");
+    assert.equal(reset.items[0]?.droppedCount, 1);
+    assert.isTrue(
+      service.setCandidateSelection({
+        scanOperationId: preview.operationId,
+        candidateId: candidate.candidateId,
+        selected: false,
+      }).ok,
+    );
+    assert.isTrue(
+      service.resolveCandidateIssuesBulk({
+        scanOperationId: preview.operationId,
+        reasonCode: "unresolved_linkage",
+        kind: "keep_unresolved",
+      }).ok,
+    );
+    assert.equal(
+      service.listCandidatePage({ runId: preview.runId }).items[0]?.disposition,
+      "skip",
+    );
   });
 
   it("projects the current migration version and personal library", async function () {
@@ -322,13 +574,121 @@ describe("literature artifact migration", function () {
     const input: LegacyArtifactSetInput = {
       libraryId: 1,
       parentRef: { libraryId: 1, key: "PARENT" },
-      references: [],
       citation: { mentions: [{ rawCitation: "unknown" }] },
     };
     const plan = convertLegacyArtifactSet(input);
     assert.equal(plan.classification, "blocked");
     assert.include(plan.reasonCodes, "citation_only");
     assert.equal(convertLegacyArtifactSet(input).droppedCount, 0);
+  });
+
+  it("accepts an explicit empty References source with an empty Citation", function () {
+    const plan = convertLegacyArtifactSet({
+      libraryId: 1,
+      parentRef: { libraryId: 1, key: "PARENT" },
+      filePayloads: [
+        { payloadType: "references-json", value: { references: [] } },
+      ],
+      citation: { summary: "", items: [] },
+    });
+
+    assert.equal(plan.classification, "ready");
+    assert.deepEqual(plan.references.references, []);
+    assert.notInclude(plan.reasonCodes, "citation_only");
+  });
+
+  it("keeps mentions unresolved when an existing canonical References basis is empty", function () {
+    const plan = convertLegacyArtifactSet({
+      libraryId: 1,
+      parentRef: { libraryId: 1, key: "PARENT" },
+      canonicalNotes: [
+        {
+          ref: { libraryId: 1, key: "REFERENCES" },
+          noteKind: "references",
+          revision: "canonical-empty",
+          payload: { schema: "source_reference_artifact.v1", references: [] },
+        },
+      ],
+      citation: { mentions: [{ rawCitation: "Unknown (2024)" }] },
+    });
+
+    assert.equal(plan.classification, "review_required");
+    assert.equal(plan.references.references.length, 0);
+    assert.equal(plan.citation?.unresolved.length, 1);
+    assert.notInclude(plan.reasonCodes, "citation_only");
+  });
+
+  it("keeps an invalid canonical References artifact blocked beside empty legacy refs", function () {
+    const plan = convertLegacyArtifactSet({
+      libraryId: 1,
+      parentRef: { libraryId: 1, key: "PARENT" },
+      references: [],
+      canonicalNotes: [
+        {
+          ref: { libraryId: 1, key: "REFERENCES" },
+          noteKind: "references",
+          revision: "canonical-invalid",
+          payload: { schema: "invalid" },
+        },
+      ],
+    });
+
+    assert.equal(plan.classification, "blocked");
+    assert.include(plan.reasonCodes, "invalid_canonical_artifact");
+  });
+
+  it("keeps malformed or discarded References sources blocked", function () {
+    for (const references of [{ malformed: true }, [{ year: 2024 }]]) {
+      const plan = convertLegacyArtifactSet({
+        libraryId: 1,
+        parentRef: { libraryId: 1, key: "PARENT" },
+        references,
+        citation: { summary: "", items: [] },
+      });
+      assert.equal(plan.classification, "blocked");
+      assert.notInclude(plan.reasonCodes, "citation_only");
+      assert.oneOf(plan.reasonCodes[0], ["damaged_input", "data_loss"]);
+    }
+  });
+
+  it("uses the same explicit empty-source rule in Import preview scanning", async function () {
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () => [
+          {
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: "PARENT" },
+            filePayloads: [
+              { payloadType: "references-json", value: { references: [] } },
+            ],
+            citation: { summary: "", items: [] },
+          },
+        ],
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+
+    const preview = await service.scan({ libraryId: 1 });
+    assert.isTrue(preview.ok);
+    if (!preview.ok) throw new Error("scan failed");
+    assert.equal(preview.candidates[0]?.classification, "ready");
+  });
+
+  it("does not use a full report as a missing or empty Citation summary", function () {
+    for (const summary of [undefined, ""] as const) {
+      const plan = convertLegacyArtifactSet({
+        libraryId: 1,
+        parentRef: { libraryId: 1, key: "PARENT" },
+        references: [{ title: "A Study", year: 2024, authors: ["Ada"] }],
+        citation: {
+          summary,
+          report_md: "report text".repeat(10_000),
+          items: [],
+        },
+      });
+      assert.equal(plan.classification, "ready");
+      assert.equal(plan.citation?.summary, "");
+    }
   });
 
   it("allows offline Citation recovery only when canonical References already exist", function () {
@@ -1495,7 +1855,7 @@ describe("literature artifact migration", function () {
     assert.isNull(service.getActiveSnapshot());
   });
 
-  it("fails the run on a failed set, stops later writes, and publishes apply progress", async function () {
+  it("persists an unclassified set failure and applies the next parent", async function () {
     const sets: LegacyArtifactSetInput[] = ["A", "B", "C"].map(
       (suffix, index) => ({
         libraryId: 1,
@@ -1511,12 +1871,26 @@ describe("literature artifact migration", function () {
       completed: number;
       total: number | null;
       candidateCount: number;
+      outcomes?: { applied: number; failed: number; attention: number };
     }> = [];
     const service = createLiteratureArtifactMigrationService({
       host: {
         scanLibrary: async () => sets,
-        applySet: async ({ parentRef }) => {
+        applySet: async ({ parentRef, runId }) => {
           appliedParents.push(parentRef.key);
+          if (parentRef.key === "PARENT-C") {
+            assert.deepEqual(service.getActiveSnapshot()?.progress?.outcomes, {
+              applied: 1,
+              failed: 1,
+              attention: 0,
+            });
+            assert.deepEqual(
+              listLiteratureArtifactMigrationSets({ runId, limit: 10 }).map(
+                ({ outcome }) => outcome,
+              ),
+              ["applied", "failed", "preview"],
+            );
+          }
           return parentRef.key === "PARENT-B"
             ? {
                 outcome: "failed" as const,
@@ -1543,11 +1917,11 @@ describe("literature artifact migration", function () {
     });
 
     assert.isTrue(result.ok);
-    if (!result.ok) throw new Error("expected durable failed result");
-    assert.equal(result.state, "failed");
-    assert.equal(result.processedCount, 2);
-    assert.equal(result.remainingCount, 1);
-    assert.deepEqual(appliedParents, ["PARENT-A", "PARENT-B"]);
+    if (!result.ok) throw new Error("expected a settled migration");
+    assert.equal(result.state, "completed_with_attention");
+    assert.equal(result.processedCount, 3);
+    assert.equal(result.remainingCount, 0);
+    assert.deepEqual(appliedParents, ["PARENT-A", "PARENT-B", "PARENT-C"]);
     assert.include(
       getLiteratureArtifactMigrationRun(result.runId)?.diagnostics,
       "mutation:execution_failed",
@@ -1558,60 +1932,18 @@ describe("literature artifact migration", function () {
         { completed: 0, total: 3 },
         { completed: 1, total: 3 },
         { completed: 2, total: 3 },
+        { completed: 3, total: 3 },
       ],
     );
     assert.deepEqual(
-      listLiteratureArtifactMigrationSets({
-        runId: result.runId,
-        limit: 10,
-      }).map(({ outcome }) => outcome),
-      ["applied", "failed", "preview"],
+      progress.map(({ outcomes }) => outcomes),
+      [
+        { applied: 0, failed: 0, attention: 0 },
+        { applied: 1, failed: 0, attention: 0 },
+        { applied: 1, failed: 1, attention: 0 },
+        { applied: 2, failed: 1, attention: 0 },
+      ],
     );
-  });
-
-  it("continues later sets after a safe candidate-local failure", async function () {
-    const sets: LegacyArtifactSetInput[] = ["A", "B", "C"].map(
-      (suffix, index) => ({
-        libraryId: 1,
-        parentRef: { libraryId: 1, key: `PARENT-${suffix}` },
-        references: [
-          { title: `Study ${index + 1}`, year: 2024, authors: ["Ada"] },
-        ],
-      }),
-    );
-    const appliedParents: string[] = [];
-    const service = createLiteratureArtifactMigrationService({
-      host: {
-        scanLibrary: async () => sets,
-        applySet: async ({ parentRef }) => {
-          appliedParents.push(parentRef.key);
-          return parentRef.key === "PARENT-B"
-            ? {
-                outcome: "failed" as const,
-                reason: "failed",
-                diagnostics: ["mutation:resource_limited"],
-                continueSafe: true as const,
-              }
-            : { outcome: "applied" as const };
-        },
-      },
-      candidateIdFactory: (ordinal) => `candidate-${ordinal}`,
-    });
-    const preview = await service.scan({ libraryId: 1 });
-    assert.isTrue(preview.ok);
-    if (!preview.ok) throw new Error("expected migration preview");
-
-    const result = await service.apply({
-      scanOperationId: preview.operationId,
-      candidateIds: preview.candidates.map(({ candidateId }) => candidateId),
-    });
-
-    assert.isTrue(result.ok);
-    if (!result.ok) throw new Error("expected durable attention result");
-    assert.equal(result.state, "completed_with_attention");
-    assert.equal(result.processedCount, 3);
-    assert.equal(result.remainingCount, 0);
-    assert.deepEqual(appliedParents, ["PARENT-A", "PARENT-B", "PARENT-C"]);
     assert.deepEqual(
       listLiteratureArtifactMigrationSets({
         runId: result.runId,
@@ -1621,37 +1953,49 @@ describe("literature artifact migration", function () {
     );
   });
 
-  it("stops later writes for every unsafe terminal outcome", async function () {
+  it("isolates parent repair and exceptions and stops only for an explicit run blocker", async function () {
     const scenarios = [
       {
         label: "repair-required",
-        result: { outcome: "repair_required" as const, reason: "cleanup" },
-        state: "completed_with_attention",
+        apply: () => ({
+          outcome: "repair_required" as const,
+          reason: "cleanup",
+        }),
+        receipt: "repair_required",
       },
       {
-        label: "residual-effect",
-        result: { outcome: "failed" as const, reason: "residual_effect" },
-        state: "failed",
+        label: "exception",
+        apply: () => {
+          throw new Error("candidate adapter interrupted");
+        },
+        receipt: "repair_required",
       },
       {
-        label: "ambiguous",
-        result: { outcome: "failed" as const, reason: "ambiguous" },
-        state: "failed",
+        label: "library-not-writable",
+        apply: () => ({
+          outcome: "failed" as const,
+          runBlocker: "library_not_writable" as const,
+        }),
+        receipt: "failed",
+        blocksRun: true,
       },
       {
-        label: "infrastructure",
-        result: { outcome: "failed" as const, reason: "execution_failed" },
-        state: "failed",
+        label: "authority-receipt-unavailable",
+        apply: () => ({
+          outcome: "repair_required" as const,
+          runBlocker: "authority_receipt_unavailable" as const,
+        }),
+        receipt: "repair_required",
+        blocksRun: true,
       },
       {
         label: "canceled",
-        result: { outcome: "failed" as const, reason: "canceled" },
-        state: "failed",
-      },
-      {
-        label: "authority-unavailable",
-        result: { outcome: "failed" as const, reason: "unavailable" },
-        state: "failed",
+        apply: () => ({
+          outcome: "failed" as const,
+          runBlocker: "canceled" as const,
+        }),
+        receipt: "failed",
+        blocksRun: true,
       },
     ];
     for (const scenario of scenarios) {
@@ -1675,7 +2019,9 @@ describe("literature artifact migration", function () {
             })),
           applySet: async ({ parentRef }) => {
             appliedParents.push(parentRef.key);
-            return scenario.result;
+            return parentRef.key.endsWith("-A")
+              ? scenario.apply()
+              : { outcome: "applied" as const };
           },
         },
       });
@@ -1688,10 +2034,128 @@ describe("literature artifact migration", function () {
       });
       assert.isTrue(result.ok);
       if (!result.ok) throw new Error("expected terminal migration result");
-      assert.equal(result.state, scenario.state, scenario.label);
-      assert.equal(result.processedCount, 1, scenario.label);
-      assert.equal(result.remainingCount, 1, scenario.label);
-      assert.deepEqual(appliedParents, [`${scenario.label}-A`], scenario.label);
+      assert.equal(
+        result.state,
+        scenario.blocksRun ? "failed" : "completed_with_attention",
+        scenario.label,
+      );
+      assert.equal(
+        result.remainingCount,
+        scenario.blocksRun ? 1 : 0,
+        scenario.label,
+      );
+      assert.deepEqual(
+        appliedParents,
+        scenario.blocksRun
+          ? [`${scenario.label}-A`]
+          : [`${scenario.label}-A`, `${scenario.label}-B`],
+        scenario.label,
+      );
+      assert.deepEqual(
+        service
+          .listReceipts({ runId: result.runId })
+          .map(({ outcome }) => outcome),
+        [scenario.receipt, scenario.blocksRun ? "preview" : "applied"],
+        scenario.label,
+      );
+    }
+  });
+
+  it("isolates an uncertain parent only while its authority receipt can be retained", async function () {
+    const parents = ["FIRST", "SECOND"].map((key) => ({ libraryId: 1, key }));
+    const broker = createFailClosedZoteroHostCapabilityBroker({
+      library: {
+        listItems: async () => ({
+          items: parents.map((ref) => ({
+            kind: "regular",
+            ref,
+            title: ref.key,
+          })),
+          hasMore: false,
+          nextCursor: null,
+        }),
+        getItemNotes: async (parent) => ({
+          notes: [
+            { ref: { libraryId: parent.libraryId, key: `NOTE-${parent.key}` } },
+          ],
+          hasMore: false,
+          nextCursor: null,
+        }),
+      },
+    });
+    for (const storageFailed of [false, true]) {
+      const admitted: string[] = [];
+      const service = createLiteratureArtifactMigrationService({
+        host: createLiteratureArtifactMigrationHostFromZoteroBroker(broker, {
+          localControl: {
+            readLegacyForMigration: async () => ({
+              kind: "legacy",
+              html: '<span data-zs-payload="references-json"></span>',
+              revision: "legacy-1",
+              payloads: [
+                {
+                  payloadType: "references-json",
+                  value: {
+                    items: [{ title: "A Study", year: 2024, authors: ["Ada"] }],
+                  },
+                },
+              ],
+            }),
+            applyParentSet: async ({ operationId, parentRef }, scope) => {
+              try {
+                return await executeReservedMutation({
+                  scope,
+                  operationId,
+                  operation: "managed_note.apply_parent_set",
+                  semanticInput: { parentRef },
+                  async execute() {
+                    admitted.push(parentRef.key);
+                    if (storageFailed) {
+                      configurePluginMutationAuthorityStorageFaultForTests(
+                        "terminal",
+                      );
+                    }
+                    throw new MutationAuthorityExecutionError(
+                      "unknown",
+                      "execution_failed",
+                      "verification",
+                      "reconcile",
+                      { phase: "verification", recovery: "reconcile" },
+                      "The parent effect requires verification",
+                    );
+                  },
+                });
+              } finally {
+                configurePluginMutationAuthorityStorageFaultForTests(undefined);
+              }
+            },
+          },
+        }),
+      });
+      const preview = await service.scan({ libraryId: 1 });
+      if (!preview.ok) throw new Error(preview.code);
+      const result = await service.apply({
+        scanOperationId: preview.operationId,
+        candidateIds: preview.candidates.map(({ candidateId }) => candidateId),
+      });
+      if (!result.ok) throw new Error(result.code);
+      assert.deepEqual(
+        admitted,
+        storageFailed ? ["FIRST"] : ["FIRST", "SECOND"],
+      );
+      assert.equal(
+        result.state,
+        storageFailed ? "failed" : "completed_with_attention",
+      );
+      const receipts = service.listReceipts({ runId: result.runId });
+      assert.deepEqual(
+        receipts.map(({ outcome }) => outcome),
+        storageFailed
+          ? ["repair_required", "preview"]
+          : ["repair_required", "repair_required"],
+      );
+      if (storageFailed)
+        assert.equal(result.reason, "authority_receipt_unavailable");
     }
   });
 
@@ -1799,7 +2263,8 @@ describe("literature artifact migration", function () {
       scanOperationId: preview.operationId,
       candidateIds: [preview.candidates[0]!.candidateId],
     });
-    assert.isFalse(result.ok);
+    if (!result.ok) throw new Error(result.code);
+    assert.equal(result.state, "completed_with_attention");
     assert.notInclude(
       JSON.stringify(listLiteratureArtifactMigrationRuns({ limit: 10 })),
       secret,
@@ -1815,7 +2280,7 @@ describe("literature artifact migration", function () {
       })[0],
       {
         title: "",
-        outcome: "failed",
+        outcome: "repair_required",
         diagnostics: ["apply_failed:migration_error"],
       },
     );
@@ -1861,6 +2326,56 @@ describe("literature artifact migration", function () {
       ),
     });
     assert.equal(stale.code, "fresh_scan_required");
+  });
+
+  it("deduplicates and prioritizes validation evidence in candidate receipts", async function () {
+    assert.equal(LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION, 8);
+    const duplicate = { title: "Repeated", year: 2024, authors: ["Ada"] };
+    const privateSummary = "private-summary-".repeat(5_000);
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () => [
+          {
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: "DIAGNOSTIC" },
+            references: Array.from({ length: 25 }, () => ({ ...duplicate })),
+            filePayloads: Array.from({ length: 25 }, (_unused, index) => ({
+              payloadType: `future-managed-json-${index}`,
+              value: {},
+            })),
+            citation: { summary: privateSummary, items: [] },
+          },
+        ],
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+
+    const preview = await service.scan({ libraryId: 1 });
+    assert.isTrue(preview.ok);
+    if (!preview.ok) throw new Error("scan failed");
+    const applied = await service.apply({
+      scanOperationId: preview.operationId,
+      candidateIds: [],
+    });
+    assert.isTrue(applied.ok);
+    if (!applied.ok) throw new Error("expected skipped terminal receipt");
+    const receipt = listLiteratureArtifactMigrationSets({
+      runId: applied.runId,
+      limit: 10,
+    })[0];
+    assert.equal(receipt?.outcome, "skipped");
+    assert.isAtMost(receipt?.diagnostics.length || 0, 20);
+    assert.match(receipt?.diagnostics[0] || "", /^blocking_issue:/u);
+    const validation = receipt?.diagnostics.find((entry) =>
+      entry.startsWith("validation_issue:"),
+    );
+    assert.isDefined(validation);
+    const evidence = JSON.parse(validation!.slice("validation_issue:".length));
+    assert.equal(evidence.path, "/summary");
+    assert.equal(evidence.code, "schema_invalid");
+    assert.equal(evidence.limit, 65_536);
+    assert.equal(evidence.actual, privateSummary.length);
+    assert.notInclude(receipt?.diagnostics.join(" ") || "", "private-summary");
   });
 
   it("pages runtime candidates and applies only the explicit selection", async function () {
@@ -1939,11 +2454,25 @@ describe("literature artifact migration", function () {
       reviewRequired: 1,
       blocked: 1,
       selected: 26,
+      pending: 2,
+      skipped: 0,
       filteredSelected: 26,
       filteredSelectable: 26,
     });
     assert.equal(first.items[0]?.title, "Ready paper 1");
     assert.isTrue(first.items.every((candidate) => candidate.selected));
+    const filtered = service.listCandidatePage({
+      runId: preview.runId,
+      query: { search: "Ready paper 1" },
+      limit: 1,
+    });
+    assert.deepInclude(filtered.summary, { pending: 2, skipped: 0 });
+    assert.isTrue(
+      filtered.decisionGroups?.some(
+        ({ reasonCode, pendingCandidateCount }) =>
+          reasonCode === "unsupported_input" && pendingCandidateCount === 1,
+      ),
+    );
 
     const second = service.listCandidatePage({
       runId: preview.runId,
@@ -1994,6 +2523,20 @@ describe("literature artifact migration", function () {
     if (blockedSelection.ok)
       throw new Error("blocked candidate was selectable");
     assert.equal(blockedSelection.code, "candidate_not_selectable");
+    const skipIssue = blockedCandidate.issues.find(
+      ({ reasonCode }) => reasonCode === "unsupported_input",
+    )!;
+    const skipOption = skipIssue.options.find(
+      ({ kind }) => kind === "skip_candidate",
+    )!;
+    assert.isTrue(
+      service.resolveCandidateIssue({
+        scanOperationId: preview.operationId,
+        candidateId: blockedCandidate.candidateId,
+        issueId: skipIssue.issueId,
+        optionId: skipOption.optionId,
+      }).ok,
+    );
 
     const selected = service.listCandidatePage({
       runId: preview.runId,
@@ -2001,6 +2544,12 @@ describe("literature artifact migration", function () {
       page: 1,
     });
     assert.equal(selected.summary.selected, 27);
+    assert.deepInclude(selected.summary, { pending: 0, skipped: 1 });
+    assert.isTrue(
+      selected.decisionGroups?.every(
+        ({ pendingCandidateCount }) => pendingCandidateCount === 0,
+      ),
+    );
     assert.isTrue(selected.items[1]?.selected);
     const result = await service.apply({
       scanOperationId: preview.operationId,
@@ -2110,7 +2659,71 @@ describe("literature artifact migration", function () {
     assert.equal(appliedUnresolvedCount, 0);
   });
 
-  it("offers only skip for damaged input and bulk-resolves it inside the filter", async function () {
+  it("offers review when a duplicate resolution exposes a new size limit", async function () {
+    const reference = { title: "Study", year: 2024, authors: ["Ada"] };
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () => [
+          {
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: "PARENT" },
+            references: [
+              { ...reference, sourceReferenceId: "a".repeat(96) },
+              { ...reference, sourceReferenceId: "b" },
+            ],
+            citation: {
+              items: Array.from({ length: 1_000 }, () => ({
+                sourceReferenceId: "b",
+                summary: "x".repeat(800),
+              })),
+            },
+          },
+        ],
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+    const scan = await service.scan({ libraryId: 1 });
+    if (!scan.ok) throw new Error("expected migration preview");
+    const [candidate] = scan.candidates;
+    assert.deepEqual(candidate.reasonCodes, ["duplicate_reference"]);
+    const [duplicate] = candidate.issues;
+    const decision = await service.resolveCandidateIssuesBulkAsync({
+      scanOperationId: scan.operationId,
+      reasonCode: duplicate.reasonCode,
+      kind: "merge_duplicates",
+    });
+    assert.isTrue(decision.ok);
+
+    const filtered = service.listCandidatePage({
+      runId: scan.runId,
+      query: { reasonCode: "invalid_canonical_artifact" },
+    });
+    assert.equal(filtered.summary.pending, 1);
+    assert.equal(filtered.summary.selected, 0);
+    assert.lengthOf(filtered.items, 1);
+    const [preserved, discovered] = filtered.items[0].issues;
+    assert.include(preserved, {
+      issueId: duplicate.issueId,
+      status: "resolved",
+      decisionSource: "batch",
+    });
+    assert.include(discovered, {
+      reasonCode: "invalid_canonical_artifact",
+      status: "pending",
+    });
+    assert.deepEqual(
+      discovered.options.map(({ kind }) => kind),
+      ["skip_candidate"],
+    );
+    assert.isTrue(
+      filtered.decisionGroups?.some(
+        ({ reasonCode, pendingCandidateCount }) =>
+          reasonCode === discovered.reasonCode && pendingCandidateCount === 1,
+      ),
+    );
+  });
+
+  it("offers only skip for damaged input and applies group policy across display filters", async function () {
     const service = createLiteratureArtifactMigrationService({
       host: {
         scanLibrary: async () => [
@@ -2212,7 +2825,7 @@ describe("literature artifact migration", function () {
     });
     assert.isTrue(scoped.ok);
     if (!scoped.ok) throw new Error("expected scoped bulk result");
-    assert.equal(scoped.affected, 0);
+    assert.equal(scoped.affected, 1);
 
     const merged = service.resolveCandidateIssuesBulk({
       scanOperationId: preview.operationId,
@@ -2221,7 +2834,7 @@ describe("literature artifact migration", function () {
     });
     assert.isTrue(merged.ok);
     if (!merged.ok) throw new Error("expected merge bulk result");
-    assert.equal(merged.affected, 1);
+    assert.equal(merged.affected, 0);
     assert.equal(
       service
         .listCandidatePage({ runId: preview.runId })
@@ -2369,6 +2982,87 @@ describe("literature artifact migration", function () {
     });
     assert.equal(last.page, 1);
     assert.lengthOf(last.items, 1);
+  });
+
+  it("pages original issue items after decisions and rejects unrelated identities", async function () {
+    const service = createLiteratureArtifactMigrationService({
+      host: {
+        scanLibrary: async () => [
+          {
+            libraryId: 1,
+            parentRef: { libraryId: 1, key: "DUPLICATES" },
+            parentTitle: "Duplicate references",
+            references: Array.from({ length: 31 }, (_, index) => ({
+              title: `Repeated ${index + 1}`,
+              year: 2024,
+              authors: [`Author ${index + 1}`],
+              DOI: "10.1234/shared",
+            })),
+          },
+        ],
+        applySet: async () => ({ outcome: "applied" as const }),
+      },
+    });
+    const preview = await service.scan({ libraryId: 1 });
+    assert.isTrue(preview.ok);
+    if (!preview.ok) throw new Error("expected migration preview");
+    const candidate = preview.candidates[0]!;
+    const issue = candidate.issues.find(
+      (entry) => entry.reasonCode === "duplicate_reference",
+    );
+    assert.isOk(issue);
+
+    const args = {
+      scanOperationId: preview.operationId,
+      candidateId: candidate.candidateId,
+      issueId: issue!.issueId,
+    };
+    const first = service.listIssueItemsPage({ ...args, page: 0 });
+    assert.isTrue(first.ok);
+    if (!first.ok) throw new Error("expected first issue page");
+    assert.equal(first.total, 30);
+    assert.equal(first.pageCount, 2);
+    assert.lengthOf(first.items, 25);
+    assert.equal(first.items[0]?.label, "Repeated 2");
+    assert.equal(first.items[23]?.label, "Repeated 25");
+
+    const option = issue!.options.find(
+      (entry) => entry.kind === "merge_duplicates",
+    );
+    assert.isOk(option);
+    assert.isTrue(
+      service.resolveCandidateIssue({ ...args, optionId: option!.optionId }).ok,
+    );
+    const second = service.listIssueItemsPage({ ...args, page: 1 });
+    assert.isTrue(second.ok);
+    if (!second.ok) throw new Error("expected second issue page");
+    assert.equal(second.total, 30);
+    assert.lengthOf(second.items, 5);
+    assert.equal(second.items[0]?.label, "Repeated 27");
+    assert.equal(second.items[3]?.label, "Repeated 30");
+    assert.equal(second.items[4]?.label, "Repeated 31");
+    assert.equal(
+      new Set([...first.items, ...second.items].map(({ label }) => label)).size,
+      30,
+    );
+
+    for (const page of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const normalized = service.listIssueItemsPage({ ...args, page });
+      assert.isTrue(normalized.ok);
+      if (normalized.ok) assert.equal(normalized.page, 0);
+    }
+
+    for (const invalid of [
+      { ...args, scanOperationId: "other-scan" },
+      { ...args, candidateId: "other-candidate" },
+      { ...args, issueId: "other-issue" },
+    ]) {
+      assert.isFalse(service.listIssueItemsPage({ ...invalid, page: 0 }).ok);
+    }
+    resetLiteratureArtifactMigrationRuntimeForTests();
+    const reset = service.listIssueItemsPage({ ...args, page: 0 });
+    assert.isFalse(reset.ok);
+    if (!reset.ok) assert.equal(reset.code, "fresh_scan_required");
   });
 
   it("bulk select only marks ready resolved candidates inside the current filter", async function () {
@@ -2573,78 +3267,86 @@ describe("literature artifact migration", function () {
     assert.equal(continuedParentCount, 101);
   });
 
-  it("shares the active gate, stops between sets, and pages durable receipts", async function () {
-    const sets: LegacyArtifactSetInput[] = [
-      {
-        libraryId: 1,
-        parentRef: { libraryId: 1, key: "PARENT-A" },
-        references: [{ title: "A Study", year: 2024, authors: ["Ada"] }],
-      },
-      {
-        libraryId: 1,
-        parentRef: { libraryId: 1, key: "PARENT-B" },
-        references: [{ title: "B Study", year: 2023, authors: ["Grace"] }],
-      },
-    ];
-    let releaseFirst: (() => void) | undefined;
-    const firstSetStarted = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
+  for (const reason of ["user_stopped", "host_shutdown"] as const) {
+    it(`stops between sets on ${reason} and pages durable receipts`, async function () {
+      const sets: LegacyArtifactSetInput[] = [
+        {
+          libraryId: 1,
+          parentRef: { libraryId: 1, key: "PARENT-A" },
+          references: [{ title: "A Study", year: 2024, authors: ["Ada"] }],
+        },
+        {
+          libraryId: 1,
+          parentRef: { libraryId: 1, key: "PARENT-B" },
+          references: [{ title: "B Study", year: 2023, authors: ["Grace"] }],
+        },
+      ];
+      let releaseFirst: (() => void) | undefined;
+      const firstSetStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let applied = 0;
+      const host = {
+        scanLibrary: async () => sets,
+        applySet: async ({ parentRef }: { parentRef: { key: string } }) => {
+          applied += 1;
+          if (parentRef.key === "PARENT-A") {
+            await firstSetStarted;
+          }
+          return { outcome: "applied" as const };
+        },
+      };
+      const service = createLiteratureArtifactMigrationService({ host });
+      const preview = await service.scan({ libraryId: 1 });
+      const applying = service.apply({
+        scanOperationId: preview.operationId,
+        candidateIds: preview.candidates.map(
+          (candidate) => candidate.candidateId,
+        ),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const busy = await service.scan({ libraryId: 1 });
+      assert.equal(busy.ok, false);
+      if (busy.ok) throw new Error("expected active migration gate");
+      assert.equal(busy.code, "busy");
+      assert.equal(
+        service.stop({
+          runId: preview.runId,
+          ...(reason === "host_shutdown" ? { reason } : {}),
+        }).ok,
+        true,
+      );
+      releaseFirst?.();
+      const result = await applying;
+      assert.equal(result.ok, true);
+      if (!result.ok) throw new Error("expected migration result");
+      assert.equal(result.state, "completed_with_attention");
+      assert.equal(result.reason, reason);
+      assert.equal(result.processedCount, 1);
+      assert.equal(result.remainingCount, 1);
+      assert.equal(applied, 1);
+      const firstPage = service.listReceiptsPage({
+        runId: preview.runId,
+        limit: 1,
+      });
+      assert.equal(firstPage.items.length, 1);
+      assert.isString(firstPage.nextCursor);
+      const secondPage = service.listReceiptsPage({
+        runId: preview.runId,
+        limit: 1,
+        cursor: firstPage.nextCursor || undefined,
+      });
+      assert.equal(secondPage.items.length, 1);
+      assert.notEqual(firstPage.items[0]?.operationId, preview.operationId);
+      assert.notEqual(
+        firstPage.items[0]?.operationId,
+        secondPage.items[0]?.operationId,
+      );
+      assert.equal(
+        listLiteratureArtifactMigrationSets({ runId: preview.runId, limit: 10 })
+          .length,
+        2,
+      );
     });
-    let applied = 0;
-    const host = {
-      scanLibrary: async () => sets,
-      applySet: async ({ parentRef }: { parentRef: { key: string } }) => {
-        applied += 1;
-        if (parentRef.key === "PARENT-A") {
-          await firstSetStarted;
-        }
-        return { outcome: "applied" as const };
-      },
-    };
-    const service = createLiteratureArtifactMigrationService({ host });
-    const preview = await service.scan({ libraryId: 1 });
-    const applying = service.apply({
-      scanOperationId: preview.operationId,
-      candidateIds: preview.candidates.map(
-        (candidate) => candidate.candidateId,
-      ),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const busy = await service.scan({ libraryId: 1 });
-    assert.equal(busy.ok, false);
-    if (busy.ok) throw new Error("expected active migration gate");
-    assert.equal(busy.code, "busy");
-    assert.equal(service.stop({ runId: preview.runId }).ok, true);
-    releaseFirst?.();
-    const result = await applying;
-    assert.equal(result.ok, true);
-    if (!result.ok) throw new Error("expected migration result");
-    assert.equal(result.state, "completed_with_attention");
-    assert.equal(result.reason, "user_stopped");
-    assert.equal(result.processedCount, 1);
-    assert.equal(result.remainingCount, 1);
-    assert.equal(applied, 1);
-    const firstPage = service.listReceiptsPage({
-      runId: preview.runId,
-      limit: 1,
-    });
-    assert.equal(firstPage.items.length, 1);
-    assert.isString(firstPage.nextCursor);
-    const secondPage = service.listReceiptsPage({
-      runId: preview.runId,
-      limit: 1,
-      cursor: firstPage.nextCursor || undefined,
-    });
-    assert.equal(secondPage.items.length, 1);
-    assert.notEqual(firstPage.items[0]?.operationId, preview.operationId);
-    assert.notEqual(
-      firstPage.items[0]?.operationId,
-      secondPage.items[0]?.operationId,
-    );
-    assert.equal(
-      listLiteratureArtifactMigrationSets({ runId: preview.runId, limit: 10 })
-        .length,
-      2,
-    );
-  });
+  }
 });

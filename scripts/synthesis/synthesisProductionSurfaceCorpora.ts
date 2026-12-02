@@ -20,6 +20,7 @@ export type SynthesisProductionSurfaceCorpus = {
   operations: Array<{
     id: string;
     access: "read" | "mutation";
+    introducedAfterBaseline?: boolean;
     cases: string[];
   }>;
 };
@@ -60,9 +61,9 @@ export const SYNTHESIS_PRODUCTION_SURFACES = [
   {
     id: "topic-workbench",
     schema: "synthesis-topic-workbench-surface-parity.v1",
-    operations: 21,
+    operations: 31,
     operationFingerprint:
-      "ebe714c0916e0c9b667d2371a32bbd434f2d0d2068e427bfa838ff07ce0a93c7",
+      "1b57e1ba7ff650f5d1c00c0b4d9dd4f3e3e6f53fd950614270a5a2d3014c3110",
     corpusPath:
       "packages/synthesis-contracts/contract-set/synthesis-topic-workbench-surface-v1/corpus.json",
     evidencePath:
@@ -103,13 +104,12 @@ export const SYNTHESIS_PRODUCTION_SURFACES = [
   {
     id: "concept-topic-graph",
     schema: "synthesis-concept-topic-graph-surface-parity.v1",
-    operations: 9,
+    operations: 10,
     operationFingerprint:
-      "dcc95a13e1fe290150534b8b94c660f86ce4c756381f233a5d08041581e4f4e7",
+      "f97ca256ef2b5ef6feee24c8852a4db06b77e7a72893f6810c9f26039fb68461",
     corpusPath:
       "packages/synthesis-contracts/contract-set/synthesis-concept-topic-graph-surface-v1/corpus.json",
-    evidencePath:
-      "tests/synthesis/234-synthesis-native-concept-topic-graph-surface.test.ts",
+    evidencePath: "tests/helpers/synthesisProductionRouteScenarios.ts",
   },
   {
     id: "artifact-library-debug",

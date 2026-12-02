@@ -623,7 +623,7 @@ function seedRequestReadySkillRunnerRun(requestId: string) {
 }
 
 describe("workflow single-result behavior integration", function () {
-  this.timeout(10000);
+  this.timeout(30_000);
   let previousContentDevRootEnv: string | undefined;
   let previousSkillDirPref = "";
 

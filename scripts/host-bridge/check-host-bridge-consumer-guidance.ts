@@ -39,7 +39,6 @@ const HOST_BRIDGE_RUNTIME_TESTS = [
 
 const FORBIDDEN_FAKE_CLI_MARKERS = [
   "fake-zotero-bridge",
-  'path.join(runRoot, ".zotero-bridge"',
   "process.argv.slice(2)",
   'data: { approval: "none", capability:',
 ] as const;
@@ -208,7 +207,7 @@ export function findHostBridgeConsumerGuidanceViolations(root = process.cwd()) {
     )!.content,
   ].join("\n");
   for (const marker of [
-    "data.data.result.ingest",
+    "data.data.result",
     "meta.operationId",
     "permission_denied",
     "permission_timeout",

@@ -62,6 +62,7 @@ describe("workflow result context", function () {
   });
 
   it("preserves native Windows local paths for Zotero IOUtils reads", async function () {
+    Object.assign(Zotero, { isWin: true });
     const runtime = globalThis as {
       IOUtils?: unknown;
     };
@@ -109,17 +110,12 @@ describe("workflow result context", function () {
   it("normalizes Windows slash-form absolute paths to native paths for Zotero IOUtils reads", async function () {
     const runtime = globalThis as {
       IOUtils?: unknown;
-      Zotero?: { isWin?: boolean };
     };
     const previousIOUtils = runtime.IOUtils;
-    const previousZotero = runtime.Zotero;
     const nativePath =
       "C:\\Users\\leike\\AppData\\Local\\Zotero-Skills\\runtime\\acp\\skill-runs\\run-2\\artifacts\\digest.md";
     const slashPath = nativePath.replace(/\\/g, "/");
-    runtime.Zotero = {
-      ...(previousZotero || {}),
-      isWin: true,
-    };
+    Object.assign(Zotero, { isWin: true });
     runtime.IOUtils = {
       exists: async (candidate: string) => candidate === nativePath,
       readUTF8: async (candidate: string) => {
@@ -157,7 +153,6 @@ describe("workflow result context", function () {
       assert.equal(artifact.sourcePath, nativePath);
     } finally {
       runtime.IOUtils = previousIOUtils;
-      runtime.Zotero = previousZotero;
     }
   });
 

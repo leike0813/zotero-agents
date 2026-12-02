@@ -1,0 +1,12 @@
+{
+  "schema": "stdio-bridge-build.v1",
+  "target": "x86_64-pc-windows-msvc",
+  "platform": "win32-x64",
+  "buildFingerprint": "76b07eaf26afb7ff06d03fb85f1658b4569d964c1978b4271fd8b6ca2235afde",
+  "sourceHead": "21129ed1e2904e1e157cd792732dab7532982b4d",
+  "binary": {
+    "name": "zotero-stdio-bridge.exe",
+    "sha256": "5d120c497624c9901e404425e246a2570ed2dcbbb6995b72afea55b3c75e8659",
+    "bytes": 549376
+  }
+}

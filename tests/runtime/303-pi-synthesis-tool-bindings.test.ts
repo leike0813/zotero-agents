@@ -6,6 +6,7 @@ import {
   type SynthesisJsonObject,
   type SynthesisPublicMaintenanceOperation,
 } from "../../packages/synthesis-contracts/src/index";
+import { synthesisHostCapabilityTransportDeadlineMs } from "../../src/modules/synthesis/production/synthesisProductionRpcPolicy";
 
 function createWorkspace() {
   const appended: string[] = [];
@@ -37,6 +38,8 @@ type ClientCall = { path: string; args: unknown[] };
 
 const clientPaths = [
   "searchEvidence",
+  "searchSemanticEvidence",
+  "readSemanticContext",
   "topics.list",
   "topics.findByPaperRef",
   "topics.search",
@@ -119,6 +122,27 @@ const bindings: Binding[] = [
     input: { query: "energy", limit: 2 },
     call: "searchEvidence",
     result: { capability: "synthesis.search_evidence" },
+  },
+  {
+    capabilityId: "synthesis.search_semantic_evidence",
+    name: "zotero_synthesis_search_semantic_evidence",
+    input: { query: "energy", target: "paper", limit: 2 },
+    call: "searchSemanticEvidence",
+    result: { capability: "synthesis.search_semantic_evidence" },
+  },
+  {
+    capabilityId: "synthesis.read_semantic_context",
+    name: "zotero_synthesis_read_semantic_context",
+    input: {
+      evidenceRef: {
+        publication: "publication-1",
+        identity: "identity-1",
+        fragmentId: "fragment-1",
+        sourceVersion: "source-version-1",
+      },
+    },
+    call: "readSemanticContext",
+    result: { capability: "synthesis.read_semantic_context" },
   },
   {
     capabilityId: "topics.search",
@@ -342,16 +366,16 @@ const bindings: Binding[] = [
 ];
 
 describe("Pi Synthesis tool bindings", function () {
-  it("covers the reviewed capability, name and client member for all 29 tools", function () {
+  it("covers the reviewed capability, name and client member for all 31 tools", function () {
     const { workspace } = createWorkspace();
     const definitions = createPiSynthesisToolDefinitions({
       workspace,
       resolveSynthesisClient: () => recordingClient([], null),
       recordOperation: async () => "receipt",
     });
-    assert.lengthOf(bindings, 29);
-    assert.lengthOf(definitions, 29);
-    assert.equal(new Set(bindings.map((entry) => entry.capabilityId)).size, 29);
+    assert.lengthOf(bindings, 31);
+    assert.lengthOf(definitions, 31);
+    assert.equal(new Set(bindings.map((entry) => entry.capabilityId)).size, 31);
     const byCapability = new Map(
       definitions.map((definition) => [definition.capabilityId, definition]),
     );
@@ -360,6 +384,11 @@ describe("Pi Synthesis tool bindings", function () {
       assert.isDefined(definition, binding.capabilityId);
       assert.equal(definition!.name, binding.name);
       assert.include(clientPaths, binding.call);
+      const transportDeadline = synthesisHostCapabilityTransportDeadlineMs(
+        binding.capabilityId,
+      );
+      if (transportDeadline !== undefined)
+        assert.equal(definition!.timeLimitMs, transportDeadline);
     }
   });
 

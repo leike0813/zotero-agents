@@ -23,6 +23,18 @@ does not redeclare contract metadata, select a Generic task, define a Skill
 workflow, or authorize resident automation beyond the effective approval
 policy derived from the capability contract.
 
+The contract's static approval requirement is either `none` or
+`zotero-ui-required`. The permission manager reads that requirement directly
+and applies the current `hostBridgeDisableWriteApproval` preference: required
+approvals become `auto-approved` while `none` remains unchanged. Registry
+projections resolve this effective policy on each read. Scoped grants and
+approval routing remain owned by the permission modules.
+
+Actions outside the capability contract, including `workflow.submit`,
+`workflow.cancel`, and `synthesis.cache.invalidate`, default to
+`zotero-ui-required` before the same preference is applied. An action's name
+prefix does not grant an approval exemption.
+
 ---
 
 ## Core Types
@@ -33,10 +45,9 @@ type HostBridgeCapabilityHandler = (
   context: HostBridgeCapabilityContext,
 ) => unknown | Promise<unknown>;
 
-type HostBridgeCapabilityDefinition =
-  HostBridgeCapabilityManifestEntry & {
-    handler: HostBridgeCapabilityHandler;
-  };
+type HostBridgeCapabilityDefinition = HostBridgeCapabilityManifestEntry & {
+  handler: HostBridgeCapabilityHandler;
+};
 
 type HostBridgeCapabilityContext = {
   getStatus: () => HostBridgeStatusSnapshot;
@@ -102,6 +113,7 @@ dispatcher.
 <!-- host-bridge-surface:capability-categories:start -->
 | Category | Count | Capabilities |
 | --- | --- | --- |
+| `acquisition` | 9 | `acquisition.activate`, `acquisition.cancel_download`, `acquisition.download`, `acquisition.get_download`, `acquisition.navigate`, `acquisition.observe`, `acquisition.open`, `acquisition.profiles`, `acquisition.release` |
 | `citation_graph` | 9 | `citation_graph.get_layout`, `citation_graph.get_metrics`, `citation_graph.get_overview`, `citation_graph.get_slice`, `citation_graph.query_cluster`, `citation_graph.rank_external_references`, `citation_graph.rank_library_papers`, `citation_graph.refresh_metrics`, `citation_graph.update` |
 | `concepts` | 1 | `concepts.query` |
 | `context` | 9 | `context.get_current_view`, `context.get_selected_items`, `navigation.focus_zotero`, `navigation.open_item`, `navigation.open_reader_location`, `navigation.reveal_items`, `navigation.select_collection`, `navigation.select_library_view`, `navigation.select_saved_search` |
@@ -109,7 +121,7 @@ dispatcher.
 | `diagnostic` | 2 | `diagnostic.get_status`, `synthesis.operation.get` |
 | `insights` | 1 | `insights.get_attention_queue` |
 | `items` | 1 | `items.export_research_bundle` |
-| `library` | 14 | `library.export_annotations`, `library.get_item_attachments`, `library.get_item_detail`, `library.get_item_notes`, `library.get_note_detail`, `library.get_note_payload`, `library.list_annotations`, `library.list_items`, `library.list_note_payloads`, `library.list_saved_searches`, `library.readiness_audit`, `library.search_items`, `library.sync_snapshot`, `synthesis.search_evidence` |
+| `library` | 16 | `library.export_annotations`, `library.get_item_attachments`, `library.get_item_detail`, `library.get_item_notes`, `library.get_note_detail`, `library.get_note_payload`, `library.list_annotations`, `library.list_items`, `library.list_note_payloads`, `library.list_saved_searches`, `library.readiness_audit`, `library.search_items`, `library.sync_snapshot`, `synthesis.read_semantic_context`, `synthesis.search_evidence`, `synthesis.search_semantic_evidence` |
 | `library_index` | 1 | `library_index.get` |
 | `mutation` | 31 | `attachments.create`, `attachments.move`, `attachments.remove`, `attachments.replaceFile`, `attachments.updateMetadata`, `collection.create`, `collection.remove`, `collection.update`, `collection.updateMembership`, `item.addRelated`, `item.changeType`, `item.create`, `item.remove`, `item.removeRelated`, `item.updateMetadata`, `item.updateTags`, `literature.ingest`, `literature_artifact.upsert_citation_analysis`, `literature_artifact.upsert_digest`, `literature_artifact.upsert_references`, `literature_artifact.upsert_score`, `managed_note.write_conversation`, `managed_note.write_custom`, `mutation.get_operation`, `notes.create`, `notes.remove`, `notes.updateContent`, `notes.upsertPayload`, `statusTags.transition`, `trash.setItemsState`, `workflow_products.remove` |
 | `paper_artifacts` | 4 | `paper_artifacts.export_filtered`, `paper_artifacts.get_manifest`, `paper_artifacts.read`, `paper_artifacts.resolve_topic_digest` |
@@ -129,7 +141,7 @@ field-independent matching under Zotero SQLite `NOCASE` semantics. Empty or
 whitespace-only values omit the predicate; wildcard characters remain literal.
 Their pages preserve stable identity ordering and opaque continuation.
 `library.search_items` keeps the existing capability name and accepts the C2
-bounded lexical search request, including portable Library scope, source kinds,
+automatic search request, including portable Library scope, source kinds,
 page bounds, and opaque continuation. Its handler calls
 `ZoteroHostCapabilityBroker.library.searchItems` directly and returns the
 shared search envelope (`results`, `status`, `method`, `coverage`, `issues`,
@@ -148,7 +160,7 @@ shared bounded Topic search request — a required `query`, optional canonical
 handler calls `SynthesisClient.topics.search`, so the Synthesis Topic
 application stays the search owner. Bridge holds no local ranking and never
 searches `topics.list` results. The result is the shared search envelope with
-`method: lexical` and `coverage: { kind: "topic", sections: [...] }`; each
+the executed `method` and section coverage. The optional `coverage.vector` describes the published index scope independently of lexical scan bounds; each
 result is one Topic with its identity, matched canonical sections, and concise
 match reasons. No relevance score, local path, or inferred freshness is
 exposed. An invalid request is rejected by the capability contract before the
@@ -165,7 +177,7 @@ container.
 ## Lookup
 
 ```typescript
-function listHostBridgeCapabilities(): HostBridgeCapabilityManifestEntry[]
+function listHostBridgeCapabilities(): HostBridgeCapabilityManifestEntry[];
 ```
 
 Returns manifest entries for all non-debug capabilities (debug capabilities are
@@ -174,10 +186,11 @@ filtered out when debug mode is disabled). Handler functions are never exposed.
 ```typescript
 function getHostBridgeCapability(
   name: string,
-): HostBridgeCapabilityDefinition | null
+): HostBridgeCapabilityDefinition | null;
 ```
 
 Looks up a capability by name. Returns `null` when:
+
 - The name is not registered.
 - The capability is a `debug` category capability and debug mode is disabled.
 - The SkillRunner connection audit capability is unavailable in the current
@@ -186,7 +199,7 @@ Looks up a capability by name. Returns `null` when:
 ```typescript
 function getHostBridgeCapabilityApproval(
   name: string,
-): HostBridgeApprovalRequirement
+): HostBridgeApprovalRequirement;
 ```
 
 Returns the `approval` requirement for a named capability. Returns
@@ -197,7 +210,7 @@ async function executeHostBridgeCapability(
   name: string,
   input: unknown,
   context: HostBridgeCapabilityContext,
-): Promise<JsonSerializableValue | null>
+): Promise<JsonSerializableValue | null>;
 ```
 
 Execution validates input against the canonical Draft 2020-12 schema before
@@ -207,3 +220,13 @@ drift uses `capability_output_contract_violation`. Both carry bounded,
 redacted, structured violations. Permission evaluation in HTTP and MCP paths
 occurs only after input validation, so malformed write requests cannot trigger
 approval UI.
+
+## Retrieval Capabilities Are Not Bridge Capabilities
+
+Vector retrieval registers no public Host Bridge or MCP capability. Its
+workbench-only native routes and the Host embedding reverse capabilities stay
+in their own private surfaces, so the static registry, permission evaluation,
+and approval flow documented above are unaffected by the retrieval feature.
+
+Retrieval maintenance reuses the existing public maintenance admission and
+receipt through the private Workbench adapter.

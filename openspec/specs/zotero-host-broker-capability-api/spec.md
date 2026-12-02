@@ -1,7 +1,7 @@
 # zotero-host-broker-capability-api Specification
 
 ## Purpose
-TBD - created by archiving change add-zotero-host-broker-capability-api. Update Purpose after archive.
+Defines the canonical Zotero Host capability boundary, portable JSON contracts, bounded reads, navigation, mutation authority, and explicit consumer projections.
 
 ## Requirements
 
@@ -48,8 +48,9 @@ v12 members and SHALL NOT expose handler objects or raw Broker domains.
 
 ### Requirement: Host Bridge write auto-approval is scoped to an ACP run
 
-Host Bridge mutation execution SHALL skip Zotero approval only when the current
-ACP run profile scope is trusted for write auto-approval by the ACP run store.
+With global automatic approval disabled, Host Bridge mutation execution SHALL
+skip Zotero approval only when the current ACP run profile scope is trusted for
+write auto-approval by the ACP run store.
 
 #### Scenario: Registered auto-approved run executes a mutation
 
@@ -64,6 +65,7 @@ ACP run profile scope is trusted for write auto-approval by the ACP run store.
 
 - **WHEN** a mutation request carries `autoApproveWrites: true` for an
   unregistered run id
+- **AND** global automatic approval is disabled
 - **THEN** the Host Bridge SHALL require the normal Zotero approval.
 
 #### Scenario: Workflow submit is called
@@ -258,13 +260,13 @@ Strict-JSON validation SHALL reject non-finite numbers, excessive nesting, exces
 - **AND** it does not expose a `query` field for that criterion
 
 ### Requirement: Broker SHALL own lexical Library item search
-`library.searchItems` SHALL own bounded, source-aware lexical retrieval for regular Zotero library items. Its result SHALL contain `results`, `status` (`completed`, `limited`, or `unavailable`), actual `method` (`lexical`), `coverage`, structured `issues`, `nextCursor`, `hasMore`, and `total`; `total` SHALL be null unless the complete match count is accurate, and no public score SHALL be returned.
+`library.searchItems` SHALL own bounded, source-aware lexical and published-index retrieval for regular Zotero library items. Its result SHALL contain `results`, `status` (`completed`, `limited`, or `unavailable`), actual `method` (`lexical`, `vector`, or `hybrid`), `coverage`, structured `issues`, `nextCursor`, `hasMore`, and `total`; `total` SHALL be null unless the complete match count is accurate, and no public score SHALL be returned.
 
 Each result SHALL have the C2 shared envelope `SynthesisSearchResult<LibraryItemSearchHit>`. `LibraryItemSearchHit` SHALL be `{item: RegularItemSummaryDto, matches: Array<{source: SynthesisEvidenceSource, sourceVersion: string, location: SynthesisEvidenceLocation, matchedTerms: string[], phraseMatch: boolean}>}`. Coverage SHALL use C2's `SynthesisSearchCoverage` shape, with `kind: "library"` and a `sources` record keyed by source kind whose values contain `status` and `sourcesScanned`. Each issue SHALL use C2's closed `SynthesisSearchIssue` shape: `{code, sourceKind, affectedCount}`, where `code` is one of `source_unavailable`, `source_changed`, `source_read_failed`, `invalid_source`, `scan_budget_exhausted`, `passage_budget_exhausted`, `result_budget_exhausted`, or `vector_unavailable`, and `sourceKind` is a source kind or null. The Broker SHALL NOT add score or local path fields.
 
 #### Scenario: Search request is bounded and valid
 - **WHEN** a caller supplies a non-empty string query with omitted or valid `limit` and `maxResults`
-- **THEN** the Broker applies defaults of 25 and 100, caps of 100 and 500, and returns lexical method metadata with relevance-ordered item results
+- **THEN** the Broker applies defaults of 25 and 100, caps of 100 and 500, and returns actual method metadata with relevance-ordered item results
 
 #### Scenario: Search query is invalid
 - **WHEN** query is absent, empty, or whitespace-only, or either bound exceeds its maximum
@@ -278,16 +280,33 @@ Each result SHALL have the C2 shared envelope `SynthesisSearchResult<LibraryItem
 - **WHEN** the request has a non-empty supported source scope but the lexical execution owner is unavailable
 - **THEN** status is `unavailable` rather than a completed empty result
 
+#### Scenario: A semantic-only Library item crosses the bridge
+
+- **WHEN** a scoped, verified item is recalled solely from the published index
+- **THEN** the Broker, Host Bridge and MCP expose the same item and source location, admit an empty matched-term list and report the actual search method
+
 ### Requirement: Library search scope SHALL be explicit and intersecting
-Library search SHALL resolve omitted `libraryIds` to the one captured current library, reject an explicitly empty library list, require explicit disambiguation when the current library is ambiguous, and intersect every supplied library, item, collection, tag, and item-type constraint. `sourceKinds` SHALL select `metadata`, `fulltext`, and/or `analysis`, default to all three, and treat an empty list as an empty source scope.
+Library search SHALL resolve omitted `libraryIds` from a supplied collection's Library, or otherwise from the one captured current Library; reject an explicitly empty library list; require explicit disambiguation when no collection is supplied and the current Library is ambiguous; and intersect every supplied library, item, collection, tag, and item-type constraint. `sourceKinds` SHALL select `metadata`, `fulltext`, and/or `analysis`, default to all three, and treat an empty list as an empty source scope.
 
 #### Scenario: Search uses explicit refs and filters
 - **WHEN** a request supplies complete `itemRefs` together with other scope filters
 - **THEN** duplicate refs are removed and only items satisfying every supplied scope condition are searched
 
 #### Scenario: Search scope selects no items
-- **WHEN** `itemRefs` or `sourceKinds` is explicitly empty, or the intersection of scope filters is empty
+- **WHEN** `itemRefs` or `sourceKinds` is explicitly empty, or the intersection of valid scope filters is empty
 - **THEN** the Broker returns a completed zero-result search without widening the scope
+
+#### Scenario: Collection supplies the default Library
+- **WHEN** `libraryIds` is omitted and a valid `collectionRef` identifies a collection outside the current Library, or the current view has no unique Library
+- **THEN** the collection's Library supplies the search scope without consulting the current view for its default
+
+#### Scenario: Mixed-Library item references intersect the scope
+- **WHEN** `itemRefs` includes duplicates and references outside the resolved Library scope
+- **THEN** only distinct in-scope items satisfying the other filters are searched, and no Library is added from the item references
+
+#### Scenario: Explicit Library scope takes precedence
+- **WHEN** explicit non-empty `libraryIds` excludes the supplied collection's Library
+- **THEN** Library search fails as `invalid_request` without substituting the collection's Library
 
 ### Requirement: Library search SHALL disclose source coverage and searchable material
 Library search SHALL search metadata and abstracts, existing Markdown full text, and canonical digest or analysis material within its per-request bounded source reads; it SHALL exclude ordinary notes, annotations, conversation content, and Topic content and SHALL NOT trigger OCR.
@@ -668,7 +687,7 @@ Stored-attachment replacement SHALL durably record each filesystem promotion pha
 
 ### Requirement: Literature ingest SHALL commit required core effects and classify optional enrichment
 
-Literature ingest SHALL require creation or verified reuse of the typed bibliographic item and membership in one explicit valid collection. If a required effect fails, the Broker SHALL restore preexisting state and remove only objects created by that invocation; it SHALL never remove a reused item or preexisting collection membership. PDF and landing attachment work are optional enrichment. A clean optional failure with no residual or uncertainty SHALL preserve core committed or unchanged evidence and report its failed or canceled enrichment attempt. Any residual or uncertain optional effect SHALL be repair_required or unknown and include bounded affected/residual refs.
+Literature ingest SHALL require creation or verified reuse of the typed bibliographic item and, when requested, membership in one explicit valid collection. If a required effect fails, the Broker SHALL restore preexisting state and remove only objects created by that invocation; it SHALL never remove a reused item or preexisting collection membership. PDF and landing attachment work are optional enrichment. A clean optional failure with no residual or uncertainty SHALL preserve core committed or unchanged evidence and report its failed or canceled enrichment attempt. Any residual or uncertain optional effect SHALL be repair_required or unknown and include bounded affected/residual refs.
 
 #### Scenario: Required collection membership fails
 - **WHEN** ingest creates an item but cannot establish requested collection membership
@@ -679,3 +698,40 @@ Literature ingest SHALL require creation or verified reuse of the typed bibliogr
 - **WHEN** optional PDF or landing work cannot be fully compensated or verified
 - **THEN** output SHALL classify it as repair_required or unknown with residual evidence
 - **AND** it SHALL not suppress the enrichment outcome.
+
+### Requirement: Literature ingest destination SHALL be explicit in preview
+Ingest SHALL accept optional libraryId and collectionRef, derive the library from a collection, reject conflicting destinations, and default root requests to the personal library. Preview SHALL expose the resolved library. Root results SHALL report collectionRef null and collectionOutcome not_requested, preserve reused membership, and create no membership. Destination drift SHALL invalidate prepared execution.
+
+#### Scenario: Root ingest omits library
+- **WHEN** ingest omits collectionRef and libraryId
+- **THEN** preview and execution target the personal library and report no requested membership
+
+#### Scenario: Conflicting destination
+- **WHEN** explicit libraryId differs from the requested collection library
+- **THEN** the request fails before effects
+
+#### Scenario: Existing root identity
+- **WHEN** root ingest reuses an existing matching item
+- **THEN** its curated metadata and existing memberships remain intact
+
+### Requirement: Permanent removal SHALL enumerate native descendants
+Permanent removal SHALL enumerate regular-item notes and attachments, note embedded attachments, and file-attachment annotations, including trashed descendants. The complete bounded scope SHALL appear in preview and receipt; reject_if_present SHALL reject any child-bearing target. Reader failures and oversized scopes SHALL fail before effects.
+
+#### Scenario: Attachment has annotations
+- **WHEN** permanent removal targets a file attachment with trashed annotations
+- **THEN** preview includes those annotations and cascade removes them with receipt evidence
+
+#### Scenario: Native reader fails
+- **WHEN** a supported child reader fails
+- **THEN** removal fails without substituting an empty child list
+
+### Requirement: Effective global approval SHALL distinguish automatic approval
+Runtime manifests and write receipts SHALL use auto-approved when the global automatic approval preference is enabled. Reads and canonical dry runs SHALL use none. Only zotero-ui-required SHALL prompt; trusted per-run grant boundaries and workflow-submit isolation SHALL remain intact.
+
+#### Scenario: Global automatic approval enabled
+- **WHEN** a canonical write executes over HTTP or MCP with global automatic approval enabled
+- **THEN** manifest and receipt report auto-approved and no approval callback prompts
+
+#### Scenario: Read or preview
+- **WHEN** a read or canonical dry run executes under global automatic approval
+- **THEN** its receipt reports none

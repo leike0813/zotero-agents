@@ -1,4 +1,17 @@
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
+import { resolveAcpWorkspaceElicitation } from "../../acp/acpWorkspaceElicitation";
+import {
+  acceptAssistantReplySubmission,
+  beginAssistantReplySubmission,
+  failAssistantReplySubmission,
+  finishAssistantReplySubmission,
+  getAssistantReplySubmission,
+} from "./assistantWorkspaceReplySubmission";
+import { setAcpModelFavorite } from "../../acp/acpModelFavorites";
+import {
+  actionRouterShellHost as shellHost,
+  setActionRouterShellHost,
+} from "./assistantWorkspaceShellHosts";
 import type { WorkflowQueueEntryId } from "../../../jobQueue/workflowSubmissionQueueContracts";
 import { copyText } from "../../../utils/ztoolkit";
 import { openFolderInSystemFileManager } from "../../../utils/fileSystem";
@@ -221,16 +234,10 @@ export type AssistantWorkspaceActionRouterShellHost = {
   isHostAlive(host: AssistantWorkspaceHostRuntime): boolean;
 };
 
-// var for the same cycle-safety reason as assistantWorkspacePublicationHost:
-// the sidebar configures this host from its module top, which can run before
-// this module body.
-// eslint-disable-next-line no-var -- see the cycle-safety rationale above.
-var shellHost: AssistantWorkspaceActionRouterShellHost;
-
 export function configureAssistantWorkspaceActionRouterShellHost(
   nextHost: AssistantWorkspaceActionRouterShellHost,
 ) {
-  shellHost = nextHost;
+  setActionRouterShellHost(nextHost);
 }
 
 function parseAssistantWorkspaceActionOwner(
@@ -331,7 +338,7 @@ export type AssistantWorkspaceHostActionHandler = (
 
 async function resolvePermissionForSource(
   source: AssistantWorkspacePublicationSource,
-  { payload }: AssistantWorkspaceHostActionContext,
+  { payload, owner }: AssistantWorkspaceHostActionContext,
 ) {
   if (source === "acp-skills") {
     resolveAcpSkillRunPermissionRequest({
@@ -343,6 +350,7 @@ async function resolvePermissionForSource(
           : "cancelled",
       optionId: String(payload.optionId || "").trim(),
     });
+    if (owner) acceptAssistantReplySubmission(owner);
     return;
   }
   await resolveAcpConversationPermission({
@@ -357,6 +365,22 @@ async function resolvePermissionForSource(
     backendId: String(payload.backendId || "").trim(),
     conversationId: String(payload.conversationId || "").trim(),
   });
+  if (owner) acceptAssistantReplySubmission(owner);
+}
+
+async function resolveElicitationForOwner({
+  owner,
+  payload,
+}: AssistantWorkspaceHostActionContext) {
+  if (owner?.source === "acp-chat" || owner?.source === "acp-skills") {
+    const settled = resolveAcpWorkspaceElicitation(
+      owner,
+      payload.elicitationId,
+      payload.outcome,
+      payload.content,
+    );
+    if (!settled) throw new Error("ACP form is no longer pending");
+  }
 }
 
 async function copyDiagnosticsForSource(
@@ -475,6 +499,34 @@ async function setModelForSource(
       backendId: String(payload.backendId || "").trim(),
       conversationId: String(payload.conversationId || "").trim(),
     });
+}
+
+async function setModelFavoriteForSource({
+  owner,
+  payload,
+}: AssistantWorkspaceHostActionContext) {
+  if (
+    !owner ||
+    typeof payload.favorite !== "boolean" ||
+    typeof payload.modelId !== "string"
+  ) {
+    throw new Error("acp-model-favorite-payload-invalid");
+  }
+  const record =
+    owner.source === "acp-chat"
+      ? getAcpChatWorkspaceReadModel(owner.backendId, owner.conversationId)
+      : owner.source === "acp-skills"
+        ? getAcpSkillRunWorkspaceReadModel(owner.requestId)
+        : null;
+  const catalog =
+    record && "runtimeOptions" in record ? record.runtimeOptions : record;
+  const options = catalog?.displayModelOptions?.length
+    ? catalog.displayModelOptions
+    : catalog?.modelOptions;
+  if (!record || !options?.some((option) => option.id === payload.modelId)) {
+    throw new Error("acp-model-favorite-model-unavailable");
+  }
+  setAcpModelFavorite(record.backendId, payload.modelId, payload.favorite);
 }
 
 async function setReasoningEffortForSource(
@@ -955,7 +1007,7 @@ async function handlePiConversationAction(
   ) => {
     try {
       await work();
-      return true;
+      return null;
     } catch (error) {
       const code = piConversationFailureCode(error, failureCode);
       // Only the stable project-owned code crosses the log/UI boundary; the
@@ -968,7 +1020,7 @@ async function handlePiConversationAction(
       );
       setComposerError(code);
       refreshComposer();
-      return false;
+      return code;
     }
   };
   if (action === "export-diagnostics") {
@@ -1055,15 +1107,23 @@ async function handlePiConversationAction(
   }
   if (action === "send-prompt") {
     const message = String(payload.message || "");
-    if (!conversationId) return;
-    void coordinator
-      .send(
+    if (!conversationId) {
+      if (owner)
+        failAssistantReplySubmission(owner, "conversation_unavailable");
+      return;
+    }
+    const errorCode = await runLocal(() =>
+      coordinator.send(
         conversationId,
         message,
         authorizeLocalNetwork,
         buildPiNavigationTarget(host, conversationId),
-      )
-      .catch(() => refreshComposer());
+      ),
+    );
+    if (owner) {
+      if (errorCode) failAssistantReplySubmission(owner, errorCode);
+      else acceptAssistantReplySubmission(owner);
+    }
     return;
   }
   if (action === "cancel") {
@@ -1159,10 +1219,17 @@ async function handlePiConversationAction(
     // selection may run the pending tool call.
     const decision =
       outcome === "selected" && optionId === "approve" ? "approve" : "deny";
-    if (conversationId && requestId)
-      await runLocal(() =>
+    if (conversationId && requestId) {
+      const errorCode = await runLocal(() =>
         coordinator.permission(conversationId, requestId, decision),
       );
+      if (owner) {
+        if (errorCode) failAssistantReplySubmission(owner, errorCode);
+        else acceptAssistantReplySubmission(owner);
+      }
+    } else if (owner) {
+      failAssistantReplySubmission(owner, "permission_request_unavailable");
+    }
     return;
   }
   // Shared drawer/global chrome actions are local to the child and handled by
@@ -1237,12 +1304,13 @@ async function handlePiSkillRunAction(
   ctx: AssistantWorkspaceHostActionContext,
   action: string,
 ) {
-  const { host, payload } = ctx;
+  const { host, payload, owner } = ctx;
   const coordinator = shellHost.piSkillRunCoordinator();
   const requestId = piSkillRunRequestId(ctx);
   const runLocal = async (work: () => Promise<unknown> | unknown) => {
     try {
       await work();
+      return null;
     } catch (error) {
       const code = piSkillRunFailureCode(error);
       // A user-initiated action error is published as surface notice state
@@ -1261,6 +1329,7 @@ async function handlePiSkillRunAction(
         "Pi Skill Run action failed.",
         { tab: "pi-skill-runs", action, code },
       );
+      return code;
     }
   };
   if (action === "load-transcript-page") {
@@ -1314,9 +1383,13 @@ async function handlePiSkillRunAction(
     return;
   }
   if (action === "reply-run") {
-    await runLocal(() =>
+    const errorCode = await runLocal(() =>
       coordinator.reply(requestId, String(payload.message || "")),
     );
+    if (owner) {
+      if (errorCode) failAssistantReplySubmission(owner, errorCode);
+      else acceptAssistantReplySubmission(owner);
+    }
     return;
   }
   if (action === "resolve-permission") {
@@ -1328,9 +1401,15 @@ async function handlePiSkillRunAction(
         ? "approve"
         : "deny";
     if (callId) {
-      await runLocal(() =>
+      const errorCode = await runLocal(() =>
         coordinator.resolvePermission(requestId, callId, decision),
       );
+      if (owner) {
+        if (errorCode) failAssistantReplySubmission(owner, errorCode);
+        else acceptAssistantReplySubmission(owner);
+      }
+    } else if (owner) {
+      failAssistantReplySubmission(owner, "permission_request_unavailable");
     }
     return;
   }
@@ -1432,6 +1511,10 @@ const ASSISTANT_WORKSPACE_HOST_ACTION_TABLE: {
     "acp-chat": (ctx) => resolvePermissionForSource("acp-chat", ctx),
     "acp-skills": (ctx) => resolvePermissionForSource("acp-skills", ctx),
   },
+  "resolve-elicitation": {
+    "acp-chat": resolveElicitationForOwner,
+    "acp-skills": resolveElicitationForOwner,
+  },
   "copy-diagnostics": {
     "acp-chat": (ctx) => copyDiagnosticsForSource("acp-chat", ctx),
     "acp-skills": (ctx) => copyDiagnosticsForSource("acp-skills", ctx),
@@ -1451,6 +1534,10 @@ const ASSISTANT_WORKSPACE_HOST_ACTION_TABLE: {
   "set-reasoning-effort": {
     "acp-chat": (ctx) => setReasoningEffortForSource("acp-chat", ctx),
     "acp-skills": (ctx) => setReasoningEffortForSource("acp-skills", ctx),
+  },
+  "set-model-favorite": {
+    "acp-chat": setModelFavoriteForSource,
+    "acp-skills": setModelFavoriteForSource,
   },
   "cancel-queued-workflow-unit": {
     "acp-skills": (ctx) => cancelQueuedWorkflowUnitForSource("acp-skills", ctx),
@@ -1756,7 +1843,16 @@ export async function handleAcpSkillRunAction(
   try {
     await handler(ctx);
   } catch (error) {
+    if (action === "resolve-elicitation") throw error;
     ctx.host.win.alert?.(String(error));
+    if (
+      [
+        "reply-run",
+        "select-interaction-option",
+        "submit-interaction-files",
+      ].includes(action)
+    )
+      throw error;
   }
 }
 
@@ -1771,7 +1867,9 @@ export async function handleAcpChatAction(
   try {
     await handler(ctx);
   } catch (error) {
+    if (action === "resolve-elicitation") throw error;
     ctx.host.win.alert?.(String(error));
+    if (["send-prompt", "resolve-permission"].includes(action)) throw error;
   }
 }
 
@@ -1992,37 +2090,66 @@ export async function handleChildAction(
     await shellHost.openZoteroAgentSettings({ window: host.win });
     return;
   }
-  if (tab === "acp-skills") {
-    // The registry validation above narrows action to the source's routed
-    // set; the no-source fallthrough stays defensive inside the routers.
-    await handleAcpSkillRunAction(ctx, action as AcpSkillsHostRoutedAction);
-    return;
-  }
-  if (tab === "skillrunner") {
-    // Registry-routed SkillRunner actions: chrome-level actions are handled
-    // host-side through the dispatch table; everything else delegates to the
-    // run-workspace action dispatcher with the owner identity merged into the
-    // payload.
-    const handledByHost = await createSkillRunnerHostActionHandler(ctx)({
-      action,
-      payload: actionPayload,
-    });
-    if (handledByHost) {
+  const replyAction =
+    owner &&
+    [
+      "send-prompt",
+      "reply-run",
+      "select-interaction-option",
+      "submit-interaction-files",
+      "resolve-permission",
+      "auth-import-run",
+    ].includes(action);
+  const actionId = String(payload.actionId || "").trim();
+  if (replyAction && !beginAssistantReplySubmission(owner, actionId)) return;
+  try {
+    if (tab === "acp-skills") {
+      // The registry validation above narrows action to the source's routed
+      // set; the no-source fallthrough stays defensive inside the routers.
+      await handleAcpSkillRunAction(ctx, action as AcpSkillsHostRoutedAction);
       return;
     }
-    await dispatchSkillRunnerWorkspaceAction({
-      action,
-      payload: actionPayload,
-    });
-    return;
+    if (tab === "skillrunner") {
+      // Registry-routed SkillRunner actions: chrome-level actions are handled
+      // host-side through the dispatch table; everything else delegates to the
+      // run-workspace action dispatcher with the owner identity merged into the
+      // payload.
+      const handledByHost = await createSkillRunnerHostActionHandler(ctx)({
+        action,
+        payload: actionPayload,
+      });
+      if (handledByHost) {
+        return;
+      }
+      await dispatchSkillRunnerWorkspaceAction({
+        action,
+        payload: actionPayload,
+      });
+      return;
+    }
+    if (tab === "pi-conversations") {
+      await handlePiConversationAction(ctx, action);
+      return;
+    }
+    if (tab === "pi-skill-runs") {
+      await handlePiSkillRunAction(ctx, action);
+      return;
+    }
+    await handleAcpChatAction(ctx, action as AcpChatHostRoutedAction);
+  } catch (error) {
+    const receipt = replyAction ? getAssistantReplySubmission(owner) : null;
+    if (
+      owner &&
+      receipt?.actionId === actionId &&
+      receipt.phase === "submitting"
+    ) {
+      failAssistantReplySubmission(
+        owner,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    throw error;
+  } finally {
+    if (replyAction) finishAssistantReplySubmission(owner, actionId);
   }
-  if (tab === "pi-conversations") {
-    await handlePiConversationAction(ctx, action);
-    return;
-  }
-  if (tab === "pi-skill-runs") {
-    await handlePiSkillRunAction(ctx, action);
-    return;
-  }
-  await handleAcpChatAction(ctx, action as AcpChatHostRoutedAction);
 }

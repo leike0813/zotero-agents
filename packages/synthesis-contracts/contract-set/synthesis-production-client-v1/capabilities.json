@@ -1,7 +1,7 @@
 {
   "schema": "synthesis-production-client-capabilities.v1",
   "canonicalization": "sorted-newline-terminated",
-  "fingerprintSha256": "bb914f23eaf1cceef9e17bf310b1104a47f89a5f9b94f456f884dc2c2aea329f",
+  "fingerprintSha256": "560eb6591c3c41ecee04736c723e096959136e8f38d784080321fff99bddbfc2",
   "capabilities": [
     "client.searchTopics",
     "client.searchEvidence",
@@ -104,10 +104,21 @@
     "client.updateConceptDisplayText",
     "client.applyConceptReviewAction",
     "client.deleteConceptEntries",
+    "client.auditConceptAliases",
     "client.syncWebDavNow",
     "client.pauseWebDavSync",
     "client.resumeWebDavSync",
     "client.retryWebDavSync",
-    "client.resolveWebDavSyncConflict"
+    "client.resolveWebDavSyncConflict",
+    "client.getRetrievalState",
+    "client.buildRetrievalIndex",
+    "client.rebuildRetrievalIndex",
+    "client.updateRetrievalIndex",
+    "client.cleanupRetrievalIndex",
+    "client.recommendSimilarPapers",
+    "client.exploreRetrievalIndex",
+    "client.searchSemanticEvidence",
+    "client.readSemanticContext",
+    "client.invalidateRetrievalSources"
   ]
 }

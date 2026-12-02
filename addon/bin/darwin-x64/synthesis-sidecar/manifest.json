@@ -1,30 +1,32 @@
 {
   "schema": "synthesis-sidecar-runtime-bundle.v3",
-  "bundleId": "e2bb3c9ceed1f75d2d213c1b948c7c046f607d1158dbe883d139874e52256f12",
+  "bundleId": "ca5357dbf81c6c898d914e14497ba6c42d113eda72fb5a40f7400075cab35d85",
   "implementation": "rust-native",
   "serviceVersion": "0.1.0",
   "protocolVersion": "synthesis-sidecar.v1",
   "target": "darwin-x64",
   "targetTriple": "x86_64-apple-darwin",
   "executable": "synthesis-sidecar",
-  "buildFingerprint": "74fc56c1bf04d0dcfd571ba42abbc8fb042d8119a6c0cd88a178e652b88a4f18",
+  "buildFingerprint": "799fb3194b7550997ddaa30c25ae205102edf05c1b64c22d5db5d97c49f00d5c",
   "capabilities": [
     "system.handshake",
     "system.shutdown",
     "workbench.chrome.read",
     "topics.canonical.inspect",
+    "library.lexical.execute",
+    "library.retrieval.execute",
     "transfer.content",
     "compute.citation_graph_layout",
     "compute.citation_graph_metrics",
     "compute.citation_graph_build",
     "compute.citation_graph_build_transfer"
   ],
-  "createdAt": "2026-09-26T05:16:11.000Z",
+  "createdAt": "2026-11-26T13:23:53.000Z",
   "expiresAt": null,
   "provenance": {
-    "sourceFingerprint": "77170f86e6bb188742f1ff8e710338ffd2130fcb8993a1129ab924641457859b",
+    "sourceFingerprint": "9c9186a648c259fc9d1f16ecf8a32e84bcb80f13cb8cd05621241a1159cf37c5",
     "toolchain": "nightly-2026-07-25",
-    "cargoLockSha256": "5c891779150a6771ddb9eeca779411b50a43dd3ab7c8e669cd0ffc6e0745fa5f",
+    "cargoLockSha256": "b2f9614678d25ae66df48e7b5b05e27ac777ca8d0400bb386c264eba14d614f3",
     "licenseInventory": "licenses.json"
   },
   "files": [
@@ -43,13 +45,13 @@
     {
       "path": "provenance.json",
       "bytes": 378,
-      "sha256": "9efab16247cc33298036e5cb1695694818410789727206547036b87c8e89072f",
+      "sha256": "49ac3f25f29cc2f70e5a1653a90ffb0e129c86bcf76d3daae9521629fc4639fd",
       "executable": false
     },
     {
       "path": "synthesis-sidecar",
-      "bytes": 7179328,
-      "sha256": "88ed7286b627b89df7c0e091642a6ccf980498961065e5f1363d4691c8170631",
+      "bytes": 8997408,
+      "sha256": "0105c8e20efba160a143e70de17f19c553f1387721e6462d206ef5b304fba89a",
       "executable": true
     }
   ]

@@ -1,10 +1,10 @@
-import { spawn } from "child_process";
+import { execFile, spawn } from "child_process";
 import { randomUUID } from "crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "fs";
 import { cp, mkdir, mkdtemp, readFile, rm } from "fs/promises";
 import os from "os";
 import path from "path";
 import { pathToFileURL } from "url";
+import { promisify } from "util";
 import { isTruthyDiagnosticFlag } from "../src/modules/diagnosticVerbosity";
 import pkg from "../package.json";
 import { applyZoteroTestHeadlessEnvironment } from "../zotero-plugin.config";
@@ -17,6 +17,7 @@ import {
   persistRunManifest,
   publishRunManifestReference,
   startSystemE2EEventSink,
+  type RunManifest,
 } from "./system-e2e/manifest";
 import { resolveCurrentHostBridgeCli } from "../tests/helpers/hostBridgeCliHarness";
 import { persistCompatibilityHostFactsEvent } from "./zotero-compatibility-fixture";
@@ -24,6 +25,13 @@ import {
   startZoteroNativeCrashCapture,
   type ZoteroNativeCrashCapture,
 } from "./zotero-native-crash-capture";
+import {
+  resolveZoteroTestReportTarget,
+  startZoteroTestReportSink,
+  ZOTERO_TEST_REPORT_EVENT_URL_ENV,
+  type ZoteroTestReportSink,
+} from "./zotero-test-report";
+import { profileSpan } from "./test-profile";
 
 type Child = ReturnType<typeof spawn>;
 type SpawnOptions = Parameters<typeof spawn>[2];
@@ -142,12 +150,21 @@ export function buildSystemE2EResumeEnvironment(
   env: NodeJS.ProcessEnv,
   caseId: SystemE2ERestartRequest["caseId"],
   resumeRoot: string,
+  completedCaseIds: string[] = [],
 ): NodeJS.ProcessEnv {
   return {
     ...env,
     ZOTERO_SYSTEM_E2E_RESUME_CASE: caseId,
     ZOTERO_SYSTEM_E2E_RESUME_ROOT: resumeRoot,
+    ZOTERO_SYSTEM_E2E_COMPLETED_CASES: JSON.stringify(completedCaseIds),
   };
+}
+
+export function resolveSystemE2EExitCode(
+  manifest: RunManifest,
+  exitCode: number,
+) {
+  return manifest.terminalState === "complete" ? exitCode : exitCode || 1;
 }
 
 export async function waitForSystemE2EAdmissionCheckpoint(args: {
@@ -339,15 +356,6 @@ export function resolveZoteroStderrDrainLauncher(args: {
 export function buildTestEnvironment(
   invocation: WrappedTestInvocation,
   env: NodeJS.ProcessEnv = process.env,
-  deps: {
-    platform?: NodeJS.Platform;
-    root?: string;
-    writeLauncher?: (
-      launcherPath: string,
-      content: string,
-      logPath: string,
-    ) => void;
-  } = {},
 ): NodeJS.ProcessEnv {
   const testMode = normalizeTestMode(invocation.requestedMode);
   const testDomain = normalizeTestDomain(invocation.requestedDomain);
@@ -390,20 +398,6 @@ export function buildTestEnvironment(
     nextEnv.ZOTERO_TEST_WORKFLOW_DIR = workflowDir;
   } else {
     delete nextEnv.ZOTERO_TEST_WORKFLOW_DIR;
-  }
-  const zoteroBinPath = String(
-    nextEnv.ZOTERO_PLUGIN_ZOTERO_BIN_PATH || "",
-  ).trim();
-  if (zoteroBinPath) {
-    const drainedBinPath = resolveZoteroStderrDrainLauncher({
-      binPath: zoteroBinPath,
-      root: deps.root || process.cwd(),
-      platform: deps.platform || process.platform,
-      ...(deps.writeLauncher ? { writeLauncher: deps.writeLauncher } : {}),
-    });
-    if (drainedBinPath) {
-      nextEnv.ZOTERO_PLUGIN_ZOTERO_BIN_PATH = drainedBinPath;
-    }
   }
   return applyZoteroTestHeadlessEnvironment(nextEnv);
 }
@@ -552,35 +546,51 @@ function runTargetTests(
   invocation: WrappedTestInvocation,
   env: NodeJS.ProcessEnv,
 ) {
-  return new Promise<number>((resolve) => {
-    const args = ["run", invocation.targetScript];
-    const forwardedArgs = buildForwardedTestArgs(
-      invocation.targetScript,
-      invocation.targetTestArgs,
-    );
-    if (forwardedArgs.length > 0) {
-      args.push("--", ...forwardedArgs);
-    }
-    const proc = spawnNpm(args, {
-      stdio: "inherit",
-      env,
-    });
-    proc.on("exit", (code, signal) => {
-      if (typeof code === "number") {
-        resolve(code);
-        return;
-      }
-      if (signal === "SIGINT") {
-        resolve(130);
-        return;
-      }
-      if (signal === "SIGTERM") {
-        resolve(143);
-        return;
-      }
-      resolve(1);
-    });
-  });
+  return profileSpan(
+    "runner launch",
+    () =>
+      new Promise<number>((resolve) => {
+        const args = ["run", invocation.targetScript];
+        const forwardedArgs = buildForwardedTestArgs(
+          invocation.targetScript,
+          invocation.targetTestArgs,
+        );
+        if (forwardedArgs.length > 0) {
+          args.push("--", ...forwardedArgs);
+        }
+        const usePrepared =
+          invocation.targetScript === DEFAULT_ZOTERO_TARGET_SCRIPT &&
+          env.ZOTERO_TEST_BUILD_CACHE_DIR &&
+          forwardedArgs.every((arg) => arg === "--no-watch");
+        const proc = usePrepared
+          ? spawn(
+              process.execPath,
+              [
+                path.resolve("node_modules/tsx/dist/cli.mjs"),
+                path.resolve("scripts/run-zotero-test-prepared.ts"),
+              ],
+              { stdio: "inherit", env },
+            )
+          : spawnNpm(args, { stdio: "inherit", env });
+        proc.on("error", () => resolve(1));
+        proc.on("exit", (code, signal) => {
+          if (typeof code === "number") {
+            resolve(code);
+            return;
+          }
+          if (signal === "SIGINT") {
+            resolve(130);
+            return;
+          }
+          if (signal === "SIGTERM") {
+            resolve(143);
+            return;
+          }
+          resolve(1);
+        });
+      }),
+    { kind: "launch", file: invocation.targetScript },
+  );
 }
 
 async function terminateMock(mock: Child) {
@@ -630,33 +640,121 @@ async function waitForExactProcessExit(processId: number) {
   throw new Error("system_e2e_restart_process_still_alive");
 }
 
+type WindowsStdioBridgeProcess = {
+  ProcessId: number;
+  ParentProcessId: number;
+  CreationDate: string;
+  ExecutablePath: string;
+};
+
+export function selectWindowsRestartStdioBridges(
+  before: readonly WindowsStdioBridgeProcess[],
+  after: readonly WindowsStdioBridgeProcess[],
+  ownerPid: number,
+  scaffoldRoot: string,
+) {
+  const bin = path.win32.resolve(
+    scaffoldRoot,
+    "data/zotero-agents/runtime/bin",
+  );
+  return before.filter((entry) => {
+    if (
+      entry.ParentProcessId !== ownerPid ||
+      !Number.isInteger(entry.ProcessId) ||
+      entry.ProcessId <= 1 ||
+      !entry.CreationDate ||
+      !entry.ExecutablePath ||
+      !path.win32.isAbsolute(entry.ExecutablePath)
+    )
+      return false;
+    const relative = path.win32
+      .relative(bin, entry.ExecutablePath)
+      .toLowerCase();
+    return (
+      /^(?:stdio-bridge\\[a-f0-9]{16}\\)?zotero-stdio-bridge\.exe$/.test(
+        relative,
+      ) &&
+      after.some(
+        (current) =>
+          current.ProcessId === entry.ProcessId &&
+          current.ParentProcessId === ownerPid &&
+          current.CreationDate === entry.CreationDate &&
+          current.ExecutablePath === entry.ExecutablePath,
+      )
+    );
+  });
+}
+
+async function queryWindowsStdioBridges(): Promise<WindowsStdioBridgeProcess[]> {
+  const { stdout } = await promisify(execFile)(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'zotero-stdio-bridge.exe'\" | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath | ConvertTo-Json -Compress",
+    ],
+    { windowsHide: true, timeout: 10_000 },
+  );
+  const parsed = stdout.trim() ? JSON.parse(stdout) : [];
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+async function terminateSystemE2EOwner(
+  processId: number,
+  scaffoldRoot: string,
+) {
+  if (process.platform !== "win32") return terminateExactProcess(processId);
+  const before = await queryWindowsStdioBridges();
+  await terminateExactProcess(processId);
+  // The stdio bridge can retain the retired owner's workspace and pipe handles.
+  for (const bridge of selectWindowsRestartStdioBridges(
+    before,
+    await queryWindowsStdioBridges(),
+    processId,
+    scaffoldRoot,
+  )) {
+    await terminateExactProcess(bridge.ProcessId);
+  }
+}
+
 export async function snapshotSystemE2EScaffold(scaffoldRoot: string) {
-  const resumeRoot = await mkdtemp(
-    path.join(os.tmpdir(), "zotero-agents-system-e2e-resume-"),
+  return profileSpan(
+    "resume snapshot",
+    async () => {
+      const resumeRoot = await mkdtemp(
+        path.join(os.tmpdir(), "zotero-agents-system-e2e-resume-"),
+      );
+      await Promise.all(
+        ["data", "profile"].map((name) =>
+          cp(path.join(scaffoldRoot, name), path.join(resumeRoot, name), {
+            recursive: true,
+            force: true,
+            filter: (source) =>
+              name !== "profile" ||
+              ![
+                "parent.lock",
+                ".parentlock",
+                "lock",
+                "chrome_debugger_profile",
+              ].includes(path.basename(source)),
+          }),
+        ),
+      );
+      return resumeRoot;
+    },
+    { kind: "prepare", file: scaffoldRoot },
   );
-  await Promise.all(
-    ["data", "profile"].map((name) =>
-      cp(path.join(scaffoldRoot, name), path.join(resumeRoot, name), {
-        recursive: true,
-        force: true,
-        // Debugger state and Mozilla locks belong to the old process.
-        filter: (source) =>
-          name !== "profile" ||
-          ![
-            "parent.lock",
-            ".parentlock",
-            "lock",
-            "chrome_debugger_profile",
-          ].includes(path.basename(source)),
-      }),
-    ),
-  );
-  return resumeRoot;
 }
 
 async function main() {
   const invocation = parseWrappedTestInvocation(process.argv.slice(2));
   const testEnv = buildTestEnvironment(invocation);
+  delete testEnv.ZOTERO_TEST_BUILD_PREPARED;
+  if (invocation.targetScript === DEFAULT_ZOTERO_TARGET_SCRIPT)
+    testEnv.ZOTERO_TEST_BUILD_CACHE_DIR ||= await mkdtemp(
+      path.join(os.tmpdir(), "zs-zotero-build-"),
+    );
   const mockHost = resolveMockSkillRunnerHost(testEnv);
   const mockPort = resolveMockSkillRunnerPort(testEnv);
   const workflowDir = String(testEnv.ZOTERO_TEST_WORKFLOW_DIR || "").trim();
@@ -677,7 +775,8 @@ async function main() {
   let systemE2ERun:
     | {
         env: NodeJS.ProcessEnv;
-        finish: (exitCode: number) => Promise<void>;
+        finish: (exitCode: number) => Promise<number>;
+        completedCaseIds: () => string[];
         recordNativeCrashArtifact: () => Promise<void>;
         close: () => Promise<void>;
       }
@@ -727,24 +826,31 @@ async function main() {
     const sourceCommit =
       String(testEnv.GITHUB_SHA || testEnv.CI_COMMIT_SHA || "").trim() ||
       "working-tree";
-    const collector = createRunManifestEventCollector({
-      runId,
-      triggerLane: String(testEnv.ZOTERO_E2E_TRIGGER_LANE || "local"),
-      sourceCommit,
-      pluginVersion: pkg.version,
-      zoteroVersion: "pending-runtime",
-      platform: process.platform,
-      architecture: process.arch,
-      sidecarBuildIdentity: String(
-        testEnv.ZOTERO_SYNTHESIS_SIDECAR_BUILD_IDENTITY ||
-          `current-source:${sourceCommit}`,
-      ),
-      fixture,
-      startedAt: new Date().toISOString(),
-      ...(testEnv.ZOTERO_E2E_PREDECESSOR_RUN_ID
-        ? { predecessorRunId: testEnv.ZOTERO_E2E_PREDECESSOR_RUN_ID }
-        : {}),
-    });
+    const collector = createRunManifestEventCollector(
+      {
+        runId,
+        triggerLane: String(testEnv.ZOTERO_E2E_TRIGGER_LANE || "local"),
+        sourceCommit,
+        pluginVersion: pkg.version,
+        zoteroVersion: "pending-runtime",
+        platform: process.platform,
+        architecture: process.arch,
+        sidecarBuildIdentity: String(
+          testEnv.ZOTERO_SYNTHESIS_SIDECAR_BUILD_IDENTITY ||
+            `current-source:${sourceCommit}`,
+        ),
+        fixture,
+        startedAt: new Date().toISOString(),
+        ...(testEnv.ZOTERO_E2E_PREDECESSOR_RUN_ID
+          ? { predecessorRunId: testEnv.ZOTERO_E2E_PREDECESSOR_RUN_ID }
+          : {}),
+      },
+      {
+        requireSelection:
+          !testEnv.ZOTERO_TEST_ENTRY &&
+          testEnv.ZOTERO_SYSTEM_E2E_CASE !== "CG-02",
+      },
+    );
     let persistence = persistRunManifest(manifestPath, collector.snapshot());
     let nativeCrashArtifactRecorded = false;
     publishRunManifestReference(manifestPath);
@@ -783,7 +889,10 @@ async function main() {
               })
             : Promise.resolve("held" as const)
         ).then(async () => {
-          await terminateExactProcess(requestedRestart.processId);
+          await terminateSystemE2EOwner(
+            requestedRestart.processId,
+            resolveSystemE2EScaffoldRoot(testEnv),
+          );
           return requestedRestart;
         });
       }
@@ -827,8 +936,16 @@ async function main() {
       },
       finish: async (exitCode) => {
         await persistence;
-        await persistRunManifest(manifestPath, collector.finalize(exitCode));
+        const finalManifest = collector.finalize(exitCode);
+        await persistRunManifest(manifestPath, finalManifest);
+        const counts = finalManifest.summary;
+        console.log(
+          `[system-e2e-summary] ${finalManifest.terminalState}${counts ? ` - ${counts.selected} selected, ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped, ${counts.incomplete} incomplete` : ""}`,
+        );
+        console.log(`[system-e2e-summary] manifest: ${manifestPath}`);
+        return resolveSystemE2EExitCode(finalManifest, exitCode);
       },
+      completedCaseIds: collector.completedCaseIds,
       recordNativeCrashArtifact: async () => {
         if (nativeCrashArtifactRecorded) return;
         try {
@@ -855,26 +972,73 @@ async function main() {
     };
   }
 
+  let cleaned = false;
+  let reportSink: ZoteroTestReportSink | undefined;
+  let reportFailure = false;
+  const closeReportSink = async () => {
+    if (!reportSink) {
+      return;
+    }
+    const sink = reportSink;
+    reportSink = undefined;
+    const empty =
+      sink.eventCount() === 0 && isZoteroTargetScript(invocation.targetScript);
+    try {
+      await sink.close();
+    } catch (error) {
+      console.error("[zotero-test-report] event sink failed", error);
+      reportFailure = true;
+    }
+    if (empty) {
+      console.error(
+        `[zotero-test-report] no reporter events reached ${sink.filePath}`,
+      );
+      reportFailure = true;
+    }
+  };
+  const cleanup = () =>
+    profileSpan(
+      "cleanup",
+      async () => {
+        if (cleaned) {
+          return;
+        }
+        cleaned = true;
+        if (mock) await terminateMock(mock);
+        await systemE2ERun?.close();
+        await closeReportSink();
+        for (const root of resumeRoots) {
+          await rm(root, { recursive: true, force: true });
+        }
+        await cleanupTestDataDir(testEnv);
+      },
+      { kind: "cleanup" },
+    );
+
+  // The report sink starts after the System E2E prerequisites so a failed
+  // initialization cannot leave a listening server behind.
+  try {
+    const reportTarget = resolveZoteroTestReportTarget(testEnv);
+    if (reportTarget) {
+      reportSink = await startZoteroTestReportSink(reportTarget);
+      testEnv[ZOTERO_TEST_REPORT_EVENT_URL_ENV] = reportSink.url;
+      if (systemE2ERun) {
+        systemE2ERun.env[ZOTERO_TEST_REPORT_EVENT_URL_ENV] = reportSink.url;
+      }
+      console.log(`[zotero-test-report] ${reportSink.filePath}`);
+    }
+  } catch (error) {
+    console.error(error);
+    await cleanup();
+    process.exit(1);
+  }
+
   const effectiveTestEnv = systemE2ERun?.env || testEnv;
   mock = spawnMockSkillRunner({
     host: mockHost,
     port: mockPort,
     env: effectiveTestEnv,
   });
-
-  let cleaned = false;
-  const cleanup = async () => {
-    if (cleaned) {
-      return;
-    }
-    cleaned = true;
-    if (mock) await terminateMock(mock);
-    await systemE2ERun?.close();
-    for (const root of resumeRoots) {
-      await rm(root, { recursive: true, force: true });
-    }
-    await cleanupTestDataDir(testEnv);
-  };
 
   const trap = async (exitCode: number) => {
     await cleanup();
@@ -934,6 +1098,7 @@ async function main() {
           targetEnv,
           completedRestart.caseId,
           resumeRoot,
+          systemE2ERun?.completedCaseIds(),
         ),
       );
     }
@@ -943,9 +1108,10 @@ async function main() {
       console.log(`[native-crash-capture] ${crashSummary.status}`);
       if (crashSummary.status !== "no_crash_observed") code = 1;
     }
-    await systemE2ERun?.finish(code);
+    code = (await systemE2ERun?.finish(code)) ?? code;
     await cleanup();
-    process.exit(code);
+    // A report sink failure must never look like a successful aggregate run.
+    process.exit(code || (reportFailure ? 1 : 0));
   } catch (error) {
     console.error(error);
     if (nativeCrashCapture) {

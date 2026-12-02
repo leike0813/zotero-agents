@@ -60,6 +60,7 @@ import {
 } from "../../acp/chat/acpSessionManager";
 import { type AcpSkillRunWorkspaceChange } from "../../acp/skillRun/acpSkillRunStore";
 import { type PiSkillRunChange } from "../../piSkillRun";
+import { getAcpSkillRunWorkspaceReadModel } from "../../acp/skillRun/acpSkillRunWorkspaceDataPlane";
 import {
   getSkillRunnerWorkspaceSelectedOwner,
   refreshSkillRunnerSidebarHostSnapshot,
@@ -92,6 +93,10 @@ import {
 import type { AcpSidebarTarget } from "../../acpTypes";
 import type { AssistantWorkspaceHostRuntime } from "./assistantWorkspaceSidebar";
 import { getSelectedAcpSkillRunRequestId } from "../../acp/skillRun/acpSkillRunWorkspaceSelection";
+import {
+  publicationShellHost as shellHost,
+  setPublicationShellHost,
+} from "./assistantWorkspaceShellHosts";
 
 // Shell services owned by assistantWorkspaceSidebar (debug logging, shell
 // message posting, shell window resolution, SkillRunner attach, host registry
@@ -126,15 +131,6 @@ export type AssistantWorkspacePublicationShellHost = {
 
 const MAX_WORKSPACE_PUBLICATION_LIFECYCLES = 256;
 
-// Declared with var on purpose: the Workspace composition is cyclic
-// (this module -> sidebar -> this module), so the sidebar's module-top
-// configureAssistantWorkspacePublicationShellHost can run before this module
-// body. var hoists an initialized binding and keeps that call
-// order-independent; a let/const binding would throw a temporal-dead-zone
-// error.
-// eslint-disable-next-line no-var -- initialized binding required by the composition cycle above
-var shellHost: AssistantWorkspacePublicationShellHost;
-
 export function readAssistantWorkspaceServiceStatus(): AssistantWorkspaceServiceStatus {
   const hostBridge = getHostBridgeServerStatus();
   return {
@@ -153,7 +149,7 @@ export function readAssistantWorkspaceServiceStatus(): AssistantWorkspaceService
 export function configureAssistantWorkspacePublicationShellHost(
   nextHost: AssistantWorkspacePublicationShellHost,
 ) {
-  shellHost = nextHost;
+  setPublicationShellHost(nextHost);
 }
 
 function acpSkillRunChangeKinds(change?: AcpSkillRunWorkspaceChange) {
@@ -507,6 +503,42 @@ export function scheduleAcpChatPublications(
     change,
     context,
   });
+}
+
+export async function publishAcpModelFavorites(
+  host: AssistantWorkspaceHostRuntime,
+  backendId: string,
+) {
+  const chat = getActiveAcpChatOwner();
+  const requestId = getSelectedAcpSkillRunRequestId();
+  const run = requestId ? getAcpSkillRunWorkspaceReadModel(requestId) : null;
+  const publications: Array<Promise<unknown> | undefined> = [];
+  if (chat.backendId === backendId && chat.conversationId) {
+    publications.push(
+      host.publicationRuntime?.publishRegions({
+        adapter: ACP_CHAT_WORKSPACE_ADAPTER,
+        owner: createAcpChatWorkspaceOwner(chat.backendId, chat.conversationId),
+        context: acpChatWorkspaceSurfaceContext(
+          host,
+          host.activeTarget || "library",
+        ),
+        kinds: ["composer"],
+        cause: "steady-state",
+      }),
+    );
+  }
+  if (run?.backendId === backendId) {
+    publications.push(
+      host.publicationRuntime?.publishRegions({
+        adapter: ACP_SKILLS_WORKSPACE_ADAPTER,
+        owner: createAcpSkillsWorkspaceOwner(requestId),
+        context: undefined,
+        kinds: ["composer"],
+        cause: "steady-state",
+      }),
+    );
+  }
+  await Promise.all(publications);
 }
 
 export function getActiveAcpChatOwnerKey() {

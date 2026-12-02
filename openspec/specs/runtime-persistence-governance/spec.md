@@ -295,3 +295,133 @@ Atomic replacement, bounded append, move, and removal SHALL either satisfy their
 
 - **WHEN** a caller appends non-ASCII text through runtime persistence
 - **THEN** a subsequent indexed or full read returns the same text without encoding loss
+
+### Requirement: Temporary cleanup SHALL respect active attachment ownership
+
+Runtime temporary-category cleanup SHALL refuse deletion while attachment preparation, stored mutation, or an upload lease owns temporary content, and SHALL report the in-use state. Cleanup admission and acquisition SHALL not race into deletion of active input.
+
+#### Scenario: Cleanup races with an attachment import
+
+- **WHEN** temporary cleanup is requested while an attachment preparation scope or upload lease is active
+- **THEN** cleanup reports that the category is in use and does not remove its files
+
+#### Scenario: No attachment work owns temporary content
+
+- **WHEN** temporary cleanup is requested after all attachment scopes and leases have been released
+- **THEN** existing temporary-category cleanup remains available
+
+### Requirement: Filesystem effects SHALL use complete safe operation paths
+
+Runtime persistence SHALL validate complete file, directory, and component path
+budgets against the actual operation's native or interoperability capability
+before filesystem effects. Relative paths SHALL include their absolute
+working-directory basis. Inventory warnings SHALL NOT authorize an over-budget
+operation.
+
+#### Scenario: Applying platform budgets
+
+- **WHEN** a complete destination is validated
+- **THEN** Windows interoperability files SHALL fit 259 UTF-16 units and directories 247, excluding NUL
+- **AND** native Windows operations SHALL admit supported extended paths within the native complete-path budget
+- **AND** components SHALL fit 255 UTF-16 units on Windows or 255 UTF-8 bytes on POSIX
+- **AND** POSIX paths SHALL fit the runtime's byte budget
+- **AND** generated portable names SHALL retain their separate UTF-8 cap.
+
+#### Scenario: Generated intermediate paths would exceed the budget
+
+- **WHEN** an atomic write or directory copy needs staging or backup paths
+- **THEN** it SHALL use short internal names independent of the destination basename
+- **AND** every known final and intermediate destination SHALL be validated before old content is moved
+- **AND** insufficient remaining budget SHALL fail with structured numeric evidence under the required consumer policy.
+
+#### Scenario: A temporary directory already belongs to another owner
+
+- **WHEN** exclusive reservation finds an existing directory
+- **THEN** reservation SHALL fail as a conflict
+- **AND** the failed claimant SHALL NOT write into or remove that directory.
+
+#### Scenario: Moving a directory would lengthen a child beyond its budget
+
+- **WHEN** a directory move contains an over-budget descendant destination or cannot complete bounded inspection
+- **THEN** the move SHALL fail before changing the source or destination.
+
+#### Scenario: Archive extraction contains an unsafe complete destination
+
+- **WHEN** any known ZIP member destination is over budget
+- **THEN** extraction SHALL fail before writing the first member
+- **AND** workflow bundle extraction SHALL preflight the member identities used by its extractor.
+
+#### Scenario: Native overwrite is rejected
+
+- **WHEN** the filesystem rejects an overwrite
+- **THEN** runtime persistence SHALL preserve the failure
+- **AND** SHALL NOT delete the old file in order to retry creation.
+
+#### Scenario: Tree promotion outcome cannot be inspected
+
+- **WHEN** a tree move may have taken effect and subsequent inspection fails
+- **THEN** possible backups SHALL remain available
+- **AND** an inspection error SHALL NOT be interpreted as evidence of absence for cleanup.
+
+### Requirement: Native Windows paths SHALL remain an adapter detail
+
+Ordinary supported Windows file operations SHALL accept long absolute paths
+without requiring a system-setting change. All native path arguments and
+derived paths SHALL be adapted consistently. Public descriptors SHALL retain
+ordinary paths. Invalid device namespaces and unsupported capabilities SHALL
+fail safely.
+
+#### Scenario: Long source is copied to a short target
+
+- **WHEN** a readable ordinary Windows source exceeds the interoperability limit
+- **THEN** a native-capable copy SHALL preserve its bytes without rejecting it solely at 259 units.
+
+#### Scenario: An enumerated child is used again
+
+- **WHEN** a native long directory is enumerated and its returned child is read or copied
+- **THEN** the returned path SHALL be usable through the same public file interface without exposing an internal extended prefix.
+
+### Requirement: Compatibility staging SHALL preserve ownership and output identity
+
+Generated temporary paths SHALL use bounded physical names independent of
+display and run identities. A short-path-only consumer SHALL receive an owned
+compatible copy when necessary. Compatible copies SHALL participate in
+temporary usage, retention and in-use protection. Completed output SHALL be
+staged on the destination volume before atomic publication.
+
+#### Scenario: Display name would produce a long staging target
+
+- **WHEN** a workflow stages a file with a long display name or run identity
+- **THEN** it SHALL allocate a unique bounded physical path and preserve the display identity.
+
+#### Scenario: Managed staging root is too deep
+
+- **WHEN** the managed temporary root cannot fit known interoperability destinations
+- **THEN** a validated system-temporary candidate SHALL be used without moving existing data
+- **AND** if no candidate fits the operation SHALL fail before touching the target.
+
+#### Scenario: Temporary cleanup races a compatibility consumer
+
+- **WHEN** compatibility input or recovery output is still owned by an active operation
+- **THEN** cleanup SHALL report in-use and preserve those bytes and other profiles' directories.
+
+### Requirement: Workflow result bundle cleanup SHALL preserve the workflow outcome
+
+Workflow result staging SHALL remove only its owned ZIP file and SHALL remove the staging directory only when empty, using nonrecursive removal. Disposal SHALL release both staging and extraction ownership even when cleanup fails. Unexpected cleanup failures SHALL be recorded independently of the workflow's result.
+
+#### Scenario: The staging directory contains residual entries
+
+- **WHEN** an extra entry remains after disposal removes the owned ZIP, including a compatibility ownership marker
+- **THEN** disposal SHALL preserve the directory and its remaining entries for runtime retention
+- **AND** it SHALL release the staging reservation.
+
+#### Scenario: A child appears during directory removal
+
+- **WHEN** the host reports that the staging directory became nonempty during removal
+- **THEN** disposal SHALL preserve the directory and settle normally.
+
+#### Scenario: Cleanup encounters an unexpected failure
+
+- **WHEN** deleting an owned file or disposing of the extraction directory fails
+- **THEN** disposal SHALL continue releasing independent resources and record a runtime diagnostic
+- **AND** the workflow SHALL retain its original success result or business error.

@@ -1,5 +1,6 @@
 import { rebuildSynthesisHostItemRefs } from "../../../packages/synthesis-contracts/src/index";
 import { projectCitationGraphVisibility } from "../../shared/citationGraphVisualRules";
+import { filterSynthesisTopicRows } from "../../shared/synthesisTopicRows";
 import type {
   SynthesisHostItemRef,
   SynthesisWorkbenchActionOperation,
@@ -19,17 +20,21 @@ import type {
   SynthesisWorkbenchGraphEdgeView,
   SynthesisWorkbenchGraphNodeView,
   SynthesisWorkbenchHostCommandName,
+  SynthesisWorkbenchIndexWindow,
   SynthesisWorkbenchLayoutAlgorithm,
   SynthesisWorkbenchMaintenanceSummary,
   SynthesisWorkbenchReferenceMatchProposalRow,
   SynthesisWorkbenchReferenceMatchTargetCandidate,
   SynthesisWorkbenchRegistryReferenceRow,
   SynthesisWorkbenchRegistryRow,
+  SynthesisWorkbenchRetrievalSnapshot,
+  SynthesisWorkbenchRetrievalExplorer,
   SynthesisWorkbenchSidecarStatus,
   SynthesisWorkbenchSnapshot,
   SynthesisWorkbenchSnapshotHostTypes,
   SynthesisWorkbenchStagedTagRow,
   SynthesisWorkbenchSurfaceName,
+  SynthesisWorkbenchTab,
   SynthesisWorkbenchTagImportPreview,
   SynthesisWorkbenchTagRow,
   SynthesisWorkbenchTopicArtifactRow,
@@ -47,15 +52,7 @@ import type {
 
 export type { SynthesisWorkbenchSurfaceName } from "../../shared/synthesisWorkbenchWireContract";
 
-export type SynthesisUiTab =
-  | "overview"
-  | "artifacts"
-  | "registry"
-  | "reviews"
-  | "tags"
-  | "concepts"
-  | "graph"
-  | "reader";
+export type SynthesisUiTab = SynthesisWorkbenchTab;
 
 export type SynthesisUiCoverage = SynthesisWorkbenchArtifactCoverage;
 export type SynthesisUiSourceMaterialsStatus =
@@ -430,6 +427,7 @@ export type SynthesisUiState = {
     selectedElement?: SynthesisUiGraphElement;
   };
   reader: {
+    section?: string;
     topicId: string;
     previousTab: Exclude<SynthesisUiTab, "reader">;
   };
@@ -448,12 +446,15 @@ export type SynthesisUiSnapshotInput = {
   sync?: Partial<Omit<SynthesisUiSyncStatus, "webdav">> & {
     webdav?: unknown;
   };
+  retrieval?: SynthesisWorkbenchRetrievalSnapshot;
+  retrievalExplorer?: SynthesisWorkbenchRetrievalExplorer;
   conflicts?: SynthesisUiConflictCandidate[];
   deletedArtifacts?: {
     rows?: SynthesisUiDeletedArtifactRow[];
   };
   artifacts?: SynthesisUiArtifactRow[];
   registry?: {
+    window?: SynthesisWorkbenchIndexWindow;
     rows?: SynthesisUiRegistryRow[];
     cleanupProposals?: SynthesisUiCleanupProposalRow[];
     matchProposals?: SynthesisUiReferenceMatchProposalRow[];
@@ -588,6 +589,7 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "clearStagedTagSuggestions",
   "rebuildTagVocabularyIndex",
   "rebuildConceptKbIndex",
+  "auditConceptAliases",
   "deleteConceptEntry",
   "applyConceptReviewAction",
   "updateConceptDisplayText",
@@ -620,6 +622,19 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "resumeWebDavSync",
   "retryWebDavSync",
   "resolveWebDavSyncConflict",
+  "retrievalSaveSettings",
+  "retrievalTestConnection",
+  "retrievalBuildIndex",
+  "retrievalRebuildIndex",
+  "retrievalUpdateIndex",
+  "retrievalCancelIndex",
+  "retrievalRetryIndex",
+  "retrievalContinueIndex",
+  "retrievalCleanupIndex",
+  "retrievalRecommendSimilar",
+  "retrievalSemanticSearch",
+  "retrievalBrowseIndex",
+  "retrievalReadFragments",
 ];
 
 const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
@@ -646,6 +661,7 @@ const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   clearStagedTagSuggestions: "Clear staged tags",
   rebuildTagVocabularyIndex: "Rebuild tag index",
   rebuildConceptKbIndex: "Rebuild concept index",
+  auditConceptAliases: "Audit concept aliases",
   deleteConceptEntry: "Delete concept",
   applyConceptReviewAction: "Apply concept review",
   updateConceptDisplayText: "Update concept text",
@@ -679,6 +695,19 @@ const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   resumeWebDavSync: "Resume WebDAV sync",
   retryWebDavSync: "Retry WebDAV sync",
   resolveWebDavSyncConflict: "Resolve WebDAV conflict",
+  retrievalSaveSettings: "Save retrieval settings",
+  retrievalTestConnection: "Test retrieval connection",
+  retrievalBuildIndex: "Build retrieval index",
+  retrievalRebuildIndex: "Rebuild retrieval index",
+  retrievalUpdateIndex: "Update retrieval index",
+  retrievalCancelIndex: "Cancel retrieval index",
+  retrievalRetryIndex: "Retry retrieval index",
+  retrievalContinueIndex: "Continue retrieval index",
+  retrievalCleanupIndex: "Clean up retrieval index",
+  retrievalRecommendSimilar: "Find similar papers",
+  retrievalSemanticSearch: "Search indexed content",
+  retrievalBrowseIndex: "Browse indexed sources",
+  retrievalReadFragments: "Read indexed fragments",
 };
 
 function cleanString(value: unknown) {
@@ -730,12 +759,20 @@ export function getSynthesisUiOperationKey(
       return `${command}:${keyPart(args.tag || (Array.isArray(args.tags) ? args.tags.join("_") : ""))}`;
     case "submitTopicSynthesisUpdate":
       return `${command}:${keyPart(args.topicId)}:${keyPart(args.language, "auto")}`;
+    case "runSynthesizeTopic":
+      return args.plannedTopicId
+        ? `${command}:${keyPart(args.plannedTopicId)}`
+        : command;
     case "openTopicArtifact":
     case "exportTopicSynthesisReport":
     case "exportTopicDetailHtml":
     case "deleteTopicArtifact":
     case "resolveTopicPaperDigest":
       return `${command}:${keyPart(args.topicId)}`;
+    case "retrievalTestConnection":
+      return `${command}:${keyPart(args.connectionId)}`;
+    case "retrievalRecommendSimilar":
+      return `${command}:${keyPart(args.paperRef)}`;
     default:
       return command;
   }
@@ -763,6 +800,7 @@ function normalizeTab(value: unknown): SynthesisUiTab {
     tab === "overview" ||
     tab === "artifacts" ||
     tab === "registry" ||
+    tab === "retrieval" ||
     tab === "reviews" ||
     tab === "tags" ||
     tab === "concepts" ||
@@ -2092,6 +2130,13 @@ function normalizeTopicGraphNodes(
             : ("normal" as SynthesisUiTopicGraphNode["level"]),
         paper_count: Math.max(0, Math.floor(cleanNumber(node.paper_count, 0))),
         last_synthesis_at: cleanString(node.last_synthesis_at) || undefined,
+        updated_at: cleanString(node.updated_at) || undefined,
+        planning: node.planning
+          ? {
+              lifecycle: node.planning.lifecycle,
+              revision: node.planning.revision,
+            }
+          : undefined,
         relation_statuses: normalizeStringList(node.relation_statuses).filter(
           (entry): entry is SynthesisUiTopicGraphEdgeStatus =>
             ["suggested", "confirmed", "rejected", "stale", "deleted"].includes(
@@ -2890,6 +2935,7 @@ export function mergeSynthesisUiSnapshotInput(
       "storage",
       "preferences",
       "sync",
+      "retrieval",
       "deletedArtifacts",
       "registry",
       "reviews",
@@ -2922,47 +2968,7 @@ function filterArtifacts(
   rows: SynthesisUiArtifactRow[],
   filters: SynthesisUiState["artifacts"],
 ) {
-  const filtered = rows.filter((row) => {
-    if (
-      !includesText(
-        `${row.title} ${row.id} ${row.definition || ""}`,
-        filters.search,
-      )
-    ) {
-      return false;
-    }
-    if (
-      filters.sourceMaterials !== "all" &&
-      row.source_materials_status !== filters.sourceMaterials
-    ) {
-      return false;
-    }
-    if (filters.freshness !== "all" && row.freshness !== filters.freshness) {
-      return false;
-    }
-    return true;
-  });
-  return filtered.sort((left, right) => {
-    if (filters.sort === "paper_count") {
-      return (
-        (right.paper_count || 0) - (left.paper_count || 0) ||
-        left.title.localeCompare(right.title) ||
-        left.id.localeCompare(right.id)
-      );
-    }
-    if (filters.sort === "updated_at") {
-      return (
-        String(right.updated_at || "").localeCompare(
-          String(left.updated_at || ""),
-        ) ||
-        left.title.localeCompare(right.title) ||
-        left.id.localeCompare(right.id)
-      );
-    }
-    return (
-      left.title.localeCompare(right.title) || left.id.localeCompare(right.id)
-    );
-  });
+  return filterSynthesisTopicRows(rows, filters);
 }
 
 function filterRegistry(
@@ -3552,6 +3558,10 @@ export function buildSynthesisUiSnapshot(
       requiresConfirmation: Boolean(input.sync?.requiresConfirmation),
       webdav: normalizeDurableSyncStatus(input.sync?.webdav),
     },
+    ...(input.retrieval ? { retrieval: { ...input.retrieval } } : {}),
+    ...(input.retrievalExplorer && state.selectedTab === "retrieval"
+      ? { retrievalExplorer: input.retrievalExplorer }
+      : {}),
     conflicts: {
       candidates: normalizeConflictCandidates(input.conflicts),
     },
@@ -3566,8 +3576,11 @@ export function buildSynthesisUiSnapshot(
     },
     registry: {
       filters: { ...state.registry },
+      window: input.registry?.window,
       rows: registryRows,
-      visibleRows: filterRegistry(registryRows, state.registry),
+      visibleRows: input.registry?.window
+        ? registryRows
+        : filterRegistry(registryRows, state.registry),
       cleanupProposals,
       matchProposals,
       matchTargetCandidates,
@@ -3728,6 +3741,7 @@ export function buildSynthesisUiSnapshot(
     },
     reader: {
       topicId: cleanString(state.reader.topicId),
+      ...(state.reader.section && { section: state.reader.section }),
       previousTab: normalizeNonReaderTab(state.reader.previousTab),
     },
     hostCommands: [...HOST_COMMANDS],
@@ -3810,6 +3824,7 @@ export function applySynthesisUiAction(
       return { handled: false, state: next, reason: "invalid_payload" };
     }
     next.reader.topicId = topicId;
+    next.reader.section = cleanString(payload.section).slice(0, 128);
     next.reader.previousTab =
       "previousTab" in payload
         ? normalizeNonReaderTab(payload.previousTab)

@@ -6,11 +6,14 @@ import {
   SynthesisClientError,
   canonicalizeSynthesisContractJsonArtifact,
   hashSynthesisContractCanonicalJson,
+  rebuildSynthesisReverseHostResult,
 } from "../../packages/synthesis-contracts/src";
 import {
   createScopedSynthesisReverseHostHandlers,
   createSynthesisReverseHostHandlers,
 } from "../../src/modules/synthesis/reverseHost/synthesisReverseHostHandlers";
+import { createSynthesisSidecarRpcClient } from "../../src/modules/synthesis/sidecar/synthesisSidecarRpcClient";
+import { createCancellationController } from "../../src/utils/wait";
 
 describe("Synthesis reverse Host handlers", function () {
   it("maps every declared operation to one typed Host port method", async function () {
@@ -55,7 +58,10 @@ describe("Synthesis reverse Host handlers", function () {
           getItemsByRef: () => result("library.getItemsByRef") as never,
         },
         evidence: {
-          listSources: () => result("library.evidence.listSources") as never,
+          listSources: (request) => {
+            assert.equal(request.scanMode, "retrieval");
+            return result("library.evidence.listSources") as never;
+          },
           readSource: () => result("library.evidence.readSource") as never,
         },
         artifacts: {
@@ -139,7 +145,10 @@ describe("Synthesis reverse Host handlers", function () {
       { locator: "x", expectedHash: "y" },
       {} as never,
     );
-    await handlers["library.evidence.sources"]({ scope: {} }, {} as never);
+    await handlers["library.evidence.sources"](
+      { scope: {}, scanMode: "retrieval" },
+      {} as never,
+    );
     await handlers["library.evidence.read"](
       {
         scope: { libraryIds: [1] },
@@ -177,6 +186,62 @@ describe("Synthesis reverse Host handlers", function () {
       "webdav.describe",
       "workspace.materialize",
     ]);
+    const completedCalls = [...calls];
+    let expired: unknown;
+    try {
+      await handlers["delivery.export.materialize_run_workspace"](
+        {
+          capability: "paper_artifacts.export_filtered",
+          runRoot: "/runtime/acp/skill-runs/acp-skill-test",
+          contentTransfer: { sessionId: "native-transfer:1", rootSha256 },
+        },
+        { deadlineAtMs: Date.now() - 1 } as never,
+      );
+    } catch (error) {
+      expired = error;
+    }
+    assert.instanceOf(expired, SynthesisClientError);
+    assert.equal((expired as SynthesisClientError).code, "timeout");
+    assert.deepEqual(calls, completedCalls);
+  });
+
+  it("forwards the reverse Host deadline and cancellation into the artifact readiness port", async function () {
+    const controls: Array<{
+      deadlineAtMs?: number;
+      signal?: { readonly aborted: boolean };
+    }> = [];
+    const handlers = createSynthesisReverseHostHandlers({
+      hostReadPort: {
+        artifacts: {
+          scanPage: async () => ({}) as never,
+          read: async () => ({}) as never,
+          readiness: async (
+            _request: unknown,
+            control?: { deadlineAtMs?: number; signal?: { aborted: boolean } },
+          ) => {
+            controls.push(control as never);
+            return { artifacts: [] } as never;
+          },
+        },
+      } as never,
+      exportDeliveryPort: {} as never,
+      runWorkspaceMaterializationPort: {} as never,
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+    });
+    const cancellation = createCancellationController();
+
+    await handlers["library.artifacts.readiness"](
+      { libraryId: 1, paperRefs: ["1:AAAA1111"] },
+      { deadlineAtMs: 1234, signal: cancellation.signal } as never,
+    );
+
+    assert.equal(controls.length, 1);
+    assert.equal(controls[0]?.deadlineAtMs, 1234);
+    assert.strictEqual(controls[0]?.signal, cancellation.signal);
   });
 
   it("rejects an invalid export transfer before any delivery write", async function () {
@@ -249,6 +314,68 @@ describe("Synthesis reverse Host handlers", function () {
       failure = error;
     }
     assert.exists(failure);
+    assert.equal(deliveryCalls, 0);
+  });
+
+  it("preserves an unavailable export transfer cause through the reverse Host handler", async function () {
+    let deliveryCalls = 0;
+    const handlers = createSynthesisReverseHostHandlers({
+      hostReadPort: {} as never,
+      exportDeliveryPort: {
+        async publishArchive() {
+          deliveryCalls += 1;
+          return {} as never;
+        },
+      },
+      runWorkspaceMaterializationPort: {
+        async materialize() {
+          deliveryCalls += 1;
+          return {} as never;
+        },
+      },
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+      exportTransfer: {
+        getConnection: () => ({
+          baseUrl: "http://127.0.0.1:1",
+          profileId: "profile",
+          clientToken: "token",
+          serviceInstanceId: "service",
+        }),
+        rpcClient: createSynthesisSidecarRpcClient({
+          fetch: async () => {
+            throw new Error("private transfer failure at C:/private/library");
+          },
+        }),
+      },
+    });
+    let failure: unknown;
+    try {
+      await handlers["delivery.export.materialize_run_workspace"](
+        {
+          capability: "paper_artifacts.export_filtered",
+          runRoot: "/runtime/acp/skill-runs/acp-skill-test",
+          contentTransfer: {
+            sessionId: "native-transfer:unavailable",
+            rootSha256: `sha256:${"d".repeat(64)}`,
+          },
+        },
+        {} as never,
+      );
+    } catch (error) {
+      failure = error;
+    }
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "unavailable");
+    assert.deepEqual((failure as SynthesisClientError).details, {
+      sidecarCode: "worker_unavailable",
+      sidecarReason: "transport_unavailable",
+      retryable: true,
+    });
+    assert.notInclude(String(failure), "private transfer failure");
     assert.equal(deliveryCalls, 0);
   });
 
@@ -437,18 +564,31 @@ describe("Synthesis reverse Host handlers", function () {
       webDavPort: {} as never,
     });
     let failure: unknown;
-    try {
-      await handlers["library.evidence.sources"](
-        { scope: { libraryIds: [2] } },
-        {} as never,
-      );
-    } catch (error) {
-      failure = error;
+    for (const scope of [
+      { libraryIds: [2] },
+      { collectionRef: { libraryId: 2, key: "ABCD1234" } },
+    ]) {
+      failure = undefined;
+      try {
+        await handlers["library.evidence.sources"]({ scope }, {} as never);
+      } catch (error) {
+        failure = error;
+      }
+      assert.instanceOf(failure, SynthesisClientError);
+      assert.equal((failure as SynthesisClientError).code, "unavailable");
+      assert.equal(called, false);
     }
-    assert.instanceOf(failure, SynthesisClientError);
-    assert.equal(called, false);
     await handlers["library.evidence.sources"]({ scope: {} }, {} as never);
     assert.deepEqual(receivedScope, {});
+    const mixedScope = {
+      libraryIds: [1],
+      itemRefs: [{ libraryId: 2, key: "ABCD1234" }],
+    };
+    await handlers["library.evidence.sources"](
+      { scope: mixedScope },
+      {} as never,
+    );
+    assert.deepEqual(receivedScope, mixedScope);
     resolvedLibraryIds = [2];
     failure = undefined;
     try {
@@ -457,5 +597,262 @@ describe("Synthesis reverse Host handlers", function () {
       failure = error;
     }
     assert.instanceOf(failure, SynthesisClientError);
+  });
+
+  it("validates embedding payloads before the Host port and clamps its deadline", async function () {
+    let describeCalls = 0;
+    const encodeRequests: Array<{
+      identity: {
+        modelId: string;
+        dimensions: number;
+        queryPrefix: string;
+        documentPrefix: string;
+      };
+      purpose: string;
+      inputs: string[];
+      deadlineAtMs: number;
+      signal?: AbortSignal;
+    }> = [];
+    const identity = {
+      modelId: "qwen3-embedding:0.6b",
+      dimensions: 2,
+      queryPrefix: "q: ",
+      documentPrefix: "",
+    };
+    const handlers = createSynthesisReverseHostHandlers({
+      hostReadPort: {} as never,
+      exportDeliveryPort: {} as never,
+      runWorkspaceMaterializationPort: {} as never,
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+      embeddingPort: {
+        async describe() {
+          describeCalls += 1;
+          return { enabled: true, identity: { ...identity, dimensions: 1024 } };
+        },
+        async encode(request) {
+          encodeRequests.push(request as never);
+          return {
+            identity: request.identity,
+            vectors: request.inputs.map(() => [1, 0]),
+          };
+        },
+      },
+    });
+
+    const described = await handlers["retrieval.embedding.describe"]({}, {
+      deadlineAtMs: Date.now() + 1000,
+    } as never);
+    assert.deepEqual(Object.keys(described).sort(), ["enabled", "identity"]);
+    assert.equal(describeCalls, 1);
+    assert.equal(encodeRequests.length, 0);
+
+    const contextDeadlineAtMs = Date.now() + 5000;
+    const cancellation = new AbortController();
+    const encoded = await handlers["retrieval.embedding.encode"](
+      {
+        identity,
+        purpose: "query",
+        inputs: ["alpha", "beta"],
+        deadlineAtMs: contextDeadlineAtMs + 60_000,
+      },
+      {
+        deadlineAtMs: contextDeadlineAtMs,
+        signal: cancellation.signal,
+      } as never,
+    );
+    assert.deepEqual(Object.keys(encodeRequests[0]).sort(), [
+      "deadlineAtMs",
+      "identity",
+      "inputs",
+      "purpose",
+      "signal",
+    ]);
+    assert.equal(encodeRequests[0].deadlineAtMs, contextDeadlineAtMs);
+    assert.strictEqual(encodeRequests[0].signal, cancellation.signal);
+    assert.deepEqual(encodeRequests[0].inputs, ["alpha", "beta"]);
+    assert.lengthOf(encoded.vectors, 2);
+    assert.notInclude(JSON.stringify(encoded), "apiKey");
+
+    let failure: unknown;
+    const callsBeforeInvalid = encodeRequests.length;
+    for (const invalid of [
+      {
+        identity,
+        purpose: "query",
+        inputs: [],
+        deadlineAtMs: contextDeadlineAtMs,
+      },
+      {
+        identity,
+        purpose: "query",
+        inputs: ["alpha"],
+        deadlineAtMs: contextDeadlineAtMs,
+        apiKey: "sk-secret",
+      },
+    ]) {
+      failure = undefined;
+      try {
+        await handlers["retrieval.embedding.encode"](
+          invalid as never,
+          {
+            deadlineAtMs: contextDeadlineAtMs,
+          } as never,
+        );
+      } catch (error) {
+        failure = error;
+      }
+      assert.instanceOf(failure, SynthesisClientError);
+      assert.equal((failure as SynthesisClientError).code, "invalid_request");
+    }
+    assert.equal(encodeRequests.length, callsBeforeInvalid);
+
+    const typedRequest = {
+      identity,
+      purpose: "document" as const,
+      inputs: ["alpha", "beta"],
+      deadlineAtMs: contextDeadlineAtMs,
+    };
+    assert.deepEqual(
+      rebuildSynthesisReverseHostResult(
+        "retrieval.embedding.encode",
+        {
+          identity,
+          vectors: [
+            [1, 0],
+            [0, 1],
+          ],
+        },
+        typedRequest,
+      ),
+      {
+        identity,
+        vectors: [
+          [1, 0],
+          [0, 1],
+        ],
+      },
+    );
+    for (const incomplete of [
+      { identity, vectors: [[1, 0]] },
+      {
+        identity,
+        vectors: [
+          [1, 0, 0],
+          [0, 1, 0],
+        ],
+      },
+      {
+        identity,
+        vectors: [
+          [0, 0],
+          [0, 1],
+        ],
+      },
+    ]) {
+      let rejected = false;
+      try {
+        rebuildSynthesisReverseHostResult(
+          "retrieval.embedding.encode",
+          incomplete,
+          typedRequest,
+        );
+      } catch {
+        rejected = true;
+      }
+      assert.isTrue(rejected);
+    }
+  });
+
+  it("rejects a last snapshot page when the Library changes during the read", async function () {
+    let libraryRevision = "revision-1";
+    const handlers = createScopedSynthesisReverseHostHandlers({
+      libraryId: 7,
+      readLibraryRevision: () => libraryRevision,
+      hostReadPort: {
+        library: {
+          async listItemsPage(request) {
+            // The Library mutates while the final Host page read is in flight.
+            if (request.cursor) libraryRevision = "revision-2";
+            return {
+              items: [],
+              cursor: request.cursor || "",
+              nextCursor: request.cursor ? "" : "source-next",
+              hasMore: !request.cursor,
+              returned: 0,
+              limit: request.limit || 100,
+            };
+          },
+        },
+      } as never,
+      exportDeliveryPort: {} as never,
+      runWorkspaceMaterializationPort: {} as never,
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+    });
+    const first = (await handlers["library.items.list_page"](
+      { limit: 100 },
+      {} as never,
+    )) as { nextCursor: string };
+    let failure: unknown;
+    try {
+      await handlers["library.items.list_page"](
+        { cursor: first.nextCursor, limit: 100 },
+        {} as never,
+      );
+    } catch (error) {
+      failure = error;
+    }
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "conflict");
+    assert.equal(
+      (failure as SynthesisClientError).details?.reason,
+      "basis_mismatch",
+    );
+  });
+
+  it("keeps serving a paged snapshot while the Library revision is stable", async function () {
+    const libraryRevision = "revision-1";
+    const handlers = createScopedSynthesisReverseHostHandlers({
+      libraryId: 7,
+      readLibraryRevision: () => libraryRevision,
+      hostReadPort: {
+        library: {
+          async listItemsPage(request) {
+            await Promise.resolve();
+            return {
+              items: [],
+              cursor: request.cursor || "",
+              nextCursor: request.cursor ? "" : "source-next",
+              hasMore: !request.cursor,
+              returned: 0,
+              limit: request.limit || 100,
+            };
+          },
+        },
+      } as never,
+      exportDeliveryPort: {} as never,
+      runWorkspaceMaterializationPort: {} as never,
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+    });
+    const first = (await handlers["library.items.list_page"](
+      { limit: 100 },
+      {} as never,
+    )) as { nextCursor: string; snapshotRevision: string };
+    const second = (await handlers["library.items.list_page"](
+      { cursor: first.nextCursor, limit: 100 },
+      {} as never,
+    )) as { snapshotRevision: string };
+    assert.equal(second.snapshotRevision, first.snapshotRevision);
   });
 });

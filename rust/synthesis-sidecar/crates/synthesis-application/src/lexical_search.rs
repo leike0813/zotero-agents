@@ -1,7 +1,8 @@
 //! Stateless, bounded lexical matching shared by Synthesis search applications.
 //!
 //! Query coverage counts distinct query units. Whitespace-delimited text uses
-//! lexical tokens; selected unspaced scripts use scalar units. Ranges are
+//! word tokens, Han runs use adjacent pairs, and isolated Han characters
+//! remain searchable. Ranges are
 //! UTF-16 half-open offsets into the original source.
 
 use std::cmp::Ordering;
@@ -9,13 +10,14 @@ use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::canonical_combining_class;
 
-pub const MAX_QUERY_UTF16: usize = 4_096;
+const MAX_QUERY_LENGTH: usize = 4_096;
 pub const MAX_SOURCE_BYTES: usize = 262_144;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LexicalQuery {
     units: Vec<String>,
     phrase: String,
+    tag_literal: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,11 +42,19 @@ struct MappedChar {
 
 impl LexicalQuery {
     pub fn new(query: &str) -> Result<Self, String> {
-        if query.encode_utf16().take(MAX_QUERY_UTF16 + 1).count() > MAX_QUERY_UTF16 {
+        if query.chars().take(MAX_QUERY_LENGTH + 1).count() > MAX_QUERY_LENGTH {
             return Err("lexical_query_too_long".to_owned());
         }
         let normalized = normalize_with_offsets(query);
-        let units = lexical_units(&normalized);
+        let mut units = lexical_units(&normalized);
+        let without_stopwords = units
+            .iter()
+            .filter(|unit| !is_english_stopword(unit))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !without_stopwords.is_empty() {
+            units = without_stopwords;
+        }
         if units.is_empty() {
             return Err("lexical_query_empty".to_owned());
         }
@@ -52,7 +62,14 @@ impl LexicalQuery {
             .iter()
             .map(|mapped| mapped.value)
             .collect();
-        Ok(Self { units, phrase })
+        Ok(Self {
+            units,
+            phrase,
+            tag_literal: query
+                .trim()
+                .contains(':')
+                .then(|| query.trim().to_lowercase()),
+        })
     }
 
     pub fn match_text(&self, source: &str) -> Option<LexicalMatch> {
@@ -65,16 +82,21 @@ impl LexicalQuery {
         }
         let source_phrase = normalized_phrase(&normalized);
         let query_phrase = self.phrase.chars().collect::<Vec<_>>();
+        let phrase_requires_boundary = self.phrase.chars().any(is_latin_letter)
+            && !self.phrase.chars().any(is_unspaced_script_letter);
         let phrase_start = if query_phrase.is_empty() {
             None
         } else {
             source_phrase
                 .windows(query_phrase.len())
-                .position(|window| {
+                .enumerate()
+                .position(|(start, window)| {
                     window
                         .iter()
                         .map(|ch| ch.value)
                         .eq(query_phrase.iter().copied())
+                        && (!phrase_requires_boundary
+                            || has_word_boundaries(&source_phrase, start, query_phrase.len()))
                 })
         };
         let phrase = phrase_start.is_some();
@@ -94,9 +116,16 @@ impl LexicalQuery {
                 if needle.is_empty() {
                     continue;
                 }
-                if let Some(start) = normalized
-                    .windows(needle.len())
-                    .position(|window| window.iter().map(|ch| ch.value).eq(needle.iter().copied()))
+                let requires_boundary = unit.chars().any(is_latin_letter);
+                if let Some(start) =
+                    normalized
+                        .windows(needle.len())
+                        .enumerate()
+                        .position(|(start, window)| {
+                            window.iter().map(|ch| ch.value).eq(needle.iter().copied())
+                                && (!requires_boundary
+                                    || has_word_boundaries(&normalized, start, needle.len()))
+                        })
                 {
                     coverage += 1;
                     let end = start + needle.len();
@@ -129,6 +158,33 @@ impl LexicalQuery {
         })
     }
 
+    /// Keep original UTF-16 offsets when excluding namespaces from plain tag queries.
+    pub fn searchable_tags(&self, source: &str) -> String {
+        source
+            .split('\n')
+            .map(|tag| {
+                if let Some(literal) = &self.tag_literal {
+                    return if tag.to_lowercase() == *literal {
+                        tag.to_owned()
+                    } else {
+                        " ".repeat(tag.encode_utf16().count())
+                    };
+                }
+                match tag.split_once(':') {
+                    Some((namespace, value)) => {
+                        " ".repeat(namespace.encode_utf16().count() + 1) + value
+                    }
+                    None => tag.to_owned(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub fn match_tags(&self, source: &str) -> Option<LexicalMatch> {
+        self.match_text(&self.searchable_tags(source))
+    }
+
     /// Return normalized query units that actually occur in this source.
     pub fn matched_terms(&self, source: &str) -> Vec<String> {
         if source.len() > MAX_SOURCE_BYTES {
@@ -139,14 +195,48 @@ impl LexicalQuery {
             .iter()
             .filter(|unit| {
                 let needle = unit.chars().collect::<Vec<_>>();
+                let requires_boundary = unit.chars().any(is_latin_letter);
                 !needle.is_empty()
                     && normalized
                         .windows(needle.len())
-                        .any(|window| window.iter().map(|ch| ch.value).eq(needle.iter().copied()))
+                        .enumerate()
+                        .any(|(start, window)| {
+                            window.iter().map(|ch| ch.value).eq(needle.iter().copied())
+                                && (!requires_boundary
+                                    || has_word_boundaries(&normalized, start, needle.len()))
+                        })
             })
             .cloned()
             .collect()
     }
+}
+
+fn is_english_stopword(word: &str) -> bool {
+    const STOPWORDS: &str = "a about after again all also am an and any are as at be because been before being between both but by can could did do does doing down during each few for from further had has have having he her here hers him his how i if in into is it its itself just me more most my myself no nor not now of off on once only or other our ours out over own same she should so some such than that the their theirs them themselves then there these they this those through to too under until up very was we were what when where which while who whom why will with would you your yours yourself yourselves";
+    STOPWORDS
+        .split_ascii_whitespace()
+        .any(|stopword| stopword == word)
+}
+
+fn is_latin_letter(value: char) -> bool {
+    value.is_alphabetic()
+        && matches!(value as u32,
+            0x0041..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F |
+            0xA720..=0xA7FF | 0xAB30..=0xAB6F)
+}
+
+fn has_word_boundaries(text: &[MappedChar], start: usize, length: usize) -> bool {
+    let end = start + length;
+    !start
+        .checked_sub(1)
+        .is_some_and(|index| is_word_char(text[index].value))
+        && !text
+            .get(end)
+            .is_some_and(|mapped| is_word_char(mapped.value))
+}
+
+fn is_word_char(value: char) -> bool {
+    value.is_alphanumeric() || canonical_combining_class(value) != 0
 }
 
 /// Compare search results in their required best-first order (`Less` means
@@ -207,11 +297,30 @@ fn normalize_with_offsets(source: &str) -> Vec<MappedChar> {
 }
 
 fn lexical_units(text: &[MappedChar]) -> Vec<String> {
+    let is_han =
+        |ch: char| matches!(ch as u32, 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x323af);
     let mut units = BTreeSet::new();
     let mut token = String::new();
     let mut index = 0;
     while index < text.len() {
         let mapped = text[index];
+        if is_han(mapped.value) {
+            if !token.is_empty() {
+                units.insert(std::mem::take(&mut token));
+            }
+            let start = index;
+            while index < text.len() && is_han(text[index].value) {
+                index += 1;
+            }
+            if index == start + 1 {
+                units.insert(mapped.value.to_string());
+            } else {
+                for pair in text[start..index].windows(2) {
+                    units.insert(pair.iter().map(|ch| ch.value).collect());
+                }
+            }
+            continue;
+        }
         if is_unspaced_script_letter(mapped.value) {
             if !token.is_empty() {
                 units.insert(std::mem::take(&mut token));
@@ -307,8 +416,9 @@ mod tests {
 
     #[test]
     fn query_validation_and_source_bounds_are_explicit() {
+        assert!(LexicalQuery::new(&"\u{20000}".repeat(4096)).is_ok());
         assert!(LexicalQuery::new(" \t\n ").is_err());
-        assert!(LexicalQuery::new(&"a".repeat(MAX_QUERY_UTF16 + 1)).is_err());
+        assert!(LexicalQuery::new(&"a".repeat(MAX_QUERY_LENGTH + 1)).is_err());
 
         let query = LexicalQuery::new("needle").expect("valid query");
         assert_eq!(query.match_text(&"x".repeat(MAX_SOURCE_BYTES + 1)), None);
@@ -332,7 +442,7 @@ mod tests {
     #[test]
     fn accented_latin_and_cyrillic_or_greek_words_remain_single_units() {
         for (query_text, source_text) in [
-            ("café", "caféiné"),
+            ("café", " café! "),
             ("κόσμος", "κόσμοσικός"),
             ("мир", "мирный"),
         ] {
@@ -371,14 +481,41 @@ mod tests {
     }
 
     #[test]
-    fn unspaced_scripts_match_by_scalar_and_phrase_is_contiguous() {
+    fn han_pairs_preserve_contiguous_phrase_ranges() {
         let query = LexicalQuery::new("東京大学").expect("valid query");
         let matched = query
             .match_text("京都東京大学院")
             .expect("CJK partial match");
-        assert_eq!(matched.coverage, 4);
+        assert_eq!(matched.coverage, 3);
         assert!(matched.phrase);
         assert_eq!(matched.ranges, vec![TextRange { start: 2, end: 6 }]);
+    }
+
+    #[test]
+    fn unspaced_scripts_require_contiguous_fragments_and_allow_single_scalars() {
+        let fragment = LexicalQuery::new("東京大学").expect("valid query");
+        assert_eq!(fragment.match_text("東の京、大と学"), None);
+
+        let scalar = LexicalQuery::new("京").expect("valid query");
+        let matched = scalar
+            .match_text("東の京、大と学")
+            .expect("single scalar match");
+        assert_eq!(matched.coverage, 1);
+        assert_eq!(matched.ranges, vec![TextRange { start: 2, end: 3 }]);
+    }
+
+    #[test]
+    fn tag_namespace_alone_is_not_searchable() {
+        let tags = "topic:trolley\nmethod:TBM";
+        assert!(
+            LexicalQuery::new("zzzz nonexistent topic qqq")
+                .unwrap()
+                .match_tags(tags)
+                .is_none()
+        );
+        for query in ["topic:trolley", "trolley", "TBM"] {
+            assert!(LexicalQuery::new(query).unwrap().match_tags(tags).is_some());
+        }
     }
 
     #[test]
@@ -389,6 +526,27 @@ mod tests {
             .expect("partial token match");
         assert_eq!(matched.coverage, 1);
         assert!(!matched.phrase);
+    }
+
+    #[test]
+    fn english_stopwords_and_subword_distractors_do_not_gain_lexical_rank() {
+        let query = LexicalQuery::new("the art of war").expect("valid query");
+        assert_eq!(query.units, vec!["art", "war"]);
+        assert_eq!(query.match_text("partial warfare"), None);
+
+        let matched = query
+            .match_text("War and art")
+            .expect("English word boundaries");
+        assert_eq!(matched.coverage, 2);
+        assert!(!matched.phrase);
+    }
+
+    #[test]
+    fn exact_chinese_phrase_keeps_stopword_like_identifiers() {
+        let query = LexicalQuery::new("研究和方法").expect("valid query");
+        let matched = query.match_text("研究和方法论").expect("contiguous phrase");
+        assert!(matched.phrase);
+        assert_eq!(matched.coverage, query.units.len());
     }
 
     #[test]

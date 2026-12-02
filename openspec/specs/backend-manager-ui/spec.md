@@ -52,8 +52,8 @@ agent-family metadata.
 #### Scenario: Preset launch options update the preview
 
 - **WHEN** the user selects an agent preset
-- **THEN** Codex, Claude Code, Factory Droid, Pi ACP, and Amp ACP SHALL default
-  `use npx` to enabled
+- **THEN** Codex, Claude Code, Factory Droid, Pi ACP, Amp ACP, and Command Code
+  SHALL default `use npx` to enabled
 - **AND** other agent presets SHALL default `use npx` to disabled
 - **AND** `isolated environment` SHALL default to disabled for every preset.
 
@@ -116,6 +116,29 @@ agent-family metadata.
 - **AND** the selector SHALL also offer Cursor native ACP, Kimi Code, MiniMax
   Code, Mistral Vibe, OpenHands, DeepSeek Harness, Factory Droid, Goose, Junie,
   Kiro CLI, Pi ACP, Amp ACP, and Oh My Pi.
+
+#### Scenario: Antigravity uses the installed Google CLI
+
+- **WHEN** the user creates a Google Antigravity preset profile
+- **THEN** the launch command SHALL be `agy` with the argument `acp`
+- **AND** Backend Manager SHALL offer neither npm launch nor managed isolation for this preset
+- **AND** the profile SHALL use the CLI's configured credentials and permissions.
+
+#### Scenario: Additional catalog entries preview their supported launch modes
+
+- **WHEN** the user selects one of the following ACP presets
+- **THEN** Backend Manager SHALL offer the launch commands in this table, with Command Code using npm by default
+
+| Preset ID | Installed command | Optional npm command |
+| --- | --- | --- |
+| `bob` | `bob acp` | `npx -y @ibm/bob@latest acp` |
+| `devin` | `devin acp` | |
+| `autohand` | `autohand --acp` | |
+| `costrict` | `cs acp` | `npx -y @costrict/cs@latest acp` |
+| `prime-agent` | `prime-agent --mode acp` | |
+| `sourcecraft-code-assistant` | `src code -- acp` | |
+| `trae-cli` | `traecli acp serve` | |
+| `command-code` | `cmdc acp` | `npx -y --package command-code@latest cmdc acp` |
 
 #### Scenario: Updated existing launch entries use current ACP arguments
 
@@ -255,3 +278,26 @@ Registration pause recovery SHALL be user-triggered and permit one trial; tasks 
 #### Scenario: Streaming while consent details are unchanged
 - **WHEN** transcript chunks arrive with unchanged task consent and Details state
 - **THEN** Details and all unrelated managed regions preserve DOM identity
+
+
+### Requirement: OpenCode presets SHALL distinguish major versions
+
+The catalog SHALL place `OpenCode ACP` first, defaulting to local `opencode2 acp` with optional `npx -y --package @opencode/cli@2 opencode2 acp`. The existing `opencode` preset SHALL be named `OpenCode ACP (Legacy)` and placed last, with npm constrained to `opencode-ai@1`. Saved profiles SHALL retain their values.
+
+#### Scenario: New OpenCode profile
+- **WHEN** the user opens the preset list
+- **THEN** v2 SHALL be first and v1 SHALL be last with explicit legacy labeling.
+
+#### Scenario: Version-specific isolation
+- **WHEN** the user enables isolated OpenCode v2
+- **THEN** configuration SHALL use its managed config directory and v2 question-denial permissions.
+
+### Requirement: OpenCode preset names SHALL identify the preferred and legacy implementations
+
+The modern preset SHALL be named `OpenCode ACP` and create profiles with base ID `acp-opencode2`, retaining npm and isolation suffixes. The legacy preset SHALL be named `OpenCode ACP (Legacy)`. Existing saved profile IDs, launch configurations and isolation directories SHALL remain unchanged.
+
+#### Scenario: Create a modern npm preset
+
+- **WHEN** the user creates the modern OpenCode preset using npm
+- **THEN** its profile ID SHALL be `acp-opencode2-npx`
+- **AND** existing OpenCode profiles SHALL retain their stored identities and configuration.

@@ -13,6 +13,10 @@ import type { DirectResearchBundleApplication } from "../workflow/researchBundle
 import { validateHostBridgeCapabilityInput } from "../server/hostBridgeCapabilityContract";
 import { HostBridgeCursorError } from "../server/hostBridgePagination";
 import {
+  isRetryableHostBridgeSynthesisFailure,
+  synthesisFailureReasonCode,
+} from "../server/synthesisFailurePolicy";
+import {
   ZoteroHostCapabilityError,
   type ZoteroHostCanonicalMutationControl,
   type ZoteroHostCapabilityBroker,
@@ -162,6 +166,7 @@ export type ZoteroMcpToolPermissionRequest = {
 };
 
 export type ZoteroMcpHandlerOptions = {
+  acquisitionScope?: AcquisitionScope;
   mcpScope?: "operator" | "interactive" | "automated" | "invalid";
   control?: WorkflowCallControl;
   canonicalMutationControl?: ZoteroHostCanonicalMutationControl;
@@ -286,6 +291,12 @@ function validateJsonRpcId(id: unknown) {
 
 const MCP_LIBRARY_LIST_LIMIT_DEFAULT = 25;
 const MCP_LIBRARY_LIST_LIMIT_MAX = 50;
+const MCP_SYNTHESIS_SEARCH_CAPABILITIES = new Set([
+  "library.search_items",
+  "synthesis.search_evidence",
+  "synthesis.search_semantic_evidence",
+  "topics.search",
+]);
 
 function summarizeCurrentView(context: CurrentViewDto) {
   const parts = [
@@ -332,6 +343,7 @@ function buildToolErrorResult(args: {
   tool: string;
   message: string;
   errorCode: string;
+  reasonCode?: string;
   retryable?: boolean;
   retryAfterMs?: number;
   details?: unknown;
@@ -342,6 +354,7 @@ function buildToolErrorResult(args: {
     isError: true,
     structuredContent: {
       error_code: args.errorCode,
+      ...(args.reasonCode ? { reasonCode: args.reasonCode } : {}),
       retryable: Boolean(args.retryable),
       retry_after_ms:
         Number.isFinite(Number(args.retryAfterMs)) &&
@@ -936,6 +949,7 @@ function mcpInputSchemaForCapability(
 
 function listHostBridgeMcpToolDefinitions(
   scope: ZoteroMcpHandlerOptions["mcpScope"] = "operator",
+  acquisitionScope?: AcquisitionScope,
 ): ToolDefinition[] {
   return listHostBridgeCapabilities()
     .filter(
@@ -947,6 +961,11 @@ function listHostBridgeMcpToolDefinitions(
       (capability) =>
         !capability.name.startsWith("navigation.") ||
         (scope !== "automated" && scope !== "invalid"),
+    )
+    .filter(
+      (capability) =>
+        !capability.name.startsWith("acquisition.") ||
+        hasAcquisitionGrant(acquisitionScope),
     )
     .map((capability) => ({
       name: capability.name,
@@ -1212,6 +1231,9 @@ async function requestCapabilityApprovalForMcp(args: {
   if (args.capability.approval === "none") {
     return "none";
   }
+  if (args.capability.approval === "auto-approved") {
+    return "auto-approved";
+  }
   if (!args.context.options.requestToolPermission) {
     return "unavailable";
   }
@@ -1293,6 +1315,7 @@ async function callHostBridgeCapabilityAsMcpTool(
   try {
     const approveMutation =
       isCanonicalMutationProjectionCapability(capability.name) &&
+      approval === "zotero-ui-required" &&
       normalizedInput.dryRun !== true &&
       context.options.requestToolPermission
         ? async (preview: MutationPreviewResult<JsonObject>) => {
@@ -1314,6 +1337,7 @@ async function callHostBridgeCapabilityAsMcpTool(
           }
         : undefined;
     data = await executeHostBridgeCapability(capability.name, normalizedInput, {
+      acquisitionScope: context.options.acquisitionScope,
       control: context.options.control,
       getStatus:
         context.options.resolveHostBridgeStatus ||
@@ -1354,9 +1378,12 @@ async function callHostBridgeCapabilityAsMcpTool(
 }
 
 export function listZoteroMcpTools(
-  options: Pick<ZoteroMcpHandlerOptions, "mcpScope"> = {},
+  options: Pick<ZoteroMcpHandlerOptions, "mcpScope" | "acquisitionScope"> = {},
 ) {
-  return listHostBridgeMcpToolDefinitions(options.mcpScope).map((tool) => ({
+  return listHostBridgeMcpToolDefinitions(
+    options.mcpScope,
+    options.acquisitionScope,
+  ).map((tool) => ({
     name: tool.name,
     title: tool.title,
     description: `${tool.description}${ZOTERO_MCP_ADMISSION_NOTICE}`,
@@ -1425,9 +1452,10 @@ export async function handleZoteroMcpJsonRpc(
         return null;
       }
       const toolName = resolveToolName(request.params);
-      const tool = listHostBridgeMcpToolDefinitions(options.mcpScope).find(
-        (entry) => entry.name === toolName,
-      );
+      const tool = listHostBridgeMcpToolDefinitions(
+        options.mcpScope,
+        options.acquisitionScope,
+      ).find((entry) => entry.name === toolName);
       if (!tool) {
         if (
           toolName.startsWith("navigation.") &&
@@ -1506,8 +1534,7 @@ export async function handleZoteroMcpJsonRpc(
         const isInvalidLibraryCursor =
           error instanceof ZoteroLibraryCursorError;
         const searchError =
-          (toolName === "topics.search" ||
-            toolName === "synthesis.search_evidence") &&
+          MCP_SYNTHESIS_SEARCH_CAPABILITIES.has(toolName) &&
           error instanceof SynthesisClientError
             ? error
             : null;
@@ -1524,6 +1551,15 @@ export async function handleZoteroMcpJsonRpc(
             : isInvalidLibraryCursor
               ? error.code
               : (brokerError?.code ?? searchError?.code);
+        const searchFailure = MCP_SYNTHESIS_SEARCH_CAPABILITIES.has(toolName)
+          ? (brokerError ?? searchError)
+          : null;
+        const searchFailureDetails = searchFailure?.details as
+          | Record<string, unknown>
+          | undefined;
+        const searchReasonCode = searchFailure
+          ? synthesisFailureReasonCode(searchFailureDetails, searchFailure.code)
+          : undefined;
         await options.onToolCall?.({
           toolName,
           arguments: toolArguments,
@@ -1540,7 +1576,18 @@ export async function handleZoteroMcpJsonRpc(
               tool: toolName,
               message,
               errorCode: structuredCode,
-              retryable: brokerError?.retryable ?? false,
+              ...(searchFailure && typeof searchReasonCode === "string"
+                ? { reasonCode: searchReasonCode }
+                : {}),
+              retryable: searchFailure
+                ? isRetryableHostBridgeSynthesisFailure({
+                    errorCode: searchFailure.code,
+                    reasonCode: searchReasonCode,
+                    retryable: brokerError
+                      ? brokerError.retryable
+                      : searchFailureDetails?.retryable,
+                  })
+                : (brokerError?.retryable ?? false),
               details:
                 error instanceof ZoteroLibraryCursorError
                   ? error.details
@@ -1564,3 +1611,7 @@ export async function handleZoteroMcpJsonRpc(
       });
   }
 }
+import {
+  hasAcquisitionGrant,
+  type AcquisitionScope,
+} from "../../zoteroHost/zoteroHostAcquisitionAuthority";

@@ -38,7 +38,11 @@ jobs:
           "$GITHUB_REF_NAME" "$CONTENT_PACKAGE_CHANNELS"
 
       - name: Initialize content submodules
-        run: git submodule update --init skills_builtin
+        run: >-
+          git submodule update --init --checkout --
+          skills_builtin/literature-analysis
+          skills_builtin/literature-explainer
+          skills_builtin/literature-translator
 
       - name: Build content feeds
         run: npm run build:content-feed -- --channels "$CONTENT_PACKAGE_CHANNELS"
@@ -60,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ env.RELEASE_PAT }}
         run: |
-          VERSION="$(node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync('content-package.version.json','utf8')); console.log(process.env.CONTENT_PACKAGE_VERSION || d.version)")"
+          VERSION="$(node --import tsx scripts/content-package/content-package-version.ts "$CONTENT_PACKAGE_CHANNELS")"
           TAG="official-workflows-v${VERSION}"
           node --import tsx scripts/content-package/publish-content-package-github.ts \
             --repo "${CONTENT_FEED_GITHUB_REPO}" \

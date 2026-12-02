@@ -11,6 +11,7 @@ ACP backend presets are templates for creating local ACP backend profiles in Bac
 ```typescript
 export type AcpBackendPreset = {
   id: AcpBackendPresetId;
+  profileIdBase?: string;
   displayName: string;
   bareCommand: string;
   bareArgs: string[];
@@ -28,47 +29,72 @@ export type AcpBackendPreset = {
 
 OpenCode and Kilo define a static permission configuration:
 
-| Preset   | Environment variable      | Value                                |
-| -------- | ------------------------- | ------------------------------------ |
-| OpenCode | `OPENCODE_CONFIG_CONTENT` | `{"permission":{"question":"deny"}}` |
-| Kilo     | `KILO_CONFIG_CONTENT`     | `{"permission":{"question":"deny"}}` |
+| Preset                | Environment variable      | Value                                                                    |
+| --------------------- | ------------------------- | ------------------------------------------------------------------------ |
+| OpenCode ACP (Legacy) | `OPENCODE_CONFIG_CONTENT` | `{"permission":{"question":"deny"}}`                                     |
+| OpenCode ACP          | `OPENCODE_CONFIG_CONTENT` | `{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}` |
+| Kilo                  | `KILO_CONFIG_CONTENT`     | `{"permission":{"question":"deny"}}`                                     |
 
 ## Preset Inventory
 
-| id                 | Bare command                            | Supports npx | Supports isolation                                         |
-| ------------------ | --------------------------------------- | ------------ | ---------------------------------------------------------- |
-| `opencode`         | `opencode acp`                          | Yes          | `OPENCODE_CONFIG_DIR`                                      |
-| `codex`            | `codex-acp`                             | Yes          | `CODEX_HOME`                                               |
-| `claude-code`      | `claude-agent-acp`                      | Yes          | `CLAUDE_CONFIG_DIR`                                        |
-| `gemini-cli`       | `gemini --acp`                          | Yes          | `GEMINI_CLI_HOME`                                          |
-| `hermes`           | `hermes acp`                            | No           | `HERMES_HOME`                                              |
-| `qwen-code`        | `qwen --acp`                            | Yes          | `QWEN_HOME`                                                |
-| `github-copilot`   | `copilot --acp --stdio`                 | Yes          | `COPILOT_HOME`                                             |
-| `qoder-cli`        | `qoder --acp`                           | Yes          | `QODER_CONFIG_DIR`                                         |
-| `cursor-agent-acp` | `cursor-agent-acp`                      | Yes          | `--session-dir`                                            |
-| `deepagents`       | `deepagents-acp`                        | Yes          | No                                                         |
-| `auggie`           | `auggie --acp`                          | Yes          | No                                                         |
-| `kilo`             | `kilo acp`                              | Yes          | XDG config, data, and cache roots                          |
-| `cline`            | `cline --acp`                           | Yes          | `CLINE_DIR`                                                |
-| `codebuddy`        | `codebuddy --acp`                       | Yes          | `CODEBUDDY_CONFIG_DIR`                                     |
-| `grok`             | `grok agent stdio`                      | Yes          | `GROK_HOME`                                                |
-| `cursor`           | `agent acp`                             | No           | `CURSOR_CONFIG_DIR`                                        |
-| `kimi-code`        | `kimi acp`                              | Yes          | `KIMI_CODE_HOME`                                           |
-| `minimax-code`     | `mcode acp`                             | Yes          | `MINIMAX_DATA_DIR`                                         |
-| `mistral-vibe`     | `vibe-acp`                              | No           | `VIBE_HOME`                                                |
-| `openhands`        | `openhands acp`                         | No           | `OPENHANDS_PERSISTENCE_DIR`, `OPENHANDS_CONVERSATIONS_DIR` |
-| `deepseek-harness` | `dsh --profile acp`                     | Yes          | `DSH_HOME`                                                 |
-| `factory-droid`    | `droid exec --output-format acp-daemon` | Yes          | No                                                         |
-| `goose`            | `goose acp`                             | No           | `GOOSE_PATH_ROOT`                                          |
-| `junie`            | `junie --acp=true`                      | No           | `JUNIE_HOME`                                               |
-| `kiro-cli`         | `kiro-cli acp`                          | No           | No                                                         |
-| `pi-acp`           | `pi-acp`                                | Yes          | `PI_CODING_AGENT_DIR`                                      |
-| `amp-acp`          | `amp-acp`                               | Yes          | `AMP_ACP_STATE_DIR`                                        |
-| `oh-my-pi`         | `omp acp`                               | No           | No                                                         |
+The local OpenCode v2 CLI 2.0.24 completed ACP initialization and returned 524
+models; Oh My Pi 18.8.3 returned 804. Both accepted an advertised raw model
+selection through ACP in temporary workspaces. MiniMax Code 0.6.3 required
+authentication in its isolated data directory. These checks exercised catalog
+and selection RPCs; they did not send prompts or verify a live Zotero popup.
+
+| id                           | Bare command                            | Supports npx | Supports isolation                                         |
+| ---------------------------- | --------------------------------------- | ------------ | ---------------------------------------------------------- |
+| `opencode-v2`                | `opencode2 acp`                         | Yes          | `OPENCODE_CONFIG_DIR`                                      |
+| `codex`                      | `codex-acp`                             | Yes          | `CODEX_HOME`                                               |
+| `claude-code`                | `claude-agent-acp`                      | Yes          | `CLAUDE_CONFIG_DIR`                                        |
+| `gemini-cli`                 | `gemini --acp`                          | Yes          | `GEMINI_CLI_HOME`                                          |
+| `hermes`                     | `hermes acp`                            | No           | `HERMES_HOME`                                              |
+| `qwen-code`                  | `qwen --acp`                            | Yes          | `QWEN_HOME`                                                |
+| `github-copilot`             | `copilot --acp --stdio`                 | Yes          | `COPILOT_HOME`                                             |
+| `qoder-cli`                  | `qoder --acp`                           | Yes          | `QODER_CONFIG_DIR`                                         |
+| `cursor-agent-acp`           | `cursor-agent-acp`                      | Yes          | `--session-dir`                                            |
+| `deepagents`                 | `deepagents-acp`                        | Yes          | No                                                         |
+| `auggie`                     | `auggie --acp`                          | Yes          | No                                                         |
+| `kilo`                       | `kilo acp`                              | Yes          | XDG config, data, and cache roots                          |
+| `cline`                      | `cline --acp`                           | Yes          | `CLINE_DIR`                                                |
+| `codebuddy`                  | `codebuddy --acp`                       | Yes          | `CODEBUDDY_CONFIG_DIR`                                     |
+| `grok`                       | `grok agent stdio`                      | Yes          | `GROK_HOME`                                                |
+| `cursor`                     | `agent acp`                             | No           | `CURSOR_CONFIG_DIR`                                        |
+| `kimi-code`                  | `kimi acp`                              | Yes          | `KIMI_CODE_HOME`                                           |
+| `minimax-code`               | `mcode acp`                             | Yes          | `MINIMAX_DATA_DIR`                                         |
+| `mistral-vibe`               | `vibe-acp`                              | No           | `VIBE_HOME`                                                |
+| `openhands`                  | `openhands acp`                         | No           | `OPENHANDS_PERSISTENCE_DIR`, `OPENHANDS_CONVERSATIONS_DIR` |
+| `deepseek-harness`           | `dsh --profile acp`                     | Yes          | `DSH_HOME`                                                 |
+| `factory-droid`              | `droid exec --output-format acp-daemon` | Yes          | No                                                         |
+| `goose`                      | `goose acp`                             | No           | `GOOSE_PATH_ROOT`                                          |
+| `junie`                      | `junie --acp=true`                      | No           | `JUNIE_HOME`                                               |
+| `kiro-cli`                   | `kiro-cli acp`                          | No           | No                                                         |
+| `pi-acp`                     | `pi-acp`                                | Yes          | `PI_CODING_AGENT_DIR`                                      |
+| `amp-acp`                    | `amp-acp`                               | Yes          | `AMP_ACP_STATE_DIR`                                        |
+| `oh-my-pi`                   | `omp acp`                               | No           | No                                                         |
+| `antigravity`                | `agy acp`                               | No           | No                                                         |
+| `bob`                        | `bob acp`                               | Yes          | No                                                         |
+| `devin`                      | `devin acp`                             | No           | No                                                         |
+| `autohand`                   | `autohand --acp`                        | No           | No                                                         |
+| `costrict`                   | `cs acp`                                | Yes          | No                                                         |
+| `prime-agent`                | `prime-agent --mode acp`                | No           | No                                                         |
+| `sourcecraft-code-assistant` | `src code -- acp`                       | No           | No                                                         |
+| `trae-cli`                   | `traecli acp serve`                     | No           | No                                                         |
+| `command-code`               | `cmdc acp`                              | Yes          | No                                                         |
+| `opencode`                   | `opencode acp`                          | Yes          | `OPENCODE_CONFIG_DIR`                                      |
+
+OpenCode ACP is the first preset and defaults to the locally installed
+`opencode2` command. Its npm option launches `npx -y --package
+@opencode/cli@2 opencode2 acp`. Newly created profiles use the `acp-opencode2`
+profile-id base; profiles saved before the rename keep their `acp-opencode-v2`
+ids. The final `opencode` preset explicitly targets the v1 CLI and retains the
+`opencode-ai@1` package for npm launches. Existing saved backend profiles keep
+their configured commands and are not migrated.
 
 When npx is selected, the profile command is `npx` and the preset's package and npx arguments are used. The profile id and display name receive the `(npm)` suffix. When isolation is selected for a supported preset, its profile id and display name receive the `(Isolated)` suffix.
 
-`defaultUseNpx` is enabled for Codex, Claude Code, Factory Droid, Pi ACP, and Amp ACP. Every other preset defaults to its installed CLI. Factory Droid also carries the ACP registry's `DROID_DISABLE_AUTO_UPDATE=true` and `FACTORY_DROID_AUTO_UPDATE_ENABLED=false` default environment. MiniMax Code ships several executables, so it omits `npxPackage` and expresses its npm launch through `npxArgs: ["--package", "@minimax-ai/code@latest", "mcode", "acp"]`, which the existing builders and npx cache parser already handle.
+`defaultUseNpx` is enabled for Codex, Claude Code, Factory Droid, Pi ACP, Amp ACP, and Command Code. Every other preset defaults to its installed CLI. Factory Droid also carries the ACP registry's `DROID_DISABLE_AUTO_UPDATE=true` and `FACTORY_DROID_AUTO_UPDATE_ENABLED=false` default environment. MiniMax Code ships several executables, so it omits `npxPackage` and expresses its npm launch through `npxArgs: ["--package", "@minimax-ai/code@latest", "mcode", "acp"]`, which the existing builders and npx cache parser already handle.
 
 ## Installation Prerequisites
 
@@ -110,7 +136,84 @@ The plugin creates only managed path values that still match the corresponding i
 
 ## Sources
 
-Catalog metadata was refreshed against the agent-harness-wiki release published 2026-10-04T07:33:08.446Z (`web-v1-3abb002ae0cdc2d55a4303aac0a8c9760182063d`) together with the upstream documents and npm manifests below.
+The survey covers all 50 entries in the 2026-11-25 agent-harness-wiki catalog snapshot `web-v1-d2b784d62c98a19ea94565691970cbe86155748f`. The Wiki identifies harnesses and product surfaces. Upstream documentation, released packages, and the ACP Registry establish the available launch methods. The project has 38 presets, including the nine additions below.
+
+| Preset                     | 2026-11-25 harness catalog evidence  | Project status                                                 | Evidence and limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------- | ------------------------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Antigravity CLI            | Listed as Antigravity                | ACP v1 handshake tested on Windows with CLI 1.5.18             | Google added `agy acp` in CLI 1.5.0. The default and isolated profiles returned four authentication methods (`oauth-personal`, `oauth-business`, `gemini-api-key`, and `agent-platform`) plus load, resume, list, and close. With `--process-per-session` the agent also advertised HTTP MCP. Both profiles returned `-32000` at session creation. The Registry's independent Google binary was at version 1.5.2. [CLI ACP guide](https://antigravity.google/docs/cli/acp) · [Registry](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json) |
+| IBM Bob                    | Listed as Bob Shell                  | **Upstream-supported; project preview-tested only**            | Registry currently declares pinned package `@ibm/bob@2.1.0` with `acp`; project follows the requested floating `@latest` optional npx form. No local ACP lifecycle test. [Registry entry](https://github.com/agentclientprotocol/registry/blob/main/bob/agent.json).                                                                                                                                                                                                                                                                                                          |
+| Devin                      | Listed as Devin                      | **Upstream-supported; project preview-tested only**            | Registry binary distribution declares `devin acp`; no project lifecycle test. [Registry entry](https://github.com/agentclientprotocol/registry/blob/main/devin/agent.json), [Devin CLI docs](https://docs.devin.ai/cli).                                                                                                                                                                                                                                                                                                                                                      |
+| Autohand                   | Listed as Autohand                   | **Upstream-supported; project preview-tested only**            | Registry describes native ACP and declares `--acp`; no project lifecycle test. [ACP guide](https://github.com/autohandai/code-cli/blob/main/docs/guides/ACP.md), [Registry entry](https://github.com/agentclientprotocol/registry/blob/main/autohand/agent.json).                                                                                                                                                                                                                                                                                                             |
+| CoStrict                   | Listed as CoStrict                   | **First-party supported; project preview-tested only**         | Official docs specify `cs acp` over stdio and npm installation as `@costrict/cs`; npm `@3.0.35` exposes bin `cs`. Project uses requested `@latest`. [ACP docs](https://docs.costrict.ai/en/cli/config/acp), [installation](https://docs.costrict.ai/en/cli/guide/installation/), [npm package](https://www.npmjs.com/package/@costrict/cs).                                                                                                                                                                                                                                   |
+| Prime Agent                | Listed as Prime Agent                | **First-party command confirmed; project preview-tested only** | Release v0.10.5 changelog explicitly mentions `--mode acp`; no project lifecycle test. [Changelog](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md).                                                                                                                                                                                                                                                                                                                                                                                                  |
+| SourceCraft Code Assistant | Listed as SourceCraft Code Assistant | **First-party supported; project preview-tested only**         | Zed integration documents `src code -- acp` and requires OpenCode to be installed. No project lifecycle test. [SourceCraft Zed integration](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed).                                                                                                                                                                                                                                                                                                                                                          |
+| TRAE CLI (China)           | Listed as Trae                       | **First-party supported; project preview-tested only**         | Official China CLI docs specify `traecli acp serve` and CLI 2.0 installation/login. [ACP docs](https://docs.trae.cn/cli_agent-client-protocol), [quick start](https://docs.trae.cn/cli_get-started-with-trae-cli-2).                                                                                                                                                                                                                                                                                                                                                          |
+| Command Code               | Listed as Command Code               | Native ACP, preset preview tested                              | The published package exposes `cmd` and `cmdc` for the same executable. The preset uses `cmdc` so Windows resolves the agent correctly. [ACP docs](https://commandcode.ai/docs/acp) · [Windows docs](https://commandcode.ai/docs/windows) · [npm package](https://www.npmjs.com/package/command-code)                                                                                                                                                                                                                                                                         |
+
+The stable [ACP Registry](https://github.com/agentclientprotocol/registry) is curated around agents whose authentication handshake is validated by registry CI. Its preview registry is a separate channel and preview distributions are not verified. Registry inclusion and schema compatibility are useful upstream evidence, but do not establish behavior with this client's prompts, permissions, session restoration, or user interface.
+
+The 50 catalog records and their individual wiki membership and project ACP status are:
+
+| Wiki harness               | Catalog status | Project ACP status                                                                                                                                         |
+| -------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex                      | Listed         | First-party ACP adapter preset. [Adapter](https://github.com/agentclientprotocol/codex-acp)                                                                |
+| Antigravity                | Listed         | Initialize tested; session creation blocked, see above                                                                                                     |
+| Claude Code                | Listed         | ACP adapter preset maintained by Anthropic, Zed and JetBrains. [Registry](https://github.com/agentclientprotocol/registry/blob/main/claude-acp/agent.json) |
+| OpenCode                   | Listed         | Presets; local runtime evidence recorded above                                                                                                             |
+| Pi                         | Listed         | Third-party Pi ACP adapter preset. [Adapter](https://github.com/svkozak/pi-acp)                                                                            |
+| Oh My Pi                   | Listed         | Preset; local runtime evidence recorded above                                                                                                              |
+| Gemini CLI                 | Listed         | Preset; tested independently                                                                                                                               |
+| Cursor                     | Listed         | Native Cursor ACP preset                                                                                                                                   |
+| Cline                      | Listed         | ACP preset                                                                                                                                                 |
+| Zoo Code                   | Listed         | No project ACP preset                                                                                                                                      |
+| Kilo Code                  | Listed         | ACP preset                                                                                                                                                 |
+| Kiro                       | Listed         | Kiro CLI preset                                                                                                                                            |
+| Aider                      | Listed         | Third-party adapter available. [Adapter](https://github.com/jorgejhms/aider-acp)                                                                           |
+| Goose                      | Listed         | ACP preset                                                                                                                                                 |
+| Amp                        | Listed         | Third-party Amp ACP adapter preset. [Adapter](https://github.com/tao12345666333/amp-acp)                                                                   |
+| Auggie                     | Listed         | ACP preset                                                                                                                                                 |
+| Continue                   | Listed         | No released ACP server command verified. [CLI source and docs](https://github.com/continuedev/continue/blob/main/docs/cli/quickstart.mdx)                  |
+| Qwen Code                  | Listed         | ACP preset                                                                                                                                                 |
+| Trae                       | Listed         | China CLI ACP preset; see detailed evidence above                                                                                                          |
+| Zed                        | Listed         | ACP client for external agents. [Zed documentation](https://zed.dev/docs/ai/external-agents)                                                               |
+| Amazon Q Developer         | Listed         | No project ACP preset                                                                                                                                      |
+| Command Code               | Listed         | First-party ACP docs; project preview tested                                                                                                               |
+| CodeBuddy                  | Listed         | ACP preset                                                                                                                                                 |
+| Junie                      | Listed         | ACP preset                                                                                                                                                 |
+| Kimi Code                  | Listed         | ACP preset                                                                                                                                                 |
+| MiniMax Code               | Listed         | ACP preset; local initialization evidence recorded above                                                                                                   |
+| Mistral Vibe               | Listed         | ACP preset                                                                                                                                                 |
+| Qoder                      | Listed         | ACP preset                                                                                                                                                 |
+| GitHub Copilot             | Listed         | ACP preset                                                                                                                                                 |
+| Devin                      | Listed         | Registry-supported; project preview tested                                                                                                                 |
+| Crush                      | Listed         | Server and client support proposed upstream. [PR #4424](https://github.com/charmbracelet/crush/pull/4424)                                                  |
+| Droid                      | Listed         | Factory Droid ACP preset                                                                                                                                   |
+| Antinomy / Forgecode       | Listed         | ACP server is tracked as a missing feature. [Feature comparison](https://github.com/tailcallhq/forgecode/issues/3503)                                      |
+| CoStrict                   | Listed         | First-party ACP docs; project preview tested                                                                                                               |
+| Bob Shell                  | Listed         | Registry-supported; project preview tested                                                                                                                 |
+| Lingma                     | Listed         | No project ACP preset                                                                                                                                      |
+| Autohand                   | Listed         | Registry-supported; project preview tested                                                                                                                 |
+| Codebuff                   | Listed         | Freebuff ACP server in an open upstream PR. [PR #1611](https://github.com/CodebuffAI/freebuff/pull/1611)                                                   |
+| Grok Build                 | Listed         | ACP preset                                                                                                                                                 |
+| Prime Agent                | Listed         | First-party changelog confirms ACP mode; project preview tested                                                                                            |
+| Rovo Dev                   | Listed         | ACP tracked as an upstream feature request. [ROVODEV-27](https://jira.atlassian.com/browse/ROVODEV-27)                                                     |
+| OpenHands                  | Listed         | ACP preset                                                                                                                                                 |
+| Warp                       | Listed         | No released ACP server command verified. [Oz CLI reference](https://docs.warp.dev/agents/cli/oz-cli/)                                                      |
+| Replit Agent               | Listed         | No project ACP preset                                                                                                                                      |
+| Lovable                    | Listed         | No project ACP preset                                                                                                                                      |
+| Bolt                       | Listed         | No project ACP preset                                                                                                                                      |
+| Roo Code                   | Listed         | No project ACP preset                                                                                                                                      |
+| SourceCraft Code Assistant | Listed         | First-party integration docs; project preview tested                                                                                                       |
+| DeepSeek Harness           | Listed         | ACP preset                                                                                                                                                 |
+| Deep Agents                | Listed         | DeepAgents ACP adapter preset                                                                                                                              |
+
+The UI tests exercise all nine additions through the existing Backend Manager preview and confirm actions, including preservation of an unrelated saved profile. This validates project composition and profile creation, not process startup or ACP interoperability. Apart from Antigravity's initialize-only probe above, these additions have not been launched by this project.
+
+The latest schema release checked on 2026-11-29 is v1.35.0, published on November 23. The v1 handshake uses `protocolVersion: 1`. Stable v1 also defines structured elicitation, terminal authentication, boolean configuration, and subagent sessions. Zotero Agents advertises form elicitation on connections that can collect a user response. The November release tightened the schema for boolean setters. [Schema release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v1.35.0) · [ACP v1](https://agentclientprotocol.com/protocol/v1/overview)
+
+ACP v2 is in Preview. Its draft changes how prompt submission and completion are reported and expands the state available to clients. The current client uses the v1 session lifecycle. [ACP v2 migration](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/docs/protocol/v2/migration.mdx)
+
+First-party or ACP Registry command evidence for earlier entries remains linked below. Agent Harness Wiki coverage status and catalog membership are not treated as protocol conformance results.
 
 | Agent                                                      | Primary source                                                                                                                                                                                                     |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -137,3 +240,4 @@ Catalog metadata was refreshed against the agent-harness-wiki release published 
 | Amp                                                        | https://ampcode.com/manual                                                                                                                                                                                         |
 | Grok Build (`grok agent stdio`, `GROK_HOME`)               | https://github.com/xai-org/grok-build                                                                                                                                                                              |
 | Oh My Pi                                                   | https://github.com/can1357/oh-my-pi                                                                                                                                                                                |
+| OpenCode v2 CLI and permissions                            | https://opencode.ai/v2/docs/cli/acp/ and https://opencode.ai/v2/docs/permissions/                                                                                                                                  |

@@ -14,7 +14,10 @@ import {
   type SynthesisWorkbenchMessageKey,
 } from "../../../shared/synthesisWorkbenchI18nContract";
 import type {
+  SynthesisWorkbenchEmptyActionPayload,
   SynthesisWorkbenchHostCommandPayload,
+  SynthesisWorkbenchIndexWindow,
+  SynthesisWorkbenchNavigateIndexWindowPayload,
   SynthesisWorkbenchRegistryFilters,
   SynthesisWorkbenchSetFiltersPayload,
 } from "../../../shared/synthesisWorkbenchWireContract";
@@ -27,10 +30,12 @@ export type SynthesisRegistryText = (
 ) => string;
 
 export type SynthesisRegistryActionSender = (
-  action: "setFilters" | "hostCommand",
+  action: "setFilters" | "hostCommand" | "navigateIndexWindow" | "refresh",
   payload:
     | SynthesisWorkbenchSetFiltersPayload
-    | SynthesisWorkbenchHostCommandPayload,
+    | SynthesisWorkbenchHostCommandPayload
+    | SynthesisWorkbenchNavigateIndexWindowPayload
+    | SynthesisWorkbenchEmptyActionPayload,
 ) => void;
 
 // ---------------------------------------------------------------------------
@@ -290,6 +295,8 @@ export type SynthesisRegistryStrings = {
  * snapshot section.
  */
 export type SynthesisRegistrySelection = {
+  libraryId?: number;
+  window?: SynthesisWorkbenchIndexWindow;
   activeIndexTool: string;
   filters: {
     search: string;
@@ -879,6 +886,7 @@ export function registryHasArtifact(
 
 /** Legacy registryReferencedEntries over the narrowed visible rows. */
 export function registryReferencedEntries(selection: {
+  window?: SynthesisWorkbenchIndexWindow;
   filters: { search: string; bindingStatus: string };
   visibleRows: SynthesisRegistryRowView[];
 }): Array<{
@@ -892,6 +900,7 @@ export function registryReferencedEntries(selection: {
       source.references.map((reference) => ({ source, reference })),
     )
     .filter(({ source, reference }) => {
+      if (selection.window) return true;
       const bindingStatus = reference.bindingStatus || "unbound";
       if (bindingFilter !== "all" && bindingStatus !== bindingFilter) {
         return false;

@@ -3,6 +3,7 @@ import { listBackendInstancesSync } from "../../../backends/registry";
 import { DEFAULT_BACKEND_TYPE } from "../../../config/defaults";
 import type { JobState } from "../../../jobQueue/manager";
 import type { ProviderProgressEvent } from "../../../providers/types";
+import { resolveRuntimeZotero } from "../../../utils/runtimeBridge";
 import {
   appendPluginRunEventStoreEntry,
   clearPluginRunStore,
@@ -401,6 +402,33 @@ export type SkillRunnerRunEvent =
 const SKILLRUNNER_RUN_SCHEMA_VERSION = "3.0.0";
 let eventCounter = 0;
 const listeners = new Set<() => void>();
+const foregroundWorkflowUnitsKey = Symbol.for(
+  "zotero-agents.skillrunner.foreground-workflow-units",
+);
+
+function foregroundWorkflowUnitScope() {
+  // The host is shared even when the plugin and workflow are bundled separately.
+  return (resolveRuntimeZotero() ?? globalThis) as {
+    [foregroundWorkflowUnitsKey]?: Set<string>;
+  };
+}
+
+export function trackSkillRunnerForegroundWorkflowUnit(unitId: string) {
+  const scope = foregroundWorkflowUnitScope();
+  const active = (scope[foregroundWorkflowUnitsKey] ??= new Set());
+  active.add(unitId);
+  return () => {
+    active.delete(unitId);
+  };
+}
+
+export function isSkillRunnerForegroundWorkflowUnitActive(unitId?: string) {
+  return (
+    !!unitId &&
+    foregroundWorkflowUnitScope()[foregroundWorkflowUnitsKey]?.has(unitId) ===
+      true
+  );
+}
 const readDiagnostics: SkillRunnerRunStoreReadDiagnostics = {
   fullPayloadReadCount: 0,
   fullPayloadQueryCount: 0,
@@ -798,6 +826,8 @@ function upsertSkillRunnerRunRecord(
     },
   };
   upsertPluginRunStoreEntry("skillrunner", recordToEntry(next));
+  if (isTerminalRunStatus(next.status))
+    revokeAcquisitionGrantsForOwner("skillrunner-run", next.runKey);
   if (event) {
     appendSkillRunnerRunEventInternal({
       runKey: next.runKey,
@@ -950,6 +980,16 @@ export function applySkillRunnerRunEvent(
     case "run.terminal_client_error": {
       const existing = resolveEventRunRecord(event);
       if (!existing) return null;
+      if (
+        existing.status === "failed" &&
+        listSkillRunnerRunEvents(existing.runKey).some(
+          (recorded) =>
+            recorded.type === event.type &&
+            recorded.requestId === existing.requestId,
+        )
+      ) {
+        return null;
+      }
       return updateSkillRunnerRunStateByRequest({
         backendId: existing.backendId,
         requestId: existing.requestId || event.requestId || "",
@@ -1922,3 +1962,12 @@ export function resetSkillRunnerRunStoreForTests() {
   resetSkillRunnerRunStoreReadDiagnosticsForTests();
   emitSkillRunnerRunStoreChanged();
 }
+import {
+  registerAcquisitionLiveResolver,
+  revokeAcquisitionGrantsForOwner,
+} from "../../zoteroHost/zoteroHostAcquisitionAuthority";
+
+registerAcquisitionLiveResolver("skillrunner-run", (ownerId) => {
+  const run = getSkillRunnerRunRecord(ownerId);
+  return !!run && !isTerminalRunStatus(run.status);
+});

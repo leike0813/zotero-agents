@@ -127,6 +127,13 @@ import {
 import { createZoteroNativeToolDefinitions } from "./zoteroNativeToolCatalog";
 import { createPiSynthesisToolDefinitions } from "./piSynthesisToolCatalog";
 import { resolveZoteroHostCapabilityBroker } from "./zoteroHostCapabilityBroker";
+import { createPiAcquisitionTools } from "./piAcquisitionTools";
+import {
+  hasAcquisitionGrant,
+  issueAcquisitionGrant,
+  revokeAcquisitionGrant,
+  type AcquisitionScope,
+} from "./zoteroHost/zoteroHostAcquisitionAuthority";
 import { getPiMcpToolSources } from "./piMcpRuntimeOwner";
 import { getDefaultSynthesisClient } from "./synthesisClient/defaultClient";
 import { getPiBrokeredWebTools } from "./piBrokeredWebTools";
@@ -209,6 +216,7 @@ type ApplyReceipt = {
   code?: string;
 };
 type State = {
+  acquisition?: AcquisitionScope;
   requestId: string;
   taskName: string;
   skillId: string;
@@ -837,6 +845,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     };
   }
   async function sealOutcome(state: State, result: ProviderExecutionResult) {
+    if (state.acquisition) revokeAcquisitionGrant(state.acquisition.grantId);
     // A failing run commits its failure core before the sealed outcome, so the
     // outcome and every higher projection reference one existing identity. A
     // repeat seal reuses the committed observation instead of appending one.
@@ -1099,6 +1108,22 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         failureResult(state, "invalid_execution_mode", "prepare"),
       );
     try {
+      if (args.workflowAcquisition) {
+        const owner = { kind: "pi-skill-run" as const, ownerId: requestId };
+        state.acquisition = {
+          ...owner,
+          grantId: issueAcquisitionGrant({
+            ...owner,
+            isLive: () =>
+              !disposed &&
+              !lifecycle.closed &&
+              !state.outcome &&
+              !state.sealed &&
+              !state.deleting &&
+              state.status !== "canceled",
+          }),
+        };
+      }
       const prepared = options.prepare
         ? await options.prepare({ ...args, requestId })
         : (
@@ -1166,12 +1191,15 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       (await inspectPiOwner(ref(state.requestId), options.root)).entries.find(
         (entry) => entry.entryId === entryId,
       )?.payload;
+    const broker = resolveZoteroHostCapabilityBroker();
     return [
       ...native.definitions,
+      ...createPiAcquisitionTools(broker.acquisition, state.acquisition),
       ...createZoteroNativeToolDefinitions({
-        broker: resolveZoteroHostCapabilityBroker(),
+        broker,
         workspace: native,
         mutations: {
+          acquisitionScope: state.acquisition,
           async identity(context) {
             const entryId = await identityId(context, "identity");
             const existing = await existingFact(entryId);
@@ -1413,6 +1441,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       policy: {
         mode: state.mode === "auto" ? "automatic" : "interactive",
         systemAllowedEffects: [
+          "task-acquisition",
           "bounded-read",
           "workspace-mutation",
           "code-execution",
@@ -1422,6 +1451,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           "zotero-mutation",
         ],
         authorizedEffects: [
+          ...(hasAcquisitionGrant(state.acquisition)
+            ? ["task-acquisition" as const]
+            : []),
           "bounded-read",
           "workspace-mutation",
           "external-egress",
@@ -2890,6 +2922,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   }
   async function cancel(requestId: string) {
     const state = await load(requestId);
+    if (state.acquisition) revokeAcquisitionGrant(state.acquisition.grantId);
     return serialize(requestId, async () => {
       await commitPiOwnerFacts(
         ref(requestId),
@@ -3448,6 +3481,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   async function deleteRun(requestId: string) {
     const state = await load(requestId).catch(() => undefined);
     if (!state) throw new Error("pi_skill_run_recovery_required");
+    if (state.acquisition) revokeAcquisitionGrant(state.acquisition.grantId);
     state.abort?.();
     leases.get(requestId)?.release();
     leases.delete(requestId);
@@ -3939,7 +3973,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       ),
     async dispose() {
       disposed = true;
-      for (const state of states.values()) state.abort?.();
+      for (const state of states.values()) {
+        if (state.acquisition)
+          revokeAcquisitionGrant(state.acquisition.grantId);
+        state.abort?.();
+      }
       // Release every lease without writing a new fact: a closing process
       // records no budget checkpoint, so nothing here can be mistaken for a
       // safe continuation by a later restart.

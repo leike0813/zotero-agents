@@ -1,13 +1,17 @@
 import { config } from "../../../../package.json";
 import {
   SynthesisClientError,
+  rebuildSynthesisRetrievalExplorerRequest,
   type SynthesisClient,
   type SynthesisCitationGraphPageMetadata,
   type SynthesisGraphCommandResult,
   type SynthesisJsonObject,
+  type SynthesisPublicMaintenanceOperationControlRequest,
   type SynthesisPublicMaintenanceOperation,
+  type SynthesisPublicMaintenanceOperationRequest,
   type SynthesisReferenceMatchProposalDecision,
   type SynthesisSyncConflictResolutionAction,
+  type SynthesisWorkbenchSidecarStatus,
 } from "../../../../packages/synthesis-contracts/src/index";
 import { getString, getStringOrFallback } from "../../../utils/locale";
 import { ensureWindowsD3D11Lifetime } from "../../../platform/windowsGraphicsRuntime";
@@ -23,6 +27,7 @@ import type {
   SynthesisWorkbenchLegacyActionEnvelope as SynthesisWorkbenchActionEnvelope,
   SynthesisWorkbenchTopicDetailResult as SynthesisTopicDetailDto,
 } from "../../../shared/synthesisWorkbenchWireContract";
+import { SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE as INDEX_PAGE_SIZE } from "../../../shared/synthesisWorkbenchWireContract";
 import {
   resolveAddonRef,
   resolveRuntimeToolkit,
@@ -54,6 +59,25 @@ import {
   registerSynthesisWorkbenchSidecarChangeListener,
   type SynthesisWorkbenchSidecarChangeEvent,
 } from "./synthesisWorkbenchInvalidation";
+import {
+  createSynthesisEmbeddingSettingsPort,
+  getSynthesisEmbeddingConnectionIdentity,
+  getSynthesisEmbeddingPrefsConfig,
+  personalRetrievalScope,
+  submitSynthesisEmbeddingSettings,
+  type SynthesisEmbeddingPrefsStatus,
+} from "../synthesisEmbeddingPrefs";
+import { createNativeSynthesisRetrievalPort } from "../../synthesisClient/nativeComposition";
+import { isSynthesisEmbeddingConnectionCompatible } from "../synthesisEmbeddingProvider";
+import type {
+  SynthesisEncodingIdentity,
+  SynthesisRetrievalMaintenanceRequest,
+  SynthesisRetrievalState,
+  SynthesisRetrievalScope,
+  SynthesisRetrievalConnection,
+  SynthesisWorkbenchRetrievalSnapshot,
+  SynthesisWorkbenchRetrievalExplorer,
+} from "../../../shared/synthesisWorkbenchWireContract";
 
 import {
   applySynthesisUiAction,
@@ -86,7 +110,10 @@ import { delay, yieldToEventLoop } from "../../../utils/runtimeCompatibility";
 import { BUILTIN_STATUS_FACET, isBuiltinStatusTag } from "../builtinTagPolicy";
 import { readSynthesisSidecarTraceSnapshot } from "../sidecar/synthesisSidecarTrace";
 import { openTaskDashboard } from "../../dashboardHost";
-import { recoverDefaultSynthesisProductionOwner } from "../production/synthesisProductionOwner";
+import {
+  recoverDefaultSynthesisProductionOwner,
+  startDefaultSynthesisProductionOwner,
+} from "../production/synthesisProductionOwner";
 import { isSynthesisLiteratureScoreInvalidationEvent } from "../itemObserver";
 import {
   getSynthesisWorkbenchSidecarStatus,
@@ -177,6 +204,24 @@ type SynthesisWorkbenchRuntime = {
   >;
   queuedServiceSurfaceRefreshes: Set<SynthesisWorkbenchSurfaceName>;
   libraryReadModelRevision: number;
+  indexGeneration?: number;
+  indexState?: IndexSession & {
+    input: SynthesisUiSnapshotInput;
+    hydrated: string[];
+    identity: string;
+    generation: number;
+    pending: Set<string>;
+    windowReady: boolean;
+    windowIndex: number;
+    pageGeneration: number;
+    pageRefs: string[];
+    queryFailed: boolean;
+    pageLoading?: Promise<void>;
+    scanLoading?: Promise<void>;
+    scanCursor: string;
+    total?: number;
+    acceptedInput?: SynthesisUiSnapshotInput;
+  };
   libraryReadModelDirtyTimer?: ReturnType<typeof setTimeout>;
   inFlightCommands: Map<string, SynthesisUiActionOperation>;
   lastCompletedCommand?: SynthesisUiActionOperation;
@@ -193,7 +238,15 @@ type SynthesisWorkbenchRuntime = {
   cleanedUp?: boolean;
   sidecarStatusTimer?: ReturnType<typeof setInterval>;
   sidecarStatusObservationRunning?: boolean;
+  commandProgressUnavailableRetryAt?: number;
+  serviceReadiness: SynthesisWorkbenchServiceReadiness;
+  serviceReadinessWaiters: Set<SynthesisWorkbenchServiceReadinessWaiter>;
   removeSidecarStatusListener?: () => void;
+  // Retrieval (optional semantic enhancement): last aggregated Home snapshot
+  // (kept across getState failures) and latest public maintenance operation.
+  retrievalSnapshot?: SynthesisWorkbenchRetrievalSnapshot;
+  retrievalExplorer?: SynthesisWorkbenchRetrievalExplorer;
+  retrievalMaintenance?: SynthesisPublicMaintenanceOperation;
 };
 
 type SurfaceRefreshRequestMeta = {
@@ -249,6 +302,7 @@ const SYNTHESIS_WORKBENCH_HANDSHAKE_REQUIRED_SUCCESSES = 5;
 const SYNTHESIS_WORKBENCH_HANDSHAKE_MAX_ATTEMPTS = 80;
 const SYNTHESIS_WORKBENCH_COMMAND_PROGRESS_INTERVAL_MS = 500;
 const SYNTHESIS_WORKBENCH_SIDECAR_STATUS_INTERVAL_MS = 5_000;
+const SYNTHESIS_WORKBENCH_UNAVAILABLE_RETRY_MS = 5_000;
 const SYNTHESIS_WORKBENCH_LIBRARY_INVALIDATION_DEBOUNCE_MS = 250;
 
 let synthesisWorkbenchTab: SynthesisWorkbenchRuntime | undefined;
@@ -258,6 +312,136 @@ let prewarmSynthesisSurfacesPromise:
   | Promise<SynthesisUiSnapshotInput | undefined>
   | undefined;
 const synthesisWorkbenchRuntimes = new Set<SynthesisWorkbenchRuntime>();
+
+type SynthesisWorkbenchServiceReadiness = "unknown" | "ready" | "not-ready";
+type SynthesisWorkbenchSidecarStatusSubscriber = (
+  listener: (status: SynthesisWorkbenchSidecarStatus) => void,
+) => () => void;
+
+let synthesisUnavailableRetryMs = SYNTHESIS_WORKBENCH_UNAVAILABLE_RETRY_MS;
+let sidecarStatusSubscriberOverride:
+  | SynthesisWorkbenchSidecarStatusSubscriber
+  | undefined;
+
+type SynthesisWorkbenchServiceReadinessWaiter = {
+  resolve: () => void;
+  timer: ReturnType<typeof globalThis.setTimeout>;
+};
+
+export function setSynthesisWorkbenchSidecarStatusSubscriberForTests(
+  subscriber?: SynthesisWorkbenchSidecarStatusSubscriber,
+) {
+  sidecarStatusSubscriberOverride = subscriber;
+}
+
+export function setSynthesisWorkbenchUnavailableRetryMsForTests(ms?: number) {
+  synthesisUnavailableRetryMs =
+    typeof ms === "number" && ms >= 0
+      ? ms
+      : SYNTHESIS_WORKBENCH_UNAVAILABLE_RETRY_MS;
+}
+
+function waitForSynthesisServiceReadyOrTimeout(
+  runtime: SynthesisWorkbenchRuntime,
+  timeoutMs: number,
+) {
+  if (timeoutMs <= 0 || runtime.cleanedUp) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      globalThis.clearTimeout(timer);
+      runtime.serviceReadinessWaiters.delete(waiter);
+      resolve();
+    };
+    const timer = globalThis.setTimeout(finish, timeoutMs);
+    const waiter: SynthesisWorkbenchServiceReadinessWaiter = {
+      resolve: finish,
+      timer,
+    };
+    runtime.serviceReadinessWaiters.add(waiter);
+  });
+}
+
+function releaseSynthesisServiceReadinessWaiters(
+  runtime: SynthesisWorkbenchRuntime,
+) {
+  for (const waiter of [...runtime.serviceReadinessWaiters]) {
+    globalThis.clearTimeout(waiter.timer);
+    waiter.resolve();
+  }
+  runtime.serviceReadinessWaiters.clear();
+}
+
+function synthesisServiceKnownUnavailable(runtime: SynthesisWorkbenchRuntime) {
+  return runtime.serviceReadiness === "not-ready";
+}
+
+type IndexSession = {
+  basis?: string;
+  complete: boolean;
+  refs: string[];
+  count: number;
+  directoryBytes: number;
+  directoryComplete: boolean;
+  pages: Map<number, SynthesisUiSnapshotInput>;
+};
+const indexSessions = new Map<string, { entry: IndexSession; bytes: number }>();
+let indexRevision = 0;
+
+function indexIdentity(runtime: SynthesisWorkbenchRuntime) {
+  return JSON.stringify([
+    runtime.snapshotInput?.libraryId || 0,
+    runtime.state.registry.scope === "referenced" ? "referenced" : "library",
+    runtime.state.registry.search.trim().toLowerCase(),
+    runtime.state.registry.scope === "referenced"
+      ? runtime.state.registry.bindingStatus
+      : runtime.state.registry.artifactCoverage,
+    getSynthesisWorkbenchSidecarStatus().serviceInstanceId || "",
+    synthesisLibraryReadModelRevision,
+    indexRevision,
+  ]);
+}
+
+function retainIndex(runtime: SynthesisWorkbenchRuntime) {
+  const state = runtime.indexState;
+  if (
+    !state ||
+    state.input.registry?.window?.status === "failed" ||
+    state.identity !== indexIdentity(runtime)
+  )
+    return;
+  const entry: IndexSession = {
+    basis: state.basis,
+    complete: state.complete,
+    refs: state.refs.slice(),
+    count: state.count,
+    directoryBytes: state.directoryBytes,
+    directoryComplete: state.directoryComplete,
+    pages: new Map(state.pages),
+  };
+  // Cursors belong to the current read loop, never to retained session data.
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ ...entry, pages: Array.from(entry.pages) }),
+  ).byteLength;
+  indexSessions.delete(state.identity);
+  if (bytes > 8 * 1024 * 1024) return;
+  indexSessions.set(state.identity, { entry, bytes });
+  let total = Array.from(indexSessions.values()).reduce(
+    (sum, value) => sum + value.bytes,
+    0,
+  );
+  while (indexSessions.size > 4 || total > 8 * 1024 * 1024) {
+    const first = indexSessions.keys().next().value!;
+    total -= indexSessions.get(first)!.bytes;
+    indexSessions.delete(first);
+  }
+}
+
+function invalidateIndexSessions() {
+  indexRevision += 1;
+  indexSessions.clear();
+}
 
 export type MountedSynthesisWorkbenchRuntime = {
   refresh: () => Promise<void>;
@@ -331,7 +515,7 @@ function resolveSynthesisPageUrl() {
   if (!addonRef) {
     return "about:blank";
   }
-  return `chrome://${addonRef}/content/synthesis/index.html?ui=20260911-report-first-open-v3`;
+  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261111-index-tags-v1`;
 }
 
 function resolveWorkflowHostWindow(argsWindow?: _ZoteroTypes.MainWindow) {
@@ -501,6 +685,14 @@ function buildDefaultSnapshotInput(): SynthesisUiSnapshotInput {
   };
 }
 
+function initialSnapshotInput(input?: SynthesisUiSnapshotInput) {
+  if (input) return input;
+  const fallback = buildDefaultSnapshotInput();
+  return prewarmedSynthesisSnapshotInput?.libraryId === fallback.libraryId
+    ? prewarmedSynthesisSnapshotInput
+    : fallback;
+}
+
 function buildSnapshotErrorInput(error: unknown): SynthesisUiSnapshotInput {
   const fallback = buildDefaultSnapshotInput();
   const fallbackMessage =
@@ -561,7 +753,10 @@ function buildSnapshotErrorInput(error: unknown): SynthesisUiSnapshotInput {
   };
 }
 
-function surfaceForTab(tab: SynthesisUiTab): SynthesisWorkbenchSurfaceName {
+function surfaceForTab(
+  tab: SynthesisUiTab,
+): SynthesisWorkbenchSurfaceName | null {
+  if (tab === "retrieval") return null;
   if (tab === "overview") return "home";
   if (tab === "artifacts") return "topics";
   if (tab === "registry") return "index";
@@ -571,10 +766,8 @@ function surfaceForTab(tab: SynthesisUiTab): SynthesisWorkbenchSurfaceName {
 
 function snapshotForRuntime(runtime: SynthesisWorkbenchRuntime) {
   const base = runtime.snapshotInput || buildDefaultSnapshotInput();
-  const cached = cachedSurfaceInput(
-    runtime,
-    surfaceForTab(runtime.state.selectedTab),
-  );
+  const surface = surfaceForTab(runtime.state.selectedTab);
+  const cached = surface && cachedSurfaceInput(runtime, surface);
   const input = cached
     ? { ...base, ...cached.input, reviews: base.reviews }
     : base;
@@ -601,6 +794,10 @@ function snapshotForRuntime(runtime: SynthesisWorkbenchRuntime) {
   return buildSynthesisUiSnapshot(
     {
       ...input,
+      retrievalExplorer: runtime.retrievalExplorer,
+      ...(runtime.retrievalSnapshot
+        ? { retrieval: runtime.retrievalSnapshot }
+        : {}),
       sidecarStatus: getSynthesisWorkbenchSidecarStatus(),
       actions: actionStatusInput(runtime),
       ...(graph
@@ -656,15 +853,44 @@ function markSurfaceDirty(
   surface: SynthesisWorkbenchSurfaceName,
 ) {
   runtime.dirtySurfaces.add(surface);
+  if (surface === "index") {
+    runtime.indexGeneration = (runtime.indexGeneration || 0) + 1;
+    invalidateIndexSessions();
+  }
 }
 
 function registerSynthesisWorkbenchRuntime(runtime: SynthesisWorkbenchRuntime) {
   synthesisWorkbenchRuntimes.add(runtime);
-  runtime.removeSidecarStatusListener =
-    subscribeSynthesisWorkbenchSidecarStatus(() => {
-      if (!runtime.cleanedUp)
-        void sendChrome(runtime, { refreshFromService: false });
-    });
+  runtime.commandProgressUnavailableRetryAt ??= 0;
+  runtime.removeSidecarStatusListener = (
+    sidecarStatusSubscriberOverride ?? subscribeSynthesisWorkbenchSidecarStatus
+  )((status) => {
+    if (runtime.cleanedUp) {
+      return;
+    }
+    const readyTransition =
+      status.lifecycle === "ready" && runtime.serviceReadiness !== "ready";
+    runtime.serviceReadiness =
+      status.lifecycle === "ready" ? "ready" : "not-ready";
+    if (readyTransition) {
+      runtime.commandProgressUnavailableRetryAt = 0;
+      releaseSynthesisServiceReadinessWaiters(runtime);
+      if (
+        runtime.inFlightCommands.size ||
+        isActiveRetrievalMaintenance(runtime.retrievalMaintenance)
+      ) {
+        void refreshWorkbenchCommandProgress(runtime);
+      }
+    }
+    if (
+      runtime.indexState &&
+      runtime.indexState.identity !== indexIdentity(runtime)
+    ) {
+      markSurfaceDirty(runtime, "index");
+      scheduleLibraryReadModelSurfaceRefresh(runtime, ["index"]);
+    }
+    void sendChrome(runtime, { refreshFromService: false });
+  });
   const observe = async () => {
     if (
       runtime.cleanedUp ||
@@ -707,7 +933,7 @@ function scheduleLibraryReadModelSurfaceRefresh(
   runtime.libraryReadModelDirtyTimer = globalThis.setTimeout(() => {
     runtime.libraryReadModelDirtyTimer = undefined;
     const activeSurface = surfaceForTab(runtime.state.selectedTab);
-    if (!surfaces.includes(activeSurface)) {
+    if (!activeSurface || !surfaces.includes(activeSurface)) {
       return;
     }
     if (!surfaceNeedsServiceRefresh(runtime, activeSurface)) {
@@ -726,6 +952,7 @@ export function notifySynthesisWorkbenchLibraryItemsChanged(args: {
   extraData?: Record<string, unknown>;
 }) {
   synthesisLibraryReadModelRevision += 1;
+  invalidateIndexSessions();
   const invalidatedSurfaces: SynthesisWorkbenchSurfaceName[] =
     isSynthesisLiteratureScoreInvalidationEvent(args)
       ? ["index", "topics", "home"]
@@ -751,6 +978,7 @@ function handleSynthesisWorkbenchSidecarChanged(
   args: SynthesisWorkbenchSidecarChangeEvent,
 ) {
   const invalidatedSurfaces = args.invalidatedSurfaces;
+  if (invalidatedSurfaces.includes("index")) invalidateIndexSessions();
   for (const runtime of synthesisWorkbenchRuntimes) {
     if (invalidatedSurfaces.includes("graph")) {
       runtime.graphGeneration += 1;
@@ -781,7 +1009,14 @@ function surfaceNeedsServiceRefresh(
   surface: SynthesisWorkbenchSurfaceName,
 ) {
   return (
-    !cachedSurfaceInput(runtime, surface) || runtime.dirtySurfaces.has(surface)
+    (surface === "index" &&
+      !runtime.snapshotInputLocked &&
+      (!runtime.indexState?.windowReady ||
+        !runtime.indexState.complete ||
+        runtime.indexState.identity !== indexIdentity(runtime) ||
+        runtime.indexState.generation !== runtime.indexGeneration)) ||
+    !cachedSurfaceInput(runtime, surface) ||
+    runtime.dirtySurfaces.has(surface)
   );
 }
 
@@ -790,12 +1025,15 @@ function surfaceQueryKey(
   surface: SynthesisWorkbenchSurfaceName,
 ) {
   const readState = toSynthesisWorkbenchReadState(state);
-  const key =
-    surface === "index"
-      ? "registry"
-      : surface === "review"
-        ? "reviews"
-        : surface;
+  if (surface === "index")
+    return JSON.stringify([
+      readState.registry.scope,
+      readState.registry.search,
+      readState.registry.scope === "referenced"
+        ? readState.registry.bindingStatus
+        : readState.registry.artifactCoverage,
+    ]);
+  const key = surface === "review" ? "reviews" : surface;
   return JSON.stringify(readState[key as keyof typeof readState] || null);
 }
 
@@ -827,6 +1065,17 @@ function findUpdateTopicSynthesisWorkflow() {
   );
 }
 
+async function hasCurrentWorkflowTopicOption(
+  filter: "planned" | "updatable",
+  topicId: string,
+) {
+  const client = await getDefaultSynthesisClient();
+  const result = await client.topics.listWorkflowOptions({ filter });
+  return result.options.some(
+    (option) => String(option.value || "").trim() === topicId,
+  );
+}
+
 function findTagBootstrapperWorkflow() {
   return (
     getLoadedWorkflowEntries().find(
@@ -852,6 +1101,7 @@ function findRegistryItemWorkflow(workflowId: string) {
 
 async function runCreateTopicSynthesisFromWorkbench(args: {
   hostWindow?: _ZoteroTypes.MainWindow;
+  plannedTopicId?: string;
 }) {
   const hostWindow = resolveWorkflowHostWindow(args.hostWindow);
   if (!hostWindow) {
@@ -865,10 +1115,28 @@ async function runCreateTopicSynthesisFromWorkbench(args: {
     );
     return;
   }
+  const plannedTopicId = String(args.plannedTopicId || "").trim();
+  if (
+    plannedTopicId &&
+    !(await hasCurrentWorkflowTopicOption("planned", plannedTopicId))
+  ) {
+    alertWindow(hostWindow, `Planned topic is unavailable: ${plannedTopicId}`);
+    return;
+  }
   await executeWorkflowFromCurrentSelection({
     win: hostWindow,
     workflow,
     requireSettingsGate: true,
+    ...(plannedTopicId
+      ? {
+          settingsGateInitialOptions: {
+            workflowParams: {
+              usePlannedTopic: true,
+              plannedTopicId,
+            },
+          },
+        }
+      : {}),
   });
 }
 
@@ -891,22 +1159,8 @@ async function runUpdateTopicSynthesisFromWorkbench(args: {
     );
     return;
   }
-  const client = await getDefaultSynthesisClient();
-  const topicInput = toSynthesisUiSnapshotInput(
-    await client.workbench.readSurface({
-      surface: "topics",
-      state: toSynthesisWorkbenchReadState(createDefaultSynthesisUiState()),
-    }),
-  );
-  const snapshot = buildSynthesisUiSnapshot(
-    mergeSynthesisUiSnapshotInput(buildDefaultSnapshotInput(), topicInput),
-    createDefaultSynthesisUiState(),
-  );
-  const row = snapshot.artifacts.rows.find(
-    (entry) => String(entry.id || "").trim() === args.topicId,
-  );
-  if (!row?.updateIntent || row.updateIntent.blocked === true) {
-    alertWindow(hostWindow, `Topic does not need update: ${args.topicId}`);
+  if (!(await hasCurrentWorkflowTopicOption("updatable", args.topicId))) {
+    alertWindow(hostWindow, `Topic is unavailable for update: ${args.topicId}`);
     return;
   }
   await executeWorkflowFromCurrentSelection({
@@ -1027,16 +1281,23 @@ function ensureCommandProgressPolling(runtime: SynthesisWorkbenchRuntime) {
   }
   registerBackgroundRefreshTimer({
     owner: "synthesis-command-progress",
-    activationCondition: "synthesis command is in flight",
-    scopeKey: "in-flight synthesis commands",
-    allowedDataSources: ["synthesis command progress"],
-    maxReadShape: "current command progress snapshot only",
+    activationCondition:
+      "synthesis command is in flight or retrieval maintenance is active",
+    scopeKey: "in-flight synthesis commands and active retrieval maintenance",
+    allowedDataSources: [
+      "synthesis command progress",
+      "retrieval maintenance receipt",
+    ],
+    maxReadShape: "current command progress and retrieval maintenance receipt",
     requiresForegroundSurface: true,
     minimumIntervalMs: SYNTHESIS_WORKBENCH_COMMAND_PROGRESS_INTERVAL_MS,
     intervalMs: SYNTHESIS_WORKBENCH_COMMAND_PROGRESS_INTERVAL_MS,
   });
   runtime.commandProgressTimer = globalThis.setInterval(() => {
-    if (!runtime.inFlightCommands.size) {
+    if (
+      !runtime.inFlightCommands.size &&
+      !isActiveRetrievalMaintenance(runtime.retrievalMaintenance)
+    ) {
       clearCommandProgressPolling(runtime);
       return;
     }
@@ -1079,6 +1340,18 @@ async function refreshWorkbenchCommandProgress(
   if (runtime.commandProgressSnapshotRunning) {
     return;
   }
+  if (
+    synthesisServiceKnownUnavailable(runtime) &&
+    !runtime.snapshotInputLocked
+  ) {
+    return;
+  }
+  if (
+    !runtime.snapshotInputLocked &&
+    Date.now() < Number(runtime.commandProgressUnavailableRetryAt || 0)
+  ) {
+    return;
+  }
   runtime.commandProgressSnapshotRunning = true;
   const readRevision = ++runtime.chromeReadRevision;
   try {
@@ -1088,29 +1361,52 @@ async function refreshWorkbenchCommandProgress(
       });
       return;
     }
-    if (!runtime.snapshotInputLocked) {
+    if (runtime.inFlightCommands.size && !runtime.snapshotInputLocked) {
       const client = await getDefaultSynthesisClient();
+      if (runtime.cleanedUp || synthesisServiceKnownUnavailable(runtime))
+        return;
       const input = toSynthesisUiSnapshotInput(
         await client.workbench.readProgress(),
       );
       if (readRevision !== runtime.chromeReadRevision || runtime.cleanedUp) {
         return;
       }
+      runtime.commandProgressUnavailableRetryAt = 0;
       mergeRuntimeSnapshotInput(runtime, input);
     }
     await sendChrome(runtime, {
       refreshFromService: false,
     });
-  } catch {
+  } catch (error) {
     if (readRevision !== runtime.chromeReadRevision || runtime.cleanedUp) {
       return;
     }
+    recordSynthesisProgressUnavailability(runtime, error);
     await sendChrome(runtime, {
       refreshFromService: false,
     });
   } finally {
     runtime.commandProgressSnapshotRunning = false;
   }
+}
+
+function isTransientServiceUnavailableError(error: unknown) {
+  return (
+    error instanceof SynthesisClientError &&
+    error.code === "unavailable" &&
+    error.details?.sidecarCode === "service_unavailable"
+  );
+}
+
+function recordSynthesisProgressUnavailability(
+  runtime: SynthesisWorkbenchRuntime,
+  error: unknown,
+) {
+  if (!(error instanceof SynthesisClientError) || error.code !== "unavailable")
+    return false;
+  runtime.commandProgressUnavailableRetryAt =
+    Date.now() + synthesisUnavailableRetryMs;
+  return true;
 }
 
 function runWorkbenchCommandOnce(
@@ -1137,6 +1433,7 @@ function runWorkbenchCommandOnce(
   const start = () =>
     run()
       .then(() => {
+        if (runtime.cleanedUp) return;
         commandSucceeded = true;
         runtime.lastCompletedCommand = {
           ...operation,
@@ -1146,6 +1443,7 @@ function runWorkbenchCommandOnce(
         runtime.lastFailedCommand = undefined;
       })
       .catch((error) => {
+        if (runtime.cleanedUp) return;
         const message =
           error instanceof Error
             ? error.message
@@ -1160,9 +1458,13 @@ function runWorkbenchCommandOnce(
       })
       .finally(() => {
         runtime.inFlightCommands.delete(operation.key);
-        if (!runtime.inFlightCommands.size) {
+        if (
+          !runtime.inFlightCommands.size &&
+          !isActiveRetrievalMaintenance(runtime.retrievalMaintenance)
+        ) {
           clearCommandProgressPolling(runtime);
         }
+        if (runtime.cleanedUp) return;
         void sendChrome(runtime, {
           refreshFromService: options.refreshFromService !== false,
         });
@@ -1171,11 +1473,12 @@ function runWorkbenchCommandOnce(
           markSurfaceDirty(runtime, surface),
         );
         const activeSurface = surfaceForTab(runtime.state.selectedTab);
-        const activeSurfaceRefresh = invalidatedSurfaces.includes(activeSurface)
-          ? sendSurface(runtime, activeSurface, {
-              refreshFromService: options.refreshFromService !== false,
-            })
-          : Promise.resolve();
+        const activeSurfaceRefresh =
+          activeSurface && invalidatedSurfaces.includes(activeSurface)
+            ? sendSurface(runtime, activeSurface, {
+                refreshFromService: options.refreshFromService !== false,
+              })
+            : Promise.resolve();
         if (
           commandSucceeded &&
           isCitationGraphCacheCommand(command) &&
@@ -1204,17 +1507,23 @@ function isCitationGraphCacheCommand(
 }
 
 async function observePublicMaintenanceOperation(
-  client: Pick<SynthesisClient, "maintenance">,
+  runtime: SynthesisWorkbenchRuntime,
+  client: {
+    maintenance: {
+      getOperation(
+        request: SynthesisPublicMaintenanceOperationRequest,
+      ): Promise<SynthesisPublicMaintenanceOperation>;
+    };
+  },
   accepted: SynthesisPublicMaintenanceOperation,
   options: {
     deadlineMs?: number;
-    isDisposed?: () => boolean;
   } = {},
 ): Promise<SynthesisJsonObject> {
   let operation = accepted;
   const deadline = Date.now() + (options.deadlineMs ?? 31 * 60_000);
   while (operation.status === "pending" || operation.status === "running") {
-    if (options.isDisposed?.()) {
+    if (runtime.cleanedUp) {
       throw new Error(
         `Stopped observing Synthesis maintenance operation ${operation.operation_id}.`,
       );
@@ -1224,17 +1533,35 @@ async function observePublicMaintenanceOperation(
         `Synthesis maintenance operation ${operation.operation_id} is still running after the observer deadline.`,
       );
     }
-    await delay(250);
+    if (synthesisServiceKnownUnavailable(runtime)) {
+      await waitForSynthesisServiceReadyOrTimeout(
+        runtime,
+        Math.min(250, deadline - Date.now()),
+      );
+      continue;
+    }
+    await waitForSynthesisServiceReadyOrTimeout(
+      runtime,
+      Math.min(250, deadline - Date.now()),
+    );
+    if (runtime.cleanedUp) {
+      throw new Error(
+        `Stopped observing Synthesis maintenance operation ${operation.operation_id}.`,
+      );
+    }
+    if (synthesisServiceKnownUnavailable(runtime) || Date.now() >= deadline) {
+      continue;
+    }
     try {
       operation = await client.maintenance.getOperation({
         operation_id: operation.operation_id,
       });
     } catch (error) {
-      if (
-        error instanceof SynthesisClientError &&
-        error.code === "unavailable" &&
-        error.details?.sidecarCode === "service_unavailable"
-      ) {
+      if (isTransientServiceUnavailableError(error)) {
+        await waitForSynthesisServiceReadyOrTimeout(
+          runtime,
+          Math.min(synthesisUnavailableRetryMs, deadline - Date.now()),
+        );
         continue;
       }
       throw error;
@@ -1252,6 +1579,556 @@ async function observePublicMaintenanceOperation(
   throw new Error(
     `Synthesis maintenance operation ${operation.operation_id} ended with ${operation.status}.`,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Retrieval (optional semantic enhancement) host integration
+// ---------------------------------------------------------------------------
+
+type SynthesisRetrievalPorts = {
+  settings: ReturnType<typeof createSynthesisEmbeddingSettingsPort>;
+  retrieval: ReturnType<typeof createNativeSynthesisRetrievalPort>;
+};
+
+let synthesisRetrievalPorts: SynthesisRetrievalPorts | undefined;
+
+function getSynthesisRetrievalPorts(): SynthesisRetrievalPorts {
+  return (synthesisRetrievalPorts ??= {
+    settings: createSynthesisEmbeddingSettingsPort(),
+    retrieval: createNativeSynthesisRetrievalPort({
+      // The Workbench can open before the sidecar is ready, so the first read
+      // waits for the idempotent production start instead of failing.
+      recoverReadyConnection: async () => {
+        await startDefaultSynthesisProductionOwner();
+      },
+    }),
+  });
+}
+
+export function setSynthesisRetrievalPortsForTests(
+  ports: {
+    settings?: Partial<SynthesisRetrievalPorts["settings"]>;
+    retrieval?: Partial<SynthesisRetrievalPorts["retrieval"]>;
+  } | null,
+) {
+  synthesisRetrievalPorts = ports
+    ? {
+        settings: {
+          ...createSynthesisEmbeddingSettingsPort(),
+          ...ports.settings,
+        },
+        retrieval: {
+          ...createNativeSynthesisRetrievalPort(),
+          ...ports.retrieval,
+        },
+      }
+    : undefined;
+}
+
+function retrievalRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function retrievalString(value: unknown): string {
+  return String(value == null ? "" : value).trim();
+}
+
+/**
+ * Canonical paper reference "libraryId:itemKey" to the portable host ref the
+ * native retrieval port expects; the exact format the Library adapter emits.
+ */
+function canonicalPortablePaperRef(
+  value: unknown,
+): { libraryId: number; key: string } | null {
+  const match = retrievalString(value).match(/^(\d+):(.+)$/);
+  if (!match) return null;
+  const libraryId = Number(match[1]);
+  const key = match[2].trim();
+  if (!Number.isInteger(libraryId) || libraryId <= 0 || !key) return null;
+  return { libraryId, key };
+}
+
+function retrievalMaintenanceRequest(
+  args: Record<string, unknown>,
+): SynthesisRetrievalMaintenanceRequest | null {
+  const identity = args.identity;
+  const scope = args.scope;
+  if (
+    !identity ||
+    typeof identity !== "object" ||
+    !scope ||
+    typeof scope !== "object"
+  ) {
+    return null;
+  }
+  return {
+    identity: identity as SynthesisRetrievalMaintenanceRequest["identity"],
+    scope: personalRetrievalScope(
+      scope as SynthesisRetrievalMaintenanceRequest["scope"],
+    ),
+  };
+}
+
+function createRetrievalConnectionId(): string {
+  const cryptoObject = (
+    globalThis as { crypto?: { randomUUID?: () => string } }
+  ).crypto;
+  if (cryptoObject?.randomUUID) {
+    return cryptoObject.randomUUID();
+  }
+  return (
+    "embedding-" +
+    Date.now().toString(36) +
+    "-" +
+    Math.random().toString(36).slice(2, 8)
+  );
+}
+
+async function refreshRetrievalMaintenance(
+  runtime: SynthesisWorkbenchRuntime,
+): Promise<void> {
+  const operation = runtime.retrievalMaintenance;
+  if (!isActiveRetrievalMaintenance(operation)) return;
+  try {
+    const { retrieval } = getSynthesisRetrievalPorts();
+    const refreshed = await retrieval.getOperation({
+      operation_id: operation.operation_id,
+    });
+    if (runtime.retrievalMaintenance === operation) {
+      runtime.retrievalMaintenance = refreshed;
+    }
+  } catch {
+    // Keep the last observed operation; the next refresh retries.
+  }
+}
+
+/** A retrieval receipt that still owns work the Workbench has to observe. */
+function isActiveRetrievalMaintenance(
+  operation: SynthesisPublicMaintenanceOperation | null | undefined,
+): operation is SynthesisPublicMaintenanceOperation {
+  return (
+    operation?.status === "running" ||
+    (operation?.status === "pending" &&
+      operation.phase !== "continuation_required")
+  );
+}
+
+/**
+ * Retrieval refresh is bounded to the Home surface and to an in-flight index
+ * operation, so unrelated high-frequency snapshots never issue the read.
+ */
+function shouldRefreshRetrieval(runtime: SynthesisWorkbenchRuntime): boolean {
+  if (
+    runtime.state.selectedTab === "overview" ||
+    runtime.state.selectedTab === "retrieval"
+  )
+    return true;
+  const operation = runtime.retrievalMaintenance;
+  return Boolean(
+    operation &&
+    (operation.status === "pending" || operation.status === "running"),
+  );
+}
+
+async function readRetrievalExplorer(
+  runtime: SynthesisWorkbenchRuntime,
+  operation: keyof SynthesisWorkbenchRetrievalExplorer,
+  args: Record<string, unknown>,
+) {
+  if (runtime.state.selectedTab !== "retrieval") return;
+  const { requestId, ...input } = args;
+  if (
+    typeof requestId !== "number" ||
+    !Number.isSafeInteger(requestId) ||
+    requestId <= 0
+  )
+    return;
+  const explorer = (runtime.retrievalExplorer ??= {});
+  const owner = JSON.stringify(input);
+  const previous =
+    explorer[operation]?.owner === owner
+      ? explorer[operation]?.result
+      : undefined;
+  const loading = {
+    owner,
+    requestId,
+    status: "loading" as const,
+    result: previous,
+  };
+  explorer[operation] = loading;
+  const publish = () => {
+    if (runtime.state.selectedTab === "retrieval" && !runtime.cleanedUp) {
+      postWorkbenchMessage(
+        runtime,
+        "synthesis:chrome",
+        snapshotForRuntime(runtime),
+      );
+    }
+  };
+  publish();
+  try {
+    const request = rebuildSynthesisRetrievalExplorerRequest({
+      ...input,
+      operation,
+    });
+    const result =
+      await getSynthesisRetrievalPorts().retrieval.explore(request);
+    if (explorer[operation] !== loading || runtime.cleanedUp) return;
+    const items = (globalThis as { Zotero?: typeof Zotero }).Zotero?.Items;
+    for (const row of result.rows) {
+      if (!row.itemRef || row.title !== row.identity) continue;
+      try {
+        const item = await items?.getByLibraryAndKeyAsync?.(
+          row.itemRef.libraryId,
+          row.itemRef.key,
+        );
+        const title = item && item.getField("title");
+        if (typeof title === "string" && title.trim())
+          row.title = title.slice(0, 1024);
+      } catch {
+        // The optional display title can disappear after verification.
+      }
+      if (explorer[operation] !== loading || runtime.cleanedUp) return;
+    }
+    explorer[operation] = { owner, requestId, status: "ready", result };
+  } catch (error) {
+    if (explorer[operation] !== loading || runtime.cleanedUp) return;
+    const reason =
+      error instanceof SynthesisClientError
+        ? [
+            error.details?.sidecarReason,
+            error.details?.reason,
+            error.details?.sidecarCode,
+            error.code === "internal" &&
+            Array.isArray(error.details?.violations)
+              ? "protocol_result_invalid"
+              : error.code,
+          ].find(
+            (value): value is string =>
+              typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value),
+          )
+        : undefined;
+    explorer[operation] = {
+      owner,
+      requestId,
+      status: "error",
+      result: previous,
+      error: reason ?? "retrieval_unavailable",
+    };
+  }
+  publish();
+}
+
+/**
+ * Aggregates native retrieval state with the Host-owned nonsecret settings and
+ * the latest public maintenance operation. Host settings are authoritative for
+ * "enabled", the saved pending identity (only after a synthetic test supplied
+ * actual dimensions) and the saved pending scope, so a save is visible before
+ * publication. A failed getState keeps the previous Home retrieval state and
+ * never starts index work.
+ */
+const EMPTY_RETRIEVAL_STATE: SynthesisRetrievalState = {
+  enabled: false,
+  status: "missing",
+  activeIdentity: null,
+  pendingIdentity: null,
+  activeScope: null,
+  pendingScope: null,
+  publication: null,
+  progress: {
+    completedGroups: 0,
+    totalGroups: 0,
+    completedFragments: 0,
+    failedGroups: 0,
+    missingGroups: 0,
+  },
+  updatedAt: null,
+  issues: [],
+};
+
+function projectEmbeddingPerformanceDisplay(
+  test: SynthesisEmbeddingPrefsStatus["connectionTests"][string],
+) {
+  const performance = test.performance;
+  if (!performance || !test.max_concurrency) return undefined;
+
+  const measurementsArgs = {
+    first: performance.firstQuery.latencyMs,
+    firstSuccess: performance.firstQuery.successCount,
+    warm: performance.warmQuery.latencyMs,
+    warmSuccess: performance.warmQuery.successCount,
+    pairOne: performance.pairRounds[0]?.latencyMs ?? 0,
+    pairOneSuccess: performance.pairRounds[0]?.successCount ?? 0,
+    pairTwo: performance.pairRounds[1]?.latencyMs ?? 0,
+    pairTwoSuccess: performance.pairRounds[1]?.successCount ?? 0,
+    slowest: performance.slowestPairMs,
+    documents: performance.documentBatch.latencyMs,
+    documentSuccess: performance.documentBatch.successCount,
+    tested: test.tested_at,
+  };
+  const messages: Record<string, [string, string]> = {
+    embedding_probe_cold_query_slow: [
+      "synthesis-retrieval-performance-first-slow",
+      "First query exceeded 15 s",
+    ],
+    embedding_probe_warm_query_slow: [
+      "synthesis-retrieval-performance-warm-slow",
+      "Warm query exceeded 2 s",
+    ],
+    embedding_probe_pair_slow: [
+      "synthesis-retrieval-performance-pair-slow",
+      "Concurrent pair exceeded 4 s",
+    ],
+    embedding_probe_pair_failed: [
+      "synthesis-retrieval-performance-pair-failed",
+      "Concurrent pair had failed requests",
+    ],
+    embedding_probe_document_batch_slow: [
+      "synthesis-retrieval-performance-batch-slow",
+      "8-document batch exceeded 8 s",
+    ],
+  };
+
+  return {
+    capacity: getStringOrFallback(
+      "synthesis-retrieval-performance-capacity",
+      `Tested capacity: ${test.max_concurrency} concurrent requests`,
+      { args: { capacity: test.max_concurrency } },
+    ),
+    measurements: getStringOrFallback(
+      "synthesis-retrieval-performance-measurements",
+      `First ${measurementsArgs.first} ms (${measurementsArgs.firstSuccess}/1); warm ${measurementsArgs.warm} ms (${measurementsArgs.warmSuccess}/1); pairs ${measurementsArgs.pairOne} ms (${measurementsArgs.pairOneSuccess}/2), ${measurementsArgs.pairTwo} ms (${measurementsArgs.pairTwoSuccess}/2), slowest ${measurementsArgs.slowest} ms; 8 documents ${measurementsArgs.documents} ms (${measurementsArgs.documentSuccess}/8); tested ${measurementsArgs.tested}`,
+      { args: measurementsArgs },
+    ),
+    reliability: localize(
+      "synthesis-retrieval-performance-reliability",
+      "Synthetic results are estimates; live latency and service load may vary.",
+    ),
+    warnings: test.diagnostics.flatMap((diagnostic) => {
+      const message = messages[diagnostic.code];
+      return message ? [localize(message[0], message[1])] : [];
+    }),
+  };
+}
+
+/**
+ * Assembles the Home retrieval snapshot from the Host settings and the native
+ * state. A failed native read keeps the previously loaded native facts, and
+ * with nothing to keep it still publishes the Host settings plus a bounded
+ * `vector_unavailable` issue, so first-time configuration stays possible while
+ * the index owner is unavailable. Nothing here starts index work.
+ */
+export function projectRetrievalSnapshot(args: {
+  prefs: SynthesisEmbeddingPrefsStatus;
+  native: SynthesisRetrievalState | null;
+  previous: SynthesisWorkbenchRetrievalSnapshot | null;
+  pendingIdentity: SynthesisEncodingIdentity | null;
+  maintenance: SynthesisPublicMaintenanceOperation | null;
+}): SynthesisWorkbenchRetrievalSnapshot {
+  const state: SynthesisRetrievalState =
+    args.native ??
+    (args.previous
+      ? {
+          enabled: args.previous.enabled,
+          status: args.previous.status,
+          activeIdentity: args.previous.activeIdentity ?? null,
+          pendingIdentity: args.previous.pendingIdentity ?? null,
+          activeScope: args.previous.activeScope ?? null,
+          pendingScope: args.previous.pendingScope ?? null,
+          publication: args.previous.publication,
+          progress: args.previous.progress,
+          updatedAt: args.previous.updatedAt,
+          issues: args.previous.issues,
+        }
+      : {
+          ...EMPTY_RETRIEVAL_STATE,
+          issues: [
+            { code: "vector_unavailable", sourceKind: null, affectedCount: 0 },
+          ],
+        });
+  const selected = new Set([
+    args.prefs.primaryConnectionId,
+    ...args.prefs.fallbackConnectionIds,
+  ]);
+  const compatible = args.prefs.connections.filter(
+    (connection) =>
+      selected.has(connection.id) &&
+      state.activeIdentity &&
+      isSynthesisEmbeddingConnectionCompatible(
+        {
+          ...connection,
+          dimensions:
+            connection.dimensions ??
+            args.prefs.connectionTests[connection.id]?.dimensions,
+        },
+        state.activeIdentity,
+      ),
+  );
+  const tested = compatible.some(
+    (connection) => args.prefs.connectionTests[connection.id]?.ok,
+  );
+  const libraryNames: Record<string, string> = {};
+  const libraries = (globalThis as { Zotero?: typeof Zotero }).Zotero
+    ?.Libraries;
+  for (const id of new Set([
+    ...(state.activeScope?.libraryIds ?? []),
+    ...(args.prefs.pendingScope?.libraryIds ?? []),
+  ])) {
+    const library = libraries?.get?.(id);
+    if (library && library.name) libraryNames[id] = library.name;
+  }
+  return {
+    ...state,
+    libraryNames,
+    stateReadFailed: !args.native,
+    queryServiceStatus: !args.prefs.enabled
+      ? "unavailable"
+      : !args.native || !state.activeIdentity
+        ? "unverified"
+        : !args.native.enabled || !compatible.length
+          ? "unavailable"
+          : tested
+            ? "available"
+            : "unverified",
+    enabled: args.prefs.enabled,
+    pendingIdentity: args.pendingIdentity,
+    pendingScope: args.prefs.pendingScope,
+    connections: args.prefs.connections.map((connection) => ({
+      ...connection,
+      id: connection.id,
+      name: connection.name,
+      protocol: connection.protocol,
+      baseUrl: connection.baseUrl,
+      modelId: connection.modelId,
+      queryPrefix: connection.queryPrefix,
+      documentPrefix: connection.documentPrefix,
+      dimensions:
+        connection.dimensions ??
+        args.prefs.connectionTests[connection.id]?.dimensions,
+      tested: args.prefs.connectionTests[connection.id]?.ok === true,
+      ...(args.prefs.connectionTests[connection.id]?.ok &&
+      args.prefs.connectionTests[connection.id]?.configuration_key &&
+      args.prefs.connectionTests[connection.id]?.performance &&
+      Number.isFinite(
+        Date.parse(args.prefs.connectionTests[connection.id]?.tested_at || ""),
+      )
+        ? {
+            maxConcurrency:
+              args.prefs.connectionTests[connection.id]?.max_concurrency,
+            performanceTestedAt:
+              args.prefs.connectionTests[connection.id]?.tested_at,
+            performanceDiagnostics: args.prefs.connectionTests[
+              connection.id
+            ]?.diagnostics.filter((entry) => entry.severity === "warning"),
+            performance: args.prefs.connectionTests[connection.id]?.performance,
+            performanceDisplay: projectEmbeddingPerformanceDisplay(
+              args.prefs.connectionTests[connection.id]!,
+            ),
+          }
+        : {}),
+    })),
+    primaryConnectionId: args.prefs.primaryConnectionId,
+    fallbackConnectionIds: args.prefs.fallbackConnectionIds,
+    maintenance: args.maintenance,
+  };
+}
+
+async function refreshRetrievalSnapshot(
+  runtime: SynthesisWorkbenchRuntime,
+): Promise<void> {
+  const { settings, retrieval } = getSynthesisRetrievalPorts();
+  const prefs = settings.get();
+  let native: SynthesisRetrievalState | null = null;
+  let durable: SynthesisPublicMaintenanceOperation | null | undefined;
+  const observedOperation = runtime.retrievalMaintenance;
+  try {
+    native = await retrieval.getState();
+    durable = native.maintenance;
+  } catch {
+    native = null;
+  }
+  if (durable === undefined) {
+    // Sidecars that do not publish the receipt in the state read stay
+    // observable through the operation read.
+    await refreshRetrievalMaintenance(runtime);
+  } else if (runtime.retrievalMaintenance === observedOperation) {
+    runtime.retrievalMaintenance = durable ?? undefined;
+  }
+  runtime.retrievalSnapshot = projectRetrievalSnapshot({
+    prefs,
+    native,
+    previous: runtime.retrievalSnapshot ?? null,
+    pendingIdentity: prefs.primaryConnectionId
+      ? getSynthesisEmbeddingConnectionIdentity(prefs.primaryConnectionId)
+      : null,
+    maintenance: runtime.retrievalMaintenance ?? null,
+  });
+  if (isActiveRetrievalMaintenance(runtime.retrievalMaintenance)) {
+    ensureCommandProgressPolling(runtime);
+  }
+}
+
+async function runRetrievalMaintenance(
+  runtime: SynthesisWorkbenchRuntime,
+  kind: "build" | "rebuild" | "update",
+  request: SynthesisRetrievalMaintenanceRequest,
+): Promise<void> {
+  const { retrieval } = getSynthesisRetrievalPorts();
+  const accepted =
+    kind === "build"
+      ? await retrieval.build(request)
+      : kind === "rebuild"
+        ? await retrieval.rebuild(request)
+        : await retrieval.update(request);
+  // The sidecar owns the accepted receipt and keeps the work alive past the
+  // command, so the Workbench observes the durable receipt instead of
+  // blocking on the operation.
+  runtime.retrievalMaintenance = accepted;
+  ensureCommandProgressPolling(runtime);
+}
+
+/**
+ * Cleanup is the post-publication required tail and the candidate-Discovery
+ * recovery route; it reuses the same public maintenance operation lifecycle.
+ */
+async function runRetrievalCleanup(
+  runtime: SynthesisWorkbenchRuntime,
+): Promise<void> {
+  const { retrieval } = getSynthesisRetrievalPorts();
+  const accepted = await retrieval.cleanup();
+  runtime.retrievalMaintenance = accepted;
+  await observePublicMaintenanceOperation(
+    runtime,
+    {
+      maintenance: {
+        getOperation: (operation) => retrieval.getOperation(operation),
+      },
+    },
+    accepted,
+  );
+}
+
+async function controlRetrievalOperation(
+  runtime: SynthesisWorkbenchRuntime,
+  action: "cancel" | "retry" | "continue",
+  operationId: string,
+  retryKey?: string,
+): Promise<void> {
+  const { retrieval } = getSynthesisRetrievalPorts();
+  const request: SynthesisPublicMaintenanceOperationControlRequest =
+    action === "retry"
+      ? {
+          action: "retry",
+          operation_id: operationId,
+          retry_key: retryKey || operationId + ":" + Date.now().toString(36),
+        }
+      : { action, operation_id: operationId };
+  runtime.retrievalMaintenance = await retrieval.controlOperation(request);
+  if (isActiveRetrievalMaintenance(runtime.retrievalMaintenance)) {
+    ensureCommandProgressPolling(runtime);
+  }
 }
 
 function failOnDiagnostic<T>(result: T, operationId?: string): T {
@@ -1381,19 +2258,47 @@ async function sendChrome(
     if (!runtime?.frameWindow) {
       return;
     }
-    const readRevision = ++runtime.chromeReadRevision;
+    const readRevision =
+      nextRefreshFromService && !runtime.snapshotInputLocked
+        ? ++runtime.chromeReadRevision
+        : runtime.chromeReadRevision;
+    // Retrieval is refreshed independently of the service read so switching to
+    // Home (refreshFromService: false) still shows saved configuration.
+    const retrievalRefresh = shouldRefreshRetrieval(runtime)
+      ? refreshRetrievalSnapshot(runtime)
+      : undefined;
     if (nextRefreshFromService && !runtime.snapshotInputLocked) {
       const client = await getDefaultSynthesisClient();
-      const input = await client.workbench
+      if (runtime.cleanedUp || readRevision !== runtime.chromeReadRevision)
+        return;
+      const readInput = client.workbench
         .readChrome({
           state: toSynthesisWorkbenchReadState(runtime.state),
         })
         .then(toSynthesisUiSnapshotInput)
-        .catch((error) => buildSnapshotErrorInput(error));
+        .catch((error) => {
+          if (
+            readRevision === runtime.chromeReadRevision &&
+            !runtime.cleanedUp &&
+            runtime.inFlightCommands.size &&
+            recordSynthesisProgressUnavailability(runtime, error)
+          ) {
+            return runtime.snapshotInput || buildSnapshotErrorInput(error);
+          }
+          return buildSnapshotErrorInput(error);
+        });
+      const input = retrievalRefresh
+        ? (await Promise.all([readInput, retrievalRefresh]))[0]
+        : await readInput;
       if (readRevision !== runtime.chromeReadRevision || runtime.cleanedUp) {
         return;
       }
       mergeRuntimeSnapshotInput(runtime, input);
+    } else if (retrievalRefresh) {
+      await retrievalRefresh;
+      if (readRevision !== runtime.chromeReadRevision || runtime.cleanedUp) {
+        return;
+      }
     }
     if (readRevision !== runtime.chromeReadRevision || runtime.cleanedUp) {
       return;
@@ -1701,6 +2606,732 @@ async function expandGraphNeighborhood(
   }
 }
 
+function indexCurrent(
+  runtime: SynthesisWorkbenchRuntime,
+  state: NonNullable<SynthesisWorkbenchRuntime["indexState"]>,
+) {
+  return (
+    !runtime.cleanedUp &&
+    !state.queryFailed &&
+    runtime.indexState === state &&
+    runtime.indexGeneration === state.generation &&
+    state.identity === indexIdentity(runtime)
+  );
+}
+
+function publishIndex(
+  runtime: SynthesisWorkbenchRuntime,
+  request: SurfaceRefreshRequestMeta,
+) {
+  const state = runtime.indexState!;
+  if (state.windowReady && !state.queryFailed) state.acceptedInput = undefined;
+  if (state.acceptedInput && !state.input.registry?.rows?.length) {
+    const input = state.acceptedInput;
+    postWorkbenchMessage(runtime, "synthesis:surface", {
+      surface: "index",
+      request,
+      requestId: request.requestId,
+      snapshot: buildSynthesisUiSnapshot(
+        {
+          ...input,
+          registry: {
+            ...input.registry,
+            window: {
+              ...input.registry!.window!,
+              status: "loading",
+              queryStatus:
+                state.input.registry?.window?.queryStatus ??
+                input.registry!.window!.queryStatus,
+            },
+          },
+        },
+        runtime.state,
+      ),
+    });
+    return;
+  }
+  const loading =
+    state.input.registry?.window?.status === "loading" &&
+    !state.input.registry.rows?.length;
+  if (!loading) {
+    mergeRuntimeSnapshotInput(runtime, state.input);
+    markSurfaceLoaded(
+      runtime,
+      "index",
+      state.input,
+      request.libraryReadModelRevision,
+    );
+    retainIndex(runtime);
+  }
+  postWorkbenchMessage(runtime, "synthesis:surface", {
+    surface: "index",
+    request,
+    requestId: request.requestId,
+    snapshot: snapshotForRuntime({
+      ...runtime,
+      ...(loading
+        ? {
+            snapshotInput: mergeSynthesisUiSnapshotInput(
+              runtime.snapshotInput,
+              state.input,
+            ),
+            surfaceInputs: { ...runtime.surfaceInputs, index: undefined },
+          }
+        : {}),
+      state: { ...runtime.state, selectedTab: "registry" },
+    }),
+  });
+}
+
+function postIndexSurfaceError(
+  runtime: SynthesisWorkbenchRuntime,
+  request: SurfaceRefreshRequestMeta,
+  error: unknown,
+) {
+  const transient =
+    isTransientStorageBusyError(error) ||
+    (error instanceof SynthesisClientError &&
+      error.details?.sidecarReason === "repository_busy");
+  postWorkbenchMessage(runtime, "synthesis:surface-error", {
+    surface: "index",
+    request,
+    requestId: request.requestId,
+    transient,
+    code: transient ? "storage_busy" : "surface_refresh_failed",
+    message: error instanceof Error ? error.message : String(error),
+  });
+}
+
+async function hydrateIndex(runtime: SynthesisWorkbenchRuntime) {
+  const state = runtime.indexState;
+  if (
+    !state ||
+    !indexCurrent(runtime, state) ||
+    !isActiveSurface(runtime, "index") ||
+    runtime.snapshotInputLocked
+  )
+    return;
+  if (state.pending.size) return;
+  const expanded = new Set(
+    runtime.state.registry.scope === "referenced"
+      ? (state.input.registry?.rows || []).map((row) => row.paper_ref)
+      : runtime.state.registry.expandedSourceRefs,
+  );
+  const refs = (state.input.registry?.rows || [])
+    .filter(
+      (row) =>
+        expanded.has(row.paper_ref) &&
+        (row.reference_count || 0) > 0 &&
+        !state.hydrated.includes(row.paper_ref) &&
+        !state.pending.has(row.paper_ref),
+    )
+    .map((row) => row.paper_ref)
+    .slice(0, 25);
+  if (!refs.length) return;
+  const pageGeneration = state.pageGeneration;
+  let completed = false;
+  const request = currentSurfaceRequest(runtime, "index");
+  if (!request) return;
+  refs.forEach((ref) => state.pending.add(ref));
+  try {
+    const client = await getDefaultSynthesisClient();
+    const details = await client.workbench.readSurface({
+      surface: "index",
+      state: toSynthesisWorkbenchReadState(runtime.state, {
+        indexSourceRefs: refs,
+        indexExpectedBasis: state.basis,
+        indexProjection: "references",
+      }),
+    });
+    if (
+      !indexCurrent(runtime, state) ||
+      pageGeneration !== state.pageGeneration
+    )
+      return;
+    const byRef = new Map(
+      (toSynthesisUiSnapshotInput(details).registry?.rows || []).map((row) => [
+        row.paper_ref,
+        row,
+      ]),
+    );
+    state.input = {
+      ...state.input,
+      registry: {
+        ...state.input.registry,
+        rows: (state.input.registry?.rows || []).map((row) => {
+          const detail = byRef.get(row.paper_ref);
+          return detail
+            ? {
+                ...row,
+                reference_count: detail.reference_count,
+                references: detail.references || [],
+              }
+            : row;
+        }),
+      },
+    };
+    state.hydrated = Array.from(new Set([...state.hydrated, ...refs]));
+    completed = true;
+    state.windowReady = indexPageReady(runtime);
+    updateIndexWindow(runtime);
+    rememberIndexPage(runtime);
+    publishIndex(runtime, request);
+  } catch (error) {
+    if (
+      indexCurrent(runtime, state) &&
+      pageGeneration === state.pageGeneration
+    ) {
+      state.queryFailed = true;
+      state.windowReady = true;
+      updateIndexWindow(runtime);
+      state.input = {
+        ...state.input,
+        registry: {
+          ...state.input.registry,
+          window: { ...state.input.registry!.window!, status: "failed" },
+        },
+      };
+      indexSessions.delete(state.identity);
+      publishIndex(runtime, request);
+      postIndexSurfaceError(runtime, request, error);
+    }
+  } finally {
+    refs.forEach((ref) => state.pending.delete(ref));
+    if (
+      indexCurrent(runtime, state) &&
+      (completed || pageGeneration !== state.pageGeneration)
+    )
+      void hydrateIndex(runtime);
+  }
+}
+
+function updateIndexWindow(runtime: SynthesisWorkbenchRuntime) {
+  const state = runtime.indexState!;
+  const total = state.complete ? state.count : (state.total ?? null);
+  state.input = {
+    ...state.input,
+    registry: {
+      ...state.input.registry,
+      window: {
+        number: state.windowIndex + 1,
+        offset: state.windowIndex * INDEX_PAGE_SIZE,
+        total,
+        hasPrevious: state.windowIndex > 0,
+        hasNext:
+          !state.queryFailed &&
+          (state.count > (state.windowIndex + 1) * INDEX_PAGE_SIZE ||
+            !state.complete),
+        status:
+          state.input.registry?.window?.status === "failed"
+            ? "failed"
+            : state.windowReady
+              ? "ready"
+              : "loading",
+        queryStatus: state.queryFailed
+          ? "failed"
+          : state.complete
+            ? "ready"
+            : "loading",
+      },
+    },
+  };
+}
+
+function indexPageReady(runtime: SynthesisWorkbenchRuntime) {
+  const state = runtime.indexState!;
+  const expected = state.complete
+    ? Math.min(
+        INDEX_PAGE_SIZE,
+        Math.max(0, state.count - state.windowIndex * INDEX_PAGE_SIZE),
+      )
+    : INDEX_PAGE_SIZE;
+  const rows = state.input.registry?.rows || [];
+  return (
+    rows.length === expected &&
+    (runtime.state.registry.scope !== "referenced" ||
+      rows.every(
+        (row) => row.references !== undefined || row.reference_count === 0,
+      ))
+  );
+}
+
+function rememberIndexPage(runtime: SynthesisWorkbenchRuntime) {
+  const state = runtime.indexState!;
+  state.pages.delete(state.windowIndex);
+  state.pages.set(state.windowIndex, state.input);
+  let bytes = state.directoryBytes;
+  for (const [page, input] of Array.from(state.pages).reverse()) {
+    bytes += new TextEncoder().encode(JSON.stringify(input)).byteLength;
+    if (bytes > 6 * 1024 * 1024 && page !== state.windowIndex)
+      state.pages.delete(page);
+  }
+}
+
+async function fillIndexPage(runtime: SynthesisWorkbenchRuntime) {
+  const state = runtime.indexState!;
+  if (state.pageLoading) return state.pageLoading;
+  const pageGeneration = state.pageGeneration;
+  const run = async () => {
+    const client = await getDefaultSynthesisClient();
+    while (
+      indexCurrent(runtime, state) &&
+      isActiveSurface(runtime, "index") &&
+      pageGeneration === state.pageGeneration
+    ) {
+      const rows = state.input.registry?.rows || [];
+      const loaded = new Set(rows.map((row) => row.paper_ref));
+      const refs = state.pageRefs
+        .filter((ref) => !loaded.has(ref))
+        // Each summary reads managed notes through the Host under its RPC deadline.
+        .slice(0, 5);
+      if (!refs.length) break;
+      const result = await client.workbench.readSurface({
+        surface: "index",
+        state: toSynthesisWorkbenchReadState(runtime.state, {
+          indexSourceRefs: refs,
+          indexExpectedBasis: state.basis,
+          indexProjection: "summary",
+        }),
+      });
+      if (
+        !indexCurrent(runtime, state) ||
+        pageGeneration !== state.pageGeneration
+      )
+        return;
+      if (result.libraryId !== state.input.libraryId)
+        throw new SynthesisClientError("conflict", "Index library changed", {
+          reason: "basis_mismatch",
+        });
+      const input = toSynthesisUiSnapshotInput(result);
+      const summaries = input.registry?.rows || [];
+      if (
+        summaries.length !== refs.length ||
+        refs.some((ref) => !summaries.some((row) => row.paper_ref === ref))
+      )
+        throw new SynthesisClientError("conflict", "Index sources changed", {
+          reason: "basis_mismatch",
+        });
+      const byRef = new Map(
+        [...(state.input.registry?.rows || []), ...summaries].map((row) => [
+          row.paper_ref,
+          row,
+        ]),
+      );
+      state.input = {
+        libraryId: result.libraryId,
+        reviews: input.reviews,
+        registry: {
+          ...state.input.registry,
+          cacheStatus: input.registry?.cacheStatus,
+          rows: state.pageRefs
+            .filter((ref) => byRef.has(ref))
+            .map((ref) => byRef.get(ref)!),
+        },
+      };
+      summaries.forEach((row) => {
+        if (row.references !== undefined || row.reference_count === 0)
+          if (!state.hydrated.includes(row.paper_ref))
+            state.hydrated.push(row.paper_ref);
+      });
+      mergeRuntimeSnapshotInput(runtime, state.input);
+      state.identity = indexIdentity(runtime);
+      state.windowReady = indexPageReady(runtime);
+      updateIndexWindow(runtime);
+      rememberIndexPage(runtime);
+      const request = currentSurfaceRequest(runtime, "index");
+      if (request) publishIndex(runtime, request);
+      void hydrateIndex(runtime);
+    }
+  };
+  state.pageLoading = run();
+  try {
+    await state.pageLoading;
+  } finally {
+    if (pageGeneration === state.pageGeneration) state.pageLoading = undefined;
+  }
+}
+
+async function scanIndex(
+  runtime: SynthesisWorkbenchRuntime,
+  locatePage = false,
+  onBatch?: () => void,
+) {
+  const state = runtime.indexState!;
+  const pageGeneration = state.pageGeneration;
+  let cursor = locatePage ? "" : state.scanCursor;
+  let count = locatePage ? 0 : state.count;
+  const client = await getDefaultSynthesisClient();
+  while (
+    indexCurrent(runtime, state) &&
+    isActiveSurface(runtime, "index") &&
+    (!locatePage || pageGeneration === state.pageGeneration)
+  ) {
+    const result = await client.workbench.readSurface({
+      surface: "index",
+      state: toSynthesisWorkbenchReadState(runtime.state, {
+        indexCursor: cursor,
+        indexLimit: 25,
+        indexExpectedBasis: state.basis,
+        indexProjection: "matches",
+      }),
+    });
+    if (
+      !indexCurrent(runtime, state) ||
+      (locatePage && pageGeneration !== state.pageGeneration)
+    )
+      return;
+    if (
+      runtime.snapshotInput?.libraryId &&
+      result.libraryId !== runtime.snapshotInput.libraryId
+    )
+      throw new SynthesisClientError("conflict", "Index library changed", {
+        reason: "basis_mismatch",
+      });
+    const page = result.registry.page;
+    if (!page || (state.basis && page.basis !== state.basis && cursor !== ""))
+      throw new SynthesisClientError("conflict", "Index basis changed", {
+        reason: "basis_mismatch",
+      });
+    state.basis = page.basis;
+    if (!runtime.snapshotInput?.libraryId) {
+      mergeRuntimeSnapshotInput(runtime, { libraryId: result.libraryId });
+      state.identity = indexIdentity(runtime);
+    }
+    if (typeof page.total === "number") state.total = page.total;
+    const projected = toSynthesisUiSnapshotInput(result);
+    state.input = {
+      ...state.input,
+      libraryId: result.libraryId,
+      registry: {
+        ...state.input.registry,
+        cacheStatus: projected.registry?.cacheStatus,
+      },
+    };
+    // Legacy fixtures may include summaries; production scans carry references only.
+    const refs =
+      result.registry.matchedSourceRefs ||
+      result.registry.rows.map((row) => row.paper_ref);
+    const start = state.windowIndex * INDEX_PAGE_SIZE;
+    for (const ref of refs) {
+      if (!locatePage) {
+        const bytes = ref.length * 3 + 8;
+        if (
+          state.directoryComplete &&
+          state.directoryBytes + bytes <= 2 * 1024 * 1024
+        ) {
+          state.refs.push(ref);
+          state.directoryBytes += bytes;
+        } else state.directoryComplete = false;
+      }
+      if (
+        count >= start &&
+        count < start + INDEX_PAGE_SIZE &&
+        !state.pageRefs.includes(ref)
+      )
+        state.pageRefs.push(ref);
+      count++;
+    }
+    if (!locatePage) {
+      state.count = count;
+      state.complete = !page.hasMore;
+      if (page.hasMore && (!page.nextCursor || page.nextCursor === cursor))
+        throw new SynthesisClientError(
+          "internal",
+          "Invalid Index continuation",
+        );
+      state.scanCursor = page.nextCursor;
+    }
+    const inlineRows = (projected.registry?.rows || []).filter((row) =>
+      state.pageRefs.includes(row.paper_ref),
+    );
+    if (inlineRows.length) {
+      const byRef = new Map(
+        (state.input.registry?.rows || []).map((row) => [row.paper_ref, row]),
+      );
+      inlineRows.forEach((row) => byRef.set(row.paper_ref, row));
+      state.input = {
+        ...state.input,
+        registry: {
+          ...state.input.registry,
+          cacheStatus: projected.registry?.cacheStatus,
+          rows: Array.from(byRef.values()),
+        },
+      };
+      inlineRows.forEach((row) => {
+        if (row.references !== undefined || row.reference_count === 0)
+          if (!state.hydrated.includes(row.paper_ref))
+            state.hydrated.push(row.paper_ref);
+      });
+    }
+    if (onBatch) onBatch();
+    else await fillIndexPage(runtime);
+    if (!indexCurrent(runtime, state)) return;
+    state.windowReady = indexPageReady(runtime);
+    if (!state.input.registry?.window || !page.hasMore || inlineRows.length) {
+      updateIndexWindow(runtime);
+      rememberIndexPage(runtime);
+      mergeRuntimeSnapshotInput(runtime, state.input);
+      state.identity = indexIdentity(runtime);
+      const request = currentSurfaceRequest(runtime, "index");
+      if (request) publishIndex(runtime, request);
+    }
+    if (!page.hasMore || (locatePage && count >= start + INDEX_PAGE_SIZE))
+      return;
+    if (!page.nextCursor || page.nextCursor === cursor)
+      throw new SynthesisClientError("internal", "Invalid Index continuation");
+    cursor = page.nextCursor;
+    await yieldToEventLoop();
+  }
+}
+
+function readIndex(
+  runtime: SynthesisWorkbenchRuntime,
+  request: SurfaceRefreshRequestMeta,
+) {
+  const identity = indexIdentity(runtime);
+  const resume = Boolean(
+    runtime.indexState &&
+    indexCurrent(runtime, runtime.indexState) &&
+    !runtime.dirtySurfaces.has("index"),
+  );
+  const cached = !runtime.dirtySurfaces.has("index")
+    ? indexSessions.get(identity)?.entry
+    : undefined;
+  const previousInput = cachedSurfaceInput(runtime, "index")?.input;
+  const generation = resume
+    ? runtime.indexGeneration!
+    : (runtime.indexGeneration || 0) + 1;
+  runtime.indexGeneration = generation;
+  const state: NonNullable<SynthesisWorkbenchRuntime["indexState"]> = resume
+    ? runtime.indexState!
+    : (runtime.indexState = {
+        identity,
+        generation,
+        pending: new Set<string>(),
+        input: cached?.pages.get(0) || {
+          libraryId: runtime.snapshotInput?.libraryId || 0,
+          registry: { rows: [] },
+        },
+        basis: cached?.basis,
+        complete: cached?.complete || false,
+        hydrated: (cached?.pages.get(0)?.registry?.rows || [])
+          .filter(
+            (row) => row.references !== undefined || row.reference_count === 0,
+          )
+          .map((row) => row.paper_ref),
+        refs: cached?.complete ? cached.refs.slice() : [],
+        count: cached?.complete ? cached.count : 0,
+        directoryBytes: cached?.complete ? cached.directoryBytes : 0,
+        directoryComplete: cached?.complete ? cached.directoryComplete : true,
+        pages: cached?.complete
+          ? new Map(cached.pages)
+          : new Map<number, SynthesisUiSnapshotInput>(),
+        windowReady: Boolean(cached?.complete && cached.pages.has(0)),
+        windowIndex: 0,
+        pageGeneration: 0,
+        pageRefs: cached?.complete ? cached.refs.slice(0, INDEX_PAGE_SIZE) : [],
+        queryFailed: false,
+        pageLoading: undefined as Promise<void> | undefined,
+        scanCursor: "",
+        total: cached?.pages.get(0)?.registry?.window?.total ?? undefined,
+      });
+  runtime.dirtySurfaces.delete("index");
+  if (!resume && previousInput?.registry?.rows?.length)
+    state.acceptedInput = previousInput;
+  updateIndexWindow(runtime);
+  publishIndex(runtime, request);
+  if (state.scanLoading) return;
+  const fail = (error: unknown) => {
+    if (indexCurrent(runtime, state)) {
+      indexSessions.delete(state.identity);
+      state.queryFailed = true;
+      if (
+        !state.input.registry?.rows?.length &&
+        (state.acceptedInput || previousInput?.registry)
+      ) {
+        state.input = state.acceptedInput || { ...previousInput! };
+        state.windowIndex = (state.input.registry?.window?.number || 1) - 1;
+        state.acceptedInput = undefined;
+      }
+      state.windowReady = true;
+      updateIndexWindow(runtime);
+      state.input = {
+        ...state.input,
+        registry: {
+          ...state.input.registry,
+          window: { ...state.input.registry!.window!, status: "failed" },
+        },
+      };
+      const activeRequest = currentSurfaceRequest(runtime, "index") || request;
+      if (state.input.registry?.rows?.length || previousInput)
+        publishIndex(runtime, activeRequest);
+      postIndexSurfaceError(runtime, activeRequest, error);
+    }
+  };
+  const run = async () => {
+    const fill = () => {
+      if (state.pageLoading) return;
+      const pageGeneration = state.pageGeneration;
+      void fillIndexPage(runtime).catch((error) => {
+        if (pageGeneration === state.pageGeneration) fail(error);
+      });
+    };
+    if (state.pageRefs.length) fill();
+    try {
+      if (!state.complete) await scanIndex(runtime, false, fill);
+    } catch (error) {
+      if (
+        indexCurrent(runtime, state) &&
+        state.pageRefs.length &&
+        !state.input.registry?.rows?.length &&
+        !(error instanceof SynthesisClientError && error.code === "conflict")
+      ) {
+        // Settle the current page even when counting failed before its first
+        // summaries arrived. A changed basis also invalidates those reads.
+        await fillIndexPage(runtime).catch(fail);
+      }
+      throw error;
+    }
+    if (indexCurrent(runtime, state)) {
+      if (state.pageRefs.length) fill();
+      void hydrateIndex(runtime);
+    }
+  };
+  state.scanLoading = run()
+    .catch(fail)
+    .finally(() => {
+      state.scanLoading = undefined;
+    });
+}
+
+async function navigateIndexWindow(
+  runtime: SynthesisWorkbenchRuntime,
+  payload: Record<string, unknown>,
+) {
+  const state = runtime.indexState;
+  if (
+    !state ||
+    !indexCurrent(runtime, state) ||
+    !state.windowReady ||
+    state.queryFailed ||
+    !state.basis
+  )
+    return;
+  let nextIndex = state.windowIndex;
+  if (payload.direction === "first") nextIndex = 0;
+  else if (payload.direction === "previous") nextIndex--;
+  else if (payload.direction === "next") nextIndex++;
+  else if (payload.direction === "last" && state.complete)
+    nextIndex = Math.max(0, Math.ceil(state.count / INDEX_PAGE_SIZE) - 1);
+  else if (Number.isSafeInteger(payload.page) && state.complete)
+    nextIndex = Number(payload.page) - 1;
+  else return;
+  if (
+    nextIndex < 0 ||
+    nextIndex === state.windowIndex ||
+    (state.complete &&
+      nextIndex >= Math.max(1, Math.ceil(state.count / INDEX_PAGE_SIZE)))
+  )
+    return;
+  const previous = {
+    input: state.input,
+    index: state.windowIndex,
+    refs: state.pageRefs,
+    hydrated: state.hydrated,
+  };
+  state.acceptedInput = previous.input;
+  const request = beginSurfaceRefreshRequest(runtime, "index", true);
+  state.windowIndex = nextIndex;
+  state.pageGeneration++;
+  const pageGeneration = state.pageGeneration;
+  state.pageLoading = undefined;
+  state.windowReady = false;
+  state.pageRefs = state.refs.slice(
+    nextIndex * INDEX_PAGE_SIZE,
+    (nextIndex + 1) * INDEX_PAGE_SIZE,
+  );
+  state.hydrated = [];
+  const cached = state.pages.get(nextIndex);
+  if (cached)
+    state.hydrated = (cached.registry?.rows || [])
+      .filter(
+        (row) => row.references !== undefined || row.reference_count === 0,
+      )
+      .map((row) => row.paper_ref);
+  state.input = cached || {
+    libraryId: previous.input.libraryId,
+    registry: { rows: [], cacheStatus: previous.input.registry?.cacheStatus },
+  };
+  try {
+    if (cached) state.windowReady = true;
+    else {
+      // Keep the accepted page visible until the target produces its first rows.
+      postWorkbenchMessage(runtime, "synthesis:surface", {
+        surface: "index",
+        request,
+        requestId: request.requestId,
+        snapshot: buildSynthesisUiSnapshot(
+          {
+            ...previous.input,
+            registry: {
+              ...previous.input.registry,
+              window: {
+                ...previous.input.registry!.window!,
+                status: "loading",
+              },
+            },
+          },
+          runtime.state,
+        ),
+      });
+      if (
+        state.complete &&
+        !state.directoryComplete &&
+        state.pageRefs.length <
+          Math.min(INDEX_PAGE_SIZE, state.count - nextIndex * INDEX_PAGE_SIZE)
+      )
+        await scanIndex(runtime, true);
+      else await fillIndexPage(runtime);
+    }
+    if (
+      !indexCurrent(runtime, state) ||
+      pageGeneration !== state.pageGeneration
+    )
+      return;
+    runtime.state = {
+      ...runtime.state,
+      registry: { ...runtime.state.registry, expandedSourceRefs: [] },
+    };
+    if (state.windowReady) state.acceptedInput = undefined;
+    updateIndexWindow(runtime);
+    publishIndex(runtime, request);
+  } catch (error) {
+    if (
+      indexCurrent(runtime, state) &&
+      pageGeneration === state.pageGeneration
+    ) {
+      indexSessions.delete(state.identity);
+      state.windowIndex = previous.index;
+      state.pageRefs = previous.refs;
+      state.hydrated = previous.hydrated;
+      state.input = previous.input;
+      state.acceptedInput = undefined;
+      state.windowReady = true;
+      state.queryFailed = true;
+      updateIndexWindow(runtime);
+      state.input = {
+        ...state.input,
+        registry: {
+          ...state.input.registry,
+          window: { ...state.input.registry!.window!, status: "failed" },
+        },
+      };
+      publishIndex(runtime, request);
+      postIndexSurfaceError(runtime, request, error);
+    }
+  }
+}
+
 async function performSurfaceSend(
   runtime: SynthesisWorkbenchRuntime,
   surface: SynthesisWorkbenchSurfaceName,
@@ -1729,6 +3360,14 @@ async function performSurfaceSend(
     });
   }
   try {
+    if (
+      surface === "index" &&
+      refreshFromService &&
+      !runtime.snapshotInputLocked
+    ) {
+      readIndex(runtime, request);
+      return;
+    }
     if (refreshFromService && !runtime.snapshotInputLocked) {
       const client = await getDefaultSynthesisClient();
       const input = toSynthesisUiSnapshotInput(
@@ -1814,9 +3453,7 @@ async function sendSurface(
   }
   const inFlight = runtime.inFlightSurfaceRefreshes[surface];
   if (inFlight) {
-    if (refreshFromService) {
-      runtime.queuedServiceSurfaceRefreshes.add(surface);
-    }
+    runtime.queuedServiceSurfaceRefreshes.add(surface);
     return inFlight;
   }
 
@@ -1862,7 +3499,8 @@ async function sendActiveSurface(
   runtime: SynthesisWorkbenchRuntime,
   options: { refreshFromService?: boolean } = {},
 ) {
-  await sendSurface(runtime, surfaceForTab(runtime.state.selectedTab), options);
+  const surface = surfaceForTab(runtime.state.selectedTab);
+  if (surface) await sendSurface(runtime, surface, options);
 }
 
 function scheduleActiveSurfaceRefresh(
@@ -1870,6 +3508,7 @@ function scheduleActiveSurfaceRefresh(
   options: { refreshFromService?: boolean } = {},
 ) {
   const scheduledSurface = surfaceForTab(runtime.state.selectedTab);
+  if (!scheduledSurface) return;
   globalThis.setTimeout(() => {
     if (!isActiveSurface(runtime, scheduledSurface)) {
       return;
@@ -1885,6 +3524,7 @@ function scheduleActiveSurfaceRefresh(
 async function sendTopicDetail(
   runtime: SynthesisWorkbenchRuntime,
   topicId: string,
+  section?: string,
 ) {
   if (!runtime?.frameWindow) {
     return;
@@ -1911,7 +3551,7 @@ async function sendTopicDetail(
   }
   const result = applySynthesisUiAction(runtime.state, {
     action: "showArtifactReader",
-    payload: { topicId },
+    payload: { topicId, section },
   });
   runtime.state = result.state;
   await sendSurface(runtime, "reader", {
@@ -2681,6 +4321,7 @@ async function recomputeWorkbenchCitationGraphLayout(
       try {
         const result = classifySynthesisWorkbenchGraphMutationResult(
           (await observePublicMaintenanceOperation(
+            runtime,
             client,
             await client.graph.recomputeCitationGraphLayout({
               algorithm: layoutAlgorithm,
@@ -2688,7 +4329,6 @@ async function recomputeWorkbenchCitationGraphLayout(
             }),
             {
               deadlineMs: 130_000,
-              isDisposed: () => Boolean(runtime.cleanedUp),
             },
           )) as SynthesisGraphCommandResult,
         );
@@ -2817,6 +4457,10 @@ function handleAction(
   if (!runtime) {
     return;
   }
+  if (envelope.action === "navigateIndexWindow") {
+    void navigateIndexWindow(runtime, envelope.payload || {});
+    return;
+  }
   if (
     envelope.action === "continueGraphWindow" ||
     envelope.action === "retryGraphWindow"
@@ -2893,6 +4537,8 @@ function handleAction(
     return;
   }
   if (envelope.action === "refresh") {
+    if (runtime.state.selectedTab === "registry")
+      markSurfaceDirty(runtime, "index");
     void sendChrome(runtime, { refreshFromService: true });
     scheduleActiveSurfaceRefresh(runtime, { refreshFromService: true });
     return;
@@ -2919,7 +4565,8 @@ function handleAction(
         : undefined;
     const registryScopeChanged =
       runtime.state.selectedTab === "registry" &&
-      previousState.registry.scope !== runtime.state.registry.scope;
+      surfaceQueryKey(previousState, "index") !==
+        surfaceQueryKey(runtime.state, "index");
     const registryExpandedChanged =
       runtime.state.selectedTab === "registry" &&
       Boolean(registryFilters && "expandedSourceRefs" in registryFilters) &&
@@ -2930,6 +4577,22 @@ function handleAction(
       envelope.payload &&
       typeof envelope.payload === "object" &&
       "reviews" in envelope.payload;
+    if (registryScopeChanged) {
+      runtime.indexGeneration = (runtime.indexGeneration || 0) + 1;
+      runtime.state = {
+        ...runtime.state,
+        registry: { ...runtime.state.registry, expandedSourceRefs: [] },
+      };
+    }
+    if (
+      registryExpandedChanged &&
+      !registryScopeChanged &&
+      !runtime.snapshotInputLocked
+    ) {
+      void hydrateIndex(runtime);
+      void sendActiveSurface(runtime, { refreshFromService: false });
+      return;
+    }
     void sendActiveSurface(runtime, {
       refreshFromService:
         reviewsFilterChanged || registryScopeChanged || registryExpandedChanged,
@@ -2942,10 +4605,17 @@ function handleAction(
     });
   }
   if (result.hostCommand?.command === "runSynthesizeTopic") {
-    runWorkbenchCommandOnce(runtime, "runSynthesizeTopic", {}, () =>
-      runCreateTopicSynthesisFromWorkbench({
-        hostWindow: runtime.window,
-      }),
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    const plannedTopicId = String(commandArgs.plannedTopicId || "").trim();
+    runWorkbenchCommandOnce(
+      runtime,
+      "runSynthesizeTopic",
+      plannedTopicId ? { plannedTopicId } : {},
+      () =>
+        runCreateTopicSynthesisFromWorkbench({
+          hostWindow: runtime.window,
+          ...(plannedTopicId ? { plannedTopicId } : {}),
+        }),
     );
     return;
   }
@@ -3025,6 +4695,7 @@ function handleAction(
         const client = await getDefaultSynthesisClient();
         return classifySynthesisWorkbenchGraphMutationResult(
           (await observePublicMaintenanceOperation(
+            runtime,
             client,
             await client.graph.rebuildCitationGraphCacheNow(),
           )) as SynthesisGraphCommandResult,
@@ -3045,6 +4716,7 @@ function handleAction(
         const client = await getDefaultSynthesisClient();
         return classifySynthesisWorkbenchGraphMutationResult(
           (await observePublicMaintenanceOperation(
+            runtime,
             client,
             await client.graph.refreshCitationGraphCacheIncrementalNow(),
           )) as SynthesisGraphCommandResult,
@@ -3063,6 +4735,7 @@ function handleAction(
         const client = await getDefaultSynthesisClient();
         return classifySynthesisWorkbenchGraphMutationResult(
           (await observePublicMaintenanceOperation(
+            runtime,
             client,
             await client.graph.retryCitationGraphCacheRebuild(),
           )) as SynthesisGraphCommandResult,
@@ -3087,12 +4760,20 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.tags.rebuildTagVocabularyIndex(),
         );
       },
       { deferStart: true },
     );
+    return;
+  }
+  if (result.hostCommand?.command === "auditConceptAliases") {
+    runWorkbenchCommandOnce(runtime, "auditConceptAliases", {}, async () => {
+      const client = await getDefaultSynthesisClient();
+      return client.concepts.auditConceptAliases();
+    });
     return;
   }
   if (result.hostCommand?.command === "rebuildConceptKbIndex") {
@@ -3103,6 +4784,7 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.concepts.rebuildConceptKbIndex(),
         );
@@ -3119,6 +4801,7 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.topicGraph.rebuildTopicGraphIndex(),
         );
@@ -3282,6 +4965,7 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.references.refreshReferenceSidecarNow(),
         ).then(failOnDiagnostic);
@@ -3298,6 +4982,7 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.references.retryReferenceSidecarRefresh(),
         ).then(failOnDiagnostic);
@@ -3313,6 +4998,7 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.references.runAdvancedReferenceMatchingNow(),
         ).then(failOnDiagnostic);
@@ -3329,6 +5015,7 @@ function handleAction(
       async () => {
         const client = await getDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.references.retryAdvancedReferenceMatching(),
         ).then(failOnDiagnostic);
@@ -3614,6 +5301,7 @@ function handleAction(
       async () => {
         const client = await getFreshDefaultSynthesisClient();
         return observePublicMaintenanceOperation(
+          runtime,
           client,
           await client.sync.webDav.runNow(),
         ).then(failOnSyncFailureState);
@@ -3640,6 +5328,7 @@ function handleAction(
     runWorkbenchCommandOnce(runtime, "retryWebDavSync", {}, async () => {
       const client = await getFreshDefaultSynthesisClient();
       return observePublicMaintenanceOperation(
+        runtime,
         client,
         await client.sync.webDav.retry(),
       ).then(failOnSyncFailureState);
@@ -3875,7 +5564,9 @@ function handleAction(
   if (result.hostCommand?.command === "openTopicArtifact") {
     const commandArgs = commandArgsFromPayload(envelope.payload);
     const topicId = String(commandArgs.topicId || "").trim();
-    void sendTopicDetail(runtime, topicId).catch((error) =>
+    const section =
+      typeof commandArgs.section === "string" ? commandArgs.section : undefined;
+    void sendTopicDetail(runtime, topicId, section).catch((error) =>
       reportWorkbenchError(error, runtime.window),
     );
     return;
@@ -3937,6 +5628,223 @@ function handleAction(
     );
     return;
   }
+  if (
+    result.hostCommand?.command === "retrievalSemanticSearch" ||
+    result.hostCommand?.command === "retrievalBrowseIndex" ||
+    result.hostCommand?.command === "retrievalReadFragments"
+  ) {
+    const operation =
+      result.hostCommand.command === "retrievalSemanticSearch"
+        ? "search"
+        : result.hostCommand.command === "retrievalBrowseIndex"
+          ? "browse"
+          : "fragments";
+    void readRetrievalExplorer(
+      runtime,
+      operation,
+      commandArgsFromPayload(envelope.payload),
+    );
+    return;
+  }
+  if (result.hostCommand?.command === "retrievalSaveSettings") {
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    runWorkbenchCommandOnce(
+      runtime,
+      "retrievalSaveSettings",
+      {},
+      async () => {
+        const existing = getSynthesisEmbeddingPrefsConfig();
+        const connectionInput = retrievalRecord(commandArgs.connection);
+        const hasConnectionInput = Object.keys(connectionInput).length > 0;
+        const removeConnectionId = retrievalString(
+          commandArgs.removeConnectionId,
+        );
+        const connectionId =
+          retrievalString(connectionInput.id) || createRetrievalConnectionId();
+        const dimensions = Math.floor(Number(connectionInput.dimensions));
+        const connection = {
+          ...connectionInput,
+          id: connectionId,
+          name: retrievalString(connectionInput.name),
+          protocol:
+            connectionInput.protocol as SynthesisRetrievalConnection["protocol"],
+          baseUrl: retrievalString(connectionInput.baseUrl),
+          modelId: retrievalString(connectionInput.modelId),
+          queryPrefix: String(connectionInput.queryPrefix || ""),
+          documentPrefix: String(connectionInput.documentPrefix || ""),
+          ...(Number.isFinite(dimensions) && dimensions > 0
+            ? { dimensions }
+            : {}),
+        };
+        const connections = existing.connections
+          .map((entry) => ({ ...entry }))
+          .filter(
+            (entry) =>
+              entry.id !== connectionId && entry.id !== removeConnectionId,
+          );
+        if (hasConnectionInput) connections.push(connection);
+        const pendingScope =
+          commandArgs.scope && typeof commandArgs.scope === "object"
+            ? (commandArgs.scope as SynthesisRetrievalScope)
+            : existing.pendingScope;
+        const fallbackConnectionIds = (
+          Array.isArray(commandArgs.fallbackConnectionIds)
+            ? commandArgs.fallbackConnectionIds.map((entry) => String(entry))
+            : existing.fallbackConnectionIds
+        ).filter((id) => connections.some((entry) => entry.id === id));
+        // An explicit null clears the primary selection, a string selects one,
+        // and an absent value keeps the current selection. A primary that was
+        // removed by this save cannot stay selected.
+        const requestedPrimary =
+          commandArgs.primaryConnectionId === null
+            ? null
+            : typeof commandArgs.primaryConnectionId === "string"
+              ? commandArgs.primaryConnectionId
+              : existing.primaryConnectionId;
+        const primaryConnectionId =
+          requestedPrimary !== null &&
+          requestedPrimary === existing.primaryConnectionId &&
+          !connections.some((entry) => entry.id === requestedPrimary)
+            ? null
+            : requestedPrimary;
+        const saved = await submitSynthesisEmbeddingSettings({
+          ...(hasConnectionInput ? { connection } : {}),
+          ...(removeConnectionId ? { removeConnectionId } : {}),
+          ...(hasConnectionInput && retrievalString(commandArgs.secret)
+            ? { credential: retrievalString(commandArgs.secret) }
+            : {}),
+          ...(typeof commandArgs.enabled === "boolean"
+            ? { enabled: commandArgs.enabled }
+            : {}),
+          primaryConnectionId,
+          fallbackConnectionIds,
+          pendingScope,
+        });
+        if (saved.ok === false) {
+          throw new Error(firstSyncDiagnosticMessage(saved.diagnostics));
+        }
+      },
+      { refreshFromService: false },
+    );
+    return;
+  }
+  if (result.hostCommand?.command === "retrievalTestConnection") {
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    const connectionId = retrievalString(
+      commandArgs.connectionId || commandArgs.connection_id,
+    );
+    runWorkbenchCommandOnce(
+      runtime,
+      "retrievalTestConnection",
+      { connectionId },
+      async () => {
+        if (!connectionId) {
+          throw new Error(
+            "A connection identity is required to test embeddings.",
+          );
+        }
+        const { settings } = getSynthesisRetrievalPorts();
+        const result = await settings.test({ connectionId });
+        if (!result.ok) {
+          throw new Error(firstSyncDiagnosticMessage(result.diagnostics));
+        }
+      },
+    );
+    return;
+  }
+  if (
+    result.hostCommand?.command === "retrievalBuildIndex" ||
+    result.hostCommand?.command === "retrievalRebuildIndex" ||
+    result.hostCommand?.command === "retrievalUpdateIndex"
+  ) {
+    const command = result.hostCommand.command;
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    runWorkbenchCommandOnce(runtime, command, {}, async () => {
+      const request = retrievalMaintenanceRequest(commandArgs);
+      if (!request)
+        throw new Error("Select an index scope and embedding model.");
+      await runRetrievalMaintenance(
+        runtime,
+        command === "retrievalBuildIndex"
+          ? "build"
+          : command === "retrievalRebuildIndex"
+            ? "rebuild"
+            : "update",
+        request,
+      );
+    });
+    return;
+  }
+  if (
+    result.hostCommand?.command === "retrievalCancelIndex" ||
+    result.hostCommand?.command === "retrievalRetryIndex" ||
+    result.hostCommand?.command === "retrievalContinueIndex"
+  ) {
+    const command = result.hostCommand.command;
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    const operationId = retrievalString(
+      commandArgs.operationId || commandArgs.operation_id,
+    );
+    if (!operationId) {
+      void sendChrome(runtime, { refreshFromService: false });
+      return;
+    }
+    const retryKey =
+      retrievalString(commandArgs.retryKey || commandArgs.retry_key) ||
+      undefined;
+    runWorkbenchCommandOnce(runtime, command, { operationId }, () =>
+      controlRetrievalOperation(
+        runtime,
+        command === "retrievalCancelIndex"
+          ? "cancel"
+          : command === "retrievalRetryIndex"
+            ? "retry"
+            : "continue",
+        operationId,
+        retryKey,
+      ),
+    );
+    return;
+  }
+  if (result.hostCommand?.command === "retrievalCleanupIndex") {
+    runWorkbenchCommandOnce(runtime, "retrievalCleanupIndex", {}, () =>
+      runRetrievalCleanup(runtime),
+    );
+    return;
+  }
+  if (result.hostCommand?.command === "retrievalRecommendSimilar") {
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    const seedRef = retrievalString(
+      commandArgs.paper_ref || commandArgs.paperRef,
+    );
+    runWorkbenchCommandOnce(
+      runtime,
+      "retrievalRecommendSimilar",
+      { paperRef: seedRef },
+      async () => {
+        const paperRef = canonicalPortablePaperRef(seedRef);
+        if (!paperRef) {
+          throw new Error(
+            "Similarity requires a canonical libraryId:itemKey paper reference.",
+          );
+        }
+        const limit = Number(commandArgs.limit);
+        const { retrieval } = getSynthesisRetrievalPorts();
+        const result = await retrieval.recommend({
+          paperRef,
+          ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+        });
+        postWorkbenchMessage(runtime, "synthesis:retrieval-similarity", {
+          requestId: ++runtime.surfaceRequestSeq,
+          seedRef,
+          result,
+        });
+      },
+      { refreshFromService: false },
+    );
+    return;
+  }
+
   if (result.hostCommand?.command === "deleteTopicArtifact") {
     const commandArgs = commandArgsFromPayload(envelope.payload);
     const topicId = String(commandArgs.topicId || "").trim();
@@ -4013,6 +5921,11 @@ function handleAction(
 function surfacesInvalidatedByCommand(
   command: SynthesisUiActionOperation["command"],
 ): SynthesisWorkbenchSurfaceName[] {
+  if (command === "retrievalRecommendSimilar") {
+    // A per-paper reader read delivers its result through its own message
+    // channel; refreshing the reader surface here would reset the open drawer.
+    return [];
+  }
   if (command === "runRegistryItemWorkflow") {
     return ["index"];
   }
@@ -4063,6 +5976,7 @@ function surfacesInvalidatedByCommand(
   }
   if (
     command === "rebuildConceptKbIndex" ||
+    command === "auditConceptAliases" ||
     command === "deleteConceptEntry" ||
     command === "updateConceptDisplayText" ||
     command === "applyConceptReviewAction"
@@ -4088,7 +6002,20 @@ function surfacesInvalidatedByCommand(
   ) {
     return ["home", "topics"];
   }
-  return [surfaceForTab(createDefaultSynthesisUiState().selectedTab)];
+  if (
+    command === "retrievalSaveSettings" ||
+    command === "retrievalTestConnection" ||
+    command === "retrievalBuildIndex" ||
+    command === "retrievalRebuildIndex" ||
+    command === "retrievalUpdateIndex" ||
+    command === "retrievalCancelIndex" ||
+    command === "retrievalRetryIndex" ||
+    command === "retrievalContinueIndex" ||
+    command === "retrievalCleanupIndex"
+  ) {
+    return ["home"];
+  }
+  return ["home"];
 }
 
 function shouldRefreshGraphLayoutForAction(
@@ -4150,6 +6077,8 @@ function cleanupSynthesisRuntime(runtime: SynthesisWorkbenchRuntime) {
   }
   runtime.cleanedUp = true;
   runtime.chromeReadRevision += 1;
+  releaseSynthesisServiceReadinessWaiters(runtime);
+  runtime.commandProgressUnavailableRetryAt = 0;
   runtime.queuedChromeRefresh = false;
   runtime.queuedServiceChromeRefresh = false;
   runtime.graphGeneration += 1;
@@ -4321,8 +6250,6 @@ export async function mountSynthesisWorkbenchRuntime(args: {
     args.root.removeChild(args.root.firstChild);
   }
   args.root.appendChild(frame);
-  const initialSnapshotInput =
-    args.snapshotInput || prewarmedSynthesisSnapshotInput;
   const runtime: SynthesisWorkbenchRuntime = {
     tabId: SYNTHESIS_WORKBENCH_EMBEDDED_ID,
     window: args.chromeWindow,
@@ -4333,7 +6260,7 @@ export async function mountSynthesisWorkbenchRuntime(args: {
     handshakeSuccessCount: 0,
     handshakeComplete: false,
     state: createDefaultSynthesisUiState(),
-    snapshotInput: initialSnapshotInput,
+    snapshotInput: initialSnapshotInput(args.snapshotInput),
     snapshotInputLocked: Boolean(args.snapshotInput),
     surfaceInputs: {},
     dirtySurfaces: new Set(),
@@ -4349,6 +6276,8 @@ export async function mountSynthesisWorkbenchRuntime(args: {
     actionWarnings: [],
     graphGeneration: 0,
     graphLayoutRefreshes: new Map(),
+    serviceReadiness: "unknown",
+    serviceReadinessWaiters: new Set(),
   };
   registerSynthesisWorkbenchRuntime(runtime);
   attachWorkbenchBridge(runtime);
@@ -4356,6 +6285,8 @@ export async function mountSynthesisWorkbenchRuntime(args: {
   scheduleWorkbenchHandshake(runtime);
   return {
     refresh: async () => {
+      if (runtime.state.selectedTab === "registry")
+        markSurfaceDirty(runtime, "index");
       await sendChrome(runtime, { refreshFromService: true });
       await sendActiveSurface(runtime, { refreshFromService: true });
     },
@@ -4404,8 +6335,6 @@ export async function openSynthesisWorkbenchTab(
     );
   }
   container.appendChild(frame);
-  const initialSnapshotInput =
-    args.snapshotInput || prewarmedSynthesisSnapshotInput;
   const runtime: SynthesisWorkbenchRuntime = {
     tabId: SYNTHESIS_WORKBENCH_TAB_ID,
     window: hostWindow,
@@ -4416,7 +6345,7 @@ export async function openSynthesisWorkbenchTab(
     handshakeSuccessCount: 0,
     handshakeComplete: false,
     state: createDefaultSynthesisUiState(),
-    snapshotInput: initialSnapshotInput,
+    snapshotInput: initialSnapshotInput(args.snapshotInput),
     snapshotInputLocked: Boolean(args.snapshotInput),
     surfaceInputs: {},
     dirtySurfaces: new Set(),
@@ -4432,6 +6361,8 @@ export async function openSynthesisWorkbenchTab(
     actionWarnings: [],
     graphGeneration: 0,
     graphLayoutRefreshes: new Map(),
+    serviceReadiness: "unknown",
+    serviceReadinessWaiters: new Set(),
   };
   synthesisWorkbenchTab = runtime;
   registerSynthesisWorkbenchRuntime(runtime);
@@ -4443,6 +6374,10 @@ export async function openSynthesisWorkbenchTab(
 
 export async function resetSynthesisWorkbenchTabRuntimeForTests() {
   cleanupSynthesisWorkbenchTab();
+  indexSessions.clear();
+  prewarmedSynthesisSnapshotInput = undefined;
+  sidecarStatusSubscriberOverride = undefined;
+  synthesisUnavailableRetryMs = SYNTHESIS_WORKBENCH_UNAVAILABLE_RETRY_MS;
 }
 
 async function publishSynthesisWorkbenchPrewarmPhase(

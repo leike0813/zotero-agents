@@ -11,15 +11,18 @@ import {
   type SynthesisSidecarObservationEvent,
 } from "../../../../packages/synthesis-contracts/src";
 import { timingSafeEqualString } from "../../../utils/timingSafeEqual";
+import type { CancellationSignal } from "../../../utils/wait";
 import {
   createSynthesisSidecarTraceContext,
   recordSynthesisSidecarTraceEvent,
 } from "../sidecar/synthesisSidecarTrace";
 
 type HandlerContext = {
+  recordQueueWait?: (ms: number) => void;
   requestId: string;
   operationId: string;
   deadlineAtMs: number;
+  signal?: CancellationSignal;
 };
 
 export type SynthesisReverseHostHandler<
@@ -51,6 +54,7 @@ type BrokerOptions = {
 type DispatchInput = {
   authorizationToken: string;
   call: unknown;
+  signal?: CancellationSignal;
 };
 
 type EffectResult = {
@@ -59,6 +63,8 @@ type EffectResult = {
 };
 
 const textEncoder = new TextEncoder();
+// Rust and JavaScript clocks can differ by one Windows wall-clock tick.
+const WALL_CLOCK_TOLERANCE_MS = 16;
 
 function diagnosticToken(value: unknown) {
   const token = typeof value === "string" ? value : "";
@@ -108,8 +114,13 @@ export function createSynthesisReverseHostBroker(options: BrokerOptions) {
     Promise<SynthesisReverseHostResult<SynthesisReverseHostCapability>>
   >();
 
-  async function execute(call: SynthesisReverseHostCall) {
+  async function execute(
+    call: SynthesisReverseHostCall,
+    deadlineAtMs: number,
+    signal?: CancellationSignal,
+  ) {
     const startedAt = options.now();
+    let queueWaitMs = 0;
     const trace = createSynthesisSidecarTraceContext({ parent: call.trace });
     const record = (
       event: Parameters<typeof recordSynthesisSidecarTraceEvent>[0],
@@ -138,7 +149,15 @@ export function createSynthesisReverseHostBroker(options: BrokerOptions) {
         await handler(call.payload, {
           requestId: call.requestId,
           operationId: call.operationId,
-          deadlineAtMs: call.deadlineAtMs,
+          deadlineAtMs,
+          ...(call.capability === "retrieval.embedding.encode"
+            ? {
+                recordQueueWait: (ms: number) => {
+                  queueWaitMs += ms;
+                },
+              }
+            : {}),
+          ...(signal ? { signal } : {}),
         }),
         call.payload,
       );
@@ -151,6 +170,7 @@ export function createSynthesisReverseHostBroker(options: BrokerOptions) {
         identities: { capability: call.capability },
         metrics: {
           durationMs: Math.max(0, options.now() - startedAt),
+          ...(queueWaitMs ? { queueWaitMs } : {}),
           responseBytes: textEncoder.encode(JSON.stringify(result)).byteLength,
         },
       });
@@ -186,7 +206,10 @@ export function createSynthesisReverseHostBroker(options: BrokerOptions) {
           capability: call.capability,
           ...(reason ? { reason } : {}),
         },
-        metrics: { durationMs: Math.max(0, options.now() - startedAt) },
+        metrics: {
+          durationMs: Math.max(0, options.now() - startedAt),
+          ...(queueWaitMs ? { queueWaitMs } : {}),
+        },
       });
       throw error;
     }
@@ -218,18 +241,20 @@ export function createSynthesisReverseHostBroker(options: BrokerOptions) {
       failure("unavailable", "reverse_host_stale_instance");
     }
     const now = options.now();
+    const maximumDeadlineAtMs =
+      now + synthesisReverseHostCallTimeoutMs(call.capability);
     if (
       call.deadlineAtMs <= now ||
-      call.deadlineAtMs >
-        now + synthesisReverseHostCallTimeoutMs(call.capability)
+      call.deadlineAtMs > maximumDeadlineAtMs + WALL_CLOCK_TOLERANCE_MS
     ) {
       failure("timeout", "reverse_host_deadline_invalid");
     }
+    const deadlineAtMs = Math.min(call.deadlineAtMs, maximumDeadlineAtMs);
     if (!options.isHostConnected()) {
       failure("unavailable", "reverse_host_disconnected");
     }
     if (!isEffect(call.capability)) {
-      return execute(call);
+      return execute(call, deadlineAtMs, input.signal);
     }
 
     const identity = callIdentity(call);
@@ -244,7 +269,7 @@ export function createSynthesisReverseHostBroker(options: BrokerOptions) {
     if (inFlight) {
       return inFlight;
     }
-    const operation = execute(call)
+    const operation = execute(call, deadlineAtMs)
       .then((result) => {
         completedEffects.set(call.operationId, {
           callIdentity: identity,

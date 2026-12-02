@@ -34,6 +34,7 @@ import { appendRuntimeLog } from "../../runtimeLogManager";
 import { SYNTHESIS_REPOSITORY_FOUNDATION_SCHEMA_VERSION } from "../../../../packages/synthesis-contracts/src/schemaVersion";
 import {
   createSynthesisProductionSidecarControlClient,
+  normalizeSynthesisSidecarControlFailure,
   type SynthesisProductionSidecarControlConnection,
 } from "./synthesisSidecarControlClient";
 import {
@@ -145,9 +146,13 @@ type Session = {
   connection?: SynthesisProductionSidecarControlConnection;
   proc?: SidecarProcess;
   closed?: Promise<void>;
+  exited?: boolean;
   stderrDrain?: Promise<void>;
+  retiring?: boolean;
+  teardown?: Promise<void>;
   stableFailureCode?: string;
   exitCode?: number | null;
+  healthCheck?: Promise<void>;
   stdoutTail: string;
   stderrTail: string;
   stdoutLineBuffer: string;
@@ -333,6 +338,7 @@ function recordSidecarLaunchFailure(args: {
   lastFailureCode: string;
   restartCount: number;
   exitCode: number | null;
+  controlFailureCode?: string;
   failure?: SynthesisSidecarLaunchFailure;
 }) {
   const classification = launchFailureClassification(args.failure);
@@ -349,6 +355,9 @@ function recordSidecarLaunchFailure(args: {
       lastFailureCode: args.lastFailureCode,
       restartCount: args.restartCount,
       exitCode: args.exitCode,
+      ...(args.controlFailureCode
+        ? { controlFailureCode: args.controlFailureCode }
+        : {}),
       ...classification,
     },
   });
@@ -370,6 +379,12 @@ export function parseNativeDiagnosticEvent(
   } catch {
     return undefined;
   }
+  return narrowNativeDiagnosticEvent(value);
+}
+
+function narrowNativeDiagnosticEvent(
+  value: unknown,
+): SynthesisSidecarObservationEvent | undefined {
   try {
     const event = rebuildSynthesisSidecarObservationEvent(value);
     return event.source === "rust-sidecar" || event.source === "child-worker"
@@ -383,6 +398,45 @@ export function parseNativeDiagnosticEvent(
 export function parseNativeStableFailureCode(source: string) {
   const match = source.trim().match(/^([a-z][a-z0-9_.-]{0,127})(?::|$)/);
   return match?.[1];
+}
+
+function recordNativeRetrievalMaintenanceFailure(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return;
+  }
+  const { schema, capability, operationId, status, code } = value as Record<
+    string,
+    unknown
+  >;
+  if (
+    schema !== "synthesis-maintenance-failure.v1" ||
+    Object.keys(value).length !== 5 ||
+    typeof capability !== "string" ||
+    !/^client\.(build|rebuild|update|cleanup)RetrievalIndex$/.test(
+      capability,
+    ) ||
+    typeof operationId !== "string" ||
+    !/^maintenance:[A-Za-z]+:[0-9a-f]{24}$/.test(operationId) ||
+    (!operationId.startsWith("maintenance:retry:") &&
+      !operationId.startsWith(
+        `maintenance:${capability.slice("client.".length)}:`,
+      )) ||
+    (status !== "failed" && status !== "timed_out") ||
+    typeof code !== "string" ||
+    !/^[a-z][a-z0-9_.-]{0,127}$/.test(code)
+  ) {
+    return;
+  }
+  appendRuntimeLog({
+    level: "error",
+    scope: "system",
+    component: "synthesis-sidecar-business",
+    operation: capability,
+    phase: "maintenance-terminal",
+    stage: "failed",
+    message: `Synthesis maintenance ${status === "timed_out" ? "timed out" : "failed"} (${code})`,
+    details: { operationId, semanticStatus: status, errorCode: code },
+  });
 }
 
 function waitForPromise(promise: Promise<unknown>, timeoutMs: number) {
@@ -518,14 +572,19 @@ export function createSynthesisProductionRuntimeSupervisor(
       const lines = source.split(/\r?\n/);
       current[bufferKey] = lines.pop()?.slice(-DIAGNOSTIC_TAIL_LIMIT) || "";
       for (const line of lines) {
-        const event =
-          kind === "stderr" ? parseNativeDiagnosticEvent(line) : undefined;
+        if (kind !== "stderr") continue;
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          current.stableFailureCode ||= parseNativeStableFailureCode(line);
+          continue;
+        }
+        recordNativeRetrievalMaintenanceFailure(value);
+        const event = narrowNativeDiagnosticEvent(value);
         if (event) {
           retainSynthesisSidecarNativeTraceEvent(event);
           options.recordTraceEvent?.(event);
-        }
-        if (kind === "stderr") {
-          current.stableFailureCode ||= parseNativeStableFailureCode(line);
         }
       }
       await yieldToEventLoop();
@@ -553,7 +612,7 @@ export function createSynthesisProductionRuntimeSupervisor(
     }
   };
 
-  const cleanupSession = async (current: Session) => {
+  const cleanupSession = async (current: Pick<Session, "paths">) => {
     const removed = await removeRuntimePath(current.paths.sessionRoot).catch(
       () => false,
     );
@@ -565,6 +624,26 @@ export function createSynthesisProductionRuntimeSupervisor(
         `[system-e2e] sidecar session cleanup left ${current.paths.sessionRoot}`,
       );
     }
+  };
+
+  const ownsSession = (current: Session, launchGeneration: number) =>
+    launchGeneration === generation &&
+    session === current &&
+    !current.retiring &&
+    !controlledStop;
+
+  const retireSession = (current: Session) => {
+    current.retiring = true;
+    // A spawn that returns after stop still needs its own process teardown.
+    if (!current.proc) return cleanupSession(current);
+    current.teardown ||= Promise.resolve().then(async () => {
+      try {
+        await stopProcess(current);
+      } finally {
+        await cleanupSession(current);
+      }
+    });
+    return current.teardown;
   };
 
   // A deterministic failure is the same failure on every attempt, so retrying
@@ -594,21 +673,36 @@ export function createSynthesisProductionRuntimeSupervisor(
     current: Session | null,
     launchGeneration = generation,
     failure?: SynthesisSidecarLaunchFailure,
+    controlFailureCode?: string,
   ) => {
-    if (launchGeneration !== generation) {
+    if (
+      launchGeneration !== generation ||
+      controlledStop ||
+      session !== current ||
+      current?.retiring
+    ) {
       return;
     }
+    if (current) current.retiring = true;
     clearTimers();
+    if (snapshot.status === "ready") {
+      publish({
+        status: "unavailable",
+        recoveryState: "none",
+        reasonCode: code,
+      });
+    }
     if (current) {
-      await stopProcess(current);
-      await cleanupSession(current);
+      await retireSession(current);
     }
-    if (session === current) {
-      session = null;
-    }
-    if (controlledStop) {
+    if (
+      launchGeneration !== generation ||
+      controlledStop ||
+      session !== current
+    ) {
       return;
     }
+    session = null;
     const terminal = classifyTerminal(code);
     const restartCount = terminal
       ? snapshot.restartCount
@@ -630,6 +724,7 @@ export function createSynthesisProductionRuntimeSupervisor(
         lastFailureCode: code,
         restartCount,
         exitCode: current?.exitCode ?? null,
+        controlFailureCode,
         ...(failure ? { failure } : {}),
       });
       return;
@@ -659,11 +754,15 @@ export function createSynthesisProductionRuntimeSupervisor(
         attemptBudget: restartDelaysMs.length,
         nextRestartAt: new Date(restartAt).toISOString(),
         exitCode: current?.exitCode ?? null,
+        ...(controlFailureCode ? { controlFailureCode } : {}),
         ...launchFailureClassification(failure),
       },
     });
-    restartTimer = setTimer(
+    if (launchGeneration !== generation || controlledStop || session !== null)
+      return;
+    const timer = setTimer(
       () => {
+        if (restartTimer !== timer) return;
         restartTimer = null;
         if (launchGeneration === generation && !controlledStop) {
           void launch(launchGeneration);
@@ -671,6 +770,7 @@ export function createSynthesisProductionRuntimeSupervisor(
       },
       Math.max(0, restartAt - now()),
     );
+    restartTimer = timer;
   };
 
   const waitForDiscovery = async (current: Session) => {
@@ -710,29 +810,86 @@ export function createSynthesisProductionRuntimeSupervisor(
   };
 
   const scheduleHealth = (current: Session) => {
-    if (healthIntervalMs <= 0 || controlledStop || session !== current) {
+    const launchGeneration = generation;
+    if (healthIntervalMs <= 0 || !ownsSession(current, launchGeneration)) {
       return;
     }
-    healthTimer = setTimer(async () => {
-      healthTimer = null;
-      if (!current.connection || controlledStop || session !== current) {
+    const timer = setTimer(() => {
+      if (healthTimer !== timer) return;
+      if (!current.connection || !ownsSession(current, launchGeneration)) {
         return;
       }
-      try {
-        const health = await controlClient.health(current.connection);
-        publish({
-          ...narrowSynthesisSidecarHealth(health),
-          healthObservedAt: new Date(now()).toISOString(),
-        });
-        if (health.computePool.state === "degraded") {
-          await fail("sidecar_compute_pool_degraded", current);
+      healthTimer = null;
+      void checkHealth(current, launchGeneration).then(() => {
+        if (ownsSession(current, launchGeneration)) scheduleHealth(current);
+      });
+    }, healthIntervalMs);
+    healthTimer = timer;
+  };
+
+  const checkHealth = (current: Session, launchGeneration: number) => {
+    if (current.healthCheck) return current.healthCheck;
+    const check = (async () => {
+      if (!current.connection || !ownsSession(current, launchGeneration)) {
+        return;
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!ownsSession(current, launchGeneration)) return;
+        if (current.exited) {
+          await fail("sidecar_process_exited", current, launchGeneration);
           return;
         }
-        scheduleHealth(current);
-      } catch {
-        await fail("sidecar_health_failed", current);
+        try {
+          const health = await controlClient.health(current.connection);
+          if (!ownsSession(current, launchGeneration)) return;
+          if (current.exited) {
+            await fail("sidecar_process_exited", current, launchGeneration);
+            return;
+          }
+          publish({
+            ...narrowSynthesisSidecarHealth(health),
+            healthObservedAt: new Date(now()).toISOString(),
+          });
+          if (health.computePool.state === "degraded") {
+            await fail(
+              "sidecar_compute_pool_degraded",
+              current,
+              launchGeneration,
+            );
+          }
+          return;
+        } catch (error) {
+          if (!ownsSession(current, launchGeneration)) return;
+          if (current.exited) {
+            await fail("sidecar_process_exited", current, launchGeneration);
+            return;
+          }
+          const code = normalizeSynthesisSidecarControlFailure(error);
+          const identityMismatch = code.includes("identity_mismatch");
+          const transient =
+            code === "sidecar_control_timeout" ||
+            error instanceof TypeError ||
+            /(?:transport|network|fetch|connection|connect|socket|timed_out|timeout)/i.test(
+              code,
+            );
+          if (attempt === 0 && transient) continue;
+          await fail(
+            identityMismatch
+              ? "sidecar_health_identity_mismatch"
+              : "sidecar_health_failed",
+            current,
+            launchGeneration,
+            undefined,
+            code,
+          );
+          return;
+        }
       }
-    }, healthIntervalMs);
+    })().finally(() => {
+      if (current.healthCheck === check) current.healthCheck = undefined;
+    });
+    current.healthCheck = check;
+    return check;
   };
 
   async function launch(launchGeneration = generation) {
@@ -748,6 +905,9 @@ export function createSynthesisProductionRuntimeSupervisor(
       nextRestartAt: undefined,
     });
     let current: Session | null = null;
+    let launchPaths:
+      | ReturnType<typeof getSynthesisSidecarLifecyclePaths>
+      | undefined;
     let launchStep: SynthesisSidecarLaunchStep = "profile";
     let attemptedPathLength: number | undefined;
     try {
@@ -758,12 +918,14 @@ export function createSynthesisProductionRuntimeSupervisor(
         options.profilePath || resolveProfilePath(),
       );
       const profileId = await hashText(profilePath);
+      if (launchGeneration !== generation || controlledStop) return;
       const supervisorInstanceId = `sup-${randomHex(16)}`;
       const paths = getSynthesisSidecarLifecyclePaths({
         runtimeRoot,
         profileId,
         supervisorInstanceId,
       });
+      launchPaths = paths;
       launchStep = "runtime-directory";
       attemptedPathLength = paths.sessionRoot.length;
       await ensureRuntimeDirectory(paths.sessionRoot);
@@ -771,6 +933,10 @@ export function createSynthesisProductionRuntimeSupervisor(
       attemptedPathLength = undefined;
       const install =
         options.resolvedInstall ?? (await installer.ensureInstalled());
+      if (launchGeneration !== generation || controlledStop) {
+        await cleanupSession({ paths });
+        return;
+      }
       validateInstall(install);
       current = {
         paths,
@@ -813,6 +979,10 @@ export function createSynthesisProductionRuntimeSupervisor(
         lifecycleToken: randomHex(32),
         port: 0,
       });
+      if (!ownsSession(current, launchGeneration)) {
+        await retireSession(current);
+        return;
+      }
       launchStep = "config-write";
       attemptedPathLength = paths.configPath.length;
       if (isSystemE2ELaunchFaultArmed()) {
@@ -826,6 +996,10 @@ export function createSynthesisProductionRuntimeSupervisor(
         paths.configPath,
         `${JSON.stringify(config)}\n`,
       );
+      if (!ownsSession(current, launchGeneration)) {
+        await retireSession(current);
+        return;
+      }
       launchStep = "spawn";
       attemptedPathLength = install.executablePath.length;
       const proc = await subprocess.call({
@@ -846,16 +1020,20 @@ export function createSynthesisProductionRuntimeSupervisor(
         .then(() => proc.wait?.())
         .then(
           (value) => {
+            exitedSession.exited = true;
             exitedSession.exitCode =
               normalizeSubprocessExitCode(value) ??
               normalizeSubprocessExitCode(proc.exitCode) ??
               normalizeSubprocessExitCode(proc.exitValue);
             return undefined;
           },
-          () => undefined,
+          () => {
+            exitedSession.exited = true;
+          },
         );
       void exitedSession.closed.then(() => {
-        if (session !== current) {
+        if (exitedSession.retiring) return;
+        if (session !== exitedSession) {
           // The supervisor already moved on before this generation's exit was
           // observed, so no `fail`/`stop` path will ever run for it. Its
           // runtime path and discovery still have to go: leaving them behind
@@ -865,10 +1043,14 @@ export function createSynthesisProductionRuntimeSupervisor(
           void cleanupSession(exitedSession);
           return;
         }
-        if (!controlledStop && snapshot.status !== "starting") {
+        if (ownsSession(exitedSession, launchGeneration)) {
+          const exitCode =
+            snapshot.status === "starting"
+              ? "sidecar_process_exited_before_discovery"
+              : "sidecar_process_exited";
           void exitedSession.stderrDrain?.finally(() =>
             fail(
-              exitedSession.stableFailureCode || "sidecar_process_exited",
+              exitedSession.stableFailureCode || exitCode,
               exitedSession,
               launchGeneration,
               {
@@ -879,9 +1061,17 @@ export function createSynthesisProductionRuntimeSupervisor(
           );
         }
       });
+      if (!ownsSession(current, launchGeneration)) {
+        await retireSession(current);
+        return;
+      }
       launchStep = "discovery";
       attemptedPathLength = paths.discoveryPath.length;
       const discovery = await waitForDiscoveryOrExit(current);
+      if (!ownsSession(current, launchGeneration)) {
+        await retireSession(current);
+        return;
+      }
       if (
         discovery.profileId !== profileId ||
         discovery.supervisorInstanceId !== supervisorInstanceId ||
@@ -900,7 +1090,22 @@ export function createSynthesisProductionRuntimeSupervisor(
         lifecycleToken: config.lifecycleToken,
       };
       const health = await controlClient.health(connection);
+      if (!ownsSession(current, launchGeneration)) {
+        await retireSession(current);
+        return;
+      }
       await controlClient.handshake(connection);
+      if (current.exited) {
+        await current.stderrDrain;
+        throw new Error(
+          current.stableFailureCode ||
+            "sidecar_process_exited_before_discovery",
+        );
+      }
+      if (!ownsSession(current, launchGeneration)) {
+        await retireSession(current);
+        return;
+      }
       current.connection = connection;
       publish({
         status: "ready",
@@ -919,6 +1124,16 @@ export function createSynthesisProductionRuntimeSupervisor(
       });
       scheduleHealth(current);
     } catch (error) {
+      if (
+        launchGeneration !== generation ||
+        controlledStop ||
+        current?.retiring
+      ) {
+        if (current) await retireSession(current);
+        else if (launchPaths)
+          await removeRuntimePath(launchPaths.sessionRoot).catch(() => false);
+        return;
+      }
       await fail(errorCode(error), current, launchGeneration, {
         step: launchStep,
         error,
@@ -931,6 +1146,7 @@ export function createSynthesisProductionRuntimeSupervisor(
 
   async function stop() {
     generation += 1;
+    const stopGeneration = generation;
     controlledStop = true;
     clearTimers();
     const current = session;
@@ -940,9 +1156,9 @@ export function createSynthesisProductionRuntimeSupervisor(
       nextRestartAt: undefined,
     });
     if (current) {
-      await stopProcess(current);
-      await cleanupSession(current);
+      await retireSession(current);
     }
+    if (generation !== stopGeneration) return;
     if (session === current) {
       session = null;
     }
@@ -968,6 +1184,8 @@ export function createSynthesisProductionRuntimeSupervisor(
       if (
         snapshot.status === "starting" ||
         snapshot.status === "ready" ||
+        snapshot.status === "stopping" ||
+        session?.retiring ||
         snapshot.recoveryState === "scheduled"
       ) {
         return;
@@ -1007,25 +1225,15 @@ export function createSynthesisProductionRuntimeSupervisor(
     },
     async observeHealth() {
       const current = session;
+      const launchGeneration = generation;
       if (
         snapshot.status !== "ready" ||
         !current?.connection ||
-        controlledStop
+        !ownsSession(current, launchGeneration)
       ) {
         return { ...snapshot };
       }
-      try {
-        const health = await controlClient.health(current.connection);
-        publish({
-          ...narrowSynthesisSidecarHealth(health),
-          healthObservedAt: new Date(now()).toISOString(),
-        });
-        if (health.computePool.state === "degraded") {
-          await fail("sidecar_compute_pool_degraded", current);
-        }
-      } catch {
-        await fail("sidecar_health_failed", current);
-      }
+      await checkHealth(current, launchGeneration);
       return { ...snapshot };
     },
   };

@@ -5,6 +5,10 @@ import {
   redactHostBridgeToken,
 } from "../server/hostBridgeAuth";
 import { parseHostBridgePermissionScope } from "../permissions/hostBridgePermissionManager";
+import {
+  acquisitionScopeFromPermission,
+  type AcquisitionScope,
+} from "../../zoteroHost/zoteroHostAcquisitionAuthority";
 import type { HostBridgeStatusSnapshot } from "../server/hostBridgeProtocol";
 import {
   prepareEmptyHttpResponse,
@@ -34,20 +38,25 @@ import {
   type CancellationSignal,
 } from "../../../utils/wait";
 import type { WorkflowCallControl } from "../../../workflows/types";
+import { synthesisHostCapabilityTransportDeadlineMs } from "../../synthesis/production/synthesisProductionRpcPolicy";
 
 const ZOTERO_MCP_STATUS_TOOL_NAME = "diagnostic.get_status";
 type ZoteroMcpScope = "operator" | "interactive" | "automated" | "invalid";
 
-function parseMcpScopeHeader(request: HttpRequest): ZoteroMcpScope {
+function parseMcpPermissionScopeHeader(request: HttpRequest) {
   const raw = String(request.headers["x-zotero-bridge-scope"] || "").trim();
-  if (!raw) return "operator";
+  if (!raw) return parseHostBridgePermissionScope({ kind: "global" });
   let parsed: unknown = raw;
   try {
     parsed = JSON.parse(raw);
   } catch {
     parsed = { kind: raw };
   }
-  const scope = parseHostBridgePermissionScope(parsed);
+  return parseHostBridgePermissionScope(parsed);
+}
+
+function parseMcpScopeHeader(request: HttpRequest): ZoteroMcpScope {
+  const scope = parseMcpPermissionScopeHeader(request);
   if (!scope) return "invalid";
   if (scope.kind === "global") return "operator";
   if (scope.kind === "acp-chat") return "interactive";
@@ -362,7 +371,13 @@ class ZoteroMcpToolAdmission {
       timedOutAt: "",
     };
     activeToolRuns.set(activeToolId, activeTool);
-    const timeoutMs = this.policy.runningTimeoutMs;
+    const timeoutMs =
+      this.policy.runningTimeoutMs === DEFAULT_TOOL_RUNNING_TIMEOUT_MS
+        ? Math.max(
+            this.policy.runningTimeoutMs,
+            synthesisHostCapabilityTransportDeadlineMs(item.toolName) ?? 0,
+          )
+        : this.policy.runningTimeoutMs;
     let runningTimeout: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
     const runPromise = Promise.resolve().then(() => item.run());
@@ -1645,6 +1660,7 @@ async function runMcpJsonRpcWithMetrics(
   requestId = "",
   externalSignal?: CancellationSignal,
   mcpScope: ZoteroMcpScope = "operator",
+  acquisitionScope?: AcquisitionScope,
 ): Promise<{
   response: unknown;
   inflightAtAccept: number;
@@ -1705,6 +1721,7 @@ async function runMcpJsonRpcWithMetrics(
       }
       const response = await handleZoteroMcpJsonRpc(payload, {
         mcpScope,
+        acquisitionScope,
         control: requestControl.control,
         resolveZoteroHostCapabilityBroker:
           state.resolveZoteroHostCapabilityBroker,
@@ -2089,6 +2106,7 @@ async function handleHttpRequest(
     requestId,
     request.signal,
     mcpScope,
+    acquisitionScopeFromPermission(parseMcpPermissionScopeHeader(request)),
   );
   const response = result.response;
   if (!response) {

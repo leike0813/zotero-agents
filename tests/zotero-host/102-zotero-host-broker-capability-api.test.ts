@@ -1,7 +1,10 @@
 import { assert } from "chai";
+import { installNodeZoteroTransactionStub } from "../helpers/nodeZoteroTransactionStub";
+import { runInNewContext } from "node:vm";
 import { withMockCanonicalIngestIdentityDatabase } from "../helpers/canonicalIngestIdentityDatabase";
 import { brokerMutationPrimitives } from "../../src/modules/zoteroHost/zoteroHostBrokerPrimitives";
 import { nativeFixtureMutations } from "../helpers/nativeFixtureMutations";
+import { installNodeNoteImageWorkerStub } from "../helpers/nodeNoteImageWorkerStub";
 import {
   createWorkflowHostLiveReadAdapters,
   createWorkflowHostApi,
@@ -48,8 +51,12 @@ import {
   resetDefaultSynthesisClientForTests,
   setDefaultSynthesisClientCompositionFactoryForTests,
 } from "../../src/modules/synthesisClient/defaultClient";
-import { createNativeSynthesisClientComposition } from "../../src/modules/synthesisClient/nativeComposition";
+import {
+  createNativeSynthesisClientComposition,
+  type NativeSynthesisLibraryLexicalPort,
+} from "../../src/modules/synthesisClient/nativeComposition";
 import { createSynthesisClientFromPort } from "../../src/modules/synthesisClient/clientPortAdapter";
+import { SynthesisClientError } from "../../packages/synthesis-contracts/src";
 import {
   configureZoteroHostMutationRuntimeForTests,
   configureZoteroHostSnapshotRuntimeForTests,
@@ -57,7 +64,6 @@ import {
   createZoteroHostCapabilityBroker,
   getZoteroHostEvidenceSourceControl,
   getZoteroHostCanonicalMutationControl,
-  getZoteroManagedNoteLocalControl,
   verifyLibraryTraversalCompletionEvidence,
   resetZoteroHostSliceGateForTests,
   resetZoteroHostMutationRuntimeForTests,
@@ -194,7 +200,10 @@ function citationAnalysis(
   };
 }
 
-function literatureScore(): LiteratureScoreArtifact {
+function literatureScore(): Extract<
+  LiteratureScoreArtifact,
+  { schema: "literature_score.v1" }
+> {
   return {
     schema: "literature_score.v1",
     rubric_id: "default-v1",
@@ -232,6 +241,29 @@ function literatureScore(): LiteratureScoreArtifact {
         },
       ],
     })),
+  };
+}
+
+function literatureScoreV2(): Extract<
+  LiteratureScoreArtifact,
+  { schema: "literature_score.v2" }
+> {
+  const {
+    schema: _schema,
+    paper_type: _paperType,
+    paper_type_reason: _reason,
+    ...score
+  } = literatureScore();
+  return {
+    ...score,
+    schema: "literature_score.v2",
+    literature_classification: {
+      disciplines: ["information science", "engineering"],
+      profile_id: "mixed_methods",
+      confidence: "medium",
+      reason:
+        'Interprets <script>alert("x")</script> and <img src=x onerror="alert(1)"> sources.',
+    },
   };
 }
 
@@ -523,25 +555,27 @@ describe("zotero host broker capability api", function () {
     }
   });
 
-  it("keeps Library item search ordering and captured scope across pages, rejecting stale and expired bases", async function () {
-    const first = await createParentItem("Lexical first");
-    const second = await createParentItem("Lexical second");
-    const refs = [first, second].map((item) => ({
-      libraryId: item.libraryID,
-      key: item.key,
-    }));
-    let now = 1000;
-    let executionCount = 0;
-    let selectedLibraries = [first.libraryID];
-    const view = {
-      ZoteroPane: {
-        getSelectedLibraryIDs: () => selectedLibraries,
-        getSelectedItems: () => [],
-      },
-    } as unknown as _ZoteroTypes.MainWindow;
-    const broker = createZoteroHostCapabilityBroker(() => view, {
-      now: () => now,
-      lexicalPort: {
+  for (const mode of ["lexical", "hybrid", "fallback"] as const) {
+    it(`keeps ${mode} Library search ordering and captured scope across pages, rejecting stale and expired bases`, async function () {
+      const method = mode === "hybrid" ? "hybrid" : "lexical";
+      const first = await createParentItem("Lexical first");
+      const second = await createParentItem("Lexical second");
+      const refs = [first, second].map((item) => ({
+        libraryId: item.libraryID,
+        key: item.key,
+      }));
+      let now = 1000;
+      let executionCount = 0;
+      let publication = "retrieval:published:1";
+      let afterExecution: (() => void) | undefined;
+      let selectedLibraries = [first.libraryID];
+      const view = {
+        ZoteroPane: {
+          getSelectedLibraryIDs: () => selectedLibraries,
+          getSelectedItems: () => [],
+        },
+      } as unknown as _ZoteroTypes.MainWindow;
+      const lexicalPort: NativeSynthesisLibraryLexicalPort = {
         async execute(request) {
           executionCount++;
           const catalog = await getZoteroHostEvidenceSourceControl(
@@ -553,6 +587,7 @@ describe("zotero host broker capability api", function () {
             },
             sourceKinds: ["metadata"],
           });
+          afterExecution?.();
           return {
             scope: catalog.scope,
             descriptors: catalog.descriptors,
@@ -584,7 +619,7 @@ describe("zotero host broker capability api", function () {
                 };
               }),
               status: "completed",
-              method: "lexical",
+              method,
               coverage: {
                 kind: "library",
                 sources: {
@@ -603,73 +638,157 @@ describe("zotero host broker capability api", function () {
             },
           };
         },
-      },
-    });
-    const request = {
-      query: "lexical",
-      sourceKinds: ["metadata" as const],
-      limit: 1,
-    };
-    const page = await broker.library.searchItems(request);
-    assert.strictEqual(page.results[0].item.ref.key, second.key);
-    assert.strictEqual(page.total, 2);
-    assert.isTrue(page.hasMore);
-    assert.notProperty(page.results[0], "score");
-    assert.deepEqual(page.results[0].matches[0].matchedTerms, ["lexical"]);
-    page.results[0].item.title = "Caller modified returned DTO";
-    page.results[0].matches[0].matchedTerms.push("caller mutation");
-    selectedLibraries = [first.libraryID, first.libraryID + 1];
-    const rest = await broker.library.searchItems({
-      ...request,
-      cursor: page.nextCursor!,
-    });
-    assert.strictEqual(rest.results[0].item.ref.key, first.key);
-    assert.isFalse(rest.hasMore);
-    assert.strictEqual(executionCount, 1);
-    const replay = await broker.library.searchItems({
-      ...request,
-      cursor: page.nextCursor!,
-    });
-    assert.strictEqual(replay.results[0].item.title, "Lexical first");
-    const largerPage = await broker.library.searchItems({
-      ...request,
-      limit: 5,
-      cursor: page.nextCursor!,
-    });
-    assert.strictEqual(largerPage.results[0].item.ref.key, first.key);
-    assert.isFalse(largerPage.hasMore);
-    selectedLibraries = [first.libraryID];
-    await expectBrokerError(
-      broker.library.searchItems({
+      };
+      const broker = createZoteroHostCapabilityBroker(() => view, {
+        now: () => now,
+        lexicalPort,
+        ...(mode !== "lexical"
+          ? {
+              retrievalPort: {
+                async execute(
+                  request: Parameters<
+                    NativeSynthesisLibraryLexicalPort["execute"]
+                  >[0],
+                ) {
+                  if (mode === "fallback")
+                    throw new SynthesisClientError(
+                      "unavailable",
+                      "Embedding is unavailable",
+                      { sidecarReason: "transport_unavailable" },
+                    );
+                  return {
+                    ...(await lexicalPort.execute(request)),
+                    publication,
+                  };
+                },
+                async getPublication() {
+                  return publication;
+                },
+              },
+            }
+          : {}),
+      });
+      const request = {
+        query: "lexical",
+        sourceKinds: ["metadata" as const],
+        limit: 1,
+      };
+      const page = await broker.library.searchItems(request);
+      assert.strictEqual(page.results[0].item.ref.key, second.key);
+      assert.strictEqual(page.total, 2);
+      assert.strictEqual(page.method, method);
+      if (mode === "fallback") {
+        assert.deepEqual(page.coverage.vector, {
+          status: "unavailable",
+          reason: "transport_unavailable",
+        });
+        assert.isTrue(
+          page.issues.some((issue) => issue.code === "vector_unavailable"),
+        );
+      }
+      assert.isTrue(page.hasMore);
+      assert.notProperty(page.results[0], "score");
+      assert.deepEqual(page.results[0].matches[0].matchedTerms, ["lexical"]);
+      page.results[0].item.title = "Caller modified returned DTO";
+      page.results[0].matches[0].matchedTerms.push("caller mutation");
+      selectedLibraries = [first.libraryID, first.libraryID + 1];
+      const rest = await broker.library.searchItems({
         ...request,
-        query: "changed",
         cursor: page.nextCursor!,
-      }),
-      "conflict",
-    );
-    const created = await createParentItem("New source after captured search");
-    await expectBrokerError(
-      broker.library.searchItems({ ...request, cursor: page.nextCursor! }),
-      "conflict",
-    );
-    await created.eraseTx();
-    first.setField(
-      "abstractNote",
-      "Changed source that is absent from matches",
-    );
-    await first.saveTx();
-    await expectBrokerError(
-      broker.library.searchItems({ ...request, cursor: page.nextCursor! }),
-      "conflict",
-    );
-    const fresh = await broker.library.searchItems(request);
-    now += 60_001;
-    await expectBrokerError(
-      broker.library.searchItems({ ...request, cursor: fresh.nextCursor! }),
-      "conflict",
-    );
-    assert.strictEqual(executionCount, 2);
-  });
+      });
+      assert.strictEqual(rest.results[0].item.ref.key, first.key);
+      assert.isFalse(rest.hasMore);
+      assert.strictEqual(executionCount, 1);
+      assert.strictEqual(rest.method, method);
+      const replay = await broker.library.searchItems({
+        ...request,
+        cursor: page.nextCursor!,
+      });
+      assert.strictEqual(replay.results[0].item.title, "Lexical first");
+      const largerPage = await broker.library.searchItems({
+        ...request,
+        limit: 5,
+        cursor: page.nextCursor!,
+      });
+      assert.strictEqual(largerPage.results[0].item.ref.key, first.key);
+      assert.isFalse(largerPage.hasMore);
+      if (method === "hybrid") {
+        publication = "retrieval:published:2";
+        await expectBrokerError(
+          broker.library.searchItems({ ...request, cursor: page.nextCursor! }),
+          "conflict",
+        );
+        assert.strictEqual(executionCount, 1);
+        publication = "retrieval:published:1";
+      }
+      selectedLibraries = [first.libraryID];
+      await expectBrokerError(
+        broker.library.searchItems({
+          ...request,
+          query: "changed",
+          cursor: page.nextCursor!,
+        }),
+        "conflict",
+      );
+      const created = await createParentItem(
+        "New source after captured search",
+      );
+      await expectBrokerError(
+        broker.library.searchItems({ ...request, cursor: page.nextCursor! }),
+        "conflict",
+      );
+      await created.eraseTx();
+      first.setField(
+        "abstractNote",
+        "Changed source that is absent from matches",
+      );
+      await first.saveTx();
+      await expectBrokerError(
+        broker.library.searchItems({ ...request, cursor: page.nextCursor! }),
+        "conflict",
+      );
+      const fresh = await broker.library.searchItems(request);
+      now += 60_001;
+      await expectBrokerError(
+        broker.library.searchItems({ ...request, cursor: fresh.nextCursor! }),
+        "conflict",
+      );
+      assert.strictEqual(executionCount, 2);
+      if (method === "hybrid") {
+        let projecting = false;
+        let expired = false;
+        const getField = first.getField;
+        const readClock = Date.now;
+        afterExecution = () => {
+          projecting = true;
+        };
+        first.getField = function (...args) {
+          if (projecting) expired = true;
+          return getField.apply(this, args);
+        };
+        Date.now = () => readClock() + (expired ? 301_000 : 0);
+        try {
+          const limited = await broker.library.searchItems({
+            ...request,
+            limit: 2,
+          });
+          assert.deepEqual(
+            limited.results.map((hit) => hit.item.ref.key),
+            [second.key],
+          );
+          assert.equal(limited.status, "limited");
+          assert.isNull(limited.total);
+          assert.equal(
+            limited.coverage.vector?.reason,
+            "source_verification_timeout",
+          );
+        } finally {
+          Date.now = readClock;
+          first.getField = getField;
+        }
+      }
+    });
+  }
 
   it("captures one current Library and intersects refs, collection, tag and type without widening", async function () {
     const selected = await createParentItem("Scoped evidence");
@@ -764,9 +883,23 @@ describe("zotero host broker capability api", function () {
     assert.deepEqual(result.issues, [
       { code: "source_read_failed", sourceKind: "fulltext", affectedCount: 1 },
     ]);
+    currentIds = [selected.libraryID + 1];
+    assert.strictEqual(
+      (await broker.library.searchItems(request)).status,
+      "limited",
+    );
     currentIds = [selected.libraryID, selected.libraryID + 1];
+    assert.strictEqual(
+      (await broker.library.searchItems(request)).status,
+      "limited",
+    );
+    const { collectionRef: _collectionRef, ...withoutCollection } = request;
     await expectBrokerError(
-      broker.library.searchItems(request),
+      broker.library.searchItems(withoutCollection),
+      "invalid_request",
+    );
+    await expectBrokerError(
+      getZoteroHostEvidenceSourceControl(broker).listSources({ scope: {} }),
       "invalid_request",
     );
     currentIds = [selected.libraryID];
@@ -775,7 +908,7 @@ describe("zotero host broker capability api", function () {
       tag: "no-intersection",
     });
     assert.deepInclude(empty, { results: [], total: 0, status: "completed" });
-    assert.strictEqual(executions, 1);
+    assert.strictEqual(executions, 3);
     const unavailable =
       await createZoteroHostCapabilityBroker().library.searchItems({
         query: "evidence",
@@ -789,16 +922,95 @@ describe("zotero host broker capability api", function () {
       itemRefs: [{ libraryId: selected.libraryID + 1, key: selected.key }],
     });
     assert.deepInclude(foreign, { results: [], total: 0, status: "completed" });
-    const foreignCollection = await broker.library.searchItems({
-      ...request,
+    const foreignCollection = await expectBrokerError(
+      broker.library.searchItems({
+        ...request,
+        libraryIds: [selected.libraryID],
+        collectionRef: {
+          libraryId: selected.libraryID + 1,
+          key: collection.key,
+        },
+      }),
+      "invalid_request",
+    );
+    assert.equal(foreignCollection.details?.field, "scope.collectionRef");
+    const sources = getZoteroHostEvidenceSourceControl(broker);
+    const explicitScope = {
       libraryIds: [selected.libraryID],
-      collectionRef: { libraryId: selected.libraryID + 1, key: collection.key },
+      collectionRef: request.collectionRef,
+    };
+    const evidenceMismatch = await expectBrokerError(
+      sources.listSources({
+        scope: {
+          ...explicitScope,
+          collectionRef: {
+            libraryId: selected.libraryID + 1,
+            key: collection.key,
+          },
+        },
+      }),
+      "invalid_request",
+    );
+    assert.equal(evidenceMismatch.details?.field, "scope.collectionRef");
+    for (const action of [
+      () => broker.library.searchItems({ ...request, libraryIds: [] }),
+      () =>
+        sources.listSources({ scope: { ...explicitScope, libraryIds: [] } }),
+    ]) {
+      await expectBrokerError(action(), "invalid_request");
+    }
+    const missingCollection = {
+      libraryId: selected.libraryID,
+      key: "ZZZZ9999",
+    };
+    for (const action of [
+      () =>
+        broker.library.searchItems({
+          ...request,
+          collectionRef: missingCollection,
+        }),
+      () =>
+        sources.listSources({ scope: { collectionRef: missingCollection } }),
+    ]) {
+      await expectBrokerError(action(), "not_found");
+    }
+  });
+
+  it("keeps unchanged metadata content reusable after unrelated item edits", async function () {
+    const item = await createParentItem("Stable retrieval title");
+    const broker = createZoteroHostCapabilityBroker();
+    const sources = getZoteroHostEvidenceSourceControl(broker);
+    const scope = {
+      libraryIds: [item.libraryID],
+      itemRefs: [{ libraryId: item.libraryID, key: item.key }],
+    };
+    const before = await sources.listSources({
+      scope,
+      sourceKinds: ["metadata"],
     });
-    assert.deepInclude(foreignCollection, {
-      results: [],
-      total: 0,
-      status: "completed",
+    const title = before.descriptors.find(
+      (descriptor) =>
+        descriptor.source.kind === "metadata" &&
+        descriptor.source.field === "title",
+    )!;
+    assert.exists(title);
+    item.addTag("unrelated-filter");
+    item.setField("abstractNote", "Changed abstract only");
+    await item.saveTx();
+    const after = await sources.listSources({
+      scope,
+      sourceKinds: ["metadata"],
     });
+    const current = after.descriptors.find(
+      (descriptor) =>
+        descriptor.source.kind === "metadata" &&
+        descriptor.source.field === "title",
+    )!;
+    assert.equal(current.sourceVersion, title.sourceVersion);
+    assert.equal(
+      (await sources.readSource({ scope, descriptor: title })).outcome,
+      "available",
+    );
   });
 
   it("keys cursor revalidation off the original limited basis and never reads past the frozen prefix", async function () {
@@ -1059,6 +1271,136 @@ describe("zotero host broker capability api", function () {
       if (previousIOUtils === undefined) delete runtime.IOUtils;
       else runtime.IOUtils = previousIOUtils;
     }
+  });
+
+  it("verifies large semantic fulltext hits by indexed range across continuation", async function () {
+    const parents = [
+      await createParentItem("Large semantic first"),
+      await createParentItem("Large semantic second"),
+    ];
+    const ranges: Array<{ start: number; end: number }> = [];
+    for (const [index, parent] of parents.entries()) {
+      const dir = await mkTempDir(`zotero-search-large-semantic-${index}`);
+      const mdPath = joinPath(dir, "evidence.md");
+      const content = `${"x".repeat(40_000)} indexed hit ${index}`;
+      await writeUtf8(mdPath, content);
+      const attachment = new Zotero.Item("attachment");
+      (attachment as any).parentItemID = parent.id;
+      attachment.setField("title", "evidence.md");
+      attachment.setField("contentType", "text/markdown");
+      attachment.setFilePath(mdPath);
+      (attachment as any).attachmentLinkMode = 0;
+      (attachment as any).getAttachmentLinkMode = () => 0;
+      await attachment.saveTx();
+      const start = content.indexOf("indexed hit");
+      ranges.push({ start, end: start + "indexed hit".length });
+    }
+    const view = {
+      ZoteroPane: {
+        getSelectedLibraryIDs: () => [parents[0]!.libraryID],
+        getSelectedItems: () => [],
+      },
+    } as unknown as _ZoteroTypes.MainWindow;
+    const scanModes: unknown[] = [];
+    const broker = createZoteroHostCapabilityBroker(() => view, {
+      lexicalPort: {
+        async execute() {
+          throw new Error("unused");
+        },
+      },
+      retrievalPort: {
+        async getPublication() {
+          return "large-fulltext-publication";
+        },
+        async execute(request) {
+          const sources = getZoteroHostEvidenceSourceControl(broker);
+          const catalog = await sources.listSources({
+            scope: {
+              libraryIds: request.libraryIds!,
+              itemRefs: request.itemRefs,
+            },
+            sourceKinds: ["fulltext"],
+          });
+          const frozenPrefix = catalog.descriptors.filter(
+            (descriptor) => descriptor.itemRef.key === parents[0]!.key,
+          );
+          const matches = await Promise.all(
+            parents.map(async (parent, index) => {
+              const descriptorPage = await sources.listSources({
+                scope: {
+                  libraryIds: request.libraryIds!,
+                  itemRefs: [{ libraryId: parent.libraryID, key: parent.key }],
+                },
+                sourceKinds: ["fulltext"],
+                scanMode: "retrieval",
+              });
+              scanModes.push("retrieval");
+              const descriptor = descriptorPage.descriptors[0]!;
+              return {
+                itemRef: { libraryId: parent.libraryID, key: parent.key },
+                matches: [
+                  {
+                    source: descriptor.source,
+                    sourceVersion: descriptor.sourceVersion,
+                    location: {
+                      unit: "paragraph" as const,
+                      field: null,
+                      range: ranges[index]!,
+                    },
+                    matchedTerms: ["indexed", "hit"],
+                    phraseMatch: true,
+                  },
+                ],
+              };
+            }),
+          );
+          return {
+            scope: catalog.scope,
+            descriptors: frozenPrefix,
+            catalogIssues: catalog.issues,
+            catalogLimited: true,
+            publication: "large-fulltext-publication",
+            result: {
+              results: matches,
+              status: "completed",
+              method: "hybrid",
+              coverage: {
+                kind: "library",
+                sources: {
+                  metadata: { status: "not_requested", sourcesScanned: 0 },
+                  fulltext: { status: "complete", sourcesScanned: 2 },
+                  analysis: { status: "not_requested", sourcesScanned: 0 },
+                },
+              },
+              issues: [],
+              nextCursor: null,
+              hasMore: false,
+              total: 2,
+            },
+          };
+        },
+      },
+    });
+    const request = {
+      query: "indexed hit",
+      libraryIds: [parents[0]!.libraryID],
+      itemRefs: parents.map((parent) => ({
+        libraryId: parent.libraryID,
+        key: parent.key,
+      })),
+      sourceKinds: ["fulltext" as const],
+      limit: 1,
+    };
+    const first = await broker.library.searchItems(request);
+    assert.strictEqual(first.results[0]!.item.ref.key, parents[0]!.key);
+    assert.isTrue(first.hasMore);
+    const next = await broker.library.searchItems({
+      ...request,
+      cursor: first.nextCursor!,
+    });
+    assert.strictEqual(next.results[0]!.item.ref.key, parents[1]!.key);
+    assert.isFalse(next.hasMore);
+    assert.isAtLeast(scanModes.length, 2);
   });
 
   it("keeps translator network waits outside Host admission and suppresses canceled results", async function () {
@@ -1386,6 +1728,145 @@ describe("zotero host broker capability api", function () {
     assertStrictJsonValue(first);
   });
 
+  for (const { name, creator, expected } of [
+    {
+      name: "empty surname",
+      creator: { firstName: " Alice ", lastName: " ", creatorType: "author" },
+      expected: { firstName: "Alice", lastName: "", creatorType: "author" },
+    },
+    {
+      name: "empty given name",
+      creator: { firstName: "", lastName: "Example", creatorType: "author" },
+      expected: { firstName: "", lastName: "Example", creatorType: "author" },
+    },
+    {
+      name: "complete two-field name",
+      creator: {
+        firstName: " Ada ",
+        lastName: " Lovelace ",
+        creatorType: "author",
+      },
+      expected: {
+        firstName: "Ada",
+        lastName: "Lovelace",
+        creatorType: "author",
+      },
+    },
+    {
+      name: "single-field name",
+      creator: { name: " Example Institute ", creatorType: "author" },
+      expected: { name: "Example Institute", creatorType: "author" },
+    },
+  ]) {
+    it(`commits metadata with ${name} through the Zotero creator boundary`, async function () {
+      const item = await createParentItem("Creator metadata before");
+      const setCreators = (item as any).setCreators;
+      (item as any).setCreators = (
+        creators: Array<{
+          name?: string;
+          firstName?: string;
+          lastName?: string;
+        }>,
+      ) => {
+        for (const creator of creators) {
+          if (creator.name === undefined && creator.lastName === undefined) {
+            throw new Error("Creator representation requires name or lastName");
+          }
+          if (
+            creator.name !== undefined &&
+            (creator.firstName !== undefined || creator.lastName !== undefined)
+          ) {
+            throw new Error("Creator representations cannot be mixed");
+          }
+        }
+        setCreators.call(item, creators);
+      };
+      try {
+        const result =
+          await createZoteroHostCapabilityBroker().mutations.execute(
+            {
+              operation: "item.updateMetadata",
+              operationId: `creator-metadata-${name}`,
+              itemRef: { libraryId: item.libraryID, key: item.key },
+              patch: {
+                fields: { title: "Creator metadata after" },
+                creators: [creator],
+              },
+            },
+            { ownerId: "creator-metadata-test" },
+          );
+
+        assert.strictEqual(result.outcome, "committed");
+        assert.equal(item.getField("title"), "Creator metadata after");
+        assert.deepEqual(item.getCreatorsJSON(), [expected]);
+        assertStrictJsonValue(result);
+      } finally {
+        (item as any).setCreators = setCreators;
+      }
+    });
+  }
+
+  for (const { name, error, expectedFragment, redactedFragment } of [
+    {
+      name: "safe diagnostic",
+      error: runInNewContext("new Error(message)", {
+        message: "Creator representation is missing lastName",
+      }),
+      expectedFragment: "Creator representation",
+      redactedFragment: undefined,
+    },
+    {
+      name: "private path",
+      error: runInNewContext("new Error(message)", {
+        message: "Cannot save /private/zotero/profile.sqlite",
+      }),
+      expectedFragment: "Mutation execution failed",
+      redactedFragment: "profile.sqlite",
+    },
+    {
+      name: "non-string message",
+      error: { message: { path: "/private/zotero/profile.sqlite" } },
+      expectedFragment: "metadata update failed",
+      redactedFragment: "profile.sqlite",
+    },
+  ]) {
+    it(`reports metadata commit errors from another realm with ${name}`, async function () {
+      assert.isFalse(error instanceof Error);
+      const item = await createParentItem("Metadata error before");
+      const saveTx = item.saveTx;
+      item.saveTx = async () => {
+        throw error;
+      };
+      try {
+        const result =
+          await createZoteroHostCapabilityBroker().mutations.execute(
+            {
+              operation: "item.updateMetadata",
+              operationId: `metadata-error-${name}`,
+              itemRef: { libraryId: item.libraryID, key: item.key },
+              patch: { fields: { title: "Metadata error after" } },
+            },
+            { ownerId: "metadata-error-test" },
+          );
+
+        assert.strictEqual(result.outcome, "failed");
+        if (result.outcome !== "failed") assert.fail("expected failed commit");
+        assert.deepInclude(result.attempt.error, {
+          code: "execution_failed",
+          phase: "commit",
+          recovery: "retry_same_operation",
+        });
+        assert.include(result.attempt.error.message, expectedFragment);
+        if (redactedFragment) {
+          assert.notInclude(JSON.stringify(result), redactedFragment);
+        }
+        assertStrictJsonValue(result);
+      } finally {
+        item.saveTx = saveTx;
+      }
+    });
+  }
+
   it("previews every canonical write without exposing revision or prepared authority", async function () {
     const item = await createParentItem("Prepared Mutation Preview");
     const broker = createZoteroHostCapabilityBroker();
@@ -1457,6 +1938,115 @@ describe("zotero host broker capability api", function () {
     assert.notProperty(preview.plan, "collectionVersion");
     assert.notProperty(preview.plan, "existingVersion");
     assertStrictJsonValue(preview);
+  });
+
+  for (const explicitLibrary of [false, true]) {
+    it(`ingests at the ${explicitLibrary ? "explicit" : "personal"} library root and preserves reused membership`, async function () {
+      const broker = createZoteroHostCapabilityBroker();
+      const scope = { ownerId: `root-ingest-${explicitLibrary}` };
+      const libraryId = explicitLibrary ? 2 : Zotero.Libraries.userLibraryID;
+      const input = {
+        operation: "literature.ingest" as const,
+        ...(explicitLibrary ? { libraryId } : {}),
+        paper: {
+          itemType: "journalArticle",
+          fields: { title: `Root ingest ${explicitLibrary}` },
+          creators: [],
+          identifiers: { doi: `10.1000/root-${explicitLibrary}` },
+        },
+      };
+      await withMockCanonicalIngestIdentityDatabase(async () => {
+        const preview = await broker.mutations.preview(input, scope);
+        assert.strictEqual(preview.plan.libraryId, libraryId);
+        assert.isNull(preview.plan.collectionRef);
+        assert.strictEqual(preview.plan.collectionOutcome, "not_requested");
+        const created = await broker.mutations.execute(
+          { ...input, operationId: "root-create" },
+          scope,
+        );
+        assert.strictEqual(created.outcome, "committed");
+        assert.isNull(created.result.collectionRef);
+        assert.strictEqual(created.result.collectionOutcome, "not_requested");
+        const item = Zotero.Items.getByLibraryAndKey(
+          libraryId,
+          created.result.item.ref.key,
+        );
+        assert.deepEqual(item.getCollections(), []);
+        const collection = await createCollection("Curated root membership");
+        collection.libraryID = libraryId;
+        await collection.saveTx();
+        item.addToCollection(collection.id);
+        item.setField("title", "Curated title");
+        await item.saveTx();
+        const reused = await broker.mutations.execute(
+          { ...input, operationId: "root-reuse" },
+          scope,
+        );
+        assert.strictEqual(reused.result.itemOutcome, "existing");
+        assert.strictEqual(reused.result.item.ref.key, item.key);
+        assert.strictEqual(item.getField("title"), "Curated title");
+        assert.deepEqual(item.getCollections(), [collection.id]);
+      });
+    });
+  }
+
+  it("rejects root destination drift after preparation even without item observations", async function () {
+    const trusted = getZoteroHostCanonicalMutationControl(
+      createZoteroHostCapabilityBroker(),
+    );
+    const scope = { ownerId: "root-destination-drift" };
+    const input = {
+      operation: "literature.ingest" as const,
+      operationId: "root-drift",
+      paper: {
+        itemType: "journalArticle",
+        fields: { title: "Root drift" },
+        creators: [],
+        identifiers: {},
+      },
+    };
+    await withMockCanonicalIngestIdentityDatabase(async () => {
+      const prepared = await trusted.prepare({ input, scope });
+      if (prepared.state !== "prepared") assert.fail("expected preparation");
+      const userLibraryId = Zotero.Libraries.userLibraryID;
+      try {
+        (Zotero.Libraries as any).userLibraryID = userLibraryId + 1;
+        const execution = await trusted.execute({
+          input,
+          scope,
+          prepared: prepared.prepared,
+        });
+        assert.strictEqual(execution.outcome, "failed");
+        if (execution.outcome !== "failed") assert.fail("expected conflict");
+        assert.strictEqual(execution.attempt.error.code, "conflict");
+      } finally {
+        (Zotero.Libraries as any).userLibraryID = userLibraryId;
+      }
+    });
+  });
+
+  it("rejects an ingest library conflicting with its collection before effects", async function () {
+    const collection = await createCollection("Conflicting destination");
+    await expectBrokerError(
+      createZoteroHostCapabilityBroker().mutations.preview(
+        {
+          operation: "literature.ingest",
+          libraryId: collection.libraryID + 1,
+          collectionRef: {
+            libraryId: collection.libraryID,
+            key: collection.key,
+          },
+          paper: {
+            itemType: "journalArticle",
+            fields: { title: "Conflict" },
+            creators: [],
+            identifiers: {},
+          },
+        },
+        { ownerId: "conflicting-ingest" },
+      ),
+      "invalid_request",
+    );
   });
 
   it("rejects more than 25 unique literature identity candidates from one bounded query", async function () {
@@ -2919,6 +3509,231 @@ describe("zotero host broker capability api", function () {
     }
   });
 
+  it("writes v2 scores with classification and rejects mixed or unknown versions without touching notes", async function () {
+    const parent = await createParentItem("Versioned Score Parent");
+    const parentRef = { libraryId: parent.libraryID, key: parent.key };
+    const broker = createZoteroHostCapabilityBroker();
+    const scope = { ownerId: "versioned-score" };
+    const v2 = literatureScoreV2();
+    const written = await broker.literatureArtifacts.upsertScore(
+      { operationId: "v2-score", parentRef, score: v2 },
+      scope,
+    );
+    assert.equal(written.outcome, "committed");
+    if (written.outcome !== "committed") {
+      throw new Error("expected a committed v2 score write");
+    }
+    const note = Zotero.Items.getByLibraryAndKey(
+      written.result.note.ref.libraryId,
+      written.result.note.ref.key,
+    );
+    if (!note) throw new Error("expected the written score note");
+    const html = note.getNote();
+    assert.include(html, "mixed_methods");
+    assert.include(html, "information science");
+    assert.include(html, "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
+    assert.include(html, "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    assert.notMatch(html, /<script\b/i);
+    assert.notMatch(html, /<img\b[^>]*\bonerror\s*=/i);
+
+    const storedPayload = await broker.library.getNotePayload(
+      written.result.note.ref,
+      { payloadType: "literature-score-json" },
+    );
+    assert.equal(storedPayload.summary.version, "literature_score.v2");
+    assert.deepEqual(storedPayload.value, v2);
+    const detail = await broker.library.getNoteDetail(written.result.note.ref, {
+      format: "html",
+    });
+    assert.equal(detail.kind, "managed");
+    if (detail.kind === "managed") {
+      assert.deepEqual(detail.payload, v2);
+    }
+
+    const notesBefore = parent.getNotes();
+    const htmlBefore = note.getNote();
+    for (const [operationId, invalid] of [
+      [
+        "mixed-score",
+        {
+          ...v2,
+          paper_type: "empirical",
+          paper_type_reason: "Contradicts the v2 classification.",
+        },
+      ],
+      ["unknown-score", { ...v2, schema: "literature_score.v9" }],
+    ] as const) {
+      const error = await expectBrokerError(
+        broker.literatureArtifacts.upsertScore(
+          {
+            operationId,
+            parentRef,
+            score: invalid as unknown as LiteratureScoreArtifact,
+          },
+          scope,
+        ),
+        "invalid_request",
+      );
+      assert.equal(error.details.reason, "invalid_schema");
+    }
+    assert.deepEqual(parent.getNotes(), notesBefore);
+    assert.equal(note.getNote(), htmlBefore);
+  });
+
+  it("embeds score radars as PNG attachments and replaces only the note's old radar", async function () {
+    const runtime = globalThis as any;
+    const restore = installNodeNoteImageWorkerStub();
+    try {
+      const parent = await createParentItem("Score radar parent");
+      const parentRef = { libraryId: parent.libraryID, key: parent.key };
+      const broker = createZoteroHostCapabilityBroker();
+      const scope = { ownerId: "score-radar-test" };
+      const write = async (
+        operationId: string,
+        score: LiteratureScoreArtifact = literatureScore(),
+      ) => {
+        const result = await broker.literatureArtifacts.upsertScore(
+          { operationId, parentRef, score },
+          scope,
+        );
+        assert.equal(result.outcome, "committed", JSON.stringify(result));
+        if (result.outcome !== "committed")
+          throw new Error("expected committed score");
+        const note = Zotero.Items.getByLibraryAndKey(
+          result.result.note.ref.libraryId,
+          result.result.note.ref.key,
+        )!;
+        const image = note
+          .getNote()
+          .match(/<img\b[^>]*data-zs-score-radar="v1"[^>]*>/)?.[0];
+        assert.isString(image, "score radar is a note image");
+        const key = image!.match(/data-attachment-key="([^"]+)"/)?.[1];
+        assert.isString(key);
+        const attachment = Zotero.Items.getByLibraryAndKey(
+          parent.libraryID,
+          key!,
+        )!;
+        assert.equal(attachment.attachmentContentType, "image/png");
+        assert.equal(attachment.parentID, note.id);
+        assert.notInclude(note.getNote(), "<svg");
+        const payload = await broker.library.getNotePayload(
+          result.result.note.ref,
+          { payloadType: "literature-score-json" },
+        );
+        assert.deepEqual(payload.value, score);
+        return { result, note, attachment };
+      };
+      const first = await write("score-radar-first");
+      const unrelated = await Zotero.Attachments.importEmbeddedImage({
+        blob: new Blob([new Uint8Array([1])], { type: "image/png" }),
+        parentItemID: first.note.id,
+      });
+      const sibling = new Zotero.Item("note");
+      sibling.parentID = parent.id;
+      sibling.setNote("Unrelated note");
+      await sibling.saveTx();
+      const foreign = await Zotero.Attachments.importEmbeddedImage({
+        blob: new Blob([new Uint8Array([1])], { type: "image/png" }),
+        parentItemID: sibling.id,
+      });
+      first.note.setNote(
+        `${first.note.getNote()}<img data-zs-score-radar="v1" data-attachment-key="${foreign.key}">`,
+      );
+      await first.note.saveTx();
+      const second = await write("score-radar-second", literatureScoreV2());
+      assert.equal(first.note.id, second.note.id);
+      assert.notEqual(first.attachment.key, second.attachment.key);
+      const old = Zotero.Items.getByLibraryAndKey(
+        parent.libraryID,
+        first.attachment.key,
+      );
+      assert.isTrue(!old || !!old.deleted);
+      assert.isOk(
+        Zotero.Items.getByLibraryAndKey(parent.libraryID, unrelated.key),
+      );
+      assert.isOk(
+        Zotero.Items.getByLibraryAndKey(parent.libraryID, foreign.key),
+      );
+      assert.deepEqual(
+        await broker.literatureArtifacts.upsertScore(
+          {
+            operationId: "score-radar-second",
+            parentRef,
+            score: literatureScoreV2(),
+          },
+          scope,
+        ),
+        second.result,
+      );
+      runtime.ChromeWorker = undefined;
+      const degraded = await broker.literatureArtifacts.upsertScore(
+        {
+          operationId: "score-radar-unavailable",
+          parentRef,
+          score: literatureScore(),
+        },
+        scope,
+      );
+      assert.equal(degraded.outcome, "committed");
+      assert.notInclude(second.note.getNote(), "data-zs-score-radar");
+      assert.include(second.note.getNote(), "80/100");
+      const payload = await broker.library.getNotePayload(
+        second.result.result.note.ref,
+        { payloadType: "literature-score-json" },
+      );
+      assert.deepEqual(payload.value, literatureScore());
+    } finally {
+      restore();
+    }
+  });
+
+  it("preserves existing scores and cleans new notes when radar import fails", async function () {
+    const restoreWorker = installNodeNoteImageWorkerStub();
+    const originalImport = Zotero.Attachments.importEmbeddedImage;
+    const broker = createZoteroHostCapabilityBroker();
+    const scope = { ownerId: "score-radar-import-failure" };
+    try {
+      for (const existing of [false, true]) {
+        Zotero.Attachments.importEmbeddedImage = originalImport;
+        const parent = await createParentItem(
+          `Score import failure ${existing}`,
+        );
+        const parentRef = { libraryId: parent.libraryID, key: parent.key };
+        if (existing)
+          await broker.literatureArtifacts.upsertScore(
+            {
+              operationId: "score-before-import-failure",
+              parentRef,
+              score: literatureScore(),
+            },
+            scope,
+          );
+        const notes = parent.getNotes();
+        const before = notes.map((id) => Zotero.Items.get(id)!.getNote());
+        Zotero.Attachments.importEmbeddedImage = async () => {
+          throw new Error("image import unavailable");
+        };
+        const failed = await broker.literatureArtifacts.upsertScore(
+          {
+            operationId: `score-import-failed-${existing}`,
+            parentRef,
+            score: literatureScoreV2(),
+          },
+          scope,
+        );
+        assert.equal(failed.outcome, "failed");
+        assert.deepEqual(parent.getNotes(), notes);
+        assert.deepEqual(
+          notes.map((id) => Zotero.Items.get(id)!.getNote()),
+          before,
+        );
+      }
+    } finally {
+      Zotero.Attachments.importEmbeddedImage = originalImport;
+      restoreWorker();
+    }
+  });
+
   it("keeps an unrelated damaged Score out of Citation dependency discovery", async function () {
     const parent = await createParentItem(
       "Citation with damaged Score sibling",
@@ -3042,6 +3857,182 @@ describe("zotero host broker capability api", function () {
     assert.lengthOf(parent.getNotes(), 0);
   });
 
+  async function addInvalidReferences(parent: Zotero.Item) {
+    const note = new Zotero.Item("note");
+    note.parentID = parent.id;
+    note.setNote(
+      `<div data-zs-note-kind="references">${renderPayloadBlock({
+        payloadType: "references-json",
+        payload: { invalid: true },
+      })}</div>`,
+    );
+    await note.saveTx();
+    return note;
+  }
+
+  for (const retirementFails of [false, true]) {
+    it(`regenerates invalid References when retirement ${retirementFails ? "fails" : "succeeds"}`, async function () {
+      const parent = await createParentItem("Analysis with invalid References");
+      const parentRef = { libraryId: parent.libraryID, key: parent.key };
+      const oldNote = await addInvalidReferences(parent);
+      const missingPayload = retirementFails
+        ? null
+        : await Zotero.Attachments.importEmbeddedImage({
+            blob: new Blob([new Uint8Array([1])], { type: "image/png" }),
+            parentItemID: oldNote.id,
+          });
+      if (missingPayload) {
+        oldNote.setNote(
+          `<div data-zs-note-kind="references"><img data-attachment-key="${missingPayload.key}" data-zs-payload-anchor="references-json"></div>`,
+        );
+        await oldNote.saveTx();
+        assert.isTrue(
+          await removeRuntimePath(
+            String(await missingPayload.getFilePathAsync()),
+          ),
+        );
+      }
+      const oldHtml = oldNote.getNote();
+      const restoreTransaction = installNodeZoteroTransactionStub();
+      if ((Zotero as any).__parity?.runtime === "node-mock") {
+        Object.defineProperty(oldNote, "deleted", {
+          configurable: true,
+          writable: true,
+          value: false,
+        });
+      }
+      const originalSave = Zotero.Item.prototype.save;
+      if (retirementFails) {
+        Zotero.Item.prototype.save = async function (...args) {
+          if (this.id === oldNote.id && this.deleted) {
+            this.deleted = false;
+            throw new Error("Injected old-artifact retirement failure");
+          }
+          return originalSave.apply(this, args);
+        };
+      }
+      try {
+        const host = createWorkflowHostApi();
+        const references = sourceReferences();
+        const result = await host.literatureArtifacts.applyAnalysis({
+          operationId: `regenerate-invalid-references-${retirementFails}`,
+          parentRef,
+          references,
+          citationAnalysis: citationAnalysis(),
+        });
+        assert.equal(
+          result.outcome,
+          retirementFails ? "repair_required" : "committed",
+          result.attempt && "error" in result.attempt
+            ? JSON.stringify(result.attempt.error)
+            : undefined,
+        );
+        assert.equal(oldNote.deleted === true, !retirementFails);
+        assert.equal(oldNote.getNote(), oldHtml);
+        if (missingPayload) {
+          assert.equal(
+            Zotero.Items.get(missingPayload.id)?.parentID,
+            oldNote.id,
+          );
+        }
+        const { notes } = await host.library.getItemNotes(parentRef, {
+          limit: 10,
+        });
+        const details = await Promise.all(
+          notes
+            .filter(({ ref }) => ref.key !== oldNote.key)
+            .map(({ ref }) =>
+              host.library.getNoteDetail(ref, { format: "html" }),
+            ),
+        );
+        const newReferences = details.find(
+          (detail) =>
+            detail.kind === "managed" && detail.noteKind === "references",
+        );
+        const newCitation = details.find(
+          (detail) =>
+            detail.kind === "managed" &&
+            detail.noteKind === "citation-analysis",
+        );
+        assert.deepInclude(newReferences, {
+          kind: "managed",
+          noteKind: "references",
+          payload: references,
+        });
+        assert.deepInclude(newCitation, {
+          kind: "managed",
+          noteKind: "citation-analysis",
+        });
+        assert.equal(
+          newCitation?.kind === "managed" && newCitation.health?.state,
+          "current",
+        );
+      } finally {
+        Zotero.Item.prototype.save = originalSave;
+        if ((Zotero as any).__parity?.runtime === "node-mock") {
+          Reflect.deleteProperty(oldNote, "deleted");
+        }
+        restoreTransaction();
+      }
+    });
+  }
+
+  it("preserves both old notes when an analysis replacement is ambiguous", async function () {
+    const parent = await createParentItem("Ambiguous analysis replacement");
+    const first = await addInvalidReferences(parent);
+    const second = await addInvalidReferences(parent);
+    const restoreTransaction = installNodeZoteroTransactionStub();
+    try {
+      const result =
+        await createWorkflowHostApi().literatureArtifacts.applyAnalysis({
+          operationId: "ambiguous-analysis-replacement",
+          parentRef: { libraryId: parent.libraryID, key: parent.key },
+          references: sourceReferences(),
+        });
+      assert.equal(result.outcome, "failed");
+      const error =
+        result.attempt && "error" in result.attempt
+          ? result.attempt.error
+          : null;
+      assert.propertyVal(error, "code", "conflict");
+      assert.sameMembers(parent.getNotes(), [first.id, second.id]);
+    } finally {
+      restoreTransaction();
+    }
+  });
+
+  it("keeps an old note changed between analysis staging and commit", async function () {
+    const parent = await createParentItem("Changed analysis replacement");
+    const oldNote = await addInvalidReferences(parent);
+    const restoreTransaction = installNodeZoteroTransactionStub();
+    const executeTransaction = Zotero.DB.executeTransaction;
+    Zotero.DB.executeTransaction = async function (run, options) {
+      Zotero.DB.executeTransaction = executeTransaction;
+      oldNote.setNote("<p>Edited after staging</p>");
+      await oldNote.saveTx();
+      return executeTransaction.call(this, run, options);
+    };
+    try {
+      const result =
+        await createWorkflowHostApi().literatureArtifacts.applyAnalysis({
+          operationId: "changed-analysis-replacement",
+          parentRef: { libraryId: parent.libraryID, key: parent.key },
+          references: sourceReferences(),
+        });
+      assert.equal(result.outcome, "failed");
+      const error =
+        result.attempt && "error" in result.attempt
+          ? result.attempt.error
+          : null;
+      assert.propertyVal(error, "code", "conflict");
+      assert.deepEqual(parent.getNotes(), [oldNote.id]);
+      assert.include(oldNote.getNote(), "Edited after staging");
+    } finally {
+      Zotero.DB.executeTransaction = executeTransaction;
+      restoreTransaction();
+    }
+  });
+
   it("consumes prepared-image slots inside one replay-safe note mutation", async function () {
     const preparedScope = createWorkflowPreparedImageScope({
       runScopeId: "note-image-run",
@@ -3051,14 +4042,18 @@ describe("zotero host broker capability api", function () {
         async readPathBlob() {
           throw new Error("path reads are not expected");
         },
-        async decode() {
-          return { image: {}, width: 20, height: 10, close() {} };
-        },
-        createEncoder() {
+        async process(
+          request: import("../../src/platform/noteImageProcessingContract").NoteImageProcessingRequest,
+        ) {
           return {
-            async encode(mimeType) {
-              return new Blob([new Uint8Array(32)], { type: mimeType });
-            },
+            bytes: request.options.preserveSourceBytes
+              ? request.bytes
+              : new Uint8Array(32),
+            mimeType: request.options.preserveSourceBytes
+              ? (request.mimeType as "image/png" | "image/jpeg")
+              : request.options.outputMimeType,
+            width: 20,
+            height: 10,
           };
         },
       },
@@ -3154,14 +4149,18 @@ describe("zotero host broker capability api", function () {
         async readPathBlob() {
           throw new Error("path reads are not expected");
         },
-        async decode() {
-          return { image: {}, width: 20, height: 10, close() {} };
-        },
-        createEncoder() {
+        async process(
+          request: import("../../src/platform/noteImageProcessingContract").NoteImageProcessingRequest,
+        ) {
           return {
-            async encode(mimeType) {
-              return new Blob([new Uint8Array(32)], { type: mimeType });
-            },
+            bytes: request.options.preserveSourceBytes
+              ? request.bytes
+              : new Uint8Array(32),
+            mimeType: request.options.preserveSourceBytes
+              ? (request.mimeType as "image/png" | "image/jpeg")
+              : request.options.outputMimeType,
+            width: 20,
+            height: 10,
           };
         },
       },
@@ -3227,14 +4226,18 @@ describe("zotero host broker capability api", function () {
         async readPathBlob() {
           throw new Error("path reads are not expected");
         },
-        async decode() {
-          return { image: {}, width: 20, height: 10, close() {} };
-        },
-        createEncoder() {
+        async process(
+          request: import("../../src/platform/noteImageProcessingContract").NoteImageProcessingRequest,
+        ) {
           return {
-            async encode(mimeType) {
-              return new Blob([new Uint8Array(32)], { type: mimeType });
-            },
+            bytes: request.options.preserveSourceBytes
+              ? request.bytes
+              : new Uint8Array(32),
+            mimeType: request.options.preserveSourceBytes
+              ? (request.mimeType as "image/png" | "image/jpeg")
+              : request.options.outputMimeType,
+            width: 20,
+            height: 10,
           };
         },
       },
@@ -3953,6 +4956,62 @@ describe("zotero host broker capability api", function () {
     assert.include(
       readable.getTags().map((entry: { tag: string }) => entry.tag),
       "kept-tag",
+    );
+  });
+
+  it("allows custom status tags while protecting builtin status tags", async function () {
+    const item = await createParentItem("Custom Status Tag Item");
+    const broker = createZoteroHostCapabilityBroker();
+    const scope = { ownerId: "custom-status-tag-test" };
+    const itemRef = { libraryId: item.libraryID, key: item.key };
+
+    const added = await broker.mutations.execute(
+      {
+        operation: "item.updateTags",
+        operationId: "custom-status-tag-add",
+        itemRef,
+        add: ["status:0-inbox"],
+        remove: [],
+      },
+      scope,
+    );
+    assert.strictEqual(added.outcome, "committed");
+    assert.include(
+      item.getTags().map((entry: { tag: string }) => entry.tag),
+      "status:0-inbox",
+    );
+
+    const removed = await broker.mutations.execute(
+      {
+        operation: "item.updateTags",
+        operationId: "custom-status-tag-remove",
+        itemRef,
+        add: [],
+        remove: ["status:0-inbox"],
+      },
+      scope,
+    );
+    assert.strictEqual(removed.outcome, "committed");
+    assert.notInclude(
+      item.getTags().map((entry: { tag: string }) => entry.tag),
+      "status:0-inbox",
+    );
+
+    const rejected = await broker.mutations.execute(
+      {
+        operation: "item.updateTags",
+        operationId: "builtin-status-tag-rejected",
+        itemRef,
+        add: ["status:need-fulltext"],
+        remove: [],
+      },
+      scope,
+    );
+    assert.strictEqual(rejected.outcome, "failed");
+    assert.strictEqual(rejected.attempt.error.code, "invalid_request");
+    assert.notInclude(
+      item.getTags().map((entry: { tag: string }) => entry.tag),
+      "status:need-fulltext",
     );
   });
 
@@ -4921,6 +5980,118 @@ describe("zotero host broker capability api", function () {
     assert.strictEqual(trashedError.details.field, "relatedRefs");
   });
 
+  for (const targetType of [
+    "journalArticle",
+    "note",
+    "attachment",
+    "annotation",
+  ]) {
+    it(`removes ${targetType} with complete native descendant evidence`, async function () {
+      const broker = createZoteroHostCapabilityBroker();
+      const scope = { ownerId: `native-removal-${targetType}` };
+      const target = new Zotero.Item(targetType as any);
+      await target.saveTx();
+      const descendants: Zotero.Item[] = [];
+      if (targetType !== "annotation") {
+        const child = new Zotero.Item(
+          targetType === "attachment" ? "annotation" : "attachment",
+        );
+        if (targetType === "note") (child as any).attachmentLinkMode = 4;
+        child.parentID = target.id;
+        (child as any).deletedFlag = true;
+        await child.saveTx();
+        descendants.push(child);
+        if (targetType === "journalArticle") {
+          const annotation = new Zotero.Item("annotation" as any);
+          annotation.parentID = child.id;
+          (annotation as any).deletedFlag = true;
+          await annotation.saveTx();
+          descendants.push(annotation);
+        }
+      }
+      // Native readers reject unsupported target types.
+      if (targetType !== "journalArticle")
+        (target as any).getNotes = () => {
+          throw new Error("unsupported notes reader");
+        };
+      if (targetType === "attachment" || targetType === "annotation")
+        (target as any).getAttachments = () => {
+          throw new Error("unsupported attachment reader");
+        };
+      const input = {
+        operation: "item.remove" as const,
+        itemRef: { libraryId: target.libraryID, key: target.key },
+        disposition: "permanent" as const,
+        childPolicy: "cascade" as const,
+      };
+      const preview = await broker.mutations.preview(input, scope);
+      assert.sameMembers(
+        (preview.plan.children as any[]).map((child) => child.ref.key),
+        descendants.map((child) => child.key),
+      );
+      if (descendants.length) {
+        const rejected = await broker.mutations.execute(
+          {
+            ...input,
+            operationId: "reject-children",
+            childPolicy: "reject_if_present",
+          },
+          scope,
+        );
+        assert.strictEqual(rejected.outcome, "failed");
+        assert.isOk(Zotero.Items.get(target.id));
+      }
+      const removed = await broker.mutations.execute(
+        { ...input, operationId: "cascade" },
+        scope,
+      );
+      assert.strictEqual(removed.outcome, "committed");
+      assert.lengthOf(removed.receipt!.changes, descendants.length + 1);
+      for (const item of [target, ...descendants])
+        assert.isUndefined(Zotero.Items.get(item.id));
+    });
+  }
+
+  it("keeps URL attachments as leaves and propagates supported child-reader failures", async function () {
+    const broker = createZoteroHostCapabilityBroker();
+    const attachment = new Zotero.Item("attachment");
+    (attachment as any).attachmentLinkMode = 3;
+    await attachment.saveTx();
+    (attachment as any).getAnnotations = () => {
+      throw new Error("unsupported annotation reader");
+    };
+    const preview = await broker.mutations.preview(
+      {
+        operation: "item.remove",
+        itemRef: { libraryId: attachment.libraryID, key: attachment.key },
+        disposition: "permanent",
+        childPolicy: "cascade",
+      },
+      { ownerId: "url-leaf" },
+    );
+    assert.deepEqual(preview.plan.children, []);
+    const parent = await createParentItem("Reader failure");
+    const failure = new Error("native child read failed");
+    (parent as any).getNotes = () => {
+      throw failure;
+    };
+    try {
+      await broker.mutations.preview(
+        {
+          operation: "item.remove",
+          itemRef: { libraryId: parent.libraryID, key: parent.key },
+          disposition: "permanent",
+          childPolicy: "cascade",
+        },
+        { ownerId: "reader-failure" },
+      );
+      assert.fail("expected child read failure");
+    } catch (error) {
+      assert.strictEqual(error, failure);
+    }
+    assert.isOk(Zotero.Items.get(parent.id));
+  });
+
   it("executes permanent item and collection removals only against complete preview evidence", async function () {
     const broker = createZoteroHostCapabilityBroker();
     const scope = { ownerId: "destructive-execute" };
@@ -5138,6 +6309,67 @@ describe("zotero host broker capability api", function () {
       );
     }
     assert.isOk(Zotero.Items.get(parent.id));
+  });
+
+  it("completes snapshots with linked URLs and counts annotations on every file attachment kind", async function () {
+    const parent = await createParentItem("Snapshot Mixed Attachments");
+    for (const [linkMode, contentType] of [
+      [0, "application/pdf"],
+      [1, "text/html"],
+      [2, "image/png"],
+      [3, "text/html"],
+    ] as const) {
+      const attachment = new Zotero.Item("attachment");
+      attachment.parentID = parent.id;
+      (attachment as any).attachmentLinkMode = linkMode;
+      attachment.attachmentContentType = contentType;
+      await attachment.saveTx();
+      if (linkMode !== 3) {
+        const annotation = new Zotero.Item("annotation");
+        annotation.parentID = attachment.id;
+        (annotation as any).annotationType = "highlight";
+        await annotation.saveTx();
+      }
+    }
+
+    const result =
+      await createZoteroHostCapabilityBroker().library.syncSnapshot({
+        libraryId: parent.libraryID,
+        batchSize: 1,
+      });
+    assert.strictEqual(result.outcome, "completed");
+    assert.lengthOf(result.items, 1);
+    assert.deepInclude(result.items[0], {
+      attachmentCount: 4,
+      annotationCount: 3,
+    });
+    assert.strictEqual(result.completionEvidence?.totalItems, 1);
+    assertStrictJsonValue(result);
+  });
+
+  it("fails snapshots without completion evidence when a file attachment annotation read fails", async function () {
+    const parent = await createParentItem("Snapshot Annotation Read Failure");
+    const attachment = new Zotero.Item("attachment");
+    attachment.parentID = parent.id;
+    (attachment as any).attachmentLinkMode = 0;
+    attachment.attachmentContentType = "application/pdf";
+    await attachment.saveTx();
+    (attachment as any).getAnnotations = () => {
+      throw new Error("synthetic annotation read failure");
+    };
+    try {
+      await createZoteroHostCapabilityBroker().library.syncSnapshot({
+        libraryId: parent.libraryID,
+      });
+      assert.fail("expected the file attachment read to fail");
+    } catch (error) {
+      assert.instanceOf(error, ZoteroHostCapabilityError);
+      assert.strictEqual(
+        (error as ZoteroHostCapabilityError).code,
+        "execution_failed",
+      );
+      assert.notProperty(error as object, "completionEvidence");
+    }
   });
 
   it("binds full-snapshot pages to one process, owner, basis, and cursor", async function () {
@@ -6407,6 +7639,7 @@ describe("zotero host broker capability api", function () {
     assert.isString(expectedTagDigest);
 
     const seen: string[][] = [];
+    let traversalRevision: string | undefined;
     const completed = await broker.library.traverseItems(
       {
         scope: "top-level-regular",
@@ -6420,6 +7653,7 @@ describe("zotero host broker capability api", function () {
             tagDigest?: string;
           };
           seen.push(traversalItem.tags);
+          traversalRevision = traversalItem.revision;
           assert.strictEqual(traversalItem.tagDigest, expectedTagDigest);
         }
       },
@@ -6432,6 +7666,7 @@ describe("zotero host broker capability api", function () {
       key: item.key,
     });
     assert.strictEqual(auditState.tagDigest, expectedTagDigest);
+    assert.strictEqual(traversalRevision, auditState.revision);
   });
 
   it("orders the traversal coverage digest by item identity rather than page order", async function () {
@@ -7432,6 +8667,7 @@ describe("zotero host broker capability api", function () {
   });
 
   it("normalizes Host file paths and keeps exists a total boolean probe", async function () {
+    Object.assign(Zotero, { isWin: true });
     const runtime = globalThis as {
       IOUtils?: {
         exists?: (path: string) => Promise<boolean>;

@@ -54,6 +54,8 @@ npm run test:zotero:compatibility:run -- \
 
 同一源码副本中的宿主运行须串行：wrapper 使用该副本的 `.scaffold/zotero-stderr-drain.sh`，并行运行会覆盖重启入口，导致版本串用。容量测量期间也不得并行运行其它宿主或构建负载。
 
+合并 dev 后，PI-07 通过声明采集权限的工作流验证文献入库、合成 PDF 下载、附件审批与父条目回执，PI-08 验证 Conversation 无法调用该任务的采集工具。可用 `ZOTERO_TEST_GREP='System E2E runner foundation|PI-0[78] '` 在同一行为矩阵中定向运行。合成页面与 PDF 由本地测试服务提供。
+
 Windows wrapper 只终止待重启的 Zotero owner，并观察其退出；sidecar 自行处理父输入关闭。重启快照保留数据库和宿主 profile，排除 Mozilla 进程锁与独立的 `chrome_debugger_profile`。包体对照构建须与会加载构建配置的 Node/宿主测试串行，避免生成类型变化使 `sameInputs` 失效。根 TypeScript 配置默认 `noEmit`，检查命令不得生成与 TS 并存的 JS。
 
 容量探索每轮约 19 分钟。逐轮将 `PI_RUNTIME_CAPACITY` 设为 4、6、8、12，构建后读取该 XPI 的 SHA-256。安装候选中的 Synthesis bundle 必须与当前源码及已暂存 bundle 匹配；所有七平台 manifest 的身份也须一致。当前开发 E2E 使用本地编译 sidecar，正式 XPI smoke 使用候选自带资产，两类证据不能混用。容量 probe 不会安装 XPI，必须由现有 compatibility worker 先执行安装链。

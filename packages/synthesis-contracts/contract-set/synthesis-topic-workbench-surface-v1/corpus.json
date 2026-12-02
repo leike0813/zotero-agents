@@ -10,6 +10,93 @@
   },
   "operations": [
     {
+      "id": "client.getRetrievalState",
+      "access": "read",
+      "introducedAfterBaseline": true,
+      "cases": ["missing", "ready", "invalid_args", "oversized", "expired"]
+    },
+    {
+      "id": "client.buildRetrievalIndex",
+      "access": "mutation",
+      "introducedAfterBaseline": true,
+      "cases": [
+        "publish",
+        "cancel",
+        "reopen",
+        "invalid_args",
+        "oversized",
+        "expired"
+      ]
+    },
+    {
+      "id": "client.rebuildRetrievalIndex",
+      "access": "mutation",
+      "introducedAfterBaseline": true,
+      "cases": [
+        "publish",
+        "cancel",
+        "reopen",
+        "invalid_args",
+        "oversized",
+        "expired"
+      ]
+    },
+    {
+      "id": "client.updateRetrievalIndex",
+      "access": "mutation",
+      "introducedAfterBaseline": true,
+      "cases": [
+        "publish",
+        "suspend",
+        "reopen",
+        "invalid_args",
+        "oversized",
+        "expired"
+      ]
+    },
+    {
+      "id": "client.cleanupRetrievalIndex",
+      "access": "mutation",
+      "introducedAfterBaseline": true,
+      "cases": ["clean", "reopen", "invalid_args", "oversized", "expired"]
+    },
+    {
+      "id": "client.exploreRetrievalIndex",
+      "access": "read",
+      "introducedAfterBaseline": true,
+      "cases": ["missing", "page", "invalid_args", "oversized", "expired"]
+    },
+    {
+      "id": "client.searchSemanticEvidence",
+      "access": "read",
+      "introducedAfterBaseline": true,
+      "cases": ["missing", "verified", "invalid_args", "oversized", "expired"]
+    },
+    {
+      "id": "client.readSemanticContext",
+      "access": "read",
+      "introducedAfterBaseline": true,
+      "cases": ["verified", "stale", "invalid_args", "oversized", "expired"]
+    },
+    {
+      "id": "client.recommendSimilarPapers",
+      "access": "read",
+      "introducedAfterBaseline": true,
+      "cases": [
+        "missing",
+        "seed_exclusion",
+        "invalid_args",
+        "oversized",
+        "expired"
+      ]
+    },
+    {
+      "id": "client.invalidateRetrievalSources",
+      "access": "mutation",
+      "introducedAfterBaseline": true,
+      "cases": ["suspend", "reopen", "invalid_args", "oversized", "expired"]
+    },
+    {
       "id": "client.searchTopics",
       "access": "read",
       "cases": [
@@ -78,7 +165,16 @@
     {
       "id": "client.getSynthesisWorkbenchSurfaceInput",
       "access": "read",
-      "cases": ["maintenance", "jobs", "invalid_args", "oversized", "expired"]
+      "cases": [
+        "maintenance",
+        "jobs",
+        "index_global_matches",
+        "index_targeted_summary",
+        "index_query_basis",
+        "invalid_args",
+        "oversized",
+        "expired"
+      ]
     },
     {
       "id": "client.getSynthesisBackgroundJobRows",

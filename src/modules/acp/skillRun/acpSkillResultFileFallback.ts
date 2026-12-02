@@ -47,6 +47,7 @@ function resolveResultJsonFilename(args: {
 async function collectCandidatePaths(args: {
   workspaceDir: string;
   filename: string;
+  rootResultCreatedAt?: number;
 }) {
   const candidates: Array<{ path: string; relpath: string; mtime: number }> =
     [];
@@ -57,7 +58,10 @@ async function collectCandidatePaths(args: {
   for (const entry of manifest.entries) {
     if (
       entry.kind !== "file" ||
-      getBaseName(entry.absolutePath) !== args.filename
+      getBaseName(entry.absolutePath) !== args.filename ||
+      (args.rootResultCreatedAt !== undefined &&
+        (entry.relativePath !== args.filename ||
+          !(Number(entry.mtime) >= args.rootResultCreatedAt)))
     ) {
       continue;
     }
@@ -84,6 +88,7 @@ export async function resolveAcpSkillResultFileFallback(args: {
   skillId: string;
   runnerJson: Record<string, unknown>;
   workspaceDir: string;
+  rootResultCreatedAt?: number;
   validator: (payload: unknown) => Promise<AcpSkillOutputValidationResult>;
 }): Promise<AcpSkillResultFileFallbackResolution> {
   const filename = resolveResultJsonFilename({
@@ -93,6 +98,7 @@ export async function resolveAcpSkillResultFileFallback(args: {
   const candidates = await collectCandidatePaths({
     workspaceDir: args.workspaceDir,
     filename,
+    rootResultCreatedAt: args.rootResultCreatedAt,
   });
   if (!candidates.length) {
     return {

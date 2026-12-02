@@ -40,6 +40,13 @@ import {
 } from "../../src/modules/zoteroHost/zoteroLibraryPageQuery";
 import { createMockZoteroLibrarySourcePageQueryAdapter } from "../helpers/zoteroLibraryPageQueryAdapter";
 import { isZoteroRuntime } from "../zotero/workflow-test-utils";
+import { resolveSynthesisEmbeddingEndpoints } from "../../src/modules/synthesis/synthesisEmbeddingProtocol";
+import { SYNTHESIS_EMBEDDING_PRESETS } from "../../src/modules/synthesis/synthesisEmbeddingProvider";
+import {
+  clearRuntimeLogs,
+  listRuntimeLogs,
+} from "../../src/modules/runtimeLogManager";
+import { listNotificationHubEvents } from "../../src/modules/notificationHub";
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -55,6 +62,8 @@ class FakeXULElement {
   public textContent = "";
   public checked = false;
   public disabled = false;
+  public hidden = false;
+  public state = "closed";
   public parentNode: FakeXULElement | null = null;
   public children: FakeXULElement[] = [];
   public classList = {
@@ -177,6 +186,22 @@ class FakeXULElement {
     }
   }
 
+  focus() {}
+
+  getBoundingClientRect() {
+    return { width: 240 };
+  }
+
+  openPopup() {
+    this.state = "open";
+    this.dispatch("popupshown");
+  }
+
+  hidePopup() {
+    this.state = "closed";
+    this.dispatch("popuphidden");
+  }
+
   querySelectorAll(selector: string) {
     const matches: FakeXULElement[] = [];
     const visit = (node: FakeXULElement) => {
@@ -202,6 +227,10 @@ class FakeDocument {
   }
 
   createElement(tagName: string) {
+    return this.createXULElement(tagName);
+  }
+
+  createElementNS(_namespace: string, tagName: string) {
     return this.createXULElement(tagName);
   }
 
@@ -502,6 +531,7 @@ function createPrefsWindow(args?: {
   includeContentPackageControls?: boolean;
   includeAssistantStreamingRenderControl?: boolean;
   includeAssistantTranscriptRenderingControl?: boolean;
+  includeEmbeddingPreferencesControls?: boolean;
 }) {
   const document = new FakeDocument();
   const confirmResults = Array.isArray(args?.confirmResults)
@@ -916,6 +946,63 @@ function createPrefsWindow(args?: {
   localRuntimeProgressText.id = `zotero-prefpane-${config.addonRef}-skillrunner-local-progress-text`;
   localRuntimeProgressRow.appendChild(localRuntimeProgressText);
 
+  const embeddingControl = (
+    suffix: string,
+    tagName = "input",
+  ): FakeXULElement | null => {
+    if (!args?.includeEmbeddingPreferencesControls) return null;
+    const element = document.createXULElement(tagName);
+    element.id = `zotero-prefpane-${config.addonRef}-retrieval-${suffix}`;
+    if (tagName === "menulist") {
+      const popup = document.createXULElement("menupopup");
+      popup.id = `${element.id}-popup`;
+      element.appendChild(popup);
+    }
+    return element;
+  };
+  const embeddingPreferences = args?.includeEmbeddingPreferencesControls
+    ? {
+        root: embeddingControl("root", "vbox")!,
+        enabled: embeddingControl("enabled")!,
+        connections: embeddingControl("connections", "menulist")!,
+        add: embeddingControl("add", "button")!,
+        delete: embeddingControl("delete", "button")!,
+        primary: embeddingControl("primary", "menulist")!,
+        fallbacks: embeddingControl("fallbacks", "menulist")!,
+        fallbackAdd: embeddingControl("fallback-add", "button")!,
+        fallbackRemove: embeddingControl("fallback-remove", "button")!,
+        fallbackUp: embeddingControl("fallback-up", "button")!,
+        fallbackDown: embeddingControl("fallback-down", "button")!,
+        preset: embeddingControl("preset", "menulist")!,
+        name: embeddingControl("name")!,
+        protocol: embeddingControl("protocol", "menulist")!,
+        baseUrl: embeddingControl("base-url")!,
+        model: embeddingControl("model")!,
+        discover: embeddingControl("discover", "button")!,
+        modelPopup: embeddingControl("model-popup", "menupopup")!,
+        modelToggle: embeddingControl("model-toggle", "button")!,
+        credential: embeddingControl("credential")!,
+        clearCredential: embeddingControl("clear-credential", "button")!,
+        embeddingUrl: embeddingControl("embedding-url")!,
+        discoveryProtocol: embeddingControl("discovery-protocol", "menulist")!,
+        discoveryUrl: embeddingControl("discovery-url")!,
+        authType: embeddingControl("auth-type", "menulist")!,
+        headerName: embeddingControl("header-name")!,
+        dimensions: embeddingControl("dimensions")!,
+        queryPrefix: embeddingControl("query-prefix", "html:textarea")!,
+        documentPrefix: embeddingControl("document-prefix", "html:textarea")!,
+        parameters: embeddingControl("parameters", "html:textarea")!,
+        preview: embeddingControl("preview", "description")!,
+        sourceMetadata: embeddingControl("source-metadata")!,
+        sourceFulltext: embeddingControl("source-fulltext")!,
+        sourceAnalysis: embeddingControl("source-analysis")!,
+        includeTopics: embeddingControl("include-topics")!,
+        save: embeddingControl("save", "button")!,
+        saveTest: embeddingControl("save-test", "button")!,
+        status: embeddingControl("status", "description")!,
+      }
+    : null;
+
   const windowObject = {
     document,
     confirm: (message: string) => {
@@ -1035,6 +1122,7 @@ function createPrefsWindow(args?: {
     localRuntimeProgressRow,
     localRuntimeProgressmeter,
     localRuntimeProgressText,
+    embeddingPreferences,
     confirmMessages,
     promptMessages,
   };
@@ -1603,6 +1691,257 @@ describe("gui: preference scripts", function () {
     assert.isAtLeast(
       calls.filter((entry) => entry === "stateContentPackage").length,
       2,
+    );
+  });
+
+  it("renders official Workflow package download byte progress in preferences", async function () {
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (type: string, data: unknown) => Promise<unknown>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type) => {
+      if (type === "stateContentPackage") {
+        return { channel: "stable", installed: null, debugMode: false };
+      }
+      return undefined;
+    };
+
+    const { window, contentPackageProgressText } = createPrefsWindow({
+      includeContentPackageControls: true,
+    });
+    await registerPrefsScripts(window);
+    await flushTasks();
+
+    setContentPackageInstallProgress("download-package", {
+      download: {
+        receivedBytes: 2 * 1024 * 1024,
+        totalBytes: 4 * 1024 * 1024,
+        attempt: 2,
+        attempts: 2,
+      },
+    });
+    await flushTasks();
+
+    assert.match(
+      contentPackageProgressText?.textContent || "",
+      /2\.0\s*\/\s*4\.0\s*MB/i,
+      "progress row should show the received/total byte pair in MB",
+    );
+    assert.match(
+      contentPackageProgressText?.textContent || "",
+      /2\s*\/\s*2/,
+      "progress row should show the active attempt index/count",
+    );
+
+    clearContentPackageInstallProgress();
+    await flushTasks();
+  });
+
+  it("keeps official Workflow package install failure feedback through late status refresh", async function () {
+    const deferred: Array<() => void> = [];
+    const installDeferred: Array<() => void> = [];
+    let installCalls = 0;
+    let deferStatusRefresh = false;
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (type: string, data: unknown) => Promise<unknown>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type) => {
+      if (type === "stateContentPackage") {
+        const status = {
+          channel: "stable",
+          installed: {
+            feed_revision: "rev-1",
+            package: { id: "official-content", version: "1.0.0" },
+          },
+          debugMode: false,
+        };
+        if (!deferStatusRefresh) {
+          return status;
+        }
+        await new Promise<void>((resolve) => deferred.push(resolve));
+        return status;
+      }
+      if (type === "installContentPackage") {
+        installCalls += 1;
+        await new Promise<void>((resolve) => installDeferred.push(resolve));
+        return {
+          ok: false,
+          code: "all_sources_failed",
+          message: "download failed",
+          status: {
+            channel: "stable",
+            installed: {
+              feed_revision: "rev-1",
+              package: { id: "official-content", version: "1.0.0" },
+            },
+          },
+        };
+      }
+      return { ok: true, details: {} };
+    };
+
+    const {
+      window,
+      contentPackageChannelSelect,
+      contentPackageInstallButton,
+      contentPackageCheckButton,
+      contentPackageStatus,
+    } = createPrefsWindow({ includeContentPackageControls: true });
+    await registerPrefsScripts(window);
+    await flushTasks();
+
+    // A refresh that is already in flight when the action starts.
+    deferStatusRefresh = true;
+    contentPackageChannelSelect?.dispatch("command");
+    await flushTasks();
+    contentPackageInstallButton?.dispatch("command");
+    contentPackageInstallButton?.dispatch("command");
+    await flushTasks();
+    assert.equal(contentPackageChannelSelect?.getAttribute("disabled"), "true");
+
+    // A refresh started by progress teardown while the action is still pending.
+    setContentPackageInstallProgress("download-package");
+    clearContentPackageInstallProgress();
+    await flushTasks();
+
+    installDeferred.splice(0).forEach((resolve) => resolve());
+    await flushTasks();
+    assert.equal(
+      installCalls,
+      1,
+      "a command dispatched while the install action is pending must be ignored",
+    );
+    deferred.splice(0).forEach((resolve) => resolve());
+    await flushTasks();
+    await flushTasks();
+
+    assert.match(
+      contentPackageStatus?.textContent || "",
+      /install failed/i,
+      "late status refresh must not overwrite install failure feedback",
+    );
+    assert.equal(
+      contentPackageCheckButton?.getAttribute("disabled"),
+      null,
+      "check control should recover after install failure",
+    );
+    assert.equal(
+      contentPackageInstallButton?.getAttribute("disabled"),
+      null,
+      "a failed update over an installed package must stay retryable",
+    );
+    assert.equal(contentPackageChannelSelect?.getAttribute("disabled"), null);
+  });
+
+  it("keeps the newest official Workflow package status when refreshes resolve out of order", async function () {
+    const deferred: Array<{ resolve: () => void; channel: string }> = [];
+    let deferStatusRefresh = false;
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (type: string, data: unknown) => Promise<unknown>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type) => {
+      if (type === "stateContentPackage") {
+        const channel = deferred.length ? "beta" : "stable";
+        if (!deferStatusRefresh) {
+          return { channel, installed: null, debugMode: true };
+        }
+        await new Promise<void>((resolve) =>
+          deferred.push({ resolve, channel }),
+        );
+        return { channel, installed: null, debugMode: true };
+      }
+      return { ok: true, details: {} };
+    };
+
+    const { window, contentPackageChannelSelect } = createPrefsWindow({
+      includeContentPackageControls: true,
+    });
+    await registerPrefsScripts(window);
+    await flushTasks();
+
+    deferStatusRefresh = true;
+    contentPackageChannelSelect!.value = "beta";
+    contentPackageChannelSelect?.dispatch("command");
+    await flushTasks();
+    contentPackageChannelSelect!.value = "stable";
+    contentPackageChannelSelect?.dispatch("command");
+    await flushTasks();
+
+    assert.lengthOf(deferred, 2);
+    // Resolve the newer refresh first, then let the older one land late.
+    deferred[1].resolve();
+    await flushTasks();
+    deferred[0].resolve();
+    await flushTasks();
+    await flushTasks();
+
+    assert.equal(
+      contentPackageChannelSelect?.value,
+      "beta",
+      "a stale refresh must not overwrite the newest status projection",
+    );
+  });
+
+  it("restores official Workflow package controls when the install action rejects", async function () {
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (type: string, data: unknown) => Promise<unknown>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type) => {
+      if (type === "stateContentPackage") {
+        return { channel: "stable", installed: null, debugMode: false };
+      }
+      if (type === "installContentPackage") {
+        throw new Error("install crashed");
+      }
+      return { ok: true, details: {} };
+    };
+
+    const {
+      window,
+      contentPackageInstallButton,
+      contentPackageCheckButton,
+      contentPackageStatus,
+    } = createPrefsWindow({ includeContentPackageControls: true });
+    await registerPrefsScripts(window);
+    await flushTasks();
+
+    contentPackageInstallButton?.dispatch("command");
+    await flushTasks();
+    await flushTasks();
+
+    assert.match(
+      contentPackageStatus?.textContent || "",
+      /install failed/i,
+      "an unexpected rejection should surface failure feedback",
+    );
+    assert.equal(
+      contentPackageCheckButton?.getAttribute("disabled"),
+      null,
+      "check control should recover after an unexpected rejection",
+    );
+    assert.equal(
+      contentPackageInstallButton?.getAttribute("disabled"),
+      null,
+      "retry control should recover after an unexpected rejection",
     );
   });
 
@@ -4080,6 +4419,61 @@ describe("gui: workflow context menu", function () {
     });
   });
 
+  it("restores the workflow menu install item when the install action rejects", async function () {
+    const calls: Array<{ type: string; data: unknown }> = [];
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (
+              type: string,
+              data: unknown,
+            ) => Promise<{ ok: boolean; message?: string }>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type, data) => {
+      calls.push({ type, data });
+      throw new Error("private install diagnostic");
+    };
+
+    const win = createMainWindow([]);
+    const notifications = () =>
+      listNotificationHubEvents({
+        includeSuppressed: true,
+        matches: (entry) => entry.source === "zotero-alert-window",
+      }).notifications;
+    const existingIds = new Set(notifications().map((entry) => entry.eventId));
+    ensureWorkflowMenuForWindow(win);
+    const popup = win.document.getElementById(
+      `${config.addonRef}-workflows-popup`,
+    ) as FakeXULElement;
+    await rebuildWorkflowActionPopup(win, popup as unknown as XULElement);
+
+    const installItem = popup.children.find((entry) =>
+      /📦.*(Install Official Workflow Package|安装官方 Workflow 包|公式 Workflow パッケージ|Installer le package Workflow officiel)/.test(
+        entry.getAttribute("label") || "",
+      ),
+    );
+    assert.isOk(installItem);
+
+    installItem!.dispatch("command");
+    await flushTasks();
+    await flushTasks();
+
+    assert.equal(
+      installItem!.getAttribute("disabled"),
+      null,
+      "menu install item should be usable again after an unexpected rejection",
+    );
+    const alerts = notifications().filter(
+      (entry) => !existingIds.has(entry.eventId),
+    );
+    assert.lengthOf(alerts, 1);
+    assert.match(alerts[0].text || "", /unknown error|未知错误/i);
+    assert.notInclude(alerts[0].text || "", "private install diagnostic");
+  });
+
   it("keeps pass-through workflow menu item enabled without backend profile", async function () {
     const parent = await handlers.item.create({
       itemType: "journalArticle",
@@ -4292,6 +4686,83 @@ describe("gui: workflow context menu", function () {
     assert.equal(workflowItem!.getAttribute("disabled"), "true");
   });
 
+  it("context menu uses a safe disabled hint for unexpected input check failures", async function () {
+    const parent = await handlers.item.create({
+      itemType: "journalArticle",
+      fields: { title: "Unexpected Menu Input Check Parent" },
+    });
+    const workflow = makeLoadedWorkflow(
+      "unsafe-menu-error",
+      "Unsafe Menu Error",
+    );
+    Object.defineProperty(workflow.manifest, "validateSelection", {
+      configurable: true,
+      get() {
+        throw new Error("raw menu validation secret");
+      },
+    });
+    await clearRuntimeLogs();
+    setWorkflowState([workflow]);
+    const win = createMainWindow([parent]);
+    ensureWorkflowMenuForWindow(win);
+    const popup = win.document.getElementById(
+      `${config.addonRef}-workflows-popup`,
+    ) as FakeXULElement;
+
+    await rebuildWorkflowActionPopup(win, popup as unknown as XULElement, {
+      includeSkillRunnerSidebarItem: false,
+      includeWorkspaceItem: false,
+      includeSynthesisWorkbenchItem: false,
+    });
+
+    const workflowItem = popup.children.find((child) =>
+      (child.getAttribute("label") || "").startsWith("Unsafe Menu Error"),
+    );
+    assert.isOk(workflowItem);
+    assert.equal(workflowItem!.getAttribute("disabled"), "true");
+    assert.match(
+      workflowItem!.getAttribute("label") || "",
+      /Unable to check workflow inputs|无法检查工作流输入/,
+    );
+    assert.notInclude(
+      workflowItem!.getAttribute("label") || "",
+      "raw menu validation secret",
+    );
+    const logs = listRuntimeLogs({ workflowId: "unsafe-menu-error" });
+    assert.isTrue(
+      logs.some(
+        (entry) =>
+          entry.stage === "workflow-menu-input-check-failed" &&
+          /raw menu validation secret/.test(entry.error?.message || ""),
+      ),
+      `missing sanitized menu failure runtime log: ${JSON.stringify(logs)}`,
+    );
+  });
+
+  it("context menu disables workflows with a readable hint when selection cannot be read", async function () {
+    setWorkflowState([
+      makeLoadedWorkflow("unreadable-menu", "Unreadable Menu"),
+    ]);
+    const win = createMainWindow([]);
+    win.ZoteroPane!.getSelectedItems = () => {
+      throw new Error("private selection diagnostic");
+    };
+    ensureWorkflowMenuForWindow(win);
+    const popup = win.document.getElementById(
+      `${config.addonRef}-workflows-popup`,
+    ) as FakeXULElement;
+
+    await rebuildWorkflowActionPopup(win, popup as unknown as XULElement);
+
+    const workflowItem = popup.children.find((child) =>
+      (child.getAttribute("label") || "").startsWith("Unreadable Menu"),
+    );
+    assert.equal(workflowItem?.getAttribute("disabled"), "true");
+    const label = workflowItem?.getAttribute("label") || "";
+    assert.match(label, /Unable to check workflow inputs|无法检查工作流输入/);
+    assert.notInclude(label, "private selection diagnostic");
+  });
+
   it("context menu ignores parameterized artifact exclusion before settings confirmation", async function () {
     const tempDir = await mkTempDir("zotero-skills-menu-parameter-artifact");
     const sourcePath = joinPath(tempDir, "paper.pdf");
@@ -4476,5 +4947,852 @@ describe("gui: workflow context menu", function () {
     assert.isOk(workflowItem);
     assert.equal(workflowItem!.getAttribute("label"), "Workflow A");
     assert.equal(workflowItem!.getAttribute("disabled"), null);
+  });
+
+  it("preserves explicit endpoint and disabled authentication while discarding an old owner's save result", async function () {
+    const connection = {
+      id: "c1",
+      name: "First",
+      protocol: "openai",
+      baseUrl: "https://svc/v1",
+      modelId: "raw:model@tag",
+      queryPrefix: "",
+      documentPrefix: "",
+    };
+    const status = {
+      enabled: false,
+      connections: [connection, { ...connection, id: "c2", name: "Second" }],
+      primaryConnectionId: null,
+      fallbackConnectionIds: [],
+      pendingScope: null,
+      presets: [],
+      connectionTests: {},
+    };
+    let release!: (value: unknown) => void;
+    let saved: any;
+    const runtime = globalThis as any;
+    runtime.addon.hooks.onPrefsEvent = async (type: string, data: any) => {
+      if (type === "getEmbeddingPrefsStatus") return status;
+      if (type === "saveEmbeddingPrefs") {
+        saved = data;
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      }
+      return { ok: true };
+    };
+    const fixture = createPrefsWindow({
+      includeEmbeddingPreferencesControls: true,
+    });
+    await registerPrefsScripts(fixture.window as unknown as Window);
+    await flushTasks();
+    const controls = fixture.embeddingPreferences!;
+    assert.equal(controls.authType.value, "bearer");
+    assert.equal(controls.discoveryProtocol.value, "openai");
+    controls.embeddingUrl.value =
+      "https://proxy/custom/embeddings?api-version=1";
+    controls.embeddingUrl.dispatch("input");
+    controls.authType.value = "none";
+    controls.authType.dispatch("command");
+    controls.discoveryProtocol.value = "none";
+    controls.discoveryProtocol.dispatch("command");
+    controls.saveTest.dispatch("command");
+    await flushTasks();
+    assert.equal(
+      saved.connection.embeddingUrl,
+      "https://proxy/custom/embeddings?api-version=1",
+    );
+    assert.equal(saved.connection.auth.type, "none");
+    assert.equal(saved.connection.discovery.protocol, "none");
+    assert.equal(saved.connection.modelId, "raw:model@tag");
+    controls.connections.value = "c2";
+    controls.connections.dispatch("command");
+    controls.name.value = "Second draft";
+    controls.name.dispatch("input");
+    release({
+      ok: true,
+      status,
+      test: { ok: true, dimensions: 3, latency_ms: 10 },
+    });
+    await flushTasks();
+    assert.equal(controls.name.value, "Second draft");
+    assert.notInclude(controls.status.textContent, "Connection OK");
+  });
+
+  it("uses personal library for paper sources when saving new or legacy embedding scopes", async function () {
+    const previousLibraryId = Zotero.Libraries.userLibraryID;
+    Zotero.Libraries.userLibraryID = 42;
+    let status: any = {
+      enabled: true,
+      connections: [
+        {
+          id: "c1",
+          name: "Local",
+          protocol: "ollama",
+          baseUrl: "http://127.0.0.1:11434",
+          modelId: "fixture",
+          queryPrefix: "",
+          documentPrefix: "",
+        },
+      ],
+      primaryConnectionId: "c1",
+      fallbackConnectionIds: [],
+      pendingScope: null,
+      connectionTests: {},
+      presets: [],
+    };
+    addon.hooks.onPrefsEvent = (async (type: string, data: any) => {
+      if (type === "getEmbeddingPrefsStatus") return status;
+      if (type === "saveEmbeddingPrefs") {
+        status = { ...status, pendingScope: data.pendingScope };
+        return { ok: true, status };
+      }
+    }) as typeof addon.hooks.onPrefsEvent;
+
+    const open = async () => {
+      const fixture = createPrefsWindow({
+        includeEmbeddingPreferencesControls: true,
+      });
+      await registerPrefsScripts(fixture.window);
+      await flushTasks();
+      return fixture;
+    };
+    const save = async (fixture: ReturnType<typeof createPrefsWindow>) => {
+      fixture.embeddingPreferences!.save.dispatch("command");
+      await flushTasks();
+    };
+    try {
+      const first = await open();
+      await save(first);
+      assert.deepInclude(status.pendingScope, {
+        libraryIds: [42],
+        includeTopics: true,
+      });
+      first.dispatchWindowEvent("unload");
+
+      status = {
+        ...status,
+        pendingScope: {
+          libraryIds: [],
+          sourceKinds: ["metadata"],
+          includeTopics: true,
+        },
+      };
+      const legacy = await open();
+      await save(legacy);
+      assert.deepEqual(status.pendingScope.libraryIds, [42]);
+      legacy.dispatchWindowEvent("unload");
+
+      status = {
+        ...status,
+        pendingScope: { ...status.pendingScope, libraryIds: [7, 42] },
+      };
+      const reopened = await open();
+      const controls = reopened.embeddingPreferences!;
+      controls.includeTopics.checked = false;
+      controls.includeTopics.dispatch("change");
+      await save(reopened);
+      assert.deepEqual(status.pendingScope, {
+        libraryIds: [42],
+        sourceKinds: ["metadata"],
+        includeTopics: false,
+      });
+      controls.sourceMetadata.checked = false;
+      controls.sourceMetadata.dispatch("change");
+      await save(reopened);
+      assert.deepEqual(status.pendingScope.sourceKinds, ["metadata"]);
+      assert.isNotEmpty(controls.status.textContent);
+      controls.includeTopics.checked = true;
+      controls.includeTopics.dispatch("change");
+      await save(reopened);
+      assert.deepEqual(status.pendingScope, {
+        libraryIds: [],
+        sourceKinds: [],
+        includeTopics: true,
+      });
+      reopened.dispatchWindowEvent("unload");
+    } finally {
+      Zotero.Libraries.userLibraryID = previousLibraryId;
+    }
+  });
+
+  it("keeps the edited embedding connection independent from primary and fallback routing", async function () {
+    const calls: Array<{ type: string; data: any }> = [];
+    let status: any = {
+      enabled: true,
+      connections: [
+        {
+          id: "c1",
+          name: "First",
+          protocol: "openai",
+          baseUrl: "https://embed.example/v1",
+          modelId: "model-1",
+          queryPrefix: "query:",
+          documentPrefix: "document:",
+        },
+        {
+          id: "c2",
+          name: "Second",
+          protocol: "ollama",
+          baseUrl: "https://fallback.example",
+          modelId: "model-2",
+          queryPrefix: "",
+          documentPrefix: "",
+        },
+        {
+          id: "c3",
+          name: "Third",
+          protocol: "voyage",
+          baseUrl: "https://third.example/v1",
+          modelId: "model-3",
+          queryPrefix: "",
+          documentPrefix: "",
+        },
+      ],
+      primaryConnectionId: "c1",
+      fallbackConnectionIds: ["c2"],
+      pendingScope: {
+        libraryIds: [42],
+        sourceKinds: ["metadata", "fulltext"],
+        includeTopics: false,
+      },
+      connectionTests: { c2: { ok: true } },
+      presets: [
+        {
+          id: "preset-tei",
+          name: "TEI preset",
+          connection: {
+            protocol: "tei",
+            baseUrl: "https://tei.example",
+            modelId: "preset-model",
+            queryPrefix: "q:",
+          },
+        },
+      ],
+    };
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (type: string, data: any) => Promise<any>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type, data) => {
+      calls.push({ type, data });
+      if (type === "getEmbeddingPrefsStatus") return status;
+      if (type === "discoverEmbeddingModels") {
+        return {
+          status: "failed",
+          models: [],
+          partial: false,
+          diagnostics: [],
+        };
+      }
+      if (type === "saveEmbeddingPrefs") {
+        if (data.connection) {
+          status = {
+            ...status,
+            connections: [
+              ...status.connections.filter(
+                (entry: any) => entry.id !== data.connection.id,
+              ),
+              data.connection,
+            ],
+          };
+        }
+        if (data.removeConnectionId) {
+          status = {
+            ...status,
+            connections: status.connections.filter(
+              (entry: any) => entry.id !== data.removeConnectionId,
+            ),
+            primaryConnectionId:
+              status.primaryConnectionId === data.removeConnectionId
+                ? null
+                : status.primaryConnectionId,
+            fallbackConnectionIds: status.fallbackConnectionIds.filter(
+              (id: string) => id !== data.removeConnectionId,
+            ),
+          };
+        }
+        if (data.primaryConnectionId !== undefined) {
+          status = {
+            ...status,
+            primaryConnectionId: data.primaryConnectionId,
+          };
+        }
+        if (data.fallbackConnectionIds !== undefined) {
+          status = {
+            ...status,
+            fallbackConnectionIds: [...data.fallbackConnectionIds],
+          };
+        }
+        return { ok: true, status, diagnostics: [] };
+      }
+      return { ok: true, status, diagnostics: [] };
+    };
+
+    const fixture = createPrefsWindow({
+      includeEmbeddingPreferencesControls: true,
+    });
+    await registerPrefsScripts(fixture.window);
+    await flushTasks();
+    const controls = fixture.embeddingPreferences!;
+
+    assert.equal(controls.connections.value, "c1");
+    assert.equal(controls.primary.value, "c1");
+    assert.deepEqual(
+      controls.fallbacks
+        .firstChild!.children.filter(
+          (entry) => entry.getAttribute("data-fallback") === "active",
+        )
+        .map((entry) => entry.value),
+      ["c2"],
+    );
+
+    controls.connections.value = "c2";
+    controls.connections.dispatch("command");
+    assert.equal(controls.name.value, "Second");
+    assert.equal(controls.primary.value, "c1");
+
+    controls.name.value = "Second edited";
+    controls.name.dispatch("input");
+    controls.save.dispatch("command");
+    await flushTasks();
+    const existingSave = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.notProperty(existingSave.data.connection, "embeddingUrl");
+
+    controls.baseUrl.value = "https://fallback.example/api";
+    controls.baseUrl.dispatch("input");
+    controls.save.dispatch("command");
+    await flushTasks();
+    const endpointSave = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.equal(
+      endpointSave.data.connection.embeddingUrl,
+      "https://fallback.example/api/embed",
+    );
+
+    controls.primary.value = "c3";
+    controls.primary.dispatch("command");
+    await flushTasks();
+    const primarySave = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.deepInclude(primarySave.data, {
+      primaryConnectionId: "c3",
+      fallbackConnectionIds: ["c2"],
+    });
+    assert.notProperty(primarySave.data, "connection");
+
+    controls.fallbacks.value = "c1";
+    controls.fallbackAdd.dispatch("command");
+    await flushTasks();
+    controls.fallbacks.value = "c2";
+    controls.fallbackDown.dispatch("command");
+    await flushTasks();
+    const fallbackSave = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.deepEqual(fallbackSave.data.fallbackConnectionIds, ["c1", "c2"]);
+    assert.notProperty(fallbackSave.data, "connection");
+
+    controls.connections.value = "c2";
+    controls.connections.dispatch("command");
+    controls.delete.dispatch("command");
+    await flushTasks();
+    const deleteCall = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.equal(deleteCall.data.removeConnectionId, "c2");
+    for (const key of [
+      "connection",
+      "primaryConnectionId",
+      "fallbackConnectionIds",
+      "credential",
+    ]) {
+      assert.notProperty(deleteCall.data, key);
+    }
+
+    controls.preset.value = "preset-tei";
+    controls.preset.dispatch("command");
+    assert.equal(controls.preset.value, "preset-tei");
+    assert.equal(controls.name.value, "TEI preset");
+    assert.equal(controls.protocol.value, "tei");
+    assert.equal(controls.queryPrefix.value, "q:");
+    assert.equal(controls.primary.value, "c3");
+    assert.equal(
+      calls.filter((entry) => entry.type === "discoverEmbeddingModels").length,
+      0,
+    );
+
+    controls.baseUrl.value = "https://remote-tei.example/proxy";
+    controls.baseUrl.dispatch("input");
+    assert.equal(controls.preset.value, "");
+    assert.equal(
+      controls.embeddingUrl.value,
+      "https://remote-tei.example/proxy/embed",
+    );
+    controls.discover.dispatch("command");
+    await flushTasks();
+    const discovery = calls.findLast(
+      (entry) => entry.type === "discoverEmbeddingModels",
+    )!;
+    assert.equal(
+      resolveSynthesisEmbeddingEndpoints(discovery.data.connection)
+        .discoveryUrl,
+      "https://remote-tei.example/proxy/info",
+    );
+    assert.notProperty(discovery.data, "connectionId");
+    controls.baseUrl.value = "https://tei.example";
+    controls.baseUrl.dispatch("input");
+    assert.equal(controls.preset.value, "preset-tei");
+
+    controls.credential.value = "new-secret";
+    controls.save.dispatch("command");
+    await flushTasks();
+    const connectionSave = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.equal(connectionSave.data.connection.name, "TEI preset");
+    assert.equal(
+      connectionSave.data.connection.embeddingUrl,
+      "https://tei.example/embed",
+    );
+    assert.equal(connectionSave.data.credential, "new-secret");
+    assert.equal(connectionSave.data.enabled, true);
+    assert.deepEqual(connectionSave.data.pendingScope.libraryIds, [
+      Zotero.Libraries.userLibraryID,
+    ]);
+    assert.equal(connectionSave.data.test, undefined);
+    for (const key of ["primaryConnectionId", "fallbackConnectionIds"]) {
+      assert.notProperty(connectionSave.data, key);
+    }
+    assert.equal(controls.primary.value, "c3");
+    assert.equal(controls.credential.value, "");
+
+    controls.saveTest.dispatch("command");
+    await flushTasks();
+    const saveTestCall = calls.findLast(
+      (entry) => entry.type === "saveEmbeddingPrefs",
+    )!;
+    assert.equal(saveTestCall.data.test, true);
+    assert.equal(saveTestCall.data.connection.name, "TEI preset");
+  });
+
+  it("recognizes every service preset before it is customized", async function () {
+    const status = {
+      enabled: false,
+      connections: [],
+      primaryConnectionId: null,
+      fallbackConnectionIds: [],
+      pendingScope: null,
+      presets: SYNTHESIS_EMBEDDING_PRESETS,
+      connectionTests: {},
+    };
+    const runtime = globalThis as any;
+    runtime.addon.hooks.onPrefsEvent = async (type: string) =>
+      type === "getEmbeddingPrefsStatus" ? status : { ok: true };
+    const fixture = createPrefsWindow({
+      includeEmbeddingPreferencesControls: true,
+    });
+    await registerPrefsScripts(fixture.window);
+    await flushTasks();
+    const controls = fixture.embeddingPreferences!;
+    for (const preset of SYNTHESIS_EMBEDDING_PRESETS) {
+      controls.preset.value = preset.id;
+      controls.preset.dispatch("command");
+      assert.equal(controls.preset.value, preset.id);
+    }
+    controls.parameters.value = '{"query":{"task":"other"}}';
+    controls.parameters.dispatch("input");
+    assert.equal(controls.preset.value, "");
+  });
+
+  it("updates automatic advanced fields while preserving manual overrides", async function () {
+    const status = {
+      enabled: false,
+      connections: [
+        {
+          id: "c1",
+          name: "Draft",
+          protocol: "openai",
+          baseUrl: "https://svc.example/v1",
+          modelId: "first",
+          queryPrefix: "",
+          documentPrefix: "",
+        },
+      ],
+      primaryConnectionId: null,
+      fallbackConnectionIds: [],
+      pendingScope: null,
+      presets: [],
+      connectionTests: {},
+    };
+    const runtime = globalThis as any;
+    runtime.addon.hooks.onPrefsEvent = async (type: string) =>
+      type === "getEmbeddingPrefsStatus" ? status : { ok: true };
+    const fixture = createPrefsWindow({
+      includeEmbeddingPreferencesControls: true,
+    });
+    await registerPrefsScripts(fixture.window);
+    await flushTasks();
+    const controls = fixture.embeddingPreferences!;
+    controls.baseUrl.value = "https://generative.example/v1beta";
+    controls.baseUrl.dispatch("input");
+    controls.protocol.value = "gemini";
+    controls.protocol.dispatch("command");
+    assert.equal(controls.discoveryProtocol.value, "gemini");
+    assert.equal(controls.authType.value, "header");
+    assert.equal(controls.headerName.value, "x-goog-api-key");
+    assert.isFalse(controls.headerName.disabled);
+    controls.model.value = "second";
+    controls.model.dispatch("input");
+    assert.equal(
+      controls.embeddingUrl.value,
+      "https://generative.example/v1beta/models/second:batchEmbedContents",
+    );
+    controls.embeddingUrl.value = "https://proxy.example/embed";
+    controls.embeddingUrl.dispatch("input");
+    controls.discoveryUrl.value = "https://catalog.example/models";
+    controls.discoveryUrl.dispatch("input");
+    controls.authType.value = "header";
+    controls.authType.dispatch("command");
+    controls.headerName.value = "x-custom-key";
+    controls.headerName.dispatch("input");
+    controls.protocol.value = "ollama";
+    controls.protocol.dispatch("command");
+    assert.equal(controls.embeddingUrl.value, "https://proxy.example/embed");
+    assert.equal(controls.discoveryUrl.value, "https://catalog.example/models");
+    assert.equal(controls.headerName.value, "x-custom-key");
+    controls.embeddingUrl.value = "";
+    controls.embeddingUrl.dispatch("input");
+    assert.equal(
+      controls.embeddingUrl.value,
+      "https://generative.example/v1beta/api/embed",
+    );
+  });
+
+  it("discovers embedding models only on demand and never backfills credentials", async function () {
+    const calls: Array<{ type: string; data: any }> = [];
+    let resolveStaleDiscovery: ((value: any) => void) | undefined;
+    let resolveClosedDiscovery: ((value: any) => void) | undefined;
+    let discoveryCount = 0;
+    let status: any = {
+      enabled: true,
+      connections: [
+        {
+          id: "c1",
+          name: "Primary",
+          protocol: "ollama",
+          baseUrl: "https://primary.example",
+          modelId: "manual-primary",
+          queryPrefix: "",
+          documentPrefix: "",
+          credentialConfigured: true,
+        },
+        {
+          id: "c2",
+          name: "Other",
+          protocol: "cohere",
+          baseUrl: "https://other.example/v2",
+          modelId: "manual-other",
+          queryPrefix: "",
+          documentPrefix: "",
+        },
+      ],
+      primaryConnectionId: "c1",
+      fallbackConnectionIds: [],
+      pendingScope: {
+        libraryIds: [7],
+        sourceKinds: ["metadata"],
+        includeTopics: true,
+      },
+      connectionTests: {},
+      presets: [],
+    };
+    (
+      globalThis as {
+        addon: {
+          hooks: {
+            onPrefsEvent: (type: string, data: any) => Promise<any>;
+          };
+        };
+      }
+    ).addon.hooks.onPrefsEvent = async (type, data) => {
+      calls.push({ type, data });
+      if (type === "getEmbeddingPrefsStatus") return status;
+      if (type === "clearEmbeddingCredential") {
+        status = {
+          ...status,
+          connections: status.connections.map((entry: any) =>
+            entry.id === data.connectionId
+              ? { ...entry, credentialConfigured: false }
+              : entry,
+          ),
+        };
+        return { ok: true, status, diagnostics: [] };
+      }
+      if (type === "cancelEmbeddingDiscovery") {
+        return { ok: true };
+      }
+      if (type === "inspectEmbeddingModel") {
+        return {
+          id: data.connection.modelId,
+          embedding: "supported",
+          dimensions: 1024,
+        };
+      }
+      if (type === "discoverEmbeddingModels") {
+        discoveryCount += 1;
+        if (discoveryCount === 1) {
+          return new Promise((resolve) => {
+            resolveStaleDiscovery = resolve;
+          });
+        }
+        if (discoveryCount === 2) {
+          return {
+            status: "failed",
+            models: [],
+            partial: false,
+            diagnostics: [{ code: "network_failed" }],
+          };
+        }
+        if (discoveryCount === 3 || discoveryCount === 4) {
+          return {
+            status: "ok",
+            models: [
+              {
+                id: "supported-model",
+                name: "Supported",
+                embedding: "supported",
+                dimensions: 1024,
+              },
+              {
+                id: "unknown-model",
+                embedding: "unknown",
+              },
+              {
+                id: "unsupported-model",
+                embedding: "unsupported",
+              },
+            ],
+            partial: false,
+            diagnostics: [],
+          };
+        }
+        if (discoveryCount === 5)
+          return {
+            status: "failed",
+            models: [],
+            partial: false,
+            diagnostics: [{ code: "network_failed" }],
+          };
+        if (discoveryCount === 6)
+          return {
+            status: "ok",
+            models: [{ id: "partial-model", embedding: "unknown" }],
+            partial: true,
+            diagnostics: [],
+          };
+        return new Promise((resolve) => {
+          resolveClosedDiscovery = resolve;
+        });
+      }
+      return { ok: true, status, diagnostics: [] };
+    };
+
+    const fixture = createPrefsWindow({
+      includeEmbeddingPreferencesControls: true,
+    });
+    await registerPrefsScripts(fixture.window);
+    await flushTasks();
+    const controls = fixture.embeddingPreferences!;
+    assert.equal(controls.credential.value, "");
+    assert.isTrue(controls.modelToggle.disabled);
+    assert.notEqual(controls.credential.placeholder, "new-secret");
+
+    controls.discover.dispatch("command");
+    controls.connections.value = "c2";
+    controls.connections.dispatch("command");
+    resolveStaleDiscovery?.({
+      status: "ok",
+      models: [{ id: "stale-model", name: "Stale", embedding: "supported" }],
+      partial: false,
+      diagnostics: [],
+    });
+    await flushTasks();
+    assert.equal(controls.model.value, "manual-other");
+    assert.equal(
+      controls.modelPopup.children.some(
+        (entry) => entry.value === "stale-model",
+      ),
+      false,
+    );
+
+    controls.model.value = "manual-other";
+    controls.discover.dispatch("command");
+    await flushTasks();
+    assert.equal(controls.model.value, "manual-other");
+    assert.notEqual(controls.status.textContent, "");
+    assert.isTrue(controls.modelToggle.disabled);
+
+    controls.connections.value = "c1";
+    controls.connections.dispatch("command");
+    controls.credential.value = "unsaved-key";
+    controls.discover.dispatch("command");
+    await flushTasks();
+    const discoveryCall = calls.findLast(
+      (entry) => entry.type === "discoverEmbeddingModels",
+    )!;
+    assert.equal(discoveryCall.data.window, fixture.window);
+    assert.equal(discoveryCall.data.connectionId, "c1");
+    assert.equal(discoveryCall.data.credential, "unsaved-key");
+    assert.notProperty(discoveryCall.data.connection, "id");
+    assert.notProperty(discoveryCall.data.connection, "name");
+    assert.notProperty(discoveryCall.data.connection, "modelId");
+    const modelOptions = controls.modelPopup.children.filter(
+      (entry) => entry.value,
+    );
+    assert.deepEqual(
+      modelOptions.map((entry) => entry.value),
+      ["supported-model", "unknown-model"],
+    );
+    assert.isFalse(controls.modelToggle.disabled);
+    assert.equal(controls.model.value, "supported-model");
+    const unknown = modelOptions.find(
+      (entry) => entry.value === "unknown-model",
+    )!;
+    assert.equal(unknown.getAttribute("data-state"), "unknown");
+    assert.include(unknown.getAttribute("label"), "unknown-model");
+    let prevented = false;
+    controls.model.dispatch("keydown", {
+      key: "ArrowDown",
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    assert.isTrue(prevented);
+    assert.equal(controls.modelPopup.state, "open");
+    controls.model.dispatch("keydown", {
+      key: "ArrowDown",
+      preventDefault() {},
+    });
+    controls.model.dispatch("keydown", { key: "Enter", preventDefault() {} });
+    assert.equal(controls.model.value, "unknown-model");
+    assert.equal(controls.modelPopup.state, "closed");
+    controls.model.value = "unknown";
+    controls.model.dispatch("input");
+    assert.isTrue(
+      (modelOptions.find((entry) => entry.value === "supported-model") as any)
+        .hidden,
+    );
+    assert.isFalse((unknown as any).hidden);
+    controls.model.value = "";
+    controls.model.dispatch("input");
+
+    controls.modelPopup.dispatch("command", { target: modelOptions[0] });
+    await flushTasks();
+    assert.equal(controls.model.value, "supported-model");
+    assert.equal(controls.dimensions.value, "");
+    const inspectCall = calls.findLast(
+      (entry) => entry.type === "inspectEmbeddingModel",
+    )!;
+    assert.equal(inspectCall.data.window, fixture.window);
+    assert.equal(inspectCall.data.connection.modelId, "supported-model");
+
+    controls.model.value = "unknown-model";
+    controls.model.dispatch("input");
+    controls.discover.dispatch("command");
+    await flushTasks();
+    assert.equal(controls.model.value, "unknown-model");
+
+    controls.model.value = "custom:model@tag";
+    controls.model.dispatch("input");
+    controls.discover.dispatch("command");
+    await flushTasks();
+    assert.equal(controls.model.value, "custom:model@tag");
+    controls.discover.dispatch("command");
+    await flushTasks();
+    assert.equal(controls.model.value, "partial-model");
+    assert.include(controls.status.textContent, "Partial results");
+    controls.baseUrl.value = "https://changed.example";
+    controls.baseUrl.dispatch("input");
+    assert.isTrue(controls.modelToggle.disabled);
+
+    controls.clearCredential.dispatch("command");
+    await flushTasks();
+    const clearCall = calls.findLast(
+      (entry) => entry.type === "clearEmbeddingCredential",
+    )!;
+    assert.equal(clearCall.data.connectionId, "c1");
+    assert.equal(clearCall.data.window, fixture.window);
+    assert.equal(controls.credential.value, "");
+
+    controls.discover.dispatch("command");
+    fixture.dispatchWindowEvent("unload");
+    await flushTasks();
+    const cancelCall = calls.findLast(
+      (entry) => entry.type === "cancelEmbeddingDiscovery",
+    );
+    assert.isOk(cancelCall);
+    assert.equal(cancelCall!.data.window, fixture.window);
+    resolveClosedDiscovery?.({ status: "failed", models: [] });
+  });
+
+  it("reports a saved configuration separately from a failed connection probe", async function () {
+    let status: any = {
+      enabled: false,
+      connections: [
+        {
+          id: "c1",
+          name: "Offline",
+          protocol: "ollama",
+          baseUrl: "https://offline.example",
+          modelId: "fixture",
+          queryPrefix: "",
+          documentPrefix: "",
+        },
+      ],
+      primaryConnectionId: null,
+      fallbackConnectionIds: [],
+      pendingScope: null,
+      presets: [],
+      connectionTests: {},
+    };
+    const runtime = globalThis as any;
+    runtime.addon.hooks.onPrefsEvent = async (type: string, data: any) => {
+      if (type === "getEmbeddingPrefsStatus") return status;
+      if (type === "saveEmbeddingPrefs") {
+        status = { ...status, connections: [data.connection] };
+        return {
+          ok: true,
+          status,
+          test: { ok: false, diagnostics: [{ code: "embedding_unavailable" }] },
+        };
+      }
+      return { ok: true };
+    };
+    const fixture = createPrefsWindow({
+      includeEmbeddingPreferencesControls: true,
+    });
+    await registerPrefsScripts(fixture.window);
+    await flushTasks();
+    const controls = fixture.embeddingPreferences!;
+    controls.baseUrl.value = "https://changed-offline.example";
+    controls.baseUrl.dispatch("input");
+    controls.saveTest.dispatch("command");
+    await flushTasks();
+    assert.equal(
+      status.connections[0].baseUrl,
+      "https://changed-offline.example",
+    );
+    assert.include(controls.status.textContent, "Saved");
+    assert.include(controls.status.textContent, "embedding_unavailable");
+    assert.equal(controls.baseUrl.value, "https://changed-offline.example");
   });
 });

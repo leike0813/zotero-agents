@@ -52,10 +52,12 @@ export async function materializeCompatibilityTestWorkspace(
   for (const relative of [
     "tests/fixtures",
     "tests/helpers",
+    "tests/mock-skillrunner",
     "tests/runtime",
     "src",
     "scripts",
     "packages",
+    "skills_builtin",
   ]) {
     await createDirectoryLink(
       path.join(projectRoot, relative),

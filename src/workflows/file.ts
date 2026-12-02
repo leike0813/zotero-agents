@@ -1,12 +1,16 @@
 import {
+  assertRuntimePathBudget,
+  createRuntimeTemporarySiblingDirectory,
   copyRuntimeFile,
   ensureRuntimeDirectoryStrict,
+  ensureRuntimeDirectoryExclusive,
   isRuntimePathInspectionUnavailableError,
   listRuntimeChildrenStrict,
   moveRuntimePath,
   readRuntimeBytes,
   readRuntimeTextFileStrict,
   removeRuntimePath,
+  RuntimePathBudgetError,
   resolveRuntimeTemporaryDirectory,
   runtimePathExists,
   statRuntimePath,
@@ -15,11 +19,7 @@ import {
   writeRuntimeTextFileStrict,
 } from "../modules/runtimePersistence";
 import { openRuntimeFilePicker } from "../platform/filePicker";
-import {
-  getBaseName,
-  getParentPath,
-  normalizeNativeLocalPath,
-} from "../platform/path";
+import { getParentPath, normalizeNativeLocalPath } from "../platform/path";
 import { joinPath } from "../utils/path";
 import {
   assertWorkflowCallNotCanceled,
@@ -47,7 +47,7 @@ const FILE_LIMITS = Object.freeze({
   transferBytes: 4 * 1024 * 1024 * 1024,
   entries: 100_000,
   depth: 64,
-  pathCharacters: 4_096,
+  pathCharacters: 32_767,
   pickerFilterGroups: 32,
   pickerFilterExtensions: 64,
 });
@@ -97,6 +97,17 @@ function notFound() {
   );
 }
 
+function throwFilePathError(error: unknown): never {
+  if (error instanceof RuntimePathBudgetError) {
+    throw createWorkflowHostError("resource_limited", error.message, {
+      resource: "path_length",
+      limit: error.details.limit,
+      observed: error.details.observed,
+    });
+  }
+  throw error;
+}
+
 function requirePath(value: unknown, field = "path") {
   const raw = String(value || "");
   if (raw.length > FILE_LIMITS.pathCharacters) {
@@ -108,7 +119,16 @@ function requirePath(value: unknown, field = "path") {
   }
   const path = normalizeNativeLocalPath(raw);
   if (!path) {
-    throw invalidRequest("invalid_value", field, "Workflow file path is invalid");
+    throw invalidRequest(
+      "invalid_value",
+      field,
+      "Workflow file path is invalid",
+    );
+  }
+  try {
+    assertRuntimePathBudget(path, "file", "native");
+  } catch (error) {
+    throwFilePathError(error);
   }
   return path;
 }
@@ -166,11 +186,11 @@ async function atomicWrite(
   targetPath: string,
   write: (temporaryPath: string) => Promise<void>,
 ) {
-  const temporaryPath = joinPath(
-    getParentPath(targetPath),
-    `.${getBaseName(targetPath)}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
-  let committed = false;
+  const directory =
+    await createRuntimeTemporarySiblingDirectory(targetPath).catch(
+      throwFilePathError,
+    );
+  const temporaryPath = joinPath(directory, "data");
   try {
     await write(temporaryPath);
     await moveRuntimePath({
@@ -178,9 +198,8 @@ async function atomicWrite(
       targetPath,
       overwrite: true,
     });
-    committed = true;
   } finally {
-    if (!committed) await removeRuntimePath(temporaryPath).catch(() => false);
+    await removeRuntimePath(directory).catch(() => false);
   }
 }
 
@@ -229,7 +248,9 @@ function normalizePickerFilters(filters: FilePickerFilterDto[] | undefined) {
   });
 }
 
-function pickerArgs(args: FilePickerRequestDto | SaveFilePickerRequestDto | undefined) {
+function pickerArgs(
+  args: FilePickerRequestDto | SaveFilePickerRequestDto | undefined,
+) {
   return {
     title: args?.title,
     directory: args?.initialDirectory,
@@ -312,7 +333,10 @@ export function createWorkflowFileApi() {
       );
       assertWorkflowCallNotCanceled(control);
     },
-    async copy(args: WorkflowFileCopyRequestDto, control?: WorkflowCallControl) {
+    async copy(
+      args: WorkflowFileCopyRequestDto,
+      control?: WorkflowCallControl,
+    ) {
       assertWorkflowCallNotCanceled(control);
       const sourcePath = requirePath(args?.sourcePath, "sourcePath");
       const targetPath = requirePath(args?.targetPath, "targetPath");
@@ -334,10 +358,15 @@ export function createWorkflowFileApi() {
           { reason: "ambiguous_state" },
         );
       }
-      if (overwrite && (await runtimePathExists(targetPath))) {
-        await removeRuntimePath(targetPath);
+      if (overwrite) {
+        await atomicWrite(targetPath, (temporaryPath) =>
+          copyRuntimeFile({ sourcePath, targetPath: temporaryPath }).then(
+            () => undefined,
+          ),
+        );
+      } else {
+        await copyRuntimeFile({ sourcePath, targetPath });
       }
-      await copyRuntimeFile({ sourcePath, targetPath });
       assertWorkflowCallNotCanceled(control);
     },
     async exists(pathRaw: string, control?: WorkflowCallControl) {
@@ -354,13 +383,41 @@ export function createWorkflowFileApi() {
     ) {
       assertWorkflowCallNotCanceled(control);
       const path = requirePath(args?.path);
+      try {
+        assertRuntimePathBudget(path, "directory", "native");
+      } catch (error) {
+        throwFilePathError(error);
+      }
       if (args?.recursive === false) {
         const parentStat = await statRuntimePath(getParentPath(path));
         if (!parentStat.exists || !parentStat.isDir) {
           throw notFound();
         }
       }
-      await ensureRuntimeDirectoryStrict(path);
+      if (args?.exclusive === true) {
+        if (args.recursive !== false) {
+          await ensureRuntimeDirectoryStrict(getParentPath(path));
+        }
+        try {
+          await ensureRuntimeDirectoryExclusive(path);
+        } catch (error) {
+          if (
+            error &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "conflict"
+          ) {
+            throw createWorkflowHostError(
+              "conflict",
+              "Workflow directory is already reserved",
+              { reason: "ambiguous_state" },
+            );
+          }
+          throw error;
+        }
+      } else {
+        await ensureRuntimeDirectoryStrict(path);
+      }
       assertWorkflowCallNotCanceled(control);
     },
     async stat(pathRaw: string, control?: WorkflowCallControl) {
@@ -372,7 +429,9 @@ export function createWorkflowFileApi() {
         return statDto(path, stat);
       } catch (error) {
         if (isRuntimePathInspectionUnavailableError(error)) {
-          throw unavailable("Workflow file cannot be inspected in this runtime");
+          throw unavailable(
+            "Workflow file cannot be inspected in this runtime",
+          );
         }
         if ((error as Error)?.name === "WorkflowHostError") throw error;
         if (!(await runtimePathExists(path))) throw notFound();
@@ -412,7 +471,9 @@ export function createWorkflowFileApi() {
           : Number.POSITIVE_INFINITY;
       const rootStat = await statRuntimePathStrict(rootPath).catch((error) => {
         if (isRuntimePathInspectionUnavailableError(error)) {
-          throw unavailable("Workflow file cannot be inspected in this runtime");
+          throw unavailable(
+            "Workflow file cannot be inspected in this runtime",
+          );
         }
         throw error;
       });
@@ -470,13 +531,16 @@ export function createWorkflowFileApi() {
         totalFileBytes,
       };
     },
-    async move(args: WorkflowFileMoveRequestDto, control?: WorkflowCallControl) {
+    async move(
+      args: WorkflowFileMoveRequestDto,
+      control?: WorkflowCallControl,
+    ) {
       assertWorkflowCallNotCanceled(control);
       await moveRuntimePath({
         sourcePath: requirePath(args?.sourcePath, "sourcePath"),
         targetPath: requirePath(args?.targetPath, "targetPath"),
         overwrite: args?.overwrite === true,
-      });
+      }).catch(throwFilePathError);
       assertWorkflowCallNotCanceled(control);
     },
     async remove(

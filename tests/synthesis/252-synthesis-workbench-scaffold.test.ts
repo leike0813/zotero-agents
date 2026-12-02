@@ -265,7 +265,44 @@ function surfaceMessage(
   return { type: "synthesis:surface", payload };
 }
 
+function makeIndexSnapshot(
+  libraryId: number,
+  rows: Array<{ paper_ref: string; title: string }>,
+): SynthesisWorkbenchPageSnapshot {
+  const snapshot = makeSnapshot({ selectedTab: "registry", libraryId });
+  snapshot.registry.rows = rows;
+  snapshot.registry.visibleRows = rows;
+  return snapshot;
+}
+
+function visibleIndexKeys(panels: Array<SynthesisWorkbenchPanel | null>) {
+  const business = panels.at(-1)?.business;
+  if (business?.surface !== "index") assert.fail("Index must stay visible");
+  return business.selection.visibleRows.map((entry) => entry.key);
+}
+
 describe("synthesis workbench scaffold (src/synthesis)", function () {
+  it("forwards all Index navigation variants and rejects malformed page numbers", function () {
+    const { deps, actions } = makeControllerDeps();
+    const controller = createSynthesisWorkbenchController(deps);
+    const valid = [
+      { direction: "first" },
+      { direction: "previous" },
+      { direction: "next" },
+      { direction: "last" },
+      { page: 2 },
+    ];
+    for (const payload of valid)
+      controller.dispatch("navigateIndexWindow", payload);
+    for (const page of [0, -1, 1.5, NaN, Infinity, "2"])
+      controller.dispatch("navigateIndexWindow", { page });
+    controller.dispatch("navigateIndexWindow", { direction: "invalid" });
+    assert.deepEqual(
+      actions,
+      valid.map((payload) => ({ action: "navigateIndexWindow", payload })),
+    );
+  });
+
   beforeEach(function () {
     installSidebarDomGlobals(createSidebarDomEnvironment());
   });
@@ -433,12 +470,12 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     assert.equal(controller.state.latestGraphPage?.generation, 3);
   });
 
-  it("renders the shell nav with 7 tabs and no reader entry", function () {
+  it("renders the shell nav with the retrieval tab and no reader entry", function () {
     const { root } = renderPanelIntoRoot(projectHosted(makeSnapshot()));
     const shell = root.querySelector('[data-role="synthesis-shell"]');
     assert.ok(shell, "shell container exists");
     const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
-    assert.equal(buttons.length, 7);
+    assert.equal(buttons.length, 8);
     const tabs = Array.from(buttons).map((button) =>
       button.getAttribute("data-synthesis-tab"),
     );
@@ -448,23 +485,89 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
       "concepts",
       "graph",
       "registry",
+      "retrieval",
       "tags",
       "reviews",
     ]);
     assert.notInclude(tabs, "reader");
     assert.ok(buttons[0].classList.contains("active"), "home tab is active");
+    assert.include(
+      shell!
+        .querySelector<HTMLButtonElement>('[data-synthesis-tab="registry"]')!
+        .querySelector(".zs-icon")!.className,
+      "zs-icon-format-list-bulleted",
+    );
   });
 
-  it("renders every nav tab icon with the base zs-icon class", function () {
-    const { root } = renderPanelIntoRoot(projectHosted(makeSnapshot()));
-    const shell = root.querySelector('[data-role="synthesis-shell"]');
-    assert.ok(shell, "shell container exists");
-    const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
-    assert.lengthOf(buttons, 7);
-    buttons.forEach((button) => {
-      const tabKey = button.getAttribute("data-synthesis-tab") || "";
-      const icon = button.querySelector("span.nav-icon > span.zs-icon");
-      assert.ok(icon, `nav-icon span missing for ${tabKey}`);
+  for (const sidebarExpanded of [false, true]) {
+    it(`distinguishes nav icons when sidebarExpanded=${sidebarExpanded}`, function () {
+      const { root } = renderPanelIntoRoot(
+        projectHosted(makeSnapshot(), {
+          sidebarExpanded,
+          jobPopoverOpen: false,
+        }),
+      );
+      const shell = root.querySelector('[data-role="synthesis-shell"]');
+      assert.ok(shell, "shell container exists");
+      const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
+      assert.ok(shell!.querySelector('button[data-synthesis-tab="retrieval"]'));
+      assert.lengthOf(buttons, 8);
+      const icons = new Set<string>();
+      buttons.forEach((button) => {
+        const tabKey = button.getAttribute("data-synthesis-tab") || "";
+        const icon = button.querySelector("span.nav-icon > span.zs-icon");
+        assert.ok(icon, `nav-icon span missing for ${tabKey}`);
+        icons.add(icon!.className);
+      });
+      assert.equal(icons.size, buttons.length);
+    });
+  }
+
+  it("opens a semantic paper result and browses the published index on demand", function () {
+    const { root, dispatched } = renderPanelIntoRoot(
+      projectHosted(
+        makeSnapshot({
+          selectedTab: "retrieval",
+          retrievalExplorer: {
+            search: {
+              owner: "search",
+              requestId: 1,
+              status: "ready",
+              result: {
+                operation: "search",
+                publication: "p",
+                rows: [
+                  {
+                    identity: "1:AAAA",
+                    title: "Excavation",
+                    itemRef: { libraryId: 1, key: "AAAA" },
+                    score: 0.87,
+                    preview: "field observation",
+                  },
+                ],
+                nextCursor: null,
+                limited: false,
+                issues: [],
+              },
+            },
+          },
+        }),
+      ),
+    );
+    const region = root.querySelector(".retrieval-explorer")!;
+    assert.include(region.textContent, "field observation");
+    region.querySelector<HTMLButtonElement>("article button")!.click();
+    assert.deepInclude(dispatched, {
+      action: "hostCommand",
+      payload: {
+        command: "openZoteroItem",
+        args: { libraryId: 1, itemKey: "AAAA" },
+      },
+    });
+    region.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click();
+    assert.deepInclude(dispatched, {
+      action: "hostCommand",
+      payload: { command: "retrievalBrowseIndex", args: { requestId: 1 } },
     });
   });
 
@@ -716,6 +819,64 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     assert.isNull(graphPanel!.surface);
   });
 
+  it("retains the Index table, expansion and scroll across tab returns", async function () {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const renderer = createSynthesisWorkbenchChromeRenderer({
+      root,
+      sendAction: () => undefined,
+      dispatchAction: (action, payload) => controller.dispatch(action, payload),
+    });
+    const controller = createSynthesisWorkbenchController({
+      sendAction: () => undefined,
+      renderPanel: renderer.renderPanel,
+    });
+    const index = makeIndexSnapshot(1, [
+      {
+        paper_ref: "1:KEPT",
+        title: "Synthetic cached paper",
+        reference_count: 1,
+        references: [
+          { reference_instance_id: "ref:kept", title: "Synthetic reference" },
+        ],
+      } as never,
+    ]);
+    index.registry.window = {
+      number: 2,
+      offset: 100,
+      total: 274,
+      hasPrevious: true,
+      hasNext: true,
+      status: "ready",
+      queryStatus: "ready",
+    };
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: index,
+    });
+    controller.handleHostMessage(surfaceMessage("index", 1, index));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const table = root.querySelector<HTMLElement>(".registry-table-wrap")!;
+    const disclosure = root.querySelector<HTMLButtonElement>(
+      ".registry-reference-disclosure",
+    )!;
+    disclosure.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+    table.scrollTop = 240;
+    disclosure.focus();
+    for (const tab of ["tags", "reviews", "overview"]) {
+      controller.dispatch("selectTab", { tab });
+      controller.dispatch("selectTab", { tab: "registry" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isTrue(root.querySelector(".registry-table-wrap") === table);
+      assert.equal(table.scrollTop, 240);
+      assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+      assert.isTrue(document.activeElement === disclosure);
+    }
+    renderer.renderPanel(null);
+  });
+
   it("renders cached Index rows while returning, loading and failing", function () {
     const { deps, panels } = makeControllerDeps();
     const controller = createSynthesisWorkbenchController(deps);
@@ -747,9 +908,10 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
       type: "synthesis:surface-error",
       payload: { surface: "index", requestId: 3, code: "storage_busy" },
     });
+    assertCachedRow();
     controller.dispatch("selectTab", { tab: "tags" });
     controller.dispatch("selectTab", { tab: "registry" });
-    assert.equal(controller.state.surfaces["index:library"]?.status, "loading");
+    assert.equal(panels.at(-1)?.surface?.status, "loading");
     assertCachedRow();
     const actions: SynthesisWorkbenchPageSnapshot["actions"] = {
       inFlight: [
@@ -780,6 +942,54 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     if (completed?.surface !== "index")
       assert.fail("Index must remain visible");
     assert.isEmpty(completed.selection.pendingOperationKeys);
+  });
+
+  it("retries the Index read with or without retained rows", function () {
+    for (const keepRows of [false, true]) {
+      const root = document.createElement("div");
+      const actions: string[] = [];
+      const renderer = createSynthesisWorkbenchChromeRenderer({
+        root,
+        sendAction: () => undefined,
+        dispatchAction: (action, payload) =>
+          controller.dispatch(action, payload),
+      });
+      const controller = createSynthesisWorkbenchController({
+        sendAction: (action) => actions.push(action),
+        renderPanel: renderer.renderPanel,
+      });
+      controller.handleHostMessage({
+        type: "synthesis:snapshot",
+        payload: makeSnapshot(),
+      });
+      controller.dispatch("selectTab", { tab: "registry" });
+      if (keepRows) {
+        const index = makeIndexSnapshot(1, [
+          { paper_ref: "1:KEPT", title: "Accepted paper" } as never,
+        ]);
+        index.registry.window = {
+          number: 1,
+          offset: 0,
+          total: 1,
+          hasPrevious: false,
+          hasNext: false,
+          status: "failed",
+          queryStatus: "failed",
+        };
+        controller.handleHostMessage(surfaceMessage("index", 2, index));
+      }
+      controller.handleHostMessage({
+        type: "synthesis:surface-error",
+        payload: { surface: "index", requestId: 2, code: "basis_mismatch" },
+      });
+      const retry = root.querySelector<HTMLButtonElement>(
+        'button[data-synthesis-action="refresh"]',
+      );
+      assert.isNotNull(retry);
+      retry!.click();
+      assert.equal(actions.at(-1), "refresh");
+      renderer.renderPanel(null);
+    }
   });
 
   it("controller drops stale surface payloads per surface", function () {
@@ -830,11 +1040,7 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     const hosted = controller.state.snapshot;
 
     controller.handleHostMessage(
-      surfaceMessage(
-        "graph",
-        3,
-        makeSnapshot({ selectedTab: "graph", libraryId: 42 }),
-      ),
+      surfaceMessage("graph", 3, makeSnapshot({ selectedTab: "graph" })),
     );
     assert.strictEqual(
       controller.state.snapshot,
@@ -848,9 +1054,115 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     );
     assert.equal(
       controller.state.surfaces.graph?.snapshot?.libraryId,
-      42,
-      "surface runtime caches the off-screen snapshot",
+      hosted?.libraryId,
+      "surface runtime caches the off-screen snapshot of the current library",
     );
+  });
+
+  it("keeps a hidden surface usable after a previous-library page resolves late", function () {
+    const { deps } = makeControllerDeps();
+    const controller = createSynthesisWorkbenchController(deps);
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: makeSnapshot({ selectedTab: "registry", libraryId: 2 }),
+    });
+
+    // A hidden surface page for the library the user just left must not enter
+    // the surface cache or the accepted request watermark.
+    controller.handleHostMessage(
+      surfaceMessage(
+        "graph",
+        9,
+        makeSnapshot({ selectedTab: "graph", libraryId: 1 }),
+      ),
+    );
+    assert.isUndefined(
+      controller.state.surfaces.graph,
+      "the previous library's hidden page is discarded",
+    );
+
+    controller.handleHostMessage(
+      surfaceMessage(
+        "graph",
+        2,
+        makeSnapshot({ selectedTab: "graph", libraryId: 2 }),
+      ),
+    );
+    assert.equal(controller.state.surfaces.graph?.status, "ready");
+    assert.equal(
+      controller.state.surfaces.graph?.snapshot?.libraryId,
+      2,
+      "the current owner's hidden page is still accepted",
+    );
+  });
+
+  it("keeps the current Index owner visible when the previous library's page resolves late", function () {
+    const { deps, panels } = makeControllerDeps();
+    const controller = createSynthesisWorkbenchController(deps);
+    const previousOwner = makeIndexSnapshot(1, [
+      { paper_ref: "1:PREV", title: "Previous library paper" },
+    ]);
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: previousOwner,
+    });
+    controller.handleHostMessage(surfaceMessage("index", 1, previousOwner));
+
+    // The full snapshot channel switches the selected library to 2 while the
+    // previous library's Index read is still in flight, so the Index surface
+    // is now ready for library 2.
+    const currentOwner = makeIndexSnapshot(2, [
+      { paper_ref: "2:CURRENT", title: "Current library paper" },
+    ]);
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: currentOwner,
+    });
+
+    // The previous library's read resolves later with a higher requestId. It
+    // may stay cached for that library, but it must not take over the visible
+    // Index of the library the user is looking at now.
+    controller.handleHostMessage(surfaceMessage("index", 9, previousOwner));
+
+    assert.equal(controller.state.snapshot?.libraryId, 2);
+    assert.deepEqual(visibleIndexKeys(panels), ["2:CURRENT"]);
+  });
+
+  it("still applies the current owner's Index page after a late previous-library page", function () {
+    const { deps, panels } = makeControllerDeps();
+    const controller = createSynthesisWorkbenchController(deps);
+    const previousOwner = makeIndexSnapshot(1, [
+      { paper_ref: "1:PREV", title: "Previous library paper" },
+    ]);
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: previousOwner,
+    });
+    controller.handleHostMessage(surfaceMessage("index", 1, previousOwner));
+    const currentOwner = makeIndexSnapshot(2, [
+      { paper_ref: "2:CURRENT", title: "Current library paper" },
+    ]);
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: currentOwner,
+    });
+
+    // The previous library's read resolves with a higher requestId, then the
+    // current owner's own read resolves with a lower one. The late page must
+    // not raise the accepted watermark for the whole Index surface.
+    controller.handleHostMessage(surfaceMessage("index", 9, previousOwner));
+    controller.handleHostMessage(
+      surfaceMessage(
+        "index",
+        2,
+        makeIndexSnapshot(2, [
+          { paper_ref: "2:FRESH", title: "Refreshed current library paper" },
+        ]),
+      ),
+    );
+
+    assert.equal(controller.state.snapshot?.libraryId, 2);
+    assert.deepEqual(visibleIndexKeys(panels), ["2:FRESH"]);
   });
 
   it("controller accumulates matching graph pages and replaces changed generations", function () {

@@ -16,6 +16,7 @@
 
 import { h, render } from "preact";
 import { HomeRegion } from "./components/HomeRegion";
+import { RetrievalExplorer } from "./components/RetrievalExplorer";
 import { TopicsRegion } from "./components/TopicsRegion";
 import { ConceptsRegion } from "./components/ConceptsRegion";
 import { TagsRegion } from "./components/TagsRegion";
@@ -25,6 +26,7 @@ import { ReaderRegion } from "./components/reader/ReaderRegion";
 import { GraphRegion } from "./components/graph/GraphRegion";
 import type { CitationGraphVendors } from "./components/graph/sigmaIsland";
 import type { SynthesisGraphRegionSelection } from "./components/graph/GraphRegion";
+import type { SynthesisRegistrySelection } from "./components/registry/registryTypes";
 import { createSynthesisWorkbenchText } from "./synthesisWorkbenchPanelModel";
 import { equalBySignature } from "../shared/regionEquality";
 
@@ -197,6 +199,7 @@ function ensureSynthesisSkeleton(
 function SurfacePlaceholder(props: {
   selection: SynthesisWorkbenchPanel["surface"];
   errorCode?: string;
+  retry?: { label: string; onClick: () => void };
 }) {
   const selection = props.selection;
   if (!selection) return null;
@@ -212,11 +215,26 @@ function SurfacePlaceholder(props: {
     !selection.isError ? h("div", { class: "loading-spinner" }) : null,
     h("div", { class: "loading-title" }, selection.title),
     h("div", { class: "loading-subtitle" }, selection.subtitle),
+    props.retry
+      ? h(
+          "button",
+          {
+            type: "button",
+            "data-synthesis-action": "refresh",
+            onClick: props.retry.onClick,
+          },
+          props.retry.label,
+        )
+      : null,
   );
 }
 
-function setGraphMountActive(mount: HTMLElement, active: boolean): void {
-  mount.classList.add("workbench-graph-surface");
+function setPersistentSurfaceActive(
+  mount: HTMLElement,
+  active: boolean,
+  className: string,
+): void {
+  mount.classList.add(className);
   mount.classList.toggle("is-active", active);
   mount.classList.toggle("is-inactive", !active);
   mount.removeAttribute("hidden");
@@ -238,6 +256,9 @@ export function createSynthesisWorkbenchChromeRenderer(
   let i18n: SynthesisWorkbenchPanel["i18n"];
   let translate: ReturnType<typeof createSynthesisWorkbenchText>;
   let graphSelection: SynthesisGraphRegionSelection | undefined;
+  let indexSelection: SynthesisRegistrySelection | undefined;
+  let indexOwner = "";
+  let indexFocus: HTMLElement | undefined;
   const reviewHandlers = {
     onQueueReferenceDecision: (proposalId: string, action: string) =>
       deps.dispatchAction("queueReferenceDecision", { proposalId, action }),
@@ -282,6 +303,37 @@ export function createSynthesisWorkbenchChromeRenderer(
   const handleOpenSidecarDiagnostics = () => {
     deps.dispatchAction("openSynthesisSidecarDiagnostics", {});
   };
+
+  function renderSurfaceContent(
+    content: Parameters<typeof render>[0],
+    mount: HTMLElement,
+    panel: SynthesisWorkbenchPanel | null,
+  ) {
+    try {
+      render(content, mount);
+    } catch (error) {
+      console.error("surface_render_failed", error);
+      render(
+        panel?.surface
+          ? h(SurfacePlaceholder, {
+              selection: {
+                ...panel.surface,
+                status: "failed",
+                title: translate
+                  ? translate("synthesis-surface-error-label")
+                  : "Loading Synthesis surface",
+                subtitle: translate
+                  ? translate("synthesis-surface-error-message")
+                  : "Surface failed to load.",
+                isError: true,
+              },
+              errorCode: "surface_render_failed",
+            })
+          : null,
+        mount,
+      );
+    }
+  }
 
   function renderPanel(panel: SynthesisWorkbenchPanel | null): void {
     const root =
@@ -352,6 +404,7 @@ export function createSynthesisWorkbenchChromeRenderer(
     }
     const surfaceMount = ensureRegionMount(skeleton.main, "surface");
     const graphMount = ensureRegionMount(skeleton.main, "graph-surface");
+    const indexMount = ensureRegionMount(skeleton.main, "index-surface");
     if (panel?.i18n && !equalBySignature(i18n, panel.i18n)) {
       i18n = panel.i18n;
       translate = createSynthesisWorkbenchText(i18n);
@@ -364,7 +417,11 @@ export function createSynthesisWorkbenchChromeRenderer(
       if (business?.surface === "graph") {
         graphSelection = business.selection;
       }
-      setGraphMountActive(graphMount, Boolean(graphSelection && graphIsActive));
+      setPersistentSurfaceActive(
+        graphMount,
+        Boolean(graphSelection && graphIsActive),
+        "workbench-graph-surface",
+      );
       render(
         graphSelection
           ? h(GraphRegion, {
@@ -378,6 +435,38 @@ export function createSynthesisWorkbenchChromeRenderer(
       );
     }
 
+    if (indexMount) {
+      const indexIsActive = business?.surface === "index";
+      if (business?.surface === "index") {
+        indexSelection = business.selection;
+        indexOwner = String(business.selection.libraryId ?? "");
+      }
+      if (!indexIsActive && indexMount.contains(document.activeElement))
+        indexFocus = document.activeElement as HTMLElement;
+      setPersistentSurfaceActive(
+        indexMount,
+        Boolean(indexSelection && indexIsActive),
+        "workbench-index-surface",
+      );
+      renderSurfaceContent(
+        indexSelection
+          ? h(RegistryRegion, {
+              ...common,
+              selection: indexSelection,
+              reviewHandlers,
+              active: indexIsActive,
+              ownerKey: indexOwner,
+            })
+          : null,
+        indexMount,
+        panel,
+      );
+      if (indexIsActive && indexFocus?.isConnected) {
+        indexFocus.focus({ preventScroll: true });
+        indexFocus = undefined;
+      }
+    }
+
     if (surfaceMount) {
       if (panel?.i18n && !equalBySignature(i18n, panel.i18n)) {
         i18n = panel.i18n;
@@ -385,6 +474,9 @@ export function createSynthesisWorkbenchChromeRenderer(
       }
       let content;
       switch (business?.surface) {
+        case "retrieval":
+          content = h(RetrievalExplorer, { ...common, ...business.selection });
+          break;
         case "home":
           content = h(HomeRegion, { ...common, selection: business.selection });
           break;
@@ -404,11 +496,7 @@ export function createSynthesisWorkbenchChromeRenderer(
           content = h(TagsRegion, { ...common, selection: business.selection });
           break;
         case "index":
-          content = h(RegistryRegion, {
-            ...common,
-            selection: business.selection,
-            reviewHandlers,
-          });
+          content = null;
           break;
         case "review":
           content = h(ReviewCenterRegion, {
@@ -427,46 +515,39 @@ export function createSynthesisWorkbenchChromeRenderer(
           content = null;
           break;
       }
-      try {
-        render(
-          content ||
-            (panel?.surface && business?.surface !== "graph"
-              ? h(SurfacePlaceholder, {
-                  selection: synthesisWorkbenchSurfaceEqualityInput(panel),
-                })
-              : null),
-          surfaceMount,
-        );
-      } catch (error) {
-        console.error("surface_render_failed", error);
-        render(
-          panel?.surface
+      renderSurfaceContent(
+        content ||
+          (panel?.surface &&
+          business?.surface !== "graph" &&
+          business?.surface !== "index"
             ? h(SurfacePlaceholder, {
-                selection: {
-                  ...panel.surface,
-                  status: "failed",
-                  title: translate
-                    ? translate("synthesis-surface-error-label")
-                    : "Loading Synthesis surface",
-                  subtitle: translate
-                    ? translate("synthesis-surface-error-message")
-                    : "Surface failed to load.",
-                  isError: true,
-                },
-                errorCode: "surface_render_failed",
+                selection: synthesisWorkbenchSurfaceEqualityInput(panel),
+                retry:
+                  panel.surface.surface === "index" && panel.surface.isError
+                    ? {
+                        label: translate("synthesis-action-retry"),
+                        onClick: () => deps.dispatchAction("refresh", {}),
+                      }
+                    : undefined,
               })
-            : null,
-          surfaceMount,
-        );
-      }
+            : null),
+        surfaceMount,
+        panel,
+      );
     }
 
     if (!panel) {
       graphSelection = undefined;
       if (graphMount) {
-        setGraphMountActive(graphMount, false);
+        setPersistentSurfaceActive(
+          graphMount,
+          false,
+          "workbench-graph-surface",
+        );
         render(null, graphMount);
       }
+      indexSelection = undefined;
+      if (indexMount) render(null, indexMount);
     }
 
     const chromeMount = ensureRegionMount(skeleton.chrome, "chrome");

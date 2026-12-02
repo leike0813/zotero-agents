@@ -8,6 +8,7 @@ import { loadWorkflowManifests } from "../../src/workflows/loader";
 import { workflowsPath } from "./workflow-test-utils";
 import { nativeFixtureMutations as handlers } from "../helpers/nativeFixtureMutations";
 import { createWorkflowHostApi } from "../../src/workflows/hostApi";
+import { executeApplyResult } from "../../src/workflows/runtime";
 
 describe("workflow: literature-analysis sequence step apply", function () {
   it("declares per-step apply for digest and tag-regulator steps", async function () {
@@ -195,5 +196,79 @@ describe("workflow: literature-analysis sequence step apply", function () {
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it("settles a coded skill error through the sequence step seam", async function () {
+    const parent = await handlers.item.create({
+      itemType: "journalArticle",
+      fields: { title: "Coded Error Paper" },
+    });
+    const loaded = await loadWorkflowManifests(workflowsPath());
+    const workflow = loaded.workflows.find(
+      (entry) => entry.manifest.id === "literature-analysis",
+    );
+    assert.isOk(workflow, "missing literature-analysis workflow");
+    const reads: string[] = [];
+    const parentRef = {
+      libraryId: Number(parent.libraryID),
+      key: String(parent.key),
+    };
+    let thrown: unknown = null;
+
+    try {
+      await executeApplyResult({
+        workflow: workflow!,
+        parent: parentRef,
+        bundleReader: {
+          async readText(entryPath: string) {
+            reads.push(entryPath);
+            if (entryPath === "result/result.json") {
+              return JSON.stringify({
+                status: "failed",
+                data: {
+                  digest_path: "artifacts/digest.md",
+                  references_path: "artifacts/references.json",
+                  citation_analysis_path: "artifacts/citation_analysis.json",
+                  error: {
+                    code: "EXTRACTION_FAILED",
+                    message: "agent could not read the paper",
+                  },
+                },
+              });
+            }
+            throw new Error(`unexpected artifact read: ${entryPath}`);
+          },
+        },
+        request: {
+          targetParentRef: parentRef,
+          sourceAttachmentRefs: [{ libraryId: 1, key: "ATTACH01" }],
+        },
+        sequenceStep: {
+          id: "digest",
+          index: 0,
+          workflowId: "literature-analysis",
+          skillId: "literature-analysis",
+          finalStep: true,
+          phase: "sequence-step",
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    assert.equal(
+      (thrown as { code?: string } | null)?.code,
+      "EXTRACTION_FAILED",
+    );
+    assert.include(
+      String((thrown as { message?: string } | null)?.message),
+      "EXTRACTION_FAILED",
+    );
+    assert.include(
+      String((thrown as { message?: string } | null)?.message),
+      "agent could not read the paper",
+    );
+    assert.deepEqual(reads, ["result/result.json"]);
+    assert.lengthOf(parent.getNotes(), 0);
   });
 });

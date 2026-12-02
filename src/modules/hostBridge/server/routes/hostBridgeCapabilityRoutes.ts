@@ -1,3 +1,4 @@
+import { acquisitionScopeFromPermission } from "../../../zoteroHost/zoteroHostAcquisitionAuthority";
 import {
   getHostBridgeCapability,
   isCanonicalMutationProjectionCapability,
@@ -36,6 +37,10 @@ import type {
   HostBridgeStatusSnapshot,
 } from "../hostBridgeProtocol";
 import { hostBridgeError, hostBridgeOk } from "../hostBridgeProtocol";
+import {
+  isRetryableHostBridgeSynthesisFailure,
+  synthesisFailureReasonCode,
+} from "../synthesisFailurePolicy";
 import type { HostHttpRequest } from "../hostHttpRequestReader";
 import { parseHostHttpJsonBody } from "../hostHttpRequestReader";
 import type {
@@ -236,6 +241,9 @@ function capabilityAdmission(
       request.body,
     ) as HostBridgeCallRequest;
     const capabilityName = String(payload.capability || "").trim();
+    if (getHostBridgeCapability(capabilityName)?.category === "acquisition") {
+      return "task-acquisition";
+    }
     if (isCanonicalMutationProjectionCapability(capabilityName)) {
       return "canonical-mutation";
     }
@@ -310,25 +318,34 @@ function paginationErrorResponse(
  * Bounded read searches own their own failure vocabulary. A rejected search
  * cursor is a basis failure of that search round, not a Synthesis maintenance
  * idempotency conflict, so these capabilities keep their typed code and reason
- * and are never reported as retryable.
+ * and cursor/basis failures are never reported as retryable.
  */
 const SYNTHESIS_READ_SEARCH_CAPABILITIES = new Set([
   "synthesis.search_evidence",
   "topics.search",
 ]);
 
-function synthesisSearchErrorResponse(
+/**
+ * Synthesis read failures map onto the bridge vocabulary by client error class
+ * alone: a rejected search cursor keeps its own typed code, topic reads add
+ * bounded protocol diagnostics, and no read failure is ever reported as a
+ * maintenance idempotency conflict. Only an explicitly classified transient
+ * transient transport, foreground admission pressure, or a readiness wait
+ * explicitly classified for retry is retryable.
+ */
+function synthesisReadErrorResponse(
   context: HostBridgeCapabilityRouteContext,
   capabilityName: string,
   error: SynthesisClientError,
+  options: {
+    searchCursor?: boolean;
+    topicContextDiagnostics?: boolean;
+  } = {},
 ) {
-  const reasonCode =
-    error.details?.sidecarReason ??
-    error.details?.reasonCode ??
-    error.details?.reason ??
-    error.code;
+  const reasonCode = synthesisFailureReasonCode(error.details, error.code);
   const cursorFailure =
-    error.code === "conflict" || reasonCode === "search_cursor_expired";
+    options.searchCursor === true &&
+    (error.code === "conflict" || reasonCode === "search_cursor_expired");
   const invalid = error.code === "invalid_request" || error.code === "conflict";
   const code = cursorFailure
     ? "synthesis_search_cursor_rejected"
@@ -351,6 +368,11 @@ function synthesisSearchErrorResponse(
             : error.code === "unavailable" || error.code === "storage_busy"
               ? [503, "Service Unavailable", "capability"]
               : [500, "Internal Server Error", "internal"];
+  const retryable = isRetryableHostBridgeSynthesisFailure({
+    errorCode: error.code,
+    reasonCode,
+    retryable: error.details?.retryable,
+  });
   return context.respond(
     status,
     statusText,
@@ -361,15 +383,70 @@ function synthesisSearchErrorResponse(
       {
         capability: capabilityName,
         reasonCode,
+        ...(options.topicContextDiagnostics === true
+          ? synthesisTopicContextDiagnostics(error)
+          : {}),
       },
       {
-        retryable: false,
+        retryable,
         stateChange: "unchanged",
-        safeNextActions: ["surface describe"],
+        safeNextActions: retryable ? ["retry command"] : ["surface describe"],
       },
     ),
     code,
   );
+}
+
+/**
+ * Topic reads echo only the protocol location and AJV violation pointers, with
+ * the same bounds the sidecar client applies. Raw payload, paths, tokens and
+ * arbitrary error details never reach the bridge response.
+ */
+const SYNTHESIS_DIAGNOSTIC_LIMITS = {
+  location: 4096,
+  keyword: 64,
+  instancePath: 4096,
+  violations: 16,
+} as const;
+
+/**
+ * Bounded, control-free echo of one diagnostic string. An empty instance path
+ * stays valid because AJV reports the document root that way.
+ */
+function synthesisDiagnosticText(value: unknown, maxLength: number) {
+  if (typeof value !== "string" || value.length > maxLength) return undefined;
+  // eslint-disable-next-line no-control-regex -- diagnostic paths carry no C0/C1 controls.
+  return /[\u0000-\u001f\u007f-\u009f]/.test(value) ? undefined : value;
+}
+
+function synthesisTopicContextDiagnostics(error: SynthesisClientError) {
+  const location = synthesisDiagnosticText(
+    error.details?.location,
+    SYNTHESIS_DIAGNOSTIC_LIMITS.location,
+  );
+  const violations = Array.isArray(error.details?.violations)
+    ? error.details.violations
+        .slice(0, SYNTHESIS_DIAGNOSTIC_LIMITS.violations)
+        .flatMap((violation) => {
+          if (!violation || typeof violation !== "object") return [];
+          const row = violation as Record<string, unknown>;
+          const keyword = synthesisDiagnosticText(
+            row.keyword,
+            SYNTHESIS_DIAGNOSTIC_LIMITS.keyword,
+          );
+          const instancePath = synthesisDiagnosticText(
+            row.instancePath,
+            SYNTHESIS_DIAGNOSTIC_LIMITS.instancePath,
+          );
+          return keyword === undefined || instancePath === undefined
+            ? []
+            : [{ keyword, instancePath }];
+        })
+    : [];
+  return {
+    ...(location ? { location } : {}),
+    ...(violations.length ? { violations } : {}),
+  };
 }
 
 function requestPageInput(request: HostHttpRequest) {
@@ -533,19 +610,20 @@ async function callCapability(
       });
     };
     if (
-      capability.approval !== "none" &&
+      capability.approval === "zotero-ui-required" &&
       !autoApprovedWrite &&
       !canonicalMutationProjection
     ) {
       await requestApproval();
     }
     const capabilityContext: HostBridgeCapabilityContext = {
+      acquisitionScope: acquisitionScopeFromPermission(permissionScope),
       getStatus: context.getStatus,
       connectionMode: context.getConnectionMode(),
       ...(requestOperationId ? { operationId: requestOperationId } : {}),
       control: context.getWorkflowCallControl(),
       ...(canonicalMutationExecute &&
-      capability.approval !== "none" &&
+      capability.approval === "zotero-ui-required" &&
       !autoApprovedWrite
         ? { approveMutation: requestApproval }
         : {}),
@@ -628,7 +706,20 @@ async function callCapability(
     }
     if (error instanceof SynthesisClientError) {
       if (SYNTHESIS_READ_SEARCH_CAPABILITIES.has(capability.name)) {
-        return synthesisSearchErrorResponse(context, capability.name, error);
+        return synthesisReadErrorResponse(context, capability.name, error, {
+          searchCursor: true,
+        });
+      }
+      if (capability.name === "topics.get_context") {
+        return synthesisReadErrorResponse(context, capability.name, error, {
+          topicContextDiagnostics: true,
+        });
+      }
+      if (
+        error.code !== "conflict" ||
+        capability.name.startsWith("paper_artifacts.")
+      ) {
+        return synthesisReadErrorResponse(context, capability.name, error);
       }
       const conflict = error.code === "conflict";
       const code = conflict
@@ -649,6 +740,41 @@ async function callCapability(
                 : error.code,
           },
         ),
+        code,
+      );
+    }
+    if (
+      capability.category === "acquisition" &&
+      error instanceof ZoteroHostCapabilityError
+    ) {
+      const code =
+        error.code === "permission_denied" ||
+        error.code === "conflict" ||
+        error.code === "unavailable" ||
+        error.code === "invalid_request"
+          ? error.code
+          : "capability_failed";
+      const status =
+        code === "permission_denied"
+          ? 403
+          : code === "conflict"
+            ? 409
+            : code === "unavailable"
+              ? 503
+              : 400;
+      return context.respond(
+        status,
+        status === 403
+          ? "Forbidden"
+          : status === 409
+            ? "Conflict"
+            : status === 503
+              ? "Service Unavailable"
+              : "Bad Request",
+        hostBridgeError(code, error.message, "capability", {
+          ...error.details,
+          retryable: error.retryable,
+        }),
         code,
       );
     }

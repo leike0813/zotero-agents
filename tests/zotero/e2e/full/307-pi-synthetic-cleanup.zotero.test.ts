@@ -23,6 +23,7 @@ import {
 import { getParentPath, joinNativePath } from "../../../../src/platform/path";
 import { getPref, setPref } from "../../../../src/utils/prefs";
 import { emitZoteroTestDebug, isSystemE2ERun } from "../../diagnosticBridge";
+import { systemE2ECase } from "../../systemE2ECases";
 import {
   ensureDiagnosticsDirectory,
   readDiagnosticsEnv,
@@ -874,16 +875,15 @@ async function assertSecondStartup(state: SeedState) {
 }
 
 describe("Pi synthetic retired development cleanup", function () {
+  if (!optedIn()) return;
   this.timeout(300_000);
 
   before(function () {
-    // Opt-in first: without the flag this case must not touch the profile at
-    // all, not even to inspect it.
-    if (!optedIn()) this.skip();
     assert.isTrue(isSystemE2ERun(), "runner event sink must be visible");
   });
 
-  it("PI-06 removes only retired development Codex state across two installed startups", async function () {
+  // prettier-ignore
+  systemE2ECase(CASE_ID, "PI", "PI-06 removes only retired development Codex state across two installed startups", async function () {
     const resume = String(
       readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") || "",
     ).trim();

@@ -1,3 +1,4 @@
+import { SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION } from "../helpers/synthesisProductionRouteHarness";
 import { assert } from "chai";
 import { nativeFixtureMutations } from "../helpers/nativeFixtureMutations";
 import {
@@ -16,6 +17,7 @@ import { mkTempDir, writeUtf8 } from "../zotero/workflow-test-utils";
 import { joinPath } from "../../src/utils/path";
 import {
   startSynthesisProductionRouteHarness,
+  waitForSynthesisProductionRouteReceipt,
   SYNTHESIS_PRODUCTION_ROUTE_CLIENT_TOKEN,
 } from "../helpers/synthesisProductionRouteHarness";
 import { executeHostBridgeCapability } from "../../src/modules/hostBridgeCapabilityRegistry";
@@ -23,9 +25,19 @@ import { handleZoteroMcpJsonRpc } from "../../src/modules/hostBridge/mcp/zoteroM
 import { withHostBridgeCliHarness } from "../helpers/hostBridgeCliHarness";
 import {
   createZoteroHostCapabilityBroker,
+  getZoteroHostEvidenceSourceControl,
   resolveZoteroHostCapabilityBroker,
 } from "../../src/modules/zoteroHostCapabilityBroker";
-import { createNativeSynthesisLibraryLexicalPort } from "../../src/modules/synthesisClient/nativeComposition";
+import {
+  createNativeSynthesisLibraryLexicalPort,
+  createNativeSynthesisLibraryRetrievalPort,
+} from "../../src/modules/synthesisClient/nativeComposition";
+import {
+  recordSynthesisReverseHostErrorEvidence,
+  recordSynthesisReverseHostRequestEvidence,
+  recordSynthesisReverseHostResultAcceptance,
+  recordSynthesisReverseHostResultRejection,
+} from "../helpers/synthesisReverseHostProtocolEvidence";
 import type { LibraryItemSearchResultDto } from "../../src/workflows/types";
 
 const LIBRARY_SEARCH_ENVELOPE_FIELDS = [
@@ -60,9 +72,7 @@ async function captureLibrarySearchFailure(action: () => Promise<unknown>) {
   } catch (error) {
     return error as { code?: string; name?: string };
   }
-  throw new assert.AssertionError({
-    message: "expected the Library item search request to fail",
-  });
+  assert.fail("expected the Library item search request to fail");
 }
 
 describe("Synthesis evidence production route", function () {
@@ -79,6 +89,277 @@ describe("Synthesis evidence production route", function () {
   afterEach(function () {
     resetZoteroLibraryPageQueryAdapterForTests();
     resetZoteroLibrarySourcePageQueryAdapterForTests();
+  });
+
+  it("rebuilds past eight catalog pages and searches the published paper through the native explorer", async function () {
+    for (let index = 0; index < 8; index += 1) {
+      await nativeFixtureMutations.item.create({
+        itemType: "journalArticle",
+        libraryID: 1,
+        fields: { title: `Other paper ${index + 1}` },
+      });
+    }
+    const title = "隧道衬砌移动装备定位方法";
+    const paper = await nativeFixtureMutations.item.create({
+      itemType: "journalArticle",
+      libraryID: 1,
+      fields: { title },
+    });
+    const analysisNeedle = "独立分析来源核验";
+    await nativeFixtureMutations.note.create({
+      parent: paper,
+      content: managedArtifactContent("references", "References", {
+        schema: "source_reference_artifact.v1",
+        references: Array.from({ length: 5 }, (_, index) => ({
+          sourceReferenceId: `source-reference-${index}`,
+          extraction: {
+            raw: "x".repeat(60_000) + (index === 4 ? analysisNeedle : ""),
+            confidence: 1,
+          },
+          bibliography: {
+            title: `Reference ${index}`,
+            authors: [],
+            year: null,
+          },
+          matching: {},
+        })),
+      }).content,
+    });
+    const host = createZoteroSynthesisHostReadPort({ libraryId: 1 });
+    const catalog = await host.evidence.listSources({
+      scope: { libraryIds: [1], itemRefs: [{ libraryId: 1, key: paper.key }] },
+      sourceKinds: ["analysis"],
+      scanMode: "retrieval",
+    });
+    assert.isEmpty(catalog.issues, JSON.stringify(catalog.issues));
+    assert.isAbove(catalog.descriptors[0]?.contentLength ?? 0, 262_144);
+    const identity = {
+      modelId: "route-fixture",
+      dimensions: 3,
+      queryPrefix: "",
+      documentPrefix: "",
+    };
+    let addPaperDuringEncoding = false;
+    const runtime = await startSynthesisProductionRouteHarness({
+      id: "published-explorer-host",
+      hostFixture: {
+        async handle({ capability, payload }) {
+          if (capability === "retrieval.embedding.describe")
+            return { enabled: true, identity };
+          if (capability === "retrieval.embedding.encode") {
+            if (addPaperDuringEncoding) {
+              addPaperDuringEncoding = false;
+              await nativeFixtureMutations.item.create({
+                itemType: "journalArticle",
+                libraryID: 1,
+                fields: { title: "Paper added during rebuild" },
+              });
+            }
+            return {
+              identity,
+              vectors: (payload.inputs as string[]).map((text) =>
+                text.includes("台车") || text.includes("移动装备")
+                  ? [1, 0, 0]
+                  : text.includes(analysisNeedle)
+                    ? [0, 1, 0]
+                    : [0, 0, 1],
+              ),
+            };
+          }
+          if (capability === "library.evidence.sources")
+            return host.evidence.listSources({ ...payload, limit: 1 } as never);
+          if (capability === "library.evidence.read")
+            return host.evidence.readSource(payload as never);
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
+          return { items: [], missingPaperRefs: [] };
+        },
+      },
+    });
+    try {
+      const request = {
+        identity,
+        scope: {
+          libraryIds: [1],
+          sourceKinds: ["metadata", "analysis"] as ["metadata", "analysis"],
+          includeTopics: false,
+        },
+      };
+      const op = await runtime.retrieval.rebuild(request);
+      const done = await waitForSynthesisProductionRouteReceipt({
+        operationId: op.operation_id,
+        getOperation: (operation_id) =>
+          runtime.retrieval.getOperation({ operation_id }),
+      });
+      assert.equal(done.status, "completed", JSON.stringify(done.receipt));
+      const operations = await runtime.client.debug.listOperations({
+        limit: 100,
+      });
+      assert.include(
+        operations.rows.map((entry) => entry.operationId),
+        op.operation_id,
+      );
+      const page = await runtime.retrieval.explore({ operation: "browse" });
+      const row = page.rows.find((entry) => entry.itemRef?.key === paper.key);
+      assert.exists(row);
+      let cursor: string | undefined;
+      let titlePreview = false;
+      let analysisPreview = false;
+      do {
+        const fragments = await runtime.retrieval.explore({
+          operation: "fragments",
+          publication: page.publication,
+          identity: row!.identity,
+          ...(cursor ? { cursor } : {}),
+          limit: 100,
+        });
+        assert.isEmpty(fragments.issues);
+        for (const entry of fragments.rows) {
+          titlePreview ||= entry.preview === title;
+          if (
+            entry.sourceKind === "analysis" &&
+            entry.preview?.includes(analysisNeedle)
+          ) {
+            assert.isAbove(entry.start ?? 0, 262_144);
+            assert.deepEqual(entry.itemRef, { libraryId: 1, key: paper.key });
+            analysisPreview = true;
+          }
+        }
+        cursor = fragments.nextCursor ?? undefined;
+      } while (cursor && !(titlePreview && analysisPreview));
+      assert.isTrue(titlePreview);
+      assert.isTrue(analysisPreview);
+      for (const query of [title, "如何为台车定位"]) {
+        const found = await runtime.retrieval.explore({
+          operation: "search",
+          target: "paper",
+          query,
+        });
+        assert.equal(
+          found.rows[0]?.identity,
+          row!.identity,
+          JSON.stringify(found.issues),
+        );
+        assert.equal(found.rows[0]?.preview, title);
+      }
+      const analysis = await runtime.retrieval.explore({
+        operation: "search",
+        target: "paper",
+        query: analysisNeedle,
+      });
+      assert.equal(analysis.rows[0]?.sourceKind, "analysis");
+      assert.deepEqual(analysis.rows[0]?.itemRef, {
+        libraryId: 1,
+        key: paper.key,
+      });
+      assert.isAbove(analysis.rows[0]?.start ?? 0, 262_144);
+      assert.include(analysis.rows[0]?.preview || "", analysisNeedle);
+
+      const health = (await (
+        await fetch(`http://127.0.0.1:${runtime.port}/synthesis/v1/health`)
+      ).json()) as { serviceInstanceId: string };
+      const getReadyConnection = () => ({
+        discovery: {
+          host: "127.0.0.1" as const,
+          port: runtime.port,
+          profileId: "1".repeat(64),
+          serviceInstanceId: health.serviceInstanceId,
+        },
+        clientToken: SYNTHESIS_PRODUCTION_ROUTE_CLIENT_TOKEN,
+      });
+      const broker = createZoteroHostCapabilityBroker(undefined, {
+        lexicalPort: createNativeSynthesisLibraryLexicalPort({
+          getReadyConnection,
+        }),
+        retrievalPort: createNativeSynthesisLibraryRetrievalPort({
+          getReadyConnection,
+        }),
+      });
+      const mixedRequest = {
+        query: "台车",
+        libraryIds: [1],
+        itemRefs: [{ libraryId: 1, key: paper.key }],
+        sourceKinds: ["metadata" as const],
+      };
+      for (const concurrency of [3, 6]) {
+        const libraryResults = await Promise.all(
+          Array.from({ length: concurrency }, () =>
+            broker.library.searchItems(mixedRequest),
+          ),
+        );
+        for (const result of libraryResults) {
+          assert.include(
+            ["vector", "hybrid"],
+            result.method,
+            JSON.stringify({
+              coverage: result.coverage,
+              issues: result.issues.map((issue) => issue.code),
+            }),
+          );
+          assert.equal(result.status, "completed");
+          assert.equal(result.coverage.vector?.status, "complete");
+          assert.deepEqual(
+            result.results.map((entry) => entry.item.ref.key),
+            [paper.key],
+          );
+          assert.isTrue(
+            result.results.some((entry) =>
+              entry.matches.some((match) => match.source.kind === "metadata"),
+            ),
+          );
+        }
+        const evidenceResults = await Promise.all(
+          Array.from({ length: concurrency }, () =>
+            runtime.client.searchEvidence(mixedRequest),
+          ),
+        );
+        for (const result of evidenceResults) {
+          assert.include(["vector", "hybrid"], result.method);
+          assert.equal(result.coverage.vector?.status, "complete");
+          assert.equal(result.status, "completed");
+          assert.isTrue(
+            result.results.some(
+              (entry) =>
+                entry.itemRef.libraryId === 1 &&
+                entry.itemRef.key === paper.key,
+            ),
+          );
+          assert.isTrue(
+            result.results.some(
+              (entry) =>
+                entry.itemRef.key === paper.key &&
+                entry.source.kind === "metadata" &&
+                entry.content.length > 0,
+            ),
+          );
+        }
+      }
+
+      addPaperDuringEncoding = true;
+      const changed = await runtime.retrieval.rebuild({
+        ...request,
+        scope: { ...request.scope, sourceKinds: ["metadata"] },
+      });
+      const failed = await waitForSynthesisProductionRouteReceipt({
+        operationId: changed.operation_id,
+        getOperation: (operation_id) =>
+          runtime.retrieval.getOperation({ operation_id }),
+      });
+      assert.isFalse(addPaperDuringEncoding);
+      assert.equal(failed.status, "failed");
+      const receipt = failed.receipt;
+      assert(receipt?.schema === "synthesis.maintenance_receipt.v1");
+      assert.deepInclude(receipt.diagnostics, {
+        code: "source_changed",
+        severity: "error",
+      });
+      const retained = await runtime.retrieval.getState();
+      assert.equal(retained.status, "paused");
+      assert.isString(retained.publication);
+      assert.deepEqual(retained.activeScope, request.scope);
+    } finally {
+      await runtime.stop();
+    }
   });
 
   it("reads verified metadata through the typed client, real Rust runtime and Broker owner", async function () {
@@ -98,7 +379,8 @@ describe("Synthesis evidence production route", function () {
             return host.evidence.listSources(payload as never);
           if (capability === "library.evidence.read")
             return host.evidence.readSource(payload as never);
-          if (capability === "webdav.describe") return { configured: false };
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
           return { items: [], missingPaperRefs: [] };
         },
       },
@@ -121,6 +403,51 @@ describe("Synthesis evidence production route", function () {
       assert.notProperty(result.results[0], "path");
       assert.equal(result.coverage.kind, "library");
       assert.isNull(result.nextCursor);
+      const unicodeQuery = "\u{20000}".repeat(4096);
+      const unicodeEvidence = await runtime.client.searchEvidence({
+        query: unicodeQuery,
+        libraryIds: [1],
+        itemRefs: [{ libraryId: 1, key: item.key }],
+        sourceKinds: ["metadata"],
+      });
+      assert.deepEqual(unicodeEvidence.results, []);
+      const unicodeTopics = await runtime.client.topics.search({
+        query: unicodeQuery,
+      });
+      assert.deepEqual(unicodeTopics.results, []);
+      // The schema bound counts code points, so the real sidecar must accept
+      // the 4096-code-point astral query and reject 4097 with the same code.
+      const oversizedUnicodeQuery = "\u{20000}".repeat(4097);
+      for (const capability of [
+        "client.searchEvidence",
+        "client.searchTopics",
+      ] as const) {
+        let oversizedError: unknown;
+        try {
+          await runtime.call(capability, {
+            args: [{ query: oversizedUnicodeQuery }],
+          });
+        } catch (error) {
+          oversizedError = error;
+        }
+        assert.equal(
+          (oversizedError as { code?: string } | undefined)?.code,
+          "invalid_request",
+        );
+      }
+      // The sidecar read the search corpus over the real owner, so both
+      // reverse Host capabilities are recorded from typed-consumed exchanges.
+      for (const capability of [
+        "library.evidence.sources",
+        "library.evidence.read",
+      ] as const) {
+        assert.include(
+          runtime.recorder.hostCalls.map((call) => call.capability),
+          capability,
+        );
+        recordSynthesisReverseHostRequestEvidence(runtime, capability);
+        recordSynthesisReverseHostResultAcceptance(runtime, capability);
+      }
       const bridgeContext = {
         connectionMode: "local" as const,
         getStatus: () => ({}) as never,
@@ -251,7 +578,8 @@ describe("Synthesis evidence production route", function () {
             return host.evidence.listSources(payload as never);
           if (capability === "library.evidence.read")
             return host.evidence.readSource(payload as never);
-          if (capability === "webdav.describe") return { configured: false };
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
           return { items: [], missingPaperRefs: [] };
         },
       },
@@ -334,7 +662,8 @@ describe("Synthesis evidence production route", function () {
             }
             return result;
           }
-          if (capability === "webdav.describe") return { configured: false };
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
           return { items: [], missingPaperRefs: [] };
         },
       },
@@ -387,6 +716,201 @@ describe("Synthesis evidence production route", function () {
     }
   });
 
+  it("shares collection-derived and intersected item scopes across both real search operations", async function () {
+    const marker = `zzscope${Date.now().toString(36)}`;
+    const collection = await nativeFixtureMutations.collection.create({
+      name: "Search scope",
+      libraryID: 2,
+    });
+    const items = [];
+    for (const suffix of ["alpha", "beta"]) {
+      const item = await nativeFixtureMutations.item.create({
+        itemType: "journalArticle",
+        libraryID: 2,
+        fields: { title: `${marker} ${suffix}` },
+      });
+      item.addToCollection(collection.id);
+      await item.saveTx();
+      items.push(item);
+    }
+    const outside = await nativeFixtureMutations.item.create({
+      itemType: "journalArticle",
+      libraryID: 1,
+      fields: { title: `${marker} outside` },
+    });
+    let currentIds = [1];
+    const window = {
+      ZoteroPane: {
+        getSelectedLibraryIDs: () => currentIds,
+        getSelectedItems: () => [],
+      },
+    } as unknown as _ZoteroTypes.MainWindow;
+    const sources = getZoteroHostEvidenceSourceControl(
+      createZoteroHostCapabilityBroker(() => window),
+    );
+    const runtime = await startSynthesisProductionRouteHarness({
+      id: "search-scope-parity",
+      hostFixture: {
+        async handle({ capability, payload }) {
+          if (capability === "library.evidence.sources")
+            return sources.listSources(payload as never);
+          if (capability === "library.evidence.read")
+            return sources.readSource(payload as never);
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
+          return { items: [], missingPaperRefs: [] };
+        },
+      },
+    });
+    try {
+      const health = (await (
+        await fetch(`http://127.0.0.1:${runtime.port}/synthesis/v1/health`)
+      ).json()) as { serviceInstanceId: string };
+      const broker = createZoteroHostCapabilityBroker(() => window, {
+        lexicalPort: createNativeSynthesisLibraryLexicalPort({
+          getReadyConnection: () => ({
+            discovery: {
+              host: "127.0.0.1",
+              port: runtime.port,
+              profileId: "1".repeat(64),
+              serviceInstanceId: health.serviceInstanceId,
+            },
+            clientToken: SYNTHESIS_PRODUCTION_ROUTE_CLIENT_TOKEN,
+          }),
+        }),
+      });
+      const refs = items.map((item) => ({ libraryId: 2, key: item.key }));
+      const foreignRef = { libraryId: 1, key: outside.key };
+      const request = {
+        query: marker,
+        libraryIds: [2],
+        itemRefs: [
+          refs[0],
+          refs[0],
+          refs[1],
+          foreignRef,
+          { libraryId: 1, key: refs[0].key },
+        ],
+        sourceKinds: ["metadata" as const],
+      };
+      for (const result of [
+        await broker.library.searchItems(request),
+        await runtime.client.searchEvidence(request),
+      ]) {
+        assert.equal(result.status, "completed");
+        assert.equal(result.total, 2);
+        assert.lengthOf(result.results, 2);
+      }
+      const collectionRequest = {
+        query: marker,
+        collectionRef: { libraryId: 2, key: collection.key },
+        sourceKinds: ["metadata" as const],
+      };
+      for (const ids of [[1], [1, 2], []]) {
+        currentIds = ids;
+        const library = await broker.library.searchItems(collectionRequest);
+        const evidence = await runtime.client.searchEvidence(collectionRequest);
+        assert.sameDeepMembers(
+          library.results.map((hit) => hit.item.ref),
+          refs,
+        );
+        assert.sameDeepMembers(
+          evidence.results.map((hit) => hit.itemRef),
+          refs,
+        );
+      }
+      for (const libraryIds of [[2], [1, 2]]) {
+        const scope = { ...collectionRequest, libraryIds };
+        const library = await broker.library.searchItems(scope);
+        const evidence = await runtime.client.searchEvidence(scope);
+        assert.sameDeepMembers(
+          library.results.map((hit) => hit.item.ref),
+          refs,
+        );
+        assert.sameDeepMembers(
+          evidence.results.map((hit) => hit.itemRef),
+          refs,
+        );
+      }
+      for (const itemRefs of [[], [foreignRef]]) {
+        for (const result of [
+          await broker.library.searchItems({ ...request, itemRefs }),
+          await runtime.client.searchEvidence({ ...request, itemRefs }),
+        ]) {
+          assert.deepInclude(result, {
+            results: [],
+            status: "completed",
+            total: 0,
+            nextCursor: null,
+            hasMore: false,
+          });
+        }
+      }
+      currentIds = [2];
+      const {
+        libraryIds: _libraryIds,
+        itemRefs: _itemRefs,
+        ...currentRequest
+      } = request;
+      const firstLibrary = await broker.library.searchItems({
+        ...currentRequest,
+        limit: 1,
+      });
+      const firstEvidence = await runtime.client.searchEvidence({
+        ...currentRequest,
+        limit: 1,
+      });
+      assert.isNotNull(firstLibrary.nextCursor);
+      assert.isNotNull(firstEvidence.nextCursor);
+      currentIds = [1];
+      const nextLibrary = await broker.library.searchItems({
+        ...currentRequest,
+        limit: 1,
+        cursor: firstLibrary.nextCursor!,
+      });
+      const nextEvidence = await runtime.client.searchEvidence({
+        ...currentRequest,
+        limit: 1,
+        cursor: firstEvidence.nextCursor!,
+      });
+      assert.sameDeepMembers(
+        [...firstLibrary.results, ...nextLibrary.results].map(
+          (hit) => hit.item.ref,
+        ),
+        refs,
+      );
+      assert.sameDeepMembers(
+        [...firstEvidence.results, ...nextEvidence.results].map(
+          (hit) => hit.itemRef,
+        ),
+        refs,
+      );
+      items[0].setField("title", `${marker} changed`);
+      await items[0].saveTx();
+      for (const action of [
+        () =>
+          broker.library.searchItems({
+            ...currentRequest,
+            limit: 1,
+            cursor: firstLibrary.nextCursor!,
+          }),
+        () =>
+          runtime.client.searchEvidence({
+            ...currentRequest,
+            limit: 1,
+            cursor: firstEvidence.nextCursor!,
+          }),
+      ]) {
+        assert.equal(
+          (await captureLibrarySearchFailure(action)).code,
+          "conflict",
+        );
+      }
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it("searches Library items through the real Rust lexical capability, the Broker owner and the Host Bridge CLI", async function () {
     const marker = `zzlexicalroute${Date.now().toString(36)}`;
     const items = [];
@@ -413,7 +937,8 @@ describe("Synthesis evidence production route", function () {
             return host.evidence.listSources(payload as never);
           if (capability === "library.evidence.read")
             return host.evidence.readSource(payload as never);
-          if (capability === "webdav.describe") return { configured: false };
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
           return { items: [], missingPaperRefs: [] };
         },
       },
@@ -593,6 +1118,196 @@ describe("Synthesis evidence production route", function () {
           assert.notInclude(output.stdout, "/home/");
         },
       );
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("records the typed host error and the malformed host results the sidecar consumed", async function () {
+    const item = await nativeFixtureMutations.item.create({
+      itemType: "journalArticle",
+      fields: { title: "faulted evidence source" },
+    });
+    const host = createZoteroSynthesisHostReadPort({ libraryId: 1 });
+    let fault: "none" | "typed" | "untyped" | "malformed" = "none";
+    let faultyCapability = "library.evidence.sources";
+    // The mutation that makes a transported reverse Host result malformed.
+    let malform: ((value: Record<string, unknown>) => unknown) | undefined;
+    const runtime = await startSynthesisProductionRouteHarness({
+      id: "evidence-source-fault-transport",
+      hostFixture: {
+        async handle({ capability, payload }) {
+          const malformed =
+            fault === "malformed" && faultyCapability === capability;
+          if (capability === "library.evidence.sources") {
+            const sources = (await host.evidence.listSources(
+              payload as never,
+            )) as Record<string, unknown>;
+            return malformed && malform ? malform(sources) : sources;
+          }
+          if (capability === "library.evidence.read") {
+            const read = (await host.evidence.readSource(
+              payload as never,
+            )) as Record<string, unknown>;
+            return malformed && malform ? malform(read) : read;
+          }
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
+          return { items: [], missingPaperRefs: [] };
+        },
+        error({ capability }) {
+          if (capability !== faultyCapability) return undefined;
+          if (fault === "typed")
+            return {
+              code: "unavailable",
+              details: { reason: "reverse_host_fixture_unavailable" },
+            };
+          if (fault === "untyped") return {};
+          return undefined;
+        },
+      },
+    });
+    try {
+      const request = {
+        query: "faulted evidence source",
+        libraryIds: [1],
+        itemRefs: [{ libraryId: 1, key: item.key }],
+        sourceKinds: ["metadata" as const],
+      };
+      const failedCodes = (capability: string) =>
+        runtime
+          .observations()
+          .filter(
+            (event) =>
+              event.boundary === "reverse-host" &&
+              event.phase === "call-failed" &&
+              event.identities?.capability === capability,
+          )
+          .map((event) => String(event.code || ""));
+      // A host fault is bounded per source: the search completes with no
+      // result and an allowlisted issue instead of rejecting, so the issue code
+      // plus the typed transport code are the observable failure of the read.
+      const faultedSearch = async () => {
+        const result = await runtime.client.searchEvidence(request);
+        assert.deepEqual(result.results, []);
+        return result;
+      };
+      for (const attempt of [
+        {
+          fault: "typed" as const,
+          capability: "library.evidence.sources" as const,
+          issue: "source_unavailable",
+          transport: "reverse_host_fixture_unavailable",
+        },
+        {
+          fault: "untyped" as const,
+          capability: "library.evidence.sources" as const,
+          issue: "source_unavailable",
+          transport: "reverse_host_response_envelope_invalid",
+        },
+        {
+          fault: "typed" as const,
+          capability: "library.evidence.read" as const,
+          issue: "source_read_failed",
+          transport: "reverse_host_fixture_unavailable",
+        },
+        {
+          fault: "untyped" as const,
+          capability: "library.evidence.read" as const,
+          issue: "source_read_failed",
+          transport: "reverse_host_response_envelope_invalid",
+        },
+      ]) {
+        fault = attempt.fault;
+        faultyCapability = attempt.capability;
+        const result = await faultedSearch();
+        assert.includeMembers(
+          result.issues.map((issue) => issue.code),
+          [attempt.issue],
+        );
+        assert.include(
+          runtime.recorder.hostCalls.map((call) => call.capability),
+          attempt.capability,
+        );
+        const codes = failedCodes(attempt.capability);
+        assert.equal(codes.at(-1), attempt.transport);
+        recordSynthesisReverseHostErrorEvidence({
+          harness: runtime,
+          capability: attempt.capability,
+          nativeFailureCode: codes.at(-1) as string,
+        });
+      }
+      for (const attempt of [
+        {
+          capability: "library.evidence.sources" as const,
+          malform: ({ scope: _scope, ...rest }: Record<string, unknown>) =>
+            rest,
+          rejectedBy: "call" as const,
+          assertTransported: (result: Record<string, unknown>) =>
+            assert.notProperty(result, "scope"),
+        },
+        {
+          capability: "library.evidence.sources" as const,
+          malform: (value: Record<string, unknown>) => ({
+            ...value,
+            __unexpected: true,
+          }),
+          rejectedBy: "call" as const,
+          assertTransported: (result: Record<string, unknown>) =>
+            assert.property(result, "__unexpected"),
+        },
+        {
+          capability: "library.evidence.read" as const,
+          // A read result is only usable with its exact seven fields, so an
+          // extra field is refused as an unusable source.
+          malform: (value: Record<string, unknown>) => ({
+            ...value,
+            __unexpected: true,
+          }),
+          rejectedBy: "source" as const,
+          assertTransported: (result: Record<string, unknown>) =>
+            assert.property(result, "__unexpected"),
+        },
+      ]) {
+        fault = "malformed";
+        faultyCapability = attempt.capability;
+        malform = attempt.malform;
+        let failure: { code?: string } | undefined;
+        let result:
+          | Awaited<ReturnType<typeof runtime.client.searchEvidence>>
+          | undefined;
+        try {
+          result = await runtime.client.searchEvidence(request);
+        } catch (error) {
+          failure = error as { code?: string };
+        }
+        let nativeFailureCode = String(failure?.code || "");
+        if (attempt.rejectedBy === "source") {
+          assert.isUndefined(failure);
+          assert.deepEqual(result?.results, []);
+          assert.includeMembers(
+            result?.issues.map((issue) => issue.code),
+            ["invalid_source"],
+          );
+          nativeFailureCode = "invalid_source";
+        } else {
+          assert.isDefined(failure, "expected the malformed result to fail");
+          assert.isNotEmpty(nativeFailureCode);
+        }
+        // The malformed result really reached the sidecar, so the recorded
+        // rejection is a transported instance and not a local mutation.
+        const transported = runtime.recorder.hostCalls
+          .filter((call) => call.capability === attempt.capability)
+          .at(-1);
+        attempt.assertTransported(
+          transported?.result as Record<string, unknown>,
+        );
+        recordSynthesisReverseHostResultRejection({
+          harness: runtime,
+          capability: attempt.capability,
+          nativeFailureCode,
+        });
+      }
     } finally {
       await runtime.stop();
     }

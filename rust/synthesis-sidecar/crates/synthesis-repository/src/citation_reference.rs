@@ -860,58 +860,84 @@ impl Repository {
         &self,
         start_node_id: &str,
         direction: &str,
+        depth: usize,
         max_nodes: usize,
         max_edges: usize,
         filter: &CitationGraphWindowFilter,
     ) -> Result<CitationGraphNeighborhoodRows, String> {
         validate_identity_part(start_node_id)?;
-        let direction_clause = match direction {
-            "incoming" => "target_literature_item_id=?",
-            "outgoing" => "source_literature_item_id=?",
-            "both" => "(source_literature_item_id=? OR target_literature_item_id=?)",
-            _ => return Err("invalid_request".into()),
-        };
-        let (cte, mut values) =
-            citation_graph_window_cte(filter, self.citation_graph_projection_may_exceed_bounds()?)?;
-        values.push(json!(start_node_id));
-        if direction == "both" {
-            values.push(json!(start_node_id));
+        if !(1..=4).contains(&depth) || max_nodes == 0 || max_nodes > 100 || max_edges > 200 {
+            return Err("invalid_request".into());
         }
-        values.push(json!(max_edges.saturating_add(1) as i64));
-        let candidates = self
-            .query(
-                &format!(
-                    "{cte}
-                     SELECT * FROM filtered_edges WHERE {direction_clause}
-                     ORDER BY edge_id ASC LIMIT ?"
-                ),
-                &values,
-            )?
-            .into_iter()
-            .map(citation_graph_window_edge_record)
-            .collect::<Result<Vec<_>, _>>()?;
+        let (cte, values) =
+            citation_graph_window_cte(filter, self.citation_graph_projection_may_exceed_bounds()?)?;
         let mut node_ids = BTreeSet::from([start_node_id.to_owned()]);
+        let mut frontier = node_ids.clone();
+        let mut examined = BTreeSet::new();
         let mut edges = Vec::new();
-        for edge in &candidates {
-            let needed = [
-                edge.record.source_literature_item_id.clone(),
-                edge.record.target_literature_item_id.clone(),
-            ];
-            let additional = needed.iter().filter(|id| !node_ids.contains(*id)).count();
-            if node_ids.len() + additional > max_nodes.max(1) || edges.len() >= max_edges {
-                continue;
+        let mut truncated = false;
+        for _ in 0..depth {
+            if frontier.is_empty() {
+                break;
             }
-            node_ids.extend(needed);
-            edges.push(edge.clone());
+            let placeholders = sql_placeholders(frontier.len());
+            let direction_clause = match direction {
+                "incoming" => format!("target_literature_item_id IN ({placeholders})"),
+                "outgoing" => format!("source_literature_item_id IN ({placeholders})"),
+                "both" => format!(
+                    "(source_literature_item_id IN ({placeholders}) OR target_literature_item_id IN ({placeholders}))"
+                ),
+                _ => return Err("invalid_request".into()),
+            };
+            let mut bindings = values.clone();
+            bindings.extend(frontier.iter().map(|id| json!(id)));
+            if direction == "both" {
+                bindings.extend(frontier.iter().map(|id| json!(id)));
+            }
+            let unseen = if examined.is_empty() {
+                String::new()
+            } else {
+                bindings.extend(examined.iter().map(|id| json!(id)));
+                format!(" AND edge_id NOT IN ({})", sql_placeholders(examined.len()))
+            };
+            bindings.push(json!(max_edges.saturating_add(1) as i64));
+            let candidates = self.query(
+                &format!("{cte} SELECT * FROM filtered_edges WHERE {direction_clause}{unseen} ORDER BY edge_id ASC LIMIT ?"),
+                &bindings,
+            )?.into_iter().map(citation_graph_window_edge_record).collect::<Result<Vec<_>, _>>()?;
+            let mut next = BTreeSet::new();
+            for edge in candidates {
+                examined.insert(edge.record.edge_id.clone());
+                let needed = [
+                    edge.record.source_literature_item_id.clone(),
+                    edge.record.target_literature_item_id.clone(),
+                ];
+                let additional = needed
+                    .iter()
+                    .filter(|id| !node_ids.contains(*id))
+                    .collect::<BTreeSet<_>>()
+                    .len();
+                if node_ids.len() + additional > max_nodes || edges.len() >= max_edges {
+                    truncated = true;
+                    continue;
+                }
+                for id in needed {
+                    if node_ids.insert(id.clone()) {
+                        next.insert(id);
+                    }
+                }
+                edges.push(edge);
+            }
+            frontier = next;
         }
         let nodes = self.read_citation_graph_endpoint_nodes(
             &cte,
-            &values[..values.len() - if direction == "both" { 3 } else { 2 }],
+            &values,
             &node_ids.into_iter().collect::<Vec<_>>(),
         )?;
         Ok(CitationGraphNeighborhoodRows {
             nodes,
-            truncated: candidates.len() > edges.len(),
+            truncated,
             edges,
         })
     }
@@ -1192,8 +1218,13 @@ impl Repository {
             .query(
                 "SELECT DISTINCT preset FROM synt_citation_layout_state
                  WHERE graph_hash=?1 AND status='ready'
+                   AND json_valid(layout_json)
+                   AND json_extract(layout_json,'$.layout_version')=?2
                  ORDER BY preset ASC",
-                &[json!(graph_hash)],
+                &[
+                    json!(graph_hash),
+                    json!(synthesis_protocol::CITATION_GRAPH_LAYOUT_VERSION),
+                ],
             )?
             .into_iter()
             .filter_map(|row| row["preset"].as_str().map(str::to_owned))
@@ -1204,6 +1235,7 @@ impl Repository {
         &self,
         layout_key: &str,
         node_ids: &[String],
+        allow_stale: bool,
     ) -> Result<Option<CitationLayoutWindowRecord>, String> {
         validate_identity_part(layout_key)?;
         if node_ids.len() > 5_000 {
@@ -1216,14 +1248,14 @@ impl Repository {
             .query(
                 "SELECT layout_key,view_key,preset,graph_hash,status,diagnostics_json,
                         created_at,updated_at,
-                        CASE WHEN status='ready'
+                        CASE WHEN status='ready' OR (?2 AND status='stale')
                           THEN COALESCE(json_extract(layout_json,'$.layout_hash'),'')
                           ELSE '' END AS layout_hash,
-                        CASE WHEN status='ready'
+                        CASE WHEN status='ready' OR (?2 AND status='stale')
                           THEN COALESCE(json_extract(layout_json,'$.layout_version'),0)
                           ELSE 0 END AS layout_version
                  FROM synt_citation_layout_state WHERE layout_key=?1 LIMIT 1",
-                &[json!(layout_key)],
+                &[json!(layout_key), json!(allow_stale)],
             )?
             .into_iter()
             .next()
@@ -1232,7 +1264,9 @@ impl Repository {
         else {
             return Ok(None);
         };
-        if metadata.status != "ready" || node_ids.is_empty() {
+        if (metadata.status != "ready" && !(allow_stale && metadata.status == "stale"))
+            || node_ids.is_empty()
+        {
             return Ok(Some(CitationLayoutWindowRecord {
                 metadata,
                 points: Vec::new(),
@@ -1240,6 +1274,14 @@ impl Repository {
         }
         let mut values = vec![json!(layout_key)];
         values.extend(node_ids.iter().map(|node_id| json!(node_id)));
+        let coordinate_filter = if allow_stale {
+            "AND json_type(point.value,'$.x') IN ('integer','real')
+             AND json_type(point.value,'$.y') IN ('integer','real')
+             AND abs(json_extract(point.value,'$.x')) <= 1.7976931348623157e308
+             AND abs(json_extract(point.value,'$.y')) <= 1.7976931348623157e308"
+        } else {
+            ""
+        };
         let points = self
             .query(
                 &format!(
@@ -1250,6 +1292,7 @@ impl Repository {
                           json_each(layout.layout_json,'$.nodes') point
                      WHERE layout.layout_key=?
                        AND point.key IN ({})
+                       {coordinate_filter}
                      ORDER BY point.key ASC",
                     sql_placeholders(node_ids.len())
                 ),
@@ -4020,6 +4063,252 @@ mod tests {
         synthesis_test_support::TestRoot::new("synthesis-citation-reference-repository")
     }
 
+    fn revision(repository: &Repository) -> i64 {
+        repository
+            .query(
+                "SELECT value FROM synt_schema_meta WHERE key='workbench_index_revision'",
+                &[],
+            )
+            .expect("revision query")
+            .first()
+            .and_then(|row| row.get("value"))
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse::<i64>().ok())
+            .expect("workbench index revision")
+    }
+
+    fn revision_triggers(repository: &Repository) -> Vec<String> {
+        repository
+            .query(
+                "SELECT name FROM sqlite_schema WHERE type='trigger'
+                 AND name LIKE 'synt_reference%revision%' ORDER BY name",
+                &[],
+            )
+            .expect("trigger inventory")
+            .into_iter()
+            .filter_map(|row| row.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect()
+    }
+
+    const REFERENCE_TABLE_MUTATIONS: &[(&str, &str, &str, &str)] = &[
+        (
+            "synt_reference_artifact",
+            "INSERT INTO synt_reference_artifact(
+               paper_ref,artifact_type,payload_type,status,locator,payload_hash,
+               diagnostics_json,updated_at
+             ) VALUES('1:AAAA1111','reference_list','json','ready','artifact:1','hash:1','[]',
+               '2026-11-23T00:00:00.000Z')",
+            "UPDATE synt_reference_artifact SET status='stale' WHERE paper_ref='1:AAAA1111'",
+            "DELETE FROM synt_reference_artifact WHERE paper_ref='1:AAAA1111'",
+        ),
+        (
+            "synt_reference_raw",
+            "INSERT INTO synt_reference_raw(
+               raw_reference_id,source_ref,references_artifact_hash,reference_index,raw_hash,
+               parsed_title,normalized_title,year,authors_json,raw_reference,
+               canonical_reference_id,status,roles_json,diagnostics_json,created_at,updated_at
+             ) VALUES('raw:1','1:AAAA1111','hash:1',0,'hash:raw','Title','title','2020','[]','raw',
+               'canonical:1','active','[]','[]','2026-11-23T00:00:00.000Z',
+               '2026-11-23T00:00:00.000Z')",
+            "UPDATE synt_reference_raw SET status='superseded' WHERE raw_reference_id='raw:1'",
+            "DELETE FROM synt_reference_raw WHERE raw_reference_id='raw:1'",
+        ),
+        (
+            "synt_reference_binding",
+            "INSERT INTO synt_reference_binding(
+               binding_id,canonical_reference_id,library_id,item_key,status,confidence,reviewer,
+               basis_hash,diagnostics_json,created_at,updated_at
+             ) VALUES('binding:1','canonical:1',1,'AAAA1111','accepted','1','reviewer','hash:basis',
+               '[]','2026-11-23T00:00:00.000Z','2026-11-23T00:00:00.000Z')",
+            "UPDATE synt_reference_binding SET status='rejected' WHERE binding_id='binding:1'",
+            "DELETE FROM synt_reference_binding WHERE binding_id='binding:1'",
+        ),
+        (
+            "synt_reference_redirect",
+            "INSERT INTO synt_reference_redirect(
+               from_canonical_reference_id,to_canonical_reference_id,reason,diagnostics_json,
+               created_at,updated_at
+             ) VALUES('canonical:old','canonical:1','test','[]','2026-11-23T00:00:00.000Z',
+               '2026-11-23T00:00:00.000Z')",
+            "UPDATE synt_reference_redirect SET reason='updated'
+               WHERE from_canonical_reference_id='canonical:old'",
+            "DELETE FROM synt_reference_redirect WHERE from_canonical_reference_id='canonical:old'",
+        ),
+    ];
+
+    fn reference_repository(label: &str) -> (synthesis_test_support::TestRoot, Repository) {
+        let root = synthesis_test_support::TestRoot::new(
+            &format!("synthesis-reference-revision-{label}"),
+        );
+        let repository = Repository::open(
+            &root,
+            RepositoryIdentity {
+                profile_id: format!("profile-{label}"),
+                data_root_id: format!("data-{label}"),
+            },
+        )
+        .expect("open repository");
+        (root, repository)
+    }
+
+    #[test]
+    fn workbench_index_revision_advances_for_reference_table_mutations() {
+        let (_root, repository) = reference_repository("mutations");
+        assert_eq!(revision(&repository), 0);
+        for (table, insert, update, delete) in REFERENCE_TABLE_MUTATIONS {
+            let before = revision(&repository);
+            repository
+                .execute(insert, &[])
+                .unwrap_or_else(|error| panic!("{table} insert: {error}"));
+            assert_eq!(revision(&repository), before + 1, "{table} insert");
+            repository
+                .execute(update, &[])
+                .unwrap_or_else(|error| panic!("{table} update: {error}"));
+            assert_eq!(revision(&repository), before + 2, "{table} update");
+            repository
+                .execute(delete, &[])
+                .unwrap_or_else(|error| panic!("{table} delete: {error}"));
+            assert_eq!(revision(&repository), before + 3, "{table} delete");
+        }
+    }
+
+    #[test]
+    fn workbench_index_revision_advances_for_replace_and_table_wide_delete() {
+        let (_root, repository) = reference_repository("replace");
+        let (table, insert, _update, _delete) = REFERENCE_TABLE_MUTATIONS[0];
+        let before = revision(&repository);
+        repository.execute(insert, &[]).expect("insert");
+        assert_eq!(revision(&repository), before + 1, "{table} insert");
+        repository
+            .execute(
+                &insert.replacen("INSERT INTO", "INSERT OR REPLACE INTO", 1),
+                &[],
+            )
+            .expect("replace");
+        assert_eq!(revision(&repository), before + 2, "{table} replace");
+
+        let before = revision(&repository);
+        repository
+            .execute(
+                "INSERT INTO synt_reference_raw(
+                   raw_reference_id,source_ref,references_artifact_hash,reference_index,raw_hash,
+                   parsed_title,normalized_title,year,authors_json,raw_reference,
+                   canonical_reference_id,status,roles_json,diagnostics_json,created_at,updated_at
+                 ) VALUES('raw:1','1:AAAA1111','hash:1',0,'hash:raw','Title','title','2020','[]','raw',
+                   'canonical:1','active','[]','[]','2026-11-23T00:00:00.000Z',
+                   '2026-11-23T00:00:00.000Z'),
+                   ('raw:2','1:AAAA1111','hash:1',1,'hash:raw','Other','other','2021','[]','raw',
+                   'canonical:1','active','[]','[]','2026-11-23T00:00:00.000Z',
+                   '2026-11-23T00:00:00.000Z')",
+                &[],
+            )
+            .expect("raw rows");
+        assert_eq!(revision(&repository), before + 2, "raw inserts");
+        repository
+            .execute("DELETE FROM synt_reference_raw", &[])
+            .expect("table wide delete");
+        assert_eq!(revision(&repository), before + 4, "table wide delete");
+    }
+
+    #[test]
+    fn workbench_index_revision_ignores_progress_cache_and_retrieval_writes() {
+        let (_root, repository) = reference_repository("progress");
+        let before = revision(&repository);
+        repository
+            .upsert_operation(&OperationRecord {
+                operation_id: "operation:index".into(),
+                operation_type: "workbench_index".into(),
+                processed_count: 0,
+                total_count: 10,
+                ..OperationRecord::default()
+            })
+            .expect("operation");
+        repository
+            .upsert_operation(&OperationRecord {
+                operation_id: "operation:index".into(),
+                operation_type: "workbench_index".into(),
+                status: "running".into(),
+                processed_count: 10,
+                total_count: 10,
+                ..OperationRecord::default()
+            })
+            .expect("operation progress");
+        repository
+            .upsert_cache_basis(&CacheBasisRecord {
+                cache_key: "reference-sidecar:library".into(),
+                cache_kind: "reference-sidecar".into(),
+                status: "stale".into(),
+                ..CacheBasisRecord::default()
+            })
+            .expect("cache basis");
+        repository
+            .execute(
+                "INSERT INTO synt_retrieval_state(singleton_id,enabled,status,updated_at)
+                 VALUES(1,0,'missing','')",
+                &[],
+            )
+            .expect("retrieval state");
+        repository
+            .execute(
+                "UPDATE synt_retrieval_state SET status='paused' WHERE singleton_id=1",
+                &[],
+            )
+            .expect("retrieval progress");
+        assert_eq!(revision(&repository), before);
+    }
+
+    #[test]
+    fn workbench_index_revision_rolls_back_with_the_reference_write() {
+        let (_root, mut repository) = reference_repository("rollback");
+        let before = revision(&repository);
+        let (_table, insert, _update, _delete) = REFERENCE_TABLE_MUTATIONS[0];
+        let aborted = repository.transaction(|repository| {
+            repository.execute(insert, &[])?;
+            Err::<(), String>("reference_write_aborted".into())
+        });
+        assert_eq!(aborted.unwrap_err(), "reference_write_aborted");
+        assert_eq!(revision(&repository), before);
+        repository
+            .transaction(|repository| {
+                repository.execute(insert, &[])?;
+                Ok(())
+            })
+            .expect("committed write");
+        assert_eq!(revision(&repository), before + 1);
+    }
+
+    #[test]
+    fn existing_repository_gains_workbench_index_revision_on_reopen() {
+        let (root, repository) = reference_repository("existing");
+        assert_eq!(revision_triggers(&repository).len(), 12);
+        for name in revision_triggers(&repository) {
+            repository
+                .execute(&format!("DROP TRIGGER {name}"), &[])
+                .expect("drop trigger");
+        }
+        repository
+            .execute(
+                "DELETE FROM synt_schema_meta WHERE key='workbench_index_revision'",
+                &[],
+            )
+            .expect("drop revision");
+        repository.close().expect("close repository");
+
+        let repository = Repository::open(
+            &root,
+            RepositoryIdentity {
+                profile_id: "profile-existing".into(),
+                data_root_id: "data-existing".into(),
+            },
+        )
+        .expect("reopen repository");
+        assert_eq!(revision(&repository), 0);
+        assert_eq!(revision_triggers(&repository).len(), 12);
+        let (_table, insert, _update, _delete) = REFERENCE_TABLE_MUTATIONS[0];
+        repository.execute(insert, &[]).expect("insert");
+        assert_eq!(revision(&repository), 1);
+    }
+
     #[test]
     fn reference_projection_round_trips_each_source_id_for_one_canonical_reference() {
         let root = root();
@@ -4582,10 +4871,10 @@ mod tests {
                 && returned.contains(edge.record.target_literature_item_id.as_str())
         }));
         let outgoing = repository
-            .read_citation_graph_neighborhood("1:N00001", "outgoing", 10, 10, &request.filter)
+            .read_citation_graph_neighborhood("1:N00001", "outgoing", 1, 10, 10, &request.filter)
             .expect("outgoing neighborhood");
         let incoming = repository
-            .read_citation_graph_neighborhood("1:N00001", "incoming", 10, 10, &request.filter)
+            .read_citation_graph_neighborhood("1:N00001", "incoming", 1, 10, 10, &request.filter)
             .expect("incoming neighborhood");
         assert!(
             outgoing
@@ -4680,7 +4969,7 @@ mod tests {
                  ) VALUES(
                    'workbench_overview:force','workbench_overview','force','graph:windowed','ready',
                    json_object(
-                     'graph_hash','graph:windowed','layout_hash','layout:windowed','layout_version',2,
+                     'graph_hash','graph:windowed','layout_hash','layout:windowed','layout_version',3,
                      'nodes',json_object(
                        '1:N00001',json_object('x',1.0,'y',2.0),
                        '1:N00500',json_object('x',500.0,'y',1000.0)
@@ -4708,7 +4997,11 @@ mod tests {
         assert_eq!(metrics_observation.write_count, 0);
 
         let (layout, layout_observation) = crate::observe_repository_sql(|| {
-            repository.read_citation_layout_window("workbench_overview:force", &["1:N00001".into()])
+            repository.read_citation_layout_window(
+                "workbench_overview:force",
+                &["1:N00001".into()],
+                false,
+            )
         });
         let layout = layout.expect("layout window").expect("layout record");
         assert_eq!(layout.metadata.layout_hash, "layout:windowed");
@@ -4753,7 +5046,7 @@ mod tests {
             .expect("insert stale layout");
 
         let layout = repository
-            .read_citation_layout_window("workbench_overview:force", &["1:LEGACY".into()])
+            .read_citation_layout_window("workbench_overview:force", &["1:LEGACY".into()], false)
             .expect("read stale layout")
             .expect("stale layout metadata");
         assert_eq!(layout.metadata.status, "stale");
@@ -4769,7 +5062,11 @@ mod tests {
             .expect("mark malformed layout ready");
         assert_eq!(
             repository
-                .read_citation_layout_window("workbench_overview:force", &["1:LEGACY".into()])
+                .read_citation_layout_window(
+                    "workbench_overview:force",
+                    &["1:LEGACY".into()],
+                    false
+                )
                 .unwrap_err(),
             "repository_typed_row_invalid"
         );

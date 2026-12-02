@@ -1,5 +1,12 @@
 import { joinPath, normalizeNativeLocalPath } from "../utils/path";
-import { isNonNativeAbsolutePath } from "../platform/path";
+import {
+  getParentPath,
+  isNonNativeAbsolutePath,
+  isWindowsAbsolutePath,
+  normalizeAttachmentFilename,
+  normalizeWindowsFilesystemPath,
+  toExtendedWindowsFilesystemPath,
+} from "../platform/path";
 import { detectRuntimePlatform } from "../platform/runtimePlatform";
 import {
   RuntimeFileIoError,
@@ -122,6 +129,282 @@ export const MANAGED_PATH_MAX_SEGMENT_LENGTH = 96;
 export const MANAGED_RELATIVE_PATH_MAX_LENGTH = 220;
 export const MANAGED_TRANSACTION_ID_MAX_LENGTH = 64;
 
+export type RuntimePathPolicy = "native" | "interop";
+
+export class RuntimePathBudgetError extends Error {
+  readonly code = "resource_limited";
+  constructor(
+    readonly details: {
+      resource: "path_length" | "path_component_length";
+      limit: number;
+      observed: number;
+      unit: "utf16" | "utf8";
+      policy?: RuntimePathPolicy;
+      operation?: string;
+      pathRole?: "source" | "target" | "staging" | "backup";
+    },
+  ) {
+    super(
+      `Filesystem path budget exceeded: ${details.resource} ${details.observed} ${details.unit}, limit ${details.limit}`,
+    );
+    this.name = "RuntimePathBudgetError";
+  }
+}
+
+const RUNTIME_PATH_LIMITS = Object.freeze({
+  windowsFile: 259,
+  windowsDirectory: 247,
+  windowsNative: 32767,
+  linux: 4095,
+  otherPosix: 1023,
+  component: 255,
+});
+
+function runtimeAbsolutePath(pathRaw: string) {
+  const path = normalizeNativeLocalPath(pathRaw);
+  if (path.includes("\0") || /^\\(?:\?\?|\\\.)/.test(path))
+    throw new TypeError("Invalid filesystem path namespace");
+  const absolute = /^(?:[A-Za-z]:[\\/]|[/\\])/.test(path)
+    ? path
+    : joinPath(getRuntimeCwd(), path);
+  return isWindowsAbsolutePath(absolute)
+    ? normalizeWindowsFilesystemPath(absolute)
+    : absolute;
+}
+
+export function assertRuntimePathBudget(
+  pathRaw: string,
+  kind: "file" | "directory" = "file",
+  policy: RuntimePathPolicy = "interop",
+): void {
+  const absolute = runtimeAbsolutePath(pathRaw);
+  const windows =
+    isWindowsAbsolutePath(absolute) || detectRuntimePlatform() === "win32";
+  const encoder = new TextEncoder();
+  const check = (
+    observed: number,
+    limit: number,
+    resource: "path_length" | "path_component_length",
+    unit: "utf16" | "utf8",
+  ) => {
+    if (observed > limit)
+      throw new RuntimePathBudgetError({
+        resource,
+        limit,
+        observed,
+        unit,
+        policy,
+      });
+  };
+  if (!/^(?:[A-Za-z]:[\\/]|[/\\])/.test(absolute)) {
+    throw new Error(
+      "An absolute filesystem path is required for a safe path budget",
+    );
+  }
+  if (windows && policy === "native") {
+    const native = isWindowsAbsolutePath(absolute)
+      ? toExtendedWindowsFilesystemPath(absolute)
+      : absolute;
+    check(
+      native.length + 1,
+      RUNTIME_PATH_LIMITS.windowsNative,
+      "path_length",
+      "utf16",
+    );
+  } else if (windows) {
+    check(
+      absolute.length,
+      kind === "directory"
+        ? RUNTIME_PATH_LIMITS.windowsDirectory
+        : RUNTIME_PATH_LIMITS.windowsFile,
+      "path_length",
+      "utf16",
+    );
+    if (kind === "file") {
+      check(
+        getParentPath(absolute).length,
+        RUNTIME_PATH_LIMITS.windowsDirectory,
+        "path_length",
+        "utf16",
+      );
+    }
+  } else {
+    check(
+      encoder.encode(absolute).byteLength,
+      detectRuntimePlatform() === "linux"
+        ? RUNTIME_PATH_LIMITS.linux
+        : RUNTIME_PATH_LIMITS.otherPosix,
+      "path_length",
+      "utf8",
+    );
+  }
+  for (const segment of absolute.replace(/\\/g, "/").split("/")) {
+    if (!segment || /^[A-Za-z]:$/.test(segment)) continue;
+    if (windows)
+      check(
+        segment.length,
+        RUNTIME_PATH_LIMITS.component,
+        "path_component_length",
+        "utf16",
+      );
+    else
+      check(
+        encoder.encode(segment).byteLength,
+        RUNTIME_PATH_LIMITS.component,
+        "path_component_length",
+        "utf8",
+      );
+  }
+}
+
+export function toRuntimeNativeFsPath(pathRaw: string): string {
+  const path = runtimeAbsolutePath(pathRaw);
+  assertNativeRuntimeFsPath(path, "access native runtime path");
+  if (detectRuntimePlatform() !== "win32" || !isWindowsAbsolutePath(path))
+    return path;
+  const runtime = globalThis as {
+    PathUtils?: { toExtendedWindowsPath?: (path: string) => string };
+    process?: { platform?: string };
+  };
+  const convert = runtime.PathUtils?.toExtendedWindowsPath;
+  if (typeof convert === "function")
+    return convert.call(
+      runtime.PathUtils,
+      normalizeWindowsFilesystemPath(path),
+    );
+  if (
+    runtime.process?.platform === "win32" &&
+    path.length > RUNTIME_PATH_LIMITS.windowsDirectory
+  )
+    return toExtendedWindowsFilesystemPath(path);
+  assertRuntimePathBudget(path);
+  return path;
+}
+
+export function normalizeRuntimeOutputFilename(
+  directory: string,
+  name: string,
+): string {
+  assertRuntimePathBudget(directory, "directory");
+  const prefix = runtimeAbsolutePath(joinPath(directory, "_")).slice(0, -1);
+  const windows =
+    isWindowsAbsolutePath(prefix) || detectRuntimePlatform() === "win32";
+  const encoder = new TextEncoder();
+  const available = windows
+    ? RUNTIME_PATH_LIMITS.windowsFile - prefix.length
+    : (detectRuntimePlatform() === "linux"
+        ? RUNTIME_PATH_LIMITS.linux
+        : RUNTIME_PATH_LIMITS.otherPosix) - encoder.encode(prefix).byteLength;
+  let filename: string;
+  try {
+    filename = normalizeAttachmentFilename(name, Math.min(180, available));
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    throw new RuntimePathBudgetError({
+      resource: "path_length",
+      limit: Math.max(0, available),
+      observed: encoder.encode(normalizeAttachmentFilename(name)).byteLength,
+      unit: "utf8",
+    });
+  }
+  assertRuntimePathBudget(joinPath(directory, filename));
+  return filename;
+}
+
+export async function ensureRuntimeDirectoryExclusive(
+  pathRaw: string,
+): Promise<void> {
+  const path = normalizeNativeLocalPath(pathRaw);
+  assertRuntimePathBudget(path, "directory", "native");
+  assertNativeRuntimeFsPath(path, "reserve runtime directory");
+  const runtime = globalThis as {
+    IOUtils?: {
+      makeDirectory?: (path: string, options: unknown) => Promise<void>;
+    };
+    OS?: {
+      File?: { makeDir?: (path: string, options: unknown) => Promise<void> };
+    };
+    Zotero?: {
+      File?: {
+        pathToFile?: (path: string) => {
+          create(type: number, permissions: number): void;
+        };
+      };
+    };
+    Components?: { interfaces?: { nsIFile?: { DIRECTORY_TYPE?: number } } };
+  };
+  try {
+    if (runtime.IOUtils?.makeDirectory) {
+      await runtime.IOUtils.makeDirectory(toRuntimeNativeFsPath(path), {
+        createAncestors: false,
+        ignoreExisting: false,
+      });
+    } else if (runtime.OS?.File?.makeDir) {
+      await runtime.OS.File.makeDir(toRuntimeNativeFsPath(path), {
+        ignoreExisting: false,
+      });
+    } else {
+      const fs = await tryNodeFs();
+      if (fs) {
+        assertNodeRuntimeFsPath(path, "reserve runtime directory");
+        await fs.mkdir(path);
+      } else {
+        const file = runtime.Zotero?.File?.pathToFile?.(
+          toRuntimeNativeFsPath(path),
+        );
+        if (!file)
+          throw new Error("No exclusive directory creation API is available");
+        file.create(
+          runtime.Components?.interfaces?.nsIFile?.DIRECTORY_TYPE ?? 1,
+          0o700,
+        );
+      }
+    }
+  } catch (error) {
+    if (await runtimePathExists(path)) {
+      throw Object.assign(new Error("Runtime directory is already reserved"), {
+        code: "conflict",
+        details: { reason: "ambiguous_state" },
+      });
+    }
+    throw error;
+  }
+}
+
+let runtimeTemporarySequence = 0;
+
+export async function createRuntimeTemporarySiblingDirectory(
+  targetPath: string,
+): Promise<string> {
+  assertRuntimePathBudget(targetPath, "file", "native");
+  const parent = getParentPath(targetPath) || ".";
+  assertRuntimePathBudget(parent, "directory", "native");
+  for (let attempt = 0; attempt < 8; attempt++) {
+    runtimeTemporarySequence = (runtimeTemporarySequence + 1) >>> 0;
+    const directory = joinPath(
+      parent,
+      `.zs-${Date.now().toString(36)}-${runtimeTemporarySequence.toString(36)}`,
+    );
+    assertRuntimePathBudget(directory, "directory", "native");
+    await ensureRuntimeDirectoryStrict(parent);
+    try {
+      await ensureRuntimeDirectoryExclusive(directory);
+      return directory;
+    } catch (error) {
+      if (
+        !(
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "conflict"
+        )
+      )
+        throw error;
+    }
+  }
+  throw new Error("Cannot reserve a unique runtime directory");
+}
+
 const DEFAULT_MANAGED_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;
 const WINDOWS_RESERVED_BASENAMES = new Set([
   "CON",
@@ -159,10 +442,239 @@ export const RUNTIME_APPEND_CHUNK_CODE_UNITS = 256 * 1024;
 export const RUNTIME_TEXT_SCAN_CHUNK_BYTES = 256 * 1024;
 
 const runtimeAppendQueues = new Map<string, Promise<void>>();
-let runtimeAtomicWriteSequence = 0;
+
+let temporaryOwners = 0;
+let temporaryCleanupActive = false;
+
+function temporaryInUseError() {
+  return Object.assign(
+    new Error(
+      "Temporary files are in use; retry after attachment work finishes",
+    ),
+    {
+      code: "runtime_temporary_in_use",
+    },
+  );
+}
+
+export function acquireRuntimeTemporaryOwnership(): () => void {
+  if (temporaryCleanupActive) throw temporaryInUseError();
+  temporaryOwners += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    temporaryOwners -= 1;
+  };
+}
+
+export async function withRuntimeTemporaryCleanup<T>(
+  work: () => Promise<T>,
+): Promise<T> {
+  if (temporaryOwners || temporaryCleanupActive) throw temporaryInUseError();
+  temporaryCleanupActive = true;
+  try {
+    return await work();
+  } finally {
+    temporaryCleanupActive = false;
+  }
+}
+
+export function runtimeTemporaryFilename(
+  name: string,
+  ordinal: number,
+): string {
+  if (!Number.isSafeInteger(ordinal) || ordinal < 1)
+    throw new TypeError("A positive temporary file ordinal is required");
+  const extension = /\.([A-Za-z0-9]{1,16})$/.exec(name)?.[1] || "bin";
+  return `f${ordinal.toString(36)}.${extension}`;
+}
+
+export type RuntimeTemporaryDirectory = {
+  path: string;
+  cleanup(): Promise<void>;
+  cleanupEmpty(): Promise<void>;
+  release(): void;
+};
+
+function runtimeCompatibilityTemporaryParents(): string[] {
+  return Array.from(
+    new Set(
+      [
+        resolveRuntimeTemporaryDirectory(),
+        readEnv("TEMP"),
+        readEnv("TMP"),
+        readEnv("TMPDIR"),
+      ]
+        .filter(Boolean)
+        .map((root) => joinPath(root, ".zs-t")),
+    ),
+  );
+}
+
+function runtimeTemporaryOwner(root = getRuntimePersistencePaths().root) {
+  const absolute = runtimeAbsolutePath(root);
+  return isWindowsAbsolutePath(absolute) ? absolute.toLowerCase() : absolute;
+}
+
+export async function getRuntimeTemporaryRoots(
+  root?: string,
+): Promise<string[]> {
+  const roots = [getRuntimePersistencePaths(root).tmpDir];
+  const owner = runtimeTemporaryOwner(root);
+  for (const parent of runtimeCompatibilityTemporaryParents()) {
+    const children = await listRuntimeChildren(parent);
+    for (const directory of children) {
+      const stat = await statRuntimePathInternal(directory, true, false);
+      if (!stat.isDir || stat.isSymlink) continue;
+      const markerPath = joinPath(directory, ".owner.json");
+      const markerStat = await statRuntimePathInternal(
+        markerPath,
+        false,
+        false,
+      );
+      if (
+        !markerStat.exists ||
+        markerStat.isDir ||
+        markerStat.isSymlink ||
+        markerStat.size > 256 * 1024
+      )
+        continue;
+      const marker = await readRuntimeTextFile(markerPath);
+      try {
+        const value = JSON.parse(marker);
+        if (
+          value.schema === "runtime-compatibility-temp.v1" &&
+          value.owner === owner
+        )
+          roots.push(directory);
+      } catch {
+        /* Unowned directories are not admitted to cleanup. */
+      }
+    }
+  }
+  return roots;
+}
+
+export async function reserveRuntimeTemporaryDirectory(args: {
+  category: string;
+  rootPath?: string;
+  relativePaths?: Array<{ path: string; kind?: "file" | "directory" }>;
+  policy?: RuntimePathPolicy;
+}): Promise<RuntimeTemporaryDirectory> {
+  const policy = args.policy || "interop";
+  const relativePaths = args.relativePaths || [];
+  for (const entry of relativePaths) {
+    const parts = entry.path.replace(/\\/g, "/").split("/");
+    if (
+      !entry.path ||
+      /^(?:[A-Za-z]:|[/\\])/.test(entry.path) ||
+      parts.some((part) => !part || part === "." || part === "..")
+    )
+      throw new TypeError(
+        "Temporary destinations must be relative child paths",
+      );
+  }
+  const category = assertManagedRelativePath(args.category);
+  const preferred =
+    args.rootPath || joinPath(getRuntimePersistencePaths().tmpDir, category);
+  const release = acquireRuntimeTemporaryOwnership();
+  try {
+    const parents = [
+      preferred,
+      ...(policy === "interop" ? runtimeCompatibilityTemporaryParents() : []),
+    ];
+    let lastBudgetError: RuntimePathBudgetError | undefined;
+    for (const parent of Array.from(new Set(parents))) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const token = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+        const directory = joinPath(parent, token);
+        try {
+          assertRuntimePathBudget(directory, "directory", policy);
+          assertRuntimePathBudget(
+            joinPath(directory, "f".repeat(48)),
+            "file",
+            policy,
+          );
+          for (const entry of relativePaths)
+            assertRuntimePathBudget(
+              joinPath(directory, entry.path),
+              entry.kind || "file",
+              policy,
+            );
+        } catch (error) {
+          if (!(error instanceof RuntimePathBudgetError)) throw error;
+          lastBudgetError = error;
+          break;
+        }
+        await ensureRuntimeDirectoryStrict(parent);
+        try {
+          await ensureRuntimeDirectoryExclusive(directory);
+        } catch (error) {
+          if ((error as { code?: string }).code === "conflict") continue;
+          throw error;
+        }
+        const fallback = parent !== preferred;
+        try {
+          if (fallback)
+            await writeRuntimeTextFileStrict(
+              joinPath(directory, ".owner.json"),
+              JSON.stringify({
+                schema: "runtime-compatibility-temp.v1",
+                owner: runtimeTemporaryOwner(),
+              }),
+            );
+        } catch (error) {
+          await removeRuntimePath(directory).catch(() => false);
+          throw error;
+        }
+        let cleaned = false;
+        return {
+          path: directory,
+          release,
+          async cleanup() {
+            if (cleaned) return;
+            if (await runtimePathExistsStrict(directory)) {
+              if (!(await removeRuntimePath(directory)))
+                throw new Error("Temporary directory cleanup did not complete");
+            }
+            cleaned = true;
+            release();
+          },
+          async cleanupEmpty() {
+            try {
+              if (!(await runtimePathExistsStrict(directory))) return;
+              if ((await listRuntimeChildrenStrict(directory)).length) return;
+              cleaned = await removeRuntimePathWithoutRecursion(
+                directory,
+                "directory",
+              );
+            } finally {
+              release();
+            }
+          },
+        };
+      }
+    }
+    if (lastBudgetError) throw lastBudgetError;
+    throw Object.assign(
+      new Error("Cannot reserve a unique runtime temporary directory"),
+      {
+        code: "conflict",
+        details: { reason: "ambiguous_state" },
+      },
+    );
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
 
 function normalizeString(value: unknown) {
-  return String(value || "").trim();
+  const text = String(value || "").trim();
+  return /^\\\\\?\\(?:[A-Za-z]:\\|UNC\\)/i.test(text)
+    ? normalizeWindowsFilesystemPath(text)
+    : text;
 }
 
 function normalizeSlashes(path: string) {
@@ -183,7 +695,17 @@ function assertNativeRuntimeFsPath(
   path: string,
   operation: string,
   platform?: string,
+  pathRole?: "source" | "target" | "staging" | "backup",
 ) {
+  try {
+    assertRuntimePathBudget(path, "file", "native");
+  } catch (error) {
+    if (error instanceof RuntimePathBudgetError) {
+      error.details.operation = operation;
+      error.details.pathRole = pathRole;
+    }
+    throw error;
+  }
   if (!isNonNativeAbsolutePath(path, platform)) {
     return;
   }
@@ -891,14 +1413,14 @@ export async function runtimePathExists(pathRaw: string) {
   };
   if (typeof runtime.IOUtils?.exists === "function") {
     try {
-      return await runtime.IOUtils.exists(path);
+      return await runtime.IOUtils.exists(toRuntimeNativeFsPath(path));
     } catch {
       return false;
     }
   }
   if (typeof runtime.OS?.File?.exists === "function") {
     try {
-      return await runtime.OS.File.exists(path);
+      return await runtime.OS.File.exists(toRuntimeNativeFsPath(path));
     } catch {
       return false;
     }
@@ -930,6 +1452,7 @@ async function ensureRuntimeDirectoryInternal(
     return;
   }
   assertNativeRuntimeFsPath(path, "create runtime directory");
+  assertRuntimePathBudget(path, "directory", "native");
   const runtime = globalThis as {
     IOUtils?: {
       makeDirectory?: (path: string, options?: unknown) => Promise<void>;
@@ -947,7 +1470,7 @@ async function ensureRuntimeDirectoryInternal(
   };
   if (typeof runtime.IOUtils?.makeDirectory === "function") {
     try {
-      await runtime.IOUtils.makeDirectory(path, {
+      await runtime.IOUtils.makeDirectory(toRuntimeNativeFsPath(path), {
         createAncestors: true,
         ignoreExisting: true,
       });
@@ -959,7 +1482,7 @@ async function ensureRuntimeDirectoryInternal(
       // fall through to other runtimes
     }
   }
-  const file = runtime.Zotero?.File?.pathToFile?.(path);
+  const file = runtime.Zotero?.File?.pathToFile?.(toRuntimeNativeFsPath(path));
   if (file) {
     const ensureOne = (entry: any): boolean => {
       if (!entry) {
@@ -1003,8 +1526,8 @@ export async function copyRuntimeFileIfMissing(args: {
 }) {
   const sourcePath = normalizeString(args.sourcePath);
   const targetPath = normalizeString(args.targetPath);
-  assertNativeRuntimeFsPath(sourcePath, "copy from runtime file");
-  assertNativeRuntimeFsPath(targetPath, "copy to runtime file");
+  assertNativeRuntimeFsPath(sourcePath, "copy", undefined, "source");
+  assertNativeRuntimeFsPath(targetPath, "copy", undefined, "target");
   if (!sourcePath || !targetPath || sourcePath === targetPath) {
     return false;
   }
@@ -1027,8 +1550,8 @@ export async function copyRuntimeFile(args: {
   if (!sourcePath || !targetPath) {
     throw new Error("sourcePath and targetPath are required to copy a file");
   }
-  assertNativeRuntimeFsPath(sourcePath, "copy from runtime file");
-  assertNativeRuntimeFsPath(targetPath, "copy to runtime file");
+  assertNativeRuntimeFsPath(sourcePath, "copy", undefined, "source");
+  assertNativeRuntimeFsPath(targetPath, "copy", undefined, "target");
   if (sourcePath === targetPath) {
     return false;
   }
@@ -1055,11 +1578,17 @@ export async function copyRuntimeFile(args: {
     };
   };
   if (typeof runtime.IOUtils?.copy === "function") {
-    await runtime.IOUtils.copy(sourcePath, targetPath);
+    await runtime.IOUtils.copy(
+      toRuntimeNativeFsPath(sourcePath),
+      toRuntimeNativeFsPath(targetPath),
+    );
     return true;
   }
   if (typeof runtime.OS?.File?.copy === "function") {
-    await runtime.OS.File.copy(sourcePath, targetPath);
+    await runtime.OS.File.copy(
+      toRuntimeNativeFsPath(sourcePath),
+      toRuntimeNativeFsPath(targetPath),
+    );
     return true;
   }
   const fs = await tryNodeFs();
@@ -1084,10 +1613,10 @@ export async function readRuntimeBytes(pathRaw: string) {
     OS?: { File?: { read?: (path: string) => Promise<Uint8Array> } };
   };
   if (typeof runtime.IOUtils?.read === "function") {
-    return runtime.IOUtils.read(path);
+    return runtime.IOUtils.read(toRuntimeNativeFsPath(path));
   }
   if (typeof runtime.OS?.File?.read === "function") {
-    return runtime.OS.File.read(path);
+    return runtime.OS.File.read(toRuntimeNativeFsPath(path));
   }
   assertNativeRuntimeFsPath(path, "read binary runtime file");
   const fs = await tryNodeFs();
@@ -1132,26 +1661,21 @@ export async function writeRuntimeBytes(
     };
   };
   if (typeof runtime.IOUtils?.write === "function") {
-    try {
-      await runtime.IOUtils.write(
-        path,
-        data,
-        options.overwrite ? { mode: "overwrite" } : { mode: "create" },
-      );
-      return;
-    } catch (error) {
-      if (!options.overwrite) {
-        throw error;
-      }
-      await removeRuntimePath(path);
-      await runtime.IOUtils.write(path, data, { mode: "create" });
-    }
+    await runtime.IOUtils.write(toRuntimeNativeFsPath(path), data, {
+      mode: options.overwrite ? "overwrite" : "create",
+    });
     return;
   }
   if (typeof runtime.OS?.File?.writeAtomic === "function") {
-    await runtime.OS.File.writeAtomic(path, data, {
-      tmpPath: `${path}.tmp`,
-    });
+    const temporaryDirectory =
+      await createRuntimeTemporarySiblingDirectory(path);
+    try {
+      await runtime.OS.File.writeAtomic(toRuntimeNativeFsPath(path), data, {
+        tmpPath: toRuntimeNativeFsPath(joinPath(temporaryDirectory, "data")),
+      });
+    } finally {
+      await removeRuntimePath(temporaryDirectory).catch(() => false);
+    }
     return;
   }
   const fs = await tryNodeFs();
@@ -1166,6 +1690,68 @@ export async function writeRuntimeBytes(
   throw new Error("No binary file write API is available");
 }
 
+function assertRuntimeMoveInspectionBudget(entries: number, depth: number) {
+  if (entries > 100_000 || depth > 64) {
+    throw Object.assign(
+      new Error("Directory move exceeds the path inspection budget"),
+      {
+        code: "resource_limited",
+        details:
+          entries > 100_000
+            ? { resource: "entries", limit: 100_000, observed: entries }
+            : { resource: "depth", limit: 64, observed: depth },
+      },
+    );
+  }
+}
+
+export function isRuntimePathMissingError(error: unknown) {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    (("code" in error &&
+      (error.code === "ENOENT" || error.code === "NS_ERROR_FILE_NOT_FOUND")) ||
+      ("name" in error && error.name === "NotFoundError"))
+  );
+}
+
+async function runtimePathExistsStrict(path: string) {
+  try {
+    return (await statRuntimePathInternal(path, true, false)).exists;
+  } catch (error) {
+    if (isRuntimePathMissingError(error)) return false;
+    throw error;
+  }
+}
+
+async function assertRuntimeMoveDestinationBudget(
+  source: string,
+  target: string,
+) {
+  const pending = [{ source, target, depth: 0 }];
+  let entries = 0;
+  while (pending.length) {
+    const current = pending.pop()!;
+    const stat = await statRuntimePathInternal(current.source, true, false);
+    assertRuntimePathBudget(
+      current.target,
+      stat.isDir ? "directory" : "file",
+      "native",
+    );
+    entries++;
+    assertRuntimeMoveInspectionBudget(entries, current.depth);
+    if (stat.isDir && !stat.isSymlink) {
+      for (const child of await listRuntimeChildrenStrict(current.source)) {
+        pending.push({
+          source: child,
+          target: joinPath(current.target, baseName(child)),
+          depth: current.depth + 1,
+        });
+      }
+    }
+  }
+}
+
 export async function moveRuntimePath(args: {
   sourcePath: string;
   targetPath: string;
@@ -1176,8 +1762,9 @@ export async function moveRuntimePath(args: {
   if (!sourcePath || !targetPath) {
     throw new Error("runtime move source and target paths are required");
   }
-  assertNativeRuntimeFsPath(sourcePath, "move runtime source path");
-  assertNativeRuntimeFsPath(targetPath, "move runtime target path");
+  assertNativeRuntimeFsPath(sourcePath, "move", undefined, "source");
+  assertNativeRuntimeFsPath(targetPath, "move", undefined, "target");
+  await assertRuntimeMoveDestinationBudget(sourcePath, targetPath);
   await ensureRuntimeDirectory(parentPath(targetPath));
   const runtime = globalThis as {
     IOUtils?: {
@@ -1199,11 +1786,19 @@ export async function moveRuntimePath(args: {
   };
   const options = { noOverwrite: args.overwrite !== true };
   if (typeof runtime.IOUtils?.move === "function") {
-    await runtime.IOUtils.move(sourcePath, targetPath, options);
+    await runtime.IOUtils.move(
+      toRuntimeNativeFsPath(sourcePath),
+      toRuntimeNativeFsPath(targetPath),
+      options,
+    );
     return;
   }
   if (typeof runtime.OS?.File?.move === "function") {
-    await runtime.OS.File.move(sourcePath, targetPath, options);
+    await runtime.OS.File.move(
+      toRuntimeNativeFsPath(sourcePath),
+      toRuntimeNativeFsPath(targetPath),
+      options,
+    );
     return;
   }
   const fs = await tryNodeFs();
@@ -1245,7 +1840,9 @@ export async function setRuntimeFilePermissions(pathRaw: string, mode: number) {
       interfaces?: { nsIFile?: unknown };
     };
   };
-  const zoteroFile = runtime.Zotero?.File?.pathToFile?.(path);
+  const zoteroFile = runtime.Zotero?.File?.pathToFile?.(
+    toRuntimeNativeFsPath(path),
+  );
   if (zoteroFile && "permissions" in zoteroFile) {
     zoteroFile.permissions = mode;
     return true;
@@ -1256,7 +1853,7 @@ export async function setRuntimeFilePermissions(pathRaw: string, mode: number) {
     runtime.Components?.interfaces?.nsIFile,
   );
   if (file && typeof file.initWithPath === "function") {
-    file.initWithPath(path);
+    file.initWithPath(toRuntimeNativeFsPath(path));
     file.permissions = mode;
     return true;
   }
@@ -1291,7 +1888,7 @@ export async function getRuntimeFilePermissions(pathRaw: string) {
       };
     };
   };
-  const file = runtime.Zotero?.File?.pathToFile?.(path);
+  const file = runtime.Zotero?.File?.pathToFile?.(toRuntimeNativeFsPath(path));
   if (
     file &&
     (typeof file.exists !== "function" || file.exists()) &&
@@ -1312,13 +1909,7 @@ export async function getRuntimeFilePermissions(pathRaw: string) {
 }
 
 function parentPath(pathRaw: string) {
-  const path = normalizeString(pathRaw);
-  const normalized = normalizeSlashes(path);
-  const index = normalized.lastIndexOf("/");
-  if (index <= 0) {
-    return ".";
-  }
-  return path.slice(0, index);
+  return getParentPath(normalizeString(pathRaw)) || ".";
 }
 
 async function readRuntimeTextFileInternal(
@@ -1347,10 +1938,10 @@ async function readRuntimeTextFileInternal(
     };
   };
   if (typeof runtime.IOUtils?.readUTF8 === "function") {
-    return runtime.IOUtils.readUTF8(path);
+    return runtime.IOUtils.readUTF8(toRuntimeNativeFsPath(path));
   }
   if (typeof runtime.OS?.File?.read === "function") {
-    const bytes = await runtime.OS.File.read(path);
+    const bytes = await runtime.OS.File.read(toRuntimeNativeFsPath(path));
     const Decoder = runtime.TextDecoder || TextDecoder;
     return new Decoder("utf-8").decode(bytes);
   }
@@ -1417,7 +2008,10 @@ export async function readRuntimeTextRanges(
       await handle.close().catch(() => undefined);
     }
   }
-  const bytes = await readRuntimeFileRangesWithWorker(path, ranges);
+  const bytes = await readRuntimeFileRangesWithWorker(
+    toRuntimeNativeFsPath(path),
+    ranges,
+  );
   return bytes.map((entry) => decoder.decode(entry));
 }
 
@@ -1508,7 +2102,7 @@ export async function scanRuntimeUtf8Lines(args: {
         const result = await handle.read(buffer, 0, requestedBytes, cursor);
         chunk = buffer.subarray(0, result.bytesRead);
       } else {
-        chunk = await runtime.IOUtils!.read!(path, {
+        chunk = await runtime.IOUtils!.read!(toRuntimeNativeFsPath(path), {
           offset: cursor,
           maxBytes: requestedBytes,
         });
@@ -1597,14 +2191,24 @@ async function writeRuntimeTextFileInternal(
     TextEncoder?: new () => { encode: (input: string) => Uint8Array };
   };
   if (typeof runtime.IOUtils?.writeUTF8 === "function") {
-    await runtime.IOUtils.writeUTF8(path, content);
+    await runtime.IOUtils.writeUTF8(toRuntimeNativeFsPath(path), content);
     return;
   }
   if (typeof runtime.OS?.File?.writeAtomic === "function") {
     const Encoder = runtime.TextEncoder || TextEncoder;
-    await runtime.OS.File.writeAtomic(path, new Encoder().encode(content), {
-      tmpPath: `${path}.tmp`,
-    });
+    const temporaryDirectory =
+      await createRuntimeTemporarySiblingDirectory(path);
+    try {
+      await runtime.OS.File.writeAtomic(
+        toRuntimeNativeFsPath(path),
+        new Encoder().encode(content),
+        {
+          tmpPath: toRuntimeNativeFsPath(joinPath(temporaryDirectory, "data")),
+        },
+      );
+    } finally {
+      await removeRuntimePath(temporaryDirectory).catch(() => false);
+    }
     return;
   }
   const fs = await tryNodeFs();
@@ -1625,32 +2229,43 @@ export function writeRuntimeTextFileStrict(pathRaw: string, content: string) {
   return writeRuntimeTextFileInternal(pathRaw, content, true);
 }
 
-let atomicRuntimeWriteCounter = 0;
-
 async function replaceRuntimeTextFileAtomicallyFromString(
   pathRaw: string,
   content: string,
+  ownerOnly = false,
 ) {
   const path = normalizeString(pathRaw);
   if (!path) {
     throw new Error("atomic text target path is missing");
   }
   assertNativeRuntimeFsPath(path, "atomically replace runtime text file");
-  atomicRuntimeWriteCounter += 1;
-  const tempPath = `${path}.tmp-${Date.now().toString(36)}-${atomicRuntimeWriteCounter.toString(36)}`;
+  const temporaryDirectory = await createRuntimeTemporarySiblingDirectory(path);
+  const tempPath = joinPath(temporaryDirectory, "data");
   const Encoder =
     (globalThis as { TextEncoder?: typeof TextEncoder }).TextEncoder ||
     TextEncoder;
+  const requireOwnerPermissions = ownerOnly && getPlatform() !== "win32";
   try {
+    if (
+      requireOwnerPermissions &&
+      !(await setRuntimeFilePermissions(temporaryDirectory, 0o700))
+    ) {
+      throw new Error("sidecar_private_file_permissions_unavailable");
+    }
     await writeRuntimeBytes(tempPath, new Encoder().encode(content));
+    if (
+      requireOwnerPermissions &&
+      !(await setRuntimeFilePermissions(tempPath, 0o600))
+    ) {
+      throw new Error("sidecar_private_file_permissions_unavailable");
+    }
     await moveRuntimePath({
       sourcePath: tempPath,
       targetPath: path,
       overwrite: true,
     });
-  } catch (error) {
-    await removeRuntimePath(tempPath).catch(() => false);
-    throw error;
+  } finally {
+    await removeRuntimePath(temporaryDirectory).catch(() => false);
   }
 }
 
@@ -1658,12 +2273,7 @@ export async function replacePrivateRuntimeTextFileAtomically(
   pathRaw: string,
   content: string,
 ) {
-  await replaceRuntimeTextFileAtomicallyFromString(pathRaw, content);
-  const permissionsSet = await setRuntimeFilePermissions(pathRaw, 0o600);
-  if (getPlatform() !== "win32" && !permissionsSet) {
-    await removeRuntimePath(pathRaw).catch(() => false);
-    throw new Error("sidecar_private_file_permissions_unavailable");
-  }
+  await replaceRuntimeTextFileAtomicallyFromString(pathRaw, content, true);
 }
 
 export async function appendRuntimeTextFile(pathRaw: string, content: string) {
@@ -1714,9 +2324,13 @@ export async function appendRuntimeTextFile(pathRaw: string, content: string) {
         ) {
           end -= 1;
         }
-        await runtime.IOUtils.writeUTF8(path, content.slice(offset, end), {
-          mode: "appendOrCreate",
-        });
+        await runtime.IOUtils.writeUTF8(
+          toRuntimeNativeFsPath(path),
+          content.slice(offset, end),
+          {
+            mode: "appendOrCreate",
+          },
+        );
         offset = end;
       }
     });
@@ -1759,14 +2373,8 @@ export async function replaceRuntimeTextFileAtomically(
     throw new Error("atomic text replacement target path is missing");
   }
   assertNativeRuntimeFsPath(targetPath, "replace runtime text file");
-  const directory = parentPath(targetPath);
-  const tempPath = joinPath(
-    directory,
-    `.${baseName(targetPath)}.${Date.now()}-${++runtimeAtomicWriteSequence}.tmp`,
-  );
-  await ensureRuntimeDirectory(directory);
-  await removeRuntimePath(tempPath).catch(() => undefined);
-  let replaced = false;
+  const directory = await createRuntimeTemporarySiblingDirectory(targetPath);
+  const tempPath = joinPath(directory, "data");
   try {
     let buffered = "";
     const flushBounded = async (flushAll: boolean) => {
@@ -1804,11 +2412,8 @@ export async function replaceRuntimeTextFileAtomically(
       targetPath,
       overwrite: true,
     });
-    replaced = true;
   } finally {
-    if (!replaced) {
-      await removeRuntimePath(tempPath).catch(() => undefined);
-    }
+    await removeRuntimePath(directory).catch(() => false);
   }
 }
 
@@ -1816,6 +2421,7 @@ type RuntimePathStat = {
   exists: boolean;
   isDir: boolean;
   isFile: boolean;
+  isSymlink?: boolean;
   size: number;
   lastModified?: number;
 };
@@ -1841,6 +2447,7 @@ export function isRuntimePathInspectionUnavailableError(error: unknown) {
 async function statRuntimePathInternal(
   pathRaw: string,
   surfaceErrors: boolean,
+  followSymlinks = true,
 ): Promise<RuntimePathStat> {
   const path = normalizeString(pathRaw);
   if (!path) {
@@ -1848,7 +2455,10 @@ async function statRuntimePathInternal(
   }
   const runtime = globalThis as {
     IOUtils?: {
-      stat?: (path: string) => Promise<{
+      stat?: (
+        path: string,
+        options?: { followSymlinks: boolean },
+      ) => Promise<{
         type?: string;
         size?: number;
         lastModified?: number;
@@ -1858,9 +2468,17 @@ async function statRuntimePathInternal(
   };
   if (typeof runtime.IOUtils?.stat === "function") {
     try {
-      const stat = await runtime.IOUtils.stat(path);
+      const link = await runtime.IOUtils.stat(toRuntimeNativeFsPath(path), {
+        followSymlinks: false,
+      });
+      const isSymlink = link.type === "symlink";
+      const stat =
+        isSymlink && followSymlinks
+          ? await runtime.IOUtils.stat(toRuntimeNativeFsPath(path))
+          : link;
       return {
         exists: true,
+        isSymlink,
         isDir: String(stat.type || "").toLowerCase() === "directory",
         isFile: String(stat.type || "").toLowerCase() === "regular",
         size: Math.max(0, Number(stat.size || 0) || 0),
@@ -1886,9 +2504,12 @@ async function statRuntimePathInternal(
   const fs = await tryNodeFs();
   if (fs) {
     try {
-      const stat = await fs.stat(path);
+      const link = await fs.lstat(path);
+      const isSymlink = link.isSymbolicLink();
+      const stat = isSymlink && followSymlinks ? await fs.stat(path) : link;
       return {
         exists: true,
+        isSymlink,
         isDir:
           typeof stat.isDirectory === "function" ? stat.isDirectory() : false,
         isFile: typeof stat.isFile === "function" ? stat.isFile() : false,
@@ -1923,6 +2544,49 @@ export function statRuntimePathStrict(
   return statRuntimePathInternal(pathRaw, true);
 }
 
+export async function setRuntimeFileModificationTime(
+  path: string,
+  modifiedAtMs: number,
+): Promise<void> {
+  assertNativeRuntimeFsPath(path, "set file modification time");
+  if (!path || !Number.isFinite(modifiedAtMs) || modifiedAtMs < 0) {
+    throw new Error("Invalid file modification time request");
+  }
+  const runtime = globalThis as {
+    IOUtils?: {
+      setModificationTime?: (path: string, time: number) => Promise<unknown>;
+    };
+    OS?: {
+      File?: {
+        setDates?: (
+          path: string,
+          access: null,
+          modified: Date,
+        ) => Promise<void>;
+      };
+    };
+  };
+  if (runtime.IOUtils?.setModificationTime) {
+    await runtime.IOUtils.setModificationTime(
+      toRuntimeNativeFsPath(path),
+      modifiedAtMs,
+    );
+    return;
+  }
+  if (runtime.OS?.File?.setDates) {
+    await runtime.OS.File.setDates(
+      toRuntimeNativeFsPath(path),
+      null,
+      new Date(modifiedAtMs),
+    );
+    return;
+  }
+  const fs = await tryNodeFs();
+  if (!fs) throw new Error("No runtime file timestamp API is available");
+  const stat = await fs.stat(path);
+  await fs.utimes(path, stat.atime, new Date(modifiedAtMs));
+}
+
 async function listRuntimeChildrenInternal(
   pathRaw: string,
   surfaceErrors: boolean,
@@ -1933,7 +2597,14 @@ async function listRuntimeChildrenInternal(
   };
   if (typeof runtime.IOUtils?.getChildren === "function") {
     try {
-      return await runtime.IOUtils.getChildren(path);
+      const children = await runtime.IOUtils.getChildren(
+        toRuntimeNativeFsPath(path),
+      );
+      return children.map((child) =>
+        isWindowsAbsolutePath(child)
+          ? normalizeWindowsFilesystemPath(child)
+          : child,
+      );
     } catch (error) {
       if (surfaceErrors) throw error;
       return [] as string[];
@@ -2056,7 +2727,7 @@ export async function removeRuntimePath(pathRaw: string) {
       retryReadonly: true,
     };
     try {
-      await runtime.IOUtils!.remove!(target, options);
+      await runtime.IOUtils!.remove!(toRuntimeNativeFsPath(target), options);
     } catch (error) {
       // Gecko's readonly retry applies only to the removed path, not children.
       if (
@@ -2069,13 +2740,15 @@ export async function removeRuntimePath(pathRaw: string) {
       for (const child of await listRuntimeChildrenStrict(target)) {
         await removeWithIo(child);
       }
-      await runtime.IOUtils!.remove!(target, options);
+      await runtime.IOUtils!.remove!(toRuntimeNativeFsPath(target), options);
     }
   };
   if (
     typeof runtime.IOUtils?.remove === "function" &&
     typeof runtime.IOUtils.exists === "function" &&
-    (await runtime.IOUtils.exists(path).catch(() => false))
+    (await runtime.IOUtils.exists(toRuntimeNativeFsPath(path)).catch(
+      () => false,
+    ))
   ) {
     attempt = () => removeWithIo(path);
   } else {
@@ -2090,14 +2763,18 @@ export async function removeRuntimePath(pathRaw: string) {
     } else if (typeof runtime.IOUtils?.remove === "function") {
       if (
         typeof runtime.IOUtils.exists === "function" &&
-        !(await runtime.IOUtils.exists(path).catch(() => false))
+        !(await runtime.IOUtils.exists(toRuntimeNativeFsPath(path)).catch(
+          () => false,
+        ))
       ) {
         return false;
       }
       attempt = () => removeWithIo(path);
     } else if (typeof runtime.OS?.File?.removeDir === "function") {
       attempt = () =>
-        runtime.OS!.File!.removeDir!(path, { ignoreAbsent: true });
+        runtime.OS!.File!.removeDir!(toRuntimeNativeFsPath(path), {
+          ignoreAbsent: true,
+        });
     }
   }
   if (!attempt) {
@@ -2119,6 +2796,76 @@ export async function removeRuntimePath(pathRaw: string) {
   }
 }
 
+export async function removeRuntimeFile(path: string) {
+  try {
+    const stat = await statRuntimePathInternal(path, true, false);
+    if (!stat.exists || stat.isDir || stat.isSymlink) return;
+    await removeRuntimePathWithoutRecursion(path, "file");
+  } catch (error) {
+    if (!isRuntimePathMissingError(error)) throw error;
+  }
+}
+
+function isRuntimeDirectoryNotEmptyError(error: unknown) {
+  if (error === null || typeof error !== "object") return false;
+  return (
+    ("code" in error &&
+      (error.code === "ENOTEMPTY" ||
+        error.code === "EEXIST" ||
+        error.code === "NS_ERROR_FILE_DIR_NOT_EMPTY")) ||
+    ("name" in error &&
+      error.name === "OperationError" &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      error.message.endsWith("(NS_ERROR_FILE_DIR_NOT_EMPTY)"))
+  );
+}
+
+async function removeRuntimePathWithoutRecursion(
+  path: string,
+  kind: "file" | "directory",
+) {
+  assertNativeRuntimeFsPath(path, "remove runtime path");
+  const runtime = globalThis as {
+    IOUtils?: {
+      remove?: (path: string, options?: unknown) => Promise<void>;
+    };
+    OS?: {
+      File?: {
+        remove?: (path: string, options?: unknown) => Promise<void>;
+        removeEmptyDir?: (path: string, options?: unknown) => Promise<void>;
+      };
+    };
+  };
+  const nativePath = toRuntimeNativeFsPath(path);
+  try {
+    if (typeof runtime.IOUtils?.remove === "function") {
+      await runtime.IOUtils.remove(nativePath, {
+        recursive: false,
+        ignoreAbsent: true,
+      });
+    } else {
+      const fs = await tryNodeFs();
+      if (fs) {
+        if (kind === "file") await fs.unlink(path);
+        else await fs.rmdir(path);
+      } else {
+        const owner = runtime.OS?.File;
+        const remove = kind === "file" ? owner?.remove : owner?.removeEmptyDir;
+        if (!remove) throw new Error("Runtime path removal is unavailable");
+        await remove.call(owner, nativePath, { ignoreAbsent: true });
+      }
+    }
+  } catch (error) {
+    if (isRuntimePathMissingError(error)) return true;
+    if (kind === "directory" && isRuntimeDirectoryNotEmptyError(error)) {
+      return false;
+    }
+    throw error;
+  }
+  return true;
+}
+
 export async function removeRuntimePathStrict(pathRaw: string) {
   const path = normalizeString(pathRaw);
   if (!path || !(await runtimePathExists(path))) {
@@ -2131,7 +2878,6 @@ export async function removeRuntimePathStrict(pathRaw: string) {
 }
 
 let runtimeTreeCopyTail: Promise<void> = Promise.resolve();
-let runtimeTreeCopySequence = 0;
 
 async function withRuntimeTreeCopySlot<T>(operation: () => Promise<T>) {
   const previous = runtimeTreeCopyTail;
@@ -2156,17 +2902,40 @@ export async function copyRuntimeTree(args: {
   if (args.manifest.issues.length) {
     throw new Error("Cannot copy an incomplete runtime tree manifest");
   }
+  assertRuntimeMoveInspectionBudget(
+    args.manifest.entries.length + 1,
+    args.manifest.maxDepth,
+  );
+  assertRuntimePathBudget(targetDir, "directory", "native");
+  for (const entry of args.manifest.entries) {
+    assertRuntimePathBudget(
+      joinPath(targetDir, entry.relativePath),
+      entry.kind,
+      "native",
+    );
+  }
   return withRuntimeTreeCopySlot(async () => {
-    runtimeTreeCopySequence += 1;
-    const operationSuffix = `${Date.now()}-${runtimeTreeCopySequence}`;
-    const stagingDir = `${targetDir}.tmp-tree-${operationSuffix}`;
-    const backupDir = `${targetDir}.previous-tree-${operationSuffix}`;
-    await removeRuntimePath(stagingDir).catch(() => undefined);
-    await removeRuntimePath(backupDir).catch(() => undefined);
-    await ensureRuntimeDirectory(stagingDir);
+    const operationDirectory =
+      await createRuntimeTemporarySiblingDirectory(targetDir);
+    const stagingDir = joinPath(operationDirectory, "new");
+    const backupDir = joinPath(operationDirectory, "old");
     let targetBackedUp = false;
     let promoted = false;
+    let backupMayExist = false;
     try {
+      assertRuntimePathBudget(stagingDir, "directory", "native");
+      for (const entry of args.manifest.entries) {
+        assertRuntimePathBudget(
+          joinPath(stagingDir, entry.relativePath),
+          entry.kind,
+          "native",
+        );
+      }
+      const hadTarget = await runtimePathExistsStrict(targetDir);
+      if (hadTarget) {
+        await assertRuntimeMoveDestinationBudget(targetDir, backupDir);
+      }
+      await ensureRuntimeDirectoryStrict(stagingDir);
       for (const entry of args.manifest.entries) {
         const targetPath = joinPath(stagingDir, entry.relativePath);
         if (entry.kind === "directory") {
@@ -2178,7 +2947,9 @@ export async function copyRuntimeTree(args: {
           });
         }
       }
-      if (await runtimePathExists(targetDir)) {
+      await assertRuntimeMoveDestinationBudget(stagingDir, targetDir);
+      if (hadTarget) {
+        backupMayExist = true;
         await moveRuntimePath({
           sourcePath: targetDir,
           targetPath: backupDir,
@@ -2191,19 +2962,37 @@ export async function copyRuntimeTree(args: {
       });
       promoted = true;
       if (targetBackedUp) {
-        await removeRuntimePath(backupDir).catch(() => undefined);
+        if (await removeRuntimePath(backupDir).catch(() => false)) {
+          backupMayExist = false;
+        }
       }
       return rebaseRuntimeTreeManifest(args.manifest, targetDir);
     } catch (error) {
       await removeRuntimePath(stagingDir).catch(() => undefined);
-      if (targetBackedUp && !promoted) {
-        await removeRuntimePath(targetDir).catch(() => undefined);
-        await moveRuntimePath({
-          sourcePath: backupDir,
-          targetPath: targetDir,
-        });
+      try {
+        if (
+          targetBackedUp &&
+          !promoted &&
+          !(await runtimePathExistsStrict(targetDir))
+        ) {
+          await moveRuntimePath({
+            sourcePath: backupDir,
+            targetPath: targetDir,
+          });
+          backupMayExist = false;
+        }
+      } catch (recoveryError) {
+        throw new AggregateError(
+          [error, recoveryError],
+          "Runtime tree recovery is required",
+          { cause: error },
+        );
       }
       throw error;
+    } finally {
+      if (!backupMayExist) {
+        await removeRuntimePath(operationDirectory).catch(() => false);
+      }
     }
   });
 }

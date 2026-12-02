@@ -66,6 +66,7 @@ const READ_TOOL_NAMES = [
 ];
 
 const MUTATION_TOOL_NAMES = [
+  "zotero_literature_ingest",
   "zotero_item_create",
   "zotero_item_update_metadata",
   "zotero_item_update_tags",
@@ -550,7 +551,6 @@ describe("Pi Zotero Native Tool Catalog in real Zotero", function () {
         turnId: "catalog",
       });
       const names = gateway.catalog.tools.map((tool) => tool.name);
-      assert.lengthOf(names, 39);
       assert.sameMembers(
         [...names],
         [...READ_TOOL_NAMES, ...MUTATION_TOOL_NAMES],

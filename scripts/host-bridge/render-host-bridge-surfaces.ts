@@ -214,6 +214,18 @@ export const COMMAND_REFERENCE_PARTITIONS = [
     ],
   },
   {
+    path: "references/commands/acquisition.md",
+    title: "Native acquisition",
+    roots: ["acquisition"],
+    catalogTitle: "Acquire authorized full text in Zotero",
+    taskSummary:
+      "Use this family within a live authorized task to observe native pages, wait for local institution authentication, and obtain attachment-ingress-only PDF handles.",
+    cues: [
+      "institution login, CARSI, or an authorized paper download",
+      "observe a task page, poll or cancel a download, or release its session",
+    ],
+  },
+  {
     path: "references/commands/mutation.md",
     title: "Mutation",
     roots: ["mutation"],
@@ -779,8 +791,9 @@ function renderCommandCard(args: {
       "",
       "- The complete paper artifact set is `digest`, `references`, `citation_analysis`, and `literature_score`. Omit `artifact_types` only when all four are intended; pass an explicit subset for a filtered operation.",
       "- Complete coverage requires all four statuses to be available. A missing score is `missing`; a decode or schema failure is `error` and yields an invalid quality snapshot. Both are unavailable for coverage.",
-      "- `literature_quality` is the compact frozen score snapshot. Preserve its status, schema/rubric identity, paper type, scores, confidence, quality prior, payload hash, and diagnostics; do not replace it with a subjective quality label.",
+      "- `literature_quality` is the compact frozen score snapshot. Preserve its status, schema/rubric identity, paper type when supplied by that score version, scores, confidence, quality prior, payload hash, and diagnostics; do not replace it with a subjective quality label.",
       "- Missing or invalid score snapshots use neutral `quality_prior=0.5` and retain `literature_score_missing` or `literature_score_invalid`. Reference-sidecar refresh does not create or repair scores.",
+      "- Native score payloads declare `literature_score.v1` or `literature_score.v2`. Preserve the declared version and full JSON on export/import. The compact v2 snapshot omits `paper_type`; read the full score artifact for `literature_classification` rather than inferring it from the snapshot.",
       "",
     ];
     if (args.command.command === "synthesis artifact manifest") {

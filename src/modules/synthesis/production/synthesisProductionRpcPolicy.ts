@@ -20,6 +20,9 @@ type OperationPolicy = {
 };
 
 type OperationPolicyOverride = Partial<OperationPolicy>;
+type DeadlineCapability =
+  | SynthesisSidecarProductionClientCapability
+  | "library.retrieval.execute";
 
 const manifest = productionOperations as {
   schema: string;
@@ -27,11 +30,10 @@ const manifest = productionOperations as {
   responseBytes: number;
   controlTargetBytes: number;
   deadlineMs: number;
-  deadlineOverridesMs: Partial<
-    Record<SynthesisSidecarProductionClientCapability, number>
-  >;
+  deadlineOverridesMs: Partial<Record<DeadlineCapability, number>>;
+  hostCapabilities: Record<string, DeadlineCapability>;
   workDeadlineMs: Partial<
-    Record<SynthesisSidecarProductionClientCapability, number>
+    Record<SynthesisSidecarProductionClientCapability, number | null>
   >;
   receiptQueryCapability: SynthesisSidecarProductionClientCapability;
   access: Record<
@@ -103,14 +105,15 @@ if (
   operationCapabilities.some(
     (capability) =>
       (resolvePolicy(capability).receipt === "public-maintenance-operation") !==
-      Number.isSafeInteger(manifest.workDeadlineMs[capability]),
+      capability in manifest.workDeadlineMs,
   ) ||
   Object.entries(manifest.workDeadlineMs).some(
     ([capability, deadline]) =>
       !(capability in manifest.access) ||
-      !Number.isSafeInteger(deadline) ||
-      Number(deadline) < 100 ||
-      Number(deadline) > 30 * 60_000,
+      (deadline !== null &&
+        (!Number.isSafeInteger(deadline) ||
+          Number(deadline) < 100 ||
+          Number(deadline) > 30 * 60_000)),
   )
 ) {
   throw new Error("invalid_production_operation_manifest");
@@ -126,7 +129,7 @@ export const SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS = Object.freeze({
 } satisfies SynthesisSidecarRpcTransportErrors);
 
 export function synthesisProductionOperationDeadlineMs(
-  capability: SynthesisSidecarProductionClientCapability,
+  capability: DeadlineCapability,
 ) {
   return manifest.deadlineOverridesMs[capability] ?? manifest.deadlineMs;
 }
@@ -135,10 +138,10 @@ export function synthesisProductionOperationWorkDeadlineMs(
   capability: SynthesisSidecarProductionClientCapability,
 ) {
   const deadline = manifest.workDeadlineMs[capability];
-  if (!Number.isSafeInteger(deadline)) {
+  if (deadline === undefined) {
     throw new Error("production_operation_has_no_work_deadline");
   }
-  return deadline as number;
+  return deadline;
 }
 
 export function synthesisProductionOperationPolicy(
@@ -153,10 +156,18 @@ export function synthesisProductionOperationPolicy(
 }
 
 export function synthesisProductionTransportDeadlineMs(
-  capability: SynthesisSidecarProductionClientCapability,
+  capability: DeadlineCapability,
 ) {
   return (
     synthesisProductionOperationDeadlineMs(capability) +
     SYNTHESIS_PRODUCTION_RPC_TRANSPORT_GRACE_MS
   );
+}
+
+export function synthesisHostCapabilityTransportDeadlineMs(capability: string) {
+  const operation = manifest.hostCapabilities[capability];
+  return operation
+    ? synthesisProductionTransportDeadlineMs(operation) +
+        SYNTHESIS_PRODUCTION_RPC_TRANSPORT_GRACE_MS
+    : undefined;
 }

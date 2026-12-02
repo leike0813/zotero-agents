@@ -1,6 +1,8 @@
 import { config } from "../../../../package.json";
-import { getString } from "../../../utils/locale";
-import { readSelectionContext } from "../../selectionContext";
+import {
+  readSelectionContext,
+  type SelectionContext,
+} from "../../selectionContext";
 import { createZoteroHostCapabilityBroker } from "../../zoteroHostCapabilityBroker";
 import { executeWorkflowFromCurrentSelection } from "./workflowExecute";
 import {
@@ -11,6 +13,11 @@ import { resolveWorkflowExecutionOptionsPreview } from "../settings/workflowSett
 import { appendRuntimeLog } from "../../runtimeLogManager";
 import { alertWindow } from "../../workflowExecution/feedbackSeam";
 import { shouldShowWorkflowNotifications } from "../../workflowExecution/feedbackPolicy";
+import {
+  buildWorkflowCannotRunMessage,
+  buildWorkflowInputCheckFailureMessage,
+  localizeWorkflowText as getMenuLabel,
+} from "../../workflowExecution/messageFormatter";
 import { getVisibleLoadedWorkflowEntries } from "../catalog/workflowVisibility";
 import type { LoadedWorkflow } from "../../../workflows/types";
 import { canWorkflowRunWithoutSelection } from "../../../workflows/triggerPolicy";
@@ -31,23 +38,17 @@ export type WorkflowActionPopupBuildOptions = {
   includeWorkspaceItem?: boolean;
 };
 
-function getMenuLabel(id: string, fallback: string) {
-  const localized = getString(id as any);
-  const fallbackKey = `${config.addonRef}-${id}`;
-  return localized === fallbackKey ? fallback : localized;
+function unknownFailureReason() {
+  return getMenuLabel("workflow-execute-unknown-error", "unknown error");
 }
 
-function getMenuLabelWithArgs(
-  id: string,
-  fallback: string,
-  args: Record<string, string>,
+function recordMenuFailure(
+  input: Omit<Parameters<typeof appendRuntimeLog>[0], "level" | "scope">,
 ) {
   try {
-    const localized = String(getString(id as any, { args })).trim();
-    const fallbackKey = `${config.addonRef}-${id}`;
-    return localized && localized !== fallbackKey ? localized : fallback;
+    appendRuntimeLog({ level: "error", scope: "workflow-trigger", ...input });
   } catch {
-    return fallback;
+    // A failure while recording diagnostics must not prevent safe feedback.
   }
 }
 
@@ -136,14 +137,6 @@ function shouldShowInstallOfficialPackageItem() {
   return state.loadedFromOfficial.workflows.length === 0;
 }
 
-function buildInstallOfficialPackageFailureMessage(reason: string) {
-  return getMenuLabelWithArgs(
-    "menu-workflows-install-official-failed",
-    `Official workflow package install failed: ${reason}`,
-    { reason },
-  );
-}
-
 function appendInstallOfficialPackageItem(
   win: _ZoteroTypes.MainWindow,
   popup: XULElement,
@@ -160,74 +153,68 @@ function appendInstallOfficialPackageItem(
   item.addEventListener("command", () => {
     item.setAttribute("disabled", "true");
     void (async () => {
-      const result = (await addon.hooks.onPrefsEvent("installContentPackage", {
-        window: win,
-        source: "workflow-menu",
-      })) as { ok?: boolean; message?: string } | undefined;
-      if (result?.ok) {
-        alertWindow(
-          win,
-          getMenuLabel(
-            "menu-workflows-install-official-success",
-            "Official workflow package installed.",
-          ),
-        );
-        return;
+      try {
+        const result = (await addon.hooks.onPrefsEvent(
+          "installContentPackage",
+          {
+            window: win,
+            source: "workflow-menu",
+          },
+        )) as { ok?: boolean; code?: string; message?: string } | undefined;
+        if (result?.ok) {
+          alertWindow(
+            win,
+            getMenuLabel(
+              "menu-workflows-install-official-success",
+              "Official workflow package installed.",
+            ),
+          );
+          return;
+        }
+        recordMenuFailure({
+          stage: "workflow-menu-install-failed",
+          message: "official workflow package installation failed",
+          details: { code: result?.code },
+          error: result?.message,
+        });
+      } catch (error) {
+        recordMenuFailure({
+          stage: "workflow-menu-install-failed",
+          message: "official workflow package installation failed",
+          error,
+        });
       }
       item.removeAttribute("disabled");
-      const reason = compactError(result?.message || "unknown error");
-      alertWindow(win, buildInstallOfficialPackageFailureMessage(reason));
+      const reason = unknownFailureReason();
+      alertWindow(
+        win,
+        getMenuLabel(
+          "menu-workflows-install-official-failed",
+          `Official workflow package install failed: ${reason}`,
+          { reason },
+        ),
+      );
     })();
   });
   popup.appendChild(item);
 }
 
-function compactError(error: unknown) {
-  const text = String(error || "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!text) {
-    return "invalid selection";
+function resolveDisabledReason(reasonCode?: string) {
+  switch (reasonCode) {
+    case "no-selection":
+      return getMenuLabel("menu-workflow-no-selection", "no selection");
+    case "mixed-selection-not-allowed":
+    case "selection-count-parents":
+    case "selection-count-attachments":
+    case "selection-count-notes":
+    case "selection-count-children":
+    case "selection-count-total":
+    case "candidate-count":
+    case "no-valid-input-units":
+      return getMenuLabel("menu-workflow-no-valid-input", "no valid input");
+    default:
+      return unknownFailureReason();
   }
-  return text.length > 72 ? `${text.slice(0, 72)}...` : text;
-}
-
-function isNoValidInputUnitsError(error: unknown) {
-  if (
-    error &&
-    typeof error === "object" &&
-    (error as { code?: unknown }).code === "NO_VALID_INPUT_UNITS"
-  ) {
-    return true;
-  }
-  return /has no valid input units after filtering/i.test(String(error || ""));
-}
-
-function resolveDisabledReason(error: unknown) {
-  if (isNoValidInputUnitsError(error)) {
-    return getMenuLabel("menu-workflow-no-valid-input", "no valid input");
-  }
-  return compactError(error);
-}
-
-function buildTriggerFailureMessage(workflowLabel: string, error: unknown) {
-  const reason = compactError(error);
-  try {
-    const localized = String(
-      getString("workflow-execute-cannot-run" as any, {
-        args: {
-          workflowLabel,
-          reason,
-        },
-      }),
-    ).trim();
-    if (localized && !localized.includes("workflow-execute-cannot-run")) {
-      return localized;
-    }
-  } catch {
-    // ignore localization failures
-  }
-  return `Workflow ${workflowLabel} cannot run: ${reason}`;
 }
 
 export async function triggerWorkflowFromUnifiedEntry(args: {
@@ -242,9 +229,7 @@ export async function triggerWorkflowFromUnifiedEntry(args: {
       requireSettingsGate: true,
     });
   } catch (error) {
-    appendRuntimeLog({
-      level: "error",
-      scope: "workflow-trigger",
+    recordMenuFailure({
       workflowId: args.workflow.manifest.id,
       providerId: String(args.workflow.manifest.provider || "").trim(),
       stage: "menu-trigger-failed",
@@ -252,14 +237,16 @@ export async function triggerWorkflowFromUnifiedEntry(args: {
       details: {
         workflowSource: getLoadedWorkflowSourceById(args.workflow.manifest.id),
         triggerSource: args.source || "workflow-menu",
-        reason: compactError(error),
       },
       error,
     });
     if (shouldShowWorkflowNotifications(args.workflow.manifest)) {
       alertWindow(
         args.win,
-        buildTriggerFailureMessage(localizeWorkflowLabel(args.workflow), error),
+        buildWorkflowCannotRunMessage({
+          workflowLabel: localizeWorkflowLabel(args.workflow),
+          reason: buildWorkflowInputCheckFailureMessage(),
+        }),
       );
     }
   }
@@ -303,11 +290,19 @@ export async function rebuildWorkflowActionPopup(
     return;
   }
 
-  const selectionContext = await readSelectionContext(
-    createZoteroHostCapabilityBroker(() => win),
-  );
-  const selectedItemCount = selectionContext.items.length;
-  const shouldPreflightWorkflowInputs = selectedItemCount <= 1;
+  let selectionContext: SelectionContext | undefined;
+  try {
+    selectionContext = await readSelectionContext(
+      createZoteroHostCapabilityBroker(() => win),
+    );
+  } catch (error) {
+    recordMenuFailure({
+      stage: "workflow-menu-selection-read-failed",
+      message: "workflow menu selection read failed",
+      error,
+    });
+  }
+  const selectedItemCount = selectionContext?.items.length ?? 0;
   let previousWasCore = false;
   for (const workflow of workflows) {
     const currentIsCore = isCoreWorkflow(workflow);
@@ -316,7 +311,9 @@ export async function rebuildWorkflowActionPopup(
     }
     const menuItem = win.document.createXULElement("menuitem");
     let disabledReason = "";
-    if (
+    if (!selectionContext) {
+      disabledReason = buildWorkflowInputCheckFailureMessage();
+    } else if (
       selectedItemCount === 0 &&
       !canWorkflowRunWithoutSelection(workflow.manifest)
     ) {
@@ -324,7 +321,7 @@ export async function rebuildWorkflowActionPopup(
         "menu-workflow-no-selection",
         "no selection",
       );
-    } else if (shouldPreflightWorkflowInputs) {
+    } else if (selectedItemCount <= 1) {
       try {
         const executionOptionsPreview = resolveWorkflowExecutionOptionsPreview({
           workflow,
@@ -339,14 +336,19 @@ export async function rebuildWorkflowActionPopup(
           },
         });
         if (selectionValidation.state === "disabled") {
-          const error = new Error(
-            `Workflow ${workflow.manifest.id} has no valid input units after filtering`,
+          disabledReason = resolveDisabledReason(
+            selectionValidation.reasonCode,
           );
-          (error as { code?: string }).code = "NO_VALID_INPUT_UNITS";
-          throw error;
         }
       } catch (error) {
-        disabledReason = resolveDisabledReason(error);
+        recordMenuFailure({
+          workflowId: workflow.manifest.id,
+          providerId: String(workflow.manifest.provider || "").trim(),
+          stage: "workflow-menu-input-check-failed",
+          message: "workflow input availability check failed",
+          error,
+        });
+        disabledReason = buildWorkflowInputCheckFailureMessage();
       }
     }
 

@@ -43,6 +43,10 @@ ACP 后端是**首推**的配置方式——只要本机安装了任意一款支
 
 如果探测失败，检查 Agent CLI 是否正确安装以及命令格式是否正确。
 
+## 模型选择器
+
+Chat/Skills 共用选择器：提供方默认折叠，可搜索名称及 ID。星标收藏按后端保存并置顶；点击星标不切换模型。弹窗限高，列表可滚动。
+
 ## 支持的 Agent 预设
 
 插件提供了多个内建预设。点击 **从预设中添加** 后，在左侧选择 Agent 工具，右侧会显示启动选项和只读配置预览。
@@ -58,7 +62,7 @@ ACP 后端是**首推**的配置方式——只要本机安装了任意一款支
 <!-- prettier-ignore -->
 | 预设 | 默认命令 | 说明 |
 | --- | --- | --- |
-| **OpenCode** | `opencode acp` | OpenCode ACP 后端；会注入 `OPENCODE_CONFIG_CONTENT` 以拒绝权限提问，并支持通过 `OPENCODE_CONFIG_DIR` 隔离配置目录 |
+| **OpenCode ACP** | `opencode2 acp`（可选 npx：`npx -y --package @opencode/cli@2 opencode2 acp`） | OpenCode ACP；通过 `OPENCODE_CONFIG_DIR` 隔离配置 |
 | **Codex** | `npx -y @agentclientprotocol/codex-acp@latest` | 面向 OpenAI Codex 的 ACP adapter |
 | **Claude Code** | `npx -y @agentclientprotocol/claude-agent-acp@latest` | 面向 Claude Code 的 ACP adapter |
 | **Gemini CLI** | `gemini --acp` | Gemini CLI ACP 模式 |
@@ -86,10 +90,22 @@ ACP 后端是**首推**的配置方式——只要本机安装了任意一款支
 | **Pi ACP** | `npx -y pi-acp@latest` | Pi ACP adapter；需要 Pi coding agent CLI，并支持通过 `PI_CODING_AGENT_DIR` 隔离配置目录 |
 | **Amp ACP** | `npx -y amp-acp@latest` | Amp ACP adapter；需要 Amp CLI，隔离仅通过 `AMP_ACP_STATE_DIR` 迁移 adapter 的 thread/session 状态 |
 | **Oh My Pi** | `omp acp` | Oh My Pi ACP 模式；需要 Bun，且仅提供已安装命令入口 |
+| **Antigravity CLI** | `agy acp` | 原生 ACP v1 stdio 模式；Antigravity CLI 1.5.0 起提供。需先完成 CLI 登录；与 Google Registry 中的独立二进制不同 |
+| **IBM Bob** | `bob acp`（可选 npm：`npx -y --package @ibm/bob@latest bob acp`） | Bob Shell ACP；需单独安装并登录；npm 选项由项目配置，Registry 使用固定版本包 |
+| **Devin** | `devin acp` | Devin CLI ACP 入口；Registry 当前提供平台二进制；需安装并登录 CLI |
+| **Autohand** | `autohand --acp` | Autohand Code 原生 ACP 模式；Registry 当前提供平台二进制 |
+| **CoStrict** | `cs acp`（可选 npm：`npx -y --package @costrict/cs@latest cs acp`） | 一手文档说明其支持 stdio ACP 与对应 npm 包；部分斜杠命令可能不适用于 ACP（[ACP 文档](https://docs.costrict.ai/en/cli/config/acp)、[安装文档](https://docs.costrict.ai/en/cli/guide/installation/)） |
+| **Prime Agent** | `prime-agent --mode acp` | v0.10.5 变更记录明确提到 ACP 模式；daemon 启动要求见[变更记录](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md) |
+| **SourceCraft Code Assistant** | `src code -- acp` | 一手 Zed 配置文档说明该命令，并要求安装 OpenCode（[集成指南](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed)） |
+| **TRAE CLI（中国版）** | `traecli acp serve` | 一手中国版 CLI 文档列出该 ACP 命令；需要安装并登录 TRAE CLI 2.0（[ACP 文档](https://docs.trae.cn/cli_agent-client-protocol)、[快速开始](https://docs.trae.cn/cli_get-started-with-trae-cli-2)） |
+| **Command Code** | `npx -y --package command-code@latest cmdc acp` | `cmdc` 可避免与 Windows 系统命令重名。[ACP 文档](https://commandcode.ai/docs/acp) · [Windows 文档](https://commandcode.ai/docs/windows) |
+| **OpenCode ACP (Legacy)** | `opencode acp`（可选 npx：`npx -y opencode-ai@1 acp`） | 旧版 OpenCode ACP 预设；保留 v1 `{"permission":{"question":"deny"}}` 格式，并支持 `OPENCODE_CONFIG_DIR` 隔离 |
 
-仅OpenCode、Codex、Claude Code、Gemini CLI、Qwen Code和Hermes Agent经过测试，其余ACP后端的可用性取决于后端实现，本插件不做保证；若遇到问题可以自行调整命令参数及环境变量尝试，以ACP协议和后端官方文档为准。
+安装 Antigravity CLI 1.5.0 或更新版本，运行 `agy` 或 `agy acp --login` 登录，再在后端管理器中选择 Google Antigravity 预设。如果 Zotero 找不到 `agy`，请将命令改为可执行文件的绝对路径，并保留首个参数 `acp`。若为 Antigravity 显式配置了 HTTP MCP 服务器，请在 `acp` 后添加 `--process-per-session`。[Google ACP 配置指南](https://antigravity.google/docs/ide/extensions/acp)
 
-选择预设后仍可手动修改任何字段。
+在 ACP Chat 和交互式 ACP Skills 中，Agent 的结构化提问会以表单显示。填写后可以检查并提交，也可以选择**拒绝**或**取消**。
+
+选择预设后仍可手动修改任何字段。添加任一 OpenCode 预设都会创建新配置；已有配置不会改变。
 
 ## 环境变量配置建议
 
@@ -97,7 +113,7 @@ ACP 后端是**首推**的配置方式——只要本机安装了任意一款支
 
 隔离只迁移已声明的文件系统根目录。Amp ACP 的隔离仅覆盖 adapter 的 thread/session 状态，Amp 配置与凭据仍需独立配置。原生 Cursor 的隔离覆盖 Cursor 配置目录，与 `cursor-agent-acp` adapter 的 session 目录相互独立。Copilot 自身的缓存和 Goose 的 keyring 仍位于注入路径之外。
 
-OpenCode 与 Kilo 预设还会始终注入内联权限配置：分别使用 `OPENCODE_CONFIG_CONTENT` 与 `KILO_CONFIG_CONTENT`，值均为 `{"permission":{"question":"deny"}}`。添加预设后，仍可自行编辑或删除这些值。
+OpenCode ACP 注入 `OPENCODE_CONFIG_CONTENT`，值为 `{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}`。OpenCode ACP (Legacy) 和 Kilo 使用旧格式 `{"permission":{"question":"deny"}}`。添加预设后，仍可自行编辑或删除这些值。
 
 <!-- prettier-ignore -->
 | 设置 | Agent | 用途 |

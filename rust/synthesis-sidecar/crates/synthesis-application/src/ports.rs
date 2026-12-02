@@ -499,6 +499,28 @@ impl RepositoryPort {
         self.with_reader(|repository| repository.get_cache_basis("reference-sidecar:library"))
     }
 
+    /// Committed Reference revision used to bind Workbench Index pages and
+    /// detail reads to a stable basis.
+    ///
+    /// The value is advanced by triggers on the four Reference tables inside
+    /// the writing transaction, so unrelated writes keep the basis and a
+    /// rolled back Reference write keeps the revision. Reading it from a
+    /// pooled reader keeps Index requests off the writer mutex.
+    pub(crate) fn workbench_index_revision(&self) -> Result<i64, String> {
+        self.with_reader(|repository| {
+            repository
+                .query(
+                    "SELECT value FROM synt_schema_meta WHERE key='workbench_index_revision'",
+                    &[],
+                )?
+                .first()
+                .and_then(|row| row.get("value"))
+                .and_then(Value::as_str)
+                .and_then(|value| value.parse::<i64>().ok())
+                .ok_or_else(|| "repository_unavailable".to_owned())
+        })
+    }
+
     pub(crate) fn reference_operation(
         &self,
         operation_id: &str,
@@ -1356,10 +1378,14 @@ impl KnowledgeCheckpointRepositoryPort for RepositoryPort {
 
 impl RepositoryPort {
     pub(crate) fn capture_bundle(&self) -> Result<DurableBundleCapture, String> {
-        self.repository
+        let mut repository = self
+            .repository
             .lock()
-            .map_err(|_| "repository_unavailable".to_owned())?
-            .capture_durable_bundle_state()
+            .map_err(|_| "repository_unavailable".to_owned())?;
+        if !repository.pending_legacy_topics()?.is_empty() {
+            return Err("canonical_legacy_topics_pending".into());
+        }
+        repository.capture_durable_bundle_state()
     }
 
     pub(crate) fn capture_import(&self) -> Result<DurableImportCapture, String> {
@@ -1941,6 +1967,38 @@ mod repository_port_tests {
             .expect("read result")
             .expect("cache row");
         assert_eq!(row.status, "ready");
+        drop(writer_guard);
+        reader.join().expect("reader thread");
+
+        drop(port);
+        Arc::try_unwrap(writer)
+            .expect("writer owner")
+            .into_inner()
+            .expect("writer")
+            .close()
+            .expect("close writer");
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn workbench_index_revision_read_does_not_wait_for_the_writer_owner() {
+        let (root, writer) = repository();
+        let port = Arc::new(
+            RepositoryPort::new_with_readers(Arc::clone(&writer), 4).expect("reader pool"),
+        );
+        let writer_guard = writer.lock().expect("hold writer");
+        let (result_tx, result_rx) = mpsc::channel();
+        let read_port = Arc::clone(&port);
+        let reader = thread::spawn(move || {
+            result_tx
+                .send(read_port.workbench_index_revision())
+                .expect("send revision");
+        });
+        let revision = result_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("revision read must bypass writer")
+            .expect("revision result");
+        assert_eq!(revision, 0);
         drop(writer_guard);
         reader.join().expect("reader thread");
 

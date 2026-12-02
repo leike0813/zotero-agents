@@ -1,7 +1,7 @@
 {
   "schema": "host-bridge.review-mirror.v2",
-  "generatedAt": "2026-09-08T20:20:18.272Z",
-  "sourceCommit": "61f6f3b6241d32f32098bac18d69550ed2d18312",
+  "generatedAt": "2026-11-22T10:08:30.336Z",
+  "sourceCommit": "8a6c8becbe7c80795e52ec72f09b0cfe1b8f1625",
   "surfaceDefinitions": {
     "path": "contracts/host-bridge/surfaces.json",
     "schema": "host-bridge.surface-definitions.v1",
@@ -10,18 +10,12 @@
   "candidateReleaseSet": {
     "schema": "host-bridge.release-set.v4",
     "status": "planned",
-    "releaseSetId": "hbrs-b030702272cc636b2f37f2c9",
-    "payloadDigest": "sha256:b030702272cc636b2f37f2c9b00818d65e9b1a1a2d2f02108d57d5597029c5ba",
-    "sourceCommit": "fc7384cc7381db2a4da1373e84adf4c00c9dd2a9"
+    "releaseSetId": "hbrs-4fb7e8be09468c75b489c8d8",
+    "payloadDigest": "sha256:4fb7e8be09468c75b489c8d84c466c60566ba8867dc818e99cdb8be3485ef1b2",
+    "sourceCommit": "60a6358a75c1d053156affc3a1bfafb23e95b382"
   },
-  "latestCompleteRelease": {
-    "schema": "host-bridge.release-receipt.v2",
-    "status": "complete",
-    "releaseSetId": "hbrs-8c6de08010d459a0e87e74f2",
-    "payloadDigest": "sha256:8c6de08010d459a0e87e74f22e242479404f2725c999f89497b8e2042640f49c",
-    "sourceCommit": "a0fe8e324834e2fcfd1b513552f9013e9be4b491"
-  },
-  "fileCount": 154,
+  "latestCompleteRelease": null,
+  "fileCount": 167,
   "surfaces": [
     {
       "id": "zotero-bridge-cli",
@@ -35,9 +29,9 @@
         "zotero-bridge-cli"
       ],
       "inheritedSkills": [],
-      "ownedFileCount": 135,
+      "ownedFileCount": 148,
       "inheritedFileCount": 0,
-      "effectiveFileCount": 135
+      "effectiveFileCount": 148
     },
     {
       "id": "zotero-library-agent",
@@ -60,8 +54,8 @@
         "zotero-bridge-cli"
       ],
       "ownedFileCount": 13,
-      "inheritedFileCount": 135,
-      "effectiveFileCount": 148
+      "inheritedFileCount": 148,
+      "effectiveFileCount": 161
     },
     {
       "id": "zotero-librarian",
@@ -86,8 +80,8 @@
         "zotero-library-curation"
       ],
       "ownedFileCount": 6,
-      "inheritedFileCount": 148,
-      "effectiveFileCount": 154
+      "inheritedFileCount": 161,
+      "effectiveFileCount": 167
     }
   ],
   "files": [
@@ -97,10 +91,109 @@
       "relativePath": "references/command-catalog.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/command-catalog.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/command-catalog.md",
-      "sourceSha256": "8346a69c0024b5501afaaa647c7be5be57f53dd31cbb540ea16e2f2bb0aa1022",
-      "protectedStructureSha256": "8972d79d4e54a883e6b91021e5e998caa4b907cad3ef17d0be445ed28d1fae67",
-      "translatedSha256": "8d252681c42209d93db4fd1ea8238ea6cdf061de59522826ca030bf295443890",
-      "translatedStructureSha256": "8972d79d4e54a883e6b91021e5e998caa4b907cad3ef17d0be445ed28d1fae67"
+      "sourceSha256": "cacb86ec12da0a5549a33b0eb5fdac7b458f6147d21d2c9f83d9d6654765503f",
+      "protectedStructureSha256": "0e49bc27e93dce347db9231d7670e788dfcf27c61480f373483a717bad963be3",
+      "translatedSha256": "3f21b9bf06e43c7bfd0316e815328d2f764cb68e7d399fc938b080c04f86967e",
+      "translatedStructureSha256": "0e49bc27e93dce347db9231d7670e788dfcf27c61480f373483a717bad963be3"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/activate.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/activate.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/activate.md",
+      "sourceSha256": "f3747768b7dc79c73329a7797b7c415c06286566e4432ad12039153eda6a7857",
+      "protectedStructureSha256": "4ea7194465f70aec3c0227c703374ce20d22e9d4cbccc8a34744c55798e36ed4",
+      "translatedSha256": "890a69ddb8fb99e00b6a302cdf69711e8ccb8aecc069e853ae2d0c4df4a3202d",
+      "translatedStructureSha256": "4ea7194465f70aec3c0227c703374ce20d22e9d4cbccc8a34744c55798e36ed4"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/cancel-download.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/cancel-download.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/cancel-download.md",
+      "sourceSha256": "6e97c5e0c1a73147b7ba2f987e0f59187ffd76608605a0fa79ce2c49233ad654",
+      "protectedStructureSha256": "3a7e80dd0cc2934888927397e97f29f7022b3d4e6412250eaf1f5ffe44d591d8",
+      "translatedSha256": "1bd28c06e1e2468db2bc94ee49867e251ed35f66773aa87a49e273f3dab4ee25",
+      "translatedStructureSha256": "3a7e80dd0cc2934888927397e97f29f7022b3d4e6412250eaf1f5ffe44d591d8"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/download.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/download.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/download.md",
+      "sourceSha256": "9d6ab24fd497366e07f736f7a8905bf3fd571574f4c0c903611d93ad2991cb51",
+      "protectedStructureSha256": "08686ccece3471f012f322a8640c38a35276bf0af7c9ef0f646caa229666ff53",
+      "translatedSha256": "b589c18461b16779e2e22ab14e8043c0f52e4dd29cc1958de9d54042d0d91801",
+      "translatedStructureSha256": "08686ccece3471f012f322a8640c38a35276bf0af7c9ef0f646caa229666ff53"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/get-download.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/get-download.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/get-download.md",
+      "sourceSha256": "7617253c16f2fe3dc6fe2fe19fed5c27e7891eb3eb0a8052812dc13140367c5f",
+      "protectedStructureSha256": "51bd6bf4f5c3932575a37598a1d6835f4048990900ea507b4df5388ab46e9e55",
+      "translatedSha256": "c9d24eb3bad4a12bfb80434923f48cf1e2b77e1dfa76669f181afb1868d47d9b",
+      "translatedStructureSha256": "51bd6bf4f5c3932575a37598a1d6835f4048990900ea507b4df5388ab46e9e55"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/navigate.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/navigate.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/navigate.md",
+      "sourceSha256": "22132df8577ceffe210a43b2e219959e0c6f9a6d3666f284715768bca8d0a692",
+      "protectedStructureSha256": "d48ae929ce9c6481adc38d760b9268d126f02115728c1251ef2ad9015fcb0789",
+      "translatedSha256": "8a168b504ae0f0aa8a6f10917bfaa7c1008b30951aabd6cb518d87199e9999b4",
+      "translatedStructureSha256": "d48ae929ce9c6481adc38d760b9268d126f02115728c1251ef2ad9015fcb0789"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/observe.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/observe.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/observe.md",
+      "sourceSha256": "1433af79c49efc82cc28fa1f90b430b08e60db3580d2139a0ce5a6fa2d36d066",
+      "protectedStructureSha256": "ffca508c3e3afcae724e9dc28d147c5135413b4fcd1d955c85f4248f23cfa6ae",
+      "translatedSha256": "84faffc295ff46fe9e77771542be41779c9188f46776ada431d3a8429e6b37eb",
+      "translatedStructureSha256": "ffca508c3e3afcae724e9dc28d147c5135413b4fcd1d955c85f4248f23cfa6ae"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/open.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/open.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/open.md",
+      "sourceSha256": "c106825f5cfc96bd54e4e618e08995d484774eab5efccd6cd4f668639c72d32f",
+      "protectedStructureSha256": "322415883d5ab891827754743d25e4f82cb5dbbbf3986655a75108ab12f8ecd5",
+      "translatedSha256": "80f9e57d1c5b518237288aae494626428f6c9b292f4bbf404d081a50a4d4692c",
+      "translatedStructureSha256": "322415883d5ab891827754743d25e4f82cb5dbbbf3986655a75108ab12f8ecd5"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/profiles.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/profiles.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/profiles.md",
+      "sourceSha256": "ff8177d7d82d083b534594614d061881503bbfab4a45b5cd2b0976a58591e393",
+      "protectedStructureSha256": "fbba05bbacfc8c88992f77b9770d19f7cf3e3a07f085e5daf98c96fe5d82b81b",
+      "translatedSha256": "8f99067a71272ee2bc8348cfd1df28255b9dbd17f24d592f98b139e3a0828676",
+      "translatedStructureSha256": "fbba05bbacfc8c88992f77b9770d19f7cf3e3a07f085e5daf98c96fe5d82b81b"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/acquisition/release.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/acquisition/release.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/acquisition/release.md",
+      "sourceSha256": "36845d0d7677104882082669de6e627e41a5b72dca1fba9c82af291088bb4675",
+      "protectedStructureSha256": "bed1dee3e231fe7af65405679774c68828ccd78ab75422d902303ad1a9679b03",
+      "translatedSha256": "28968b3cc1e83e5b397b2299eb3e881883a35ed27cdffea41e03f8bf7a8a3a6b",
+      "translatedStructureSha256": "bed1dee3e231fe7af65405679774c68828ccd78ab75422d902303ad1a9679b03"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -185,10 +278,10 @@
       "relativePath": "references/commands/context/current.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/context/current.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/context/current.md",
-      "sourceSha256": "b3f94a155f6ddf45773b8d2d9fb85cbb166a80752d9efd78720f7fc756b9b4bf",
-      "protectedStructureSha256": "53ae868e23e5488d582cee381d1b0815cb7e53906d85c154ef8faf7bdb6691ba",
-      "translatedSha256": "41f88bd676224e0356492dc4b62e8afa46cdc1f8271149edc562a042108dc4cb",
-      "translatedStructureSha256": "53ae868e23e5488d582cee381d1b0815cb7e53906d85c154ef8faf7bdb6691ba"
+      "sourceSha256": "e82db7913b549a3e29d632dc3e03a76f1c7271533860006abe371f2cb67a8c13",
+      "protectedStructureSha256": "24b0c647e1fa4a854127a985069a59730e1937d7ee0f14db18b75a2375139aa5",
+      "translatedSha256": "5b3e4f797c772d911fa041d989793756f7def541ef852aa275145e5b6d2ef1b2",
+      "translatedStructureSha256": "24b0c647e1fa4a854127a985069a59730e1937d7ee0f14db18b75a2375139aa5"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -196,10 +289,10 @@
       "relativePath": "references/commands/context/selection/get.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/context/selection/get.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/context/selection/get.md",
-      "sourceSha256": "09d7dc2b904409556cb7b3b6fb02ba5cfabe6ea65a5d02dbc4b53ecfcf8561c8",
-      "protectedStructureSha256": "8073fd1121c252f79745e7c82a6df1ac1e09e6d58ea5ebfee8415b90227d0c1f",
-      "translatedSha256": "b1084c53a769d16ce00bcdbc99bbd72d10f116990b47157133f1c42f7e02f58c",
-      "translatedStructureSha256": "8073fd1121c252f79745e7c82a6df1ac1e09e6d58ea5ebfee8415b90227d0c1f"
+      "sourceSha256": "09cb3546eacd57165a5ad65220a87b6c5ab8473a6f11477171298029e89e36bf",
+      "protectedStructureSha256": "c8a4de43b40697f1e5e6440a7da00cb3be432eaf4e658c737d1f9d81e1d593ff",
+      "translatedSha256": "6ac7b67b141c7001358e1b06691ddaecdb90a6856391cdf608d356f99fe52532",
+      "translatedStructureSha256": "c8a4de43b40697f1e5e6440a7da00cb3be432eaf4e658c737d1f9d81e1d593ff"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -363,7 +456,7 @@
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/annotation/export.md",
       "sourceSha256": "1fef56429f5d4764bee6f31ba94f98fd08ad377b59ce534d01498f58a3465429",
       "protectedStructureSha256": "9ea33825d041c19a5fc36c66d05aa3da7d207ae0830dd72c4b4ca6302149b9e0",
-      "translatedSha256": "eb9580ee10b970d513213b941d600ecba68405da0bb38e5a6b3cb3103479504e",
+      "translatedSha256": "129b207694f91fe8d29044d7b67b30fb1108eff92c397a5f2a96194712c9e47e",
       "translatedStructureSha256": "9ea33825d041c19a5fc36c66d05aa3da7d207ae0830dd72c4b4ca6302149b9e0"
     },
     {
@@ -374,7 +467,7 @@
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/annotation/list.md",
       "sourceSha256": "43ae5c1b3d39d03c2d54a2fc52a3ad2b818e650ba5cc8a0f91f0304740c00d21",
       "protectedStructureSha256": "eb82e16603d1f2ea362fe9c9bf92a25501fc93b34be8bb760b72953ddf5d8208",
-      "translatedSha256": "15aa8a2fb68a0427c7fe2b1a555ef52721496f5942e535dba7d3aac655e12275",
+      "translatedSha256": "ce6351a34332a319b87dd6cd2f67b07443ae2b785d7775272924af39f0069d85",
       "translatedStructureSha256": "eb82e16603d1f2ea362fe9c9bf92a25501fc93b34be8bb760b72953ddf5d8208"
     },
     {
@@ -385,7 +478,7 @@
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/item/attachments.md",
       "sourceSha256": "c32cdb6dcf98a54a9bed81bc0f3c24334ecd0861c050f144d0189988297f0076",
       "protectedStructureSha256": "c0eb7f214100831b15401ca67696d68dd319f74f8c3e02e04e3aad481e72c562",
-      "translatedSha256": "8bf234cd46bed7bfbab684af805a690f0af3a0f67d35878c4b72e2f8112477d4",
+      "translatedSha256": "bf2326a7f794262bcc9f4b25c620e54e7ac40796041b7e823014625063394ebb",
       "translatedStructureSha256": "c0eb7f214100831b15401ca67696d68dd319f74f8c3e02e04e3aad481e72c562"
     },
     {
@@ -396,7 +489,7 @@
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/item/get.md",
       "sourceSha256": "c522ff8ad1665ac3c8be420f4c8e5ddd22963d72397133620a8eb4c514bff5ad",
       "protectedStructureSha256": "6dcb31d3a0c413eec7cc655a63ffde011a8cd4fe1ddd6b70fc33e47345f4a511",
-      "translatedSha256": "0254e7df7cd3d90ef5355c42c19fea9afbfb2289470f17ebb562ef34ff55dd1a",
+      "translatedSha256": "3315467a90e535e8ec4da419eb237587ff67e95108b6b4a08d193ad7db6fdbfc",
       "translatedStructureSha256": "6dcb31d3a0c413eec7cc655a63ffde011a8cd4fe1ddd6b70fc33e47345f4a511"
     },
     {
@@ -416,10 +509,10 @@
       "relativePath": "references/commands/library/item/search.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/item/search.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/item/search.md",
-      "sourceSha256": "5673fb5d82bc10eac1e93e8fc65caa50782ceb0b3d79d2be1a1c5bdbb9ab587e",
-      "protectedStructureSha256": "1b8082e78269c058da386687ea6b4ba7a1263d435b00ceb3047edfa84074f3ee",
-      "translatedSha256": "ced044b2cfc275c5f94e84ab3f8fe8e8a9976e1228206b587d6677db3761c5ea",
-      "translatedStructureSha256": "1b8082e78269c058da386687ea6b4ba7a1263d435b00ceb3047edfa84074f3ee"
+      "sourceSha256": "41a9988fddc9952deef2c34ce81fd9bceb64e0fac8095aa612b2ef511c94d17d",
+      "protectedStructureSha256": "983f50be817e666810e99748dda5bda1da12fd8addc40b98819e989810a6b836",
+      "translatedSha256": "7c593df43a85ef2bbe7ff80e9734443f9bc424c5b8cc11ba47ae05e827c5d01b",
+      "translatedStructureSha256": "983f50be817e666810e99748dda5bda1da12fd8addc40b98819e989810a6b836"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -438,10 +531,10 @@
       "relativePath": "references/commands/library/items/list.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/items/list.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/items/list.md",
-      "sourceSha256": "67797b20665fba4e15d115d18d820257c830a594ec4c38182358ae25f728e43b",
-      "protectedStructureSha256": "abc126efb2414920abb9345916b9bfd6b899ceddab82b983f35f309967aa85d5",
-      "translatedSha256": "b1c3fc1232988e96431fe1f49f8ff36375cc3449a2a98ab3b51dcf81bd39a6ff",
-      "translatedStructureSha256": "abc126efb2414920abb9345916b9bfd6b899ceddab82b983f35f309967aa85d5"
+      "sourceSha256": "8086e6e4d20fe5bfa54ac60b6aa59bfc2fc25a3d012cc7831d97fe898c5a36aa",
+      "protectedStructureSha256": "074a3f075c195af765fb60c1a4aac68eba7dd94eda789603c7dd1c7169981980",
+      "translatedSha256": "be09763060e84268ecc72aa1ed95c370f15354fd3d80be7fc87bdf2a45b62796",
+      "translatedStructureSha256": "074a3f075c195af765fb60c1a4aac68eba7dd94eda789603c7dd1c7169981980"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -449,10 +542,10 @@
       "relativePath": "references/commands/library/note/get.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/note/get.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/note/get.md",
-      "sourceSha256": "64737516100626d27274a34a5a77a097e328b58042aee2d7eb23a97784598fdd",
-      "protectedStructureSha256": "5faafcc579bd7889f8626dc4036550609f2ed3549bfb3af33838f38a01cad8be",
-      "translatedSha256": "c19fcc141d33afcc76a80004a1afe2671a612bde4f9c672dbc4f8d4160b0a0d7",
-      "translatedStructureSha256": "5faafcc579bd7889f8626dc4036550609f2ed3549bfb3af33838f38a01cad8be"
+      "sourceSha256": "b74cf95b8a9bf0a2ec6832eccdba6ec29c6543928b8644ec5122273451406c6b",
+      "protectedStructureSha256": "db499d17c95bad7c3e751e5af485e58f7e10797205e771d718c832fe6fa2220c",
+      "translatedSha256": "7404552bc47231f682a4b3c2f2e7e45792777bea076cd165b5146c1433b97b7d",
+      "translatedStructureSha256": "db499d17c95bad7c3e751e5af485e58f7e10797205e771d718c832fe6fa2220c"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -482,10 +575,10 @@
       "relativePath": "references/commands/library/readiness/audit.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/readiness/audit.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/readiness/audit.md",
-      "sourceSha256": "a1b78459339694b95f6041d6419613bcd1bc3f86b52074a058fab541199159dc",
-      "protectedStructureSha256": "08113d475d6ffd6eafe85f4f4cc119216fa854af6bb0b26ed68b5afe83db3c48",
-      "translatedSha256": "8da7d96c08825a496a052aa943435dbb2ccf2849dea953c47eb86e42f450d5b9",
-      "translatedStructureSha256": "08113d475d6ffd6eafe85f4f4cc119216fa854af6bb0b26ed68b5afe83db3c48"
+      "sourceSha256": "eebc830c6dddeab9600ec0088297552a3aa22b5a77d1e346b3fe3f38c0379f39",
+      "protectedStructureSha256": "a11bbf1f292abc40bb83a1788471d1585b9872611ca4291101e567cbc65d797d",
+      "translatedSha256": "067ec8986c9ae7a5477121e4fd4531b069c49c542cdfb1e67451683c88fe1e66",
+      "translatedStructureSha256": "a11bbf1f292abc40bb83a1788471d1585b9872611ca4291101e567cbc65d797d"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -493,10 +586,10 @@
       "relativePath": "references/commands/library/readiness/missing-analysis.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/readiness/missing-analysis.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/readiness/missing-analysis.md",
-      "sourceSha256": "fdaa119edbe9b5227f22d5d07acb306f1d393033590b7a76d87386fd4d8c2e0c",
-      "protectedStructureSha256": "019907a0f4a1d1e27a7096df33705f459060bca6d72d9ef9d5f7ae5b06718a70",
-      "translatedSha256": "ca20e25b9e34c78d2ce6ee8ebd259eda8f635861087411c35ef7108e7f3a8fe1",
-      "translatedStructureSha256": "019907a0f4a1d1e27a7096df33705f459060bca6d72d9ef9d5f7ae5b06718a70"
+      "sourceSha256": "6b9294c6778cf0771da15727fc2f1a0344691abcaeaa250364b55c6fe3bd9d50",
+      "protectedStructureSha256": "79b87cd83be233250a2c3b1e12548fe13aeb24c233044bc95ed8281554c65e8c",
+      "translatedSha256": "29f7a6811022af3bef666ba377a4f1d97d59ad9406c28a2b6b0841ca92e4d9a3",
+      "translatedStructureSha256": "79b87cd83be233250a2c3b1e12548fe13aeb24c233044bc95ed8281554c65e8c"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -504,10 +597,10 @@
       "relativePath": "references/commands/library/readiness/missing-markdown.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/readiness/missing-markdown.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/readiness/missing-markdown.md",
-      "sourceSha256": "39d89e8a7c9b5462cfc47d354b7df6befea5a6e240ce86ed2dc7120dde3f5e85",
-      "protectedStructureSha256": "f963684eebc608f63abd036971f7e4821da789b9e57a43f3257005410b6350ac",
-      "translatedSha256": "1f37b5efce8c9ac3e1166e93d000445e4c4164a0c319fc7cfe7e93ebbb134e68",
-      "translatedStructureSha256": "f963684eebc608f63abd036971f7e4821da789b9e57a43f3257005410b6350ac"
+      "sourceSha256": "e48424a93e08f4b582d0197ff9be596c04328789280e940de0947c76faa78e7b",
+      "protectedStructureSha256": "c9eeeb541f272e5fff5e96e872553ec68c3ad5bc60dfd981168a8cb98d0e1f35",
+      "translatedSha256": "c637d7fc5ab08195f42d9457a0c101aa3074199569034741b8bf4e76199c3964",
+      "translatedStructureSha256": "c9eeeb541f272e5fff5e96e872553ec68c3ad5bc60dfd981168a8cb98d0e1f35"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -515,10 +608,10 @@
       "relativePath": "references/commands/library/readiness/missing-pdf.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/library/readiness/missing-pdf.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/library/readiness/missing-pdf.md",
-      "sourceSha256": "03eb089a49fd43d73083d0dadd47ba3284f938d9694dec918a64b3913059c428",
-      "protectedStructureSha256": "be3da4072a32c9f9ca0ade5d0dfe29f195551bbcb4a629e24696aa8698a15e16",
-      "translatedSha256": "1f4649f8c31b202373627c5b82b95512a93e1cebd2aee6eb1662e59cfe85b073",
-      "translatedStructureSha256": "be3da4072a32c9f9ca0ade5d0dfe29f195551bbcb4a629e24696aa8698a15e16"
+      "sourceSha256": "542979d686c9750f134aa6296b3b56def21b578bfdbae5c547a9611d66929704",
+      "protectedStructureSha256": "cc685a3d97635bc334c05a3ae683af2c1ba19a6d92a2483bc0a084a1f4c9eda5",
+      "translatedSha256": "d5d22dedc6d3a4f1b5efb360dc043483d935a9f8ecad6a5d83b27aa15d918b73",
+      "translatedStructureSha256": "cc685a3d97635bc334c05a3ae683af2c1ba19a6d92a2483bc0a084a1f4c9eda5"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -548,10 +641,10 @@
       "relativePath": "references/commands/mutation/collection/add-items.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/collection/add-items.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/collection/add-items.md",
-      "sourceSha256": "7ad4b779a63360a379a6f946f496a04e89149df02f399232939e04bf130ecfae",
-      "protectedStructureSha256": "c95c4edfe1a43295367e782104adba54d5b0fa4c289aa2b0667d3a8ea40cc6b3",
-      "translatedSha256": "7ad08f81d05d6bbcc1adb2609a63c5b2711973ae16da9bc31e6dfc4c692ca6e9",
-      "translatedStructureSha256": "c95c4edfe1a43295367e782104adba54d5b0fa4c289aa2b0667d3a8ea40cc6b3"
+      "sourceSha256": "b529228b63436f1465a6d4739af2f850a5cb30492359809edfdc832139b9e463",
+      "protectedStructureSha256": "f11e701674ace4b469aed9de30032cc27c6f1ae4aa34b1b7db91adf70fdb30ad",
+      "translatedSha256": "29dc3febcd4024999e1e0271bdba868968929e0a8ecaf46c226a626c3678f2f7",
+      "translatedStructureSha256": "f11e701674ace4b469aed9de30032cc27c6f1ae4aa34b1b7db91adf70fdb30ad"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -559,10 +652,10 @@
       "relativePath": "references/commands/mutation/collection/create.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/collection/create.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/collection/create.md",
-      "sourceSha256": "1fedf13293f8a475e67f89058181fcdfd9be334d29e41f42b5e07296e364ff80",
-      "protectedStructureSha256": "40f95415d3ec5a4c95fb4443b1713d0028fcfbf26a70caf2586aea8586677572",
-      "translatedSha256": "0a4abe155b3e1b041c75b7ecc298a43bb3503cae0ec828829f3e5c2fc8708962",
-      "translatedStructureSha256": "40f95415d3ec5a4c95fb4443b1713d0028fcfbf26a70caf2586aea8586677572"
+      "sourceSha256": "56eb7004ac29d9a74c8a78b759a2287804e316085d757f8093a9a1e7ac53de64",
+      "protectedStructureSha256": "4a054e3d17e4d7e7c03156ac8ef9fdbf8e2983323add884b8786f107d06db01c",
+      "translatedSha256": "7c89061dbd43998272b48a60041a588dcb42ac63f48c3664e0bf5b9a0b7671d6",
+      "translatedStructureSha256": "4a054e3d17e4d7e7c03156ac8ef9fdbf8e2983323add884b8786f107d06db01c"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -570,10 +663,10 @@
       "relativePath": "references/commands/mutation/collection/remove-items.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/collection/remove-items.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/collection/remove-items.md",
-      "sourceSha256": "a1b83b2512adab0b9f9c3b6e450fa7c50c22ab76ecf5eae3d27c96867f856818",
-      "protectedStructureSha256": "45f20e0e4ae43f599f002d83c341c11f66e36aa609e5184edb3dbe457da34bf5",
-      "translatedSha256": "e5d7d3ec969b8ae35b2d474c999fcc47037f787abf166815fa343320dfc545ae",
-      "translatedStructureSha256": "45f20e0e4ae43f599f002d83c341c11f66e36aa609e5184edb3dbe457da34bf5"
+      "sourceSha256": "c9946498b077159f1019a83cfb5dc64016e2383912ce6ade2cba3ad888d09a3c",
+      "protectedStructureSha256": "69b1ee66779bfb6027bf1ed35d16e93092c461917d68ef13ba5875ecf2c8ce9c",
+      "translatedSha256": "fbcfa9a7bb22d9551fea40bb6c38081ca68e5e67b26df9e92007a44371c355ae",
+      "translatedStructureSha256": "69b1ee66779bfb6027bf1ed35d16e93092c461917d68ef13ba5875ecf2c8ce9c"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -581,10 +674,10 @@
       "relativePath": "references/commands/mutation/get-operation.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/get-operation.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/get-operation.md",
-      "sourceSha256": "a1c7f3a1cb49d4e17de6b06f49c3667d4f309411a0c86944bf8ded3c246af62d",
-      "protectedStructureSha256": "7c73dae04295e5b05a9dddcf71b4dfc8b02b41bf2731f568b4d45ebc569015b7",
-      "translatedSha256": "861ecb529ec6d71fc040960e3eff5a598be8c2d06ec19ed4ecc242470ea85438",
-      "translatedStructureSha256": "7c73dae04295e5b05a9dddcf71b4dfc8b02b41bf2731f568b4d45ebc569015b7"
+      "sourceSha256": "d320dcd2488ad04bc5b893068ced0b458688fe9bfd76cd40b080e5881a565aa2",
+      "protectedStructureSha256": "88f5aaab3ed986fa4cbf403b2b3a7849503214a12fb7c9df18a83047fabe6e09",
+      "translatedSha256": "be5de809922f94ed57f7c0f86e4145476aa1b6373fb2d8a91a675825ce1bd699",
+      "translatedStructureSha256": "88f5aaab3ed986fa4cbf403b2b3a7849503214a12fb7c9df18a83047fabe6e09"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -592,10 +685,10 @@
       "relativePath": "references/commands/mutation/item/attach-file.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/item/attach-file.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/item/attach-file.md",
-      "sourceSha256": "3ccfc76020ede1b5402dc7ecce57fb95d73e88515c0b48afb20bc751888441af",
-      "protectedStructureSha256": "a3d63306a395692fc2401ef43ea5fdb98319b194c2afe4b224a7830ad428fb00",
-      "translatedSha256": "28d83633ae4190891a027eda68c0c48f05f7694f0ab840f36f520c3a7dead379",
-      "translatedStructureSha256": "a3d63306a395692fc2401ef43ea5fdb98319b194c2afe4b224a7830ad428fb00"
+      "sourceSha256": "12152be3d34eaee5a9b74c6b3d832258e1c58290dfe638678b27c8a25154ba2a",
+      "protectedStructureSha256": "380f6530ba289b36488acf7a8a36869b741937e450609dff21d74b595db83e7d",
+      "translatedSha256": "7c15ce51fecfe21c836a658e477ecf3f2606c4afb562c72f9121e8efb7725915",
+      "translatedStructureSha256": "380f6530ba289b36488acf7a8a36869b741937e450609dff21d74b595db83e7d"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -603,10 +696,10 @@
       "relativePath": "references/commands/mutation/item/update.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/item/update.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/item/update.md",
-      "sourceSha256": "3acd23d037f804aa5dd54d995b6e50d4cdb5b12498cda59d7c671f6972f4f9ed",
-      "protectedStructureSha256": "480cca5d83267e42dddaa83836b722b8665f05a8b96635343f4c51fb0b4a3ab3",
-      "translatedSha256": "4137c2b1f889530ed22a139175658e461cb315c325b66998da13b1133ff56e86",
-      "translatedStructureSha256": "480cca5d83267e42dddaa83836b722b8665f05a8b96635343f4c51fb0b4a3ab3"
+      "sourceSha256": "977afa9386e140af1c35d6daadde48e9a484c480d9eb99a29cfdcf6b99679d55",
+      "protectedStructureSha256": "203ab08f8b6cfc6daa095b212b03ead907844b8b90671e1476e258137163fc65",
+      "translatedSha256": "796a19baab2dc1ccc61dc92ecdb9bfba91fbd4dd4ce2e619cf9d6807b9dd33ec",
+      "translatedStructureSha256": "203ab08f8b6cfc6daa095b212b03ead907844b8b90671e1476e258137163fc65"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -614,10 +707,10 @@
       "relativePath": "references/commands/mutation/literature-ingest.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/literature-ingest.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/literature-ingest.md",
-      "sourceSha256": "f11a7ea65e6f731d5a53081f5193c5ec86d8c5cb63c66aef9ddb9b1c99f8a07e",
-      "protectedStructureSha256": "90405ebf733c024e1a5178bf8e500c415d46406dacce07eb47079c20fe8f5b40",
-      "translatedSha256": "5390e193f53a28f53bba3d8eb36068b4ebbe5b23ed2ecd9752772aac0f1eeb2f",
-      "translatedStructureSha256": "90405ebf733c024e1a5178bf8e500c415d46406dacce07eb47079c20fe8f5b40"
+      "sourceSha256": "b3e5a8ddecd0f4f4de43a9c74e9b75a3080ba1f1ca458305f488dedf96923655",
+      "protectedStructureSha256": "fcf77d115b0fb704f923a64501daca3ecfe98cc77505da2ba4f724fd68fd596a",
+      "translatedSha256": "2ca032ecbc5d6191801dfff7d457c50bc15e2db6b46fca264f5fe2a7f4c51ee2",
+      "translatedStructureSha256": "fcf77d115b0fb704f923a64501daca3ecfe98cc77505da2ba4f724fd68fd596a"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -625,10 +718,10 @@
       "relativePath": "references/commands/mutation/note/create.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/note/create.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/note/create.md",
-      "sourceSha256": "737ff2a78d1a278380aa41870486098815fed301d8174b833828da2a9d22b25e",
-      "protectedStructureSha256": "ca02d00e386d350afcdf67796e95aceeaf52364b798be485f3fad7a93e4edef2",
-      "translatedSha256": "3e9c2f879d900a3833704446f2c3492ea48a83de7e8e46e077ac98a0c8152819",
-      "translatedStructureSha256": "ca02d00e386d350afcdf67796e95aceeaf52364b798be485f3fad7a93e4edef2"
+      "sourceSha256": "080f19235661fdf55036d4985b4a8247d425342d5bb1682dea68fb6a473fa7db",
+      "protectedStructureSha256": "357641cc8622da001b923194f12fee3c311ffd9584f6484e5022c0bde251d208",
+      "translatedSha256": "cb3c819b5d9fd35c773b73147802ce86ff93dd803128192fd7f32afe413dcd59",
+      "translatedStructureSha256": "357641cc8622da001b923194f12fee3c311ffd9584f6484e5022c0bde251d208"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -636,10 +729,10 @@
       "relativePath": "references/commands/mutation/note/update.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/note/update.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/note/update.md",
-      "sourceSha256": "21e2c09ce350cd6a30551f1c53e23ef4487d6f78e32e676f351756a4319292aa",
-      "protectedStructureSha256": "b76a78509588f27038bde6d037743890491cfab8dfbd61b5d93f961fed9e719e",
-      "translatedSha256": "cfede43576ec2c0009a2b37f8c809eebf09cc9d6213e6ddccae8c952b5e9b67c",
-      "translatedStructureSha256": "b76a78509588f27038bde6d037743890491cfab8dfbd61b5d93f961fed9e719e"
+      "sourceSha256": "731085d98bdea36c8996379781f94391b009ef075f8891f228fb679a07d13196",
+      "protectedStructureSha256": "3a118a3c14e1b8ca7fe8a07e15efbacc26b6b8235e17798bcaccbf2921b373a7",
+      "translatedSha256": "1323f486c9ab01eb27690caa34e98add941a3aadb39536f294cfcff9a7fdfbb2",
+      "translatedStructureSha256": "3a118a3c14e1b8ca7fe8a07e15efbacc26b6b8235e17798bcaccbf2921b373a7"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -647,10 +740,10 @@
       "relativePath": "references/commands/mutation/note/upsert-payload.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/note/upsert-payload.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/note/upsert-payload.md",
-      "sourceSha256": "e94bd823429d550ef7424ffa681f5c949502377b0bc3b825f9681b7a8a12fff3",
-      "protectedStructureSha256": "d70de7e2207f5de564237344f1a20a7b910ede1c26c15f9cd63b8c2b96a32d36",
-      "translatedSha256": "e347e743df1cd8db2a20d4062810070663cc9804cb37dd75cf220d5d54fa670c",
-      "translatedStructureSha256": "d70de7e2207f5de564237344f1a20a7b910ede1c26c15f9cd63b8c2b96a32d36"
+      "sourceSha256": "de6ce484ca321c0d5cce0a2efb37e444f57b6c1ab944731745cf96be059010d3",
+      "protectedStructureSha256": "dfbdad645cf939c32a672f64779cb2dc0f8600f5f6fd7eb7d5dba1088835cb37",
+      "translatedSha256": "24ef87bc7d2a583c44f0d48a5cd7a9cb76ef2131207cf39d893b702918571aaa",
+      "translatedStructureSha256": "dfbdad645cf939c32a672f64779cb2dc0f8600f5f6fd7eb7d5dba1088835cb37"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -658,10 +751,10 @@
       "relativePath": "references/commands/mutation/tag/add.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/tag/add.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/tag/add.md",
-      "sourceSha256": "e2e7b9bebda2f63163e772154884107aef22d1be0703aadc055ae1e431503ae6",
-      "protectedStructureSha256": "65a302d746b42c778491a68620316b89a1d9f74ab46b37165244bd234b6072b9",
-      "translatedSha256": "5ae377d324cc4918d53fbde1ca60a6b8841b71dacb242de4f2724603832ff97e",
-      "translatedStructureSha256": "65a302d746b42c778491a68620316b89a1d9f74ab46b37165244bd234b6072b9"
+      "sourceSha256": "dd3c8ea1a099c4380074ebfee88781e69c10ab65d0d33ee196450a33067517b8",
+      "protectedStructureSha256": "5a85752038d73610c29996ffe6ef774147efb82c6e2892ec229f0ccf6266441b",
+      "translatedSha256": "33d1e79aeb3b81ff757476cbe88cf08fd1777856c07d766336eb2697a9836597",
+      "translatedStructureSha256": "5a85752038d73610c29996ffe6ef774147efb82c6e2892ec229f0ccf6266441b"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -669,10 +762,10 @@
       "relativePath": "references/commands/mutation/tag/remove.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/mutation/tag/remove.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/mutation/tag/remove.md",
-      "sourceSha256": "2c3f4e9f71ef2ce877e97c11a3d8319ba799134906578b544cb0dd4fe46ddd63",
-      "protectedStructureSha256": "8f289aec92607def529d67acbbcabea3eb0d37b0455e4d0b7f3b4f4c84ef2bf5",
-      "translatedSha256": "b010af62173fc29d977b6982a0d9150fc3d5299ab9cb8c6259658c1bcb2edb47",
-      "translatedStructureSha256": "8f289aec92607def529d67acbbcabea3eb0d37b0455e4d0b7f3b4f4c84ef2bf5"
+      "sourceSha256": "5471ea618a9a3e68247217b3bd52c5c0230d375c1b8833fc70fe69936b047640",
+      "protectedStructureSha256": "e93ee82551efcac48f0bcc0767fdabf0ff76aec6424251b0c9d2a8025a28166f",
+      "translatedSha256": "cf35e5b1b80f00d5c734ebf44288824a97ac552d7845a1cc087e7e2023f60e82",
+      "translatedStructureSha256": "e93ee82551efcac48f0bcc0767fdabf0ff76aec6424251b0c9d2a8025a28166f"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -702,10 +795,10 @@
       "relativePath": "references/commands/navigation/open-reader-location.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/navigation/open-reader-location.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/navigation/open-reader-location.md",
-      "sourceSha256": "0b0da6347e67ee7e370a49dc366e04325e50deae972854ec1e683b389d3c40c2",
-      "protectedStructureSha256": "ae36a59cf3a7ebb88fab25acb1e4d3266eb8e0824a60b90f335bf892ee188330",
-      "translatedSha256": "02a109068f3dd7adf5f0bcb296386db1264f3b358a20ab9da3cd4329d92d1867",
-      "translatedStructureSha256": "ae36a59cf3a7ebb88fab25acb1e4d3266eb8e0824a60b90f335bf892ee188330"
+      "sourceSha256": "010729f6c2bd2f768b8d43ec60849267346b4365cf4a39dee85114ee742b8ff0",
+      "protectedStructureSha256": "9af38ff8046a7d9711e2a23e38b0e1d40658709d1b7d547a8968e269978c9cce",
+      "translatedSha256": "c6a21a366da69bb172ed8ded417a6a2f62a3437d95a535b698544c253e56dbcf",
+      "translatedStructureSha256": "9af38ff8046a7d9711e2a23e38b0e1d40658709d1b7d547a8968e269978c9cce"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -757,10 +850,10 @@
       "relativePath": "references/commands/operation/index.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/operation/index.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/operation/index.md",
-      "sourceSha256": "ac425087e8ea20a4c9dc15a36458111f37a3173e0c64866bd2e7c0b2b304fe4f",
-      "protectedStructureSha256": "45ccb8510de6dce6d061f25519bfe3257db4875750837bea688f70dd8df7b4d0",
-      "translatedSha256": "91f38b1275f037e4fab041573f2bd760f9a529ecc7114d81abd444491d1537dc",
-      "translatedStructureSha256": "45ccb8510de6dce6d061f25519bfe3257db4875750837bea688f70dd8df7b4d0"
+      "sourceSha256": "74502268e797c9fcb6bcaafd06ba3f154ac7debb27deb16010d23662392dfb15",
+      "protectedStructureSha256": "8f7fb2404d738195fa7e2708188e607e0715f16804b74b4c0db0c0f2b7b09e47",
+      "translatedSha256": "334ca4b75eb9b52935a29d449af4b3186f9c0e4e0edb86f5f867e3071fae911c",
+      "translatedStructureSha256": "8f7fb2404d738195fa7e2708188e607e0715f16804b74b4c0db0c0f2b7b09e47"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1021,10 +1114,10 @@
       "relativePath": "references/commands/synthesis/artifact/export-filtered.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/artifact/export-filtered.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/artifact/export-filtered.md",
-      "sourceSha256": "0ab9f5c0e728fde50a9444b421c55adfcde0f3cb103d3f5817e777e7068ad84f",
-      "protectedStructureSha256": "36f63e42ddec5784ffb8f68c9f1f7e9dcd8f0ada8c74b75e3564ad0c0345780f",
-      "translatedSha256": "548b17522868428843dc993111641463f20702c693d03722846bba6736ae521a",
-      "translatedStructureSha256": "36f63e42ddec5784ffb8f68c9f1f7e9dcd8f0ada8c74b75e3564ad0c0345780f"
+      "sourceSha256": "f218f3d1f1e8645cef5b75a4aa3444616dfc813ca0c8d6e84f87479b84e60c6d",
+      "protectedStructureSha256": "a8c95fc504d4bcaa05c42dfb121716856b0e80b96f6499b55e7ae6deafb39809",
+      "translatedSha256": "79332025a5aa8f376e422823f4bbcd542fb49a99a1d5aafa944071e162ed8efb",
+      "translatedStructureSha256": "a8c95fc504d4bcaa05c42dfb121716856b0e80b96f6499b55e7ae6deafb39809"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1032,10 +1125,10 @@
       "relativePath": "references/commands/synthesis/artifact/manifest.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/artifact/manifest.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/artifact/manifest.md",
-      "sourceSha256": "6257b210416c161235aa4db163ed08c484de4f2f13079d3336e32aeadaddba95",
-      "protectedStructureSha256": "a73c08a0e60bec55ce0aa43c43c901979c17769c84261b1a6ba81a774800a6d5",
-      "translatedSha256": "7f6974e8bb00a532a18b69e62cc4443e9337e26907f221eea206b4ad66d5e69e",
-      "translatedStructureSha256": "a73c08a0e60bec55ce0aa43c43c901979c17769c84261b1a6ba81a774800a6d5"
+      "sourceSha256": "4ebe0f21880a7419735792d70ef7e8e50ce4c0bd9d9987076b09495cbf5a6b97",
+      "protectedStructureSha256": "2c65d047c7debd8660b02dd6307c977c9111c26f8da3a4f5bdda07597eb98497",
+      "translatedSha256": "a3fe06c04ad566a50d0b999854a6d0bbc766940a751cb62e0d71cbb32a617fb3",
+      "translatedStructureSha256": "2c65d047c7debd8660b02dd6307c977c9111c26f8da3a4f5bdda07597eb98497"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1043,10 +1136,10 @@
       "relativePath": "references/commands/synthesis/artifact/read.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/artifact/read.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/artifact/read.md",
-      "sourceSha256": "6b8a71c81c8bc7f8915ffe8a2db7859c12a81617cf0e164ac1ce32816499fde5",
-      "protectedStructureSha256": "07fabad6f58c033a6887d088265409e0e827d5925ffd6a31ffeb612850060024",
-      "translatedSha256": "491cee7358aaf62ee5b0b546806b6001f0a5e37682ec08b753e5009db0acf841",
-      "translatedStructureSha256": "07fabad6f58c033a6887d088265409e0e827d5925ffd6a31ffeb612850060024"
+      "sourceSha256": "d31f31234871379bbf2ebc9ec63fd5073003a6a0d4e10e4fb3a9bc0ba3e2edbb",
+      "protectedStructureSha256": "68f1cdae534e2bd85de3ae488f418fcb95371353df495aec797e65da4f7e19ff",
+      "translatedSha256": "e3a285ee40f8ebfdf74a44dfd45f8387787289ce4ef7865420070c34a4f5d0ec",
+      "translatedStructureSha256": "68f1cdae534e2bd85de3ae488f418fcb95371353df495aec797e65da4f7e19ff"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1087,10 +1180,10 @@
       "relativePath": "references/commands/synthesis/cache/status.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/cache/status.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/cache/status.md",
-      "sourceSha256": "28a262c376910c9ec2cddf2793496e38ef4313264e7a3220e31bab9b49c6a08c",
-      "protectedStructureSha256": "4012b9880389808e3a9e2ad2547705684bf1959ca3b29656adfdf4d56b692596",
-      "translatedSha256": "1a660c02504db404ef637040d953026b7d3323211f46f74ea623c6899976c9ef",
-      "translatedStructureSha256": "4012b9880389808e3a9e2ad2547705684bf1959ca3b29656adfdf4d56b692596"
+      "sourceSha256": "1d60ff9f15c74a0c00b083f1afbf72f6e5a96cfd1dcfa038af278b638184089a",
+      "protectedStructureSha256": "a5c0dbca6da7222305de990883d11f317f36bfdfcea0355f50ecc4f9e0aff7f3",
+      "translatedSha256": "a616e849499cb9947751a2aa645575581800efad24942de0965d0bfb0c482af2",
+      "translatedStructureSha256": "a5c0dbca6da7222305de990883d11f317f36bfdfcea0355f50ecc4f9e0aff7f3"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1102,6 +1195,39 @@
       "protectedStructureSha256": "4e24a8609ec015b1e96a3d243229136094a81e421ca8b82f67a46f449df84802",
       "translatedSha256": "be2b86c18e9f84d1210b18f5eb3f0745b294a7faa5145262900507bec677b010",
       "translatedStructureSha256": "4e24a8609ec015b1e96a3d243229136094a81e421ca8b82f67a46f449df84802"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/synthesis/evidence/context.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/evidence/context.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/evidence/context.md",
+      "sourceSha256": "5456c45e3e65ff306a6ec732247f601b31683753b0b2510b6a528cf4e69ddc90",
+      "protectedStructureSha256": "5c9c423a3e6ad6ce70bb51a2010c9bd38b1762a4aecad439a6090382c64b8f73",
+      "translatedSha256": "b2230af2220b0098e2215875424b803202d4afb2eb104331049619f05c6e796b",
+      "translatedStructureSha256": "5c9c423a3e6ad6ce70bb51a2010c9bd38b1762a4aecad439a6090382c64b8f73"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/synthesis/evidence/search.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/evidence/search.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/evidence/search.md",
+      "sourceSha256": "ed63d9fc537739223403f4a189a5990ad9eabb6ee58ea3da3c7faa193e312fb3",
+      "protectedStructureSha256": "65755cf8e4e5ad9ddcca6fccdb87659dcb115d0d669648d536cbd817bad461ba",
+      "translatedSha256": "8275ddd38a8e088d603f4da6d25efcf2f216a5f87bd7b7be3c05da93cee75abf",
+      "translatedStructureSha256": "65755cf8e4e5ad9ddcca6fccdb87659dcb115d0d669648d536cbd817bad461ba"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/synthesis/evidence/semantic-search.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/evidence/semantic-search.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/evidence/semantic-search.md",
+      "sourceSha256": "39899dc6fb252133d3237396c49c574048c6dba77a4146747b2f6a4471815fc7",
+      "protectedStructureSha256": "35e789fd4f53f7a5415ac63f15d9d5d7051da750bf7cda7bf8597025a59e1f30",
+      "translatedSha256": "4de30f76c374b107829d84e011c11f1e77c429a96a03e7040eebac5555f45b05",
+      "translatedStructureSha256": "35e789fd4f53f7a5415ac63f15d9d5d7051da750bf7cda7bf8597025a59e1f30"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1153,10 +1279,10 @@
       "relativePath": "references/commands/synthesis/graph/query-cluster.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/graph/query-cluster.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/graph/query-cluster.md",
-      "sourceSha256": "872c0a97ea835a512577edd04f5d217f1fb4eea3c453c9a7ad6c4409ab0f2a96",
-      "protectedStructureSha256": "88895510fd035c9c7dcdff2102fccd2fb3f5c6bcc70a3341ee0a5e5fc4b71060",
-      "translatedSha256": "2962ca61ed558d2afc63d5ad6f00b476b8c8c35bd70f364109f8fd7f4031a50c",
-      "translatedStructureSha256": "88895510fd035c9c7dcdff2102fccd2fb3f5c6bcc70a3341ee0a5e5fc4b71060"
+      "sourceSha256": "a88dce34d5fcad32b934c8d3f4bd0f40ff4cc06290112260c12952ad5fb88071",
+      "protectedStructureSha256": "a0b1d59ee34f69f59fe9aa85a29a0160a91bb15391d43d25a45247bd8c074d57",
+      "translatedSha256": "1c632587db11e1611688814b54306f2a46860d91f8d65509be874d4df850de36",
+      "translatedStructureSha256": "a0b1d59ee34f69f59fe9aa85a29a0160a91bb15391d43d25a45247bd8c074d57"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1230,10 +1356,10 @@
       "relativePath": "references/commands/synthesis/index/status.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/index/status.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/index/status.md",
-      "sourceSha256": "519679007941d0452e007326fface167b9ff5339c8dcc2627aff34f076791b8b",
-      "protectedStructureSha256": "4a89662f83135de82e83f29932f5d12b4e090a2d48ad9fa05acba9d5b0ce2e84",
-      "translatedSha256": "564a3437806200d1f187132f48cf1c1a5f8b553cfb85e04e0f1aa237db4686c8",
-      "translatedStructureSha256": "4a89662f83135de82e83f29932f5d12b4e090a2d48ad9fa05acba9d5b0ce2e84"
+      "sourceSha256": "2fbd5987ad91ed392c35402ace84368c52f36f1ff906e4b2d6dd170702c6dcd4",
+      "protectedStructureSha256": "ee2ff15db856c559edf6e0d5e63274e1712ffdcf0fef3b74e2bf4fd59bdad594",
+      "translatedSha256": "1903ec9e682d91d89d3953eda09da9854a35d81328d2eff29e2e9f93a3f365e0",
+      "translatedStructureSha256": "ee2ff15db856c559edf6e0d5e63274e1712ffdcf0fef3b74e2bf4fd59bdad594"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1296,10 +1422,10 @@
       "relativePath": "references/commands/synthesis/topic/get-context.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/topic/get-context.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/topic/get-context.md",
-      "sourceSha256": "0458c70a7cfe04c5fa30f7dc34fbcf0507da7302d53645061a339376fc93c1a9",
-      "protectedStructureSha256": "0c06321179553835d6a910c7ba7c6cb21eb2853fb6be3645d22a8f424ed78968",
-      "translatedSha256": "321393d7004a50506503670c93ed8f9c0cfe73536f7ff1e05a66d6178d1c51c0",
-      "translatedStructureSha256": "0c06321179553835d6a910c7ba7c6cb21eb2853fb6be3645d22a8f424ed78968"
+      "sourceSha256": "a513e1969c3a6006466cb580185c58476218971c11639180d8b754ccdf36f874",
+      "protectedStructureSha256": "3213e6fd387309646d4f6339438faed5c0a7d8b21ff148aa1316a16dec692746",
+      "translatedSha256": "49929258cbcf9c23c43b683ab8c314e61392bb136d508d9e02e24bcb4bde63af",
+      "translatedStructureSha256": "3213e6fd387309646d4f6339438faed5c0a7d8b21ff148aa1316a16dec692746"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1344,6 +1470,17 @@
       "protectedStructureSha256": "f1ed10d3dbf58325a402d26cd92d69a6a8d43496204cdbf5d3abfe5fc832f48a",
       "translatedSha256": "413fde8099bdacbee96e1678d9f05a8a077920fcb0b6105d61f71cd7de8a96ec",
       "translatedStructureSha256": "f1ed10d3dbf58325a402d26cd92d69a6a8d43496204cdbf5d3abfe5fc832f48a"
+    },
+    {
+      "ownerSurfaceId": "zotero-bridge-cli",
+      "skillId": "zotero-bridge-cli",
+      "relativePath": "references/commands/synthesis/topic/search.md",
+      "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/synthesis/topic/search.md",
+      "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/references/commands/synthesis/topic/search.md",
+      "sourceSha256": "da890b204a8a7528b2456d7ecf0e036620ab978d792fc4ea229f1c05208040ac",
+      "protectedStructureSha256": "6d74f2e3f14f79a0db593ddc92ef3e1c226867edbc182019780e647ec4f0d9e6",
+      "translatedSha256": "0121da63ec0dcebfa13c5adb3cb16985a42f463fe91e1863b964d21448f80388",
+      "translatedStructureSha256": "6d74f2e3f14f79a0db593ddc92ef3e1c226867edbc182019780e647ec4f0d9e6"
     },
     {
       "ownerSurfaceId": "zotero-bridge-cli",
@@ -1571,10 +1708,10 @@
       "relativePath": "SKILL.md",
       "artifactPath": "zotero-bridge-cli/skills/zotero-bridge-cli/SKILL.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-bridge-cli/SKILL.md",
-      "sourceSha256": "8bb137cffffb9fddd96daa466b6747d846b00a6cedccd121bd523f5602f25c56",
-      "protectedStructureSha256": "2c474b84aac9d0f9e6fbe9c0c3da08d3c7daea494518dd49d1016cc0361aa796",
-      "translatedSha256": "1a12f382eb22d97bfdd3f709567402ced301e9cecb85560cd0a1688e2c9eb5ed",
-      "translatedStructureSha256": "2c474b84aac9d0f9e6fbe9c0c3da08d3c7daea494518dd49d1016cc0361aa796"
+      "sourceSha256": "d2d84d7d12bfb822032cf419c3e4077a59b0626f2a8fd703c891555b939ff2cd",
+      "protectedStructureSha256": "fd300ab420539a53c5e3ad276920cebffaee4081f701dceac1cd4d21a23009fa",
+      "translatedSha256": "a315791033dbba68480507e74d3f9e172ba2ac7128c6666ace5ea18c5534f472",
+      "translatedStructureSha256": "fd300ab420539a53c5e3ad276920cebffaee4081f701dceac1cd4d21a23009fa"
     },
     {
       "ownerSurfaceId": "zotero-librarian",
@@ -1626,9 +1763,9 @@
       "relativePath": "SKILL.md",
       "artifactPath": "zotero-librarian/skills/zotero-librarian/SKILL.md",
       "sourcePath": "profiles/hermes/zotero-librarian/skills/zotero-librarian/SKILL.md",
-      "sourceSha256": "94f84378f6717860e676d188971db9d0da27a93b182b835ddf2105969d302222",
+      "sourceSha256": "3a63cec2548c0203022ec89deb79f80caefd68698901f4d0777919c9294bee4e",
       "protectedStructureSha256": "6699f8a41760dafdf143bb60f4d6819eb7c370b29f9ebdbd83f00686256f96ba",
-      "translatedSha256": "015c955aa24a290f62faaf2732a510931a45983ff2546c5ac95dd8679da45ae7",
+      "translatedSha256": "6bfef6da6792a0edb3e048d5fb3da90304653a9171b09e904ae1473e8fc9294d",
       "translatedStructureSha256": "6699f8a41760dafdf143bb60f4d6819eb7c370b29f9ebdbd83f00686256f96ba"
     },
     {
@@ -1650,7 +1787,7 @@
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-agent/references/research-task-model.md",
       "sourceSha256": "a53006d6b61d90032c031fe51f90ab5e4e3007b93f41503ea67dd9b6ab02332b",
       "protectedStructureSha256": "281c5206258dea802c474cb8d23258b709878646c6a15e7344ee79a62c7c9c22",
-      "translatedSha256": "a7a8668fd551025e920636a1fc8d7a70de09feddb4460df77d98bb7bb576fad3",
+      "translatedSha256": "e10c378d2a6696f8104f0ce407fd4947e555f93cbb539f4400cc0c80458cad81",
       "translatedStructureSha256": "281c5206258dea802c474cb8d23258b709878646c6a15e7344ee79a62c7c9c22"
     },
     {
@@ -1659,10 +1796,10 @@
       "relativePath": "references/workflow-catalog.md",
       "artifactPath": "zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-agent/references/workflow-catalog.md",
-      "sourceSha256": "7f1fab3eaf9cf355c534dd21645226529323e57b5aeef5485386cf59e836fc10",
-      "protectedStructureSha256": "36e83867f80b5fb3ccdf1f21d52cb4580eb46dd8718a34d732d5003ead243d3a",
-      "translatedSha256": "1b342912b3235ac8166c3e353c8f2e85e17db574e31a02d078be495a9cd1de1e",
-      "translatedStructureSha256": "36e83867f80b5fb3ccdf1f21d52cb4580eb46dd8718a34d732d5003ead243d3a"
+      "sourceSha256": "bf42186b700c919bf2c13201b6d6a4a4b76d400ee44f7ca99da611d5385d170e",
+      "protectedStructureSha256": "360af7381fe0e8f05e369d466895030699577e7480584ae2e6fa083580e770a4",
+      "translatedSha256": "276e358f4ec195cba9a2ae74bd07aaa150bd89d9224db2a2309c388ddef3393f",
+      "translatedStructureSha256": "360af7381fe0e8f05e369d466895030699577e7480584ae2e6fa083580e770a4"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",
@@ -1672,7 +1809,7 @@
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-agent/SKILL.md",
       "sourceSha256": "3f5d6764bbf63a4060181a4f1115e128be282cc7a10ff13f6c805dda7665fcf6",
       "protectedStructureSha256": "f44c97a98665b070275db9ce0c94f3da5d99abed5e1f468ac246007b8fb9da8e",
-      "translatedSha256": "f86a48e03e72b6b60b8922a4a81c1e20af682633d5f3e20bf1a1267952513513",
+      "translatedSha256": "99a76aa8e6c2bb71b6fe2b4a02fd4b8cd85f7790417d898805e58de394dc4fdb",
       "translatedStructureSha256": "f44c97a98665b070275db9ce0c94f3da5d99abed5e1f468ac246007b8fb9da8e"
     },
     {
@@ -1703,10 +1840,10 @@
       "relativePath": "references/playbook.md",
       "artifactPath": "zotero-library-agent/skills/zotero-library-query/references/playbook.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-query/references/playbook.md",
-      "sourceSha256": "eb576561e13c00fe9ee811fe0f9e7ab55cc742d250730acba44b0aeae1a569dd",
-      "protectedStructureSha256": "4d4964addd82b2b9a39c8459f2dd48fd553fe27b720dac5bcf974c133784fad2",
-      "translatedSha256": "925ef772c6e1efa1d1117d026284aab2162f2880ad79abc88104e54563c634a8",
-      "translatedStructureSha256": "4d4964addd82b2b9a39c8459f2dd48fd553fe27b720dac5bcf974c133784fad2"
+      "sourceSha256": "e24b8b6a32c4134235b83bdf316dafa67587ff5388f61503db7502c346672854",
+      "protectedStructureSha256": "0a5c598d0b9f6beed51f828798aa7973506afa9fb69c9321c7a30aadcc709394",
+      "translatedSha256": "25040bcd6dcf0316d2698fc0052e9c0df46b2777868ab07f456af8de22f5b89b",
+      "translatedStructureSha256": "0a5c598d0b9f6beed51f828798aa7973506afa9fb69c9321c7a30aadcc709394"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",
@@ -1714,10 +1851,10 @@
       "relativePath": "SKILL.md",
       "artifactPath": "zotero-library-agent/skills/zotero-library-query/SKILL.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-query/SKILL.md",
-      "sourceSha256": "befffed74b1664ea4a4ce8b8ccf0b4e2d425a042411c9572c405bf27add50623",
-      "protectedStructureSha256": "a6a743aa519a6e159f932bfa59e783855825f3c0e5d6e8ef662857d93a3d1467",
-      "translatedSha256": "bc96104d71bb658dd472fb5a39e355fbb2ba9dea33e53455befaf6a0b6ee4508",
-      "translatedStructureSha256": "a6a743aa519a6e159f932bfa59e783855825f3c0e5d6e8ef662857d93a3d1467"
+      "sourceSha256": "dece9533766697b52786acd89c74ee95eb59b13e01d880b7fb2899784f93510f",
+      "protectedStructureSha256": "7ad6eb61c39dfa5da49206f1e03ee45605c01674f20051815a3bd8997fa8bdb5",
+      "translatedSha256": "a5c1872758a50e9a10c89d14ee2523f679e159cbe80ee4207718cc263dcff4fa",
+      "translatedStructureSha256": "7ad6eb61c39dfa5da49206f1e03ee45605c01674f20051815a3bd8997fa8bdb5"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",
@@ -1736,10 +1873,10 @@
       "relativePath": "SKILL.md",
       "artifactPath": "zotero-library-agent/skills/zotero-literature-acquisition/SKILL.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-literature-acquisition/SKILL.md",
-      "sourceSha256": "05c34b2eb34fe8e65ae0afcf0cbfa50a54c192dbae59bd61b1e21a854075c5ed",
-      "protectedStructureSha256": "ccd0817fa6504e887394f4f17948d863a23d365be49417a0996e78f91851b2fb",
-      "translatedSha256": "9beedf76ab38de9fccebaba638f36cb7f3a84c491f280587d9e55f233aefda03",
-      "translatedStructureSha256": "ccd0817fa6504e887394f4f17948d863a23d365be49417a0996e78f91851b2fb"
+      "sourceSha256": "86ed1d92d8dc2a63b14ea02aacf5c1d1205efdd587f7bf6163454d5eac1c09d2",
+      "protectedStructureSha256": "44d9f6c8f67f9a267970e945be96b88a267fe15badb2440e102efe9337c9fe49",
+      "translatedSha256": "1ea9e6f81ecc263f8a00bc1a5c6ab30584082713250e4d9a1ae3e60ec5b5ce1f",
+      "translatedStructureSha256": "44d9f6c8f67f9a267970e945be96b88a267fe15badb2440e102efe9337c9fe49"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",
@@ -1780,9 +1917,9 @@
       "relativePath": "SKILL.md",
       "artifactPath": "zotero-library-agent/skills/zotero-research-synthesis/SKILL.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-research-synthesis/SKILL.md",
-      "sourceSha256": "48d26f5b33fa8b53f29a67f7c5104917bf4c4d0bbad0e3b6b383c89852956a0b",
+      "sourceSha256": "80856d3847f4bb62b41f0384394bc3cfc59691c8490b2b2a683aaa1b42ae4136",
       "protectedStructureSha256": "c88e56d5e3fd828a9db6b5fbf44ae6224fa2f54f175ea1b852e4b4de7a11216a",
-      "translatedSha256": "59deacac9b589ddec3282f0fc66fa618086c793a1ae409670bd01d5a68ed62f8",
+      "translatedSha256": "0c94924d41484e86368a62f4e978190f5354436870400ab0ebc1f3709fca385f",
       "translatedStructureSha256": "c88e56d5e3fd828a9db6b5fbf44ae6224fa2f54f175ea1b852e4b4de7a11216a"
     }
   ]

@@ -130,6 +130,7 @@ function isWorkbenchSurfaceName(
 }
 
 const WORKBENCH_TABS: readonly SynthesisWorkbenchTab[] = [
+  "retrieval",
   "overview",
   "artifacts",
   "registry",
@@ -151,6 +152,7 @@ const WORKBENCH_ACTION_NAMES: readonly SynthesisWorkbenchActionName[] = [
   "showArtifactReader",
   "closeArtifactReader",
   "continueGraphWindow",
+  "navigateIndexWindow",
   "retryGraphWindow",
   "expandGraphNeighborhood",
   "openSynthesisSidecarDiagnostics",
@@ -176,6 +178,14 @@ function isActionPayload<Action extends SynthesisWorkbenchActionName>(
   payload: Record<string, unknown>,
 ): payload is SynthesisWorkbenchActionPayload<Action> {
   switch (action) {
+    case "navigateIndexWindow":
+      return (
+        payload.direction === "first" ||
+        payload.direction === "previous" ||
+        payload.direction === "next" ||
+        payload.direction === "last" ||
+        (Number.isSafeInteger(payload.page) && Number(payload.page) > 0)
+      );
     case "selectTab":
       return isWorkbenchTab(payload.tab);
     case "hostCommand":
@@ -322,6 +332,10 @@ export function synthesisWorkbenchOperationKey(
       return `${command}:${keyPart(args.tag || (Array.isArray(args.tags) ? args.tags.join("_") : ""))}`;
     case "submitTopicSynthesisUpdate":
       return `${command}:${keyPart(args.topicId)}:${keyPart(args.language, "auto")}`;
+    case "runSynthesizeTopic":
+      return args.plannedTopicId
+        ? `${command}:${keyPart(args.plannedTopicId)}`
+        : command;
     case "openTopicArtifact":
     case "exportTopicSynthesisReport":
     case "exportTopicDetailHtml":
@@ -334,7 +348,12 @@ export function synthesisWorkbenchOperationKey(
 }
 
 function shouldTrackLocalPendingAction(command: string): boolean {
-  return command !== "openTopicArtifact";
+  return ![
+    "openTopicArtifact",
+    "retrievalSemanticSearch",
+    "retrievalBrowseIndex",
+    "retrievalReadFragments",
+  ].includes(command);
 }
 
 function normalizeSurfaceRequestId(value: unknown): number | undefined {
@@ -410,13 +429,15 @@ export function createSynthesisWorkbenchController(
   ): string {
     if (surface !== "index") return surface;
     const scope = textValue(snapshot?.registry?.filters?.scope, "library");
-    return `index:${
+    const filters = snapshot?.registry?.filters;
+    return `index:${JSON.stringify([
+      snapshot?.libraryId,
+      scope === "referenced" ? "referenced" : "library",
+      textValue(filters?.search, "").trim().toLowerCase(),
       scope === "referenced"
-        ? "referenced"
-        : scope === "all"
-          ? "all"
-          : "library"
-    }`;
+        ? filters?.bindingStatus
+        : filters?.artifactCoverage,
+    ])}`;
   }
 
   function surfaceRuntime(
@@ -471,6 +492,10 @@ export function createSynthesisWorkbenchController(
       requestId: details.requestId ?? previous?.requestId,
       snapshot: snapshot || previous?.snapshot,
     };
+    const indexKeys = Object.keys(state.surfaces).filter(
+      (entry) => entry.startsWith("index:") && entry !== key,
+    );
+    while (indexKeys.length > 3) delete state.surfaces[indexKeys.shift()!];
   }
 
   function clearResolvedLocalPending(
@@ -777,6 +802,7 @@ export function createSynthesisWorkbenchController(
       topicDetail: state.topicDetail,
       artifactReader: state.artifactReader,
       digestResult: state.digestResult,
+      similarityResult: state.retrievalSimilarity,
       standaloneDigests: state.standaloneDigests,
       registryReview: state.registryReview,
       referenceReview: {
@@ -855,6 +881,7 @@ export function createSynthesisWorkbenchController(
     const nextSnapshot = stripI18n(
       payload || null,
     ) as SynthesisWorkbenchPageSnapshot | null;
+    const previous = state.snapshot;
     state.snapshot = nextSnapshot;
     clearResolvedLocalPending(state.snapshot);
     if (!state.snapshot) {
@@ -862,7 +889,23 @@ export function createSynthesisWorkbenchController(
       return;
     }
     const nextChromeSignature = chromeSignature();
-    if (i18nChanged) {
+    const retrievalSignature = (snapshot: SynthesisWorkbenchPageSnapshot) =>
+      stableRegionSignature([
+        snapshot.retrieval,
+        Object.entries(snapshot.retrievalExplorer ?? {}).map(([op, slot]) => [
+          op,
+          slot.owner,
+          slot.requestId,
+          slot.status,
+          slot.error,
+        ]),
+        snapshot.actions.inFlight.map((op) => op.key),
+      ]);
+    const retrievalChanged =
+      state.snapshot.selectedTab === "retrieval" &&
+      (previous?.selectedTab !== "retrieval" ||
+        retrievalSignature(previous) !== retrievalSignature(state.snapshot));
+    if (i18nChanged || retrievalChanged) {
       state.lastChromeSignature = nextChromeSignature;
       renderCurrentPanel();
       return;
@@ -886,7 +929,6 @@ export function createSynthesisWorkbenchController(
     }
     const requestId = surfacePayloadRequestId(record);
     if (isStaleSurfacePayload(surface, requestId)) return;
-    acceptSurfacePayload(surface, requestId);
     const nextSnapshot = stripI18n(
       record.snapshot || null,
     ) as SynthesisWorkbenchPageSnapshot | null;
@@ -894,9 +936,21 @@ export function createSynthesisWorkbenchController(
       renderCurrentPanel();
       return;
     }
-    markSurfaceRuntime(surface, "ready", undefined, nextSnapshot, {
-      requestId,
-    });
+    if (state.snapshot && nextSnapshot.libraryId !== state.snapshot.libraryId) {
+      return;
+    }
+    acceptSurfacePayload(surface, requestId);
+    const awaitingIndexRows =
+      surface === "index" &&
+      nextSnapshot.registry.window?.status === "loading" &&
+      !nextSnapshot.registry.rows.length;
+    markSurfaceRuntime(
+      surface,
+      awaitingIndexRows ? "loading" : "ready",
+      undefined,
+      awaitingIndexRows ? undefined : nextSnapshot,
+      { requestId },
+    );
     if (visibleSurface() !== surface) {
       // A payload for a non-visible surface only updates the surface runtime
       // registry; the visible chrome/snapshot stay untouched (surface merge
@@ -1004,7 +1058,7 @@ export function createSynthesisWorkbenchController(
       payload || null,
     ) as SynthesisWorkbenchPageSnapshot | null;
     state.snapshot = nextSnapshot;
-    if (nextSnapshot) {
+    if (nextSnapshot && nextSnapshot.selectedTab !== "retrieval") {
       markSurfaceRuntime(
         synthesisWorkbenchSurfaceForTab(nextSnapshot.selectedTab),
         "ready",
@@ -1023,6 +1077,7 @@ export function createSynthesisWorkbenchController(
     state.artifactReader = payload || undefined;
     state.topicDetail = undefined;
     state.digestResult = undefined;
+    state.retrievalSimilarity = undefined;
     if (state.snapshot && payload) {
       state.snapshot = {
         ...state.snapshot,
@@ -1040,12 +1095,14 @@ export function createSynthesisWorkbenchController(
     state.topicDetail = payload || undefined;
     state.artifactReader = undefined;
     state.digestResult = undefined;
+    state.retrievalSimilarity = undefined;
     const topicId = textValue(recordValue(payload).topicId);
     if (state.snapshot && payload) {
       state.snapshot = {
         ...state.snapshot,
         selectedTab: "reader",
         reader: {
+          ...state.snapshot.reader,
           topicId,
           previousTab: state.snapshot.reader?.previousTab || "artifacts",
         },
@@ -1059,6 +1116,22 @@ export function createSynthesisWorkbenchController(
   ): void {
     state.digestResult = payload || undefined;
     deps.onDigest?.(payload || undefined);
+    renderCurrentPanel();
+  }
+
+  /**
+   * synthesis:retrieval-similarity — seed-scoped paper similarity. The reader
+   * surface only renders results whose seed matches the selected paper, so a
+   * payload for another owner stays inert instead of leaking across papers. A
+   * late result whose request owner was superseded is dropped outright.
+   */
+  function applyRetrievalSimilarityMessage(payload: unknown): void {
+    const seedRef = textValue(recordValue(payload).seedRef);
+    const expected = state.pendingSimilaritySeedRef;
+    if (expected && seedRef !== expected) {
+      return;
+    }
+    state.retrievalSimilarity = payload || undefined;
     renderCurrentPanel();
   }
 
@@ -1102,6 +1175,9 @@ export function createSynthesisWorkbenchController(
         applyDigestMessage(
           payload as SynthesisWorkbenchPaperDigestResult | undefined,
         );
+        return true;
+      case "synthesis:retrieval-similarity":
+        applyRetrievalSimilarityMessage(payload);
         return true;
       default:
         return false;
@@ -1210,7 +1286,10 @@ export function createSynthesisWorkbenchController(
         state.snapshot = { ...state.snapshot, selectedTab: tab };
         if (tab !== "graph") graphGeneration = undefined;
         const surface = synthesisWorkbenchSurfaceForTab(tab);
-        if (surfaceRuntime(surface)?.status !== "ready") {
+        if (
+          tab !== "retrieval" &&
+          surfaceRuntime(surface)?.status !== "ready"
+        ) {
           markSurfaceRuntime(surface, "loading");
         }
       }
@@ -1221,6 +1300,11 @@ export function createSynthesisWorkbenchController(
     if (action === "hostCommand") {
       const command = textValue(payload.command);
       const args = recordValue(payload.args);
+      if (command === "retrievalRecommendSimilar") {
+        state.pendingSimilaritySeedRef = textValue(
+          args.paper_ref ?? args.paperRef,
+        );
+      }
       const key = synthesisWorkbenchOperationKey(command, args);
       if (key && shouldTrackLocalPendingAction(command)) {
         state.localPendingActions.set(key, {

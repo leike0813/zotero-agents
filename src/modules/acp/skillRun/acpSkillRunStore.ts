@@ -1,5 +1,9 @@
 import { ACP_BACKEND_TYPE } from "../../../config/defaults";
 import {
+  registerAcquisitionLiveResolver,
+  revokeAcquisitionGrantsForOwner,
+} from "../../zoteroHost/zoteroHostAcquisitionAuthority";
+import {
   clearPluginRunStore,
   deletePluginRunStoreEntry,
 } from "../../pluginStateStore";
@@ -11,6 +15,8 @@ import {
   snapshotAcpMessageCounts,
 } from "../transport/acpExecutionProgress";
 import { type AssistantMessageCountsSnapshot } from "../../assistant/publication/assistantMessageCounts";
+import { createAcpSkillsWorkspaceOwner } from "../../assistant/publication/assistantWorkspacePublication";
+import { linkAssistantReplySubmissionTranscript } from "../../assistant/workspace/assistantWorkspaceReplySubmission";
 import { isDebugModeEnabled } from "../../debugMode";
 import { finishAcpRuntimeProfile } from "../diagnostics/acpRuntimePerformanceProfiler";
 import { recordAcpRuntimeSemanticTraceRequestTerminal } from "../diagnostics/acpRuntimeSemanticTraceRecorder";
@@ -476,6 +482,7 @@ export type AcpSkillRunRuntimeCatalog = {
 
 export type AcpSkillRunWorkspaceChangeKind =
   | "run"
+  | "elicitation"
   | "transcript"
   | "plan"
   | "progress"
@@ -579,6 +586,7 @@ export type AcpSkillRunDiagnosticsDto = Readonly<{
 
 export type AcpSkillRunController = {
   cancel: () => Promise<void>;
+  checkWorkspaceResult?: () => Promise<void>;
   interruptTurn?: () => Promise<void>;
   reply?: (message: string) => Promise<void>;
   replyRequest?: (request: AcpSkillRunReplyRequest) => Promise<void>;
@@ -818,6 +826,7 @@ function setAcpSkillRunRecord(record: AcpSkillRunRecord) {
   }
   syncAcpSkillRunActiveIndex(next);
   if (!isActiveAcpSkillRunRecordForSummary(next)) {
+    revokeAcquisitionGrantsForOwner("acp-skill-run", next.requestId);
     revokeHostBridgeWriteAutoApprovalGrantsForRun(next.requestId);
   }
   syncWaitingUserDetachTimer(next);
@@ -1472,9 +1481,18 @@ export function upsertAcpSkillRun(update: {
     next.outputConvergenceState = update.outputConvergenceState;
   }
   if (Object.prototype.hasOwnProperty.call(update, "pendingInteraction")) {
-    next.pendingInteraction = parsePendingInteraction(
+    const pendingInteraction = parsePendingInteraction(
       update.pendingInteraction,
     );
+    // A pending interaction published after the reply reached the controller
+    // opens the next user round, so the next submission is new even when the
+    // agent asks an identical question again. While the reply is still being
+    // handed over ("submitted"), a republished pending keeps the guard.
+    if (pendingInteraction && next.replyState === "accepted") {
+      next.replyState = "idle";
+      next.replyError = undefined;
+    }
+    next.pendingInteraction = pendingInteraction;
   }
   if (update.conversationState)
     next.conversationState = update.conversationState;
@@ -1604,6 +1622,12 @@ export function appendAcpSkillRunUserReply(args: {
     state: "complete",
     createdAt: now,
   };
+  // The canonical row is the only user turn for this reply; the optimistic UI
+  // receipt adopts it instead of appending a second copy.
+  linkAssistantReplySubmissionTranscript(
+    createAcpSkillsWorkspaceOwner(requestId),
+    item.id,
+  );
   const next: AcpSkillRunRecord = {
     ...existing,
     updatedAt: now,
@@ -2065,6 +2089,11 @@ registerAcpSkillRunAutoApprovalResolver((requestId) => {
       "failed_retriable",
     ].includes(record.status)
   );
+});
+
+registerAcquisitionLiveResolver("acp-skill-run", (requestId) => {
+  const record = getAcpSkillRunRecord(requestId);
+  return !!record && isActiveAcpSkillRunRecordForSummary(record);
 });
 
 export function resetAcpSkillRunsForTests() {

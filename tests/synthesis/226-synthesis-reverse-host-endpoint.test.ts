@@ -8,8 +8,65 @@ import {
   SYNTHESIS_REVERSE_HOST_PATH,
   handleSynthesisReverseHostHttpRequest,
 } from "../../src/modules/synthesis/reverseHost/synthesisReverseHostEndpoint";
+import {
+  normalizeSynthesisSidecarRpcError,
+  SynthesisSidecarRpcError,
+} from "../../src/modules/synthesis/sidecar/synthesisSidecarRpcClient";
+import { createCancellationController } from "../../src/utils/wait";
 
 describe("Synthesis reverse Host endpoint", function () {
+  it("exposes a normalized transfer cause in the native-consumed reason field", async function () {
+    const result = await handleSynthesisReverseHostHttpRequest(
+      {
+        method: "POST",
+        path: SYNTHESIS_REVERSE_HOST_PATH,
+        headers: {},
+        body: {},
+      },
+      {
+        async dispatch() {
+          throw normalizeSynthesisSidecarRpcError(
+            new SynthesisSidecarRpcError("service_unavailable", {
+              reason: "transport_unavailable",
+            }),
+          );
+        },
+      },
+    );
+    assert.equal(result.status, 503);
+    assert.deepInclude(result.body, {
+      ok: false,
+      error: {
+        code: "unavailable",
+        details: {
+          reason: "transport_unavailable",
+          sidecarCode: "service_unavailable",
+          sidecarReason: "transport_unavailable",
+          retryable: true,
+        },
+      },
+    });
+  });
+
+  it("never transports an invalid error identifier or unsafe error detail", async function () {
+    const result = await handleSynthesisReverseHostHttpRequest(
+      {
+        method: "POST",
+        path: SYNTHESIS_REVERSE_HOST_PATH,
+        headers: {},
+        body: {},
+      },
+      {
+        async dispatch() {
+          throw new SynthesisClientError("unavailable", "sensitive", {
+            reason: "C:\\private\\file",
+          });
+        },
+      },
+    );
+    assert.equal(result.status, 500);
+    assert.deepEqual(result.body, { ok: false, error: { code: "internal" } });
+  });
   for (const [error, status, reason] of [
     [
       new ZoteroHostCapabilityError("conflict", "sensitive", {
@@ -58,9 +115,17 @@ describe("Synthesis reverse Host endpoint", function () {
   }
 
   it("accepts only the scoped POST route and bearer token", async function () {
-    const calls: unknown[] = [];
+    const calls: Array<{
+      authorizationToken: string;
+      call: unknown;
+      signal?: unknown;
+    }> = [];
     const broker = {
-      async dispatch(input: unknown) {
+      async dispatch(input: {
+        authorizationToken: string;
+        call: unknown;
+        signal?: unknown;
+      }) {
         calls.push(input);
         return { accepted: true };
       },
@@ -81,12 +146,12 @@ describe("Synthesis reverse Host endpoint", function () {
       ok: true,
       result: { accepted: true },
     });
-    assert.deepEqual(calls, [
-      {
-        authorizationToken: "scoped-token",
-        call: { schema: SYNTHESIS_REVERSE_HOST_CALL_SCHEMA },
-      },
-    ]);
+    assert.lengthOf(calls, 1);
+    assert.equal(calls[0]?.authorizationToken, "scoped-token");
+    assert.deepEqual(calls[0]?.call, {
+      schema: SYNTHESIS_REVERSE_HOST_CALL_SCHEMA,
+    });
+    assert.isUndefined(calls[0]?.signal);
     assert.equal(
       (
         await handleSynthesisReverseHostHttpRequest(
@@ -101,6 +166,35 @@ describe("Synthesis reverse Host endpoint", function () {
       ).status,
       404,
     );
+  });
+
+  it("forwards an optional cancellation signal into the Broker dispatch", async function () {
+    const signals: unknown[] = [];
+    const broker = {
+      async dispatch(input: {
+        authorizationToken: string;
+        call: unknown;
+        signal?: unknown;
+      }) {
+        signals.push(input.signal);
+        return { accepted: true };
+      },
+    };
+    const cancellation = createCancellationController();
+
+    const result = await handleSynthesisReverseHostHttpRequest(
+      {
+        method: "POST",
+        path: SYNTHESIS_REVERSE_HOST_PATH,
+        headers: { authorization: "Bearer scoped-token" },
+        body: { schema: SYNTHESIS_REVERSE_HOST_CALL_SCHEMA },
+      },
+      broker,
+      cancellation.signal,
+    );
+
+    assert.equal(result.status, 200);
+    assert.deepEqual(signals, [cancellation.signal]);
   });
 
   it("returns stable status and structured details without leaking messages", async function () {

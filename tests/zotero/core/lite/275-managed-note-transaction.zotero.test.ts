@@ -6,7 +6,11 @@ import {
   encodeBase64Utf8,
   WORKBENCH_EMBEDDED_PAYLOAD_MARKER,
 } from "../../../../src/modules/zoteroHost/notePayloadCodec";
-import { runtimePathExists } from "../../../../src/modules/runtimePersistence";
+import {
+  removeRuntimePathStrict,
+  runtimePathExists,
+  writeRuntimeBytes,
+} from "../../../../src/modules/runtimePersistence";
 import {
   createLiteratureArtifactMigrationHostFromZoteroBroker,
   createLiteratureArtifactMigrationService,
@@ -14,6 +18,7 @@ import {
 } from "../../../../src/modules/literatureArtifactMigration";
 import { resetPluginStateStoreForTests } from "../../../../src/modules/pluginStateStore";
 import { convertLegacyArtifactSet } from "../../../../src/modules/literatureArtifactMigration/converter";
+import { createWorkflowHostApi } from "../../../../src/workflows/hostApi";
 
 function isRealZoteroRuntime() {
   const runtime = globalThis as {
@@ -176,6 +181,238 @@ async function queryChildIds(parentId: number) {
 }
 
 describeZotero("managed note transaction in Zotero", function () {
+  for (const failVerification of [false, true]) {
+    it(`regenerates missing legacy payloads with verification ${failVerification ? "failure" : "success"}`, async function () {
+      this.timeout(120000);
+      const parent = await createParent(
+        "Analysis regeneration after failed migration",
+      );
+      const source = await createLegacyAttachmentPayloadNote({
+        parent,
+        title: "References",
+        noteKind: "references",
+        payloadType: "references-json",
+        payload: { items: [{ title: "Old study", year: 2024 }] },
+      });
+      const originalHtml = source.note.getNote();
+      const originalPath = String(await source.attachment.getFilePathAsync());
+      const originalBytes = await IOUtils.read(originalPath);
+      const db = Zotero.DB as any;
+      const executeTransaction = db.executeTransaction;
+      let removedReplacement = false;
+      try {
+        await removeRuntimePathStrict(originalPath);
+        if (failVerification) {
+          db.executeTransaction = async function (...args: unknown[]) {
+            const result = await executeTransaction.apply(this, args);
+            const replacementId = parent
+              .getNotes()
+              .find((id) => id !== source.note.id);
+            if (!removedReplacement && replacementId) {
+              const replacement = Zotero.Items.get(replacementId);
+              const payloadId = replacement?.getAttachments()[0];
+              const path =
+                payloadId &&
+                (await Zotero.Items.get(payloadId)?.getFilePathAsync());
+              if (path) {
+                await removeRuntimePathStrict(path);
+                removedReplacement = true;
+              }
+            }
+            return result;
+          };
+        }
+        const host = createWorkflowHostApi();
+        const result = await host.literatureArtifacts.applyAnalysis({
+          operationId: operationId("regenerate-references"),
+          parentRef: parentRef(parent),
+          references: {
+            schema: "source_reference_artifact.v1",
+            references: [],
+          },
+        });
+        assert.equal(result.outcome, failVerification ? "failed" : "committed");
+        assert.equal(
+          Zotero.Items.get(source.note.id)?.deleted === true,
+          !failVerification,
+        );
+        assert.equal(Zotero.Items.get(source.note.id)?.getNote(), originalHtml);
+        assert.equal(
+          Zotero.Items.get(source.attachment.id)?.parentID,
+          source.note.id,
+        );
+        if (failVerification) {
+          assert.isTrue(removedReplacement);
+          assert.deepEqual(parent.getNotes(), [source.note.id]);
+        } else {
+          const { notes } = await host.library.getItemNotes(parentRef(parent), {
+            limit: 10,
+          });
+          assert.lengthOf(notes, 1);
+          assert.notEqual(notes[0].ref.key, source.note.key);
+          const detail = await host.library.getNoteDetail(notes[0].ref, {
+            format: "html",
+          });
+          assert.include(detail, { kind: "managed", noteKind: "references" });
+        }
+      } finally {
+        db.executeTransaction = executeTransaction;
+        await writeRuntimeBytes(originalPath, originalBytes);
+        await Zotero.Items.trashTx([parent.id]);
+      }
+    });
+  }
+
+  it("continues with the next parent when a legacy payload disappears before writing", async function () {
+    this.timeout(120000);
+    const missing = await createParent("Migration temporarily missing payload");
+    const healthy = await createParent("Migration readable payload");
+    const makeReferences = (parent: Zotero.Item) =>
+      createLegacyAttachmentPayloadNote({
+        parent,
+        title: "References",
+        noteKind: "references",
+        payloadType: "references-json",
+        payload: { items: [{ title: "A Study", year: 2024 }] },
+      });
+    const source = await makeReferences(missing);
+    const next = await makeReferences(healthy);
+    const originalHtml = source.note.getNote();
+    const payloadPath = String(await source.attachment.getFilePathAsync());
+    const originalBytes = await IOUtils.read(payloadPath);
+    try {
+      const broker = createZoteroHostCapabilityBroker();
+      const localControl = getZoteroManagedNoteLocalControl(broker);
+      const service = createLiteratureArtifactMigrationService({
+        host: createLiteratureArtifactMigrationHostFromZoteroBroker(broker, {
+          localControl: {
+            ...localControl,
+            async applyParentSet(input, scope, control) {
+              if (input.parentRef.key === missing.key) {
+                await removeRuntimePathStrict(payloadPath);
+              }
+              return localControl.applyParentSet(input, scope, control);
+            },
+          },
+        }),
+      });
+      const preview = await service.scan({
+        libraryId: missing.libraryID,
+        parentRefs: [parentRef(missing), parentRef(healthy)],
+      });
+      if (!preview.ok) throw new Error(preview.code);
+      const candidates = [missing, healthy].map((parent) => {
+        const candidate = preview.candidates.find(
+          (entry) => entry.parentRef.key === parent.key,
+        );
+        assert.equal(candidate?.classification, "ready");
+        return candidate!.candidateId;
+      });
+      const result = await service.apply({
+        scanOperationId: preview.operationId,
+        candidateIds: candidates,
+      });
+      if (!result.ok) throw new Error(result.code);
+      const diagnostics = service.buildDiagnosticBundle({
+        runId: result.runId,
+      });
+      assert.equal(result.state, "completed_with_attention");
+      assert.equal(result.processedCount, 2);
+      if (!diagnostics.ok) throw new Error(diagnostics.code);
+      assert.includeMembers(diagnostics.bundle.sets[0]?.diagnostics || [], [
+        "mutation:not_found",
+        "phase:read",
+        "affected_count:0",
+        "residual_count:0",
+      ]);
+      assert.equal(source.note.getNote(), originalHtml);
+      assert.deepEqual(source.note.getAttachments(), [source.attachment.id]);
+      assert.isFalse(await runtimePathExists(payloadPath));
+      const converted = await localControl.readForTransfer(
+        parentRef(next.note),
+      );
+      assert.equal(converted.detail.kind, "managed");
+      const rescanned = await service.scan({
+        libraryId: missing.libraryID,
+        parentRefs: [parentRef(missing)],
+      });
+      if (!rescanned.ok) throw new Error(rescanned.code);
+      assert.equal(rescanned.candidates[0]?.classification, "blocked");
+      assert.include(rescanned.candidates[0]?.diagnostics || [], "not_found");
+    } finally {
+      await writeRuntimeBytes(payloadPath, originalBytes);
+      resetLiteratureArtifactMigrationRuntimeForTests();
+      await Zotero.Items.trashTx([missing.id, healthy.id]);
+    }
+  });
+
+  it("retains the superseded v2 source when replacement verification fails", async function () {
+    const parent = await createParent("Migration verification failure");
+    const source = await createLegacyAttachmentPayloadNote({
+      parent,
+      title: "References",
+      noteKind: "references",
+      payloadType: "references-json",
+      payload: { items: [{ title: "A Study", year: 2024 }] },
+      storageVersion: 2,
+    });
+    const sourceHtml = source.note.getNote();
+    const sourcePath = String(await source.attachment.getFilePathAsync());
+    const sourceBytes = await IOUtils.read(sourcePath);
+    const db = Zotero.DB as any;
+    const executeTransaction = db.executeTransaction;
+    let removedReplacement = false;
+    try {
+      const broker = createZoteroHostCapabilityBroker();
+      const service = createLiteratureArtifactMigrationService({
+        host: createLiteratureArtifactMigrationHostFromZoteroBroker(broker),
+      });
+      const preview = await service.scan({
+        libraryId: parent.libraryID,
+        parentRefs: [parentRef(parent)],
+      });
+      if (!preview.ok) throw new Error(preview.code);
+      assert.equal(preview.candidates[0]?.classification, "ready");
+      db.executeTransaction = async function (...args: unknown[]) {
+        const result = await executeTransaction.apply(this, args);
+        const replacement = source.note
+          .getAttachments()
+          .find((id) => id !== source.attachment.id);
+        if (!removedReplacement && replacement) {
+          const attachment = Zotero.Items.get(replacement);
+          const path = await attachment?.getFilePathAsync();
+          if (path) {
+            await removeRuntimePathStrict(path);
+            removedReplacement = true;
+          }
+        }
+        return result;
+      };
+      const result = await service.apply({
+        scanOperationId: preview.operationId,
+        candidateIds: [preview.candidates[0]!.candidateId],
+      });
+      if (!result.ok) throw new Error(result.code);
+      assert.isTrue(removedReplacement);
+      assert.equal(result.state, "completed_with_attention");
+      const diagnostics = service.buildDiagnosticBundle({
+        runId: result.runId,
+      });
+      if (!diagnostics.ok) throw new Error(diagnostics.code);
+      assert.include(
+        diagnostics.bundle.sets[0]?.diagnostics || [],
+        "phase:verification",
+      );
+      assert.equal(source.note.getNote(), sourceHtml);
+      assert.deepEqual(source.note.getAttachments(), [source.attachment.id]);
+      assert.deepEqual(await IOUtils.read(sourcePath), sourceBytes);
+    } finally {
+      db.executeTransaction = executeTransaction;
+      resetLiteratureArtifactMigrationRuntimeForTests();
+      await Zotero.Items.trashTx([parent.id]);
+    }
+  });
+
   it("migrates v1/v2 and dual-v2 payload pairs through the Dashboard service", async function () {
     this.timeout(180000);
     const score = literatureScore();
@@ -254,6 +491,9 @@ describeZotero("managed note transaction in Zotero", function () {
       try {
         const db = Zotero.DB as any;
         const originalExecuteTransaction = db.executeTransaction;
+        const attachments = Zotero.Attachments as any;
+        const getStorageDirectory =
+          attachments.getStorageDirectoryByLibraryAndKey;
         const sourceAttachmentIds = new Set([
           legacyReferences.attachment.id,
           legacyCitation.attachment.id,
@@ -310,13 +550,25 @@ describeZotero("managed note transaction in Zotero", function () {
         }
         let result;
         try {
+          if (Zotero.isWin) {
+            attachments.getStorageDirectoryByLibraryAndKey = function (
+              libraryId: number,
+              key: string,
+            ) {
+              const directory = getStorageDirectory.call(this, libraryId, key);
+              directory.initWithPath(directory.path.replaceAll("\\", "\\\\"));
+              return directory;
+            };
+          }
           result = await service.apply({
             scanOperationId: preview.operationId,
             candidateIds: [candidate!.candidateId],
           });
         } finally {
+          attachments.getStorageDirectoryByLibraryAndKey = getStorageDirectory;
           db.executeTransaction = originalExecuteTransaction;
-          for (const poisoned of poisonedAttachments) {
+          // Cleanup transactions can replace the same attachment methods again.
+          for (const poisoned of poisonedAttachments.reverse()) {
             poisoned.attachment.getField = poisoned.getField;
             (poisoned.attachment as any).getDisplayTitle =
               poisoned.getDisplayTitle;

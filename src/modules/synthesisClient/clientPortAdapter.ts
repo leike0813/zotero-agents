@@ -11,7 +11,7 @@ import {
   SynthesisClientError,
   rebuildSynthesisHostItemRefs,
   rebuildSynthesisTopicContextRequest,
-  rebuildSynthesisTopicContextResult,
+  rebuildSynthesisHostTopicContextResult,
   rebuildSynthesisTopicFindRequest,
   rebuildSynthesisTopicFindResult,
   rebuildSynthesisTopicListRequest,
@@ -116,6 +116,7 @@ import {
   type SynthesisGraphCommandResult,
   type SynthesisGraphQueryResult,
   type SynthesisJsonObject,
+  type SynthesisHostTopicContextResult,
   type SynthesisEffectiveCanonicalReferenceMergeRequest,
   type SynthesisWorkbenchPaperDigestResult,
   type SynthesisWorkbenchBackgroundJobRow,
@@ -135,6 +136,12 @@ import {
   type SynthesisEvidenceSearchResult,
 } from "../../../packages/synthesis-contracts/src/search";
 import { isTransientStorageBusyError } from "../guardedSqlite";
+import {
+  rebuildSynthesisSemanticEvidenceSearchRequest,
+  rebuildSynthesisSemanticEvidenceSearchResult,
+  rebuildSynthesisSemanticEvidenceContextRequest,
+  rebuildSynthesisSemanticEvidenceContextResult,
+} from "../../../packages/synthesis-contracts/src/retrieval";
 
 type ClientMethod<
   Group extends keyof SynthesisClient,
@@ -148,13 +155,18 @@ type SyncTransportMethod<
 > = SynthesisClient["sync"]["webDav"][Method];
 
 export interface SynthesisClientPort {
+  searchSemanticEvidence?: SynthesisClient["searchSemanticEvidence"];
+  readSemanticContext?: SynthesisClient["readSemanticContext"];
   searchEvidence?: (
     request: SynthesisEvidenceSearchRequest,
   ) => Promise<SynthesisEvidenceSearchResult>;
   listTopics?: ClientMethod<"topics", "list">;
   findTopicsByPaperRef?: ClientMethod<"topics", "findByPaperRef">;
   searchTopics?: ClientMethod<"topics", "search">;
-  getTopicContext?: ClientMethod<"topics", "getContext">;
+  getTopicContext?: (
+    request: import("../../../packages/synthesis-contracts/src/topics").SynthesisTopicContextRequest,
+    delivery?: SynthesisDeliveryContext,
+  ) => Promise<SynthesisHostTopicContextResult>;
   resolveResolver?: ClientMethod<"topics", "resolveResolver">;
   queryCitationGraphCluster?: ClientMethod<"graph", "queryCluster">;
   queryCitationGraph?: ClientMethod<"graph", "getOverview">;
@@ -171,6 +183,7 @@ export interface SynthesisClientPort {
   getPaperArtifactManifest?: ClientMethod<"artifacts", "getManifest">;
   exportFilteredPaperArtifacts?: ClientMethod<"artifacts", "exportFiltered">;
   queryConceptKb?: ClientMethod<"concepts", "query">;
+  auditConceptAliases?: ClientMethod<"concepts", "auditConceptAliases">;
   getSchemas?: ClientMethod<"maintenance", "getSchemas">;
   getPublicMaintenanceOperation?: ClientMethod<"maintenance", "getOperation">;
   controlPublicMaintenanceOperation?: ClientMethod<
@@ -1472,6 +1485,24 @@ export function createSynthesisClientFromPort(
         rebuildSynthesisEvidenceSearchResult,
       );
     },
+    async searchSemanticEvidence(request) {
+      return runClientJsonPort(
+        port.searchSemanticEvidence,
+        "searchSemanticEvidence",
+        rebuildSynthesisSemanticEvidenceSearchRequest(request),
+        undefined,
+        rebuildSynthesisSemanticEvidenceSearchResult,
+      );
+    },
+    async readSemanticContext(request) {
+      return runClientJsonPort(
+        port.readSemanticContext,
+        "readSemanticContext",
+        rebuildSynthesisSemanticEvidenceContextRequest(request),
+        undefined,
+        rebuildSynthesisSemanticEvidenceContextResult,
+      );
+    },
     concepts: {
       async query(request = {}) {
         return runClientJsonPort(
@@ -1484,6 +1515,17 @@ export function createSynthesisClientFromPort(
               "client.queryConceptKb",
               value,
             ),
+        );
+      },
+      async auditConceptAliases() {
+        return runClientPort(async () =>
+          rebuildSynthesisConceptCapabilityResult(
+            "client.auditConceptAliases",
+            await requireClientPort(
+              port.auditConceptAliases,
+              "concepts.auditConceptAliases",
+            )(),
+          ),
         );
       },
       async rebuildConceptKbIndex() {
@@ -1933,13 +1975,17 @@ export function createSynthesisClientFromPort(
         );
       },
       async getContext(request, delivery) {
-        return runClientJsonPort(
-          port.getTopicContext,
-          "topics.getContext",
-          rebuildSynthesisTopicContextRequest(request),
-          delivery,
-          rebuildSynthesisTopicContextResult,
-        );
+        return runClientPort(async () => {
+          const invoke = requireClientPort(
+            port.getTopicContext,
+            "topics.getContext",
+          );
+          const result = await invoke(
+            rebuildSynthesisTopicContextRequest(request),
+            delivery,
+          );
+          return rebuildSynthesisHostTopicContextResult(result);
+        });
       },
       async resolveResolver(request) {
         return runClientJsonPort(

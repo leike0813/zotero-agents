@@ -7,4 +7,5 @@ export type PiGatewayEffect =
   | "local-network"
   | "zotero-mutation"
   | "host-control"
+  | "task-acquisition"
   | "forbidden";

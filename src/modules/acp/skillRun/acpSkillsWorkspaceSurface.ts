@@ -1,4 +1,5 @@
 import { getAssistantExecutionDisplayMode } from "../../assistant/publication/assistantExecutionDisplayPolicy";
+import { getAcpWorkspaceElicitation } from "../acpWorkspaceElicitation";
 import {
   ASSISTANT_INTERACTION_FILE_MAX_BYTES,
   ASSISTANT_INTERACTION_TOTAL_MAX_BYTES,
@@ -6,6 +7,7 @@ import {
   projectAssistantPendingInteractionFromHints,
 } from "../../../shared/assistantInteractionContract";
 import { snapshotAcpMessageCounts } from "../transport/acpExecutionProgress";
+import { getAcpModelFavorites } from "../acpModelFavorites";
 import {
   getAcpSkillRunWorkspaceReadModel,
   getAcpSkillRunWorkspaceDetailsReadModel,
@@ -23,8 +25,10 @@ import type {
 import {
   createAcpSkillsWorkspaceOwner,
   projectAssistantWorkspaceOptionGroup,
+  projectAssistantWorkspaceModelOptionGroup,
   projectAssistantWorkspacePermissionRequest,
 } from "../../assistant/publication/assistantWorkspacePublication";
+import { getAssistantReplySubmission } from "../../assistant/workspace/assistantWorkspaceReplySubmission";
 import type {
   AssistantWorkspacePublicationAdapter,
   AssistantWorkspacePublicationRuntimePayloadByKind,
@@ -43,7 +47,10 @@ import type { QueuedWorkflowUnitSnapshot } from "../../../jobQueue/workflowSubmi
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
 import { listBackendInstancesSync } from "../../../backends/registry";
 import { resolveBackendDisplayName } from "../../../backends/displayName";
-import { canEditAcpSkillRunModelConfiguration } from "./acpSkillRunActions";
+import {
+  canCheckAcpSkillRunWorkspaceResult,
+  canEditAcpSkillRunModelConfiguration,
+} from "./acpSkillRunActions";
 import {
   ensureAcpSkillRunWorkspaceSelection,
   getSelectedAcpSkillRunRequestId,
@@ -62,6 +69,7 @@ export const ACP_SKILL_RUN_CHANGE_PUBLICATION_MAPPING = {
     "owner-presentation",
   ],
   transcript: ["transcript"],
+  elicitation: ["owner-control"],
   plan: ["plan"],
   progress: ["message-counts"],
   "runtime-options": ["composer"],
@@ -115,11 +123,10 @@ function acpSkillRunInteractionState(
     !record.pendingPermission &&
     interruptedTurn;
   const waitingForUser =
-    status === "waiting_user" ||
-    (Boolean(record.pendingInteraction) &&
-      !record.activePrompt &&
-      !activeContinuation) ||
-    connectedIdleRun;
+    !activeContinuation &&
+    (status === "waiting_user" ||
+      (Boolean(record.pendingInteraction) && !record.activePrompt) ||
+      connectedIdleRun);
   return { activeContinuation, waitingForUser };
 }
 
@@ -198,6 +205,9 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
   if (!record) return {};
   const connected = isAcpSkillRunConnected(record);
   const interactionState = acpSkillRunInteractionState(record, connected);
+  const canCheckWorkspaceResult =
+    record.status === "failed_retriable" &&
+    canCheckAcpSkillRunWorkspaceResult(record.requestId);
   return readWorkspaceOwnerRegions({
     kinds: args.kinds,
     readers: {
@@ -216,6 +226,7 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           : options?.modelOptions;
         const replyAllowed =
           connected &&
+          !canCheckWorkspaceResult &&
           (interactionState.waitingForUser ||
             record.status === "failed_retriable" ||
             isEligibleForPostTerminalAcpSkillRunConversation(record));
@@ -224,11 +235,13 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
             status:
               record.promptInterruptState === "requested"
                 ? "cancelling"
-                : record.activePrompt || interactionState.activeContinuation
+                : record.activePrompt
                   ? "busy"
-                  : replyAllowed && !record.pendingPermission
-                    ? "enabled"
-                    : "disabled",
+                  : interactionState.activeContinuation
+                    ? "submitting"
+                    : replyAllowed && !record.pendingPermission
+                      ? "enabled"
+                      : "disabled",
           },
           runtimeOptions: {
             mode: projectAssistantWorkspaceOptionGroup(
@@ -236,12 +249,13 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
               selectedModeId,
               connected && Boolean(options?.modeOptions.length),
             ),
-            model: projectAssistantWorkspaceOptionGroup(
+            model: projectAssistantWorkspaceModelOptionGroup(
               connected ? modelOptions || [] : [],
               selectedModelId,
               connected &&
                 modelConfigurationEditable &&
                 Boolean(modelOptions?.length),
+              getAcpModelFavorites(record.backendId),
             ),
             reasoningEffort: projectAssistantWorkspaceOptionGroup(
               connected ? options?.reasoningEffortOptions || [] : [],
@@ -391,6 +405,9 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           record.connectionActionState === "connecting" ||
           record.connectionActionState === "disconnecting";
         return createWorkspaceOwnerControl({
+          replySubmission: getAssistantReplySubmission(
+            createAcpSkillsWorkspaceOwner(record.requestId),
+          ),
           status: String(record.status || "idle"),
           busy:
             record.status === "running" ||
@@ -402,6 +419,10 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           interaction: interactionState.waitingForUser
             ? projectAcpSkillRunPendingInteraction(record)
             : null,
+          elicitation: getAcpWorkspaceElicitation({
+            source: "acp-skills",
+            ownerKey: record.requestId,
+          }),
           connection: {
             status: String(
               record.connectionActionState ||
@@ -417,7 +438,7 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
                   String(record.status || ""),
                 ) &&
                   Boolean(record.sessionId))) &&
-              !connected &&
+              (!connected || canCheckWorkspaceResult) &&
               !connectionChanging &&
               record.conversationState !== "ended" &&
               record.conversationRecoveryState !== "unavailable" &&

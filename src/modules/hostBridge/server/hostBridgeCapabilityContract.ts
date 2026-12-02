@@ -2,9 +2,11 @@ import Ajv2020, {
   type ErrorObject,
   type ValidateFunction,
 } from "ajv/dist/2020";
+import { ACQUISITION_SCHEMAS } from "../../../schemas/zoteroHostAcquisitionSchemas";
 import capabilityContractJson from "../../../../contracts/host-bridge/capabilities.v2.json";
 import capabilityContractSchema from "../../../../contracts/host-bridge/schemas/host-bridge-capabilities.v2.schema.json";
 import evidenceSearchSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/search.schema.json";
+import retrievalSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/retrieval.schema.json";
 import reverseHostSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/reverse-host.schema.json";
 import topicDomainSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/topic-domain.schema.json";
 import {
@@ -45,7 +47,7 @@ export type HostBridgeCapabilityContractEntry = {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   effect: HostBridgeRequestEffect;
-  approval: HostBridgeApprovalRequirement;
+  approval: Exclude<HostBridgeApprovalRequirement, "auto-approved">;
   exposure: HostBridgeCapabilityExposure;
 };
 
@@ -95,6 +97,22 @@ export const HOST_BRIDGE_NOTE_DETAIL_OUTPUT_SCHEMA = {
 };
 
 const contract = capabilityContractJson as HostBridgeCapabilityContract;
+for (const [name, entry] of Object.entries(ACQUISITION_SCHEMAS)) {
+  contract.capabilities[`acquisition.${name}`] = {
+    ...entry,
+    category: "acquisition",
+    approval: "none",
+    exposure: {
+      public: true,
+      debugOnly: false,
+      dangerous: false,
+      cacheView: false,
+      rawOnly: false,
+      mcpMirror: true,
+      responseSizing: "limit-bounded",
+    },
+  };
+}
 contract.capabilities["library.get_note_detail"] = {
   ...contract.capabilities["library.get_note_detail"],
   outputSchema: HOST_BRIDGE_NOTE_DETAIL_OUTPUT_SCHEMA,
@@ -107,6 +125,7 @@ const ajv = new Ajv2020({
 ajv.addSchema(reverseHostSchema);
 ajv.addSchema(evidenceSearchSchema);
 ajv.addSchema(topicDomainSchema);
+ajv.addSchema(retrievalSchema);
 const validateContract = ajv.compile(
   capabilityContractSchema as Record<string, unknown>,
 );

@@ -66,6 +66,7 @@ export const DEFAULT_HOST_HTTP_REQUEST_READ_LIMITS: Readonly<HostHttpRequestRead
 type ReadOptions = {
   limits?: HostHttpRequestReadLimits;
   deferBody?: boolean;
+  keepInputOpenOnSuccess?: boolean;
 };
 
 type ReadCompletion = Promise<HostHttpRequestReadResult>;
@@ -100,6 +101,28 @@ function getComponents() {
   return {
     classes: runtime.Components?.classes || runtime.Cc,
     interfaces: runtime.Components?.interfaces || runtime.Ci,
+  };
+}
+
+export function watchHostHttpPeerClose(
+  inputStream: unknown,
+  onClose: () => void,
+): (() => void) | undefined {
+  const stream = resolveAsyncInputStream(inputStream);
+  const flag =
+    getComponents().interfaces?.nsIAsyncInputStream?.WAIT_CLOSURE_ONLY;
+  if (!stream || typeof flag !== "number") return;
+  try {
+    stream.asyncWait({ onInputStreamReady: onClose }, flag, 0, getMainThread());
+  } catch {
+    return;
+  }
+  return () => {
+    try {
+      stream.asyncWait(null, 0, 0, null);
+    } catch {
+      // The peer can close while the response is being delivered.
+    }
   };
 }
 
@@ -423,7 +446,6 @@ export function beginHostHttpRequestRead(
       } catch {
         // A closed stream can reject readiness cancellation.
       }
-      closeInputOnce();
     };
 
     const settleError = (
@@ -434,6 +456,7 @@ export function beginHostHttpRequestRead(
       if (settled) return;
       settled = true;
       cleanup();
+      closeInputOnce();
       const error = new HostHttpRequestReadError(code, message, stats(), {
         cause,
       });
@@ -456,6 +479,7 @@ export function beginHostHttpRequestRead(
         maxCallbackDurationMs,
       };
       cleanup();
+      if (!options.keepInputOpenOnSuccess) closeInputOnce();
       resolve(result);
     };
 

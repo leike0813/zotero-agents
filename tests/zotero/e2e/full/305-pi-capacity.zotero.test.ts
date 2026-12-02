@@ -20,6 +20,7 @@ import {
 } from "../../../../src/config/piRuntimeBuild";
 import { sha256Hex } from "../../../../src/utils/sha256";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { systemE2ECase } from "../../systemE2ECases";
 import {
   PI_CAPACITY_PHASE_MIN_MS,
   beginPiCapacityProbe,
@@ -56,10 +57,11 @@ function resolveZoteroMajor(): number | undefined {
 }
 
 describe("Pi installed XPI capacity workload", function () {
+  if (readDiagnosticsEnv("ZOTERO_PI_CAPACITY_PROBE") !== "1") return;
   this.timeout(40 * 60 * 1000);
 
-  it("drives the built capacity through installed UI owners", async function () {
-    if (readDiagnosticsEnv("ZOTERO_PI_CAPACITY_PROBE") !== "1") this.skip();
+  // prettier-ignore
+  systemE2ECase("pi-capacity", "PI", "drives the built capacity through installed UI owners", async function () {
     const platform = resolvePlatform();
     const zoteroMajor = resolveZoteroMajor();
     const endpoint = String(

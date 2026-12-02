@@ -1,9 +1,11 @@
 use crate::runtime_contract::{NativeLaunchConfig, current_time_ms};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::cell::RefCell;
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::runtime_deadline::bounded_timeout;
 use crate::runtime_diagnostics::{
@@ -20,8 +22,65 @@ const MAX_REVERSE_HOST_RESPONSE_BODY_BYTES: u64 = 1024 * 1024;
 const MAX_REFERENCE_ARTIFACT_RESPONSE_BODY_BYTES: u64 = 8 * 1024 * 1024;
 static REVERSE_HOST_REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+type EmbeddingCheckpoint = Box<dyn Fn() -> Result<(), String>>;
+
+thread_local! {
+    static EMBEDDING_CHECKPOINT: RefCell<Option<EmbeddingCheckpoint>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_embedding_checkpoint<T>(
+    checkpoint: impl Fn() -> Result<(), String> + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    let previous = EMBEDDING_CHECKPOINT.replace(Some(Box::new(checkpoint)));
+    let result = run();
+    EMBEDDING_CHECKPOINT.replace(previous);
+    result
+}
+
+struct EmbeddingResponse<'a> {
+    stream: &'a mut TcpStream,
+    checkpoint: &'a dyn Fn() -> Result<(), String>,
+    deadline: Instant,
+    next_check: Instant,
+    stopped: Option<String>,
+}
+
+impl Read for EmbeddingResponse<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let now = Instant::now();
+            if now >= self.deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if now >= self.next_check {
+                if let Err(code) = (self.checkpoint)() {
+                    self.stopped = Some(code);
+                    return Err(io::ErrorKind::ConnectionAborted.into());
+                }
+                self.next_check = self.deadline.min(now + Duration::from_millis(200));
+                self.stream.set_read_timeout(Some(self.next_check - now))?;
+            }
+            match self.stream.read(buffer) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue;
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
 fn reverse_host_timeout(capability: &str) -> Duration {
     match capability {
+        "retrieval.embedding.encode" => {
+            synthesis_application::search_execution::QUERY_ENCODING_LIMIT
+        }
         capability if capability.starts_with("library.") => REFERENCE_HOST_READ_TIMEOUT,
         capability if capability.starts_with("delivery.export.") => EXPORT_DELIVERY_TIMEOUT,
         _ => REVERSE_HOST_TIMEOUT,
@@ -60,7 +119,7 @@ fn read_response(
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
                 return Err("reverse_host_response_header_missing".into());
             }
-            Err(_) => return Err("reverse_host_unavailable".into()),
+            Err(error) => return Err(reverse_host_io_error(&error).into()),
         }
         if header.len() as u64 > MAX_REVERSE_HOST_RESPONSE_HEADER_BYTES {
             return Err("reverse_host_response_header_too_large".into());
@@ -72,10 +131,17 @@ fn read_response(
         return Err(if error.kind() == std::io::ErrorKind::UnexpectedEof {
             "reverse_host_response_body_truncated".into()
         } else {
-            "reverse_host_unavailable".into()
+            reverse_host_io_error(&error).into()
         });
     }
     Ok((status, body, header.len() + content_length))
+}
+
+fn reverse_host_io_error(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "operation_timeout",
+        _ => "reverse_host_unavailable",
+    }
 }
 
 fn send_reverse_host_request(
@@ -83,13 +149,15 @@ fn send_reverse_host_request(
     timeout: Duration,
     body: &[u8],
     max_response_body_bytes: u64,
+    embedding: bool,
 ) -> Result<(Value, usize), String> {
+    let deadline = Instant::now() + timeout;
     let address = SocketAddr::V4(SocketAddrV4::new(
         Ipv4Addr::LOCALHOST,
         config.reverse_host.port,
     ));
     let mut stream = TcpStream::connect_timeout(&address, timeout)
-        .map_err(|_| "reverse_host_unavailable".to_owned())?;
+        .map_err(|error| reverse_host_io_error(&error).to_owned())?;
     stream
         .set_read_timeout(Some(timeout))
         .and_then(|_| stream.set_write_timeout(Some(timeout)))
@@ -103,44 +171,85 @@ fn send_reverse_host_request(
     )
     .and_then(|_| stream.write_all(body))
     .and_then(|_| stream.flush())
-    .map_err(|_| "reverse_host_unavailable".to_owned())?;
+    .map_err(|error| reverse_host_io_error(&error).to_owned())?;
     let (status, response_body, response_bytes) =
-        read_response(&mut stream, max_response_body_bytes)?;
-    let response: Value = serde_json::from_slice(&response_body)
-        .map_err(|_| "reverse_host_response_json_invalid".to_owned())?;
-    let object = response
-        .as_object()
-        .filter(|object| object.len() == 2)
-        .ok_or_else(|| "reverse_host_response_envelope_invalid".to_owned())?;
-    if status != 200 || object.get("ok") != Some(&Value::Bool(true)) {
-        let reason = object
-            .get("error")
-            .and_then(Value::as_object)
-            .and_then(|error| {
-                error
-                    .get("details")
-                    .and_then(Value::as_object)
-                    .and_then(|details| details.get("reason"))
-                    .or_else(|| error.get("code"))
-            })
-            .and_then(Value::as_str)
-            .filter(|value| {
-                !value.is_empty()
-                    && value.len() <= 128
-                    && value.bytes().all(|byte| {
-                        byte.is_ascii_lowercase()
-                            || byte.is_ascii_digit()
-                            || b"_.:-".contains(&byte)
-                    })
-            })
-            .unwrap_or("reverse_host_unavailable");
-        return Err(reason.into());
-    }
-    let result = object
-        .get("result")
-        .cloned()
-        .ok_or_else(|| "reverse_host_response_result_missing".to_owned())?;
+        EMBEDDING_CHECKPOINT.with_borrow(|checkpoint| {
+            if let Some(checkpoint) = checkpoint.as_deref().filter(|_| embedding) {
+                let mut reader = EmbeddingResponse {
+                    stream: &mut stream,
+                    checkpoint,
+                    deadline,
+                    next_check: Instant::now(),
+                    stopped: None,
+                };
+                let result = read_response(&mut reader, max_response_body_bytes);
+                return reader.stopped.map_or(result, Err);
+            }
+            read_response(&mut stream, max_response_body_bytes)
+        })?;
+    let result = decode_reverse_host_response(status, &response_body)?;
     Ok((result, response_bytes))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ReverseHostResponse {
+    Success { ok: bool, result: Value },
+    Failure { ok: bool, error: ReverseHostError },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReverseHostError {
+    code: String,
+    #[serde(default)]
+    details: serde_json::Map<String, Value>,
+}
+
+fn decode_reverse_host_envelope(status: u16, body: &[u8]) -> Result<ReverseHostResponse, String> {
+    let response = serde_json::from_slice::<ReverseHostResponse>(body).map_err(|error| {
+        if error.is_syntax() || error.is_eof() {
+            "reverse_host_response_json_invalid".to_owned()
+        } else {
+            "reverse_host_response_envelope_invalid".to_owned()
+        }
+    })?;
+    let valid_identifier = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 128
+            && value.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.:-".contains(&byte)
+            })
+    };
+    let valid = match &response {
+        ReverseHostResponse::Success { ok: true, .. } => status == 200,
+        ReverseHostResponse::Failure { ok: false, error } => {
+            valid_identifier(&error.code)
+                && match error.details.get("reason") {
+                    Some(Value::String(reason)) => valid_identifier(reason),
+                    None => true,
+                    _ => false,
+                }
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(response)
+    } else {
+        Err("reverse_host_response_envelope_invalid".into())
+    }
+}
+
+fn decode_reverse_host_response(status: u16, body: &[u8]) -> Result<Value, String> {
+    match decode_reverse_host_envelope(status, body)? {
+        ReverseHostResponse::Success { result, .. } => Ok(result),
+        ReverseHostResponse::Failure { error, .. } => Err(error
+            .details
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or(&error.code)
+            .to_owned()),
+    }
 }
 
 pub(crate) fn call_reverse_host(
@@ -154,7 +263,15 @@ pub(crate) fn call_reverse_host(
         service_instance_id,
         capability,
         payload,
-        send_reverse_host_request,
+        |config, timeout, body, limit| {
+            send_reverse_host_request(
+                config,
+                timeout,
+                body,
+                limit,
+                capability == "retrieval.embedding.encode",
+            )
+        },
     )
 }
 
@@ -203,8 +320,18 @@ fn call_reverse_host_traced(
         capability,
         "library.artifacts.read" | "library.representative_image.read" | "library.evidence.read"
     );
-    let timeout = bounded_timeout(reverse_host_timeout(capability))?;
-    let max_response_body_bytes = if artifact_read {
+    let mut timeout = bounded_timeout(reverse_host_timeout(capability))?;
+    if capability == "retrieval.embedding.encode" {
+        let deadline = payload["deadlineAtMs"]
+            .as_u64()
+            .ok_or_else(|| "invalid_request".to_owned())?;
+        let remaining = deadline.saturating_sub(now);
+        if remaining == 0 {
+            return Err("operation_timeout".into());
+        }
+        timeout = timeout.min(Duration::from_millis(remaining));
+    }
+    let max_response_body_bytes = if artifact_read || capability == "retrieval.embedding.encode" {
         MAX_REFERENCE_ARTIFACT_RESPONSE_BODY_BYTES
     } else {
         MAX_REVERSE_HOST_RESPONSE_BODY_BYTES
@@ -322,6 +449,132 @@ mod tests {
     use std::sync::Mutex;
 
     static OBSERVATION_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn successful_reverse_envelopes_require_a_present_result_member() {
+        assert_eq!(
+            decode_reverse_host_response(200, br#"{"ok":true,"result":null}"#),
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            decode_reverse_host_response(200, br#"{"ok":true}"#),
+            Err("reverse_host_response_envelope_invalid".into())
+        );
+    }
+
+    #[test]
+    fn reverse_host_error_corpus_uses_the_production_decoder() {
+        let corpus: Value = serde_json::from_str(include_str!(
+            "../../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/corpus/reverse-host.json"
+        )).unwrap();
+        let mut exercised = 0;
+        for case in corpus["cases"].as_array().unwrap() {
+            if case["schemaRef"] != "schemas/reverse-host.schema.json#/$defs/ReverseHostError" {
+                continue;
+            }
+            exercised += 1;
+            let error = &case["value"];
+            let body = serde_json::to_vec(&json!({"ok":false,"error":error})).unwrap();
+            let actual = decode_reverse_host_response(503, &body).unwrap_err();
+            let expected = if case["valid"] == true {
+                error["details"]["reason"]
+                    .as_str()
+                    .or_else(|| error["code"].as_str())
+                    .unwrap()
+            } else {
+                "reverse_host_response_envelope_invalid"
+            };
+            assert_eq!(actual, expected, "{}", case["id"]);
+        }
+        assert!(exercised >= 7);
+        let (Ok(cases_path), Ok(results_path)) = (
+            std::env::var("SYNTHESIS_REVERSE_ERROR_CODEC_CASES"),
+            std::env::var("SYNTHESIS_REVERSE_ERROR_CODEC_RESULTS"),
+        ) else {
+            return;
+        };
+        let cases: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(cases_path).unwrap()).unwrap();
+        assert!(!cases.is_empty());
+        let results: Vec<Value> = cases
+            .iter()
+            .map(|case| {
+                let body = serde_json::to_vec(&json!({"ok":false,"error":case["value"]})).unwrap();
+                let outcome = decode_reverse_host_envelope(503, &body);
+                json!({"id":case["id"],"accepted":outcome.is_ok(),"reason":outcome.err()})
+            })
+            .collect();
+        std::fs::write(results_path, serde_json::to_vec(&results).unwrap()).unwrap();
+        for (case, result) in cases.iter().zip(results) {
+            assert_eq!(
+                result["accepted"], case["valid"],
+                "Reverse error case {}",
+                case["id"]
+            );
+        }
+    }
+
+    #[test]
+    fn reverse_response_rebuilds_the_transported_error_without_projection() {
+        let decode =
+            |value: Value| decode_reverse_host_response(503, &serde_json::to_vec(&value).unwrap());
+        assert_eq!(
+            decode(
+                json!({"ok":false,"error":{"code":"unavailable","details":{"reason":"fixture_unavailable"}}})
+            ),
+            Err("fixture_unavailable".into())
+        );
+        assert_eq!(
+            decode(json!({"ok":false,"error":{"code":"internal"}})),
+            Err("internal".into())
+        );
+        for value in [
+            json!({"ok":false,"error":{}}),
+            json!({"ok":false,"error":{"code":"unavailable","unexpected":true}}),
+            json!({"ok":false,"error":{"code":"unavailable","details":null}}),
+            json!({"ok":false,"error":{"code":"unavailable","details":[]}}),
+            json!({"ok":false,"error":{"code":""}}),
+            json!({"ok":false,"error":{"code":"bad\ncode"}}),
+            json!({"ok":true,"error":{"code":"internal"}}),
+            json!({"ok":false,"result":{}}),
+        ] {
+            assert_eq!(
+                decode(value),
+                Err("reverse_host_response_envelope_invalid".into())
+            );
+        }
+    }
+
+    #[test]
+    fn cancel_during_an_embedding_response_closes_the_host_connection() {
+        use std::net::TcpListener;
+        use std::sync::atomic::AtomicBool;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut config = test_config();
+        config.reverse_host.port = listener.local_addr().unwrap().port();
+        std::thread::scope(|scope| {
+            let host = scope.spawn(|| {
+                let (mut host, _) = listener.accept().unwrap();
+                host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut received = Vec::new();
+                host.read_to_end(&mut received).unwrap();
+                assert!(received.ends_with(b"{}"));
+            });
+            let checked = AtomicBool::new(false);
+            let result = with_embedding_checkpoint(
+                move || {
+                    if checked.swap(true, Ordering::SeqCst) {
+                        return Err("operation_canceled".into());
+                    }
+                    Ok(())
+                },
+                || send_reverse_host_request(&config, Duration::from_secs(1), b"{}", 1024, true),
+            );
+            assert!(matches!(result, Err(code) if code == "operation_canceled"));
+            host.join().unwrap();
+        });
+    }
 
     fn test_config() -> NativeLaunchConfig {
         NativeLaunchConfig {
@@ -535,6 +788,8 @@ mod tests {
                 Duration::from_secs(30 * 60),
             ),
             ("delivery.export.publish_archive", Duration::from_secs(30)),
+            ("retrieval.embedding.encode", Duration::from_secs(90)),
+            ("retrieval.embedding.describe", Duration::from_secs(2)),
             ("webdav.describe", Duration::from_secs(2)),
         ] {
             assert_eq!(reverse_host_timeout(capability), expected, "{capability}");
@@ -553,6 +808,20 @@ mod tests {
             }
             Ok(read)
         }
+    }
+
+    #[test]
+    fn response_read_preserves_socket_timeout() {
+        struct TimedOut;
+        impl Read for TimedOut {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(Error::new(ErrorKind::TimedOut, "synthetic timeout"))
+            }
+        }
+        assert_eq!(
+            read_response(&mut TimedOut, MAX_REVERSE_HOST_RESPONSE_BODY_BYTES),
+            Err("operation_timeout".into())
+        );
     }
 
     #[test]

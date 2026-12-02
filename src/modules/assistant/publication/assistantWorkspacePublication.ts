@@ -48,10 +48,11 @@ import {
   ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS,
   ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS,
   ASSISTANT_WORKSPACE_PUBLICATION_ENVELOPE_KEYS,
-  ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS,
   ASSISTANT_WORKSPACE_PUBLICATION_SCHEMA,
   ASSISTANT_WORKSPACE_TRANSCRIPT_DELTA_KEYS,
   ASSISTANT_WORKSPACE_TRANSCRIPT_SNAPSHOT_KEYS,
+  isAssistantReplySubmission,
+  assistantWorkspacePublicationPayloadKeys,
 } from "../../../shared/assistantWireContract";
 
 import type {
@@ -281,6 +282,10 @@ const ASSISTANT_WORKSPACE_ACTION_DEFINITIONS = {
     scope: "selected-owner",
     payloadKeys: ["permissionRequestId", "outcome", "optionId"],
   },
+  "resolve-elicitation": {
+    scope: "selected-owner",
+    payloadKeys: ["elicitationId", "outcome", "content"],
+  },
   "set-mode": {
     scope: "selected-owner",
     payloadKeys: ["modeId"],
@@ -288,6 +293,10 @@ const ASSISTANT_WORKSPACE_ACTION_DEFINITIONS = {
   "set-model": {
     scope: "selected-owner",
     payloadKeys: ["modelId"],
+  },
+  "set-model-favorite": {
+    scope: "selected-owner",
+    payloadKeys: ["modelId", "favorite"],
   },
   "set-reasoning-effort": {
     scope: "selected-owner",
@@ -538,6 +547,9 @@ export type AssistantWorkspaceOwnerBadges = {
 };
 
 export type AssistantWorkspaceOwnerControl = {
+  replySubmission:
+    | import("../../../shared/assistantWireContract").AssistantReplySubmission
+    | null;
   status: string;
   busy: boolean;
   hint: {
@@ -555,6 +567,9 @@ export type AssistantWorkspaceOwnerControl = {
     message: string | null;
   };
   interaction: AssistantPendingInteraction | null;
+  elicitation?:
+    | import("../../../shared/assistantInteractionContract").AssistantElicitationForm
+    | null;
   connection: {
     status: string;
     sessionAvailable: boolean;
@@ -570,6 +585,7 @@ export type AssistantWorkspaceOwnerControl = {
     required: boolean;
     canAuthenticate: boolean;
     methodId: string | null;
+    methods?: Array<{ id: string; name: string; description?: string }>;
   };
   permissionPolicy: {
     autoApprove: boolean;
@@ -764,7 +780,7 @@ export function projectAssistantWorkspacePermissionRequest(
 
 export type AssistantWorkspaceComposer = {
   reply: {
-    status: "enabled" | "disabled" | "busy" | "cancelling";
+    status: "enabled" | "disabled" | "busy" | "cancelling" | "submitting";
   };
   /**
    * Mode/model/reasoning selectors. Null for sources whose composer has no
@@ -773,7 +789,7 @@ export type AssistantWorkspaceComposer = {
    */
   runtimeOptions: {
     mode: AssistantWorkspaceOptionGroup;
-    model: AssistantWorkspaceOptionGroup;
+    model: AssistantWorkspaceModelOptionGroup;
     reasoningEffort: AssistantWorkspaceOptionGroup;
   } | null;
   /**
@@ -833,6 +849,50 @@ export type AssistantWorkspaceOptionGroup = {
   options: AssistantWorkspaceOption[];
   enabled: boolean;
 };
+
+export type AssistantWorkspaceModelOptionGroup = Omit<
+  AssistantWorkspaceOptionGroup,
+  "options"
+> & {
+  options: Array<
+    AssistantWorkspaceOption & {
+      providerId: string | null;
+      providerLabel: string | null;
+      modelIdentifier: string;
+      favorite: boolean;
+    }
+  >;
+};
+
+export function projectAssistantWorkspaceModelOptionGroup(
+  options:
+    | ReadonlyArray<{
+        id: string;
+        label: string;
+        description?: string | null;
+        providerId?: string;
+        providerLabel?: string;
+        modelIdentifier?: string;
+      }>
+    | undefined,
+  selectedOptionId: string | null | undefined,
+  enabled: boolean,
+  favorites: ReadonlySet<string>,
+): AssistantWorkspaceModelOptionGroup {
+  return {
+    selectedOptionId: selectedOptionId || null,
+    enabled,
+    options: (options || []).map((option) => ({
+      optionId: option.id,
+      label: option.label,
+      description: option.description || null,
+      providerId: option.providerId || null,
+      providerLabel: option.providerLabel || option.providerId || null,
+      modelIdentifier: option.modelIdentifier || option.id,
+      favorite: favorites.has(option.id),
+    })),
+  };
+}
 
 export function projectAssistantWorkspaceOptionGroup(
   options:
@@ -1670,12 +1730,18 @@ function assertPublicationPayloadInvariant(
   }
   assertExactObjectKeys(
     payload,
-    ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS[kind],
+    assistantWorkspacePublicationPayloadKeys(kind, payload),
     `assistant-workspace-${kind}-payload`,
     ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS[kind],
   );
   if (kind === "owner-control") {
     const baseline = payload as AssistantWorkspaceOwnerControl;
+    if (
+      baseline.replySubmission !== null &&
+      !isAssistantReplySubmission(baseline.replySubmission)
+    ) {
+      throw new Error("assistant-workspace-owner-control-reply-submission");
+    }
     assertExactObjectKeys(
       baseline.hint,
       ["kind", "message"],
@@ -1721,7 +1787,12 @@ function assertPublicationPayloadInvariant(
     );
     assertExactObjectKeys(
       baseline.authentication,
-      ["required", "canAuthenticate", "methodId"],
+      [
+        "required",
+        "canAuthenticate",
+        "methodId",
+        ...(Array.isArray(baseline.authentication?.methods) ? ["methods"] : []),
+      ],
       "assistant-workspace-owner-control-authentication",
     );
     assertExactObjectKeys(
@@ -1845,7 +1916,7 @@ function assertPublicationPayloadInvariant(
       "assistant-workspace-composer-reply",
     );
     if (
-      !["enabled", "disabled", "busy", "cancelling"].includes(
+      !["enabled", "disabled", "busy", "cancelling", "submitting"].includes(
         composer.reply.status,
       )
     ) {
@@ -1888,9 +1959,33 @@ function assertPublicationPayloadInvariant(
         for (const option of group.options) {
           assertExactObjectKeys(
             option,
-            ["optionId", "label", "description"],
+            group === composer.runtimeOptions.model
+              ? [
+                  "optionId",
+                  "label",
+                  "description",
+                  "providerId",
+                  "providerLabel",
+                  "modelIdentifier",
+                  "favorite",
+                ]
+              : ["optionId", "label", "description"],
             "assistant-workspace-option",
           );
+          if (group === composer.runtimeOptions.model) {
+            const model =
+              option as AssistantWorkspaceModelOptionGroup["options"][number];
+            if (
+              typeof model.favorite !== "boolean" ||
+              typeof model.modelIdentifier !== "string" ||
+              (model.providerId !== null &&
+                typeof model.providerId !== "string") ||
+              (model.providerLabel !== null &&
+                typeof model.providerLabel !== "string")
+            ) {
+              throw new Error("assistant-workspace-model-option-invalid");
+            }
+          }
         }
       }
     }

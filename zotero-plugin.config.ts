@@ -2,10 +2,15 @@ import { defineConfig } from "zotero-plugin-scaffold";
 import type { Plugin } from "esbuild";
 import path from "node:path";
 import { promises as fs } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import pkg from "./package.json";
 import { assertPluginHostBridgeAssets } from "./scripts/host-bridge/check-plugin-host-bridge-assets";
-import { patchGeneratedZoteroTestRunner } from "./scripts/patch-zotero-test-runner";
+import {
+  patchGeneratedZoteroTestRunner,
+  preserveZoteroStartupBudget,
+} from "./scripts/patch-zotero-test-runner";
 import { stageDirectSynthesisBundle } from "./scripts/run-zotero-direct";
+import { profileSpan } from "./scripts/test-profile";
 import {
   dashboardSynthesisSidecarRegionElisionPlugin,
   runtimeDiagnosticsSideEffectsPlugin,
@@ -18,6 +23,7 @@ import {
   SYNTHESIS_SIDECAR_DIAGNOSTICS_ENABLED,
   WORKSPACE_PUBLICATION_WIRE_ASSERT_ENABLED,
 } from "./src/modules/debugMode";
+import { LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION } from "./src/modules/literatureArtifactMigration/definition";
 import {
   materializeCommittedSeed,
   readFixtureRegistry,
@@ -144,6 +150,7 @@ export const ZOTERO_TEST_FIRST_RUN_PREFS = {
 export const SYSTEM_E2E_EVENT_URL_ENV = "ZOTERO_SYSTEM_E2E_EVENT_URL";
 export const SYSTEM_E2E_EVENT_URL_PREF =
   "extensions.zotero-agents.test.systemE2EEventUrl";
+export const SYSTEM_E2E_LITERATURE_MIGRATION_MARKER_PREF = `${pkg.config.prefsPrefix}.literatureMigrationOnboardingMarkerJson`;
 
 /**
  * The System E2E runner also writes this preference into the runner page, but
@@ -156,7 +163,16 @@ export function resolveSystemE2ETestPrefs(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const eventUrl = String(env[SYSTEM_E2E_EVENT_URL_ENV] || "").trim();
-  return eventUrl ? { [SYSTEM_E2E_EVENT_URL_PREF]: eventUrl } : {};
+  return eventUrl
+    ? {
+        [SYSTEM_E2E_EVENT_URL_PREF]: eventUrl,
+        [SYSTEM_E2E_LITERATURE_MIGRATION_MARKER_PREF]: JSON.stringify({
+          addonVersion: pkg.version,
+          definitionVersion: LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
+          libraryId: 1,
+        }),
+      }
+    : {};
 }
 
 export const ZOTERO_TEST_HEADLESS_ENV = "ZOTERO_TEST_HEADLESS";
@@ -217,6 +233,34 @@ export function applyZoteroTestHeadlessEnvironment(
   env.MOZ_HEADLESS_WIDTH ??= ZOTERO_TEST_HEADLESS_WIDTH;
   env.MOZ_HEADLESS_HEIGHT ??= ZOTERO_TEST_HEADLESS_HEIGHT;
   return env;
+}
+
+function quoteForPosixShell(value: string) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Keep scaffold's unread stderr pipe from blocking the Zotero main thread. */
+export function resolveZoteroStderrDrainLauncher(args: {
+  binPath: string;
+  root: string;
+  platform: NodeJS.Platform;
+}): string | undefined {
+  if (args.platform === "win32") return undefined;
+  const launcherPath = path.resolve(
+    args.root,
+    ".scaffold/zotero-stderr-drain.sh",
+  );
+  if (path.resolve(args.binPath) === launcherPath) return undefined;
+  const logPath = path.resolve(args.root, ".scaffold/zotero-stderr.log");
+  mkdirSync(path.dirname(launcherPath), { recursive: true });
+  writeFileSync(logPath, "");
+  writeFileSync(
+    launcherPath,
+    `#!/bin/sh\nexec ${quoteForPosixShell(args.binPath)} "$@" 2>>${quoteForPosixShell(logPath)}\n`,
+    { mode: 0o755 },
+  );
+  chmodSync(launcherPath, 0o755);
+  return launcherPath;
 }
 
 const ZOTERO_TEST_ENTRIES = {
@@ -285,7 +329,9 @@ export function shouldStageDirectSynthesisBundle(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   return (
-    domain === "e2e" && env.ZOTERO_COMPAT_PREBUILT_ARTIFACTS?.trim() !== "1"
+    domain === "e2e" &&
+    env.ZOTERO_COMPAT_PREBUILT_ARTIFACTS?.trim() !== "1" &&
+    env.ZOTERO_TEST_BUILD_PREPARED !== "1"
   );
 }
 
@@ -384,6 +430,10 @@ export async function stageZoteroE2EFixture(
   const env = options.env || process.env;
   const testRoot = path.resolve(options.testRoot || ".scaffold/test");
   if (domain !== "e2e") return;
+  const { stageWorkflowCapture } =
+    await import("./scripts/system-e2e/workflowCapture");
+  const workflowMode = env.ZOTERO_WORKFLOW_E2E_MODE || "offline";
+  if (workflowMode !== "offline") await stageWorkflowCapture({ testRoot, env });
   const resumeRoot = String(env.ZOTERO_SYSTEM_E2E_RESUME_ROOT || "").trim();
   if (resumeRoot) {
     await Promise.all(
@@ -423,6 +473,8 @@ export async function stageZoteroE2EFixture(
   };
   if (!goldSelected) {
     const fixture = await materializeScenarioBaseline();
+    if (workflowMode === "offline")
+      await stageWorkflowCapture({ testRoot, env });
     return { kind: "committed-seed" as const, fixture: fixture.identity };
   }
   if (!dataSource) {
@@ -441,6 +493,7 @@ export async function stageZoteroE2EFixture(
     ].map((target) => fs.rm(target, { recursive: true, force: true })),
   );
   await materializeScenarioBaseline();
+  if (workflowMode === "offline") await stageWorkflowCapture({ testRoot, env });
   if (profileSource) {
     await fs.cp(profileSource, path.join(testRoot, "profile"), {
       recursive: true,
@@ -659,13 +712,20 @@ export default defineConfig({
         target: "firefox115",
         outfile: distFile("addon/content/workers/runtime-file-range-worker.js"),
       },
+      {
+        entryPoints: ["src/workers/noteImageWorker.ts"],
+        bundle: true,
+        target: "firefox115",
+        outfile: ".scaffold/build/addon/content/workers/note-image-worker.js",
+      },
     ],
   },
 
   test: {
     entries: TEST_ENTRIES,
     headless: resolveZoteroTestDisplayMode().needsXvfb,
-    startupDelay: TEST_DOMAIN === "e2e" ? 30_000 : 100,
+    // Poll readiness immediately; the generated bootstrap retains the 40s budget.
+    startupDelay: 100,
     // ZoteroPane opens https://www.zotero.org/start through Zotero.launchURL()
     // (i.e. the system default browser) whenever `extensions.zotero.firstRun2`
     // is true at startup, and only clears the flag afterwards. Every test run
@@ -675,18 +735,83 @@ export default defineConfig({
     prefs: {
       ...ZOTERO_TEST_FIRST_RUN_PREFS,
       ...resolveSystemE2ETestPrefs(),
+      ...(process.env.ZOTERO_WORKFLOW_E2E_MODE === "live"
+        ? {
+            [`${pkg.config.prefsPrefix}.contentFeedChannel`]:
+              process.env.ZOTERO_TEST_CONTENT_CHANNEL || "dev",
+            "extensions.zotero.sync.autoSync": false,
+            "app.update.auto": false,
+            "app.update.enabled": false,
+          }
+        : {}),
     },
     waitForPlugin: `() => Zotero.${pkg.config.addonInstance}.data.initialized`,
     hooks: {
-      "test:init": stageZoteroE2EFixture,
-      "test:prebuild": async () => {
-        if (shouldStageDirectSynthesisBundle()) {
-          stageDirectSynthesisBundle(path.resolve(".scaffold/build/addon"));
-        }
-      },
-      "test:bundleTests": async () => {
-        await patchGeneratedZoteroTestRunner();
-      },
+      "test:init": () =>
+        profileSpan(
+          "test:init",
+          async () => {
+            // Config loading resolves .env before this hook runs.
+            const binPath = String(
+              process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH || "",
+            ).trim();
+            if (binPath) {
+              process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH =
+                resolveZoteroStderrDrainLauncher({
+                  binPath,
+                  root: process.cwd(),
+                  platform: process.platform,
+                }) || binPath;
+            }
+            await profileSpan("fixture stage", stageZoteroE2EFixture, {
+              kind: "prepare",
+            });
+          },
+          { kind: "hook" },
+        ),
+      "test:prebuild": () =>
+        profileSpan(
+          "test:prebuild",
+          async () => {
+            if (shouldStageDirectSynthesisBundle()) {
+              await profileSpan(
+                "synthesis bundle stage",
+                async () =>
+                  stageDirectSynthesisBundle(
+                    path.resolve(".scaffold/build/addon"),
+                  ),
+                { kind: "prepare" },
+              );
+            }
+          },
+          { kind: "hook" },
+        ),
+      "test:bundleTests": (ctx) =>
+        profileSpan(
+          "test:bundleTests",
+          async () => {
+            await patchGeneratedZoteroTestRunner();
+            await preserveZoteroStartupBudget();
+            if (TEST_DOMAIN === "e2e") {
+              // Content-process actors must live in the profile's sandbox-readable extension tree.
+              const runtimeDist = path.resolve(
+                ".scaffold/test/profile/extensions/system-e2e-plugin",
+              );
+              await profileSpan(
+                "runtime addon copy",
+                () =>
+                  fs.cp(
+                    path.join(ctx.dist, "addon"),
+                    path.join(runtimeDist, "addon"),
+                    { recursive: true },
+                  ),
+                { kind: "prepare" },
+              );
+              ctx.dist = runtimeDist;
+            }
+          },
+          { kind: "hook" },
+        ),
     },
   },
 

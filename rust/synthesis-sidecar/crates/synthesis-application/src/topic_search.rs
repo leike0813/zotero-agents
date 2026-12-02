@@ -11,11 +11,14 @@ use crate::topic::TopicApplication;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::time::{Duration, Instant};
-use synthesis_canonical_store::{CanonicalTopicSearchMember, CanonicalTopicView};
+use synthesis_canonical_store::{
+    CanonicalTopicSearchMember, CanonicalTopicSearchSnapshot, CanonicalTopicView,
+};
 use synthesis_protocol::topic_artifact_sections;
 
 /// Canonical candidates one pass may read. A larger current root reports a
@@ -28,13 +31,11 @@ const MAX_MATCH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MATCH_FIELDS: usize = 20_000;
 const MAX_ROUNDS: usize = 8;
 const CURSOR_LIFETIME: Duration = Duration::from_secs(60);
-const MAX_QUERY_UTF16: usize = 4_096;
-const MAX_CURSOR_UTF16: usize = 4_096;
-// The shared schema counts string bounds in UTF-16 code units, so the same
-// measure is used here; a code-point count would admit identities the
-// TypeScript rebuilders reject.
-const MAX_TOPIC_ID_UTF16: usize = 256;
-const MAX_SECTION_UTF16: usize = 128;
+const MAX_QUERY_LENGTH: usize = 4_096;
+const MAX_CURSOR_LENGTH: usize = 4_096;
+// JSON Schema string bounds count Unicode code points.
+const MAX_TOPIC_ID_LENGTH: usize = 256;
+const MAX_SECTION_LENGTH: usize = 128;
 const MAX_ISSUES: usize = 8;
 const MAX_AFFECTED: usize = 1_000_000;
 const MAX_RESULTS: usize = 100;
@@ -58,6 +59,12 @@ impl TopicSearchRequest {
     /// Rebuild a request from its wire value. Canonical section names, bounded
     /// paging, and a non-blank query are settled before any canonical read.
     pub fn from_value(value: Value) -> Result<Self, String> {
+        let request = Self::decode_value(value)?;
+        request.validate_paging()?;
+        Ok(request)
+    }
+
+    fn decode_value(value: Value) -> Result<Self, String> {
         if value
             .as_object()
             .is_none_or(|object| object.values().any(Value::is_null))
@@ -66,17 +73,29 @@ impl TopicSearchRequest {
         }
         let request: Self =
             serde_json::from_value(value).map_err(|_| "invalid_request".to_owned())?;
-        request.validate()?;
+        request.validate_structure()?;
         Ok(request)
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_structure()?;
+        self.validate_paging()
+    }
+
+    fn validate_paging(&self) -> Result<(), String> {
+        if self.limit.unwrap_or(25) > self.max_results.unwrap_or(100) {
+            return Err("invalid_request".into());
+        }
+        Ok(())
+    }
+
+    fn validate_structure(&self) -> Result<(), String> {
         if self.query.trim().is_empty()
-            || self.query.encode_utf16().count() > MAX_QUERY_UTF16
+            || self.query.chars().count() > MAX_QUERY_LENGTH
             || self.limit.is_some_and(|limit| limit == 0 || limit > 100)
             || self.max_results.is_some_and(|max| max == 0 || max > 500)
             || self.cursor.as_ref().is_some_and(|cursor| {
-                cursor.is_empty() || cursor.encode_utf16().count() > MAX_CURSOR_UTF16
+                cursor.is_empty() || cursor.chars().count() > MAX_CURSOR_LENGTH
             })
             || self.sections.as_ref().is_some_and(|sections| {
                 sections.is_empty()
@@ -86,7 +105,6 @@ impl TopicSearchRequest {
                         .any(|section| !is_canonical_section(section))
                     || has_duplicates(sections)
             })
-            || self.limit.unwrap_or(25) > self.max_results.unwrap_or(100)
         {
             return Err("invalid_request".into());
         }
@@ -106,6 +124,8 @@ pub enum TopicSearchStatus {
 #[serde(rename_all = "lowercase")]
 pub enum TopicSearchMethod {
     Lexical,
+    Vector,
+    Hybrid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +177,8 @@ pub struct TopicSearchSectionCoverage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TopicSearchCoverage {
     pub kind: TopicSearchCoverageKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector: Option<crate::retrieval::VectorCoverage>,
     pub sections: Vec<TopicSearchSectionCoverage>,
 }
 
@@ -188,6 +210,8 @@ pub struct TopicSearchResult {
 struct TopicSearchRound {
     request_basis: String,
     membership_hash: String,
+    method: TopicSearchMethod,
+    publication: Option<String>,
     results: Vec<TopicSearchMatch>,
     coverage: TopicSearchCoverage,
     issues: Vec<TopicSearchIssue>,
@@ -226,20 +250,41 @@ impl ScanBudget {
     }
 }
 
+impl TopicSearchRequest {
+    /// Page size for one response.
+    fn page_limit(&self) -> usize {
+        self.limit.unwrap_or(25)
+    }
+
+    /// Result cap for the whole round before fusion adds semantic candidates.
+    fn result_cap(&self) -> usize {
+        self.max_results.unwrap_or(100)
+    }
+}
+
 impl TopicApplication {
+    pub fn invalidate_search_rounds(&self) -> Result<(), String> {
+        self.search_rounds
+            .lock()
+            .map_err(|_| "search_unavailable".to_owned())?
+            .rounds
+            .clear();
+        Ok(())
+    }
+
     /// Search canonical Topic content. `checkpoint` is the caller's bounded
     /// execution gate; exhausting it degrades the round to `limited` instead
     /// of publishing results for a scope that was never fully scanned.
     pub fn search(
         &self,
         request: TopicSearchRequest,
-        checkpoint: &dyn Fn() -> Result<(), String>,
+        checkpoint: &(dyn Fn() -> Result<(), String> + Sync),
     ) -> Result<TopicSearchResult, String> {
         request.validate()?;
         let query = LexicalQuery::new(&request.query).map_err(|_| "invalid_request".to_owned())?;
         let scope = section_scope(request.sections.as_deref());
-        let limit = request.limit.unwrap_or(25);
-        let max_results = request.max_results.unwrap_or(100);
+        let limit = request.page_limit();
+        let max_results = request.result_cap();
         let request_basis = hash(&json!({
             "algorithm":"lexical-topic-v1",
             "query":request.query,
@@ -248,87 +293,116 @@ impl TopicApplication {
         }));
         match request.cursor {
             Some(cursor) => self.continue_round(&cursor, &request_basis, limit, checkpoint),
-            None => self.start_round(
-                &query,
-                &scope,
-                limit,
-                max_results,
-                &request_basis,
-                checkpoint,
-            ),
+            None => self.start_round(&request, &query, &scope, &request_basis, checkpoint),
         }
     }
 
     fn start_round(
         &self,
+        request: &TopicSearchRequest,
         query: &LexicalQuery,
         scope: &[String],
-        limit: usize,
-        max_results: usize,
         request_basis: &str,
-        checkpoint: &dyn Fn() -> Result<(), String>,
+        checkpoint: &(dyn Fn() -> Result<(), String> + Sync),
     ) -> Result<TopicSearchResult, String> {
+        let limit = request.page_limit();
+        let max_results = request.result_cap();
         checkpoint()?;
-        let snapshot = match self
-            .canonical
-            .search_topics(MAX_SEARCH_CANDIDATES, MAX_SEARCH_BYTES)
-        {
-            Ok(snapshot) => snapshot,
-            Err(_) => return Ok(unavailable(scope)),
-        };
-        let mut issues = Vec::new();
-        let mut budget = ScanBudget::default();
-        let mut candidates = Vec::new();
-        if !snapshot.complete {
-            // The owner could not read the whole current root. The candidates
-            // it did read are still searched and returned as verified matches;
-            // the round simply cannot claim a complete scope or a cursor.
-            add_issue(&mut issues, TopicSearchIssueCode::ScanBudgetExhausted);
-        }
-        for member in &snapshot.members {
-            if let Err(code) = checkpoint() {
-                if code != "operation_timeout" {
-                    return Err(code);
-                }
+        let lexical = || {
+            let snapshot = self
+                .canonical
+                .search_topics(MAX_SEARCH_CANDIDATES, MAX_SEARCH_BYTES)
+                .map_err(|_| "topic_snapshot_unavailable".to_owned())?;
+            let mut issues = Vec::new();
+            let mut budget = ScanBudget::default();
+            let mut candidates = Vec::new();
+            if !snapshot.complete {
+                // The owner could not read the whole current root. The candidates
+                // it did read are still searched and returned as verified matches;
+                // the round simply cannot claim a complete scope or a cursor.
                 add_issue(&mut issues, TopicSearchIssueCode::ScanBudgetExhausted);
-                break;
             }
-            match member {
-                CanonicalTopicSearchMember::Ready { topic_id, view, .. } => {
-                    if topic_id.is_empty() || topic_id.encode_utf16().count() > MAX_TOPIC_ID_UTF16 {
-                        add_issue(&mut issues, TopicSearchIssueCode::InvalidSource);
-                        continue;
+            for member in &snapshot.members {
+                if let Err(code) = crate::search_execution::checkpoint(checkpoint) {
+                    if code != "operation_timeout" {
+                        return Err(code);
                     }
-                    match scan_topic(query, scope, topic_id.as_str(), view, &mut budget) {
-                        Ok(Some(candidate)) => candidates.push(candidate),
-                        Ok(None) => {}
-                        Err(()) => {
+                    add_issue(&mut issues, TopicSearchIssueCode::ScanBudgetExhausted);
+                    break;
+                }
+                match member {
+                    CanonicalTopicSearchMember::Ready { topic_id, view, .. } => {
+                        if topic_id.is_empty() || topic_id.chars().count() > MAX_TOPIC_ID_LENGTH {
+                            add_issue(&mut issues, TopicSearchIssueCode::InvalidSource);
+                            continue;
+                        }
+                        match scan_topic(query, scope, topic_id.as_str(), view, &mut budget) {
+                            Ok(Some(candidate)) => candidates.push(candidate),
+                            Ok(None) => {}
+                            Err(()) => {
+                                add_issue(&mut issues, TopicSearchIssueCode::ScanBudgetExhausted);
+                                break;
+                            }
+                        }
+                    }
+                    CanonicalTopicSearchMember::Unavailable { code, .. } => {
+                        if code == "canonical_search_budget_exhausted" {
                             add_issue(&mut issues, TopicSearchIssueCode::ScanBudgetExhausted);
                             break;
                         }
+                        add_issue(&mut issues, issue_code_for(code.as_str()));
                     }
-                }
-                CanonicalTopicSearchMember::Unavailable { code, .. } => {
-                    if code == "canonical_search_budget_exhausted" {
-                        add_issue(&mut issues, TopicSearchIssueCode::ScanBudgetExhausted);
-                        break;
-                    }
-                    add_issue(&mut issues, issue_code_for(code.as_str()));
                 }
             }
-        }
-        candidates.sort_by(|left, right| {
-            compare_matches(
-                &left.matched,
-                left.field_priority,
-                &left.topic_id,
-                &right.matched,
-                right.field_priority,
-                &right.topic_id,
-            )
-        });
+            candidates.sort_by(|left, right| {
+                compare_matches(
+                    &left.matched,
+                    left.field_priority,
+                    &left.topic_id,
+                    &right.matched,
+                    right.field_priority,
+                    &right.topic_id,
+                )
+            });
+            Ok((snapshot, candidates, issues))
+        };
+        let execution = match self.retrieval.as_ref() {
+            Some(retrieval) => crate::search_execution::overlap(lexical, || {
+                retrieval.query_with_checkpoint(
+                    json!({
+                        "query": request.query,
+                        "includeTopics": true,
+                        "libraryIds": Vec::<u64>::new(),
+                        "sourceKinds": Vec::<String>::new(),
+                        "sections": scope,
+                        "maxResults": max_results.min(MAX_RESULTS),
+                    }),
+                    checkpoint,
+                )
+            })
+            .map(|(lexical, outcome)| (lexical, Some(outcome))),
+            None => {
+                crate::search_execution::within(crate::search_execution::LEXICAL_LIMIT, lexical)
+                    .map(|lexical| (lexical, None))
+            }
+        };
+        let ((snapshot, mut candidates, mut issues), outcome) = match execution {
+            Ok(result) => result,
+            Err(code) if code == "topic_snapshot_unavailable" => return Ok(unavailable(scope)),
+            Err(code) => return Err(code),
+        };
+        let snapshot_facts = topic_snapshot_facts(&snapshot);
+        let (method, publication, vector_coverage) = self.fuse_topic_retrieval(
+            &mut candidates,
+            &snapshot_facts,
+            scope,
+            &mut issues,
+            outcome,
+            checkpoint,
+        )?;
         // The basis is complete when the current root was fully enumerated and
-        // every candidate in it was read; only such a round may be continued.
+        // every candidate in it was read, and the optional enhancement reported
+        // no failure. Only such a round may be continued or claim an exact total.
         let basis_complete = snapshot.complete && issues.is_empty();
         if candidates.len() > max_results {
             candidates.truncate(max_results);
@@ -345,11 +419,14 @@ impl TopicApplication {
                 match_reasons: candidate.match_reasons,
             })
             .collect::<Vec<_>>();
-        let coverage = section_coverage(scope, complete);
+        let mut coverage = section_coverage(scope, complete);
+        coverage.vector = vector_coverage;
         let total = complete.then_some(results.len());
         let round = TopicSearchRound {
             request_basis: request_basis.to_owned(),
             membership_hash: snapshot.membership_hash,
+            method,
+            publication,
             results,
             coverage,
             issues,
@@ -362,6 +439,241 @@ impl TopicApplication {
         let id = (round.results.len() > limit && basis_complete)
             .then(|| self.freeze_round(round.clone()));
         self.page(&round, id.as_deref(), 0, limit)
+    }
+
+    /// Equal-weight RRF (k=60) fusion of the lexical Topic candidates with the
+    /// scoped semantic candidates for the same query. Vector-only Topics are
+    /// admitted from the current canonical snapshot, while lexical matches
+    /// retain their field facts. Returns the
+    /// executed method, publication bound to the round, and vector coverage.
+    fn fuse_topic_retrieval(
+        &self,
+        candidates: &mut Vec<TopicCandidate>,
+        snapshot_facts: &BTreeMap<String, (String, String)>,
+        scope: &[String],
+        issues: &mut Vec<TopicSearchIssue>,
+        outcome: Option<Result<crate::retrieval::RetrievalQueryOutcome, String>>,
+        checkpoint: &dyn Fn() -> Result<(), String>,
+    ) -> Result<
+        (
+            TopicSearchMethod,
+            Option<String>,
+            Option<crate::retrieval::VectorCoverage>,
+        ),
+        String,
+    > {
+        let (Some(retrieval), Some(outcome)) = (self.retrieval.as_ref(), outcome) else {
+            return Ok((TopicSearchMethod::Lexical, None, None));
+        };
+        // An unconfigured or explicitly disabled enhancement is not a failure:
+        // the round stays a plain lexical round and reports no issue, so an
+        // install that never enabled retrieval keeps its completed lexical
+        // result. A configured enhancement (ready, paused or missing) reports
+        // its failures.
+        if outcome.as_ref().is_err_and(|code| {
+            code == "embedding_disabled"
+                || (matches!(
+                    code.as_str(),
+                    "retrieval_index_missing" | "retrieval_index_paused"
+                ) && !retrieval.embedding_enabled())
+        }) {
+            let coverage = crate::retrieval::VectorCoverage::failure("embedding_disabled");
+            return Ok((TopicSearchMethod::Lexical, None, Some(coverage)));
+        }
+        // Freeze the publication basis the round was fused against. The basis
+        // is opaque; a continuation only compares it and never encodes again.
+        // One semantic pass over the active publication, scoped to this round's
+        // snapshot Topics and the requested sections. The whole outcome is kept:
+        // a limited or failed enhancement is reported through the shared issue
+        // codes instead of silently degrading to lexical, and it can neither be
+        // continued nor claim an exact total. The cancellable form keeps the
+        // caller's execution gate and any truncation.
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(code)
+                if crate::search_execution::is_timeout(&code)
+                    || matches!(
+                        code.as_str(),
+                        "query_encoding_timeout" | "vector_scoring_timeout"
+                    ) =>
+            {
+                let coverage = crate::retrieval::VectorCoverage::failure(&code);
+                // The round degrades to a partial result exactly like an
+                // exhausted scan: it is reported and never continued.
+                add_issue(issues, TopicSearchIssueCode::ScanBudgetExhausted);
+                return Ok((TopicSearchMethod::Lexical, None, Some(coverage)));
+            }
+            Err(code)
+                if !matches!(
+                    code.as_str(),
+                    "operation_canceled"
+                        | "operation_cancelled"
+                        | "invalid_request"
+                        | "basis_mismatch"
+                ) =>
+            {
+                let coverage = crate::retrieval::VectorCoverage::failure(&code);
+                add_issue(issues, TopicSearchIssueCode::VectorUnavailable);
+                return Ok((TopicSearchMethod::Lexical, None, Some(coverage)));
+            }
+            // Cancellation and unexpected failures stay visible to the caller.
+            Err(code) => return Err(code),
+        };
+        let mut vector_coverage = crate::retrieval::VectorCoverage::searched(&outcome);
+        if outcome.limited {
+            // The semantic candidate set was capped, so the union cannot claim
+            // the whole requested scope.
+            add_issue(issues, TopicSearchIssueCode::ResultBudgetExhausted);
+        }
+        for shared in &outcome.issues {
+            add_issue_count(
+                issues,
+                topic_issue_code_from_shared(shared["code"].as_str().unwrap_or_default()),
+                shared["affectedCount"].as_u64().unwrap_or(1) as usize,
+            );
+        }
+        // Only Topic fragments participate; item evidence never becomes a Topic
+        // result. A hit whose path id, content version, section or range no
+        // longer matches the current snapshot is stale: it is reported and its
+        // published group is suspended so the next maintenance pass replaces it
+        // instead of serving stale vectors.
+        let mut hits = Vec::new();
+        let verification =
+            crate::search_execution::phase(crate::search_execution::VECTOR_PHASE_LIMIT);
+        for fragment in outcome.results {
+            let Some(topic) = fragment.topic else {
+                continue;
+            };
+            match crate::search_execution::checkpoint(checkpoint) {
+                Ok(()) => {}
+                Err(code) if crate::search_execution::is_timeout(&code) => {
+                    vector_coverage = crate::retrieval::VectorCoverage::verification_failure(
+                        "source_verification_timeout",
+                    );
+                    add_issue(issues, TopicSearchIssueCode::ScanBudgetExhausted);
+                    break;
+                }
+                Err(code) => return Err(code),
+            }
+            let source: Value =
+                serde_json::from_str(&fragment.source_json).map_err(|_| "invalid_source")?;
+            let verification = if snapshot_facts.contains_key(&topic.topic_id)
+                && !topic_hit_is_current(&topic, &fragment.source_version, snapshot_facts, scope)
+            {
+                Err("source_changed".into())
+            } else {
+                retrieval
+                    .topic_excerpt(
+                        &source,
+                        &fragment.source_version,
+                        fragment.range_start,
+                        fragment.range_end,
+                    )
+                    .map(|_| ())
+            };
+            if let Err(code) = verification {
+                vector_coverage = crate::retrieval::VectorCoverage::verification_failure(&code);
+                add_issue(issues, topic_issue_code_from_shared(&code));
+                if code == "source_changed" {
+                    let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                }
+                continue;
+            }
+            hits.push((topic, fragment.score));
+        }
+        drop(verification);
+        if hits.is_empty() {
+            return Ok((TopicSearchMethod::Lexical, None, Some(vector_coverage)));
+        }
+        let publication = Some(
+            retrieval
+                .publication_basis_for(Some(&outcome.publication))?
+                .ok_or("basis_mismatch")?,
+        );
+        let lexical_empty = candidates.is_empty();
+        let vector = hits
+            .iter()
+            .map(|(topic, score)| (topic.topic_id.clone(), *score))
+            .collect::<Vec<_>>();
+        let significance = candidates
+            .iter()
+            .map(|candidate| (candidate.matched.clone(), candidate.field_priority))
+            .collect::<Vec<_>>();
+        let ranks = crate::evidence_search::dense_ranks(&significance, |left, right| {
+            compare_matches(&left.0, left.1, "", &right.0, right.1, "") == Ordering::Equal
+        });
+        let lexical = candidates
+            .iter()
+            .zip(ranks)
+            .map(|(candidate, rank)| (candidate.topic_id.clone(), rank))
+            .collect::<Vec<_>>();
+        let order = crate::evidence_search::fuse_library_result_order(&lexical, &vector);
+        // Union: a Topic already matched lexically gains the semantic reason and
+        // the semantic best sections; a Topic matched only semantically enters
+        // with the canonical section facts the vector hit reports.
+        let mut vector_sections: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (topic, _) in &hits {
+            vector_sections
+                .entry(topic.topic_id.clone())
+                .or_default()
+                .insert(topic.section.clone());
+        }
+        let mut by_id = std::mem::take(candidates)
+            .into_iter()
+            .map(|candidate| (candidate.topic_id.clone(), candidate))
+            .collect::<BTreeMap<_, _>>();
+        for (topic_id, sections) in &vector_sections {
+            match by_id.get_mut(topic_id) {
+                Some(candidate) => {
+                    if !candidate
+                        .match_reasons
+                        .iter()
+                        .any(|reason| reason == "semantic")
+                    {
+                        candidate.match_reasons.push("semantic".to_owned());
+                    }
+                    for section in sections {
+                        if !candidate.matched_sections.contains(section) {
+                            candidate.matched_sections.push(section.clone());
+                        }
+                    }
+                    candidate.matched_sections.sort();
+                    candidate.matched_sections.dedup();
+                }
+                None => {
+                    let mut matched_sections = sections.iter().cloned().collect::<Vec<_>>();
+                    matched_sections.sort();
+                    by_id.insert(
+                        topic_id.clone(),
+                        TopicCandidate {
+                            topic_id: topic_id.clone(),
+                            matched: LexicalMatch {
+                                coverage: 0,
+                                phrase: false,
+                                ranges: Vec::new(),
+                            },
+                            field_priority: usize::MAX,
+                            matched_sections,
+                            match_reasons: vec!["semantic".to_owned()],
+                        },
+                    );
+                }
+            }
+        }
+        let mut reordered = Vec::with_capacity(by_id.len());
+        for topic_id in order {
+            if let Some(candidate) = by_id.remove(&topic_id) {
+                reordered.push(candidate);
+            }
+        }
+        reordered.extend(by_id.into_values());
+        *candidates = reordered;
+        let method = if lexical_empty {
+            TopicSearchMethod::Vector
+        } else {
+            TopicSearchMethod::Hybrid
+        };
+        Ok((method, publication, Some(vector_coverage)))
     }
 
     fn continue_round(
@@ -405,6 +717,19 @@ impl TopicApplication {
             .map_err(|_| "search_cursor_stale".to_owned())?;
         if !current.complete || current.membership_hash != round.membership_hash {
             return Err("search_cursor_stale".into());
+        }
+        // An enhanced round additionally binds the retrieval publication it was
+        // fused against. The current publication is read from state without
+        // encoding anything, so a continuation never reissues embedding work.
+        if let Some(bound) = &round.publication {
+            let current = self
+                .retrieval
+                .as_ref()
+                .and_then(|retrieval| retrieval.publication_basis().ok())
+                .flatten();
+            if current.as_ref() != Some(bound) {
+                return Err("search_cursor_stale".into());
+            }
         }
         self.page(&round, Some(id), offset, limit)
     }
@@ -463,7 +788,7 @@ impl TopicApplication {
             } else {
                 TopicSearchStatus::Limited
             },
-            method: TopicSearchMethod::Lexical,
+            method: round.method,
             coverage: round.coverage.clone(),
             issues: round.issues.clone(),
             next_cursor: has_more.then(|| format!("{}:{end}", id.unwrap_or_default())),
@@ -603,6 +928,20 @@ fn structural_field(name: &str) -> bool {
     )
 }
 
+pub(crate) fn retrieval_section_text<'a>(
+    view: &'a CanonicalTopicView,
+    key: &str,
+) -> Result<std::borrow::Cow<'a, str>, String> {
+    if let Some(text) = view.markdown.get(key) {
+        return Ok(text.as_str().into());
+    }
+    let value = view.sections.get(key).ok_or("source_changed")?;
+    let mut fields = Vec::new();
+    collect_searchable(value, key, &mut fields, &mut ScanBudget::default())
+        .map_err(|_| "scan_budget_exhausted")?;
+    Ok(fields.join("\n").into())
+}
+
 fn collect_searchable(
     value: &Value,
     field: &str,
@@ -635,6 +974,43 @@ fn collect_searchable(
 
 /// Section scope in canonical order, so ranking, coverage, and request
 /// validation all read the one inventory the protocol schema declares.
+/// Identity of every Topic in one coherent scan: `topic_id -> (path_id,
+/// content_hash)`. A semantic hit must match all three to enter the round.
+fn topic_snapshot_facts(
+    snapshot: &CanonicalTopicSearchSnapshot,
+) -> BTreeMap<String, (String, String)> {
+    snapshot
+        .members
+        .iter()
+        .filter_map(|member| match member {
+            CanonicalTopicSearchMember::Ready {
+                topic_id,
+                path_id,
+                content_hash,
+                ..
+            } => Some((topic_id.clone(), (path_id.clone(), content_hash.clone()))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A semantic Topic hit is current only when its Topic is in this round's
+/// snapshot, its `path_id` and content version match that snapshot exactly, and
+/// its section is inside the requested scope.
+fn topic_hit_is_current(
+    topic: &crate::retrieval::RetrievalTopicRef,
+    source_version: &str,
+    snapshot_facts: &BTreeMap<String, (String, String)>,
+    scope: &[String],
+) -> bool {
+    let Some((path_id, content_hash)) = snapshot_facts.get(&topic.topic_id) else {
+        return false;
+    };
+    path_id == &topic.path_id
+        && content_hash == source_version
+        && scope.iter().any(|section| section == &topic.section)
+}
+
 fn section_scope(requested: Option<&[String]>) -> Vec<String> {
     let canonical = topic_artifact_sections();
     match requested {
@@ -671,6 +1047,7 @@ fn section_coverage(scope: &[String], complete: bool) -> TopicSearchCoverage {
         TopicSearchWorkStatus::Limited
     };
     TopicSearchCoverage {
+        vector: None,
         kind: TopicSearchCoverageKind::Topic,
         sections: scope
             .iter()
@@ -688,6 +1065,7 @@ fn unavailable(scope: &[String]) -> TopicSearchResult {
         status: TopicSearchStatus::Unavailable,
         method: TopicSearchMethod::Lexical,
         coverage: TopicSearchCoverage {
+            vector: None,
             kind: TopicSearchCoverageKind::Topic,
             sections: scope
                 .iter()
@@ -724,20 +1102,43 @@ fn issue_code_for(code: &str) -> TopicSearchIssueCode {
 }
 
 fn add_issue(issues: &mut Vec<TopicSearchIssue>, code: TopicSearchIssueCode) {
+    add_issue_count(issues, code, 1);
+}
+
+fn add_issue_count(issues: &mut Vec<TopicSearchIssue>, code: TopicSearchIssueCode, count: usize) {
+    let count = count.clamp(1, MAX_AFFECTED);
     if let Some(issue) = issues.iter_mut().find(|issue| issue.code == code) {
-        issue.affected_count = (issue.affected_count + 1).min(MAX_AFFECTED);
+        issue.affected_count = issue.affected_count.saturating_add(count).min(MAX_AFFECTED);
     } else if issues.len() < MAX_ISSUES {
         issues.push(TopicSearchIssue {
             code,
             source_kind: None,
-            affected_count: 1,
+            affected_count: count,
         });
+    }
+}
+
+/// The shared retrieval issue vocabulary mapped onto the Topic search
+/// vocabulary. A Topic-owned failure is never attributable to a library source
+/// kind, so the shared sourceKind is dropped and the closed code is kept.
+fn topic_issue_code_from_shared(code: &str) -> TopicSearchIssueCode {
+    match code {
+        "source_unavailable" => TopicSearchIssueCode::SourceUnavailable,
+        "source_changed" => TopicSearchIssueCode::SourceChanged,
+        "source_read_failed" => TopicSearchIssueCode::SourceReadFailed,
+        "scan_budget_exhausted" | "vector_scoring_timeout" => {
+            TopicSearchIssueCode::ScanBudgetExhausted
+        }
+        "passage_budget_exhausted" => TopicSearchIssueCode::PassageBudgetExhausted,
+        "result_budget_exhausted" => TopicSearchIssueCode::ResultBudgetExhausted,
+        "vector_unavailable" => TopicSearchIssueCode::VectorUnavailable,
+        _ => TopicSearchIssueCode::InvalidSource,
     }
 }
 
 fn is_canonical_section(section: &str) -> bool {
     !section.is_empty()
-        && section.encode_utf16().count() <= MAX_SECTION_UTF16
+        && section.chars().count() <= MAX_SECTION_LENGTH
         && topic_artifact_sections().iter().any(|name| name == section)
 }
 
@@ -765,9 +1166,10 @@ fn valid_topic_result(result: &TopicSearchResult) -> bool {
         || result.issues.len() > MAX_ISSUES
         || result.total.is_some_and(|total| total > MAX_TOTAL)
         || result.has_more != result.next_cursor.is_some()
-        || result.next_cursor.as_ref().is_some_and(|cursor| {
-            cursor.is_empty() || cursor.encode_utf16().count() > MAX_CURSOR_UTF16
-        })
+        || result
+            .next_cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.is_empty() || cursor.chars().count() > MAX_CURSOR_LENGTH)
         || result.coverage.kind != TopicSearchCoverageKind::Topic
         || result.coverage.sections.is_empty()
         || result.coverage.sections.len() > topic_artifact_sections().len()
@@ -794,7 +1196,7 @@ fn valid_topic_result(result: &TopicSearchResult) -> bool {
     let mut identities = BTreeSet::new();
     result.results.iter().all(|found| {
         let unique_identity = !found.topic_id.is_empty()
-            && found.topic_id.encode_utf16().count() <= MAX_TOPIC_ID_UTF16
+            && found.topic_id.chars().count() <= MAX_TOPIC_ID_LENGTH
             && identities.insert(found.topic_id.clone());
         let unique_sections = !found.matched_sections.is_empty()
             && found.matched_sections.len() <= topic_artifact_sections().len()
@@ -804,11 +1206,10 @@ fn valid_topic_result(result: &TopicSearchResult) -> bool {
                 .all(|section| is_canonical_section(section))
             && !has_duplicates(&found.matched_sections);
         let reasons = !found.match_reasons.is_empty()
-            && found.match_reasons.len() <= 2
-            && found
-                .match_reasons
-                .iter()
-                .all(|reason| matches!(reason.as_str(), "query_terms" | "exact_phrase"))
+            && found.match_reasons.len() <= 3
+            && found.match_reasons.iter().all(|reason| {
+                matches!(reason.as_str(), "query_terms" | "exact_phrase" | "semantic")
+            })
             && !has_duplicates(&found.match_reasons);
         unique_identity && unique_sections && reasons
     })
@@ -817,6 +1218,34 @@ fn valid_topic_result(result: &TopicSearchResult) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_requests_use_the_production_topic_search_decoder() {
+        let (Ok(cases_path), Ok(results_path)) = (
+            std::env::var("SYNTHESIS_TOPIC_SEARCH_CODEC_CASES"),
+            std::env::var("SYNTHESIS_TOPIC_SEARCH_CODEC_RESULTS"),
+        ) else {
+            return;
+        };
+        let cases: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(cases_path).unwrap()).unwrap();
+        assert!(!cases.is_empty());
+        let results: Vec<Value> = cases
+            .iter()
+            .map(|case| {
+                let outcome = TopicSearchRequest::decode_value(case["value"]["args"][0].clone());
+                json!({"id":case["id"],"accepted":outcome.is_ok(),"reason":outcome.err()})
+            })
+            .collect();
+        std::fs::write(results_path, serde_json::to_vec(&results).unwrap()).unwrap();
+        for (case, result) in cases.iter().zip(results) {
+            assert_eq!(
+                result["accepted"], case["valid"],
+                "Topic search case {}",
+                case["id"]
+            );
+        }
+    }
     use crate::ports::{
         CanonicalStorePort, DisabledStructuredArtifact, RepositoryPort, TopicCanonicalPort,
     };
@@ -828,10 +1257,108 @@ mod tests {
     use synthesis_repository::{Repository, RepositoryIdentity};
     use synthesis_test_support::TestRoot;
 
+    /// Empty library sources: Topic-only retrieval never reads item evidence.
+    struct TopicOnlySources;
+
+    impl crate::evidence_search::EvidenceSourcePort for TopicOnlySources {
+        fn list_sources(&self, request: Value) -> Result<Value, String> {
+            Ok(json!({
+                "scope": request["scope"].clone(),
+                "descriptors": [],
+                "issues": [],
+                "hasMore": false,
+                "nextCursor": null,
+            }))
+        }
+
+        fn read_source(&self, _request: Value) -> Result<Value, String> {
+            Ok(json!({"outcome": "source_unavailable"}))
+        }
+    }
+
+    /// Configured enhancement whose encoder is unavailable.
+    struct UnavailableEmbeddings;
+
+    impl crate::retrieval::RetrievalEmbeddingPort for UnavailableEmbeddings {
+        fn describe(&self) -> Result<Value, String> {
+            Ok(json!({"enabled": true, "identity": null}))
+        }
+
+        fn encode(&self, _request: Value) -> Result<Value, String> {
+            Err("unavailable".to_owned())
+        }
+    }
+
+    /// Deterministic two-axis encoder for Topic-only retrieval fixtures. The
+    /// query points at the last Topic's marker; every other document points on
+    /// the orthogonal axis. The marker deliberately shares no lexical token
+    /// with the query.
+    struct SemanticEmbeddings {
+        query_error: Mutex<Option<String>>,
+    }
+
+    impl SemanticEmbeddings {
+        fn new() -> Self {
+            Self {
+                query_error: Mutex::new(None),
+            }
+        }
+
+        fn fail_queries(&self, code: &str) {
+            *self.query_error.lock().expect("query error") = Some(code.to_owned());
+        }
+    }
+
+    impl crate::retrieval::RetrievalEmbeddingPort for SemanticEmbeddings {
+        fn describe(&self) -> Result<Value, String> {
+            Ok(json!({
+                "enabled": true,
+                "identity": {
+                    "modelId": "topic-semantic-test",
+                    "dimensions": 2,
+                    "queryPrefix": "",
+                    "documentPrefix": ""
+                }
+            }))
+        }
+
+        fn encode(&self, request: Value) -> Result<Value, String> {
+            if request["purpose"] == "query" {
+                if let Some(code) = self.query_error.lock().expect("query error").clone() {
+                    return Err(code);
+                }
+            }
+            let purpose = request["purpose"].as_str().unwrap_or_default();
+            let vectors = request["inputs"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|input| {
+                    if purpose == "query"
+                        || input
+                            .as_str()
+                            .is_some_and(|text| text.contains("archive marker"))
+                    {
+                        json!([1.0, 0.0])
+                    } else {
+                        json!([0.0, 1.0])
+                    }
+                })
+                .collect::<Vec<_>>();
+            Ok(json!({"identity": request["identity"].clone(), "vectors": vectors}))
+        }
+    }
+
     struct Fixture {
         application: TopicApplication,
         store: Arc<Mutex<CanonicalStore>>,
         _root: TestRoot,
+    }
+
+    struct SemanticFixture {
+        search: Fixture,
+        embeddings: Arc<SemanticEmbeddings>,
     }
 
     fn fixture(label: &str) -> Fixture {
@@ -854,8 +1381,9 @@ mod tests {
             )
             .expect("canonical"),
         ));
+        let repository_port = Arc::new(RepositoryPort::new(Arc::new(Mutex::new(repository))));
         let application = TopicApplication::with_factories(
-            Arc::new(RepositoryPort::new(Arc::new(Mutex::new(repository)))),
+            repository_port.clone(),
             Arc::new(CanonicalStorePort::new(Arc::clone(&store))),
             Arc::new(DisabledStructuredArtifact),
             Arc::new(|| "2026-10-05T00:00:00.000Z".into()),
@@ -866,6 +1394,128 @@ mod tests {
             store,
             _root: root,
         }
+    }
+
+    fn fixture_with_disabled_enhancement(label: &str) -> Fixture {
+        let root = TestRoot::new(&format!("synthesis-topic-search-{label}"));
+        let repository = Repository::open(
+            root.path(),
+            RepositoryIdentity {
+                profile_id: "profile:search".into(),
+                data_root_id: "data:search".into(),
+            },
+        )
+        .expect("repository");
+        let store = Arc::new(Mutex::new(
+            CanonicalStore::open(
+                root.path(),
+                CanonicalIdentity {
+                    profile_id: "profile:search".into(),
+                    data_root_id: "data:search".into(),
+                },
+            )
+            .expect("canonical"),
+        ));
+        let repository_port = Arc::new(RepositoryPort::new(Arc::new(Mutex::new(repository))));
+        let retrieval = Arc::new(crate::retrieval::RetrievalApplication::new(
+            Arc::clone(&repository_port),
+            Arc::new(TopicOnlySources),
+            Arc::new(UnavailableEmbeddings),
+            Arc::new(CanonicalStorePort::new(Arc::clone(&store))),
+        ));
+        let application = TopicApplication::with_factories(
+            repository_port.clone(),
+            Arc::new(CanonicalStorePort::new(Arc::clone(&store))),
+            Arc::new(DisabledStructuredArtifact),
+            Arc::new(|| "2026-10-05T00:00:00.000Z".into()),
+            Arc::new(|topic_id| format!("operation:{topic_id}")),
+        )
+        .with_retrieval(retrieval);
+        Fixture {
+            application,
+            store,
+            _root: root,
+        }
+    }
+
+    fn fixture_with_semantic_retrieval(label: &str) -> SemanticFixture {
+        let root = TestRoot::new(&format!("synthesis-topic-search-{label}"));
+        let repository = Repository::open(
+            root.path(),
+            RepositoryIdentity {
+                profile_id: "profile:search".into(),
+                data_root_id: "data:search".into(),
+            },
+        )
+        .expect("repository");
+        let store = Arc::new(Mutex::new(
+            CanonicalStore::open(
+                root.path(),
+                CanonicalIdentity {
+                    profile_id: "profile:search".into(),
+                    data_root_id: "data:search".into(),
+                },
+            )
+            .expect("canonical"),
+        ));
+        let repository_port = Arc::new(RepositoryPort::new(Arc::new(Mutex::new(repository))));
+        let embeddings = Arc::new(SemanticEmbeddings::new());
+        let retrieval = Arc::new(crate::retrieval::RetrievalApplication::new(
+            Arc::clone(&repository_port),
+            Arc::new(TopicOnlySources),
+            embeddings.clone(),
+            Arc::new(CanonicalStorePort::new(Arc::clone(&store))),
+        ));
+        let application = TopicApplication::with_factories(
+            repository_port.clone(),
+            Arc::new(CanonicalStorePort::new(Arc::clone(&store))),
+            Arc::new(DisabledStructuredArtifact),
+            Arc::new(|| "2026-10-05T00:00:00.000Z".into()),
+            Arc::new(|topic_id| format!("operation:{topic_id}")),
+        )
+        .with_retrieval(Arc::clone(&retrieval));
+        let search = Fixture {
+            application,
+            store,
+            _root: root,
+        };
+        let mut ids = (0..=MAX_SEARCH_CANDIDATES)
+            .map(|i| format!("case-{i:03}"))
+            .collect::<Vec<_>>();
+        ids.sort_by_key(|id| synthesis_canonical_store::canonical_topic_path_id(id).unwrap());
+        for (i, id) in ids.iter().enumerate() {
+            let text = if i == MAX_SEARCH_CANDIDATES {
+                "archive marker"
+            } else {
+                "unrelated"
+            };
+            promote_with_markdown(
+                &search,
+                id,
+                &[("summary", json!({"text":text}))],
+                &[("synthesis.md", text)],
+            );
+        }
+        retrieval
+            .maintain(
+                "build",
+                json!({
+                    "identity": {
+                        "modelId": "topic-semantic-test",
+                        "dimensions": 2,
+                        "queryPrefix": "",
+                        "documentPrefix": ""
+                    },
+                    "scope": {
+                        "libraryIds": [],
+                        "sourceKinds": ["metadata"],
+                        "includeTopics": true
+                    }
+                }),
+                &|| Ok(()),
+            )
+            .expect("retrieval build");
+        SemanticFixture { search, embeddings }
     }
 
     fn promote(fixture: &Fixture, topic_id: &str, sections: &[(&str, Value)]) -> CanonicalBasis {
@@ -887,9 +1537,32 @@ mod tests {
         sections: &[(&str, Value)],
         expected: Option<CanonicalBasis>,
     ) -> CanonicalBasis {
+        promote_draft(fixture, topic_id, sections, &[], expected)
+    }
+
+    fn promote_with_markdown(
+        fixture: &Fixture,
+        topic_id: &str,
+        sections: &[(&str, Value)],
+        markdown: &[(&str, &str)],
+    ) -> CanonicalBasis {
+        promote_draft(fixture, topic_id, sections, markdown, None)
+    }
+
+    fn promote_draft(
+        fixture: &Fixture,
+        topic_id: &str,
+        sections: &[(&str, Value)],
+        markdown: &[(&str, &str)],
+        expected: Option<CanonicalBasis>,
+    ) -> CanonicalBasis {
         let sections = sections
             .iter()
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let markdown = markdown
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect::<BTreeMap<_, _>>();
         let manifest = json!({
             "schema":"synthesis.topic_analysis_manifest",
@@ -913,7 +1586,7 @@ mod tests {
                 "data":{"topic_id":topic_id},
             }),
             sections,
-            markdown: BTreeMap::new(),
+            markdown,
         })
         .expect("prepare");
         let basis = prepared.view().basis;
@@ -998,6 +1671,47 @@ mod tests {
         assert_eq!(found.topic_id, "topic:alpha");
         assert_eq!(found.matched_sections, vec!["topic"]);
         assert_eq!(found.match_reasons, vec!["exact_phrase"]);
+    }
+
+    #[test]
+    fn semantic_search_finds_topic_beyond_lexical_scan() {
+        let fixture = fixture_with_semantic_retrieval("beyond-scan");
+        let request =
+            json!({"query":"needle","sections":["synthesis_report"],"maxResults":1,"limit":1});
+        let result = searched(&fixture.search, request.clone());
+        assert_eq!(
+            result.results[0].topic_id,
+            (0..=MAX_SEARCH_CANDIDATES)
+                .map(|i| format!("case-{i:03}"))
+                .max_by_key(|id| synthesis_canonical_store::canonical_topic_path_id(id).unwrap())
+                .unwrap()
+        );
+        assert_eq!(result.method, TopicSearchMethod::Vector);
+        let explorer = fixture.search.application.retrieval.as_ref().unwrap();
+        let run_search = || {
+            explorer.explore(
+                json!({"operation":"search","target":"topic","query":"归档标记","limit":1}),
+                &|| Ok(()),
+            )
+        };
+        let page = run_search().expect("Workbench Topic search");
+        assert_eq!(page["rows"][0]["topicId"], result.results[0].topic_id);
+        assert!(
+            page["rows"][0]["preview"]
+                .as_str()
+                .unwrap()
+                .contains("archive marker")
+        );
+        fixture.embeddings.fail_queries("service_unavailable");
+        assert_eq!(run_search().unwrap_err(), "service_unavailable");
+        let result = searched(&fixture.search, request);
+        assert_eq!(result.method, TopicSearchMethod::Lexical);
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|i| i.code == TopicSearchIssueCode::VectorUnavailable)
+        );
     }
 
     #[test]
@@ -1764,6 +2478,17 @@ mod tests {
         });
         assert!(validate_topic_search_result(&covered));
 
+        // The semantic methods the private retrieval route may report are
+        // admitted; an unknown method is still rejected.
+        for method in ["vector", "hybrid"] {
+            let mut semantic = covered.clone();
+            semantic["method"] = json!(method);
+            assert!(
+                validate_topic_search_result(&semantic),
+                "semantic method {method} must validate"
+            );
+        }
+
         for rejected in [
             json!({ "results": [], "status": "completed", "method": "lexical",
                 "coverage": {"kind":"library","sources":{
@@ -1780,7 +2505,7 @@ mod tests {
                 "coverage": {"kind":"topic","sections":[{"section":"topic","status":"complete"}]},
                 "issues": [], "nextCursor": null, "hasMore": false, "total": 1 }),
             json!({ "results": [{ "topicId":"topic:energy","matchedSections":["topic"],"matchReasons":["query_terms"] }],
-                "status": "completed", "method": "vector",
+                "status": "completed", "method": "semantic",
                 "coverage": {"kind":"topic","sections":[{"section":"topic","status":"complete"}]},
                 "issues": [], "nextCursor": null, "hasMore": false, "total": 1 }),
             json!({ "results": [], "status": "completed", "method": "lexical",
@@ -1793,5 +2518,77 @@ mod tests {
         ] {
             assert!(!validate_topic_search_result(&rejected), "{rejected}");
         }
+    }
+
+    #[test]
+    fn a_semantic_topic_hit_must_match_the_current_snapshot_and_scope() {
+        let facts = BTreeMap::from([(
+            "topic:energy".to_owned(),
+            ("topic:energy".to_owned(), "h1".to_owned()),
+        )]);
+        let scope = vec!["topic".to_owned()];
+        let hit = |path: &str, section: &str| crate::retrieval::RetrievalTopicRef {
+            topic_id: "topic:energy".to_owned(),
+            path_id: path.to_owned(),
+            section: section.to_owned(),
+        };
+        assert!(topic_hit_is_current(
+            &hit("topic:energy", "topic"),
+            "h1",
+            &facts,
+            &scope
+        ));
+        assert!(!topic_hit_is_current(
+            &hit("topic:renamed", "topic"),
+            "h1",
+            &facts,
+            &scope
+        ));
+        assert!(!topic_hit_is_current(
+            &hit("topic:energy", "topic"),
+            "h2",
+            &facts,
+            &scope
+        ));
+        assert!(!topic_hit_is_current(
+            &hit("topic:energy", "claims"),
+            "h1",
+            &facts,
+            &scope
+        ));
+        assert!(!topic_hit_is_current(
+            &hit("topic:absent", "topic"),
+            "h1",
+            &facts,
+            &scope
+        ));
+    }
+
+    #[test]
+    fn an_unavailable_enhancement_is_reported_without_an_exact_total() {
+        let fixture = fixture_with_disabled_enhancement("enhancement-unavailable");
+        promote(
+            &fixture,
+            "topic:wind",
+            &[("summary", json!({"text":"offshore wind report"}))],
+        );
+        let result = searched(&fixture, json!({"query":"wind"}));
+        // The lexical kernel still answers, but the degraded enhancement is
+        // reported and the round can neither claim an exact total nor continue.
+        assert_eq!(result.method, TopicSearchMethod::Lexical);
+        assert_eq!(result.status, TopicSearchStatus::Limited);
+        assert_eq!(result.total, None);
+        assert_eq!(result.results.len(), 1);
+        assert_eq!(result.next_cursor, None);
+        assert!(result.issues.iter().any(|issue| issue.code
+            == TopicSearchIssueCode::VectorUnavailable
+            && issue.source_kind.is_none()));
+        assert!(
+            result
+                .coverage
+                .sections
+                .iter()
+                .all(|section| section.status == TopicSearchWorkStatus::Limited)
+        );
     }
 }
