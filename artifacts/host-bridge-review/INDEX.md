@@ -1,14 +1,14 @@
 # Host Bridge 中文审阅镜像
 
-生成时间：2026-11-22T10:08:30.336Z
+生成时间：2026-12-02T07:26:56.249Z
 
 本目录按发布面所有权保存中文译文；继承内容只在其所有者目录出现一次。有效组成由下表的继承链和文件数表达。
 
 | 发布面 | 类型 | 继承链 | 自有文件 | 继承文件 | 有效文件 |
 | --- | --- | --- | ---: | ---: | ---: |
-| `zotero-bridge-cli` | `minimum-core` | `zotero-bridge-cli` | 148 | 0 | 148 |
-| `zotero-library-agent` | `generic-agent` | `zotero-bridge-cli` → `zotero-library-agent` | 13 | 148 | 161 |
-| `zotero-librarian` | `hosted-agent` | `zotero-bridge-cli` → `zotero-library-agent` → `zotero-librarian` | 6 | 161 | 167 |
+| `zotero-bridge-cli` | `minimum-core` | `zotero-bridge-cli` | 152 | 0 | 152 |
+| `zotero-library-agent` | `generic-agent` | `zotero-bridge-cli` → `zotero-library-agent` | 13 | 152 | 165 |
+| `zotero-librarian` | `hosted-agent` | `zotero-bridge-cli` → `zotero-library-agent` → `zotero-librarian` | 6 | 165 | 171 |
 
 ## zotero-bridge-cli
 
@@ -148,6 +148,10 @@
 - [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/agent-run.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/agent-run.md): 准备一个自有 agent workflow handoff bundle
 - [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/defaults.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/defaults.md): 显示保存的 workflow provider profile 候选
 - [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/describe.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/describe.md): 描述 workflow 选择与 workflow 选项
+- [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/acquire.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/acquire.md): 读取分配的步骤及其输入、输出契约
+- [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/get-submission.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/get-submission.md): 读取当前提交的回执
+- [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/report-failure.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/report-failure.md): 报告本次执行失败
+- [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/submit-result.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/execution/submit-result.md): 向 Host 提交结果并持久保存
 - [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/list.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/list.md): 列出已加载的 workflow
 - [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/profile/describe.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/profile/describe.md): 描述一个后端的 provider profile 契约
 - [zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/profile/list.md](zotero-bridge-cli/skills/zotero-bridge-cli/references/commands/workflow/profile/list.md): 列出已配置的 backend provider profiles

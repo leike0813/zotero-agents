@@ -146,6 +146,7 @@ Do not dispatch both analysis and synthesis over an unresolved candidate set mer
 - Never expose credentials, bearer tokens, local database paths, or private attachment contents in the task result.
 - Do not treat workflow termination as proof that expected Products, artifacts, item changes, or synthesis state exist.
 - Do not pass a local path where a file handle, Product ID, workflow artifact, Zotero ref, or run handle is required.
+- For a finite assignment received with an execution reference, acquire the selected step before interpreting a research request. Confirm its library scope, input versions, requested Skill and expected artifacts. If the selection or intended effect exceeds the current request, stop and seek a user decision. Cite the Host submission receipt when reporting delivery and identify any remaining user action.
 - Do not monitor a self-owned `agentRunId` through the Zotero-managed run plane or use a `workflowRunId` for agent apply-back.
 - Do not model `submissionId`, `queueId`, and `workflowRunId` as aliases. A native queued submission is monitored through its submission projection; only an admitted unit with a real run handle enters the Zotero-managed run plane.
 - Do not create a coordinator-owned workflow queue, reservation table, replay loop, or unattended batch scheduler. The coordinator may choose an explicitly bounded concurrency value for the current authorized submission, while Zotero owns pending-unit ordering, admission, and pending cancellation.

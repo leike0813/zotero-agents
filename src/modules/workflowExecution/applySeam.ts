@@ -33,6 +33,7 @@ import {
 } from "../acp/skillRun/acpSkillRunActions";
 
 type RunResultLike = {
+  workflowExecutionRef?: string;
   status?: string;
   backendStatus?: string;
   bundleBytes?: Uint8Array;
@@ -632,6 +633,66 @@ export async function runWorkflowApplySeam(
       continue;
     }
 
+    if (
+      result.workflowExecutionRef &&
+      !result.sequence &&
+      !aggregateRequestIndexes.has(i)
+    ) {
+      const {
+        getHostBridgeAgentRunRecord,
+        getExpiredHostBridgeAgentRunRecord,
+      } =
+        await import("../hostBridge/workflow/hostBridgeWorkflowAgentRunStore");
+      const { getWorkflowExecutionReceiptForRecovery } =
+        await import("./workflowAgentExecution");
+      const ref = result.workflowExecutionRef;
+      const runId = ref.split("/")[0];
+      const assignment =
+        getHostBridgeAgentRunRecord(runId) ??
+        getExpiredHostBridgeAgentRunRecord(runId);
+      const owned =
+        assignment?.workflowId === args.runState.workflow.manifest.id &&
+        assignment.requests.some(
+          (r) =>
+            r.executionRef === ref &&
+            r.managedAcp?.effect === "workflow" &&
+            r.managedAcp.requestId === result.requestId,
+        );
+      const receipt = owned && getWorkflowExecutionReceiptForRecovery(ref);
+      const state =
+        receipt && receipt.status === "succeeded" ? "succeeded" : "failed";
+      markAcpSkillRunApplyResult({ requestId: result.requestId, state });
+      await detachAcpSkillRunControllerAfterApplyResult({
+        requestId: result.requestId,
+        state,
+      });
+      if (state === "succeeded" && receipt) {
+        succeeded++;
+        jobOutcomes.push({
+          index: i,
+          taskLabel,
+          jobId: job.id,
+          requestId: result.requestId,
+          succeeded: true,
+          terminalState: "succeeded",
+          structuredApplyResult: { submissionId: receipt.submissionId },
+        });
+      } else {
+        failed++;
+        const reason =
+          "Workflow execution has no successful apply receipt for this request";
+        failureReasons.push(`job-${i}: ${reason}`);
+        jobOutcomes.push({
+          index: i,
+          taskLabel,
+          jobId: job.id,
+          requestId: result.requestId,
+          succeeded: false,
+          reason,
+        });
+      }
+      continue;
+    }
     if (aggregateRequestIndexes.has(i)) {
       resolved.appendRuntimeLog({
         level: "info",

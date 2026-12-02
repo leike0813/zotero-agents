@@ -1344,6 +1344,8 @@ pub struct WorkflowArgs {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum WorkflowCommand {
+    /// Work on a Host-assigned workflow execution attempt.
+    Execution(WorkflowExecutionArgs),
     #[command(
         about = "List loaded workflows",
         long_about = "Call GET /bridge/v2/workflows. This read-only command returns workflow ids, labels, providers, and input metadata."
@@ -1792,6 +1794,47 @@ pub struct WorkflowAgentResultValidateArgs {
         help = "Agent result directory or ZIP"
     )]
     pub result: PathBuf,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct WorkflowExecutionArgs {
+    #[command(subcommand)]
+    pub command: WorkflowExecutionCommand,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct WorkflowExecutionRefArgs {
+    /// Execution reference supplied by the Host.
+    pub execution_ref: String,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct WorkflowExecutionSubmitArgs {
+    pub execution_ref: String,
+    /// Business JSON or a managed file reference, inline, @file or stdin (-).
+    #[arg(long)]
+    pub result: String,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct WorkflowExecutionFailureArgs {
+    pub execution_ref: String,
+    #[arg(long)]
+    pub reason: String,
+    #[arg(long)]
+    pub details: Option<String>,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum WorkflowExecutionCommand {
+    /// Read the assigned step and its input and output contracts.
+    Acquire(WorkflowExecutionRefArgs),
+    /// Submit a result to the Host for durable custody.
+    SubmitResult(WorkflowExecutionSubmitArgs),
+    /// Read the current submission receipt.
+    GetSubmission(WorkflowExecutionRefArgs),
+    /// Report a failure in this attempt.
+    ReportFailure(WorkflowExecutionFailureArgs),
 }
 
 #[derive(Debug, Clone, Args)]
@@ -2395,7 +2438,7 @@ mod tests {
         RunWorkflowCommand, SkillRunCommand, SurfaceCommand, SynthesisCacheCommand,
         SynthesisCommand, SynthesisIndexCommand, TopicsCommand, WorkflowAgentBundleCommand,
         WorkflowAgentResultCommand, WorkflowCommand, WorkflowProfileCommand, WorkflowQueueCommand,
-        WorkflowSubmissionCommand,
+        WorkflowSubmissionCommand, WorkflowExecutionCommand,
     };
 
     #[test]
@@ -3709,6 +3752,118 @@ mod tests {
             },
             _ => panic!("expected workflow command"),
         }
+    }
+
+    #[test]
+    fn parses_workflow_execution_commands() {
+        let acquired = Cli::parse_from([
+            "zotero-bridge",
+            "workflow",
+            "execution",
+            "acquire",
+            "agent-run-1/req-001",
+        ]);
+        match acquired.command {
+            Command::Workflow(args) => match args.command {
+                WorkflowCommand::Execution(args) => match args.command {
+                    WorkflowExecutionCommand::Acquire(input) => {
+                        assert_eq!(input.execution_ref, "agent-run-1/req-001");
+                    }
+                    _ => panic!("expected workflow execution acquire"),
+                },
+                _ => panic!("expected workflow execution"),
+            },
+            _ => panic!("expected workflow command"),
+        }
+
+        let submitted = Cli::parse_from([
+            "zotero-bridge",
+            "workflow",
+            "execution",
+            "submit-result",
+            "agent-run-1/req-001",
+            "--result",
+            r#"{"status":"ok"}"#,
+        ]);
+        match submitted.command {
+            Command::Workflow(args) => match args.command {
+                WorkflowCommand::Execution(args) => match args.command {
+                    WorkflowExecutionCommand::SubmitResult(input) => {
+                        assert_eq!(input.execution_ref, "agent-run-1/req-001");
+                        assert_eq!(input.result, r#"{"status":"ok"}"#);
+                    }
+                    _ => panic!("expected workflow execution submit-result"),
+                },
+                _ => panic!("expected workflow execution"),
+            },
+            _ => panic!("expected workflow command"),
+        }
+
+        let looked_up = Cli::parse_from([
+            "zotero-bridge",
+            "workflow",
+            "execution",
+            "get-submission",
+            "agent-run-1/req-001",
+        ]);
+        match looked_up.command {
+            Command::Workflow(args) => match args.command {
+                WorkflowCommand::Execution(args) => match args.command {
+                    WorkflowExecutionCommand::GetSubmission(input) => {
+                        assert_eq!(input.execution_ref, "agent-run-1/req-001");
+                    }
+                    _ => panic!("expected workflow execution get-submission"),
+                },
+                _ => panic!("expected workflow execution"),
+            },
+            _ => panic!("expected workflow command"),
+        }
+
+        let reported = Cli::parse_from([
+            "zotero-bridge",
+            "workflow",
+            "execution",
+            "report-failure",
+            "agent-run-1/req-001",
+            "--reason",
+            "backend failed",
+            "--details",
+            r#"{"stage":"input"}"#,
+        ]);
+        match reported.command {
+            Command::Workflow(args) => match args.command {
+                WorkflowCommand::Execution(args) => match args.command {
+                    WorkflowExecutionCommand::ReportFailure(input) => {
+                        assert_eq!(input.execution_ref, "agent-run-1/req-001");
+                        assert_eq!(input.reason, "backend failed");
+                        assert_eq!(input.details.as_deref(), Some(r#"{"stage":"input"}"#));
+                    }
+                    _ => panic!("expected workflow execution report-failure"),
+                },
+                _ => panic!("expected workflow execution"),
+            },
+            _ => panic!("expected workflow command"),
+        }
+    }
+
+    #[test]
+    fn requires_workflow_execution_business_arguments() {
+        assert!(Cli::try_parse_from([
+            "zotero-bridge",
+            "workflow",
+            "execution",
+            "submit-result",
+            "agent-run-1/req-001",
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "zotero-bridge",
+            "workflow",
+            "execution",
+            "report-failure",
+            "agent-run-1/req-001",
+        ])
+        .is_err());
     }
 
     #[test]

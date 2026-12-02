@@ -164,6 +164,12 @@ zotero-bridge workflow agent-run [--endpoint <ENDPOINT>] [--operation-id <ID>] [
     "contents": {
       "type": "object"
     },
+    "executionRefs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "expiresAt": {
       "type": "string"
     },
@@ -223,9 +229,9 @@ zotero-bridge workflow agent-run --selection '[{"key":"ABC12345","libraryId":1}]
 ```json
 {
   "approvalContract": {
-    "kind": "none",
-    "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
-    "timing": "none"
+    "kind": "conditional",
+    "scope": "Assigning work to an external connection requires explicit approval in Zotero for the selected workflow and items.",
+    "timing": "before-command"
   },
   "arguments": [
     {
@@ -382,6 +388,13 @@ zotero-bridge workflow agent-run --selection '[{"key":"ABC12345","libraryId":1}]
       "direction": "produce",
       "handle": "agentRequestId",
       "lifetime": "response",
+      "required": false
+    },
+    {
+      "condition": "Returned for assigned execution steps; the handoff contains the complete list.",
+      "direction": "produce",
+      "handle": "executionRef",
+      "lifetime": "caller-owned",
       "required": false
     },
     {
@@ -552,6 +565,12 @@ zotero-bridge workflow agent-run --selection '[{"key":"ABC12345","libraryId":1}]
       "contents": {
         "type": "object"
       },
+      "executionRefs": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "expiresAt": {
         "type": "string"
       },
@@ -640,9 +659,9 @@ zotero-bridge workflow agent-run --selection '[{"key":"ABC12345","libraryId":1}]
 
 ```json
 {
-  "kind": "none",
-  "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
-  "timing": "none"
+  "kind": "conditional",
+  "scope": "Assigning work to an external connection requires explicit approval in Zotero for the selected workflow and items.",
+  "timing": "before-command"
 }
 ```
 
@@ -669,6 +688,13 @@ zotero-bridge workflow agent-run --selection '[{"key":"ABC12345","libraryId":1}]
     "direction": "produce",
     "handle": "agentRequestId",
     "lifetime": "response",
+    "required": false
+  },
+  {
+    "condition": "Returned for assigned execution steps; the handoff contains the complete list.",
+    "direction": "produce",
+    "handle": "executionRef",
+    "lifetime": "caller-owned",
     "required": false
   },
   {

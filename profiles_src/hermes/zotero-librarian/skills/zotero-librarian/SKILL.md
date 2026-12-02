@@ -200,6 +200,8 @@ For an interactive answer, state:
 
 For cron-owned output, emit only the service result. `[SILENT]` is complete for `unchanged`; do not replace it with an explanatory message that defeats quiet operation.
 
+When a resident session reconnects during an assigned execution, reconcile the original Host receipt with the watched task before scheduling work. Carry the existing connection identity and execution reference forward. An accepted submission stays in observation. If the connection has been revoked or the effect is uncertain, retain the last receipt and surface the task for attention. A scheduled read cannot authorize another submission or a library write.
+
 For a handoff to Generic, include stable refs, freshness, resident receipt, and the bounded research objective. Do not copy resident automation policy into the downstream task or treat local cache rows as its source evidence.
 
 ## Failure handling

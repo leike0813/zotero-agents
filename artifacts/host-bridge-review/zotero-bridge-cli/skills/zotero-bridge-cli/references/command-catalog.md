@@ -278,6 +278,10 @@
 | `zotero-bridge workflow agent-run` | 准备自有 agent workflow handoff bundle | [打开卡片](commands/workflow/agent-run.md) |
 | `zotero-bridge workflow defaults` | 显示已保存的 workflow provider profile 候选 | [打开卡片](commands/workflow/defaults.md) |
 | `zotero-bridge workflow describe` | 描述 workflow 选择与 workflow 选项 | [打开卡片](commands/workflow/describe.md) |
+| `zotero-bridge workflow execution acquire` | 读取分配的步骤及其输入、输出契约 | [打开命令卡](commands/workflow/execution/acquire.md) |
+| `zotero-bridge workflow execution get-submission` | 读取当前提交的回执 | [打开命令卡](commands/workflow/execution/get-submission.md) |
+| `zotero-bridge workflow execution report-failure` | 报告本次执行失败 | [打开命令卡](commands/workflow/execution/report-failure.md) |
+| `zotero-bridge workflow execution submit-result` | 向 Host 提交结果并持久保存 | [打开命令卡](commands/workflow/execution/submit-result.md) |
 | `zotero-bridge workflow list` | 列出已加载 workflows | [打开卡片](commands/workflow/list.md) |
 | `zotero-bridge workflow profile describe` | 描述一个 backend 的 provider profile 契约 | [打开卡片](commands/workflow/profile/describe.md) |
 | `zotero-bridge workflow profile list` | 列出已配置的 backend provider profiles | [打开卡片](commands/workflow/profile/list.md) |

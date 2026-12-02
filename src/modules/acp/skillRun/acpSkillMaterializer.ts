@@ -35,6 +35,7 @@ async function readJsonFile(filePath: string) {
 }
 
 export async function materializeAcpSkill(args: {
+  workflowExecutionRef?: string;
   registry: PluginSkillRegistrySnapshot;
   requestedSkillId: string;
   injectionPlan: AcpSkillInjectionPlan;
@@ -74,6 +75,7 @@ export async function materializeAcpSkill(args: {
         }
       : await materializeAcpThinProxySkills({
           catalog,
+          workflowExecutionRef: args.workflowExecutionRef,
           requestedSkillId: args.requestedSkillId,
           injectionPlan: args.injectionPlan,
           workspaceDir: args.workspaceDir,

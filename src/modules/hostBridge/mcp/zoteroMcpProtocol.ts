@@ -1,4 +1,8 @@
 import {
+  executeWorkflowExecutionTool,
+  workflowExecutionToolDefinitions,
+} from "../workflow/hostBridgeWorkflowExecutionProjection";
+import {
   executeHostBridgeCapability,
   getHostBridgeCapability,
   isCanonicalMutationProjectionCapability,
@@ -169,6 +173,9 @@ export type ZoteroMcpToolPermissionRequest = {
 };
 
 export type ZoteroMcpHandlerOptions = {
+  workflowExecution?: Parameters<typeof executeWorkflowExecutionTool>[2];
+  executionToolsOnly?: boolean;
+  connectionMode?: "local" | "remote";
   acquisitionScope?: AcquisitionScope;
   mcpScope?: "operator" | "interactive" | "automated" | "invalid";
   control?: WorkflowCallControl;
@@ -858,16 +865,6 @@ function resolveToolArguments(params: unknown) {
   return isPlainObject(args) ? args : {};
 }
 
-function resolveProtocolVersion(params: unknown) {
-  if (!params || typeof params !== "object") {
-    return ZOTERO_MCP_PROTOCOL_VERSION;
-  }
-  const requestedVersion = String(
-    (params as { protocolVersion?: unknown }).protocolVersion || "",
-  ).trim();
-  return requestedVersion || ZOTERO_MCP_PROTOCOL_VERSION;
-}
-
 function parseBoundedPositiveInteger(
   value: unknown,
   fallback: number,
@@ -1422,7 +1419,7 @@ async function callHostBridgeCapabilityAsMcpTool(
         (() =>
           (context.options.resolveMcpStatus?.() ||
             {}) as HostBridgeStatusSnapshot),
-      connectionMode: "local",
+      connectionMode: context.options.connectionMode ?? "local",
       resolveZoteroHostCapabilityBroker:
         context.options.resolveZoteroHostCapabilityBroker,
       resolveSynthesisClient: context.options.resolveSynthesisClient,
@@ -1455,13 +1452,52 @@ async function callHostBridgeCapabilityAsMcpTool(
   });
 }
 
-export function listZoteroMcpTools(
-  options: Pick<ZoteroMcpHandlerOptions, "mcpScope" | "acquisitionScope"> = {},
-) {
-  return listHostBridgeMcpToolDefinitions(
-    options.mcpScope,
-    options.acquisitionScope,
-  ).map((tool) => ({
+function toolsForCaller(options: ZoteroMcpHandlerOptions): ToolDefinition[] {
+  const tools = options.executionToolsOnly
+    ? []
+    : listHostBridgeMcpToolDefinitions(
+        options.mcpScope,
+        options.acquisitionScope,
+      );
+  const caller = options.workflowExecution;
+  if (caller) {
+    for (const definition of workflowExecutionToolDefinitions) {
+      tools.push({
+        ...definition,
+        title: definition.name,
+        handler: async (args) => {
+          try {
+            const result = await executeWorkflowExecutionTool(
+              definition.name,
+              args,
+              caller,
+            );
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
+            };
+          } catch (error) {
+            return buildToolErrorResult({
+              tool: definition.name,
+              errorCode: String(
+                (error as { code?: string }).code || "internal_error",
+              ),
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "Workflow execution failed",
+              retryable: false,
+            });
+          }
+        },
+      });
+    }
+  }
+  return tools;
+}
+
+export function listZoteroMcpTools(options: ZoteroMcpHandlerOptions = {}) {
+  return toolsForCaller(options).map((tool) => ({
     name: tool.name,
     title: tool.title,
     description: `${tool.description}${ZOTERO_MCP_ADMISSION_NOTICE}`,
@@ -1503,7 +1539,11 @@ export async function handleZoteroMcpJsonRpc(
         jsonrpc: "2.0",
         id: request.id ?? null,
         result: {
-          protocolVersion: resolveProtocolVersion(request.params),
+          protocolVersion:
+            (request.params as { protocolVersion?: string })
+              ?.protocolVersion === "2025-11-25"
+              ? "2025-11-25"
+              : ZOTERO_MCP_PROTOCOL_VERSION,
           capabilities: {
             tools: {},
           },
@@ -1530,10 +1570,9 @@ export async function handleZoteroMcpJsonRpc(
         return null;
       }
       const toolName = resolveToolName(request.params);
-      const tool = listHostBridgeMcpToolDefinitions(
-        options.mcpScope,
-        options.acquisitionScope,
-      ).find((entry) => entry.name === toolName);
+      const tool = toolsForCaller(options).find(
+        (entry) => entry.name === toolName,
+      );
       if (!tool) {
         if (
           toolName.startsWith("navigation.") &&
@@ -1594,8 +1633,12 @@ export async function handleZoteroMcpJsonRpc(
         });
         await options.onToolCall?.({
           toolName,
-          arguments: toolArguments,
-          result: result.structuredContent,
+          arguments: toolName.startsWith("workflow_execution_")
+            ? {}
+            : toolArguments,
+          result: toolName.startsWith("workflow_execution_")
+            ? { isError: result.isError === true }
+            : result.structuredContent,
         });
         return {
           jsonrpc: "2.0",

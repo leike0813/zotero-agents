@@ -1,6 +1,6 @@
 {
   "cliSchema": "zotero-bridge.cli.v5",
-  "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e",
+  "commandCatalogChecksum": "affd6cfb75a6b61adc02b94587d2e7f36c1d01fa0a96edf2ad6a1cf47205563c",
   "commands": [
     {
       "approvalContract": {
@@ -70569,9 +70569,9 @@
     },
     {
       "approvalContract": {
-        "kind": "none",
-        "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
-        "timing": "none"
+        "kind": "conditional",
+        "scope": "Assigning work to an external connection requires explicit approval in Zotero for the selected workflow and items.",
+        "timing": "before-command"
       },
       "arguments": [
         {
@@ -70728,6 +70728,13 @@
           "direction": "produce",
           "handle": "agentRequestId",
           "lifetime": "response",
+          "required": false
+        },
+        {
+          "condition": "Returned for assigned execution steps; the handoff contains the complete list.",
+          "direction": "produce",
+          "handle": "executionRef",
+          "lifetime": "caller-owned",
           "required": false
         },
         {
@@ -70897,6 +70904,12 @@
           },
           "contents": {
             "type": "object"
+          },
+          "executionRefs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "expiresAt": {
             "type": "string"
@@ -71244,6 +71257,922 @@
         {
           "kind": "endpoint",
           "target": "POST /bridge/v2/workflows/describe"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
+        "scope": "The Host checks the active connection and assigned execution on each request.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Execution reference supplied by the Host",
+          "id": "execution_ref",
+          "kind": "positional",
+          "position": 1,
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        }
+      ],
+      "argv": [
+        "workflow",
+        "execution",
+        "acquire"
+      ],
+      "argvBindings": [
+        {
+          "kind": "positional",
+          "position": 1,
+          "property": "execution_ref",
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "read",
+      "command": "workflow execution acquire",
+      "composition": null,
+      "danger": "none",
+      "effects": [
+        {
+          "description": "Reads the assigned attempt.",
+          "kind": "none",
+          "stateChanged": false
+        }
+      ],
+      "handleTransitions": [
+        {
+          "condition": "Selects the original assigned attempt.",
+          "direction": "consume",
+          "handle": "executionRef",
+          "lifetime": "caller-owned",
+          "required": true
+        }
+      ],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {},
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_ref": {
+            "description": "Execution reference supplied by the Host",
+            "position": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_ref"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "workflow execution acquire"
+      ],
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "executionRef": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "executionRef"
+        ],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Read the original attempt receipt before taking another action.",
+          "nextCommand": "workflow execution get-submission",
+          "requiresHandles": [
+            "executionRef"
+          ],
+          "stateCheck": "caller-held-handle",
+          "when": "Delivery or a response is uncertain."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "executionRef": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedArtifacts": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fileChannel": {
+            "type": "object"
+          },
+          "input": {},
+          "namespace": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "outputSchema": {
+            "type": "object"
+          },
+          "parameter": {},
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "diagnostic": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object"
+                  },
+                  "executionRef": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "nextAction": {
+                    "enum": [
+                      "wait",
+                      "revise",
+                      "complete",
+                      "stop",
+                      "needs_user"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "accepted",
+                      "applying",
+                      "succeeded",
+                      "failed",
+                      "canceled",
+                      "outcome_unknown",
+                      "repair_required"
+                    ]
+                  },
+                  "submissionId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "supersedes": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "executionRef",
+                  "submissionId",
+                  "status",
+                  "nextAction"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resultJsonPath": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "skillId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "stepId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "workflowId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "executionRef",
+          "workflowId",
+          "fileChannel",
+          "receipt"
+        ],
+        "type": "object"
+      },
+      "summary": "Read the assigned step and its input and output contracts",
+      "targets": [
+        {
+          "kind": "endpoint",
+          "target": "POST /bridge/v2/workflow-executions/acquire"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
+        "scope": "The Host checks the active connection and assigned execution on each request.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Execution reference supplied by the Host",
+          "id": "execution_ref",
+          "kind": "positional",
+          "position": 1,
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        }
+      ],
+      "argv": [
+        "workflow",
+        "execution",
+        "get-submission"
+      ],
+      "argvBindings": [
+        {
+          "kind": "positional",
+          "position": 1,
+          "property": "execution_ref",
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "read",
+      "command": "workflow execution get-submission",
+      "composition": null,
+      "danger": "none",
+      "effects": [
+        {
+          "description": "Reads the assigned attempt.",
+          "kind": "none",
+          "stateChanged": false
+        }
+      ],
+      "handleTransitions": [
+        {
+          "condition": "Selects the original assigned attempt.",
+          "direction": "consume",
+          "handle": "executionRef",
+          "lifetime": "caller-owned",
+          "required": true
+        }
+      ],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {},
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_ref": {
+            "description": "Execution reference supplied by the Host",
+            "position": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_ref"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "workflow execution get-submission"
+      ],
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "executionRef": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "executionRef"
+        ],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Read the original attempt receipt before taking another action.",
+          "nextCommand": "workflow execution get-submission",
+          "requiresHandles": [
+            "executionRef"
+          ],
+          "stateCheck": "caller-held-handle",
+          "when": "Delivery or a response is uncertain."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "diagnostic": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object"
+                  },
+                  "executionRef": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "nextAction": {
+                    "enum": [
+                      "wait",
+                      "revise",
+                      "complete",
+                      "stop",
+                      "needs_user"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "accepted",
+                      "applying",
+                      "succeeded",
+                      "failed",
+                      "canceled",
+                      "outcome_unknown",
+                      "repair_required"
+                    ]
+                  },
+                  "submissionId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "supersedes": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "executionRef",
+                  "submissionId",
+                  "status",
+                  "nextAction"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "type": "object"
+      },
+      "summary": "Read the current submission receipt",
+      "targets": [
+        {
+          "kind": "endpoint",
+          "target": "POST /bridge/v2/workflow-executions/get_submission"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "none",
+        "scope": "The Host checks the active connection and assigned execution on each request.",
+        "timing": "none"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "execution_ref",
+          "id": "execution_ref",
+          "kind": "positional",
+          "position": 1,
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "reason",
+          "id": "reason",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "--reason",
+          "valueNames": [
+            "REASON"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "details",
+          "id": "details",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": false,
+          "takesValue": true,
+          "token": "--details",
+          "valueNames": [
+            "DETAILS"
+          ]
+        }
+      ],
+      "argv": [
+        "workflow",
+        "execution",
+        "report-failure"
+      ],
+      "argvBindings": [
+        {
+          "kind": "positional",
+          "position": 1,
+          "property": "execution_ref",
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "reason",
+          "required": true,
+          "takesValue": true,
+          "token": "--reason",
+          "valueNames": [
+            "REASON"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "details",
+          "required": false,
+          "takesValue": true,
+          "token": "--details",
+          "valueNames": [
+            "DETAILS"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "write",
+      "command": "workflow execution report-failure",
+      "composition": null,
+      "danger": "review",
+      "effects": [
+        {
+          "description": "Records an attempt failure while preserving any existing submission.",
+          "kind": "workflow-control",
+          "stateChanged": true
+        }
+      ],
+      "handleTransitions": [
+        {
+          "condition": "Selects the original assigned attempt.",
+          "direction": "consume",
+          "handle": "executionRef",
+          "lifetime": "caller-owned",
+          "required": true
+        }
+      ],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {
+        "details": {
+          "examples": [
+            {
+              "description": "Identify the failing stage.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Include only non-secret diagnostics for this attempt."
+              ],
+              "value": {
+                "stage": "processing"
+              }
+            }
+          ],
+          "required": false,
+          "requiredWhen": [],
+          "schema": {
+            "type": "object"
+          },
+          "schemaSource": "inline",
+          "token": "--details"
+        }
+      },
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "details": {
+            "type": "string"
+          },
+          "execution_ref": {
+            "position": 1,
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_ref",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "workflow execution report-failure"
+      ],
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "details": {
+            "type": "object"
+          },
+          "executionRef": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "reason": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "executionRef",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Read the original attempt receipt before taking another action.",
+          "nextCommand": "workflow execution get-submission",
+          "requiresHandles": [
+            "executionRef"
+          ],
+          "stateCheck": "caller-held-handle",
+          "when": "Delivery or a response is uncertain."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "additionalProperties": false,
+            "properties": {
+              "diagnostic": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object"
+              },
+              "executionRef": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "nextAction": {
+                "enum": [
+                  "wait",
+                  "revise",
+                  "complete",
+                  "stop",
+                  "needs_user"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "accepted",
+                  "applying",
+                  "succeeded",
+                  "failed",
+                  "canceled",
+                  "outcome_unknown",
+                  "repair_required"
+                ]
+              },
+              "submissionId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "supersedes": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "executionRef",
+              "submissionId",
+              "status",
+              "nextAction"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "type": "object"
+      },
+      "summary": "Report a failure in this attempt",
+      "targets": [
+        {
+          "kind": "endpoint",
+          "target": "POST /bridge/v2/workflow-executions/report_failure"
+        }
+      ]
+    },
+    {
+      "approvalContract": {
+        "kind": "conditional",
+        "scope": "The Host checks the active connection and assigned execution on each request.",
+        "timing": "apply-back"
+      },
+      "arguments": [
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "execution_ref",
+          "id": "execution_ref",
+          "kind": "positional",
+          "position": 1,
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        },
+        {
+          "aliases": [],
+          "conflictsWith": [],
+          "defaultValues": [],
+          "global": false,
+          "help": "Business JSON or a managed file reference, inline, @file or stdin (-)",
+          "id": "result",
+          "kind": "option",
+          "possibleValues": [],
+          "repeatable": false,
+          "required": true,
+          "takesValue": true,
+          "token": "--result",
+          "valueNames": [
+            "RESULT"
+          ]
+        }
+      ],
+      "argv": [
+        "workflow",
+        "execution",
+        "submit-result"
+      ],
+      "argvBindings": [
+        {
+          "kind": "positional",
+          "position": 1,
+          "property": "execution_ref",
+          "required": true,
+          "takesValue": true,
+          "token": "EXECUTION_REF",
+          "valueNames": [
+            "EXECUTION_REF"
+          ]
+        },
+        {
+          "kind": "option",
+          "property": "result",
+          "required": true,
+          "takesValue": true,
+          "token": "--result",
+          "valueNames": [
+            "RESULT"
+          ]
+        }
+      ],
+      "binding": "object",
+      "category": "write",
+      "command": "workflow execution submit-result",
+      "composition": null,
+      "danger": "review",
+      "effects": [
+        {
+          "description": "Takes custody of the result and invokes the assigned workflow apply hook when authorized.",
+          "kind": "workflow-control",
+          "stateChanged": true
+        }
+      ],
+      "handleTransitions": [
+        {
+          "condition": "Selects the original assigned attempt.",
+          "direction": "consume",
+          "handle": "executionRef",
+          "lifetime": "caller-owned",
+          "required": true
+        }
+      ],
+      "hiddenFromIntentSearch": false,
+      "inputSchemas": {
+        "result": {
+          "examples": [
+            {
+              "description": "Submit an uploaded result bundle.",
+              "kind": "shape-only",
+              "prerequisites": [
+                "Replace UPLOAD_ID with the verified file receipt from this execution."
+              ],
+              "value": {
+                "fileId": "UPLOAD_ID",
+                "kind": "managed_file"
+              }
+            }
+          ],
+          "required": true,
+          "requiredWhen": [],
+          "schema": {},
+          "schemaSource": "inline",
+          "token": "--result"
+        }
+      },
+      "invocationSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_ref": {
+            "position": 1,
+            "type": "string"
+          },
+          "result": {
+            "description": "Business JSON or a managed file reference, inline, @file or stdin (-)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_ref",
+          "result"
+        ],
+        "type": "object"
+      },
+      "operationalAliases": [
+        "workflow execution submit-result"
+      ],
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "pagination": "none",
+      "payloadSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "executionRef": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "result": {}
+        },
+        "required": [
+          "executionRef",
+          "result"
+        ],
+        "type": "object"
+      },
+      "recovery": [
+        {
+          "action": "Read the original attempt receipt before taking another action.",
+          "nextCommand": "workflow execution get-submission",
+          "requiresHandles": [
+            "executionRef"
+          ],
+          "stateCheck": "caller-held-handle",
+          "when": "Delivery or a response is uncertain."
+        }
+      ],
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "additionalProperties": false,
+            "properties": {
+              "diagnostic": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object"
+              },
+              "executionRef": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "nextAction": {
+                "enum": [
+                  "wait",
+                  "revise",
+                  "complete",
+                  "stop",
+                  "needs_user"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "accepted",
+                  "applying",
+                  "succeeded",
+                  "failed",
+                  "canceled",
+                  "outcome_unknown",
+                  "repair_required"
+                ]
+              },
+              "submissionId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "supersedes": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "executionRef",
+              "submissionId",
+              "status",
+              "nextAction"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "type": "object"
+      },
+      "summary": "Submit a result to the Host for durable custody",
+      "targets": [
+        {
+          "kind": "endpoint",
+          "target": "POST /bridge/v2/workflow-executions/submit_result"
         }
       ]
     },

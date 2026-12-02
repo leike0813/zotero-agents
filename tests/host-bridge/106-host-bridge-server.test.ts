@@ -49,6 +49,9 @@ import {
   isHostBridgeAuthorizationValid,
   isHostBridgeRequestAuthorizationValid,
   issueHostBridgeTaskCredential,
+  issueHostBridgeExternalCredential,
+  isHostBridgeExternalCredentialValid,
+  revokeHostBridgeExternalCredential,
   revokeHostBridgeTaskCredential,
 } from "../../src/modules/hostBridge/server/hostBridgeAuth";
 
@@ -118,7 +121,25 @@ function readTemporaryWellKnownProfile(root: string) {
 }
 
 describe("host bridge server phase 1", function () {
-  it("binds task REST credentials to their scope and excludes MCP and altered scopes", async function () {
+  it("revokes external connections independently and keeps them outside management authority", async function () {
+    const a = await issueHostBridgeExternalCredential("Hermes");
+    const b = await issueHostBridgeExternalCredential("OpenCode");
+    try {
+      assert.isFalse(
+        await isHostBridgeAuthorizationValid({
+          authorization: "Bearer " + a.token,
+        }),
+      );
+      assert.isTrue(await isHostBridgeExternalCredentialValid(a.token));
+      revokeHostBridgeExternalCredential(a.id);
+      assert.isFalse(await isHostBridgeExternalCredentialValid(a.token));
+      assert.isTrue(await isHostBridgeExternalCredentialValid(b.token));
+    } finally {
+      revokeHostBridgeExternalCredential(a.id);
+      revokeHostBridgeExternalCredential(b.id);
+    }
+  });
+  it("binds a task credential to its scope across REST and MCP", async function () {
     const scope = {
       kind: "acp-skill-run",
       requestId: "task-auth-1",
@@ -159,16 +180,26 @@ describe("host bridge server phase 1", function () {
           "master",
         ),
       );
+      setPref("hostBridgeToken", "master");
       configureHostBridgeServerForTests({ token: "master" });
       const mcp = parseRawHttpResponse(
         await handleHostBridgeHttpRequestForTests({
           method: "POST",
           path: "/mcp",
           headers,
-          body: "{}",
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
         }),
       );
-      assert.oneOf(mcp.status, [401, 403]);
+      assert.equal(mcp.status, 200);
+      assert.sameMembers(
+        mcp.json.result.tools.map((tool: { name: string }) => tool.name),
+        [
+          "workflow_execution_acquire",
+          "workflow_execution_submit_result",
+          "workflow_execution_get_submission",
+          "workflow_execution_report_failure",
+        ],
+      );
       const management = parseRawHttpResponse(
         await handleHostBridgeHttpRequestForTests({
           method: "GET",

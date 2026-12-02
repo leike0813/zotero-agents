@@ -240,6 +240,7 @@ export type AcpSkillRunRequestV1 = ProviderExecutionRequestMeta & {
 export type SkillRunnerBackendRunStatus = SkillRunnerProviderState;
 
 export type ProviderExecutionSucceededResult = {
+  workflowExecutionRef?: string;
   status: "succeeded";
   requestId: string;
   fetchType: "bundle" | "result";

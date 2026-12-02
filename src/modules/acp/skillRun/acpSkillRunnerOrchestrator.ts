@@ -172,6 +172,7 @@ export type AcpSkillRunnerExecutionSnapshot = {
 };
 
 export type AcpSkillRunnerRunContext = {
+  workflowExecutionRef?: string;
   request: AcpSkillRunRequestV1;
   backend: BackendInstance;
   workspace: AcpSkillRunnerWorkspace;
@@ -188,6 +189,7 @@ export type AcpSkillRunnerDependencies = {
   dependencyProbe?: AcpRuntimeDependencyProbe;
   mcpPreflight?: AcpRequiredMcpPreflightProbe;
   hostBridgeCliInjection?: (args: {
+    executionOnly?: boolean;
     acquisition?: boolean;
     workspaceDir: string;
     requestId: string;
@@ -297,7 +299,25 @@ function isProtocolPromptStop(stopReasonRaw: string) {
 
 export function classifyAcpPromptFailure(
   outcome: AcpPromptOutcome,
+  managedRequestId?: string,
 ): AcpPromptFailureDiagnostic | null {
+  if (managedRequestId) {
+    if (outcome.backendError || isProtocolPromptStop(outcome.stopReason)) {
+      upsertAcpSkillRun({
+        requestId: managedRequestId,
+        event: {
+          stage: "workflow-backend-stopped",
+          level: "warn",
+          message: outcome.backendError?.message || outcome.stopReason,
+          details: {
+            code: outcome.backendError?.code,
+            stopReason: outcome.stopReason,
+          },
+        },
+      });
+    }
+    return null;
+  }
   if (outcome.backendError?.message) {
     const hasAssistantCandidate =
       !!normalizeString(outcome.assistantText) ||
@@ -758,6 +778,34 @@ export async function executeAcpSkillRunnerJob(args: {
   if (canceledAfterWorkspace) {
     return canceledAfterWorkspace;
   }
+  let workflowExecutionRef: string | undefined;
+  const prepareExecution = args.orchestrationContext?.prepareWorkflowExecution;
+  if (prepareExecution) {
+    try {
+      workflowExecutionRef = await prepareExecution(workspace.requestId);
+      upsertAcpSkillRun({
+        requestId: workspace.requestId,
+        workflowExecutionRef,
+      });
+    } catch (error) {
+      if (cancellationRequested) return settleSetupCancellation();
+      unregisterAcpSkillRunSetupController(
+        workspace.requestId,
+        setupController,
+      );
+      upsertAcpSkillRun({
+        requestId: workspace.requestId,
+        status: "failed",
+        statusReason: "prompt_failed_terminal",
+        error: String(error),
+      });
+      throw error;
+    }
+    if (cancellationRequested) return settleSetupCancellation();
+  }
+  const managedExecution = workflowExecutionRef
+    ? { executionRef: workflowExecutionRef, requestId: workspace.requestId }
+    : undefined;
   rememberAcpSkillRunRuntimeCatalog({
     requestId: workspace.requestId,
     backend: args.backend,
@@ -907,6 +955,7 @@ export async function executeAcpSkillRunnerJob(args: {
     runnerJsonForExecutionMode,
   );
   const materialization = await materializeAcpSkill({
+    workflowExecutionRef,
     registry,
     requestedSkillId: skill.skillId,
     injectionPlan,
@@ -1006,6 +1055,7 @@ export async function executeAcpSkillRunnerJob(args: {
     );
   }
   const hostBridgePreparation = await prepareAcpSkillRunHostBridgeCli({
+    workflowExecutionRef,
     requestId: workspace.requestId,
     workspaceDir: workspace.workspaceDir,
     request,
@@ -1204,6 +1254,7 @@ export async function executeAcpSkillRunnerJob(args: {
     const bridgeAuditFile = normalizeString(auditTrail.files.bridge);
     const detailedAuditEnabled = shouldWriteDetailedAcpAuditArtifacts();
     adapter = await createAdapter({
+      workflowMcpEnv: managedExecution ? hostBridgeCliInjection.env : undefined,
       backend: dependencyPlan.wrappedBackend,
       agentWorkspaceDir: workspace.workspaceDir,
       sessionCwd: workspace.workspaceDir,
@@ -1289,30 +1340,40 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   upsertAcpSkillRun({
     requestId: workspace.requestId,
-    event: {
-      stage: "host-access-mode",
-      message: zoteroHostAccess.required
-        ? hostBridgeCliInjection.available
-          ? "Host access uses Host Bridge CLI guidance; MCP compatibility is disabled by default."
-          : "Host Bridge CLI is unavailable for this run; MCP fallback is disabled by default."
-        : "Zotero host access is disabled for this run.",
-      level: zoteroHostAccess.required
-        ? hostBridgeCliInjection.available
-          ? "info"
-          : "warn"
-        : "info",
-      details: {
-        primary: zoteroHostAccess.required ? "host_bridge_cli" : "none",
-        status: zoteroHostAccess.required
-          ? hostBridgeCliInjection.available
-            ? "ready"
-            : "unavailable"
-          : "disabled",
-        zoteroHostAccess,
-        mcpCompatibility: "disabled_by_default",
-        requiredMcpTools,
-      },
-    },
+    event: workflowExecutionRef
+      ? {
+          stage: "host-access-mode",
+          level: "info",
+          message: "Workflow delivery uses authenticated MCP.",
+          details: {
+            primary: "workflow_mcp",
+            cliAvailable: hostBridgeCliInjection.available,
+          },
+        }
+      : {
+          stage: "host-access-mode",
+          message: zoteroHostAccess.required
+            ? hostBridgeCliInjection.available
+              ? "Host access uses Host Bridge CLI guidance; MCP compatibility is disabled by default."
+              : "Host Bridge CLI is unavailable for this run; MCP fallback is disabled by default."
+            : "Zotero host access is disabled for this run.",
+          level: zoteroHostAccess.required
+            ? hostBridgeCliInjection.available
+              ? "info"
+              : "warn"
+            : "info",
+          details: {
+            primary: zoteroHostAccess.required ? "host_bridge_cli" : "none",
+            status: zoteroHostAccess.required
+              ? hostBridgeCliInjection.available
+                ? "ready"
+                : "unavailable"
+              : "disabled",
+            zoteroHostAccess,
+            mcpCompatibility: "disabled_by_default",
+            requiredMcpTools,
+          },
+        },
   });
   let liveSessionId = "";
   let keepConversationAlive = false;
@@ -1735,6 +1796,18 @@ export async function executeAcpSkillRunnerJob(args: {
           closeAdapter: true,
         }).catch(() => undefined);
         throw error;
+      }
+      if (managedExecution && liveSessionId) {
+        return {
+          sessionId: liveSessionId,
+          stopReason: "error",
+          assistantText: "",
+          observedAcpActivity: currentTurnObservedAcpActivity,
+          backendError: {
+            source: "request_error",
+            message: describeAcpError(error),
+          },
+        };
       }
       await failCurrentAcpPrompt(classifyAcpPromptError(error));
       throw error;
@@ -2228,6 +2301,7 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   try {
     const context: AcpSkillRunnerRunContext = {
+      workflowExecutionRef,
       request,
       backend: dependencyPlan.wrappedBackend,
       workspace,
@@ -2239,6 +2313,7 @@ export async function executeAcpSkillRunnerJob(args: {
     const runExecutionInstructionsPath =
       await materializeAcpRunExecutionInstructions({
         context: {
+          workflowExecutionRef,
           skillId: request.skill_id,
           workspace,
           backend: dependencyPlan.wrappedBackend,
@@ -2448,7 +2523,10 @@ export async function executeAcpSkillRunnerJob(args: {
             },
           });
         }
-        const promptFailure = classifyAcpPromptFailure(promptOutcome);
+        const promptFailure = classifyAcpPromptFailure(
+          promptOutcome,
+          managedExecution?.requestId,
+        );
         let detachedConvergence: AcpSkillOutputConvergenceResult;
         let promptOutcomeForDiagnostics = promptOutcome;
         if (promptFailure?.stage === "acp-prompt-no-output") {
@@ -2464,6 +2542,7 @@ export async function executeAcpSkillRunnerJob(args: {
           throw new AcpPromptFailureError(promptFailure);
         } else {
           detachedConvergence = await convergeAcpSkillTurnOutput({
+            managedExecution,
             assistantText: promptOutcome.assistantText,
             executionMode,
             runnerJson: materialization.runnerJson,
@@ -2886,7 +2965,10 @@ export async function executeAcpSkillRunnerJob(args: {
           },
         });
       }
-      const promptFailure = classifyAcpPromptFailure(promptResult);
+      const promptFailure = classifyAcpPromptFailure(
+        promptResult,
+        managedExecution?.requestId,
+      );
       if (promptFailure?.stage === "acp-prompt-no-output") {
         const fallbackConvergence =
           await resolveResultFileFallbackForCurrentTurn(repairRound);
@@ -2901,6 +2983,7 @@ export async function executeAcpSkillRunnerJob(args: {
       }
       let promptOutcomeForDiagnostics = promptResult;
       convergence = await convergeAcpSkillTurnOutput({
+        managedExecution,
         assistantText: promptResult.assistantText,
         executionMode,
         runnerJson: materialization.runnerJson,
@@ -3161,6 +3244,13 @@ export async function executeAcpSkillRunnerJob(args: {
       requestId: workspace.requestId,
       fetchType: "result",
       resultJson: finalResultJson,
+      ...(workflowExecutionRef && convergence?.kind === "final"
+        ? {
+            workflowExecutionRef,
+            bundleDir: convergence.bundleDir,
+            resultJsonPath: convergence.resultJsonPath,
+          }
+        : {}),
       responseJson: {
         kind: ACP_SKILL_RUN_REQUEST_KIND,
         provider: "acp",
@@ -3181,6 +3271,8 @@ export async function executeAcpSkillRunnerJob(args: {
       },
     };
   } catch (error) {
+    if (cancellationRequested && !liveControllerPromoted)
+      return settleSetupCancellation();
     if (error instanceof AcpPromptFailureError) {
       throw error;
     }

@@ -278,6 +278,10 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge workflow agent-run` | Prepare a self-owned agent workflow handoff bundle | [Open card](commands/workflow/agent-run.md) |
 | `zotero-bridge workflow defaults` | Show the saved workflow provider profile candidate | [Open card](commands/workflow/defaults.md) |
 | `zotero-bridge workflow describe` | Describe workflow selection and workflow options | [Open card](commands/workflow/describe.md) |
+| `zotero-bridge workflow execution acquire` | Read the assigned step and its input and output contracts | [Open card](commands/workflow/execution/acquire.md) |
+| `zotero-bridge workflow execution get-submission` | Read the current submission receipt | [Open card](commands/workflow/execution/get-submission.md) |
+| `zotero-bridge workflow execution report-failure` | Report a failure in this attempt | [Open card](commands/workflow/execution/report-failure.md) |
+| `zotero-bridge workflow execution submit-result` | Submit a result to the Host for durable custody | [Open card](commands/workflow/execution/submit-result.md) |
 | `zotero-bridge workflow list` | List loaded workflows | [Open card](commands/workflow/list.md) |
 | `zotero-bridge workflow profile describe` | Describe the provider profile contract for one backend | [Open card](commands/workflow/profile/describe.md) |
 | `zotero-bridge workflow profile list` | List configured backend provider profiles | [Open card](commands/workflow/profile/list.md) |

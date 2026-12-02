@@ -206,6 +206,7 @@ const ACP_SKILL_RUN_CONTEXT_UPDATE_KEYS = [
   "resultJsonPath",
   "sharedSkillCatalogPath",
   "proxySkillRoots",
+  "workflowExecutionRef",
   "requestedSkillId",
   "requestedSkillProxyPath",
   "primarySkillDir",
@@ -545,6 +546,8 @@ export function parseRunRecord(raw: unknown): AcpSkillRunRecord | null {
       Math.floor(Number(raw.proxySkillCount || 0) || 0),
     ),
     proxySkillRoots: parseStringArray(raw.proxySkillRoots),
+    workflowExecutionRef:
+      normalizeString(raw.workflowExecutionRef) || undefined,
     requestedSkillId: normalizeString(raw.requestedSkillId) || undefined,
     requestedSkillProxyPath:
       normalizeString(raw.requestedSkillProxyPath) || undefined,

@@ -99,6 +99,8 @@ export function extractAcpSkillTurnJsonCandidate(textRaw: string) {
 export type AcpSkillOutputConvergenceResult =
   | {
       kind: "final";
+      bundleDir?: string;
+      resultJsonPath?: string;
       resultJson: Record<string, unknown>;
       candidateText: string;
       warnings: string[];
@@ -118,6 +120,7 @@ export type AcpSkillOutputConvergenceResult =
 
 export async function convergeAcpSkillTurnOutput(args: {
   assistantText: string;
+  managedExecution?: { executionRef: string; requestId: string };
   executionMode?: string;
   runnerJson: Record<string, unknown>;
   primarySkillDir: string;
@@ -129,6 +132,40 @@ export async function convergeAcpSkillTurnOutput(args: {
     args.runnerJson,
   );
   const extracted = extractAcpSkillTurnJsonCandidate(args.assistantText);
+  if (args.managedExecution) {
+    const { readManagedWorkflowExecutionResult } =
+      await import("../../hostBridge/workflow/hostBridgeWorkflowControl");
+    const { executionRef, requestId } = args.managedExecution;
+    const delivery = await readManagedWorkflowExecutionResult(
+      executionRef,
+      requestId,
+    );
+    if (
+      delivery.receipt?.status === "succeeded" &&
+      isRecord(delivery.resultJson)
+    ) {
+      return {
+        kind: "final",
+        resultJson: delivery.resultJson,
+        candidateText: "",
+        warnings: [],
+        bundleDir: delivery.bundleDir,
+        resultJsonPath: delivery.resultJsonPath,
+      };
+    }
+    if (
+      delivery.receipt ||
+      executionMode !== "interactive" ||
+      extracted.payload?.__SKILL_DONE__ !== false ||
+      !normalizeString(extracted.payload.message) ||
+      !isRecord(extracted.payload.ui_hints)
+    ) {
+      const code = delivery.receipt
+        ? "workflow_delivery_" + delivery.receipt.status
+        : "workflow_delivery_missing";
+      throw Object.assign(new Error(code), { code, receipt: delivery.receipt });
+    }
+  }
   if (!extracted.payload) {
     return {
       kind: "invalid",

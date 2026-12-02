@@ -18,6 +18,7 @@ export const HOST_BRIDGE_HANDLE_KINDS = [
   "skillRunId",
   "agentRunId",
   "agentRequestId",
+  "executionRef",
   "permissionRequestId",
   "eventId",
   "fileId",

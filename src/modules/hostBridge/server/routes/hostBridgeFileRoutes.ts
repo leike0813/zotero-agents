@@ -4,7 +4,11 @@ import {
   resolveHostBridgeFileDownload,
 } from "../../../runtimeFileRegistry";
 import { hostBridgeError, hostBridgeOk } from "../hostBridgeProtocol";
-import { isHostBridgeTaskCredential } from "../hostBridgeAuth";
+import {
+  isHostBridgeTaskCredential,
+  isHostBridgeExternalCredential,
+  readHostBridgeBearer,
+} from "../hostBridgeAuth";
 import type { HostHttpRequest } from "../hostHttpRequestReader";
 import { safeDecodeHostHttpPath } from "../hostHttpRequestReader";
 import type {
@@ -69,12 +73,12 @@ async function downloadFile(
     safeDecodeHostHttpPath(request.path.slice("/bridge/v2/files/".length)) ||
     "";
   try {
+    const token = readHostBridgeBearer(request.headers);
     const download = await resolveHostBridgeFileDownload(
       fileId,
       context.getExecutionOwner,
-      isHostBridgeTaskCredential(
-        (request.headers.authorization ?? "").slice("Bearer ".length),
-      ),
+      isHostBridgeTaskCredential(token) ||
+        isHostBridgeExternalCredential(token),
     );
     context.recordSuccessfulDownload();
     return prepareRuntimeFileHttpResponse({

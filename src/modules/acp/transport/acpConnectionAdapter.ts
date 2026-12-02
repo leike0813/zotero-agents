@@ -52,6 +52,7 @@ import {
 import { normalizeAcpPermissionOptionKind } from "./acpPermissionOptions";
 import {
   ensureZoteroMcpServer,
+  isZoteroMcpServerEnabled,
   markZoteroMcpServerDescriptorInjected,
   redactZoteroMcpServerDescriptor,
   subscribeZoteroMcpDiagnostics,
@@ -104,6 +105,8 @@ export type AcpConnectionPermissionListener = (
 ) => void | Promise<void>;
 
 export type AcpConnectionAdapterFactoryArgs = {
+  workflowMcpEnv?: Record<string, string>;
+  workflowMcpOptional?: boolean;
   backend: BackendInstance;
   agentWorkspaceDir: string;
   sessionCwd: string;
@@ -1017,6 +1020,38 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   }
 
   private async resolveMcpServers(stage: string) {
+    const env = this.args.workflowMcpEnv;
+    if (env) {
+      if (
+        this.args.workflowMcpOptional &&
+        (!this.canUseHttpMcp ||
+          !isZoteroMcpServerEnabled() ||
+          !env.ZOTERO_BRIDGE_TOKEN)
+      )
+        return [];
+      if (!this.canUseHttpMcp)
+        throw new Error("Workflow execution requires HTTP MCP support");
+      const descriptor = await ensureZoteroMcpServer({
+        hostBridgeStatus: await ensureHostBridgeServer(),
+      });
+      if (!env.ZOTERO_BRIDGE_TOKEN || !env.ZOTERO_BRIDGE_SCOPE)
+        throw new Error("Scoped workflow MCP credential unavailable");
+      return [
+        {
+          ...descriptor,
+          url:
+            env.ZOTERO_BRIDGE_ENDPOINT?.replace(/\/bridge\/v2\/?$/, "/mcp") ||
+            descriptor.url,
+          headers: [
+            {
+              name: "Authorization",
+              value: "Bearer " + env.ZOTERO_BRIDGE_TOKEN,
+            },
+            { name: "X-Zotero-Bridge-Scope", value: env.ZOTERO_BRIDGE_SCOPE },
+          ],
+        },
+      ];
+    }
     const compatibilityMode = this.mcpCompatibilityMode();
     if (compatibilityMode !== "explicit_descriptor_injection") {
       this.emitDiagnostic({

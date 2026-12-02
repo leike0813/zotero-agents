@@ -590,6 +590,20 @@ pub fn workflow(config: &BridgeConfig, args: WorkflowArgs) -> Result<Value, CliE
         WorkflowCommand::Profile(args) => workflow_profile(config, args),
         WorkflowCommand::Defaults(args) => workflow_defaults(config, args),
         WorkflowCommand::AgentRun(args) => workflow_agent_run(config, args),
+        WorkflowCommand::Execution(args) => {
+            use crate::args::WorkflowExecutionCommand::*;
+            let (action, body) = match args.command {
+                Acquire(a) => ("acquire", json!({"executionRef": a.execution_ref})),
+                GetSubmission(a) => ("get_submission", json!({"executionRef": a.execution_ref})),
+                SubmitResult(a) => ("submit_result", json!({"executionRef": a.execution_ref, "result": read_json_arg(Some(&a.result))?})),
+                ReportFailure(a) => {
+                    let mut body = json!({"executionRef": a.execution_ref, "reason": a.reason});
+                    if let Some(details) = a.details { body["details"] = read_json_arg(Some(&details))?; }
+                    ("report_failure", body)
+                }
+            };
+            client::post(config, &format!("/workflow-executions/{action}"), body)
+        }
         WorkflowCommand::AgentBundle(args) => workflow_agent_bundle(args),
         WorkflowCommand::AgentResult(args) => workflow_agent_result(args),
         WorkflowCommand::AgentApply(args) => workflow_agent_apply(config, args),

@@ -7,8 +7,11 @@ import { parseHostBridgePermissionScope } from "../permissions/hostBridgePermiss
 import { sha256PrefixedHex } from "../../../utils/sha256";
 import {
   isHostBridgeAuthorizationValid,
+  isHostBridgeExternalCredential,
+  isHostBridgeExternalCredentialValid,
   isHostBridgeTaskCredential,
   isHostBridgeTaskCredentialBound,
+  readHostBridgeBearer,
 } from "./hostBridgeAuth";
 
 export type HostBridgeExecutionOwnerErrorCode =
@@ -32,14 +35,6 @@ function permissionDenied() {
     "permission_denied",
     "Host Bridge execution owner is unavailable",
   );
-}
-
-function bearerToken(headers: Record<string, string>) {
-  const authorization = String(headers.authorization || "").trim();
-  const prefix = "Bearer ";
-  return authorization.startsWith(prefix)
-    ? authorization.slice(prefix.length).trim()
-    : "";
 }
 
 function executionScope(headers: Record<string, string>) {
@@ -79,13 +74,31 @@ async function ownerFingerprint(identity: Record<string, string>) {
   );
 }
 
+export function trustedAcpExecutionOwner(requestId: string) {
+  return ownerFingerprint({
+    type: "host-task-scope",
+    kind: "acp-skill-run",
+    requestId,
+    runId: requestId,
+    frontendScopeId: "",
+  });
+}
+
 export async function resolveHostBridgeExecutionOwner(args: {
   headers: Record<string, string>;
   expectedToken: string;
   connectionMode: "local" | "remote";
 }) {
   const scope = executionScope(args.headers);
-  const presentedToken = bearerToken(args.headers);
+  const presentedToken = readHostBridgeBearer(args.headers);
+  if (isHostBridgeExternalCredential(presentedToken)) {
+    if (scope || !(await isHostBridgeExternalCredentialValid(presentedToken)))
+      throw permissionDenied();
+    return ownerFingerprint({
+      type: "external-workflow-connection",
+      token: presentedToken,
+    });
+  }
   if (isHostBridgeTaskCredential(presentedToken)) {
     if (
       !scope ||
@@ -141,7 +154,7 @@ export async function resolveHostBridgeExecutionOwner(args: {
     throw permissionDenied();
   }
 
-  const token = bearerToken(args.headers);
+  const token = readHostBridgeBearer(args.headers);
   if (!token) throw permissionDenied();
   return ownerFingerprint({ type: "host-bridge-bearer", token });
 }

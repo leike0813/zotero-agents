@@ -143,7 +143,9 @@ export async function buildWorkflowExecutionBinding(
   }
   return {
     workflowId: workflow.manifest.id,
-    stepId: typeof final?.id === "string" ? final.id : prepared.agentRequestId,
+    stepId:
+      prepared.managedAcp?.stepId ??
+      (typeof final?.id === "string" ? final.id : prepared.agentRequestId),
     definition: await digestWorkflowJson([
       workflow.packageId,
       definitionId(workflow),
@@ -166,7 +168,10 @@ export async function buildWorkflowExecutionBinding(
     })),
     resultSkill,
     outputSchema,
-    expectedArtifacts: workflow.manifest.result?.expects?.artifacts ?? [],
+    expectedArtifacts:
+      prepared.managedAcp?.effect === "step-output"
+        ? []
+        : (workflow.manifest.result?.expects?.artifacts ?? []),
   };
 }
 

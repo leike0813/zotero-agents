@@ -206,6 +206,13 @@ async function createFakeClaudeAcpServerScript(root: string) {
       "    send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1, agentInfo: { name: process.env.PI_PROGRESS === 'non-pi' || !process.env.PI_PROGRESS ? 'fake' : 'pi-acp', version: '1' }, agentCapabilities: { sessionCapabilities: { resume: {} }, loadSession: true, mcpCapabilities: { http: true } }, authMethods: [] } });",
       "    return;",
       "  }",
+      "  if (process.env.CHECK_WORKFLOW_MCP && ['session/new','session/load','session/resume'].includes(request.method)) {",
+      "    const descriptor = request.params.mcpServers[0];",
+      "    const headers = Object.fromEntries((descriptor?.headers || []).map(h => [h.name,h.value]));",
+      "    const valid = descriptor?.url === process.env.CHECK_WORKFLOW_MCP && headers.Authorization === 'Bearer scoped-fixture' && JSON.parse(headers['X-Zotero-Bridge-Scope']).requestId === 'assigned';",
+      "    send({jsonrpc:'2.0',id:request.id,...(valid ? {result:{sessionId:'assigned',title:'scoped'}} : {error:{code:-32602,message:'Missing scoped MCP'}})});",
+      "    return;",
+      "  }",
       "  if (request.method === 'session/new') {",
       "    if (testForm) {",
       "      if (canAskForm) {",
@@ -1169,6 +1176,51 @@ describe("acp client connection", function () {
         maxRetries: 5,
         retryDelay: 100,
       });
+    }
+  });
+
+  it("attaches the task-scoped MCP descriptor on new, load and resume without a CLI", async function () {
+    const { configureHostBridgeServerForTests, resetHostBridgeServerForTests } =
+      await import("../../src/modules/hostBridge/server/hostBridgeServer");
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "acp-scoped-mcp-"));
+    const endpoint = "http://127.0.0.1:26570/bridge/v2";
+    configureHostBridgeServerForTests({ token: "primary-fixture", endpoint });
+    try {
+      const adapter = await createAcpConnectionAdapter({
+        backend: createClaudeBackend(
+          await createFakeClaudeAcpServerScript(root),
+          { CHECK_WORKFLOW_MCP: "http://127.0.0.1:26570/mcp" },
+        ),
+        agentWorkspaceDir: root,
+        sessionCwd: root,
+        workspaceDir: root,
+        runtimeDir: root,
+        workflowMcpEnv: {
+          ZOTERO_BRIDGE_ENDPOINT: endpoint,
+          ZOTERO_BRIDGE_TOKEN: "scoped-fixture",
+          ZOTERO_BRIDGE_SCOPE: JSON.stringify({
+            kind: "acp-skill-run",
+            requestId: "assigned",
+          }),
+        },
+      });
+      try {
+        const { sessionId } = await adapter.newSession();
+        assert.equal(sessionId, "assigned");
+        assert.equal(
+          (await adapter.loadSession!({ sessionId })).sessionTitle,
+          "scoped",
+        );
+        assert.equal(
+          (await adapter.resumeSession!({ sessionId })).sessionTitle,
+          "scoped",
+        );
+      } finally {
+        await adapter.close();
+      }
+    } finally {
+      resetHostBridgeServerForTests();
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 

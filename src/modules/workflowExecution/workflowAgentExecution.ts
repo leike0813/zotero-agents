@@ -124,8 +124,10 @@ type ExecutionAdapter<Context, Input, Resource> = {
       | "report_failure",
   ) => Promise<Context>;
   prepare: (result: Input) => Promise<PreparedResult<Resource>>;
+  verifyAccepted?: (resource: Resource, identity: string) => Promise<void>;
   apply: (resource: Resource, context: Context) => Promise<ApplyOutcome>;
   slot?: WorkflowSubmissionSlotCoordinator;
+  retainForConsumer?: boolean;
 };
 
 const active = new Map<string, Promise<void>>();
@@ -135,6 +137,16 @@ export function getWorkflowExecutionReceiptForRecovery(ref: string) {
 }
 
 export type ManagedExecutionBundle = { kind: "managed-bundle"; path: string };
+
+export async function getWorkflowExecutionBundleForConsumer(ref: string) {
+  await active.get(ref);
+  const current = read(ref)?.current;
+  if (
+    current?.receipt.status === "succeeded" &&
+    isManagedBundle(current.resource)
+  )
+    return current.resource.path;
+}
 
 function isManagedBundle(
   resource: unknown,
@@ -223,9 +235,17 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
 ) {
   const ref = adapter.executionRef;
 
-  async function processAccepted() {
+  async function processAccepted(resuming: boolean) {
     const initial = read(ref);
     if (initial?.current.receipt.status !== "accepted") return;
+    if (resuming && adapter.verifyAccepted) {
+      if (!initial.current.identity)
+        throw conflict("Missing accepted result identity");
+      await adapter.verifyAccepted(
+        initial.current.resource as Resource,
+        initial.current.identity,
+      );
+    }
     // A queued slot may be granted after authorization, input or definition changes.
     if (adapter.slot && !(await adapter.slot.ensureSlot("host-apply")))
       throw conflict("Host apply admission canceled");
@@ -258,7 +278,13 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
     store(ref, applying, {
       ...submission,
       ...(status === "succeeded"
-        ? { releaseAfter: Date.now() }
+        ? {
+            releaseAfter:
+              Date.now() +
+              (adapter.retainForConsumer
+                ? getTaskHistoryRetentionConfig().retentionMs
+                : 0),
+          }
         : status === "failed" || status === "canceled"
           ? { releaseAfter: Date.now() + FAILED_SUBMISSION_RETENTION_MS }
           : {}),
@@ -272,10 +298,10 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
     });
   }
 
-  function startProcessing() {
+  function startProcessing(resuming = false) {
     const existing = active.get(ref);
     if (existing) return existing;
-    const work = processAccepted()
+    const work = processAccepted(resuming)
       .catch((error) => {
         // Admission failed before effect. Preserve custody for explicit revalidation and recovery.
         const record = read(ref);
@@ -329,7 +355,16 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
         const duplicate = [record?.current, ...(record?.history || [])].find(
           (entry) => entry?.identity === prepared.identity,
         );
-        if (duplicate) return duplicate.receipt;
+        if (duplicate) {
+          if (
+            adapter.verifyAccepted &&
+            duplicate === record?.current &&
+            duplicate.receipt.status === "accepted" &&
+            duplicate.receipt.nextAction === "wait"
+          )
+            startProcessing(true);
+          return duplicate.receipt;
+        }
         if (record && record.current.receipt.nextAction !== "revise")
           throw conflict(
             "This attempt has no authorization for a different result",
@@ -373,7 +408,7 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
     },
     async resumeAccepted() {
       await adapter.authorize("apply");
-      await startProcessing();
+      await startProcessing(true);
       return getSubmission();
     },
     async reportFailure(reason: string, details?: Record<string, unknown>) {

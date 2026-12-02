@@ -66,6 +66,7 @@ import {
   getHostBridgeWorkflowRunStatus,
   applyHostBridgeWorkflowAgentRun,
   parseHostBridgeWorkflowSubmitRequest,
+  prepareManagedAcpWorkflowExecution,
   resetHostBridgeNotificationProjectionForTests,
 } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowControl";
 import { workflowSubmissionQueue } from "../../src/jobQueue/workflowSubmissionQueue";
@@ -82,6 +83,11 @@ import {
   projectWorkflowManifestContract,
 } from "../../src/workflows/manifestContract";
 import type { JobRecord } from "../../src/jobQueue/manager";
+import {
+  getHostBridgeToken,
+  issueHostBridgeExternalCredential,
+  revokeHostBridgeExternalCredential,
+} from "../../src/modules/hostBridge/server/hostBridgeAuth";
 import { getPref, setPref } from "../../src/utils/prefs";
 import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
 import {
@@ -986,6 +992,185 @@ describe("host bridge workflow control", function () {
     );
     assert.notInclude(source, "literature-analysis");
     assert.notInclude(source, "literature-deep-reading");
+  });
+
+  it("shares a durable per-step submission across execution calls without repeating apply", async function () {
+    const entry = workflow("execution-projection");
+    let writes = 0;
+    entry.hooks.applyResult = async () => {
+      writes++;
+    };
+    installWorkflowRegistryForTests([entry]);
+    setPref("mcpServer.enabled", true);
+    configureHostBridgeServerForTests({
+      token: getHostBridgeToken(),
+      endpoint: "http://127.0.0.1:26570/bridge/v2",
+    });
+    const { id, token } = await issueHostBridgeExternalCredential("OpenCode");
+    const other = await issueHostBridgeExternalCredential("Hermes");
+    const approvals: string[] = [];
+    configureHostBridgeGlobalApprovalHandlerForTests((request) => {
+      approvals.push(request.action);
+      return { outcome: "approved", requestId: request.requestId, channel: "global" };
+    });
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const handoff = await bridgeRequest({
+      token,
+      method: "POST",
+      path: "/bridge/v2/workflows/agent-run",
+      body: {
+        workflowId: entry.manifest.id,
+        selection: { items: [portableItemRef(parent)] },
+      },
+    });
+    assert.equal(handoff.status, 200, handoff.body);
+    const [executionRef] = handoff.json.result.executionRefs;
+    assert.include(approvals, "workflow.submit");
+    const call = (action: string, extra = {}) =>
+      bridgeRequest({
+        token,
+        method: "POST",
+        path: "/bridge/v2/workflow-executions/" + action,
+        body: { executionRef, ...extra },
+      });
+    assert.equal(
+      (await call("acquire")).json.result?.executionRef,
+      executionRef,
+    );
+    assert.equal((await call("get_submission")).json.result.receipt, null);
+    const mcp = (credential: string, name: string, args: object) =>
+      bridgeRequest({
+        token: credential,
+        method: "POST",
+        path: "/mcp",
+        headers: { "content-type": "application/json" },
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "workflow_execution_" + name, arguments: args },
+        },
+      });
+    assert.isTrue(
+      (await mcp(other.token, "acquire", { executionRef })).json.result.isError,
+    );
+    const submitted = await mcp(token, "submit_result", {
+      executionRef,
+      result: { status: "ok" },
+    });
+    assert.equal(submitted.status, 200, submitted.body);
+    for (
+      let i = 0;
+      i < 100 &&
+      (await call("get_submission")).json.result.receipt.status !== "succeeded";
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const receipt = (await call("get_submission")).json.result.receipt;
+    assert.equal(receipt.status, "succeeded");
+    assert.equal(
+      receipt.submissionId,
+      submitted.json.result.structuredContent.receipt.submissionId,
+    );
+    assert.equal(
+      (await call("submit_result", { result: { status: "ok" } })).json.result
+        .receipt.submissionId,
+      receipt.submissionId,
+    );
+    assert.equal(
+      (await call("submit_result", { result: { status: "other" } })).status,
+      409,
+    );
+    assert.equal(writes, 1);
+    revokeHostBridgeExternalCredential(id);
+    assert.equal((await call("get_submission")).status, 401);
+    assert.equal(
+      (await mcp(token, "get_submission", { executionRef })).status,
+      401,
+    );
+    revokeHostBridgeExternalCredential(other.id);
+  });
+
+  it("consumes the assigned ACP result across recovery and rejects final text without delivery", async function () {
+    const { buildSelectionContext } =
+      await import("../../src/modules/selectionContext");
+    const { convergeAcpSkillTurnOutput } =
+      await import("../../src/modules/acp/skillRun/acpSkillOutputConvergence");
+    const { issueHostBridgeTaskCredential, revokeHostBridgeTaskCredential } =
+      await import("../../src/modules/hostBridge/server/hostBridgeAuth");
+    const entry = workflow("managed-acp-execution");
+    let effects = 0;
+    entry.hooks.applyResult = async () => {
+      effects++;
+    };
+    installWorkflowRegistryForTests([entry]);
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const selectionContext = await buildSelectionContext([
+      portableItemRef(parent),
+    ]);
+    const requestId = "acp-managed-1";
+    const executionRef = await prepareManagedAcpWorkflowExecution({
+      requestId,
+      workflow: entry,
+      request: { input: {}, parameter: {} },
+      selectionContext,
+      aggregateChild: false,
+    });
+    const scope = { kind: "acp-skill-run", requestId, runId: requestId };
+    configureHostBridgeServerForTests({ token: getHostBridgeToken() });
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "",
+      undefined,
+      true,
+    );
+    const headers = { "x-zotero-bridge-scope": JSON.stringify(scope) };
+    const converge = () =>
+      convergeAcpSkillTurnOutput({
+        assistantText: '{"__SKILL_DONE__":true,"source":"transcript"}',
+        runnerJson: {},
+        primarySkillDir: "",
+        managedExecution: { requestId, executionRef },
+      });
+    try {
+      assert.equal(
+        (await converge().catch((error) => error)).code,
+        "workflow_delivery_missing",
+      );
+      assert.equal(
+        (
+          await bridgeRequest({
+            token,
+            headers,
+            method: "POST",
+            path: "/bridge/v2/call",
+            body: {},
+          })
+        ).status,
+        403,
+      );
+      const response = await bridgeRequest({
+        token,
+        headers,
+        method: "POST",
+        path: "/bridge/v2/workflow-executions/submit_result",
+        body: { executionRef, result: { source: "host" } },
+      });
+      assert.equal(response.status, 200, response.body);
+      for (let i = 0; i < 2; i++) {
+        const output = await converge();
+        assert.deepInclude(output, {
+          kind: "final",
+          resultJson: { source: "host" },
+        });
+      }
+      assert.equal(effects, 1);
+    } finally {
+      await revokeHostBridgeTaskCredential(token);
+    }
   });
 
   it("applies finalized workflow agent-run bundles once through workflow applyResult", async function () {

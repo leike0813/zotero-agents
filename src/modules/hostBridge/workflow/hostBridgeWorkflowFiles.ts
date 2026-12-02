@@ -18,6 +18,7 @@ import {
   listRuntimeChildrenStrict,
   statRuntimePathStrict,
 } from "../../runtimePersistence";
+import { getWorkflowExecutionReceiptForRecovery } from "../../workflowExecution/workflowAgentExecution";
 import { FAILED_SUBMISSION_RETENTION_MS } from "../../workflowExecution/managedSubmissionBundle";
 import {
   hostBridgeError,
@@ -118,7 +119,14 @@ export async function handleWorkflowFileRequest(
       );
       if (!assigned?.executionRef || !assigned.definitionBinding)
         fail("unknown_request", "Unknown assigned request");
-      if (request.method === "PUT" && record.state !== "prepared")
+      const submission = getWorkflowExecutionReceiptForRecovery(
+        assigned.executionRef,
+      );
+      if (
+        request.method === "PUT" &&
+        (record.state !== "prepared" ||
+          (submission && submission.nextAction !== "revise"))
+      )
         fail("conflict", "Execution is sealed");
       return {
         record,

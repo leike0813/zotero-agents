@@ -65,6 +65,10 @@ license: AGPL-3.0-or-later
 
 参数失败使用 `details.schema: host-bridge.argument-error.v1`，并在 `details.phase` 中标明失败的边界。将 `argv`、`json_source`、`json_syntax`、`command_input`、`payload_composition`、`payload_contract` 与 `command_result` 视为不同的失败。对于 `argv`，仅依据命令帮助或 `surface describe` 修正所指名的缺失、未知、冲突或无效参数。对于 `json_source` 与 `json_syntax`，先修复所选的 stdin、文件或内联 JSON 源，再查阅领域 schema。对于 `command_input`，检查 `argumentId` 与有界的 violations，然后用 `--schema` 运行同一叶命令；未声明的属性不是重命名或改写它的许可。对于 `payload_composition`，当违规指明可转换的值（如对象 ref 或 file id）时，仅修正所指名的 CLI 参数；若声明的组合本身缺失或不兼容，停下来报告 command-contract 漂移。`payload_contract` 失败表示组合出的 payload 与 capability 契约在网络 I/O 前不一致。`command_result` 失败表示本地结果或 Host 响应未通过其可执行契约，不得作为成功接受。失败被证明为本地时，三者都报告 `stateChange: "unchanged"`；否则保留返回的状态。违规条目经脱敏并有上限；当 `truncated` 为 true 时，修正所报告集合并重新校验，而不是要求披露原始 payload。
 
+Host 分配的 `executionRef` 标识当前连接获准执行的工作流步骤。使用当前连接的凭据，通过 MCP 或可选的 CLI 领取步骤。执行前核对返回的输入版本、输出 schema、预期制品与文件通道。各条工作流执行命令的语法和返回结构见相应命令卡。
+
+使用该引用提交业务 JSON 或受管文件句柄。远端文件路径无法标识已上传的字节。断线后用原连接查询原提交。回执显示已接收或正在应用时继续等待，成功时结束，只有 Host 返回 `revise` 时才提交修正。结果不确定时保留回执交由用户核对。执行失败时通过原步骤报告，并避免重复已经发生的操作。
+
 不存在全局的结果输出选项。`file download --output`、`product download --output-dir` 及其本地别名、`workflow agent-run --output-dir` 的目标与覆盖契约各不相同。仅当所选叶命令描述符声明输出选项时才使用它。
 
 Workflow 外部资源使用不透明的 bridge 句柄，而非 picker 或路径参数。准备调用前，从实时 workflow 发现中读取 `supportedInvocationModes` 与 `resourceRequirements`。对每个声明的输入槽位，对 agent 可访问的字节运行 `file upload`，保留返回的 `fileId`，并按上传顺序以可重复的 `--input-resource <slot>=<fileId>` 标志绑定它。对调用方需要的每个输出槽位，传入 `--output-resource <slot>=bridge-download`。对 `workflow validate` 与 `workflow submit` 使用相同的绑定；不要替换上传源路径、臆造 Host 路径，也不要以 GUI picker 命名这些绑定。

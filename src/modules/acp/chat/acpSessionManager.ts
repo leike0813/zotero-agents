@@ -2131,7 +2131,7 @@ async function ensureAdapter(backendId?: string, conversationId?: string) {
       level: hostBridgeCliInjection.available ? "info" : "warn",
       message: hostBridgeCliInjection.available
         ? "Host Bridge CLI injection prepared for ACP Chat."
-        : "Host Bridge CLI is unavailable for ACP Chat; MCP fallback is disabled by default.",
+        : "Host Bridge CLI is unavailable for ACP Chat.",
       detail: hostBridgeCliInjection.fallbackReason || "",
       raw: summarizeHostBridgeCliRunInjection(hostBridgeCliInjection),
     });
@@ -2159,6 +2159,8 @@ async function ensureAdapter(backendId?: string, conversationId?: string) {
       );
     const resolveAdapter = scopedRegistration?.factory || adapterFactory;
     const nextAdapter = await resolveAdapter({
+      workflowMcpEnv: hostBridgeCliInjection.env,
+      workflowMcpOptional: true,
       backend: backendWithHostBridgeCli,
       agentWorkspaceDir: sessionRuntime.snapshot.agentWorkspaceDir,
       sessionCwd: sessionRuntime.snapshot.sessionCwd,

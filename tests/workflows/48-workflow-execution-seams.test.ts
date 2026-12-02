@@ -315,6 +315,65 @@ describe("workflow execution seams", function () {
     assert.deepEqual(applied, ["first", "fixed"]);
   });
 
+  it("retries a never-started submission only after verifying the retained result", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const { upsertPluginTaskContextEntry } =
+      await import("../../src/modules/pluginStateStore");
+    for (const intact of [true, false]) {
+      const ref = "restart-before-apply/" + intact;
+      const receipt = {
+        executionRef: ref,
+        submissionId: ref + "/1",
+        status: "accepted",
+        nextAction: "wait",
+      };
+      upsertPluginTaskContextEntry("workflow-agent-execution.v1", {
+        contextId: ref,
+        requestId: ref,
+        backendId: "workflow-agent-execution.v1",
+        state: "1",
+        updatedAt: new Date().toISOString(),
+        payload: JSON.stringify({
+          revision: 1,
+          current: { receipt, identity: "digest", resource: "protected-copy" },
+          history: [],
+        }),
+      });
+      let writes = 0;
+      const execution = openWorkflowAgentExecution({
+        executionRef: ref,
+        authorize: async () => {},
+        prepare: async () => ({
+          identity: "digest",
+          resource: "retry-copy",
+          discard: async () => {},
+        }),
+        verifyAccepted: async (resource: string, identity: string) => {
+          assert.equal(resource, "protected-copy");
+          assert.equal(identity, "digest");
+          if (!intact) throw new Error("Stored result changed");
+        },
+        apply: async (resource: string) => {
+          assert.equal(resource, "protected-copy");
+          writes++;
+          return { status: "succeeded" as const };
+        },
+      });
+      assert.deepEqual(await execution.getSubmission(), receipt);
+      assert.equal(writes, 0);
+      assert.equal(
+        (await execution.submitResult(undefined)).submissionId,
+        receipt.submissionId,
+      );
+      assert.equal(
+        (await execution.waitForProcessing())?.nextAction,
+        intact ? "complete" : "needs_user",
+      );
+      assert.equal(writes, intact ? 1 : 0);
+    }
+  });
+
   it("preserves an indeterminate write across recovery and subsequent failure reports", async function () {
     const { openWorkflowAgentExecution, recoverWorkflowAgentExecutions } =
       await import("../../src/modules/workflowExecution/workflowAgentExecution");

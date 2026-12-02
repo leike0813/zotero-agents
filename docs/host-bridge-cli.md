@@ -203,6 +203,10 @@ This section is generated from the executable Host Bridge capability and CLI com
 | `workflow agent-run` | `GET /bridge/v2/files/{fileId}` | endpoint | - |
 | `workflow defaults` | `POST /bridge/v2/workflows/defaults` | endpoint | - |
 | `workflow describe` | `POST /bridge/v2/workflows/describe` | endpoint | - |
+| `workflow execution acquire` | `POST /bridge/v2/workflow-executions/acquire` | endpoint | - |
+| `workflow execution get-submission` | `POST /bridge/v2/workflow-executions/get_submission` | endpoint | - |
+| `workflow execution report-failure` | `POST /bridge/v2/workflow-executions/report_failure` | endpoint | - |
+| `workflow execution submit-result` | `POST /bridge/v2/workflow-executions/submit_result` | endpoint | - |
 | `workflow list` | `GET /bridge/v2/workflows` | endpoint | - |
 | `workflow profile describe` | `POST /bridge/v2/workflows/provider-profiles/describe` | endpoint | - |
 | `workflow profile list` | `GET /bridge/v2/workflows/provider-profiles` | endpoint | - |
