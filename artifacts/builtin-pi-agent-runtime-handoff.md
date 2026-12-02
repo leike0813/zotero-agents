@@ -15,6 +15,10 @@
 
 集成源码通过全量 Node 测试（28/28 分片）、四份 TypeScript 配置及 Pi 浏览器打包检查。C20 的六宿主安装、容量和人工验收按[候选验收手册](../docs/dev/pi-runtime-acceptance.md)逐项记录。ChatGPT 浏览器登录和真实外部服务人工观察已由维护者推迟。
 
+提交 `844e7d721` 的 Linux Zotero 10.0.1 实测通过了获准工作流采集 PDF 并挂到指定父条目的链路，也通过了无采集授权的 Conversation 拒绝用例。容量 4、6、8、12 共完成 1,398 次请求，四档均超过峰值和静置 RSS 上限。默认容量仍为 12，共同容量待定。七平台 sidecar 预构建已同步。[预构建运行记录](https://github.com/leike0813/zotero-agents/actions/runs/46787916125)
+
+该提交在自定义输出目录构建的候选 XPI 漏装笔记图片 worker，Zotero 7.0.32 的三项图片用例均失败。修正打包路径后，三项在同版本实机上通过。兼容测试工作区也已加入 core 用例引用的 SIWC 原型目录。
+
 ## 交接目标
 
 这份文档帮助后续 change 接续已确定的产品边界和实现进度。内置 Pi Agent Runtime 最终应成为完整 Agent：支持可持久化的多轮交互、经策略中介使用 Shell、文件和网络能力，并通过稳定的插件内边界操作 Zotero 文献库。

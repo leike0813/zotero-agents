@@ -516,6 +516,7 @@ describe("Zotero compatibility fixture contracts", function () {
           "scripts",
           "packages",
           "skills_builtin",
+          "artifacts/pi-agent-runtime/siwc-host-prototype",
         ]) {
           await fs.mkdir(path.join(projectRoot, relative), { recursive: true });
         }
@@ -554,6 +555,7 @@ describe("Zotero compatibility fixture contracts", function () {
           "src",
           "scripts",
           "packages",
+          "artifacts/pi-agent-runtime/siwc-host-prototype",
         ]) {
           assert.isTrue(
             (await fs.lstat(path.join(runRoot, relative))).isSymbolicLink(),

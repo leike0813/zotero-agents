@@ -58,6 +58,7 @@ export async function materializeCompatibilityTestWorkspace(
     "scripts",
     "packages",
     "skills_builtin",
+    "artifacts/pi-agent-runtime/siwc-host-prototype",
   ]) {
     await createDirectoryLink(
       path.join(projectRoot, relative),
