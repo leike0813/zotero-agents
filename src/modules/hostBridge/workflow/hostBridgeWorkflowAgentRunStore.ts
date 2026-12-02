@@ -1,4 +1,13 @@
-import type { HostBridgeWorkflowSelection } from "./hostBridgeWorkflowControl";
+import type { HostBridgePermissionDecision } from "../permissions/hostBridgePermissionManager";
+import type {
+  HostBridgeWorkflowAgentApplyResult,
+  HostBridgeWorkflowSelection,
+} from "./hostBridgeWorkflowControl";
+import type { WorkflowExecutionBinding } from "./hostBridgeWorkflowExecutionBinding";
+import {
+  getWorkflowExecutionReceiptForRecovery,
+  type WorkflowExecutionReceipt,
+} from "../../workflowExecution/workflowAgentExecution";
 import { assertSelectionRef } from "../../selectionContext";
 import {
   compareAndSetPluginTaskContextEntry,
@@ -34,6 +43,8 @@ export type HostBridgeAgentRunPreparedRequest = {
   resultJsonPath: string;
   bundlePath: string;
   request: unknown;
+  definitionBinding?: WorkflowExecutionBinding;
+  executionRef?: string;
 };
 
 export type HostBridgeAgentRunApplyReceipt = {
@@ -72,12 +83,26 @@ export type HostBridgeAgentRunRecord = {
   expiresAt: string;
   retentionExpiresAt: string;
   requests: HostBridgeAgentRunPreparedRequest[];
+  executionOwner?: string;
+  inputFiles?: Array<{
+    sourcePath: string;
+    bundlePath: string;
+    sha256: string;
+  }>;
   sealedAt?: string;
   renewedAt?: string;
   abandonedAt?: string;
-  outcome?: "succeeded" | "partial" | "failed";
+  outcome?: "succeeded" | "partial" | "failed" | "outcome_unknown";
   error?: string;
   applyReceipt?: HostBridgeAgentRunApplyReceipt;
+  acceptedBatch?: {
+    identities: Record<string, string>;
+    paths: Record<string, string>;
+    permission: HostBridgePermissionDecision;
+    appliedAt: string;
+  };
+  batchResult?: HostBridgeWorkflowAgentApplyResult;
+  revision?: number;
 };
 
 let sequence = 0;
@@ -147,25 +172,93 @@ function entryFor(record: HostBridgeAgentRunRecord) {
     contextId: record.agentRunId,
     requestId: record.workflowId,
     backendId: "host-bridge",
-    state: record.state,
+    state: `${record.state}:${record.revision ?? 0}`,
     updatedAt: record.updatedAt,
     payload: JSON.stringify(record),
   };
 }
 
+function receiptNeedsRecovery(executionRef: string | undefined) {
+  if (!executionRef) return false;
+  try {
+    return ["outcome_unknown", "repair_required"].includes(
+      getWorkflowExecutionReceiptForRecovery(executionRef)?.status || "",
+    );
+  } catch {
+    return true;
+  }
+}
+
 function cleanupRetained(now = Date.now()) {
   for (const entry of listPluginTaskContextEntries(DOMAIN)) {
     const record = parseRecord(entry.payload);
-    if (!record || Date.parse(record.retentionExpiresAt) <= now) {
+    const unresolvedBatchStep = record?.acceptedBatch
+      ? Object.keys(record.acceptedBatch.identities).some((agentRequestId) =>
+          ["unknown", "accepted", "not_started"].includes(
+            resolveAcceptedAgentBatchStep(record, agentRequestId).status,
+          ),
+        )
+      : record?.applyReceipt?.results.some(
+          (result) => result.status === "unknown",
+        ) ||
+        record?.batchResult?.stateChange === "unknown" ||
+        record?.requests.some((request) =>
+          receiptNeedsRecovery(request.executionRef),
+        );
+    const protectedRecovery =
+      record?.state === "preflighting" ||
+      record?.state === "applying" ||
+      record?.state === "outcome_unknown" ||
+      Boolean(
+        record?.acceptedBatch && (!record.batchResult || unresolvedBatchStep),
+      );
+    if (
+      !record ||
+      (!protectedRecovery && Date.parse(record.retentionExpiresAt) <= now)
+    ) {
       deletePluginTaskContextEntry(DOMAIN, entry.contextId);
     }
   }
 }
 
-function readRecord(agentRunId: string) {
-  cleanupRetained();
+function loadRecord(agentRunId: string) {
   const entry = getPluginTaskContextEntry(DOMAIN, agentRunId);
-  return entry ? parseRecord(entry.payload) : null;
+  const record = entry ? parseRecord(entry.payload) : null;
+  return entry && record ? { entry, record } : null;
+}
+
+function expireRecordIfDue(
+  loaded: ReturnType<typeof loadRecord>,
+  now = Date.now(),
+) {
+  while (
+    loaded?.record.state === "prepared" &&
+    Date.parse(loaded.record.expiresAt) <= now
+  ) {
+    const current = loaded;
+    const nowText = nowIso();
+    const expired = {
+      ...current.record,
+      state: "expired" as const,
+      updatedAt: nowText,
+      retentionExpiresAt: futureIso(nowText),
+      revision: (current.record.revision ?? 0) + 1,
+    };
+    const result = compareAndSetPluginTaskContextEntry({
+      domain: DOMAIN,
+      contextId: current.record.agentRunId,
+      expectedStates: [current.entry.state],
+      next: entryFor(expired),
+    });
+    if (!result.current) return null;
+    loaded = loadRecord(current.record.agentRunId);
+    if (result.updated) return loadRecord(current.record.agentRunId);
+  }
+  return loaded;
+}
+
+function readRecord(agentRunId: string) {
+  return expireRecordIfDue(loadRecord(agentRunId))?.record ?? null;
 }
 
 function writeRecord(record: HostBridgeAgentRunRecord) {
@@ -179,18 +272,21 @@ function transition(args: {
   mutate: (
     record: HostBridgeAgentRunRecord,
     now: string,
-  ) => HostBridgeAgentRunRecord;
+  ) => HostBridgeAgentRunRecord | null;
 }) {
-  const current = readRecord(args.agentRunId);
-  if (!current || !args.expectedStates.includes(current.state)) return null;
+  const loaded = expireRecordIfDue(loadRecord(args.agentRunId));
+  if (!loaded || !args.expectedStates.includes(loaded.record.state))
+    return null;
   const now = nowIso();
-  const next = args.mutate(current, now);
+  const next = args.mutate(loaded.record, now);
+  if (!next) return null;
   next.updatedAt = now;
   next.retentionExpiresAt = futureIso(now);
+  next.revision = (loaded.record.revision ?? 0) + 1;
   const result = compareAndSetPluginTaskContextEntry({
     domain: DOMAIN,
     contextId: args.agentRunId,
-    expectedStates: args.expectedStates,
+    expectedStates: [loaded.entry.state],
     next: entryFor(next),
   });
   return result.updated && result.current
@@ -202,11 +298,22 @@ export function createHostBridgeAgentRunRecord(args: {
   workflowId: string;
   selection: HostBridgeWorkflowSelection;
   requests: HostBridgeAgentRunPreparedRequest[];
+  executionOwner?: string;
+  inputFiles?: HostBridgeAgentRunRecord["inputFiles"];
 }): HostBridgeAgentRunRecord {
   cleanupRetained();
   const createdAt = nowIso();
+  const agentRunId = createAgentRunId();
+  const requests = args.requests.map((request) =>
+    request.definitionBinding
+      ? {
+          ...request,
+          executionRef: `${agentRunId}/${request.agentRequestId}`,
+        }
+      : request,
+  );
   return writeRecord({
-    agentRunId: createAgentRunId(),
+    agentRunId,
     workflowId: args.workflowId,
     selection: args.selection,
     state: "prepared",
@@ -214,38 +321,23 @@ export function createHostBridgeAgentRunRecord(args: {
     updatedAt: createdAt,
     expiresAt: futureIso(createdAt),
     retentionExpiresAt: futureIso(createdAt),
-    requests: args.requests,
+    requests,
+    ...(args.executionOwner ? { executionOwner: args.executionOwner } : {}),
+    ...(args.inputFiles ? { inputFiles: args.inputFiles } : {}),
+    revision: 0,
   });
-}
-
-function markExpired(record: HostBridgeAgentRunRecord) {
-  if (
-    record.state !== "prepared" ||
-    Date.parse(record.expiresAt) > Date.now()
-  ) {
-    return record;
-  }
-  return (
-    transition({
-      agentRunId: record.agentRunId,
-      expectedStates: ["prepared"],
-      mutate: (current) => ({ ...current, state: "expired" }),
-    }) || record
-  );
 }
 
 export function getHostBridgeAgentRunRecord(agentRunId: string) {
   const record = readRecord(agentRunId);
   if (!record) return null;
-  const current = markExpired(record);
-  return current.state === "expired" ? null : current;
+  return record.state === "expired" ? null : record;
 }
 
 export function getExpiredHostBridgeAgentRunRecord(agentRunId: string) {
   const record = readRecord(agentRunId);
   if (!record) return null;
-  const current = markExpired(record);
-  return current.state === "expired" ? current : null;
+  return record.state === "expired" ? record : null;
 }
 
 export function acquireHostBridgeAgentRunApplyLease(agentRunId: string) {
@@ -264,7 +356,25 @@ export function releaseHostBridgeAgentRunApplyLease(agentRunId: string) {
   });
 }
 
-export function sealHostBridgeAgentRunRecord(agentRunId: string) {
+function receiptFor(
+  record: HostBridgeAgentRunRecord,
+  receipt: Omit<HostBridgeAgentRunApplyReceipt, "schema" | "updatedAt">,
+  updatedAt: string,
+): HostBridgeAgentRunApplyReceipt {
+  return {
+    schema: "host-bridge.agent-apply-receipt.v2",
+    ...receipt,
+    agentRunId: record.agentRunId,
+    workflowId: record.workflowId,
+    updatedAt,
+  };
+}
+
+export function sealHostBridgeAgentRunRecord(
+  agentRunId: string,
+  receipt?: Omit<HostBridgeAgentRunApplyReceipt, "schema" | "updatedAt">,
+  acceptedBatch?: HostBridgeAgentRunRecord["acceptedBatch"],
+) {
   return transition({
     agentRunId,
     expectedStates: ["preflighting"],
@@ -272,6 +382,8 @@ export function sealHostBridgeAgentRunRecord(agentRunId: string) {
       ...record,
       state: "applying",
       sealedAt: record.sealedAt || now,
+      ...(receipt ? { applyReceipt: receiptFor(record, receipt, now) } : {}),
+      ...(acceptedBatch ? { acceptedBatch } : {}),
     }),
   });
 }
@@ -314,17 +426,37 @@ export function abandonHostBridgeAgentRunRecord(agentRunId: string) {
 
 export function finishHostBridgeAgentRunRecord(args: {
   agentRunId: string;
-  outcome: "succeeded" | "partial" | "failed";
+  outcome: "succeeded" | "partial" | "failed" | "outcome_unknown";
+  receipt?: Omit<HostBridgeAgentRunApplyReceipt, "schema" | "updatedAt">;
+  batchResult?: HostBridgeWorkflowAgentApplyResult;
   error?: string;
 }) {
   return transition({
     agentRunId: args.agentRunId,
     expectedStates: ["applying"],
-    mutate: (record) => ({
+    mutate: (record, now) => ({
       ...record,
       state: args.outcome,
       outcome: args.outcome,
-      error: args.error,
+      ...(args.error ? { error: args.error } : {}),
+      ...(args.batchResult ? { batchResult: args.batchResult } : {}),
+      ...(args.receipt
+        ? {
+            applyReceipt: receiptFor(
+              record,
+              { ...args.receipt, status: args.outcome },
+              now,
+            ),
+          }
+        : record.applyReceipt
+          ? {
+              applyReceipt: {
+                ...record.applyReceipt,
+                status: args.outcome,
+                updatedAt: now,
+              },
+            }
+          : {}),
     }),
   });
 }
@@ -333,21 +465,15 @@ export function recordHostBridgeAgentRunApplyReceipt(
   agentRunId: string,
   receipt: Omit<HostBridgeAgentRunApplyReceipt, "schema" | "updatedAt">,
 ) {
-  const record = readRecord(agentRunId);
-  if (!record) return null;
-  const updatedAt = nowIso();
-  const applyReceipt: HostBridgeAgentRunApplyReceipt = {
-    schema: "host-bridge.agent-apply-receipt.v2",
-    ...receipt,
-    updatedAt,
-  };
-  writeRecord({
-    ...record,
-    updatedAt,
-    retentionExpiresAt: futureIso(updatedAt),
-    applyReceipt,
+  const updated = transition({
+    agentRunId,
+    expectedStates: ["prepared", "expired", "preflighting", "applying"],
+    mutate: (record, now) => ({
+      ...record,
+      applyReceipt: receiptFor(record, receipt, now),
+    }),
   });
-  return applyReceipt;
+  return updated?.applyReceipt ?? null;
 }
 
 export function getHostBridgeAgentRunApplyReceipt(agentRunId: string) {
@@ -368,12 +494,286 @@ export function getHostBridgeAgentRunApplyReceipt(agentRunId: string) {
   );
 }
 
+export type HostBridgeAgentBatchProjection = {
+  outcome: NonNullable<HostBridgeAgentRunRecord["outcome"]>;
+  applyReceipt: HostBridgeAgentRunApplyReceipt;
+  batchResult: HostBridgeWorkflowAgentApplyResult;
+};
+
+export type HostBridgeAgentBatchStepStatus =
+  | "succeeded"
+  | "failed"
+  | "unknown"
+  | "accepted"
+  | "not_started";
+
+export type HostBridgeAgentBatchStepResolution = {
+  status: HostBridgeAgentBatchStepStatus;
+  source: "execution" | "applyReceipt" | "batchResult" | "none";
+  receipt?: WorkflowExecutionReceipt;
+  reason?: "receipt_read_failed" | "missing_evidence";
+  error?: string;
+};
+
+function resolveHistoricalBatchResultStep(
+  record: HostBridgeAgentRunRecord,
+  agentRequestId: string,
+): HostBridgeAgentBatchStepResolution | null {
+  const result = record.batchResult?.results.find(
+    (candidate) => candidate.agentRequestId === agentRequestId,
+  );
+  if (!result) return null;
+  if (result.succeeded) {
+    return { status: "succeeded", source: "batchResult" };
+  }
+  const batchResult = record.batchResult!;
+  if (batchResult.stateChange === "unchanged") {
+    return { status: "failed", source: "batchResult" };
+  }
+  return { status: "unknown", source: "batchResult" };
+}
+
+export function resolveAcceptedAgentBatchStep(
+  record: HostBridgeAgentRunRecord,
+  agentRequestId: string,
+): HostBridgeAgentBatchStepResolution {
+  const request = record.requests.find(
+    (candidate) => candidate.agentRequestId === agentRequestId,
+  );
+  let receipt: WorkflowExecutionReceipt | undefined;
+  let receiptReadError: string | undefined;
+  try {
+    receipt = request?.executionRef
+      ? getWorkflowExecutionReceiptForRecovery(request.executionRef)
+      : undefined;
+  } catch (error) {
+    receiptReadError = String(error);
+  }
+
+  const persisted = record.applyReceipt?.results.find(
+    (candidate) => candidate.agentRequestId === agentRequestId,
+  );
+  const historicalStatus =
+    persisted?.status === "succeeded" ||
+    persisted?.status === "failed" ||
+    persisted?.status === "unknown"
+      ? persisted.status
+      : null;
+
+  if (historicalStatus === "succeeded" || receipt?.status === "succeeded") {
+    return {
+      status: "succeeded",
+      source: historicalStatus === "succeeded" ? "applyReceipt" : "execution",
+      ...(receipt ? { receipt } : {}),
+    };
+  }
+  if (
+    historicalStatus === "failed" ||
+    receipt?.status === "failed" ||
+    receipt?.status === "canceled"
+  ) {
+    return {
+      status: "failed",
+      source: historicalStatus === "failed" ? "applyReceipt" : "execution",
+      ...(receipt ? { receipt } : {}),
+    };
+  }
+  if (historicalStatus === "unknown") {
+    return {
+      status: "unknown",
+      source: "applyReceipt",
+      ...(receipt ? { receipt } : {}),
+    };
+  }
+  const historicalResult = resolveHistoricalBatchResultStep(
+    record,
+    agentRequestId,
+  );
+  if (
+    historicalResult?.status === "succeeded" ||
+    historicalResult?.status === "failed"
+  ) {
+    return historicalResult;
+  }
+  if (receiptReadError) {
+    return {
+      status: "unknown",
+      source: "execution",
+      reason: "receipt_read_failed",
+      error: "Workflow execution receipt could not be read safely",
+    };
+  }
+  if (receipt?.status === "accepted") {
+    return { status: "accepted", source: "execution", receipt };
+  }
+  if (receipt) {
+    return { status: "unknown", source: "execution", receipt };
+  }
+  if (persisted?.status === "pending") {
+    return { status: "not_started", source: "applyReceipt" };
+  }
+  if (historicalResult) return historicalResult;
+  return {
+    status: "unknown",
+    source: "none",
+    reason: "missing_evidence",
+    error: "Workflow execution has no durable receipt or pending state",
+  };
+}
+
+export function projectAcceptedAgentBatch(
+  record: HostBridgeAgentRunRecord,
+  diagnostics?: ReadonlyMap<string, string>,
+  warnings: string[] = [],
+): HostBridgeAgentBatchProjection {
+  const batch = record.acceptedBatch!;
+  const ids = Object.keys(batch.identities);
+  const perRequest: HostBridgeWorkflowAgentApplyResult["results"] = [];
+  const receipts: HostBridgeAgentRunApplyReceipt["results"] = [];
+  const projectedWarnings = [...warnings];
+  let succeeded = 0;
+  let unknown = 0;
+
+  for (const agentRequestId of ids) {
+    const prepared = record.requests.find(
+      (request) => request.agentRequestId === agentRequestId,
+    );
+    const resolution = resolveAcceptedAgentBatchStep(record, agentRequestId);
+    const receipt = resolution.receipt;
+    const didSucceed = resolution.status === "succeeded";
+    const knownFailure = resolution.status === "failed";
+    const didResolve = didSucceed || knownFailure;
+    if (didSucceed) succeeded += 1;
+    if (!didResolve) unknown += 1;
+
+    const messages = receipt?.evidence?.warnings;
+    const stepWarnings = Array.isArray(messages) ? messages.map(String) : [];
+    projectedWarnings.push(
+      ...stepWarnings.map((message) => `${agentRequestId}: ${message}`),
+    );
+    const diagnostic = diagnostics?.get(agentRequestId);
+    if (diagnostic) {
+      projectedWarnings.push(`${agentRequestId}: ${diagnostic}`);
+    }
+    const previous = record.applyReceipt?.results.find(
+      (result) => result.agentRequestId === agentRequestId,
+    );
+    const previousBatchResult = record.batchResult?.results.find(
+      (result) => result.agentRequestId === agentRequestId,
+    );
+    const error = !didSucceed
+      ? diagnostic ||
+        receipt?.diagnostic ||
+        resolution.error ||
+        previous?.error ||
+        previousBatchResult?.error ||
+        (knownFailure
+          ? "Workflow execution failed"
+          : resolution.status === "not_started"
+            ? "Workflow execution has not started"
+            : "Workflow execution outcome requires manual reconciliation")
+      : undefined;
+    const nextAction =
+      previous?.safeNextAction ||
+      receipt?.nextAction ||
+      (knownFailure ? "stop" : "needs_user");
+    perRequest.push({
+      agentRequestId,
+      requestIndex: prepared?.requestIndex ?? 0,
+      namespace: prepared?.namespace || "",
+      succeeded: didSucceed,
+      warningCount: stepWarnings.length,
+      errorCount: didSucceed ? Number(receipt?.evidence?.errorCount || 0) : 1,
+      ...(error ? { error } : {}),
+    });
+    receipts.push({
+      agentRequestId,
+      status:
+        resolution.status === "not_started" || resolution.status === "accepted"
+          ? "pending"
+          : didSucceed
+            ? "succeeded"
+            : didResolve
+              ? "failed"
+              : "unknown",
+      ...(previous?.errorCode ? { errorCode: previous.errorCode } : {}),
+      ...(error ? { error } : {}),
+      ...(previous?.objectRefs ? { objectRefs: previous.objectRefs } : {}),
+      ...(!didSucceed ? { safeNextAction: nextAction } : {}),
+    });
+  }
+
+  const total = ids.length;
+  const stateChange: HostBridgeAgentRunApplyReceipt["stateChange"] = succeeded
+    ? "changed"
+    : unknown
+      ? "unknown"
+      : "unchanged";
+  const outcome: HostBridgeAgentBatchProjection["outcome"] =
+    succeeded === total
+      ? "succeeded"
+      : succeeded
+        ? "partial"
+        : unknown
+          ? "outcome_unknown"
+          : "failed";
+  const batchResult: HostBridgeWorkflowAgentApplyResult = {
+    agentRunId: record.agentRunId,
+    workflowId: record.workflowId,
+    appliedAt: batch.appliedAt,
+    permission: batch.permission,
+    summary: { total, succeeded, failed: total - succeeded },
+    results: perRequest,
+    warnings: projectedWarnings,
+    stateChange,
+    handleConsumption: "consumed",
+  };
+  return {
+    outcome,
+    applyReceipt: {
+      schema: "host-bridge.agent-apply-receipt.v2" as const,
+      agentRunId: record.agentRunId,
+      workflowId: record.workflowId,
+      status: outcome,
+      updatedAt: record.updatedAt,
+      stateChange,
+      handleConsumption: "consumed" as const,
+      recoverable: false,
+      results: receipts,
+    } satisfies HostBridgeAgentRunApplyReceipt,
+    batchResult,
+  };
+}
+
 export function recoverHostBridgeAgentRunStoreAfterRestart() {
+  cleanupRetained();
   for (const entry of listPluginTaskContextEntries(DOMAIN)) {
     const record = parseRecord(entry.payload);
     if (!record) continue;
     if (record.state === "preflighting") {
       releaseHostBridgeAgentRunApplyLease(record.agentRunId);
+    } else if (record.state === "applying" && record.acceptedBatch) {
+      transition({
+        agentRunId: record.agentRunId,
+        expectedStates: ["applying"],
+        mutate: (current, now) => {
+          const recovered = projectAcceptedAgentBatch(current);
+          const unresolved = recovered.applyReceipt.results.some(
+            (result) =>
+              result.status === "unknown" || result.status === "pending",
+          );
+          return {
+            ...current,
+            state: recovered.outcome,
+            outcome: recovered.outcome,
+            applyReceipt: {
+              ...recovered.applyReceipt,
+              updatedAt: now,
+            },
+            ...(!unresolved ? { batchResult: recovered.batchResult } : {}),
+          };
+        },
+      });
     } else if (record.state === "applying") {
       transition({
         agentRunId: record.agentRunId,
@@ -403,9 +803,61 @@ export function recoverHostBridgeAgentRunStoreAfterRestart() {
   }
 }
 
+export function resumeAcceptedHostBridgeAgentRunRecord(agentRunId: string) {
+  return transition({
+    agentRunId,
+    expectedStates: ["outcome_unknown", "partial"],
+    mutate: (record, now) => {
+      if (!record.sealedAt || !record.acceptedBatch) return null;
+      const canResume = Object.keys(record.acceptedBatch.identities).some(
+        (agentRequestId) =>
+          ["accepted", "not_started"].includes(
+            resolveAcceptedAgentBatchStep(record, agentRequestId).status,
+          ),
+      );
+      if (!canResume) return null;
+      const {
+        outcome: _outcome,
+        batchResult: _batchResult,
+        ...current
+      } = record;
+      return {
+        ...current,
+        state: "applying",
+        applyReceipt: {
+          ...(record.applyReceipt || {
+            schema: "host-bridge.agent-apply-receipt.v2" as const,
+            agentRunId: record.agentRunId,
+            workflowId: record.workflowId,
+            stateChange: "unknown" as const,
+            handleConsumption: "consumed" as const,
+            recoverable: false,
+            results: Object.keys(record.acceptedBatch.identities).map(
+              (agentRequestId) => ({
+                agentRequestId,
+                status: "unknown" as const,
+                safeNextAction: "needs_user",
+              }),
+            ),
+          }),
+          status: "applying",
+          updatedAt: now,
+        },
+      };
+    },
+  });
+}
+
 export function resetHostBridgeAgentRunStoreForTests() {
   deletePluginTaskContextDomain(DOMAIN);
   sequence = 0;
+}
+
+export function getAcceptedAgentBatchPaths() {
+  return listPluginTaskContextEntries(DOMAIN).flatMap((entry) => {
+    const record: HostBridgeAgentRunRecord = JSON.parse(entry.payload);
+    return Object.values(record.acceptedBatch?.paths ?? {});
+  });
 }
 
 export const hostBridgeAgentRunStoreInternalsForTests = {

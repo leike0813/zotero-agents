@@ -68,6 +68,22 @@ function summarizeDirectOutcomes(
   });
 }
 
+function resolvePreparedUnitOutcome(
+  applySummary: WorkflowApplySummary,
+): WorkflowExecutionUnitOutcome {
+  return applySummary.failed > 0
+    ? {
+        status: "failed",
+        reasonCode: "workflow-unit-execution-or-apply-failed",
+      }
+    : applySummary.pending > 0
+      ? {
+          status: "failed",
+          reasonCode: "workflow-unit-terminal-result-pending",
+        }
+      : { status: "succeeded" };
+}
+
 export async function executePreparedWorkflowUnit(
   args: {
     prepared: PreparedWorkflowExecution;
@@ -93,6 +109,14 @@ export async function executePreparedWorkflowUnit(
     prepared: buildResult.built,
     submissionLineage: args.submissionContext,
   });
+  if (runState.agentSubmissionCompletion) {
+    const applySummary = await runState.agentSubmissionCompletion;
+    return {
+      outcome: resolvePreparedUnitOutcome(applySummary),
+      runState,
+      applySummary,
+    };
+  }
   await runState.terminalPromise;
   if (args.submissionContext) {
     args.submissionContext.slot.cancelPendingResumption();
@@ -112,19 +136,11 @@ export async function executePreparedWorkflowUnit(
     runState,
     messageFormatter: args.messageFormatter,
   });
-  const outcome: WorkflowExecutionUnitOutcome =
-    applySummary.failed > 0
-      ? {
-          status: "failed",
-          reasonCode: "workflow-unit-execution-or-apply-failed",
-        }
-      : applySummary.pending > 0
-        ? {
-            status: "failed",
-            reasonCode: "workflow-unit-terminal-result-pending",
-          }
-        : { status: "succeeded" };
-  return { outcome, runState, applySummary };
+  return {
+    outcome: resolvePreparedUnitOutcome(applySummary),
+    runState,
+    applySummary,
+  };
 }
 
 export async function submitPreparedWorkflowUnits(
