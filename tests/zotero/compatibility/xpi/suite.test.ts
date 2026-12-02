@@ -166,6 +166,16 @@ describe("formal XPI compatibility smoke", function () {
             }
           : {}),
       });
+      // PI-06 seeds the installed candidate from an empty credential store.
+      if (
+        !previousPath &&
+        Services.prefs.getBoolPref(KEEP_XPI_PREF, false) &&
+        readDiagnosticsEnv("ZOTERO_PI_SYNTHETIC_CLEANUP") === "1"
+      ) {
+        emitXpiPhase("pi-xpi-fresh", "skipped");
+        emitXpiPhase("pi-xpi-upgrade", "skipped");
+        return;
+      }
       try {
         window.debug?.({
           kind: "zotero-compatibility-xpi-step",

@@ -183,14 +183,14 @@ async function emitPiCase(args: {
 
 describe("System E2E Phase 3 builtin Pi runtime", function () {
   this.timeout(240_000);
-  let endpointApproval: ReturnType<typeof setInterval>;
+  let stopEndpointApproval: ReturnType<typeof approvePiFixtureEndpoint>;
 
   beforeEach(function () {
-    endpointApproval = approvePiFixtureEndpoint(piEndpoint());
+    stopEndpointApproval = approvePiFixtureEndpoint(piEndpoint());
   });
 
   afterEach(function () {
-    clearInterval(endpointApproval);
+    stopEndpointApproval?.();
   });
 
   before(function () {

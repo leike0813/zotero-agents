@@ -18,6 +18,7 @@ import {
   ZOTERO_AGENT_SETTINGS_ACTION_RESULT,
   ZOTERO_AGENT_SETTINGS_SNAPSHOT,
   ZOTERO_AGENT_SETTINGS_REQUEST_CLOSE,
+  ZOTERO_AGENT_SETTINGS_SCOPES,
   type ZoteroAgentSettingsActionName,
   type ZoteroAgentSettingsActionPayload,
   type ZoteroAgentSettingsSnapshot,
@@ -419,12 +420,19 @@ export async function installedPiSettings() {
       payload: ZoteroAgentSettingsActionPayload<Action>,
     ) {
       const requestId = send(action, objectId, payload);
-      const { result } = await until(
+      const actionResult = await until(
         () => results.get(requestId),
         "pi_xpi_settings_action_timeout",
       );
+      const { result } = actionResult;
       results.delete(requestId);
-      assert.isTrue(result.ok, `pi_xpi_settings_${action}_failed`);
+      if (!result.ok) {
+        const failure = new Error(
+          `pi_xpi_settings_${action}_failed`,
+        ) as Error & { code?: string };
+        failure.code = result.code || "settings_action_failed";
+        throw failure;
+      }
       // The session publishes the saved view after the result. A ready round
       // trip waits for that publication before the next card/default action.
       const readyId = send("ready", "window", {});
@@ -675,27 +683,27 @@ export async function runInstalledPiWorkflowAuto(
 /** Real modal confirmation input, restricted to this fixture's loopback URL. */
 export function approvePiFixtureEndpoint(endpoint: string) {
   assert.isNotEmpty(endpoint, "fixture endpoint required for approval");
+  const accept = (win: Window) => {
+    if (
+      win.document.documentURI !==
+        "chrome://global/content/commonDialog.xhtml" ||
+      !win.document.documentElement?.textContent?.includes(endpoint)
+    )
+      return;
+    const dialog = win.document.querySelector("dialog") as any;
+    dialog?.getButton?.("accept")?.click();
+  };
   const observer = {
     observe(subject: nsISupports, topic: string) {
       if (topic !== "domwindowopened") return;
       const win = subject as unknown as Window;
-      win.addEventListener(
-        "load",
-        () => {
-          if (
-            win.document.documentURI !==
-              "chrome://global/content/commonDialog.xhtml" ||
-            !win.document.documentElement?.textContent?.includes(endpoint)
-          )
-            return;
-          const dialog = win.document.querySelector("dialog") as any;
-          dialog?.getButton?.("accept")?.click();
-        },
-        { once: true },
-      );
+      win.addEventListener("load", () => accept(win), { once: true });
     },
   };
   Services.ww.registerNotification(observer);
+  // Startup recovery can open the fixture's prompt before the test attaches.
+  const windows = Services.wm.getEnumerator("");
+  while (windows.hasMoreElements()) accept(windows.getNext() as Window);
   return () => Services.ww.unregisterNotification(observer);
 }
 
@@ -722,6 +730,19 @@ export async function runInstalledPiChains(options?: {
         observed: string[];
       }
     | undefined;
+  const persistCatalogObservation = async () => {
+    if (!catalogObservation) return;
+    await ensureRuntimeDirectoryStrict(
+      getParentPath(catalogObservation.output),
+    );
+    await IOUtils.writeUTF8(
+      catalogObservation.output,
+      JSON.stringify({
+        ...catalogObservation.value,
+        observed: catalogObservation.observed,
+      }),
+    );
+  };
   if (options?.catalogCandidate || options?.catalogHttp) {
     const settings = await installedPiSettings();
     try {
@@ -787,9 +808,13 @@ export async function runInstalledPiChains(options?: {
             ),
           );
           await settings.action("pi-refresh-overlay", "catalog", {});
-          await settings.action("pi-catalog-query", "", {
-            query: "xpi-fixture",
-          });
+          await settings.action(
+            "pi-catalog-query",
+            ZOTERO_AGENT_SETTINGS_SCOPES.catalog,
+            {
+              provider: "xpi-fixture",
+            },
+          );
           const snapshotA = settings.snapshot().catalog;
           const modelA = settings
             .snapshot()
@@ -809,9 +834,13 @@ export async function runInstalledPiChains(options?: {
             ),
           );
           await settings.action("pi-refresh-overlay", "catalog", {});
-          await settings.action("pi-catalog-query", "", {
-            query: "xpi-fixture",
-          });
+          await settings.action(
+            "pi-catalog-query",
+            ZOTERO_AGENT_SETTINGS_SCOPES.catalog,
+            {
+              provider: "xpi-fixture",
+            },
+          );
           const snapshotB = settings.snapshot().catalog;
           const modelsB = settings.snapshot().models.models;
           const modelB = modelsB.find((entry) => entry.id === "xpi-fixture");
@@ -836,22 +865,32 @@ export async function runInstalledPiChains(options?: {
             }));
           assert.deepEqual(afterBinding, savedBinding);
           observed.push("binding-preserved");
-          await settings.action("pi-catalog-query", "", {
-            query: "snapshot-a-removed",
-          });
+          await settings.action(
+            "pi-catalog-query",
+            ZOTERO_AGENT_SETTINGS_SCOPES.catalog,
+            {
+              provider: "xpi-fixture",
+              query: "snapshot-a-removed",
+            },
+          );
           assert.equal(settings.snapshot().models.total, 0);
           observed.push("removed-model");
 
           await writeRuntimeTextFile(overlayPath, "providers: [invalid\n");
-          let rejected = false;
+          let failureCode = "";
           try {
             await settings.action("pi-refresh-overlay", "catalog", {});
           } catch (error) {
-            rejected = String(error).includes(
-              "installed action pi-refresh-overlay must succeed",
-            );
+            failureCode = String((error as { code?: unknown }).code || "");
           }
-          assert.isTrue(rejected, "invalid overlay refresh must fail visibly");
+          assert.isNotEmpty(failureCode, "invalid overlay must return a code");
+          await until(
+            () =>
+              settings.snapshot().catalog.state?.overlayStatus === "failed"
+                ? true
+                : undefined,
+            "pi_xpi_invalid_overlay_state_timeout",
+          );
           assert.equal(
             settings.snapshot().catalog.revision,
             snapshotB.revision,
@@ -895,6 +934,7 @@ export async function runInstalledPiChains(options?: {
             },
             observed,
           };
+          await persistCatalogObservation();
         } finally {
           setPref(
             "piProviderConfigurationJson",
@@ -1018,16 +1058,7 @@ export async function runInstalledPiChains(options?: {
         }
       }
       catalogObservation.value.usageDetails = actualUsage;
-      await ensureRuntimeDirectoryStrict(
-        getParentPath(catalogObservation.output),
-      );
-      await IOUtils.writeUTF8(
-        catalogObservation.output,
-        JSON.stringify({
-          ...catalogObservation.value,
-          observed: catalogObservation.observed,
-        }),
-      );
+      await persistCatalogObservation();
     }
 
     await ui.action("archive-conversation", {}, owner);
