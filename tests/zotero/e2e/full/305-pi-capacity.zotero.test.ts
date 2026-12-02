@@ -275,7 +275,7 @@ describe("Pi installed XPI capacity workload", function () {
       markPiCapacityPhase("settle");
       await sleep(PI_CAPACITY_PHASE_MIN_MS.settle);
     } finally {
-      clearInterval(approval);
+      approval();
       stopAdmissions();
       ui.close();
       setPref("skillDir", oldSkillDir);

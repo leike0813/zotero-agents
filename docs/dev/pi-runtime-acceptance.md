@@ -196,12 +196,15 @@ Change C 的开发升级样本独立于上面的固定 v0.9.0 基线安装链：
 ```shell
 ZOTERO_PI_SYNTHETIC_CLEANUP=1 \
 ZOTERO_PI_SYNTHETIC_CLEANUP_OBSERVATION_PATH=<isolated-observation-output.json> \
-ZOTERO_SKILLS_RUNTIME_ROOT=<fresh-isolated-runtime-root> \
-ZOTERO_TEST_ENTRY=tests/zotero/e2e/full/307-pi-synthetic-cleanup.zotero.test.ts \
-ZOTERO_TEST_GREP='Pi synthetic retired development cleanup' \
-npm run test:zotero:e2e
+ZOTERO_TEST_GREP='formal XPI compatibility smoke|System E2E runner foundation|Pi synthetic retired development cleanup' \
+npm run test:zotero:compatibility:run -- \
+  --gate=acceptance --target=zotero-10-linux-x64 --mode=behavior \
+  --suite=full --domain=e2e --families=PI --install-candidate-xpi \
+  --build-root="$PWD/.scaffold/build"
 ```
 
-独立观察保存 seed、first-installed-startup、second-installed-startup 的合成计数、保留事实和 cleanup marker；不写入加密 envelope、私有路径或真实账号信息。workspace/effect/unknown 检查使用固定合成持久事实；真实在途工具被打断及不重放另由 PI-05 观察。既有 runner 在每次恢复前观察旧进程退出；仅定向运行该入口时，缺少 foundation/family 事件的 system-E2E manifest 仍为 incomplete，须保留这个状态，不能当作正式 suite receipt。单独 seed 成功不能满足升级样本。
+先对同一构建目录执行上文的 acceptance prepare。兼容 runner 为每轮创建隔离的数据目录、profile 和 runtime，安装候选后直接交给 PI-06 在空凭据库中写入合成样本。普通安装和升级测试另行运行，并验证完整 Conversation 与 Auto 工作流。
+
+独立观察保存 seed、first-installed-startup、second-installed-startup 的合成计数、保留事实和 cleanup marker，不写入加密 envelope、私有路径或真实账号信息。workspace/effect/unknown 检查使用固定合成持久事实，真实在途工具被打断及不重放另由 PI-05 观察。既有 runner 在每次恢复前观察旧进程退出。该定向运行的完整 Pi 行为组会报告缺项，样本验收以两次真实启动的观察为准。
 
 源码或测试定义变化后重跑 mandatory 验收，不沿用旧人工/性能通过。纯文档或归档复用须明确记录 XPI 字节和测试定义不变的依据。C20 只有全部 mandatory evidence 通过才允许完成验证、同步与归档；不得因基础设施已实现而勾选真实宿主或账号任务。

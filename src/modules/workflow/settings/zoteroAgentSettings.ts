@@ -163,6 +163,7 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
       | undefined;
     let frame: HTMLIFrameElement | undefined;
     let window: Window | undefined;
+    let ownedDialog: { window?: Window } | undefined;
     const title = getStringOrFallback(
       "zotero-agent-settings-window-title",
       "Built-in Agent Settings",
@@ -215,7 +216,7 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
     };
     forceClose = () => {
       allowClose = true;
-      settingsDialog?.window?.close();
+      ownedDialog?.window?.close();
     };
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (allowClose) return;
@@ -226,7 +227,7 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
     const onMessage = (event: MessageEvent) => void session?.receive(event);
     const dialogData = {
       loadCallback: () => {
-        window = settingsDialog?.window;
+        window = ownedDialog?.window;
         const root = window?.document.getElementById("zs-agent-settings-root");
         if (!window || !root) return;
         nativeClose = window.close.bind(window);
@@ -275,11 +276,13 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         window?.removeEventListener("close", onNativeClose);
         session?.dispose();
         state.dispose();
-        settingsDialog = undefined;
-        forceClose = undefined;
+        if (settingsDialog === ownedDialog) {
+          settingsDialog = undefined;
+          forceClose = undefined;
+        }
       },
     };
-    settingsDialog = new ztoolkit.Dialog(1, 1)
+    ownedDialog = new ztoolkit.Dialog(1, 1)
       .addCell(0, 0, {
         tag: "div",
         namespace: "html",
@@ -301,6 +304,7 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         width: 1120,
         height: 760,
       });
+    settingsDialog = ownedDialog;
   })();
   try {
     await opening;
