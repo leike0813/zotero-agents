@@ -685,7 +685,9 @@ export function selectWindowsRestartStdioBridges(
   });
 }
 
-async function queryWindowsStdioBridges(): Promise<WindowsStdioBridgeProcess[]> {
+async function queryWindowsStdioBridges(): Promise<
+  WindowsStdioBridgeProcess[]
+> {
   const { stdout } = await promisify(execFile)(
     "powershell.exe",
     [

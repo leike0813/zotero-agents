@@ -98,7 +98,9 @@ function mappings(): Mapping[] {
       schema: schema("retrieval", "SemanticEvidenceSearchRequest"),
       invoke: (c, p) =>
         c.searchSemanticEvidence(
-          p as unknown as Parameters<SynthesisClient["searchSemanticEvidence"]>[0],
+          p as unknown as Parameters<
+            SynthesisClient["searchSemanticEvidence"]
+          >[0],
         ),
     },
     {

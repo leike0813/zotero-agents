@@ -12,6 +12,7 @@ import { getParentPath, joinNativePath } from "../../src/platform/path";
 import { createPiCapacityFixture } from "./piCapacityWorkflowDriver";
 import { readDiagnosticsEnv } from "../zotero/testDiagnosticsOutput";
 import { PI_RUNTIME_VERSION } from "../../src/config/piRuntimeBuild";
+import { sha256Hex } from "../../src/utils/sha256";
 import {
   ZOTERO_AGENT_SETTINGS_ACTION,
   ZOTERO_AGENT_SETTINGS_ACTION_RESULT,
@@ -28,6 +29,7 @@ export type InstalledPiUiOwnerObservation = {
   status: string;
   streamed: boolean;
   transcriptForms: Record<string, number>;
+  usageDetails?: Record<string, string>;
 };
 
 /** Reusable driver over the installed Assistant Workspace public bridge. */
@@ -87,6 +89,18 @@ export async function openInstalledPiUi(): Promise<InstalledPiUiDriver> {
     };
     if (publication.publicationKind === "owner-control")
       entry.status = String(publication.payload.status ?? "");
+    if (publication.publicationKind === "owner-details") {
+      const sections = publication.payload.sections;
+      const usage = Array.isArray(sections)
+        ? sections.find((section: any) => section.sectionId === "usage")
+        : undefined;
+      if (usage && Array.isArray(usage.items))
+        entry.usageDetails = Object.fromEntries(
+          usage.items
+            .filter((item: any) => typeof item?.fieldId === "string")
+            .map((item: any) => [item.fieldId, String(item.value ?? "")]),
+        );
+    }
     if (publication.publicationKind === "transcript") {
       const form = String(publication.publicationForm ?? "");
       entry.transcriptForms[form] = (entry.transcriptForms[form] || 0) + 1;
@@ -440,6 +454,18 @@ export async function installedPiSettings() {
   };
 }
 
+async function refreshInstalledOfficialCatalog(
+  settings: Awaited<ReturnType<typeof installedPiSettings>>,
+) {
+  await settings.action("pi-catalog-refresh-public", "catalog", {});
+  const state = settings.snapshot().catalog.state;
+  assert.equal(state?.source, "current", "pi_xpi_official_catalog_not_adopted");
+  assert.equal(state?.status, "idle", "pi_xpi_official_catalog_failed");
+  assert.equal(state?.runtimeVersion, PI_RUNTIME_VERSION);
+  assert.isNotEmpty(state?.revision);
+  return state!;
+}
+
 /** Configure the deterministic endpoint through the installed Agent Settings. */
 export async function configureInstalledPiBackend(
   endpoint: string,
@@ -673,7 +699,10 @@ export function approvePiFixtureEndpoint(endpoint: string) {
   return () => Services.ww.unregisterNotification(observer);
 }
 
-export async function runInstalledPiChains() {
+export async function runInstalledPiChains(options?: {
+  catalogCandidate?: { xpiSha256: string; hostId: string };
+  catalogHttp?: boolean;
+}) {
   const endpoint = readDiagnosticsEnv("ZOTERO_TEST_PI_ENDPOINT");
   assert.isNotEmpty(
     endpoint,
@@ -686,34 +715,194 @@ export async function runInstalledPiChains() {
   const fixture = await createPiCapacityFixture({ root });
   await configureInstalledPiBackend(endpoint, root);
 
-  if (readDiagnosticsEnv("ZOTERO_PI_CATALOG_HTTP") === "1") {
+  let catalogObservation:
+    | {
+        output: string;
+        value: Record<string, unknown>;
+        observed: string[];
+      }
+    | undefined;
+  if (options?.catalogCandidate || options?.catalogHttp) {
     const settings = await installedPiSettings();
     try {
-      await settings.action("pi-catalog-refresh-public", "catalog", {});
-      const state = settings.snapshot().catalog.state;
-      assert.equal(
-        state?.source,
-        "current",
-        "pi_xpi_official_catalog_not_adopted",
-      );
-      assert.equal(state?.status, "idle", "pi_xpi_official_catalog_failed");
-      assert.equal(state?.runtimeVersion, PI_RUNTIME_VERSION);
-      assert.isNotEmpty(state?.revision);
-      const output =
-        readDiagnosticsEnv("ZOTERO_PI_CATALOG_OBSERVATION_PATH") ||
-        joinNativePath(root, "installed-catalog-http.json");
-      await ensureRuntimeDirectoryStrict(getParentPath(output));
-      await IOUtils.writeUTF8(
-        output,
-        JSON.stringify({
-          schema: "zotero-agents.pi-installed-catalog-http.v1",
-          hostVersion: String(Zotero.version),
-          runtimeVersion: state!.runtimeVersion,
-          revision: state!.revision,
-          source: state!.source,
-          observed: ["official-http"],
-        }),
-      );
+      const official = await refreshInstalledOfficialCatalog(settings);
+      if (options.catalogHttp) {
+        const output = readDiagnosticsEnv("ZOTERO_PI_CATALOG_OBSERVATION_PATH");
+        const httpOutput =
+          output || joinNativePath(root, "installed-catalog-http.json");
+        await ensureRuntimeDirectoryStrict(getParentPath(httpOutput));
+        await IOUtils.writeUTF8(
+          httpOutput,
+          JSON.stringify({
+            schema: "zotero-agents.pi-installed-catalog-http.v1",
+            hostVersion: String(Zotero.version),
+            runtimeVersion: official.runtimeVersion,
+            revision: official.revision,
+            source: official.source,
+            observed: ["official-http"],
+          }),
+        );
+      }
+      if (options.catalogCandidate) {
+        const catalogRoot = joinNativePath(
+          getRuntimePersistencePaths().tmpDir,
+          `pi-catalog-ab-${Date.now()}`,
+        );
+        await ensureRuntimeDirectoryStrict(catalogRoot);
+        const overlayPath = joinNativePath(catalogRoot, "models.yml");
+        const overlay = (models: string) =>
+          `providers:\n  xpi-fixture:\n    api: openai-completions\n    baseUrl: ${endpoint}\n    models:\n${models}`;
+        const model = (id: string, fields: string) =>
+          `      - id: ${id}\n${fields}`;
+        const configuration = loadPiProviderConfigurationState();
+        const originalOverlay = configuration.overlayPath;
+        const savedBinding = settings
+          .snapshot()
+          .state.configurations.filter(
+            (card) => card.connectionId === "xpi-fixture",
+          )
+          .map((card) => ({
+            id: card.id,
+            connectionId: card.connectionId,
+            modelId: card.modelId,
+          }));
+        assert.isNotEmpty(savedBinding, "fixture model binding required");
+        const observed = ["official-http"];
+        setPref(
+          "piProviderConfigurationJson",
+          JSON.stringify({ ...configuration, overlayPath }),
+        );
+        try {
+          await writeRuntimeTextFile(
+            overlayPath,
+            overlay(
+              model(
+                "xpi-fixture",
+                "        name: Fixture model A\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n",
+              ) +
+                model(
+                  "snapshot-a-removed",
+                  "        name: Removed in B\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n",
+                ),
+            ),
+          );
+          await settings.action("pi-refresh-overlay", "catalog", {});
+          await settings.action("pi-catalog-query", "", {
+            query: "xpi-fixture",
+          });
+          const snapshotA = settings.snapshot().catalog;
+          const modelA = settings
+            .snapshot()
+            .models.models.find((entry) => entry.id === "xpi-fixture");
+          assert.exists(modelA, "installed UI must expose snapshot A metadata");
+          await writeRuntimeTextFile(
+            overlayPath,
+            overlay(
+              model(
+                "xpi-fixture",
+                "        name: Fixture model B\n        contextWindow: 16000\n        maxTokens: 1024\n",
+              ) +
+                model(
+                  "snapshot-b-new",
+                  "        name: New in B\n        contextWindow: 16000\n        maxTokens: 1024\n",
+                ),
+            ),
+          );
+          await settings.action("pi-refresh-overlay", "catalog", {});
+          await settings.action("pi-catalog-query", "", {
+            query: "xpi-fixture",
+          });
+          const snapshotB = settings.snapshot().catalog;
+          const modelsB = settings.snapshot().models.models;
+          const modelB = modelsB.find((entry) => entry.id === "xpi-fixture");
+          assert.exists(modelB, "installed UI must expose snapshot B metadata");
+          assert.notEqual(snapshotA.revision, snapshotB.revision);
+          assert.equal(snapshotB.state?.runtimeVersion, PI_RUNTIME_VERSION);
+          assert.notEqual(modelA!.name, modelB!.name);
+          assert.notEqual(modelA!.contextWindow, modelB!.contextWindow);
+          assert.equal(modelB!.knowledge?.tools, "unknown");
+          observed.push("changed-metadata", "unknown-capabilities");
+          assert.isTrue(modelsB.some((entry) => entry.id === "snapshot-b-new"));
+          observed.push("new-model");
+          const afterBinding = settings
+            .snapshot()
+            .state.configurations.filter(
+              (card) => card.connectionId === "xpi-fixture",
+            )
+            .map((card) => ({
+              id: card.id,
+              connectionId: card.connectionId,
+              modelId: card.modelId,
+            }));
+          assert.deepEqual(afterBinding, savedBinding);
+          observed.push("binding-preserved");
+          await settings.action("pi-catalog-query", "", {
+            query: "snapshot-a-removed",
+          });
+          assert.equal(settings.snapshot().models.total, 0);
+          observed.push("removed-model");
+
+          await writeRuntimeTextFile(overlayPath, "providers: [invalid\n");
+          let rejected = false;
+          try {
+            await settings.action("pi-refresh-overlay", "catalog", {});
+          } catch (error) {
+            rejected = String(error).includes(
+              "installed action pi-refresh-overlay must succeed",
+            );
+          }
+          assert.isTrue(rejected, "invalid overlay refresh must fail visibly");
+          assert.equal(
+            settings.snapshot().catalog.revision,
+            snapshotB.revision,
+          );
+          await writeRuntimeTextFile(
+            overlayPath,
+            overlay(
+              model(
+                "xpi-fixture",
+                "        name: Fixture model B\n        contextWindow: 16000\n        maxTokens: 1024\n",
+              ) +
+                model(
+                  "snapshot-b-new",
+                  "        name: New in B\n        contextWindow: 16000\n        maxTokens: 1024\n",
+                ),
+            ),
+          );
+          await settings.action("pi-refresh-overlay", "catalog", {});
+          assert.equal(
+            settings.snapshot().catalog.state?.overlayStatus,
+            "refreshed",
+          );
+          observed.push("update-failure-recovery");
+          const output = readDiagnosticsEnv(
+            "ZOTERO_PI_CATALOG_AB_OBSERVATION_PATH",
+          );
+          assert.isNotEmpty(output, "A/B observation path required");
+          catalogObservation = {
+            output,
+            value: {
+              schema: "zotero-agents.pi-installed-catalog-ab.v1",
+              hostId: options.catalogCandidate.hostId,
+              hostVersion: String(Zotero.version).trim(),
+              candidateXpiSha256: options.catalogCandidate.xpiSha256,
+              runtimeVersion: official!.runtimeVersion,
+              revisionA: snapshotA.revision,
+              revisionB: snapshotB.revision,
+              sourceA: "controlled-overlay",
+              sourceB: "controlled-overlay",
+              unchangedXpi: true,
+            },
+            observed,
+          };
+        } finally {
+          setPref(
+            "piProviderConfigurationJson",
+            JSON.stringify({ ...configuration, overlayPath: originalOverlay }),
+          );
+          await settings.action("pi-refresh-overlay", "catalog", {});
+        }
+      }
     } finally {
       await settings.close();
     }
@@ -799,6 +988,47 @@ export async function runInstalledPiChains() {
           (entry.payload as any).effectCertainty === "not_applicable",
       ),
     );
+
+    if (catalogObservation) {
+      await ui.action("compact-conversation", {}, owner);
+      await until(
+        () =>
+          ui.observation(observationKey)?.status === "idle" ? true : undefined,
+        "pi_xpi_compaction_timeout",
+      );
+      await ui.action("request-owner-details", {}, owner);
+      const usage = await until(
+        () => ui.observation(observationKey)?.usageDetails,
+        "pi_xpi_usage_details_missing",
+      );
+      const usageFields = {
+        main: "usage-main",
+        title: "usage-title",
+        compaction: "usage-compaction",
+      } as const;
+      const actualUsage: Record<string, string> = {};
+      for (const [purpose, field] of Object.entries(usageFields)) {
+        const value = usage[field];
+        if (value !== undefined) actualUsage[purpose] = value;
+        // The installed owner-details contract renders a bare decimal only
+        // when invocations exist and none has unknown token totals. `0 + ?`
+        // and `?` retain their displayed value but are not complete evidence.
+        if (value && /^\d+$/.test(value)) {
+          catalogObservation.observed.push(`${purpose}-usage`);
+        }
+      }
+      catalogObservation.value.usageDetails = actualUsage;
+      await ensureRuntimeDirectoryStrict(
+        getParentPath(catalogObservation.output),
+      );
+      await IOUtils.writeUTF8(
+        catalogObservation.output,
+        JSON.stringify({
+          ...catalogObservation.value,
+          observed: catalogObservation.observed,
+        }),
+      );
+    }
 
     await ui.action("archive-conversation", {}, owner);
     await ui.action("delete-conversation", {}, owner);

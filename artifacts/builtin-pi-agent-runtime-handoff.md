@@ -1,6 +1,6 @@
 # 内置 Pi Agent Runtime 工作交接
 
-- 状态核对：2026-10-03
+- 状态核对：2026-12-02
 - 工作分支：`dev-agent-harness`
 - 实施路线：[地图 #10](https://github.com/leike0813/zotero-agents/issues/10)、[执行计划 #26](https://github.com/leike0813/zotero-agents/issues/26)
 - 已实现并归档：W0 C01（提交 `fbd297d4`）、W1 C02（`1da0cd84`）、W1 C03（`ef91407c`）、W1 C07（`f5ce9fe6`）、W1 C09（`5077c7b3`）、W2 C04（`f88e2825`）、W2 C06（`2bb22e90`）、W2 C08（实现 `fe6a5a51`，归档 `ad671f6f4`）、W2 C10（实现 `78023c716`、`a8602bc77`，归档 `2026-09-29`）、W2 C12（归档 `2026-09-29`）、C08 受管文件补齐与 W3 C13（均归档 `2026-09-29`）；见 [C08 补齐](../openspec/changes/archive/2026-09-29-complete-pi-managed-workspace-operations/)、[C12 OpenSpec 归档](../openspec/changes/archive/2026-09-29-establish-pi-zotero-tool-catalog/)与 [C13 OpenSpec 归档](../openspec/changes/archive/2026-09-29-add-pi-zotero-read-tools/)。
@@ -8,6 +8,12 @@
 - C19 `harden-pi-lifecycle-and-recovery` 已实现、验证、同步 7 份主规格并[归档](../openspec/changes/archive/2026-10-01-harden-pi-lifecycle-and-recovery/)，13/13 任务完成；进程准入、预算、启动恢复、未知效应对账、共享 shutdown deadline 与 hold-safe 清理见[验证记录](../openspec/changes/archive/2026-10-01-harden-pi-lifecycle-and-recovery/verification.md)。当前实施前沿为 C20 完整验收。
 
 本文是持续更新的工作交接。**后续每个 Pi Runtime 相关 change 完成、归档或改变实施决定时，实施者须在交接前按实际进度更新本文**：核对已实现边界、下一步、验证结果、未解决风险及链接，并更新状态日期。拟议能力不得写成已交付能力；实现与规格冲突时先核对代码和正式决策。
+
+## 合入 dev 后的工具接线与验收
+
+合并提交 `faa609c4e` 包含 dev 的 `99fd02e31`。Pi Conversation 与 Skill Run 共用 31 项 Synthesis 工具；语义证据查询和上下文读取使用 canonical Client。文献入库与附件写入经过 Zotero Broker。只有工作流声明采集能力并取得当前 Skill Run 的授权，模型才能调用采集工具；导入时会核对文件租约、运行归属和目标父条目。工作流取消或结束后，授权随运行撤销。
+
+集成源码通过全量 Node 测试（28/28 分片）、四份 TypeScript 配置及 Pi 浏览器打包检查。C20 的六宿主安装、容量和人工验收按[候选验收手册](../docs/dev/pi-runtime-acceptance.md)逐项记录。ChatGPT 浏览器登录和真实外部服务人工观察已由维护者推迟。
 
 ## 交接目标
 

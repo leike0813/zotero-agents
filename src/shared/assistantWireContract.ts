@@ -139,10 +139,13 @@ export function assistantWorkspacePublicationPayloadKeys(
   payload: unknown,
 ): readonly string[] {
   const keys = ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS[kind] || [];
-  const optional = ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS[kind] || [];
+  const optional =
+    ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS[kind] || [];
   const presentOptional =
     payload && typeof payload === "object"
-      ? optional.filter((key) => Object.prototype.hasOwnProperty.call(payload, key))
+      ? optional.filter((key) =>
+          Object.prototype.hasOwnProperty.call(payload, key),
+        )
       : [];
   return [...keys, ...presentOptional];
 }

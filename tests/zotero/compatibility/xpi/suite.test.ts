@@ -6,6 +6,7 @@ import {
   verifyInstalledLegacyHistory,
 } from "../../../helpers/piInstalledLegacySeedDriver";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { sha256Hex } from "../../../../src/utils/sha256";
 
 declare global {
   interface Window {
@@ -170,7 +171,19 @@ describe("formal XPI compatibility smoke", function () {
           kind: "zotero-compatibility-xpi-step",
           stage: "installed-chains",
         });
-        await runInstalledPiChains();
+        const catalogCandidate = readDiagnosticsEnv(
+          "ZOTERO_PI_CATALOG_AB_OBSERVATION_PATH",
+        )
+          ? {
+              xpiSha256: await sha256Hex(await IOUtils.read(xpiPath)),
+              hostId: readDiagnosticsEnv("ZOTERO_PI_CATALOG_HOST_ID"),
+            }
+          : undefined;
+        if (catalogCandidate) assert.isNotEmpty(catalogCandidate.hostId);
+        await runInstalledPiChains({
+          catalogCandidate,
+          catalogHttp: readDiagnosticsEnv("ZOTERO_PI_CATALOG_HTTP") === "1",
+        });
         emitXpiPhase("pi-xpi-fresh", "passed");
       } catch (error) {
         emitXpiPhase("pi-xpi-fresh", "failed");
