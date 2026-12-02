@@ -163,7 +163,6 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
       | undefined;
     let frame: HTMLIFrameElement | undefined;
     let window: Window | undefined;
-    let ownedDialog: { window?: Window } | undefined;
     const title = getStringOrFallback(
       "zotero-agent-settings-window-title",
       "Built-in Agent Settings",
@@ -214,9 +213,10 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
       event.preventDefault();
       requestClose();
     };
+    const ownedDialog = new ztoolkit.Dialog(1, 1);
     forceClose = () => {
       allowClose = true;
-      ownedDialog?.window?.close();
+      ownedDialog.window?.close();
     };
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (allowClose) return;
@@ -227,7 +227,7 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
     const onMessage = (event: MessageEvent) => void session?.receive(event);
     const dialogData = {
       loadCallback: () => {
-        window = ownedDialog?.window;
+        window = ownedDialog.window;
         const root = window?.document.getElementById("zs-agent-settings-root");
         if (!window || !root) return;
         nativeClose = window.close.bind(window);
@@ -282,7 +282,7 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         }
       },
     };
-    ownedDialog = new ztoolkit.Dialog(1, 1)
+    ownedDialog
       .addCell(0, 0, {
         tag: "div",
         namespace: "html",
