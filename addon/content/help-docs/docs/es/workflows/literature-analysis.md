@@ -2,11 +2,11 @@
 
 ## Propósito
 
-Generar resúmenes de literatura, listas de referencias e informes de análisis de citas a partir de adjuntos en PDF o Markdown.
+Generar resúmenes de literatura, listas de referencias, informes de análisis de citas y puntuaciones de artículos a partir de adjuntos en PDF o Markdown.
 
 **Literature Analysis es la piedra angular de la gestión de literatura con agentes** — todo artículo incorporado debe procesarse con este flujo de trabajo. Establece una base de conocimiento estructurada para cada artículo, y todas las funcionalidades avanzadas como los grafos de citas y la síntesis temática dependen de los resultados de este flujo.
 
-Este flujo de trabajo invoca la habilidad `literature-analysis` en el backend Skill-Runner para realizar un análisis estructurado de artículos académicos.
+Este flujo de trabajo ejecuta la habilidad `literature-analysis` mediante un backend Skill-Runner o ACP configurado para analizar artículos académicos de forma estructurada.
 
 :::tip Mejores prácticas
 - **Extraer Markdown primero**: Antes de ejecutar Literature Analysis, se recomienda usar [MinerU](#doc/workflows%2Fmineru) para convertir PDF a Markdown primero. El Markdown original mejora significativamente la comprensión de la estructura del artículo por parte de la IA.
@@ -26,25 +26,27 @@ Este flujo de trabajo invoca la habilidad `literature-analysis` en el backend Sk
 | Unidad de entrada | Adjunto |
 | Tipos aceptados | `text/markdown`, `text/x-markdown`, `text/plain`, `application/pdf` |
 | Límite por elemento padre | Como máximo 1 adjunto |
+| Selección de fuente | Si se seleccionan juntos un elemento principal y sus adjuntos, el elemento principal tiene prioridad. Se prefiere Markdown frente a PDF. Los archivos se ordenan por el `createdAt` más antiguo y luego por un nombre de archivo estable; se prefiere el Markdown cuyo nombre base coincide con el del PDF más antiguo antes de otros Markdown. Se procesa una única fuente por elemento principal. |
 
 ### Métodos de activación
 
-- Seleccionar directamente un adjunto PDF o Markdown
-- Seleccionar el elemento padre, y el complemento expandirá automáticamente su primer adjunto elegible
+- Seleccionar directamente un adjunto PDF o Markdown cuando importe la fuente exacta
+- Seleccionar el elemento principal para aplicar la selección determinista descrita arriba; se procesa una única fuente por elemento principal
 
 ## Flujo de ejecución
 
 ```
 1. Construir solicitud
-   └── Subir archivo fuente a Skill-Runner
+   └── Subir archivo fuente al backend Skill-Runner o ACP seleccionado
        └── Invocar skill_id: "literature-analysis"
 
-2. Procesamiento en Skill-Runner
+2. Procesamiento en el backend
    └── Analizar contenido del documento
-       └── Generar tres resultados:
+       └── Generar cuatro resultados:
            ├── digest.md          (Resumen de literatura)
            ├── references.json    (Lista de referencias)
-           └── citation_analysis.json (Análisis de citas)
+           ├── citation_analysis.json (Análisis de citas)
+           └── literature_score.json (Puntuación del artículo)
 
 3. Devolver resultados
    └── Descargar paquete (zip)
@@ -54,6 +56,12 @@ Este flujo de trabajo invoca la habilidad `literature-analysis` en el backend Sk
 ### Modo de ejecución
 
 Totalmente automático, no requiere intervención del usuario. Basta con enviar y esperar a que se complete.
+
+### Omitir y reintentar
+
+- Si existen los cuatro artefactos válidos, se omite el flujo de trabajo.
+- Si existen el resumen, las referencias y el análisis de citas, pero falta la puntuación o no es válida, solo se regenera la puntuación. Las otras tres notas permanecen intactas y Tag Regulator no se ejecuta.
+- Si falta cualquiera de los tres primeros artefactos, se ejecuta el análisis completo.
 
 ### Configuración de ejecución
 
@@ -71,13 +79,12 @@ La duración depende principalmente de si el formato de referencia es estándar 
 
 ## Resultados
 
-Una vez completada la ejecución, se crean **3 notas de Zotero** bajo el elemento padre:
+Tras una ejecución completa, se crean o actualizan **4 notas de Zotero** bajo el elemento principal:
 
 ### 1. Nota de resumen
 
 - Tipo: `data-zs-note-kind="digest"`
 - Contenido: Resumen de literatura renderizado en HTML que cubre contexto de investigación, métodos, resultados y conclusiones
-- Estrategia de actualización: Cada ejecución actualiza la nota con el mismo nombre (sobrescribe si ya existe)
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_digest.webp" alt="Nota de resumen de Literature Analysis" title="Nota de resumen de Literature Analysis" loading="lazy" /><figcaption>Nota de resumen de Literature Analysis</figcaption></figure>
 
@@ -89,7 +96,6 @@ El contenido mostrado en la nota está **renderizado** a partir de datos del bac
 
 - Tipo: `data-zs-note-kind="references"`
 - Contenido: Tabla HTML de referencias (#, Año, Título, Autores, Fuente, Localizador)
-- Estrategia de actualización: Cada ejecución actualiza la nota con el mismo nombre
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_references.webp" alt="Nota de referencias de Literature Analysis" title="Nota de referencias de Literature Analysis" loading="lazy" /><figcaption>Nota de referencias de Literature Analysis</figcaption></figure>
 
@@ -97,9 +103,14 @@ El contenido mostrado en la nota está **renderizado** a partir de datos del bac
 
 - Tipo: `data-zs-note-kind="citation-analysis"`
 - Contenido: Informe de análisis de citas que incluye contexto de citación y clasificación de intención de cita
-- Estrategia de actualización: Cada ejecución actualiza la nota con el mismo nombre
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_citation-analysis.webp" alt="Nota de análisis de citas de Literature Analysis" title="Nota de análisis de citas de Literature Analysis" loading="lazy" /><figcaption>Nota de análisis de citas de Literature Analysis</figcaption></figure>
+
+### 4. Nota de puntuación del artículo
+
+- Tipo: `data-zs-note-kind="literature-score"`
+- Contenido: puntuación total, valoración de cinco estrellas, confianza, puntuación ajustada por confianza y dimensiones de evaluación; incluye un gráfico radial cuando la capacidad de imagen está disponible
+- Estrategia de actualización: una ejecución completa actualiza la nota con el mismo nombre; el modo de solo puntuación repara esta nota sin reescribir las tres primeras
 
 ## Parámetros
 
@@ -113,13 +124,12 @@ Valores disponibles para `language`: `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`
 
 ## Recomendación de modelo
 
-🔴 Se recomiendan modelos con **fuerte comprensión textual**. Si el backend admite delegación de subagentes (por ejemplo, Claude Code, Codex), el resumen, las referencias y el análisis de citas se pueden procesar en paralelo, reduciendo significativamente el tiempo total.
+🔴 Se recomiendan modelos con **fuerte comprensión textual**. Si el backend admite delegación de subagentes (por ejemplo, Claude Code, Codex), las etapas del análisis se pueden procesar en paralelo, reduciendo significativamente el tiempo total.
 
 ## Dependencias
 
-- **Backend**: Servicio Skill-Runner
-- **Configuración del backend**: Configurar un backend de tipo Skill-Runner en el gestor de backends
-- **Habilidad**: La habilidad `literature-analysis` debe estar desplegada en el Skill-Runner
+- **Backend**: Skill-Runner o ACP; selecciona uno en los ajustes de ejecución del flujo
+- **Habilidad**: La habilidad `literature-analysis` debe estar disponible para el backend seleccionado
 
 ## Flujos de trabajo relacionados
 

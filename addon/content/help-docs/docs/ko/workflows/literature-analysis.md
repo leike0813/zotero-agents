@@ -2,11 +2,11 @@
 
 ## 목적
 
-PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목록, 인용 분석 보고서를 생성합니다.
+PDF 또는 Markdown에서 요약, 참고문헌 목록, 인용 분석, 논문 평가를 생성합니다.
 
 **Literature Analysis는 에이전트 기반 문헌 관리의 기반입니다** — 수집된 모든 논문은 이 Workflow를 통해 실행되어야 합니다. 각 논문에 대한 구조화된 지식 기반을 확립하며, 인용 그래프 및 토픽 통합과 같은 모든 고급 기능은 이 Workflow의 출력에 의존합니다.
 
-이 Workflow는 Skill-Runner 백엔드에서 `literature-analysis` 스킬을 호출하여 학술 논문의 구조화된 분석을 수행합니다.
+실행 설정에서 Skill-Runner 또는 ACP 백엔드를 선택하고 모델과 모드를 확인한 뒤 시작하세요.
 
 :::tip 모범 사례
 - **Markdown을 먼저 추출하세요**: Literature Analysis를 실행하기 전에 [MinerU](#doc/workflows%2Fmineru)를 사용하여 PDF를 Markdown으로 변환하는 것이 좋습니다. 원본 Markdown은 논문 구조에 대한 AI 이해를 크게 향상시킵니다.
@@ -30,21 +30,22 @@ PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목�
 ### 실행 방법
 
 - PDF 또는 Markdown 첨부파일을 직접 선택
-- 상위 항목을 선택하면 플러그인이 자동으로 첫 번째 적합 첨부파일을 확장합니다
+- 상위 항목과 그 첨부 파일을 함께 선택하면 상위 항목을 기준으로 파일 하나를 고릅니다. `createdAt`이 오래된 순으로 정렬하고 시간이 같으면 파일명순으로 정렬합니다. 첫 PDF와 확장자를 제외한 이름이 같은 Markdown을 우선합니다. 일치하는 파일이 없으면 첫 Markdown을, Markdown이 하나도 없으면 첫 PDF를 사용합니다.
 
 ## 실행 흐름
 
 ```
 1. 요청 빌드
-   └── Skill-Runner에 소스 파일 업로드
+   └── 선택한 백엔드에 원본 파일 전송
        └── skill_id: "literature-analysis" 호출
 
-2. Skill-Runner 처리
+2. 백엔드 처리
    └── 문서 콘텐츠 파싱
-       └── 세 가지 출력 생성:
+       └── 전체 분석 결과
            ├── digest.md          (문헌 다이제스트)
            ├── references.json    (참고문헌 목록)
-           └── citation_analysis.json (인용 분석)
+           ├── citation_analysis.json (인용 분석)
+           └── literature_score.json (논문 평가)
 
 3. 결과 반환
    └── 번들 (zip) 다운로드
@@ -54,6 +55,8 @@ PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목�
 ### 실행 모드
 
 완전 자동, 사용자 개입 불필요. 제출 후 완료될 때까지 기다리면 됩니다.
+
+네 가지 결과가 모두 있고 평가가 유효하면 해당 논문을 건너뜁니다. 평가만 없거나 유효하지 않으면 평가만 다시 생성합니다. 이때 다른 세 노트는 그대로 두고 태그 정규화도 실행하지 않습니다. 요약, 참고문헌, 인용 분석 중 하나라도 없으면 전체 분석을 실행합니다.
 
 ### 실행 설정
 
@@ -71,13 +74,12 @@ PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목�
 
 ## 출력
 
-실행이 완료되면 상위 항목 아래에 **3개의 Zotero 노트**가 생성됩니다:
+전체 분석을 실행하면 상위 항목 아래에 네 종류의 노트를 만들거나 갱신합니다.
 
 ### 1. 다이제스트 노트
 
 - 유형: `data-zs-note-kind="digest"`
 - 콘텐츠: 연구 배경, 방법, 결과 및 결론을 다루는 HTML로 렌더링된 문헌 다이제스트
-- 업데이트 전략: 각 실행 시 동일한 이름의 노트를 업데이트합니다 (이미 존재하면 덮어씁니다)
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_digest.webp" alt="Literature Analysis 다이제스트 노트" title="Literature Analysis 다이제스트 노트" loading="lazy" /><figcaption>Literature Analysis 다이제스트 노트</figcaption></figure>
 
@@ -89,7 +91,6 @@ PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목�
 
 - 유형: `data-zs-note-kind="references"`
 - 콘텐츠: 참고문헌 HTML 표 (#, 연도, 제목, 저자, 출처, 위치)
-- 업데이트 전략: 각 실행 시 동일한 이름의 노트를 업데이트합니다
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_references.webp" alt="Literature Analysis 참고문헌 노트" title="Literature Analysis 참고문헌 노트" loading="lazy" /><figcaption>Literature Analysis 참고문헌 노트</figcaption></figure>
 
@@ -97,9 +98,14 @@ PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목�
 
 - 유형: `data-zs-note-kind="citation-analysis"`
 - 콘텐츠: 인용 맥락 및 인용 의도 분류를 포함한 인용 분석 보고서
-- 업데이트 전략: 각 실행 시 동일한 이름의 노트를 업데이트합니다
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_citation-analysis.webp" alt="Literature Analysis 인용 분석 노트" title="Literature Analysis 인용 분석 노트" loading="lazy" /><figcaption>Literature Analysis 인용 분석 노트</figcaption></figure>
+
+### 4. 논문 평가
+
+`data-zs-note-kind="literature-score"`
+
+총점, 별 다섯 개 기준 평점, 신뢰도, 신뢰도로 보정한 점수와 항목별 점수를 표시합니다. 이미지 기능을 사용할 수 있으면 방사형 차트도 포함합니다.
 
 ## 파라미터
 
@@ -117,9 +123,7 @@ PDF 또는 Markdown 첨부파일에서 문헌 다이제스트, 참고문헌 목�
 
 ## 의존성
 
-- **백엔드**: Skill-Runner 서비스
-- **백엔드 설정**: 백엔드 관리자에서 Skill-Runner 유형의 백엔드를 설정해야 합니다
-- **스킬**: `literature-analysis` 스킬이 Skill-Runner에 배포되어야 합니다
+- 선택한 백엔드에 필요한 스킬 `literature-analysis`
 
 ## 관련 Workflow
 

@@ -83,7 +83,7 @@ En la parte superior de la pestaña ACP hay un botón **Añadir desde preajuste*
 
 El área de vista previa es de solo lectura e incluye el ID del perfil, el nombre para mostrar, el comando, los argumentos, las variables de entorno y la familia del agente. La fila de configuración añadida puede seguir editándose como un backend ACP normal.
 
-Ejemplos de comandos predeterminados de los preajustes; consulta [Preajustes ACP](./acp.md) para el catálogo completo de 28 preajustes, los requisitos de instalación y el alcance del aislamiento.
+Ejemplos de comandos predeterminados de los preajustes; consulta [Preajustes ACP](./acp.md) para el catálogo completo de preajustes, los requisitos de instalación y el alcance del aislamiento.
 
 <!-- prettier-ignore -->
 | Preajuste | Comando predeterminado | Descripción |

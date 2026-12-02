@@ -2,7 +2,7 @@
 
 ## Objectif
 
-Exporter et importer les trois types de notes structurées générées par `literature-analysis` (résumé, références, analyse de citation), facilitant la migration entre instances Zotero.
+Exporter et importer les quatre notes de `literature-analysis` entre bibliothèques Zotero : résumé, bibliographie, analyse des citations et évaluation de l’article.
 
 :::info Édition des Résultats d'Analyse
 Les notes générées par [Literature Analysis](literature-analysis) sont **rendues** à partir des données du backend ; modifier directement le contenu des notes ne changera pas les données du backend. Si vous avez besoin de modifier les résultats d'analyse, la bonne approche est : **Exporter les Notes** → modifier les fichiers exportés → utiliser **Importer les Notes** pour réimporter.
@@ -21,7 +21,7 @@ Les notes générées par [Literature Analysis](literature-analysis) sont **rend
 | Type de Contrainte | Description |
 |---------|------|
 | Unité d'Entrée | Notice parente |
-| Méthode de Sélection | Prend en charge la sélection mixte de notices parentes et de trois types de notes |
+| Méthode de Sélection | Prend en charge la sélection mixte de notices parentes et de quatre types de notes |
 | Comportement Multi-sélection | Une seule boîte de dialogue de sélection de répertoire d'exportation est affichée pour la multi-sélection |
 
 ### Artefacts Exportés
@@ -32,6 +32,7 @@ Les notes générées par [Literature Analysis](literature-analysis) sont **rend
 | `references.json` | JSON de la liste de références |
 | `citation_analysis.json` | JSON des données d'analyse de citation |
 | `citation_analysis.md` | Markdown du rapport d'analyse de citation |
+| `literature_score.json` | Évaluation de l’article (JSON) |
 | `representative_image.jpg` | Image représentative (lorsque la note résumé contient une image embarquée) |
 
 L'image représentative est insérée dans `digest.md` sous forme de bloc de commentaire Markdown `zs:representative-image:v1`, référencée à l'aide d'un chemin relatif au même répertoire. L'échec de l'exportation de l'image ne bloque pas l'exportation des artefacts texte et JSON.
@@ -58,10 +59,10 @@ Terminé en quelques secondes (opérations sur fichiers purement locales, aucun 
 
 ```
 1. Sélectionner le Répertoire d'Import
-   └── Le répertoire doit contenir digest.md, references.json, citation_analysis.json
+   └── Le dossier peut contenir un ou plusieurs de ces fichiers (digest.md, references.json, citation_analysis.json, literature_score.json)
 
 2. Validation de la Structure
-   └── references.json et citation_analysis.json subissent une validation de structure avant de devenir candidats
+   └── Vérifier la structure de chaque fichier JSON présent (references.json, citation_analysis.json, literature_score.json)
        └── L'échec de la validation affiche un avertissement mais ne bloque pas l'import d'autres artefacts
 
 3. Analyse de l'Image
@@ -82,4 +83,4 @@ L'échec de l'import de l'image ne bloque pas l'import de la note résumé.
 
 ## Workflows Associés
 
-- [Literature Analysis](literature-analysis) — Générer les trois types de notes exportables
+- [Literature Analysis](literature-analysis) — Générer les quatre types de notes exportables

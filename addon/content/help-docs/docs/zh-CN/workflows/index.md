@@ -50,6 +50,8 @@ Workflow 可以通过四种后端类型执行：
 | **Generic HTTP** | `generic-http.request.v1` / `generic-http.steps.v1` | HTTP API 调用 |
 | **Pass-through** | `pass-through.run.v1` | 纯本地操作，无需远程后端 |
 
+Skill-Runner 契约 workflow 可使用 Skill-Runner 或 ACP 后端。提交前在运行设置中选择后端、模型与模式。
+
 ## 官方 Workflow 包
 
 官方 Workflow 以**独立包**的形式发布和安装，与插件本体解耦。安装方式：
@@ -67,10 +69,10 @@ Workflow 可以通过四种后端类型执行：
 
 | Workflow | 用途 | 输入 | 后端 | 文档 |
 |---------|------|------|------|------|
-| **文献分析** ⭐ | 从 PDF/MD 生成摘要、参考文献、引文分析。可级联标签规范化 | 附件 | Skill-Runner | [详情](#doc/workflows%2Fliterature-analysis) |
+| **文献分析** ⭐ | 从 PDF/MD 生成摘要、参考文献、引文分析和论文评分。可级联标签规范化 | 附件 | Skill-Runner / ACP | [详情](#doc/workflows%2Fliterature-analysis) |
 | **文献元数据整理** | 查询、修正并补全 Zotero 条目的书目元数据 | 父条目 | Skill-Runner | [详情](#doc/workflows%2Fliterature-metadata-curator) |
 | **文献翻译** | 带术语管理和质量门禁的学术文献翻译 | 附件 | Skill-Runner | [详情](#doc/workflows%2Fliterature-translator) |
-| **交互式文献解读** | 与 AI 多轮对话深入理解文献，答案经验证门禁防幻觉 | 附件 | Skill-Runner | [详情](#doc/workflows%2Fliterature-explainer) |
+| **交互式文献解读** | 围绕文献与 AI 多轮问答，答案附来源证据、引用和可查看的不确定性标记 | 附件 | Skill-Runner / ACP | [详情](#doc/workflows%2Fliterature-explainer) |
 | **深度阅读** | 生成结构化精读 HTML 视图，支持翻译 | 附件 | ACP | [详情](#doc/workflows%2Fliterature-deep-reading) |
 | **文献搜索与入库** | 让 Agent 搜索学术文献并直接入库到 Zotero | workflow | ACP | [详情](#doc/workflows%2Fliterature-search-ingest) |
 | **导出/导入文献包** | 导出/导入含元数据、附件和笔记的 Zotero 条目便携式 ZIP 包 | 父条目 / workflow | Pass-through | [详情](#doc/workflows%2Fexport-import-literature-bundle) |

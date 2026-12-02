@@ -129,6 +129,14 @@ Il componente prompt viene mostrato quando è richiesta l'interazione dell'utent
 - **Prompt di connessione**: Quando disconnesso, mostra un suggerimento per la riconnessione
 - **Prompt di errore**: Mostra le informazioni sull'errore e le azioni di ripristino
 
+### Moduli strutturati
+
+Quando l'agent richiede input strutturato, il pulsante **Review form** apre il modulo nel drawer di interazione. Il drawer mostra titolo, messaggio e campi forniti dall'agent. I campi obbligatori sono contrassegnati da un asterisco.
+
+**Submit** convalida i valori correnti prima di inviarli. Campi obbligatori, tipi di valore, opzioni consentite, intervalli numerici, limiti degli elenchi e lunghezza o formato del testo devono essere tutti validi; in caso contrario, il drawer mostra l'errore accanto a ciascun campo interessato e sposta lo stato attivo sul primo campo non valido. I controlli sono disabilitati mentre la risposta è in attesa. Se l'invio non riesce, il modulo rimane disponibile per ritentare.
+
+**Decline** rifiuta esplicitamente la richiesta del modulo senza inviare valori dei campi. **Cancel** ritira la richiesta senza inviare valori. Fare clic sullo sfondo del drawer o premere Escape annulla anche la richiesta.
+
 ## Reply Area
 
 ### Input di testo

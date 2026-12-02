@@ -90,9 +90,20 @@ Al desactivar **Usar npx** se inicia el ejecutable nombrado del preajuste, que d
 | **Pi ACP** | `npx -y pi-acp@latest` | Adaptador Pi ACP; requiere el CLI del agente de programación Pi y admite aislamiento del directorio de configuración mediante `PI_CODING_AGENT_DIR` |
 | **Amp ACP** | `npx -y amp-acp@latest` | Adaptador Amp ACP; requiere el CLI de Amp, y el aislamiento solo traslada el estado de hilos/sesiones del adaptador mediante `AMP_ACP_STATE_DIR` |
 | **Oh My Pi** | `omp acp` | Modo ACP de Oh My Pi; requiere Bun y solo se ofrece como comando instalado |
+| **Antigravity CLI** | `agy acp` | Modo ACP nativo a partir de la CLI 1.5.0. Inicie sesión en la CLI antes de usarlo. |
+| **IBM Bob** | `bob acp` / `npx -y --package @ibm/bob@latest bob acp` | Instale Bob Shell e inicie sesión en ella. |
+| **Devin** | `devin acp` | Instale la CLI de Devin para su plataforma e inicie sesión. |
+| **Autohand** | `autohand --acp` | Modo ACP nativo de Autohand Code. Instale el binario de su plataforma. |
+| **CoStrict** | `cs acp` / `npx -y --package @costrict/cs@latest cs acp` | Algunos comandos con barra no están disponibles a través de ACP. [ACP](https://docs.costrict.ai/en/cli/config/acp) · [Install](https://docs.costrict.ai/en/cli/guide/installation/) |
+| **Prime Agent** | `prime-agent --mode acp` | El modo ACP está documentado desde la versión 0.10.5. Compruebe los requisitos de inicio del servicio. [CHANGELOG](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md) |
+| **SourceCraft Code Assistant** | `src code -- acp` | La integración con Zed requiere tener OpenCode instalado. [Zed](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed) |
+| **TRAE CLI (China)** | `traecli acp serve` | Edición para China. Instale TRAE CLI 2.0 e inicie sesión. [ACP](https://docs.trae.cn/cli_agent-client-protocol) · [TRAE CLI 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2) |
+| **Command Code** | `npx -y --package command-code@latest cmdc acp` | El alias `cmdc` evita un conflicto de nombres con la consola de Windows. [ACP](https://commandcode.ai/docs/acp) · [Windows](https://commandcode.ai/docs/windows) |
 | **OpenCode ACP (Legacy)** | `opencode acp` (npx opcional: `npx -y opencode-ai@1 acp`) | Preajuste heredado de OpenCode ACP; conserva el formato v1 `{"permission":{"question":"deny"}}` y admite `OPENCODE_CONFIG_DIR` |
 
 Solo se han probado OpenCode, Codex, Claude Code, Gemini CLI, Qwen Code y Hermes Agent. La disponibilidad de otros backends ACP depende de sus implementaciones y este complemento no la garantiza. Si encuentras problemas, puedes ajustar manualmente los argumentos del comando y las variables de entorno; consulta el protocolo ACP y la documentación oficial del backend como referencia.
+
+ACP Chat y ACP Skills interactivo muestran las preguntas estructuradas del agente como formularios. **Review form** abre el drawer de validación, **Submit** envía los valores actuales solo después de validarlos, **Decline** rechaza explícitamente sin enviar valores, y **Cancel** o Escape retira la solicitud sin enviar valores.
 
 Tras seleccionar un preajuste, puedes seguir modificando manualmente cualquier campo. Añadir un preajuste de OpenCode crea un perfil nuevo; los perfiles guardados no cambian.
 
