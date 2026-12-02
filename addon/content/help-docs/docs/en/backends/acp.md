@@ -88,9 +88,20 @@ Disabling **Use npx** launches the preset's named executable, which must already
 | **Pi ACP** | `npx -y pi-acp@latest` | Pi ACP adapter; requires the Pi coding agent CLI, and supports configuration-directory isolation through `PI_CODING_AGENT_DIR` |
 | **Amp ACP** | `npx -y amp-acp@latest` | Amp ACP adapter; requires the Amp CLI, and isolation relocates adapter thread/session state only through `AMP_ACP_STATE_DIR` |
 | **Oh My Pi** | `omp acp` | Oh My Pi ACP mode; requires Bun and is offered only as an installed command |
+| **Antigravity CLI** | `agy acp` | Native ACP v1 over stdio; added in Antigravity CLI 1.5.0. Requires CLI login; separate from Google's proprietary Registry binary |
+| **IBM Bob** | `bob acp` (optional npm: `npx -y --package @ibm/bob@latest bob acp`) | Bob Shell ACP; install and authenticate Bob Shell separately; npm option is project-configured, while Registry pins its package |
+| **Devin** | `devin acp` | Devin CLI ACP entry; Registry lists platform binaries; requires an installed and authenticated CLI |
+| **Autohand** | `autohand --acp` | Autohand Code native ACP mode; Registry lists platform binaries |
+| **CoStrict** | `cs acp` (optional npm: `npx -y --package @costrict/cs@latest cs acp`) | First-party documented stdio ACP command and npm package; some slash commands may not be available over ACP ([ACP docs](https://docs.costrict.ai/en/cli/config/acp), [installation](https://docs.costrict.ai/en/cli/guide/installation/)) |
+| **Prime Agent** | `prime-agent --mode acp` | ACP mode is named in the v0.10.5 release notes; check daemon startup requirements in the [changelog](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md) |
+| **SourceCraft Code Assistant** | `src code -- acp` | First-party Zed setup documents this command and requires OpenCode installed ([integration guide](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed)) |
+| **TRAE CLI (China)** | `traecli acp serve` | First-party documented China CLI ACP command; requires TRAE CLI 2.0 installation and login ([ACP docs](https://docs.trae.cn/cli_agent-client-protocol), [quick start](https://docs.trae.cn/cli_get-started-with-trae-cli-2)) |
+| **Command Code** | `npx -y --package command-code@latest cmdc acp` | The `cmdc` alias avoids a name collision with the Windows shell. [ACP docs](https://commandcode.ai/docs/acp) · [Windows docs](https://commandcode.ai/docs/windows) |
 | **OpenCode ACP (Legacy)** | `opencode acp` (optional npx: `npx -y opencode-ai@1 acp`) | Legacy OpenCode ACP preset; keeps the v1 `{"permission":{"question":"deny"}}` configuration format and supports `OPENCODE_CONFIG_DIR` isolation |
 
-Only OpenCode, Codex, Claude Code, Gemini CLI, Qwen Code, and Hermes Agent have been tested. Availability of other ACP backends depends on their backend implementations, and this plugin makes no guarantee. If you encounter problems, adjust command arguments and environment variables yourself, using the ACP protocol and each backend's official documentation as authoritative references.
+Install Antigravity CLI 1.5.0 or newer and sign in with `agy` or `agy acp --login`. Create the Google Antigravity preset in Backend Manager. If Zotero cannot find `agy`, set **Command** to the absolute path of the executable and keep `acp` as the first argument. For an explicitly configured HTTP MCP server, add `--process-per-session` after `acp`. [Google ACP setup](https://antigravity.google/docs/ide/extensions/acp)
+
+ACP Chat and interactive ACP Skills can show structured questions from agents as forms. Review your answers before submitting, or use **Decline** or **Cancel**.
 
 You can still manually modify any field after selecting a preset. Adding either OpenCode preset creates a new profile; existing saved profiles are unchanged.
 

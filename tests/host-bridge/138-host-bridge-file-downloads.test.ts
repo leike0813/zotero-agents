@@ -28,7 +28,11 @@ import {
   releaseHostBridgeAcquisitionFiles,
 } from "../../src/modules/runtimeFileRegistry";
 import { createHostBridgeWorkflowResourceApi } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowResources";
-import { withRuntimeTemporaryCleanup } from "../../src/modules/runtimePersistence";
+import {
+  withRuntimeTemporaryCleanup,
+  assertRuntimePathBudget,
+  removeRuntimePath,
+} from "../../src/modules/runtimePersistence";
 import { executeHostBridgeCapability } from "../../src/modules/hostBridgeCapabilityRegistry";
 import {
   configureHostBridgeGlobalApprovalHandlerForTests,
@@ -101,6 +105,32 @@ function sha256(bytes: Uint8Array) {
 }
 
 describe("host bridge file downloads", function () {
+  it("keeps uploads portable under a deep runtime root while preserving the display name", async function () {
+    const previous = process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "zs-upload-long-"));
+    process.env.ZOTERO_SKILLS_RUNTIME_ROOT = path.join(
+      root,
+      "a".repeat(90),
+      "b".repeat(90),
+    );
+    let uploadedPath = "";
+    try {
+      const descriptor = await registerHostBridgeUploadedFile({
+        bytes: new TextEncoder().encode("upload"),
+        displayName: "文献标题.pdf",
+      });
+      const uploaded = await resolveHostBridgeUploadedFile(descriptor.fileId);
+      uploadedPath = uploaded.source.path;
+      assertRuntimePathBudget(uploadedPath);
+      assert.equal(descriptor.displayName, "文献标题.pdf");
+      assert.equal(await fs.readFile(uploadedPath, "utf8"), "upload");
+    } finally {
+      if (uploadedPath) await removeRuntimePath(path.dirname(uploadedPath));
+      if (previous === undefined) delete process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
+      else process.env.ZOTERO_SKILLS_RUNTIME_ROOT = previous;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
   it("keeps acquisition files local and pins their bytes through an owned import lease", async function () {
     const fixture = await writeTempFile("authorized.pdf", "%PDF-1.7\nlocal");
     const file = await registerHostBridgeFileHandle({
@@ -275,6 +305,45 @@ describe("host bridge file downloads", function () {
       revokeAcquisitionGrant(grantId);
       await releaseHostBridgeAcquisitionFiles(grantId, "replay-session");
       await fs.rmdir(fixture.root);
+    }
+  });
+
+  it("does not remove an upload directory it failed to reserve exclusively", async function () {
+    let removals = 0;
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IOUtils");
+    Object.defineProperty(globalThis, "IOUtils", {
+      configurable: true,
+      value: {
+        exists: async () => true,
+        stat: async () => ({ type: "directory", size: 0 }),
+        makeDirectory: async (
+          _path: string,
+          options: { ignoreExisting?: boolean },
+        ) => {
+          if (options.ignoreExisting === false) {
+            throw Object.assign(new Error("reserved"), { code: "EEXIST" });
+          }
+        },
+        write: async () => {
+          throw Object.assign(new Error("denied"), { code: "EACCES" });
+        },
+        remove: async () => {
+          removals++;
+        },
+      },
+    });
+    try {
+      await assertRejects(
+        registerHostBridgeUploadedFile({
+          bytes: new Uint8Array([1]),
+          displayName: "input.pdf",
+        }),
+        { code: "conflict" },
+      );
+      assert.equal(removals, 0);
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, "IOUtils", descriptor);
+      else Reflect.deleteProperty(globalThis, "IOUtils");
     }
   });
 

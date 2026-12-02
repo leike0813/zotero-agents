@@ -113,6 +113,24 @@ pub struct EvidenceSearchRequest {
 }
 
 impl EvidenceSearchRequest {
+    fn scope(&self) -> Value {
+        let mut request = self.clone();
+        if let Some(ids) = &mut request.library_ids {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        if let Some(refs) = &mut request.item_refs {
+            refs.sort();
+            refs.dedup();
+        }
+        let mut scope = serde_json::to_value(request).expect("search request is serializable");
+        let fields = scope.as_object_mut().expect("search request is an object");
+        for key in ["query", "maxResults", "limit", "sourceKinds", "cursor"] {
+            fields.remove(key);
+        }
+        scope
+    }
+
     pub fn from_value(value: Value) -> Result<Self, String> {
         let request = Self::decode_value(value)?;
         request.validate_paging()?;
@@ -186,6 +204,79 @@ fn decode_library_lexical_request(value: Value) -> Result<EvidenceSearchRequest,
 pub trait EvidenceSourcePort: Send + Sync {
     fn list_sources(&self, request: Value) -> Result<Value, String>;
     fn read_source(&self, request: Value) -> Result<Value, String>;
+
+    fn indexed_descriptor(
+        &self,
+        scope: &Value,
+        item: &ItemRef,
+        source: &Value,
+    ) -> Result<Value, String> {
+        let mut targeted = scope.clone();
+        targeted["itemRefs"] = json!([item]);
+        let mut request = json!({"scope":targeted,"limit":100,"sourceKinds":[source["kind"]]});
+        if source["kind"] == "analysis" {
+            request["scanMode"] = json!("retrieval");
+        }
+        let mut cursors = BTreeSet::new();
+        loop {
+            let page = self.list_sources(request.clone())?;
+            if page["scope"] != targeted {
+                return Err("source_changed".into());
+            }
+            if let Some(row) = page["descriptors"]
+                .as_array()
+                .ok_or("invalid_source")?
+                .iter()
+                .find(|d| d["itemRef"] == json!(item) && &d["source"] == source)
+            {
+                return Ok(row.clone());
+            }
+            if page["hasMore"] != true {
+                return Err("source_unavailable".into());
+            }
+            let cursor = page["nextCursor"].as_str().ok_or("invalid_source")?;
+            if !cursors.insert(cursor.to_owned()) || cursors.len() > MAX_SOURCES {
+                return Err("scan_budget_exhausted".into());
+            }
+            request["cursor"] = json!(cursor);
+        }
+    }
+}
+
+pub(crate) fn scoped_evidence_identities(
+    sources: &dyn EvidenceSourcePort,
+    scope: &Value,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<BTreeSet<String>, String> {
+    let mut input = json!({"scope":scope,"limit":100,"sourceKinds":["metadata"]});
+    let mut eligible = BTreeSet::new();
+    let mut cursors = BTreeSet::new();
+    loop {
+        checkpoint()?;
+        let page = sources.list_sources(input.clone())?;
+        if &page["scope"] != scope {
+            return Err("basis_mismatch".into());
+        }
+        if page["issues"]
+            .as_array()
+            .is_none_or(|issues| !issues.is_empty())
+        {
+            return Err("source_unavailable".into());
+        }
+        for d in page["descriptors"].as_array().ok_or("invalid_source")? {
+            let item: ItemRef =
+                serde_json::from_value(d["itemRef"].clone()).map_err(|_| "invalid_source")?;
+            eligible.insert(format!("{}:{}", item.library_id, item.key));
+        }
+        if page["hasMore"] == false {
+            return Ok(eligible);
+        }
+        let cursor = page["nextCursor"].as_str().ok_or("invalid_source")?;
+        if cursors.len() >= 10_000 || !cursors.insert(cursor.to_owned()) {
+            return Err("scan_budget_exhausted".into());
+        }
+        input["cursor"] = json!(cursor);
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -278,6 +369,22 @@ enum TextFormat {
     Markdown,
 }
 
+fn valid_descriptor_content_length(descriptor: &SourceDescriptor) -> bool {
+    let maximum = match (&descriptor.source, descriptor.format) {
+        (EvidenceSource::Fulltext { .. }, TextFormat::Markdown) => MAX_MARKDOWN_FULLTEXT_UTF16,
+        _ => MAX_LEXICAL_SOURCE_UTF16,
+    };
+    descriptor.content_length <= maximum
+}
+
+fn max_location_end(source: &EvidenceSource) -> usize {
+    match source {
+        EvidenceSource::Fulltext { .. } => MAX_MARKDOWN_FULLTEXT_UTF16,
+        EvidenceSource::Analysis { .. } => MAX_ANALYSIS_UTF16,
+        EvidenceSource::Metadata { .. } => MAX_LEXICAL_SOURCE_UTF16,
+    }
+}
+
 impl EvidenceSource {
     fn kind(&self) -> SourceKind {
         match self {
@@ -355,12 +462,6 @@ struct Scan {
     empty_scope: bool,
 }
 
-struct EvidenceCatalog<'a> {
-    scope: &'a Value,
-    kinds: &'a [SourceKind],
-    descriptors: &'a [SourceDescriptor],
-}
-
 impl Scan {
     fn coverage(&self, counts: &BTreeMap<SourceKind, usize>, issues: &[Value]) -> Value {
         json!({"kind":"library","sources":{
@@ -379,6 +480,9 @@ pub struct EvidenceSearchApplication {
 
 const MAX_SOURCES: usize = 256;
 const MAX_SCAN_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_LEXICAL_SOURCE_UTF16: usize = 262_144;
+pub(crate) const MAX_ANALYSIS_UTF16: usize = 1024 * 1024;
+pub(crate) const MAX_MARKDOWN_FULLTEXT_UTF16: usize = 8 * 1024 * 1024;
 const MAX_PASSAGES: usize = 4096;
 const MAX_PASSAGE_UTF16: usize = 2048;
 const MAX_ROUND_BYTES: usize = 512 * 1024;
@@ -422,7 +526,7 @@ impl EvidenceSearchApplication {
     pub fn search(
         &self,
         request: Value,
-        checkpoint: &dyn Fn() -> Result<(), String>,
+        checkpoint: &(dyn Fn() -> Result<(), String> + Sync),
     ) -> Result<Value, String> {
         let mut request = EvidenceSearchRequest::from_value(request)?;
         let query = LexicalQuery::new(&request.query).map_err(|_| "invalid_request".to_owned())?;
@@ -494,81 +598,140 @@ impl EvidenceSearchApplication {
                 SourceKind::Analysis,
             ]
         });
-        let scan = self.scan(&request, &query, &kinds, None, checkpoint, 32)?;
+        let max_results = request.max_results.unwrap_or(100);
+        let lexical = || {
+            let checkpoint = || crate::search_execution::checkpoint(checkpoint);
+            let mut scan = self.scan(&request, &query, &kinds, None, &checkpoint, 32)?;
+            let mut candidates = std::mem::take(&mut scan.candidates);
+            if candidates.len() > max_results {
+                candidates.truncate(max_results);
+                add_issue(&mut scan.issues, "result_budget_exhausted", None);
+            }
+            let mut verified = Vec::new();
+            let mut round_bytes = 0;
+            for candidate in candidates {
+                if let Err(code) = checkpoint() {
+                    if code != "operation_timeout" {
+                        return Err(code);
+                    }
+                    add_issue(&mut scan.issues, "scan_budget_exhausted", None);
+                    break;
+                }
+                match self.verify(&scan.scope, &candidate) {
+                    Ok(context) => {
+                        round_bytes += candidate.content.len()
+                            + context
+                                .iter()
+                                .map(|value| value["content"].as_str().unwrap_or_default().len())
+                                .sum::<usize>();
+                        if round_bytes > MAX_ROUND_BYTES {
+                            add_issue(&mut scan.issues, "result_budget_exhausted", None);
+                            break;
+                        }
+                        verified.push(Candidate {
+                            context,
+                            ..candidate
+                        });
+                    }
+                    Err(code) => add_issue(
+                        &mut scan.issues,
+                        code,
+                        Some(candidate.descriptor.source.kind()),
+                    ),
+                }
+            }
+            Ok((scan, verified))
+        };
+        let retrieval = self.retrieval.as_ref().filter(|_| {
+            !kinds.is_empty() && !request.item_refs.as_ref().is_some_and(Vec::is_empty)
+        });
+        let ((mut scan, mut verified), outcome) = if let Some(retrieval) = retrieval {
+            let (lexical, vector) = crate::search_execution::overlap(lexical, || {
+                let mut scope = request.scope();
+                if scope.get("libraryIds").is_none() {
+                    let page = crate::search_execution::within(
+                        crate::search_execution::SCOPE_LIMIT,
+                        || {
+                            self.sources.list_sources(json!({
+                                "scope": scope, "limit": 1, "sourceKinds": ["metadata"]
+                            }))
+                        },
+                    )?;
+                    scope = page
+                        .get("scope")
+                        .filter(|scope| scope.is_object())
+                        .cloned()
+                        .ok_or("invalid_source")?;
+                }
+                let query = json!({"query": request.query, "sourceKinds": kinds,
+                    "libraryIds": scope["libraryIds"], "maxResults": max_results});
+                let outcome = self.query_published(retrieval, query, &scope, checkpoint);
+                Ok::<_, String>((scope, outcome))
+            })?;
+            let outcome = match vector {
+                Ok((scope, outcome)) if lexical.0.scope == scope => outcome,
+                Ok((_, Err(code))) | Err(code) => Err(code),
+                Ok(_) => return Err("basis_mismatch".into()),
+            };
+            (lexical, Some(outcome))
+        } else {
+            (
+                crate::search_execution::within(crate::search_execution::LEXICAL_LIMIT, lexical)?,
+                None,
+            )
+        };
         if scan.empty_scope {
             return Ok(json!({"results":[],"status":"completed","method":"lexical",
                 "coverage":scan.coverage(&BTreeMap::new(), &[]),"issues":[],
                 "nextCursor":null,"hasMore":false,"total":0}));
         }
-        let scope = scan.scope;
-        let catalog_issues = scan.catalog_issues;
-        let catalog_limited = scan.catalog_limited;
-        let catalog_basis = scan.catalog_basis;
-        let counts = scan.counts;
-        let mut issues = scan.issues;
-        let mut candidates = scan.candidates;
-        let max_results = request.max_results.unwrap_or(100);
-        if candidates.len() > max_results {
-            candidates.truncate(max_results);
-            add_issue(&mut issues, "result_budget_exhausted", None);
-        }
-        let mut verified = Vec::new();
-        let mut round_bytes = 0;
-        for candidate in candidates {
-            if let Err(code) = checkpoint() {
-                if code != "operation_timeout" {
-                    return Err(code);
-                }
-                add_issue(&mut issues, "scan_budget_exhausted", None);
-                break;
-            }
-            match self.verify(&scope, &candidate) {
-                Ok(context) => {
-                    round_bytes += candidate.content.len()
-                        + context
-                            .iter()
-                            .map(|value| value["content"].as_str().unwrap_or_default().len())
-                            .sum::<usize>();
-                    if round_bytes > MAX_ROUND_BYTES {
-                        add_issue(&mut issues, "result_budget_exhausted", None);
-                        break;
-                    }
-                    verified.push(Candidate {
-                        context,
-                        ..candidate
-                    });
-                }
-                Err(code) => add_issue(&mut issues, code, Some(candidate.descriptor.source.kind())),
-            }
-        }
-        let method = match self.retrieval.clone() {
-            Some(retrieval) => self
+        let ranked_publication = outcome
+            .as_ref()
+            .and_then(|outcome| outcome.as_ref().ok())
+            .map(|outcome| outcome.publication.clone());
+        let mut vector_coverage = None;
+        let method = match outcome {
+            Some(outcome) => self
                 .union_evidence_passages(
-                    &request,
-                    EvidenceCatalog {
-                        scope: &scope,
-                        kinds: &kinds,
-                        descriptors: &scan.descriptors,
-                    },
+                    max_results,
+                    &mut scan,
                     &mut verified,
-                    &mut issues,
-                    &retrieval,
+                    &mut vector_coverage,
+                    outcome,
                     checkpoint,
                 )?
                 .unwrap_or("lexical"),
             None => "lexical",
         };
+        let Scan {
+            scope,
+            catalog_issues,
+            catalog_limited,
+            catalog_basis,
+            counts,
+            issues,
+            ..
+        } = scan;
         // Frozen after the union, so a suspension performed during source
         // verification is already reflected in the bound basis.
-        let publication = self
-            .retrieval
-            .as_ref()
-            .and_then(|retrieval| retrieval.publication_basis().ok().flatten());
-        let coverage = json!({"kind":"library","sources":{
+        let publication = if method == "lexical" {
+            None
+        } else {
+            Some(
+                retrieval
+                    .ok_or("basis_mismatch")?
+                    .publication_basis_for(ranked_publication.as_deref())?
+                    .ok_or("basis_mismatch")?,
+            )
+        };
+        let mut coverage = json!({"kind":"library","sources":{
             "metadata": work_coverage(SourceKind::Metadata,&kinds,&counts,&issues,catalog_limited),
             "fulltext": work_coverage(SourceKind::Fulltext,&kinds,&counts,&issues,catalog_limited),
             "analysis": work_coverage(SourceKind::Analysis,&kinds,&counts,&issues,catalog_limited),
         }});
+        if let Some(vector) = vector_coverage {
+            coverage["vector"] = json!(vector);
+        }
         let total = if issues.is_empty() {
             Some(verified.len())
         } else {
@@ -649,6 +812,12 @@ impl EvidenceSearchApplication {
                 continue;
             }
             *counts.entry(kind).or_default() += 1;
+            // Whole-source lexical reads keep their established bound. Larger
+            // Markdown fulltext remains eligible for verified vector passages.
+            if descriptor.content_length > MAX_LEXICAL_SOURCE_UTF16 {
+                add_issue(&mut issues, "scan_budget_exhausted", Some(kind));
+                continue;
+            }
             let read = match self
                 .sources
                 .read_source(json!({"scope":scope,"descriptor":descriptor}))
@@ -682,7 +851,13 @@ impl EvidenceSearchApplication {
                     add_issue(&mut issues, "passage_budget_exhausted", None);
                     break;
                 }
-                if let Some(matched) = query.match_text(&passage) {
+                let matched = match &descriptor.source {
+                    EvidenceSource::Metadata { field } if field == "tags" => {
+                        query.match_tags(&passage)
+                    }
+                    _ => query.match_text(&passage),
+                };
+                if let Some(matched) = matched {
                     let identity = format!(
                         "{:020}:{}:{}:{:010}",
                         descriptor.item_ref.library_id,
@@ -783,7 +958,12 @@ impl EvidenceSearchApplication {
                     }
                     let reference = candidate.descriptor.item_ref.clone();
                     let priority = field_priority(&candidate.descriptor.source);
-                    let terms = query.matched_terms(&candidate.content);
+                    let terms = match &candidate.descriptor.source {
+                        EvidenceSource::Metadata { field } if field == "tags" => {
+                            query.matched_terms(&query.searchable_tags(&candidate.content))
+                        }
+                        _ => query.matched_terms(&candidate.content),
+                    };
                     let hit = json!({
                         "source":candidate.descriptor.source,
                         "sourceVersion":candidate.descriptor.source_version,
@@ -902,48 +1082,42 @@ impl EvidenceSearchApplication {
     pub fn search_library_items_with_retrieval(
         &self,
         request: Value,
-        checkpoint: &dyn Fn() -> Result<(), String>,
+        checkpoint: &(dyn Fn() -> Result<(), String> + Sync),
     ) -> Result<Value, String> {
         let Some(retrieval) = self.retrieval.clone() else {
             return self.search_library_items(request, checkpoint);
         };
-        let Ok(parsed) = EvidenceSearchRequest::from_value(request.clone()) else {
-            return self.search_library_items(request, checkpoint);
-        };
-        let mut execution = self.search_library_items(request, checkpoint)?;
+        let parsed = decode_library_lexical_request(request.clone())?;
+        parsed.validate_paging()?;
+        let scope = parsed.scope();
+        let mut query =
+            json!({"query": parsed.query, "libraryIds": scope["libraryIds"], "maxResults": 500});
+        if let Some(kinds) = &parsed.source_kinds {
+            query["sourceKinds"] = json!(kinds);
+        }
+        let (mut execution, outcome) = crate::search_execution::overlap(
+            || {
+                self.search_library_items(request, &|| {
+                    crate::search_execution::checkpoint(checkpoint)
+                })
+            },
+            || self.query_published(&retrieval, query, &scope, checkpoint),
+        )?;
+        if execution["scope"] != scope {
+            return Err("basis_mismatch".into());
+        }
         let lexical_empty = execution["result"]["results"]
             .as_array()
             .is_none_or(Vec::is_empty);
-        let scope = execution["scope"].clone();
         let descriptors = execution["descriptors"]
             .as_array()
             .cloned()
             .unwrap_or_default();
-        // Eligible identities come from this call's catalog scope, so a vector
-        // hit outside the requested libraries/filters can never enter.
-        let eligible = descriptors
-            .iter()
-            .filter_map(|descriptor| {
-                Some(format!(
-                    "{}:{}",
-                    descriptor["itemRef"]["libraryId"].as_u64()?,
-                    descriptor["itemRef"]["key"].as_str()?
-                ))
-            })
-            .collect::<BTreeSet<_>>();
-        // The Retrieval owner intersects this call's complete eligible identity
-        // set before scoring, so a collection/tag/itemType hard scope is applied
-        // before any result budget is spent.
-        let mut query = json!({"query": parsed.query.clone(), "maxResults": 500});
-        if let Some(libraries) = scope.get("libraryIds").filter(|value| value.is_array()) {
-            query["libraryIds"] = libraries.clone();
-        }
-        if let Some(kinds) = &parsed.source_kinds {
-            query["sourceKinds"] = json!(kinds);
-        }
-        let outcome = match retrieval.query_scoped(query, &eligible, checkpoint) {
+        let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(code) => {
+                execution["result"]["coverage"]["vector"] =
+                    json!(crate::retrieval::VectorCoverage::failure(&code));
                 let issue = enhancement_failure_issue(code, checkpoint)?;
                 // Enhancement was expected but failed: keep the lexical method and
                 // report it truthfully. A disabled or unconfigured index stays
@@ -960,6 +1134,8 @@ impl EvidenceSearchApplication {
                 return Ok(execution);
             }
         };
+        execution["result"]["coverage"]["vector"] =
+            json!(crate::retrieval::VectorCoverage::searched(&outcome));
         let mut results = execution["result"]["results"]
             .as_array()
             .cloned()
@@ -969,12 +1145,14 @@ impl EvidenceSearchApplication {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        if outcome.limited {
-            add_issue(&mut issues, "result_budget_exhausted", None);
-        }
         for issue in &outcome.issues {
             if let Some(code) = issue.get("code").and_then(Value::as_str) {
-                add_issue(&mut issues, code, None);
+                add_issue_count(
+                    &mut issues,
+                    code,
+                    None,
+                    issue["affectedCount"].as_u64().unwrap_or(1) as usize,
+                );
             }
         }
         // Lexical ranking is frozen from the original lexical result set only;
@@ -983,18 +1161,22 @@ impl EvidenceSearchApplication {
             .iter()
             .map(library_item_identity)
             .collect::<BTreeSet<_>>();
+        let verification =
+            crate::search_execution::phase(crate::search_execution::VECTOR_PHASE_LIMIT);
         for fragment in outcome
             .results
             .iter()
             .filter(|fragment| fragment.topic.is_none())
         {
+            if vector_verification_stopped(checkpoint, &mut issues, |coverage| {
+                execution["result"]["coverage"]["vector"] = json!(coverage);
+            })? {
+                break;
+            }
             let Some(item_ref) = fragment.item_ref.as_ref() else {
                 continue;
             };
             let identity = format!("{}:{}", item_ref.library_id, item_ref.key);
-            if !eligible.contains(&identity) {
-                continue;
-            }
             if results
                 .iter()
                 .any(|result| library_item_identity(result) == identity)
@@ -1005,7 +1187,13 @@ impl EvidenceSearchApplication {
                 match self.verify_indexed_hit_library(&scope, &descriptors, fragment) {
                     Ok(_) => vector.push((identity, fragment.score)),
                     Err(code) => {
-                        let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                        if code == "source_changed" {
+                            let _ =
+                                retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                        }
+                        execution["result"]["coverage"]["vector"] = json!(
+                            crate::retrieval::VectorCoverage::verification_failure(&code)
+                        );
                         add_issue(&mut issues, &code, None);
                     }
                 }
@@ -1020,11 +1208,17 @@ impl EvidenceSearchApplication {
                     vector.push((identity, fragment.score));
                 }
                 Err(code) => {
-                    let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                    if code == "source_changed" {
+                        let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                    }
+                    execution["result"]["coverage"]["vector"] = json!(
+                        crate::retrieval::VectorCoverage::verification_failure(&code)
+                    );
                     add_issue(&mut issues, &code, None);
                 }
             }
         }
+        drop(verification);
         if vector.is_empty() {
             // Surface any verification failure or truthful bound before leaving.
             flush_library_issues(&mut execution, issues);
@@ -1060,11 +1254,11 @@ impl EvidenceSearchApplication {
         // suspension performed above is already reflected and cannot make this
         // freshly frozen round immediately stale. It matches getState().
         // publication, not the raw publication id.
-        execution["publication"] = retrieval
-            .publication_basis()
-            .ok()
-            .flatten()
-            .map_or(Value::Null, Value::from);
+        execution["publication"] = json!(
+            retrieval
+                .publication_basis_for(Some(&outcome.publication))?
+                .ok_or("basis_mismatch")?
+        );
         Ok(execution)
     }
 
@@ -1086,6 +1280,33 @@ impl EvidenceSearchApplication {
         }))
     }
 
+    fn query_published(
+        &self,
+        retrieval: &crate::retrieval::RetrievalApplication,
+        mut query: Value,
+        scope: &Value,
+        checkpoint: &dyn Fn() -> Result<(), String>,
+    ) -> Result<crate::retrieval::RetrievalQueryOutcome, String> {
+        query["includeTopics"] = json!(false);
+        if let Some(refs) = scope.get("itemRefs") {
+            query["itemRefs"] = refs.clone();
+        }
+        if ["collectionRef", "tag", "itemType"]
+            .iter()
+            .all(|k| scope.get(k).is_none())
+        {
+            return retrieval.query_with_checkpoint(query, checkpoint);
+        }
+        // Zotero owns mutable filter membership. Complete the filtered identity set before scoring.
+        let eligible =
+            crate::search_execution::within(crate::search_execution::SCOPE_LIMIT, || {
+                scoped_evidence_identities(self.sources.as_ref(), scope, &|| {
+                    crate::search_execution::checkpoint(checkpoint)
+                })
+            })?;
+        retrieval.query_scoped(query, &eligible, checkpoint)
+    }
+
     /// Shared Library trust check. The indexed descriptor must still match the
     /// current source, source version and original range, and the read passage
     /// must pass the same `available_content` verification the lexical search
@@ -1102,8 +1323,7 @@ impl EvidenceSearchApplication {
             .ok_or_else(|| "invalid_source".to_owned())?;
         let source: Value =
             serde_json::from_str(&fragment.source_json).map_err(|_| "invalid_source".to_owned())?;
-        let location: Value = serde_json::from_str(&fragment.location_json)
-            .map_err(|_| "invalid_source".to_owned())?;
+        let location = fragment.evidence_location()?;
         let descriptor = descriptors
             .iter()
             .find(|descriptor| {
@@ -1111,7 +1331,9 @@ impl EvidenceSearchApplication {
                     && descriptor["itemRef"]["key"].as_str() == Some(item_ref.key.as_str())
                     && descriptor["source"] == source
             })
-            .ok_or_else(|| "source_unavailable".to_owned())?;
+            .cloned()
+            .map(Ok)
+            .unwrap_or_else(|| self.sources.indexed_descriptor(scope, item_ref, &source))?;
         let parsed: SourceDescriptor =
             serde_json::from_value(descriptor.clone()).map_err(|_| "invalid_source".to_owned())?;
         if parsed.source_version != fragment.source_version
@@ -1123,7 +1345,7 @@ impl EvidenceSearchApplication {
         let read = self
             .sources
             .read_source(json!({"scope": scope, "descriptor": descriptor, "location": location}))
-            .map_err(|_| "source_read_failed".to_owned())?;
+            .map_err(vector_source_read_error)?;
         available_content(&read, &parsed, Some(&location))
             .ok_or_else(|| read_issue(&read).to_owned())?;
         Ok((source, location))
@@ -1136,16 +1358,9 @@ impl EvidenceSearchApplication {
         checkpoint: &dyn Fn() -> Result<(), String>,
         page_budget: usize,
     ) -> Result<(Vec<SourceDescriptor>, Value, Vec<Value>, bool), String> {
-        let value = serde_json::to_value(request).map_err(|_| "invalid_request".to_owned())?;
-        let mut scope_input = value.as_object().unwrap().clone();
-        for key in ["query", "maxResults", "limit", "sourceKinds"] {
-            scope_input.remove(key);
-        }
+        let scope_input = request.scope();
         let mut input = serde_json::Map::new();
-        input.insert(
-            "scope".into(),
-            captured.cloned().unwrap_or(Value::Object(scope_input)),
-        );
+        input.insert("scope".into(), captured.cloned().unwrap_or(scope_input));
         if let Some(kinds) = &request.source_kinds {
             input.insert("sourceKinds".into(), json!(kinds));
         }
@@ -1255,7 +1470,7 @@ impl EvidenceSearchApplication {
                     || !descriptor.source.valid(&descriptor.item_ref)
                     || descriptor.source_version.is_empty()
                     || descriptor.source_version.chars().count() > 256
-                    || descriptor.content_length > 262144
+                    || !valid_descriptor_content_length(&descriptor)
                     || current["libraryIds"]
                         .as_array()
                         .is_none_or(|ids| !ids.contains(&json!(descriptor.item_ref.library_id)))
@@ -1338,44 +1553,27 @@ impl EvidenceSearchApplication {
     /// vector contributed, so the round stays truthfully lexical.
     fn union_evidence_passages(
         &self,
-        request: &EvidenceSearchRequest,
-        catalog: EvidenceCatalog<'_>,
+        max_results: usize,
+        scan: &mut Scan,
         verified: &mut Vec<Candidate>,
-        issues: &mut Vec<Value>,
-        retrieval: &crate::retrieval::RetrievalApplication,
+        vector_coverage: &mut Option<crate::retrieval::VectorCoverage>,
+        outcome: Result<crate::retrieval::RetrievalQueryOutcome, String>,
         checkpoint: &dyn Fn() -> Result<(), String>,
     ) -> Result<Option<&'static str>, String> {
-        let EvidenceCatalog {
+        let Some(retrieval) = self.retrieval.as_ref() else {
+            return Ok(None);
+        };
+        let Scan {
             scope,
-            kinds,
             descriptors,
-        } = catalog;
-        let max_results = request.max_results.unwrap_or(100);
+            issues,
+            ..
+        } = scan;
         let lexical_empty = verified.is_empty();
-        // Hard scope: the Retrieval owner intersects this call's complete
-        // eligible identity set before any scoring, so no out-of-scope vector
-        // can occupy the result budget and no ref list is rebuilt into the
-        // bounded public DTO.
-        let eligible = descriptors
-            .iter()
-            .map(|descriptor| {
-                format!(
-                    "{}:{}",
-                    descriptor.item_ref.library_id, descriptor.item_ref.key
-                )
-            })
-            .collect::<BTreeSet<_>>();
-        let mut query = json!({
-            "query": request.query.clone(),
-            "sourceKinds": kinds,
-            "maxResults": max_results.min(500),
-        });
-        if let Some(libraries) = scope.get("libraryIds").filter(|value| value.is_array()) {
-            query["libraryIds"] = libraries.clone();
-        }
-        let outcome = match retrieval.query_scoped(query, &eligible, checkpoint) {
+        let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(code) => {
+                *vector_coverage = Some(crate::retrieval::VectorCoverage::failure(&code));
                 let issue = enhancement_failure_issue(code, checkpoint)?;
                 // A configured, enabled index that failed is reported; a disabled
                 // index just continues lexically without noise.
@@ -1385,12 +1583,15 @@ impl EvidenceSearchApplication {
                 return Ok(None);
             }
         };
-        if outcome.limited {
-            add_issue(issues, "result_budget_exhausted", None);
-        }
+        *vector_coverage = Some(crate::retrieval::VectorCoverage::searched(&outcome));
         for issue in &outcome.issues {
             if let Some(code) = issue.get("code").and_then(Value::as_str) {
-                add_issue(issues, code, None);
+                add_issue_count(
+                    issues,
+                    code,
+                    None,
+                    issue["affectedCount"].as_u64().unwrap_or(1) as usize,
+                );
             }
         }
         // Lexical ranking is frozen from the original lexical passages only,
@@ -1445,18 +1646,22 @@ impl EvidenceSearchApplication {
             .map(|(identity, _)| identity.clone())
             .collect::<BTreeSet<_>>();
         let mut vector = Vec::new();
+        let verification =
+            crate::search_execution::phase(crate::search_execution::VECTOR_PHASE_LIMIT);
         for fragment in outcome
             .results
             .iter()
             .filter(|fragment| fragment.topic.is_none())
         {
+            if vector_verification_stopped(checkpoint, issues, |coverage| {
+                *vector_coverage = Some(coverage);
+            })? {
+                break;
+            }
             let Some(item_ref) = fragment.item_ref.as_ref() else {
                 continue;
             };
             let identity = format!("{}:{}", item_ref.library_id, item_ref.key);
-            if !eligible.contains(&identity) {
-                continue;
-            }
             if covered.contains(&identity) {
                 // A lexical item's semantic rank only counts once its indexed
                 // source version and current range verify, so a stale vector
@@ -1464,7 +1669,13 @@ impl EvidenceSearchApplication {
                 match self.verify_indexed_hit(scope, descriptors, fragment) {
                     Ok(_) => vector.push((identity, fragment.score)),
                     Err(code) => {
-                        let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                        if code == "source_changed" {
+                            let _ =
+                                retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                        }
+                        *vector_coverage = Some(
+                            crate::retrieval::VectorCoverage::verification_failure(&code),
+                        );
                         add_issue(issues, &code, None);
                     }
                 }
@@ -1478,11 +1689,17 @@ impl EvidenceSearchApplication {
                     vector.push((identity, fragment.score));
                 }
                 Err(code) => {
-                    let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                    if code == "source_changed" {
+                        let _ = retrieval.suspend_group(&outcome.publication, &fragment.group_id);
+                    }
+                    *vector_coverage = Some(
+                        crate::retrieval::VectorCoverage::verification_failure(&code),
+                    );
                     add_issue(issues, &code, None);
                 }
             }
         }
+        drop(verification);
         if vector.is_empty() {
             return Ok(None);
         }
@@ -1561,8 +1778,7 @@ impl EvidenceSearchApplication {
             .ok_or_else(|| "invalid_source".to_owned())?;
         let source: Value =
             serde_json::from_str(&fragment.source_json).map_err(|_| "invalid_source".to_owned())?;
-        let location: Value = serde_json::from_str(&fragment.location_json)
-            .map_err(|_| "invalid_source".to_owned())?;
+        let location = fragment.evidence_location()?;
         let descriptor = descriptors
             .iter()
             .find(|descriptor| {
@@ -1570,7 +1786,12 @@ impl EvidenceSearchApplication {
                     && descriptor.item_ref.key == item_ref.key
                     && serde_json::to_value(&descriptor.source).ok() == Some(source.clone())
             })
-            .ok_or_else(|| "source_unavailable".to_owned())?;
+            .cloned()
+            .map(Ok)
+            .unwrap_or_else(|| {
+                serde_json::from_value(self.sources.indexed_descriptor(scope, item_ref, &source)?)
+                    .map_err(|_| "invalid_source".to_owned())
+            })?;
         if descriptor.source_version != fragment.source_version
             || fragment.range_end <= fragment.range_start
             || fragment.range_end > descriptor.content_length as i64
@@ -1578,14 +1799,14 @@ impl EvidenceSearchApplication {
             return Err("source_changed".into());
         }
         let descriptor_value =
-            serde_json::to_value(descriptor).map_err(|_| "invalid_source".to_owned())?;
+            serde_json::to_value(&descriptor).map_err(|_| "invalid_source".to_owned())?;
         let read = self
             .sources
             .read_source(
                 json!({"scope": scope, "descriptor": descriptor_value, "location": location}),
             )
-            .map_err(|_| "source_read_failed".to_owned())?;
-        let content = available_content(&read, descriptor, Some(&location))
+            .map_err(vector_source_read_error)?;
+        let content = available_content(&read, &descriptor, Some(&location))
             .ok_or_else(|| read_issue(&read).to_owned())?;
         Ok((descriptor.clone(), location, content))
     }
@@ -1641,6 +1862,11 @@ fn add_issue(issues: &mut Vec<Value>, code: &str, kind: Option<SourceKind>) {
     add_issue_count(issues, code, kind, 1);
 }
 fn add_issue_count(issues: &mut Vec<Value>, code: &str, kind: Option<SourceKind>, count: usize) {
+    let code = match code {
+        "vector_scoring_timeout" | "source_verification_timeout" => "scan_budget_exhausted",
+        code if crate::search_execution::is_timeout(code) => "scan_budget_exhausted",
+        code => code,
+    };
     let kind = json!(kind);
     if let Some(issue) = issues
         .iter_mut()
@@ -1884,19 +2110,48 @@ fn enhancement_failure_issue(
         }
         code = stopped;
     }
-    Ok(if code == "operation_timeout" {
-        "scan_budget_exhausted"
+    Ok(
+        if crate::search_execution::is_timeout(&code)
+            || matches!(
+                code.as_str(),
+                "query_encoding_timeout" | "vector_scoring_timeout"
+            )
+        {
+            "scan_budget_exhausted"
+        } else {
+            "vector_unavailable"
+        },
+    )
+}
+
+fn vector_verification_stopped(
+    checkpoint: &dyn Fn() -> Result<(), String>,
+    issues: &mut Vec<Value>,
+    record: impl FnOnce(crate::retrieval::VectorCoverage),
+) -> Result<bool, String> {
+    match crate::search_execution::checkpoint(checkpoint) {
+        Ok(()) => Ok(false),
+        Err(code) if crate::search_execution::is_timeout(&code) => {
+            record(crate::retrieval::VectorCoverage::verification_failure(
+                "source_verification_timeout",
+            ));
+            add_issue(issues, "scan_budget_exhausted", None);
+            Ok(true)
+        }
+        Err(code) => Err(code),
+    }
+}
+
+fn vector_source_read_error(code: String) -> String {
+    if crate::search_execution::is_timeout(&code) {
+        "source_verification_timeout".into()
     } else {
-        "vector_unavailable"
-    })
+        "source_read_failed".into()
+    }
 }
 
 fn retrieval_is_active(retrieval: &crate::retrieval::RetrievalApplication) -> bool {
-    retrieval
-        .state()
-        .ok()
-        .and_then(|state| state["enabled"].as_bool())
-        == Some(true)
+    retrieval.embedding_enabled()
 }
 
 /// Surface a bounded private-route issue on the execution envelope before it
@@ -1995,8 +2250,16 @@ enum SearchMethod {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum CoverageWire {
-    Library { sources: SourceCoverageWire },
-    Topic { sections: Vec<SectionCoverageWire> },
+    Library {
+        sources: SourceCoverageWire,
+        #[serde(rename = "vector")]
+        _vector: Option<crate::retrieval::VectorCoverage>,
+    },
+    Topic {
+        sections: Vec<SectionCoverageWire>,
+        #[serde(rename = "vector")]
+        _vector: Option<crate::retrieval::VectorCoverage>,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2126,7 +2389,7 @@ fn valid_context(
         && !version.is_empty()
         && version.chars().count() <= 256
         && location.range.end > location.range.start
-        && location.range.end <= 262144
+        && location.range.end <= max_location_end(source)
         && location.range.end - location.range.start == content.encode_utf16().count()
 }
 /// Strict Rust rebuilding paired with the shared protocol search corpus.
@@ -2165,7 +2428,7 @@ pub fn validate_evidence_result(value: &Value) -> bool {
         return false;
     }
     let coverage_ok = match &result.coverage {
-        CoverageWire::Library { sources } => {
+        CoverageWire::Library { sources, .. } => {
             [&sources.metadata, &sources.fulltext, &sources.analysis]
                 .iter()
                 .all(|c| {
@@ -2173,7 +2436,7 @@ pub fn validate_evidence_result(value: &Value) -> bool {
                     c.sources_scanned <= 1_000_000
                 })
         }
-        CoverageWire::Topic { sections } => {
+        CoverageWire::Topic { sections, .. } => {
             sections.len() <= 100
                 && sections.iter().all(|s| {
                     let _ = &s.status;
@@ -2285,7 +2548,7 @@ fn validate_library_execution(value: &Value, allow_semantic: bool) -> bool {
         return false;
     };
     let _ = (&result.status, &result.method);
-    let CoverageWire::Library { sources } = &result.coverage else {
+    let CoverageWire::Library { sources, .. } = &result.coverage else {
         return false;
     };
     let envelope_ok = result.results.len() <= 500
@@ -2293,11 +2556,7 @@ fn validate_library_execution(value: &Value, allow_semantic: bool) -> bool {
         && !result.total.is_some_and(|n| n > 1_000_000)
         && !result.has_more
         && result.next_cursor.is_none()
-        && if allow_semantic {
-            matches!(result.method, SearchMethod::Vector | SearchMethod::Hybrid)
-        } else {
-            matches!(result.method, SearchMethod::Lexical)
-        }
+        && (allow_semantic || matches!(result.method, SearchMethod::Lexical))
         && ![&sources.metadata, &sources.fulltext, &sources.analysis]
             .iter()
             .any(|entry| entry.sources_scanned > 1_000_000);
@@ -2306,7 +2565,7 @@ fn validate_library_execution(value: &Value, allow_semantic: bool) -> bool {
             || !descriptor.source.valid(&descriptor.item_ref)
             || descriptor.source_version.is_empty()
             || descriptor.source_version.chars().count() > 256
-            || descriptor.content_length > 262144
+            || !valid_descriptor_content_length(descriptor)
             || !libraries.contains(&json!(descriptor.item_ref.library_id))
     });
     let items_ok = result.results.iter().all(|item| {
@@ -2335,10 +2594,11 @@ fn validate_library_execution(value: &Value, allow_semantic: bool) -> bool {
             matched.source.valid(&item.item_ref)
                 && location_valid
                 && matched.location.range.end > matched.location.range.start
-                && matched.location.range.end <= 262144
+                && matched.location.range.end <= max_location_end(&matched.source)
                 && !matched.source_version.is_empty()
                 && matched.source_version.chars().count() <= 256
-                && (allow_semantic || !matched.matched_terms.is_empty())
+                && (!matches!(result.method, SearchMethod::Lexical)
+                    || !matched.matched_terms.is_empty())
                 && matched.matched_terms.len() <= 4096
                 && !(matched.phrase_match && matched.matched_terms.is_empty())
                 && matched
@@ -2630,6 +2890,48 @@ mod tests {
                 .get("path")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn oversized_markdown_fulltext_is_kept_without_lexical_whole_read() {
+        struct Owner(std::sync::atomic::AtomicUsize);
+        impl EvidenceSourcePort for Owner {
+            fn list_sources(&self, request: Value) -> Result<Value, String> {
+                Ok(json!({"scope":request["scope"],"descriptors":[{
+                    "itemRef":{"libraryId":1,"key":"ITEM0001"},
+                    "source":{"kind":"fulltext","attachmentRef":{"libraryId":1,"key":"FILE0001"}},
+                    "sourceVersion":"v1","format":"markdown","contentLength":300_000
+                }],"nextCursor":null,"hasMore":false,"issues":[]}))
+            }
+            fn read_source(&self, _: Value) -> Result<Value, String> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                unreachable!("oversized fulltext must not be whole-read by lexical search")
+            }
+        }
+
+        let owner = Arc::new(Owner(std::sync::atomic::AtomicUsize::new(0)));
+        let application = EvidenceSearchApplication::new(owner.clone());
+        let execution = application
+            .search_library_items(
+                json!({"query":"evidence","libraryIds":[1],"sourceKinds":["fulltext"]}),
+                &|| Ok(()),
+            )
+            .expect("oversized source remains a bounded lexical result");
+
+        assert_eq!(execution["descriptors"].as_array().unwrap().len(), 1);
+        assert_eq!(execution["catalogIssues"], json!([]));
+        assert_eq!(execution["result"]["status"], "limited");
+        assert!(
+            execution["result"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|issue| {
+                    issue["code"] == "scan_budget_exhausted" && issue["sourceKind"] == "fulltext"
+                })
+        );
+        assert!(validate_library_lexical_result(&execution));
+        assert_eq!(owner.0.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -3081,11 +3383,10 @@ mod tests {
             content: "evidence".into(),
             change_on_verification: false,
         }));
-        let calls = std::cell::Cell::new(0);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
         let result = app
             .search(json!({"query":"evidence"}), &|| {
-                calls.set(calls.get() + 1);
-                if calls.get() > 2 {
+                if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2 {
                     Err("operation_timeout".into())
                 } else {
                     Ok(())
@@ -3309,6 +3610,29 @@ mod tests {
     }
 
     #[test]
+    fn vector_distractor_does_not_receive_lexical_credit_for_an_english_subword() {
+        let query = LexicalQuery::new("art").expect("valid query");
+        let lexical = [
+            ("1:EXACT".to_owned(), "art history"),
+            ("1:DISTRACTOR".to_owned(), "partial results"),
+        ]
+        .into_iter()
+        .filter_map(|(identity, text)| query.match_text(text).map(|_| identity))
+        .enumerate()
+        .map(|(rank, identity)| (identity, rank))
+        .collect::<Vec<_>>();
+        let vector = vec![
+            ("1:DISTRACTOR".to_owned(), 0.99),
+            ("1:EXACT".to_owned(), 0.98),
+        ];
+
+        assert_eq!(
+            fuse_library_result_order(&lexical, &vector),
+            vec!["1:EXACT", "1:DISTRACTOR"]
+        );
+    }
+
+    #[test]
     fn apply_library_fusion_marks_hybrid_and_keeps_lexical_items() {
         let mut execution = library_execution(
             "lexical",
@@ -3331,10 +3655,10 @@ mod tests {
     }
 
     #[test]
-    fn library_retrieval_validator_admits_semantic_methods_only() {
+    fn library_retrieval_validator_admits_automatic_methods() {
         let lexical = library_execution("lexical", json!([library_item("AAAA", "alpha")]));
         assert!(validate_library_lexical_result(&lexical));
-        assert!(!validate_library_retrieval_result(&lexical));
+        assert!(validate_library_retrieval_result(&lexical));
         let mut hybrid = lexical.clone();
         hybrid["result"]["method"] = json!("hybrid");
         assert!(!validate_library_lexical_result(&hybrid));
@@ -3519,5 +3843,86 @@ mod tests {
                 .unwrap(),
             "source_changed"
         );
+    }
+
+    #[test]
+    fn verified_fulltext_vector_evidence_can_reference_a_high_source_offset() {
+        let content = format!("{}evidence", "x".repeat(300_000));
+        let application = EvidenceSearchApplication::new(Arc::new(RangeOwner {
+            content: content.clone(),
+        }));
+        let descriptor = SourceDescriptor {
+            item_ref: ItemRef {
+                library_id: 1,
+                key: "ITEM0001".into(),
+            },
+            source: EvidenceSource::Fulltext {
+                attachment_ref: ItemRef {
+                    library_id: 1,
+                    key: "FILE0001".into(),
+                },
+            },
+            source_version: "v1".into(),
+            format: TextFormat::Markdown,
+            content_length: content.encode_utf16().count(),
+        };
+        let source = json!({"kind":"fulltext","attachmentRef":{"libraryId":1,"key":"FILE0001"}});
+        let location =
+            json!({"unit":"paragraph","field":null,"range":{"start":300_000,"end":300_008}});
+        let fragment = crate::retrieval::ScoredFragment {
+            item_ref: Some(descriptor.item_ref.clone()),
+            topic: None,
+            item_identity: "1:ITEM0001".into(),
+            library_id: 1,
+            group_id: "group".into(),
+            fragment_id: "fragment".into(),
+            source_json: source.to_string(),
+            source_version: "v1".into(),
+            range_start: 300_000,
+            range_end: 300_008,
+            location_json: location.to_string(),
+            score: 0.9,
+        };
+        let verified = application
+            .verify_indexed_hit_library(
+                &json!({"libraryIds":[1]}),
+                &[serde_json::to_value(&descriptor).unwrap()],
+                &fragment,
+            )
+            .expect("high-offset vector evidence is read and verified at its location");
+        assert_eq!(verified.1, location);
+
+        let evidence_result = json!({
+            "results":[{"itemRef":descriptor.item_ref,"content":"evidence",
+                "format":"markdown","source":source,"sourceVersion":"v1",
+                "location":location,"context":[]}],
+            "status":"completed","method":"vector",
+            "coverage":{"kind":"library","sources":{
+                "metadata":{"status":"not_requested","sourcesScanned":0},
+                "fulltext":{"status":"complete","sourcesScanned":1},
+                "analysis":{"status":"not_requested","sourcesScanned":0}
+            }},
+            "issues":[],"nextCursor":null,"hasMore":false,"total":1
+        });
+        assert!(validate_evidence_result(&evidence_result));
+
+        let execution = json!({
+            "result":{
+                "results":[{"itemRef":descriptor.item_ref,"matches":[{
+                    "source":source,"sourceVersion":"v1","location":location,
+                    "matchedTerms":[],"phraseMatch":false
+                }]}],
+                "status":"completed","method":"vector",
+                "coverage":{"kind":"library","sources":{
+                    "metadata":{"status":"not_requested","sourcesScanned":0},
+                    "fulltext":{"status":"complete","sourcesScanned":1},
+                    "analysis":{"status":"not_requested","sourcesScanned":0}
+                }},
+                "issues":[],"nextCursor":null,"hasMore":false,"total":1
+            },
+            "scope":{"libraryIds":[1]},"descriptors":[descriptor],
+            "catalogIssues":[],"catalogLimited":false
+        });
+        assert!(validate_library_retrieval_result(&execution));
     }
 }

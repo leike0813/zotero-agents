@@ -178,13 +178,35 @@ response-bound behavior.
 
 ### Requirement: The Synthesis debug dashboard SHALL keep actionable traces findable
 
-The debug dashboard SHALL render a bounded visible trace window ordered by active and failed traces before recent terminal traces. Users SHALL be able to locate a trace by trace ID, operation, or capability, and the selected trace SHALL remain visible even when it falls outside the default window.
+The debug dashboard SHALL default to key operations and failures, including timeouts and cancellations. It SHALL render a bounded visible trace window ordered by active and failed traces before recent terminal traces. Users SHALL be able to locate a trace by trace ID, operation, or capability, and the selected trace SHALL remain visible even when it falls outside the default window.
 
 #### Scenario: Repeated failures fill the trace store
 
 - **WHEN** many sidecar traces are retained and at least one is failed
-- **THEN** failed and active traces remain in the bounded visible list
-- **AND** the dashboard does not render the complete retained trace set as an unbounded table.
+- **THEN** failed and active key traces SHALL remain prioritized in the bounded visible list
+- **AND** the dashboard SHALL NOT render the complete retained trace set as an unbounded table.
+
+#### Scenario: Ordinary successful calls continue after a failure
+
+- **WHEN** routine reads or polling complete and the trace budget fills
+- **THEN** completed routine successes SHALL be evicted before retained failures.
+
+#### Scenario: The user needs to inspect a routine call
+
+- **WHEN** the user expands the trace view to show all calls
+- **THEN** retained routine calls SHALL be available within the same bounded view
+- **AND** routine calls SHALL stay out of the default view while in flight or after success.
+
+#### Scenario: An inner attempt fails and the root operation recovers
+
+- **WHEN** a root or durable maintenance operation successfully completes after a failed child span
+- **THEN** the trace outcome SHALL follow the operation terminal
+- **AND** the failed child span SHALL remain inspectable with the causal events.
+
+#### Scenario: An accepted maintenance operation later fails
+
+- **WHEN** a maintenance request is accepted and its durable terminal later records failure
+- **THEN** the debug dashboard SHALL show a failed trace and retain the terminal failure evidence.
 
 #### Scenario: A user selects an older failed trace
 
@@ -225,3 +247,19 @@ credentials. This additive field SHALL remain compatible with
 - **WHEN** the sidecar returns an error containing a bounded safe reason
 - **THEN** the host-RPC terminal trace retains that reason with the public sidecar code
 - **AND** diagnostic consumers can distinguish repository and reverse-Host causes from a generic unavailable result
+
+### Requirement: Content transfer failures SHALL preserve their safe cause
+
+Content-transfer RPC failures SHALL retain a bounded stable cause across the transfer adapter, Reverse Host response, and business audit. Known availability failures SHALL use the existing unavailable classification rather than generic internal failure. Exception prose, endpoints, filesystem paths, payload content, and credentials SHALL NOT be included in these diagnostic fields.
+
+#### Scenario: Export transfer cannot connect
+
+- **WHEN** an export content-transfer RPC fails before receiving a response
+- **THEN** the caller receives the existing availability failure with `transport_unavailable` as its safe cause
+- **AND** the business failure summary retains that cause independently of its public sidecar code
+
+#### Scenario: A transfer returns a safe application cause
+
+- **WHEN** the sidecar returns a recognized transfer failure and a safe structured reason
+- **THEN** the transfer adapter and Reverse Host retain its code and reason
+- **AND** no adapter substitutes raw exception text or automatically replays the export

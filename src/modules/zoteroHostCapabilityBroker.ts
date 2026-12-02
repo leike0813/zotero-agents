@@ -1,4 +1,5 @@
 import { resolveRuntimeZotero } from "../utils/runtimeBridge";
+import { synthesisProductionOperationDeadlineMs } from "./synthesis/production/synthesisProductionRpcPolicy";
 import {
   createZoteroHostAcquisition,
   type ZoteroHostAcquisition,
@@ -25,6 +26,7 @@ import {
 import {
   collectPayloadAnchors,
   listNotePayloadBlocksForItemPage,
+  ZoteroNotePayloadAttachmentMissingError,
   ZoteroNotePayloadCursorError,
   ZoteroNotePayloadPageLimitError,
 } from "./zoteroHost/zoteroNotePayloadResolver";
@@ -170,6 +172,7 @@ import {
   inspectManagedNote,
   classifyManagedNoteContent,
   managedNoteKindHint,
+  managedNoteReadIssue,
   managedNoteTransferProvenance,
   managedArtifactContent,
   assertManagedWriteWithinLimit,
@@ -194,6 +197,7 @@ import {
   getBuiltinStatusPolicy,
   getBuiltinStatusTag,
   isBuiltinStatusKey,
+  isBuiltinStatusTag,
 } from "./synthesis/builtinTagPolicy";
 import {
   assertWorkflowHostStrictJsonValue,
@@ -211,6 +215,10 @@ import {
   canonicalizeSynthesisContractJson,
   rebuildSynthesisEvidenceSearchRequest,
   SynthesisClientError,
+  SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16,
+  SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
+  SYNTHESIS_MARKDOWN_READ_PAGE_UTF16,
+  SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16,
   sha256SynthesisContractBytes,
   ZOTERO_LIBRARY_SNAPSHOT_BATCH_SIZE_DEFAULT,
   ZOTERO_LIBRARY_SNAPSHOT_BATCH_SIZE_MAX,
@@ -243,6 +251,7 @@ import {
   resetMutationAuthorityRuntimeForTests,
   type ZoteroHostMutationCallerScope,
 } from "./zoteroHostMutationAuthority";
+import { createWorkflowPreparedImageScope } from "../workflows/workflowNoteImagePreparation";
 import {
   createRuntimeBoundZoteroHostPreparedFiles,
   type PreparedStoredAttachment,
@@ -555,6 +564,11 @@ export type ZoteroHostArtifactReadinessItemDto = Pick<
   ref: ZoteroHostItemRefInput;
 };
 
+export type ZoteroHostArtifactReadinessOptions = Readonly<{
+  /** Consume generated artifacts only; skip the parent attachment scan. */
+  generatedOnly?: boolean;
+}>;
+
 export interface ZoteroHostCapabilityBroker {
   readonly acquisition: ZoteroHostAcquisition;
   readonly context: {
@@ -629,6 +643,7 @@ export interface ZoteroHostCapabilityBroker {
     getArtifactReadiness(
       refs: ZoteroHostItemRefInput[],
       control?: WorkflowCallControl,
+      options?: ZoteroHostArtifactReadinessOptions,
     ): Promise<ZoteroHostArtifactReadinessItemDto[]>;
     getItemDetail(
       ref: ZoteroHostItemRefInput,
@@ -2715,7 +2730,7 @@ function serializeLibrarySyncSnapshotItem(
   let annotationCount = 0;
   for (const attachmentId of attachmentIds) {
     const attachment = resolveZotero().Items.get(attachmentId);
-    if (!attachment) continue;
+    if (!attachment?.isFileAttachment()) continue;
     try {
       annotationCount += (
         (
@@ -3076,6 +3091,17 @@ function resolveItem(ref: ZoteroHostItemRefInput | undefined | null) {
   assertPortableRef(ref, "item");
   const zotero = resolveZotero();
   return zotero.Items.getByLibraryAndKey(ref.libraryId, ref.key) || null;
+}
+
+/** A published index may reference an item that is not in Zotero's object cache. */
+async function loadEvidenceItem(ref: ZoteroHostItemRefInput) {
+  assertPortableRef(ref, "item");
+  return (
+    (await resolveZotero().Items.getByLibraryAndKeyAsync(
+      ref.libraryId,
+      ref.key,
+    )) || null
+  );
 }
 
 function requireItem(
@@ -5139,8 +5165,8 @@ async function upsertNotePayloadAttachment(
   options: {
     inNativeTransaction?: boolean;
     stagedFile?: PreparedNativeAttachmentFile;
-    /** Migration keeps exact v1 attachments until post-verification Trash. */
-    deferV1MigrationAttachmentCleanup?: boolean;
+    /** Migration keeps the source attachment until the replacement is verified. */
+    deferMigrationAttachmentCleanup?: boolean;
   } = {},
 ) {
   const native = <T>(run: () => Promise<T> | T) =>
@@ -5224,6 +5250,7 @@ async function upsertNotePayloadAttachment(
       outcome: contentUpdated ? ("replaced" as const) : ("unchanged" as const),
       createdAttachment: null,
       removedAttachment: null,
+      deferredAttachmentRef: null,
       attachmentStoragePath: null,
     };
   }
@@ -5390,6 +5417,7 @@ async function upsertNotePayloadAttachment(
     ref: ReturnType<typeof canonicalItemRef>;
     before: ReturnType<typeof canonicalItemVersion>;
   } | null = null;
+  let deferredAttachmentRef: ReturnType<typeof canonicalItemRef> | null = null;
   const old = previousBlock;
   if (old?.attachmentKey && old.attachmentKey !== attachmentKey) {
     const oldAttachment = await native(
@@ -5417,10 +5445,9 @@ async function upsertNotePayloadAttachment(
           ref: canonicalItemRef(oldAttachment),
           before: canonicalItemVersion(oldAttachment),
         }));
-        if (
-          !options.deferV1MigrationAttachmentCleanup ||
-          old.payloadStorageVersion !== 1
-        ) {
+        if (options.deferMigrationAttachmentCleanup) {
+          deferredAttachmentRef = oldAttachmentEvidence.ref;
+        } else {
           try {
             await native(async () => {
               await beforeEffect?.("effect");
@@ -5432,6 +5459,12 @@ async function upsertNotePayloadAttachment(
               );
             });
             removedAttachment = oldAttachmentEvidence;
+            beforeEffect?.markRemoved([
+              { kind: "item", ref: oldAttachmentEvidence.ref },
+            ]);
+            beforeEffect?.markWritten([
+              { kind: "item", ref: canonicalItemRef(note) },
+            ]);
           } catch (error) {
             const residualRef = {
               kind: "item" as const,
@@ -5507,6 +5540,7 @@ async function upsertNotePayloadAttachment(
       previous.length === 0 ? ("created" as const) : ("replaced" as const),
     createdAttachment,
     removedAttachment,
+    deferredAttachmentRef,
     attachmentStoragePath: attachmentStoragePath || null,
   };
 }
@@ -5669,6 +5703,31 @@ async function listMutationPayloadBlocks(
       );
     }
     cursor = page.nextCursor;
+  }
+}
+
+async function readMigrationPayloadsBeforeWrite(
+  note: Zotero.Item,
+  control?: WorkflowCallControl,
+) {
+  try {
+    return await listMutationPayloadBlocks(
+      note,
+      control,
+      MIGRATION_NOTE_PAYLOAD_MAX_BYTES,
+    );
+  } catch (error) {
+    if (error instanceof ZoteroNotePayloadAttachmentMissingError) {
+      throw new MutationAuthorityExecutionError(
+        "failed",
+        "not_found",
+        "read",
+        "refresh_and_retry_new_operation",
+        { kind: "attachment" },
+        error.message,
+      );
+    }
+    throw error;
   }
 }
 
@@ -6615,7 +6674,7 @@ async function executeOtherCanonicalMutation(
               add.some((tag) => !tag) ||
               remove.some((tag) => !tag) ||
               add.some((tag) => remove.includes(tag)) ||
-              [...add, ...remove].some((tag) => tag.startsWith("status:"))
+              [...add, ...remove].some(isBuiltinStatusTag)
             ) {
               throw new MutationAuthorityExecutionError(
                 "failed",
@@ -7892,10 +7951,16 @@ function normalizeManagedSemanticRequest(
   };
 }
 
+type AnalysisArtifactReplacement = {
+  ref: ZoteroHostItemRefInput;
+  revision: string;
+};
+
 async function managedChildNotes(
   parent: Zotero.Item,
   kind: ManagedNoteKind,
   control?: WorkflowCallControl,
+  unavailable?: "skip" | "replace",
 ) {
   const ids = await withZoteroHostSlice(control, () =>
     getChildItemIds(parent, "getNotes"),
@@ -7913,7 +7978,8 @@ async function managedChildNotes(
   }
   const notes: Array<{
     note: Zotero.Item;
-    inspection: Awaited<ReturnType<typeof inspectManagedNote>>;
+    inspection: Awaited<ReturnType<typeof inspectManagedNote>> | null;
+    replacement?: AnalysisArtifactReplacement;
   }> = [];
   for (const id of ids) {
     const note = await withZoteroHostSlice(control, () =>
@@ -7924,11 +7990,29 @@ async function managedChildNotes(
       managedNoteKindHint(note.getNote?.()),
     );
     if (kindHint && kindHint !== kind) continue;
-    const inspection = await inspectManagedNote(note, {
-      runNativeSlice: (run) => withZoteroHostSlice(control, run),
-      checkCanceled: () => throwIfWorkflowCallCanceled(control),
-    });
-    notes.push({ note, inspection });
+    try {
+      const inspection = await inspectManagedNote(note, {
+        runNativeSlice: (run) => withZoteroHostSlice(control, run),
+        checkCanceled: () => throwIfWorkflowCallCanceled(control),
+      });
+      notes.push({ note, inspection });
+    } catch (error) {
+      const issue = unavailable && managedNoteReadIssue(error);
+      if (!issue) throw error;
+      if (unavailable !== "replace") continue;
+      const rejectedKind = issue.noteKind || kindHint;
+      if (rejectedKind !== kind) continue;
+      const replacement =
+        issue.noteKind === kind &&
+        (issue.code === "invalid_artifact" ||
+          issue.code === "legacy_artifact_requires_migration")
+          ? await withZoteroHostSlice(control, () => ({
+              ref: canonicalItemRef(note),
+              revision: canonicalNoteVersion(note).revision,
+            }))
+          : undefined;
+      notes.push({ note, inspection: null, replacement });
+    }
   }
   return notes;
 }
@@ -7937,6 +8021,7 @@ async function managedSingleton(
   parentRef: ZoteroHostItemRefInput,
   kind: ManagedNoteKind,
   control?: WorkflowCallControl,
+  unavailable?: "skip" | "replace",
 ) {
   const parent = await withZoteroHostSlice(control, () =>
     requireItem(parentRef, "artifact parent"),
@@ -7948,9 +8033,10 @@ async function managedSingleton(
       "artifact parent must be a regular item",
     );
   }
-  const matches = (await managedChildNotes(parent, kind, control)).filter(
+  const children = await managedChildNotes(parent, kind, control, unavailable);
+  const matches = children.filter(
     ({ inspection }) =>
-      inspection.kind === "managed" && inspection.noteKind === kind,
+      inspection?.kind === "managed" && inspection.noteKind === kind,
   );
   if (matches.length > 1) {
     throw capabilityError("conflict", "managed artifact is ambiguous", {
@@ -7958,10 +8044,26 @@ async function managedSingleton(
       kind: "note",
     });
   }
+  let replacement: AnalysisArtifactReplacement | undefined;
+  if (unavailable === "replace" && matches.length === 0) {
+    const rejected = children.filter((child) => child.inspection === null);
+    if (rejected.length > 1 || (rejected.length && !rejected[0].replacement)) {
+      throw capabilityError(
+        "conflict",
+        "Analysis replacement target is ambiguous",
+        {
+          reason: "ambiguous_state",
+          kind: "note",
+        },
+      );
+    }
+    replacement = rejected[0]?.replacement;
+  }
   return {
     parent,
     note: matches[0]?.note || null,
     inspection: matches[0]?.inspection || null,
+    replacement,
   };
 }
 
@@ -8363,6 +8465,126 @@ async function executeCanonicalMutationEffects(
   }
 }
 
+async function prepareManagedScoreRadar(
+  payload: JsonValue,
+  control?: WorkflowCallControl,
+): Promise<{ html: string; bindings: ResolvedNoteImageBinding[] }> {
+  const images = createWorkflowPreparedImageScope({
+    runScopeId: "managed-score-radar",
+  });
+  try {
+    const score = normalizeLiteratureScore(payload);
+    const image = await images.prepareLiteratureScoreRadar(
+      score.dimensions.map(({ name, score }) => ({ name, score })),
+      control,
+    );
+    return {
+      html: '<img data-zs-score-radar="v1" data-zotero-agents-image-slot="radar" alt="Literature score radar" width="640" height="520">',
+      bindings: [{ slot: "radar", blob: images.resolve(image.ref).blob }],
+    };
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (
+      !control?.signal?.aborted &&
+      (code === "unavailable" || code === "execution_failed")
+    )
+      return { html: "", bindings: [] };
+    const canceled = control?.signal?.aborted || code === "canceled";
+    const limited = code === "resource_limited";
+    throw new MutationAuthorityExecutionError(
+      canceled ? "canceled" : "failed",
+      canceled ? "canceled" : limited ? "resource_limited" : "execution_failed",
+      "staging",
+      canceled ? "none" : "retry_same_operation",
+      canceled
+        ? { reason: "caller_signal" }
+        : limited
+          ? (
+              error as {
+                details: WorkflowHostErrorDetailsByCode["resource_limited"];
+              }
+            ).details
+          : { phase: "staging", recovery: "retry_same_operation" },
+      error instanceof Error ? error.message : "Score radar preparation failed",
+    );
+  } finally {
+    images.dispose();
+  }
+}
+
+async function cleanupManagedScoreRadar(
+  note: Zotero.Item,
+  oldHtml: string,
+  operationId: string,
+  control?: WorkflowCallControl,
+  beforeEffect?: CanonicalMutationEffectGuard,
+): Promise<MutationChangeDto[]> {
+  const keys = new Set<string>();
+  for (const [tag] of oldHtml.matchAll(/<img\b[^>]*>/gi)) {
+    if (!/\sdata-zs-score-radar\s*=\s*(?:"v1"|'v1')/i.test(tag)) continue;
+    const key = tag.match(
+      /\sdata-attachment-key\s*=\s*(?:"([^"]+)"|'([^']+)')/i,
+    );
+    if (key) keys.add(key[1] || key[2]);
+  }
+  if (!keys.size) return [];
+  const retained = await withZoteroHostSlice(control, () =>
+    managedNoteImageKeys(String(note.getNote?.() || "")),
+  );
+  const payloadKeys = new Set(
+    (await listMutationPayloadBlocks(note, control)).map(
+      (block) => block.attachmentKey,
+    ),
+  );
+  const changes: MutationChangeDto[] = [];
+  for (const key of keys) {
+    if (retained.has(key) || payloadKeys.has(key)) continue;
+    await withZoteroHostSlice(control, async () => {
+      const attachment = resolveZotero().Items.getByLibraryAndKey?.(
+        normalizeLibraryId(note.libraryID),
+        key,
+      );
+      if (!attachment || Number(attachment.parentID) !== Number(note.id))
+        return;
+      const ref = canonicalItemRef(attachment);
+      const before = canonicalItemVersion(attachment);
+      try {
+        await beforeEffect?.("effect");
+        await brokerMutationPrimitives.item.remove(attachment);
+        beforeEffect?.markRemoved([{ kind: "item", ref }]);
+        beforeEffect?.markWritten([
+          { kind: "item", ref: canonicalItemRef(note) },
+        ]);
+      } catch (error) {
+        throw new MutationAuthorityExecutionError(
+          "repair_required",
+          "execution_failed",
+          "cleanup",
+          "manual_repair",
+          { phase: "cleanup", recovery: "manual_repair" },
+          error instanceof Error ? error.message : "Score radar cleanup failed",
+          [{ kind: "item", ref: canonicalItemRef(note) }],
+          [{ kind: "item", ref }],
+        );
+      }
+      changes.push({
+        entity: { kind: "item", ref },
+        effect: "deleted",
+        before,
+        after: {
+          revision: hashSynthesisContractCanonicalJson({
+            ref,
+            state: "deleted",
+            operationId,
+          }),
+          state: "deleted",
+        },
+      });
+    });
+  }
+  return changes;
+}
+
 async function executeManagedSemanticMutationEffects(
   request: ManagedSemanticRequest,
   scope: ZoteroHostMutationCallerScope,
@@ -8377,7 +8599,7 @@ async function executeManagedSemanticMutationEffects(
     mapManagedOwnerError(error);
   }
 
-  const normalized = prepared!;
+  let normalized = prepared!;
   const operationId = trimText(request.operationId, 129);
   if (!operationId || operationId.length > 128) {
     throw capabilityError("invalid_request", "operationId is invalid", {
@@ -8405,6 +8627,24 @@ async function executeManagedSemanticMutationEffects(
         }
       },
       execute: async () => {
+        const radar =
+          normalized.kind === "literature-score"
+            ? await prepareManagedScoreRadar(normalized.publicPayload, control)
+            : undefined;
+        if (radar) {
+          const rendered = managedArtifactContent(
+            "literature-score",
+            normalized.title,
+            normalized.publicPayload,
+            undefined,
+            radar.html,
+          );
+          normalized = {
+            ...normalized,
+            content: rendered.content,
+            payload: rendered.payload,
+          };
+        }
         let target = normalized.target;
         let parent: Zotero.Item | null = null;
         let note: Zotero.Item | null = null;
@@ -8560,17 +8800,71 @@ async function executeManagedSemanticMutationEffects(
         const currentHtml = await withZoteroHostSlice(control, () =>
           String(note!.getNote?.() || ""),
         );
-        if (currentHtml !== normalized.content) {
-          await withZoteroHostSlice(control, async () => {
-            await beforeEffect?.("effect");
-            await brokerMutationPrimitives.note.update(
+        let radarAttachments: Zotero.Item[] = [];
+        if (radar?.bindings.length) {
+          try {
+            const imported = await importPreparedNoteImages(
               note!,
-              normalized.content,
+              radar.bindings,
+              control,
+              beforeEffect,
             );
-            beforeEffect?.markWritten([
-              { kind: "item", ref: canonicalItemRef(note!) },
+            radarAttachments = imported.attachments;
+            normalized = {
+              ...normalized,
+              content: bindNoteImageSlots(
+                normalized.content,
+                imported.attachmentKeys,
+              ),
+            };
+          } catch (error) {
+            if (!before) {
+              const residualRefs = await cleanupNoteMutationItems([note!]);
+              if (residualRefs.length)
+                throw new MutationAuthorityExecutionError(
+                  "repair_required",
+                  "execution_failed",
+                  "cleanup",
+                  "manual_repair",
+                  { phase: "cleanup", recovery: "manual_repair" },
+                  "Score note cleanup failed",
+                  [{ kind: "item", ref: canonicalItemRef(note!) }],
+                  residualRefs,
+                );
+            }
+            throw error;
+          }
+        }
+        if (currentHtml !== normalized.content) {
+          try {
+            await withZoteroHostSlice(control, async () => {
+              await beforeEffect?.("effect");
+              await brokerMutationPrimitives.note.update(
+                note!,
+                normalized.content,
+              );
+              beforeEffect?.markWritten([
+                { kind: "item", ref: canonicalItemRef(note!) },
+              ]);
+            });
+          } catch (error) {
+            const residualRefs = await cleanupNoteMutationItems([
+              ...radarAttachments,
+              ...(!before && radar ? [note!] : []),
             ]);
-          });
+            if (residualRefs.length)
+              throw new MutationAuthorityExecutionError(
+                "repair_required",
+                "execution_failed",
+                "commit",
+                "manual_repair",
+                { phase: "commit", recovery: "manual_repair" },
+                "Score image write cleanup failed",
+                [{ kind: "item", ref: canonicalItemRef(note!) }],
+                residualRefs,
+              );
+            throw error;
+          }
         }
 
         let payloadResult: Awaited<
@@ -8590,6 +8884,31 @@ async function executeManagedSemanticMutationEffects(
             beforeEffect,
           );
         } catch (error) {
+          if (
+            radar &&
+            (!(error instanceof MutationAuthorityExecutionError) ||
+              error.status === "failed")
+          ) {
+            if (before)
+              await withZoteroHostSlice(undefined, () =>
+                brokerMutationPrimitives.note.update(note!, currentHtml),
+              );
+            const residualRefs = await cleanupNoteMutationItems([
+              ...radarAttachments,
+              ...(!before ? [note!] : []),
+            ]);
+            if (residualRefs.length)
+              throw new MutationAuthorityExecutionError(
+                "repair_required",
+                "execution_failed",
+                "cleanup",
+                "manual_repair",
+                { phase: "cleanup", recovery: "manual_repair" },
+                "Score note cleanup failed",
+                [{ kind: "item", ref: canonicalItemRef(note!) }],
+                residualRefs,
+              );
+          }
           if (error instanceof MutationAuthorityExecutionError) throw error;
           throw new MutationAuthorityExecutionError(
             "failed",
@@ -8640,6 +8959,24 @@ async function executeManagedSemanticMutationEffects(
         }
         const created = !before;
         const attachmentChanges: MutationChangeDto[] = [];
+        for (const attachment of radarAttachments) {
+          attachmentChanges.push({
+            entity: { kind: "item", ref: canonicalItemRef(attachment) },
+            effect: "created",
+            before: null,
+            after: canonicalItemVersion(attachment),
+          });
+        }
+        if (radar)
+          attachmentChanges.push(
+            ...(await cleanupManagedScoreRadar(
+              note!,
+              currentHtml,
+              operationId,
+              control,
+              beforeEffect,
+            )),
+          );
         if (payloadResult.createdAttachment) {
           attachmentChanges.push({
             entity: {
@@ -8669,7 +9006,9 @@ async function executeManagedSemanticMutationEffects(
         }
         return {
           outcome:
-            created || payloadResult.outcome !== "unchanged"
+            created ||
+            (radar !== undefined && currentHtml !== normalized.content) ||
+            payloadResult.outcome !== "unchanged"
               ? "committed"
               : "unchanged",
           changes: [
@@ -8677,7 +9016,8 @@ async function executeManagedSemanticMutationEffects(
               entity: { kind: "item", ref: committed.ref },
               effect: created
                 ? "created"
-                : payloadResult.outcome !== "unchanged"
+                : (radar !== undefined && currentHtml !== normalized.content) ||
+                    payloadResult.outcome !== "unchanged"
                   ? "updated"
                   : "unchanged",
               before,
@@ -10287,10 +10627,10 @@ async function executeLegacyMigrationCleanupDirect(
   };
 }
 
-function migrationCleanupRepairError(
+function managedCleanupRepairError(
   error: unknown,
   plans: ReadonlyArray<{ note: Zotero.Item | null }>,
-  cleanup: LegacyMigrationCleanupPlan,
+  refs: readonly ZoteroHostItemRefInput[],
 ): MutationAuthorityExecutionError {
   const affectedRefs: MutationEntityRef[] = [
     ...plans.flatMap((plan) =>
@@ -10298,11 +10638,7 @@ function migrationCleanupRepairError(
         ? [{ kind: "item" as const, ref: canonicalItemRef(plan.note) }]
         : [],
     ),
-    ...cleanup.notes.map((entry) => ({
-      kind: "item" as const,
-      ref: entry.ref,
-    })),
-    ...cleanup.payloadRefs.map((ref) => ({ kind: "item" as const, ref })),
+    ...refs.map((ref) => ({ kind: "item" as const, ref })),
   ];
   const residualRefs =
     error instanceof MutationAuthorityExecutionError ? error.residualRefs : [];
@@ -10319,7 +10655,7 @@ function migrationCleanupRepairError(
     },
     error instanceof Error
       ? error.message
-      : "legacy migration cleanup requires repair",
+      : "managed note cleanup requires repair",
     affectedRefs,
     residualRefs,
   );
@@ -10343,6 +10679,9 @@ async function executeManagedParentSetMutation(
   // cannot expose it as a seventh wire mutation.
   const operation: WorkflowHostMutationReceiptOperation =
     "managed_note.apply_parent_set";
+  const analysisReadMode = input.replaceInvalidAnalysisArtifacts
+    ? "skip"
+    : undefined;
   const migrationCleanup = input.migrationCleanup
     ? normalizeLegacyMigrationCleanupPlan(input.migrationCleanup)
     : undefined;
@@ -10484,6 +10823,7 @@ async function executeManagedParentSetMutation(
               input.parentRef,
               "references",
               control,
+              analysisReadMode,
             );
             if (!refs.inspection || refs.inspection.kind !== "managed") {
               throw capabilityError(
@@ -10536,6 +10876,7 @@ async function executeManagedParentSetMutation(
                   input.parentRef,
                   "references",
                   control,
+                  analysisReadMode,
                 );
                 if (refs.inspection?.kind === "managed") {
                   citationPayload = attachReferencesBasis(
@@ -10571,6 +10912,7 @@ async function executeManagedParentSetMutation(
               parent: Zotero.Item;
               note: Zotero.Item | null;
               before: ReturnType<typeof canonicalNoteVersion> | null;
+              replacement?: AnalysisArtifactReplacement;
               beforeHtml: string;
               beforeTags: string[];
               payloadBlocks: ZoteroNotePayloadBlock[];
@@ -10590,6 +10932,77 @@ async function executeManagedParentSetMutation(
                 PreparedNativeAttachmentFile
               >;
             };
+            async function resolveParentSetTarget(entry: ParentSetEntry) {
+              if (
+                !entry.migrationSourceRef &&
+                entry.noteKind !== "custom" &&
+                entry.noteKind !== "conversation-note"
+              ) {
+                return managedSingleton(
+                  input.parentRef,
+                  entry.noteKind,
+                  control,
+                  input.replaceInvalidAnalysisArtifacts ? "replace" : undefined,
+                );
+              }
+              return withZoteroHostSlice(control, () => {
+                const parent = requireItem(input.parentRef, "note parent");
+                const note = entry.migrationSourceRef
+                  ? requireNote(entry.migrationSourceRef)
+                  : null;
+                const targetParentId = note
+                  ? Number(note.parentID || note.parentItemID || 0)
+                  : 0;
+                if (note && !targetParentId) {
+                  throw capabilityError(
+                    "invalid_request",
+                    "migration target note has no parent",
+                    {
+                      reason: "invalid_value",
+                      field: "entries.migrationSourceRef",
+                    },
+                  );
+                }
+                if (note && targetParentId !== Number(parent.id)) {
+                  throw capabilityError(
+                    "conflict",
+                    "migration target note belongs to a different parent",
+                    { reason: "basis_mismatch", kind: "note" },
+                  );
+                }
+                return { parent, note, replacement: undefined };
+              });
+            }
+
+            async function revalidateParentSetTarget(
+              plan: PreparedParentSetEntry,
+            ) {
+              const current = await resolveParentSetTarget(plan.entry);
+              const currentRef = current.note
+                ? canonicalItemRef(current.note)
+                : null;
+              const plannedRef = plan.note ? canonicalItemRef(plan.note) : null;
+              const currentRevision = current.note
+                ? await withZoteroHostSlice(
+                    control,
+                    () => canonicalNoteVersion(current.note!).revision,
+                  )
+                : undefined;
+              if (
+                currentRef?.key !== plannedRef?.key ||
+                currentRef?.libraryId !== plannedRef?.libraryId ||
+                currentRevision !== plan.before?.revision ||
+                current.replacement?.ref.key !== plan.replacement?.ref.key ||
+                current.replacement?.revision !== plan.replacement?.revision
+              ) {
+                throw capabilityError(
+                  "conflict",
+                  "managed parent set changed during preparation",
+                  { reason: "revision_mismatch", kind: "note" },
+                );
+              }
+              return current;
+            }
 
             const singletonKinds = new Set<ManagedNoteKind>([
               "digest",
@@ -10635,6 +11048,7 @@ async function executeManagedParentSetMutation(
                     input.parentRef,
                     "citation-analysis",
                     control,
+                    analysisReadMode,
                   ),
                 );
                 if (existingCitation.inspection?.kind === "managed") {
@@ -10683,6 +11097,7 @@ async function executeManagedParentSetMutation(
                   input.parentRef,
                   "references",
                   control,
+                  analysisReadMode,
                 );
                 if (existingReferences.inspection?.kind !== "managed") {
                   throw capabilityError(
@@ -10814,6 +11229,11 @@ async function executeManagedParentSetMutation(
                 }
               }
               let built: { content: string; payload: LogicalNotePayloadDto };
+              const radar =
+                artifactKind === "literature-score" &&
+                entry.visibleHtml === undefined
+                  ? await prepareManagedScoreRadar(entry.payload, control)
+                  : undefined;
               if (
                 artifactKind === "custom" ||
                 artifactKind === "conversation-note"
@@ -10925,62 +11345,13 @@ async function executeManagedParentSetMutation(
                         entry.title,
                         entry.payload,
                         entry.visibleHtml,
+                        radar?.html,
                       ),
                     ),
                   );
                 }
               }
-              const migrationTarget = entry.migrationSourceRef
-                ? await withZoteroHostSlice(control, () => {
-                    const parent = requireItem(input.parentRef, "note parent");
-                    const target = requireNote(entry.migrationSourceRef);
-                    const targetParentId = Number(
-                      (
-                        target as unknown as {
-                          parentID?: unknown;
-                          parentItemID?: unknown;
-                        }
-                      ).parentID ||
-                        (target as unknown as { parentItemID?: unknown })
-                          .parentItemID ||
-                        0,
-                    );
-                    if (!targetParentId) {
-                      throw capabilityError(
-                        "invalid_request",
-                        "migration target note has no parent",
-                        {
-                          reason: "invalid_value",
-                          field: "entries.migrationSourceRef",
-                        },
-                      );
-                    }
-                    if (targetParentId !== Number(parent.id)) {
-                      throw capabilityError(
-                        "conflict",
-                        "migration target note belongs to a different parent",
-                        { reason: "basis_mismatch", kind: "note" },
-                      );
-                    }
-                    return { parent, note: target, inspection: null };
-                  })
-                : null;
-              const singleton =
-                migrationTarget ||
-                (artifactKind === "custom" ||
-                artifactKind === "conversation-note"
-                  ? {
-                      parent: await withZoteroHostSlice(control, () =>
-                        requireItem(input.parentRef, "note parent"),
-                      ),
-                      note: null,
-                      inspection: null,
-                    }
-                  : await managedSingleton(
-                      input.parentRef,
-                      artifactKind,
-                      control,
-                    ));
+              const singleton = await resolveParentSetTarget(entry);
               const note = singleton.note;
               const before = note
                 ? await withZoteroHostSlice(control, () =>
@@ -11240,18 +11611,21 @@ async function executeManagedParentSetMutation(
                 parent: singleton.parent,
                 note,
                 before,
+                replacement: singleton.replacement,
                 beforeHtml,
                 beforeTags,
                 payloadBlocks: [],
                 legacyPayloadBlocks: [],
                 auxiliaryPayloads: preparedAuxiliaryPayloads,
-                ...(imageContent
+                ...(imageContent || radar?.bindings.length
                   ? {
-                      imageContent: imageContent.value,
-                      imageBindings: resolveNoteImageBindings(
-                        imageContent,
-                        scope,
-                      ),
+                      imageContent: imageContent?.value || plannedContent,
+                      imageBindings: [
+                        ...(radar?.bindings || []),
+                        ...(imageContent
+                          ? resolveNoteImageBindings(imageContent, scope)
+                          : []),
+                      ],
                     }
                   : {}),
               });
@@ -11273,95 +11647,13 @@ async function executeManagedParentSetMutation(
             // Re-read the prepared scope immediately before the native transaction.
             // This keeps the private composition seam from applying a stale scan.
             for (const plan of plans) {
-              const current = plan.entry.migrationSourceRef
-                ? await withZoteroHostSlice(control, () => {
-                    const parent = requireItem(input.parentRef, "note parent");
-                    const target = requireNote(plan.entry.migrationSourceRef!);
-                    const targetParentId = Number(
-                      (
-                        target as unknown as {
-                          parentID?: unknown;
-                          parentItemID?: unknown;
-                        }
-                      ).parentID ||
-                        (target as unknown as { parentItemID?: unknown })
-                          .parentItemID ||
-                        0,
-                    );
-                    if (
-                      !targetParentId ||
-                      targetParentId !== Number(parent.id)
-                    ) {
-                      throw capabilityError(
-                        "conflict",
-                        "migration target note belongs to a different parent",
-                        { reason: "basis_mismatch", kind: "note" },
-                      );
-                    }
-                    return { parent, note: target, inspection: null };
-                  })
-                : plan.entry.noteKind === "custom" ||
-                    plan.entry.noteKind === "conversation-note"
-                  ? {
-                      parent: await withZoteroHostSlice(control, () =>
-                        requireItem(input.parentRef, "note parent"),
-                      ),
-                      note: null,
-                      inspection: null,
-                    }
-                  : await managedSingleton(
-                      input.parentRef,
-                      plan.entry.noteKind,
-                      control,
-                    );
-              const currentRef = current.note
-                ? canonicalItemRef(current.note)
-                : null;
-              const preparedRef = plan.note
-                ? canonicalItemRef(plan.note)
-                : null;
-              const sameRef =
-                currentRef === preparedRef ||
-                (currentRef !== null &&
-                  preparedRef !== null &&
-                  currentRef.libraryId === preparedRef.libraryId &&
-                  currentRef.key === preparedRef.key);
-              if (!sameRef) {
-                throw capabilityError(
-                  "conflict",
-                  "managed parent set changed during preparation",
-                  {
-                    reason: "revision_mismatch",
-                    kind: "note",
-                  },
-                );
-              }
-              if (plan.note && plan.before) {
-                const currentRevision = await withZoteroHostSlice(
-                  control,
-                  () => canonicalNoteVersion(current.note!).revision,
-                );
-                if (currentRevision !== plan.before.revision) {
-                  throw capabilityError(
-                    "conflict",
-                    "managed parent set changed during preparation",
-                    {
-                      reason: "revision_mismatch",
-                      kind: "note",
-                    },
-                  );
-                }
-              }
+              const current = await revalidateParentSetTarget(plan);
               plan.parent = current.parent;
               plan.note = current.note;
               if (plan.note) {
-                const blocks = await listMutationPayloadBlocks(
-                  plan.note,
-                  control,
-                  plan.entry.migrationSourceRef
-                    ? MIGRATION_NOTE_PAYLOAD_MAX_BYTES
-                    : undefined,
-                );
+                const blocks = plan.entry.migrationSourceRef
+                  ? await readMigrationPayloadsBeforeWrite(plan.note, control)
+                  : await listMutationPayloadBlocks(plan.note, control);
                 plan.legacyPayloadBlocks = blocks;
                 plan.payloadBlocks = blocks.filter(
                   (block) => block.payloadType === plan.payload.payloadType,
@@ -11432,8 +11724,33 @@ async function executeManagedParentSetMutation(
                 });
               }
             }
+            const replacedArtifacts = plans.flatMap((plan) =>
+              plan.replacement
+                ? [
+                    {
+                      parent: plan.parent,
+                      kind: plan.entry.noteKind,
+                      ...plan.replacement,
+                    },
+                  ]
+                : [],
+            );
+            const analysisParent = replacedArtifacts[0]?.parent;
+            const readAnalysisSiblingBasis = () =>
+              JSON.stringify(
+                analysisParent
+                  .getNotes()
+                  .slice()
+                  .sort((a, b) => a - b)
+                  .map((id) => {
+                    const note = resolveZotero().Items.get(id);
+                    return [id, note?.version, note?.dateModified];
+                  }),
+              );
+            let analysisSiblingBasis: string | undefined;
+            let analysisRetirement: PreparedHostTrashMutation | undefined;
             const stagedParentSetPaths = new Set<string>();
-            const preparedStorageDirectories = new Set<string>();
+            const preparedStorage = new Map<string, string>();
             try {
               // All bytes are prepared before the native transaction.  In
               // particular, do not call Attachments.importEmbeddedImage from the
@@ -11453,7 +11770,10 @@ async function executeManagedParentSetMutation(
                     });
                     files.set(binding.slot, file);
                     stagedParentSetPaths.add(file.stagedPath);
-                    preparedStorageDirectories.add(file.storageDirectory);
+                    preparedStorage.set(
+                      file.storagePath,
+                      file.storageDirectory,
+                    );
                   }
                   plan.stagedImageFiles = files;
                 }
@@ -11486,7 +11806,7 @@ async function executeManagedParentSetMutation(
                   });
                   payloadFiles.set(payload.payloadType, file);
                   stagedParentSetPaths.add(file.stagedPath);
-                  preparedStorageDirectories.add(file.storageDirectory);
+                  preparedStorage.set(file.storagePath, file.storageDirectory);
                 }
                 plan.stagedPayloadFiles = payloadFiles;
               }
@@ -11494,89 +11814,18 @@ async function executeManagedParentSetMutation(
               // Staging can yield to the runtime and therefore cannot be the
               // final admission check. Revalidate parent/note revisions and every
               // migration source payload immediately before the native write.
+              if (analysisParent) {
+                analysisSiblingBasis = await withZoteroHostSlice(
+                  control,
+                  readAnalysisSiblingBasis,
+                );
+              }
               for (const plan of plans) {
-                const current = plan.entry.migrationSourceRef
-                  ? await withZoteroHostSlice(control, () => {
-                      const parent = requireItem(
-                        input.parentRef,
-                        "note parent",
-                      );
-                      const target = requireNote(
-                        plan.entry.migrationSourceRef!,
-                      );
-                      const targetParentId = Number(
-                        (
-                          target as unknown as {
-                            parentID?: unknown;
-                            parentItemID?: unknown;
-                          }
-                        ).parentID ||
-                          (target as unknown as { parentItemID?: unknown })
-                            .parentItemID ||
-                          0,
-                      );
-                      if (
-                        !targetParentId ||
-                        targetParentId !== Number(parent.id)
-                      ) {
-                        throw capabilityError(
-                          "conflict",
-                          "migration target note belongs to a different parent",
-                          { reason: "basis_mismatch", kind: "note" },
-                        );
-                      }
-                      return { parent, note: target };
-                    })
-                  : plan.entry.noteKind === "custom" ||
-                      plan.entry.noteKind === "conversation-note"
-                    ? {
-                        parent: await withZoteroHostSlice(control, () =>
-                          requireItem(input.parentRef, "note parent"),
-                        ),
-                        note: null,
-                      }
-                    : await managedSingleton(
-                        input.parentRef,
-                        plan.entry.noteKind,
-                        control,
-                      );
-                const currentRef = current.note
-                  ? canonicalItemRef(current.note)
-                  : null;
-                const preparedRef = plan.note
-                  ? canonicalItemRef(plan.note)
-                  : null;
-                const sameRef =
-                  currentRef === preparedRef ||
-                  (currentRef !== null &&
-                    preparedRef !== null &&
-                    currentRef.libraryId === preparedRef.libraryId &&
-                    currentRef.key === preparedRef.key);
-                if (!sameRef) {
-                  throw capabilityError(
-                    "conflict",
-                    "managed parent set changed during staging",
-                    { reason: "revision_mismatch", kind: "note" },
-                  );
-                }
-                if (plan.note && plan.before) {
-                  const currentRevision = await withZoteroHostSlice(
-                    control,
-                    () => canonicalNoteVersion(current.note!).revision,
-                  );
-                  if (currentRevision !== plan.before.revision) {
-                    throw capabilityError(
-                      "conflict",
-                      "managed parent set changed during staging",
-                      { reason: "revision_mismatch", kind: "note" },
-                    );
-                  }
-                }
+                await revalidateParentSetTarget(plan);
                 if (plan.entry.migrationSourceRef && plan.note) {
-                  const currentBlocks = await listMutationPayloadBlocks(
+                  const currentBlocks = await readMigrationPayloadsBeforeWrite(
                     plan.note,
                     control,
-                    MIGRATION_NOTE_PAYLOAD_MAX_BYTES,
                   );
                   if (
                     migrationPayloadSourceFacts(currentBlocks) !==
@@ -11590,9 +11839,19 @@ async function executeManagedParentSetMutation(
                   }
                 }
               }
+              if (replacedArtifacts.length) {
+                analysisRetirement = await withZoteroHostSlice(control, () =>
+                  prepareCanonicalTrashMutation({
+                    operation: "trash.setItemsState",
+                    operationId: input.operationId,
+                    itemRefs: replacedArtifacts.map(({ ref }) => ref),
+                    state: "trashed",
+                  }),
+                );
+              }
             } catch (error) {
               await cleanupPreparedNativeAttachmentDirectories(
-                preparedStorageDirectories,
+                preparedStorage.values(),
               );
               await cleanupStagedNoteAttachmentPaths(stagedParentSetPaths);
               if (error instanceof MutationAuthorityExecutionError) {
@@ -11640,7 +11899,10 @@ async function executeManagedParentSetMutation(
               attachments: Zotero.Item[];
               storagePaths: ReadonlyMap<string, string>;
             }> = [];
-            const compensate = async (primary: unknown) => {
+            const compensate = async (
+              primary: unknown,
+              phase: "commit" | "verification" = "commit",
+            ) => {
               const residualRefs: MutationEntityRef[] = [];
               for (const { attachments, storagePaths } of [
                 ...imageAttachments,
@@ -11748,7 +12010,7 @@ async function executeManagedParentSetMutation(
                   throw new MutationAuthorityExecutionError(
                     primary.code === "canceled" ? "canceled" : "failed",
                     primary.code,
-                    "commit",
+                    phase,
                     recovery,
                     primary.details,
                     primary.message,
@@ -11763,19 +12025,21 @@ async function executeManagedParentSetMutation(
               throw new MutationAuthorityExecutionError(
                 residualRefs.length ? "repair_required" : "failed",
                 "execution_failed",
-                "compensation",
+                phase === "verification" ? phase : "compensation",
                 residualRefs.length ? "manual_repair" : "retry_same_operation",
                 {
-                  phase: residualRefs.length ? "cleanup" : "commit",
+                  phase: residualRefs.length ? "cleanup" : phase,
                   recovery: residualRefs.length
                     ? "manual_repair"
                     : "retry_same_operation",
                   affectedCount: committedPlans.length,
                   residualCount: residualRefs.length,
                 },
-                primary instanceof Error
-                  ? primary.message
-                  : "managed parent set failed",
+                phase === "verification"
+                  ? "managed parent set could not be verified"
+                  : primary instanceof Error
+                    ? primary.message
+                    : "managed parent set failed",
                 committedPlans.map((plan) => ({
                   kind: "item",
                   ref: canonicalItemRef(plan.note!),
@@ -11790,6 +12054,24 @@ async function executeManagedParentSetMutation(
               // they do not queue a second FIFO host slice while this one is held.
               await withZoteroHostSlice(control, async () => {
                 await db.executeTransaction(async () => {
+                  if (
+                    analysisSiblingBasis !== undefined &&
+                    (readAnalysisSiblingBasis() !== analysisSiblingBasis ||
+                      replacedArtifacts.some(
+                        ({ ref, revision }) =>
+                          canonicalNoteVersion(requireNote(ref)).revision !==
+                          revision,
+                      ))
+                  ) {
+                    throw new MutationAuthorityExecutionError(
+                      "failed",
+                      "conflict",
+                      "read",
+                      "refresh_and_retry_new_operation",
+                      { reason: "revision_mismatch", kind: "note" },
+                      "Analysis replacement targets changed before writing",
+                    );
+                  }
                   for (const plan of plans) {
                     throwIfWorkflowCallCanceled(control);
                     if (!committedPlans.includes(plan))
@@ -11870,7 +12152,7 @@ async function executeManagedParentSetMutation(
                           stagedFile: plan.stagedPayloadFiles?.get(
                             plan.payload.payloadType,
                           ),
-                          deferV1MigrationAttachmentCleanup: Boolean(
+                          deferMigrationAttachmentCleanup: Boolean(
                             plan.entry.migrationSourceRef,
                           ),
                         },
@@ -11889,7 +12171,7 @@ async function executeManagedParentSetMutation(
                             stagedFile: plan.stagedPayloadFiles?.get(
                               auxiliary.payload.payloadType,
                             ),
-                            deferV1MigrationAttachmentCleanup: Boolean(
+                            deferMigrationAttachmentCleanup: Boolean(
                               plan.entry.migrationSourceRef,
                             ),
                           },
@@ -11902,39 +12184,31 @@ async function executeManagedParentSetMutation(
                   }
                 });
               });
-              const usedStorageDirectories = new Set<string>();
+              // A committed file owns the exact reservation used for its write.
               for (const { storagePaths } of imageAttachments) {
                 for (const path of storagePaths.values()) {
-                  const directory = runtimeDirectoryForPath(path);
-                  if (directory) usedStorageDirectories.add(directory);
+                  preparedStorage.delete(path);
                 }
               }
               for (const { result } of payloadResults) {
-                if (!result.attachmentStoragePath) continue;
-                const directory = runtimeDirectoryForPath(
-                  result.attachmentStoragePath,
-                );
-                if (directory) usedStorageDirectories.add(directory);
+                if (result.attachmentStoragePath) {
+                  preparedStorage.delete(result.attachmentStoragePath);
+                }
               }
               await cleanupPreparedNativeAttachmentDirectories(
-                [...preparedStorageDirectories].filter(
-                  (directory) => !usedStorageDirectories.has(directory),
-                ),
+                preparedStorage.values(),
               );
             } catch (error) {
               await cleanupPreparedNativeAttachmentDirectories(
-                preparedStorageDirectories,
+                preparedStorage.values(),
               );
               await compensate(error);
             } finally {
               await cleanupStagedNoteAttachmentPaths(stagedParentSetPaths);
             }
 
-            // Migration targets may still have legacy payload attachments after
-            // the paired canonical write. Verify the new v2 payload first, then
-            // combine those discovered attachments with the caller's private
-            // cleanup tail. The cleanup remains part of this parent-set authority
-            // operation; it never claims a second receipt.
+            // Source payloads stay available for compensation until the paired
+            // canonical write has passed verification.
             const legacyPayloadRefs = new Map<string, ZoteroHostItemRefInput>();
             const legacyPayloadAttachmentKeys = new Map<
               PreparedParentSetEntry,
@@ -11946,7 +12220,7 @@ async function executeManagedParentSetMutation(
                 plan.note!,
                 control,
                 MIGRATION_NOTE_PAYLOAD_MAX_BYTES,
-              );
+              ).catch((error) => compensate(error, "verification"));
               const canonicalBlocks = blocks.filter(
                 (block) =>
                   block.payloadType === plan.payload.payloadType &&
@@ -11956,15 +12230,21 @@ async function executeManagedParentSetMutation(
                     canonicalLogicalNotePayloadHash(plan.payload),
               );
               if (canonicalBlocks.length !== 1) {
-                throw new MutationAuthorityExecutionError(
-                  "failed",
-                  "execution_failed",
+                await compensate(
+                  new Error(
+                    "canonical migration payload could not be verified",
+                  ),
                   "verification",
-                  "reconcile",
-                  { phase: "verification", recovery: "reconcile" },
-                  "canonical migration payload could not be verified",
-                  [{ kind: "item", ref: canonicalItemRef(plan.note!) }],
                 );
+              }
+              const keys = new Set<string>();
+              legacyPayloadAttachmentKeys.set(plan, keys);
+              for (const entry of payloadResults) {
+                if (entry.plan !== plan || !entry.result.deferredAttachmentRef)
+                  continue;
+                const ref = entry.result.deferredAttachmentRef;
+                legacyPayloadRefs.set(`${ref.libraryId}:${ref.key}`, ref);
+                keys.add(ref.key);
               }
               for (const block of plan.legacyPayloadBlocks) {
                 // Migration only replaces the semantic primary represented by
@@ -11984,10 +12264,7 @@ async function executeManagedParentSetMutation(
                 };
                 if (ref.key) {
                   legacyPayloadRefs.set(`${ref.libraryId}:${ref.key}`, ref);
-                  const keys =
-                    legacyPayloadAttachmentKeys.get(plan) || new Set<string>();
                   keys.add(ref.key);
-                  legacyPayloadAttachmentKeys.set(plan, keys);
                 }
               }
             }
@@ -12007,12 +12284,12 @@ async function executeManagedParentSetMutation(
                     runNativeSlice: (run) => withZoteroHostSlice(control, run),
                     checkCanceled: () => throwIfWorkflowCallCanceled(control),
                     readRevision: () => canonicalNoteVersion(note).revision,
-                    ignoredLegacyPayloadAttachmentKeys:
+                    ignoredMigrationPayloadAttachmentKeys:
                       legacyPayloadAttachmentKeys.get(plan),
                   },
                 );
               } catch (error) {
-                await compensate(error);
+                await compensate(error, "verification");
                 throw error;
               }
               if (detail.kind !== "managed") {
@@ -12020,6 +12297,7 @@ async function executeManagedParentSetMutation(
                   new Error(
                     "managed parent set final state could not be confirmed",
                   ),
+                  "verification",
                 );
               }
               notes.push(detail as ManagedNoteDetailDto);
@@ -12072,6 +12350,29 @@ async function executeManagedParentSetMutation(
                 }
               }
             }
+            for (const { attachments } of imageAttachments) {
+              for (const attachment of attachments) {
+                changes.push({
+                  entity: { kind: "item", ref: canonicalItemRef(attachment) },
+                  effect: "created",
+                  before: null,
+                  after: await withZoteroHostSlice(control, () =>
+                    canonicalItemVersion(attachment),
+                  ),
+                });
+              }
+            }
+            for (const plan of plans) {
+              if (plan.entry.noteKind === "literature-score")
+                changes.push(
+                  ...(await cleanupManagedScoreRadar(
+                    plan.note!,
+                    plan.beforeHtml,
+                    input.operationId,
+                    control,
+                  )),
+                );
+            }
             const cleanupInput =
               migrationCleanup || legacyPayloadRefs.size
                 ? {
@@ -12090,7 +12391,10 @@ async function executeManagedParentSetMutation(
                 // Cleanup planning is part of the required migration tail.
                 // Canonical notes have already been verified, so a bounded
                 // plan failure must retain them as repair_required too.
-                throw migrationCleanupRepairError(error, plans, cleanupInput);
+                throw managedCleanupRepairError(error, plans, [
+                  ...cleanupInput.notes.map(({ ref }) => ref),
+                  ...cleanupInput.payloadRefs,
+                ]);
               }
             }
             if (cleanupPlan) {
@@ -12109,7 +12413,56 @@ async function executeManagedParentSetMutation(
                 // Canonical notes are deliberately retained. The parent-set
                 // authority must settle as repair_required when this required
                 // migration tail cannot be completed.
-                throw migrationCleanupRepairError(error, plans, cleanupPlan);
+                throw managedCleanupRepairError(error, plans, [
+                  ...cleanupPlan.notes.map(({ ref }) => ref),
+                  ...cleanupPlan.payloadRefs,
+                ]);
+              }
+            }
+            if (analysisRetirement) {
+              try {
+                for (const {
+                  parent,
+                  kind,
+                  ref,
+                  revision,
+                } of replacedArtifacts) {
+                  const children = await managedChildNotes(
+                    parent,
+                    kind,
+                    control,
+                    "replace",
+                  );
+                  if (
+                    !children.some(
+                      ({ replacement }) =>
+                        replacement?.ref.key === ref.key &&
+                        replacement.revision === revision,
+                    )
+                  ) {
+                    throw capabilityError(
+                      "conflict",
+                      "Old analysis note changed before retirement",
+                      {
+                        reason: "revision_mismatch",
+                        kind: "note",
+                      },
+                    );
+                  }
+                }
+                const retired = await withZoteroHostSlice(control, () =>
+                  executeHostTrashMutation(analysisRetirement, {
+                    resolve: resolveItem,
+                    version: canonicalItemVersion,
+                  }),
+                );
+                changes.push(...retired.changes);
+              } catch (error) {
+                throw managedCleanupRepairError(
+                  error,
+                  plans,
+                  replacedArtifacts.map(({ ref }) => ref),
+                );
               }
             }
 
@@ -16457,6 +16810,7 @@ async function readinessAudit(
 async function getArtifactReadiness(
   refs: ZoteroHostItemRefInput[],
   control: WorkflowCallControl = {},
+  options: ZoteroHostArtifactReadinessOptions = {},
 ): Promise<ZoteroHostArtifactReadinessItemDto[]> {
   if (!Array.isArray(refs) || refs.length === 0 || refs.length > 100) {
     throw capabilityError("invalid_request", "artifact refs are invalid", {
@@ -16476,18 +16830,31 @@ async function getArtifactReadiness(
     }),
   );
   const result: ZoteroHostArtifactReadinessItemDto[] = [];
-  for (const item of items) {
+  // The shared gate still serializes native Zotero access. A few generated
+  // reads can overlap their detached payload I/O without filling that queue.
+  const batchSize = options.generatedOnly ? 5 : 1;
+  for (let offset = 0; offset < items.length; offset += batchSize) {
     throwIfWorkflowCallCanceled(control);
-    const readiness = await resolveLibraryArtifactReadiness(item, {
-      runNativeSlice: (run) => withZoteroHostSlice(control, run),
-      checkCanceled: () => throwIfWorkflowCallCanceled(control),
-    });
-    result.push({
-      ref: canonicalItemRef(item),
-      state: readiness.state,
-      artifacts: readiness.artifacts,
-      literatureScore: readiness.literatureScore,
-    });
+    const batch = await Promise.allSettled(
+      items.slice(offset, offset + batchSize).map(async (item) => {
+        const readiness = await resolveLibraryArtifactReadiness(item, {
+          runNativeSlice: (run) => withZoteroHostSlice(control, run),
+          checkCanceled: () => throwIfWorkflowCallCanceled(control),
+          includeAttachments: !options.generatedOnly,
+        });
+        return {
+          ref: canonicalItemRef(item),
+          state: readiness.state,
+          artifacts: readiness.artifacts,
+          literatureScore: readiness.literatureScore,
+        };
+      }),
+    );
+    throwIfWorkflowCallCanceled(control);
+    for (const entry of batch) {
+      if (entry.status === "rejected") throw entry.reason;
+      result.push(entry.value);
+    }
   }
   return result;
 }
@@ -17729,14 +18096,16 @@ export function createZoteroHostCapabilityBroker(
     expiresAt: number;
   };
   const evidenceCursors = new Map<string, EvidenceCatalogCursor>();
-  // Bound concurrent catalog state; each cursor independently expires after 60s and 8 rounds.
+  // Bound concurrent catalog state. Each cursor expires after 60s of inactivity.
   const evidenceCursorLimit = 256;
   const searchNow = options?.now ?? Date.now;
   // Real wall-clock budget for one searchItems call. It deliberately reads Date.now
   // instead of the injectable searchNow test clock so paging, catalog rescans and
   // per-source reads stay bounded in production; in-flight reads always settle
   // before the budget is enforced so native slots are never force-released.
-  const librarySearchBudgetMs = 20_000;
+  const librarySearchBudgetMs = synthesisProductionOperationDeadlineMs(
+    "library.retrieval.execute",
+  );
   const lexicalPort =
     options?.lexicalPort ?? createNativeSynthesisLibraryLexicalPort();
   const retrievalPort =
@@ -17745,6 +18114,7 @@ export function createZoteroHostCapabilityBroker(
       ? undefined
       : createNativeSynthesisLibraryRetrievalPort());
   type LibrarySearchRound = {
+    semanticDescriptors: SynthesisHostEvidenceDescriptor[];
     requestBasis: string;
     publication: string | null;
     scope: SynthesisHostEvidenceScope;
@@ -17933,6 +18303,7 @@ export function createZoteroHostCapabilityBroker(
             {
               scope: entry.round.scope,
               sourceKinds: normalized.sourceKinds,
+              scanMode: "retrieval",
               limit: Math.min(
                 100,
                 256 - descriptors.length,
@@ -17990,7 +18361,12 @@ export function createZoteroHostCapabilityBroker(
         }
         if (descriptors.length !== frozenKeys.length) throw searchConflict();
       }
-      for (const descriptor of entry.round.descriptors) {
+      for (const descriptor of [
+        ...entry.round.descriptors,
+        ...entry.round.semanticDescriptors,
+      ]) {
+        if (descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16)
+          continue;
         assertSearchBudget();
         const current = await readEvidenceSource({
           scope: entry.round.scope,
@@ -17999,6 +18375,32 @@ export function createZoteroHostCapabilityBroker(
         if (current.outcome !== "available") throw searchConflict();
       }
       for (const hit of entry.round.result.results) {
+        for (const match of hit.matches) {
+          assertSearchBudget();
+          const descriptor = [
+            ...entry.round.descriptors,
+            ...entry.round.semanticDescriptors,
+          ].find(
+            (candidate) =>
+              evidenceDescriptorIdentityKey(
+                candidate.itemRef,
+                candidate.sourceVersion,
+                candidate.source,
+              ) ===
+              evidenceDescriptorIdentityKey(
+                hit.item.ref,
+                match.sourceVersion,
+                match.source,
+              ),
+          );
+          if (!descriptor) throw searchConflict();
+          const current = await readEvidenceSource({
+            scope: entry.round.scope,
+            descriptor,
+            location: match.location,
+          });
+          if (current.outcome !== "available") throw searchConflict();
+        }
         assertSearchBudget();
         const current = await withZoteroHostSlice(control, () => {
           const item = resolveItem(hit.item.ref);
@@ -18078,13 +18480,32 @@ export function createZoteroHostCapabilityBroker(
           throwIfWorkflowCallCanceled(control);
           if (
             error instanceof SynthesisClientError &&
-            error.code === "conflict"
-          )
+            (error.code === "conflict" ||
+              error.code === "internal" ||
+              error.code === "invalid_request" ||
+              error.details?.sidecarCode === "request_canceled")
+          ) {
             throw error;
+          }
+          const reason =
+            error instanceof SynthesisClientError
+              ? (error.details?.sidecarReason ?? error.details?.reason)
+              : undefined;
           assertSearchBudget();
           execution = await lexicalPort.execute(executionRequest, control);
           execution.result = {
             ...execution.result,
+            coverage: {
+              ...execution.result.coverage,
+              vector: {
+                status: "unavailable",
+                reason:
+                  typeof reason === "string" &&
+                  /^[a-z][a-z0-9_]{0,63}$/.test(reason)
+                    ? reason
+                    : "retrieval_unavailable",
+              },
+            },
             issues: [
               ...execution.result.issues,
               {
@@ -18103,6 +18524,12 @@ export function createZoteroHostCapabilityBroker(
       if (error instanceof ZoteroHostCapabilityError) throw error;
       if (error instanceof SynthesisClientError && error.code === "conflict")
         throw searchConflict();
+      if (
+        error instanceof SynthesisClientError &&
+        error.details?.sidecarCode === "request_canceled"
+      ) {
+        throw error;
+      }
       if (error instanceof SynthesisClientError && error.code === "unavailable")
         return emptySearch(request, true);
       throw capabilityError(
@@ -18111,7 +18538,6 @@ export function createZoteroHostCapabilityBroker(
         { phase: "read", recovery: "retry_same_operation" },
       );
     }
-    assertSearchBudget();
     if (
       hashSynthesisContractCanonicalJson(execution.scope) !==
       hashSynthesisContractCanonicalJson(scope)
@@ -18121,6 +18547,7 @@ export function createZoteroHostCapabilityBroker(
     // of rescanning and re-hashing the whole descriptor list, and each distinct
     // descriptor is read at most once per request.
     const descriptorMap = new Map<string, SynthesisHostEvidenceDescriptor>();
+    const semanticDescriptors: SynthesisHostEvidenceDescriptor[] = [];
     for (const descriptor of execution.descriptors) {
       descriptorMap.set(
         evidenceDescriptorIdentityKey(
@@ -18134,31 +18561,85 @@ export function createZoteroHostCapabilityBroker(
     const validatedSourceContent = new Map<string, string>();
     const itemRevisions = new Map<string, string>();
     const results: LibraryItemSearchResultDto["results"] = [];
-    for (const hit of execution.result.results) {
-      assertSearchBudget();
+    const projectionExpired = () => {
+      throwIfWorkflowCallCanceled(control);
+      return Date.now() > deadlineAt;
+    };
+    projection: for (const hit of execution.result.results) {
+      if (projectionExpired()) break;
       for (const match of hit.matches) {
         const descriptorKey = evidenceDescriptorIdentityKey(
           hit.itemRef,
           match.sourceVersion,
           match.source,
         );
-        const descriptor = descriptorMap.get(descriptorKey);
-        if (!descriptor) throw searchConflict();
-        // The first reference to a descriptor loads the full current content once
-        // (its version is already validated by readSource); later matches reuse it
-        // and resolve their range through the shared pure validator.
-        let content = validatedSourceContent.get(descriptorKey);
-        if (content === undefined) {
-          const current = await readEvidenceSource({ scope, descriptor });
-          assertSearchBudget();
-          if (current.outcome !== "available") throw searchConflict();
-          content = current.content;
-          validatedSourceContent.set(descriptorKey, content);
-        }
+        let descriptor = descriptorMap.get(descriptorKey);
         if (
-          !validateEvidenceSourceLocation(descriptor, content, match.location)
-        )
-          throw searchConflict();
+          !descriptor &&
+          execution.result.method !== "lexical" &&
+          normalized.sourceKinds.includes(match.source.kind) &&
+          scope.libraryIds.includes(hit.itemRef.libraryId) &&
+          (!scope.itemRefs ||
+            scope.itemRefs.some(
+              (ref) =>
+                ref.libraryId === hit.itemRef.libraryId &&
+                ref.key === hit.itemRef.key,
+            ))
+        ) {
+          let cursor: string | undefined;
+          do {
+            if (projectionExpired()) break projection;
+            const page = await listEvidenceSources({
+              scope: { ...scope, itemRefs: [hit.itemRef] },
+              sourceKinds: [match.source.kind],
+              scanMode: "retrieval",
+              limit: 100,
+              cursor,
+            });
+            if (projectionExpired()) break projection;
+            descriptor = page.descriptors.find(
+              (row) =>
+                evidenceDescriptorIdentityKey(
+                  row.itemRef,
+                  row.sourceVersion,
+                  row.source,
+                ) === descriptorKey,
+            );
+            cursor = page.nextCursor ?? undefined;
+          } while (!descriptor && cursor);
+          if (descriptor) {
+            descriptorMap.set(descriptorKey, descriptor);
+            semanticDescriptors.push(descriptor);
+          }
+        }
+        if (!descriptor) throw searchConflict();
+        if (descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16) {
+          const current = await readEvidenceSource({
+            scope,
+            descriptor,
+            location: match.location,
+          });
+          if (projectionExpired()) break projection;
+          if (
+            current.outcome !== "available" ||
+            current.location.range.start !== match.location.range.start ||
+            current.location.range.end !== match.location.range.end
+          )
+            throw searchConflict();
+        } else {
+          let content = validatedSourceContent.get(descriptorKey);
+          if (content === undefined) {
+            const current = await readEvidenceSource({ scope, descriptor });
+            if (projectionExpired()) break projection;
+            if (current.outcome !== "available") throw searchConflict();
+            content = current.content;
+            validatedSourceContent.set(descriptorKey, content);
+          }
+          if (
+            !validateEvidenceSourceLocation(descriptor, content, match.location)
+          )
+            throw searchConflict();
+        }
       }
       const { summary, revision } = await withZoteroHostSlice(control, () => {
         const item = resolveItem(hit.itemRef);
@@ -18173,13 +18654,34 @@ export function createZoteroHostCapabilityBroker(
           revision: canonicalItemVersion(item).revision,
         };
       });
+      if (projectionExpired()) break;
       itemRevisions.set(
         `${summary.ref.libraryId}:${summary.ref.key}`,
         revision,
       );
       results.push({ item: summary, matches: hit.matches });
     }
+    const result: LibraryItemSearchResultDto = { ...execution.result, results };
+    if (results.length < execution.result.results.length) {
+      result.status = "limited";
+      result.total = null;
+      if (result.method !== "lexical") {
+        result.coverage = {
+          ...result.coverage,
+          vector: { status: "limited", reason: "source_verification_timeout" },
+        };
+      }
+      if (
+        !result.issues.some((issue) => issue.code === "scan_budget_exhausted")
+      ) {
+        result.issues = [
+          ...result.issues.slice(0, 7),
+          { code: "scan_budget_exhausted", sourceKind: null, affectedCount: 1 },
+        ];
+      }
+    }
     const round: LibrarySearchRound = {
+      semanticDescriptors,
       requestBasis,
       publication:
         "publication" in execution && typeof execution.publication === "string"
@@ -18189,10 +18691,10 @@ export function createZoteroHostCapabilityBroker(
       descriptors: execution.descriptors,
       catalogLimited: execution.catalogLimited,
       itemRevisions,
-      result: { ...execution.result, results },
+      result,
       expiresAt: searchNow() + 60_000,
     };
-    assertSearchBudget();
+    throwIfWorkflowCallCanceled(control);
     return publishSearchPage(round, 0, normalized.limit);
   };
   const resolveEvidenceScope = async (
@@ -18304,13 +18806,13 @@ export function createZoteroHostCapabilityBroker(
   ): SynthesisHostEvidenceDescriptor | null => {
     const content = metadataValue(item, field);
     if (!content) return null;
-    if (content.length > 262_144) {
+    if (content.length > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16) {
       throw capabilityError(
         "resource_limited",
         "metadata evidence source exceeds the limit",
         {
           resource: "characters",
-          limit: 262_144,
+          limit: SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
           observed: content.length,
         },
       );
@@ -18364,18 +18866,24 @@ export function createZoteroHostCapabilityBroker(
     } catch {
       return { outcome: "source_read_failed" as const };
     }
-    if (content.length > 262_144)
+    if (content.length > SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16)
       return { outcome: "source_read_failed" as const };
     return { outcome: "available" as const, bytes, content };
   };
   const readCanonicalAnalysis = async (
     parentRef: ZoteroHostItemRefInput,
     artifactType: (typeof artifactKinds)[number],
+    maximum = SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
   ): Promise<{
     descriptor: SynthesisHostEvidenceDescriptor;
     content: string;
   } | null> => {
-    const singleton = await managedSingleton(parentRef, artifactType);
+    const singleton = await managedSingleton(
+      parentRef,
+      artifactType,
+      undefined,
+      "skip",
+    );
     if (!singleton.note || singleton.inspection?.kind !== "managed")
       return null;
     const { note, inspection } = singleton;
@@ -18384,13 +18892,13 @@ export function createZoteroHostCapabilityBroker(
     );
     const content = canonicalizeSynthesisContractJson(inspection.payload);
     if (!content) return null;
-    if (content.length > 262_144) {
+    if (content.length > maximum) {
       throw capabilityError(
         "resource_limited",
         "analysis evidence source exceeds the limit",
         {
           resource: "characters",
-          limit: 262_144,
+          limit: maximum,
           observed: content.length,
         },
       );
@@ -18625,6 +19133,7 @@ export function createZoteroHostCapabilityBroker(
     item: Zotero.Item,
     sourceKinds: Set<string>,
     issues: SynthesisHostEvidenceSourcesResult["issues"],
+    retrievalScan = false,
   ): Promise<SynthesisHostEvidenceDescriptor[]> => {
     const facts = await withZoteroHostSlice(undefined, () => ({
       ref: canonicalItemRef(item),
@@ -18657,7 +19166,13 @@ export function createZoteroHostCapabilityBroker(
     if (sourceKinds.has("analysis")) {
       for (const artifactType of artifactKinds) {
         try {
-          const current = await readCanonicalAnalysis(facts.ref, artifactType);
+          const current = await readCanonicalAnalysis(
+            facts.ref,
+            artifactType,
+            retrievalScan
+              ? SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16
+              : SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
+          );
           if (current) descriptors.push(current.descriptor);
         } catch {
           addEvidenceIssue(issues, "source_read_failed", "analysis");
@@ -18669,8 +19184,7 @@ export function createZoteroHostCapabilityBroker(
   const listEvidenceSources = async (
     request: SynthesisHostEvidenceSourcesRequest,
     // Internal callers that revalidate the whole frozen set once (Library search)
-    // opt out of the per-round replay of already emitted descriptors; the public
-    // reverse-host surface keeps the default revalidation.
+    // opt out of the per-round replay of already emitted descriptors.
     internal?: { skipRevalidate?: boolean },
   ): Promise<SynthesisHostEvidenceSourcesResult> => {
     const now = Date.now();
@@ -18692,6 +19206,7 @@ export function createZoteroHostCapabilityBroker(
     const sourceKinds = new Set(
       request.sourceKinds ?? ["metadata", "fulltext", "analysis"],
     );
+    const retrievalScan = request.scanMode === "retrieval";
     const filters = {
       ...scope,
       itemRefs: scope.itemRefs
@@ -18703,6 +19218,7 @@ export function createZoteroHostCapabilityBroker(
     const basis = hashSynthesisContractCanonicalJson({
       scope: filters,
       sourceKinds: [...sourceKinds].sort(),
+      scanMode: request.scanMode,
     });
     let state: EvidenceCatalogCursor = {
       basis,
@@ -18730,7 +19246,7 @@ export function createZoteroHostCapabilityBroker(
         );
       }
       state = previous;
-      if (state.rounds >= 8) {
+      if (!retrievalScan && state.rounds >= 8) {
         throw capabilityError(
           "resource_limited",
           "evidence source catalog round limit reached",
@@ -18741,12 +19257,28 @@ export function createZoteroHostCapabilityBroker(
           },
         );
       }
-      if (!internal?.skipRevalidate) {
+      // Retrieval verifies versions during ingestion and compares both complete scans.
+      if (!retrievalScan && !internal?.skipRevalidate) {
         for (const descriptor of [
           ...state.emitted,
           ...state.pendingDescriptors,
         ]) {
-          const current = await readEvidenceSource({ scope, descriptor });
+          const current = await readEvidenceSource({
+            scope,
+            descriptor,
+            location:
+              descriptor.source.kind === "fulltext" &&
+              descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16
+                ? {
+                    unit: "paragraph",
+                    field: null,
+                    range: {
+                      start: 0,
+                      end: SYNTHESIS_MARKDOWN_READ_PAGE_UTF16,
+                    },
+                  }
+                : undefined,
+          });
           if (current.outcome !== "available") {
             throw capabilityError(
               "conflict",
@@ -18790,7 +19322,7 @@ export function createZoteroHostCapabilityBroker(
           continue;
         }
         const item = await withZoteroHostSlice(undefined, () =>
-          resolveItem(ref),
+          loadEvidenceItem(ref),
         );
         const matchesScope = await withZoteroHostSlice(
           undefined,
@@ -18818,6 +19350,7 @@ export function createZoteroHostCapabilityBroker(
             item!,
             sourceKinds,
             sourceIssues,
+            retrievalScan,
           );
         }
         for (
@@ -18885,6 +19418,7 @@ export function createZoteroHostCapabilityBroker(
           item,
           sourceKinds,
           sourceIssues,
+          retrievalScan,
         );
       }
       for (
@@ -18909,7 +19443,7 @@ export function createZoteroHostCapabilityBroker(
         }
       }
     }
-    state.emitted.push(...descriptors);
+    if (!retrievalScan) state.emitted.push(...descriptors);
     const pendingItems = scope.itemRefs
       ? state.libraryOffset < scope.libraryIds.length
       : state.fieldOffset < state.pendingDescriptors.length ||
@@ -18917,7 +19451,7 @@ export function createZoteroHostCapabilityBroker(
         Boolean(state.queryCursor) ||
         state.libraryOffset < scope.libraryIds.length;
     const scanBudgetReached = itemsVisited >= 256 && pendingItems;
-    if (scanBudgetReached) {
+    if (scanBudgetReached && !retrievalScan) {
       addEvidenceIssue(sourceIssues, "scan_budget_exhausted", null);
     }
     const hasMore =
@@ -18951,8 +19485,8 @@ export function createZoteroHostCapabilityBroker(
       return { outcome: "invalid_source" };
     }
     const eligibleParent = () =>
-      withZoteroHostSlice(undefined, () => {
-        const item = resolveItem(descriptor.itemRef);
+      withZoteroHostSlice(undefined, async () => {
+        const item = await loadEvidenceItem(descriptor.itemRef);
         if (
           !item ||
           !item.isRegularItem?.() ||
@@ -19020,6 +19554,12 @@ export function createZoteroHostCapabilityBroker(
         range: { start: 0, end: content.length },
       };
     } else if (descriptor.source.kind === "fulltext") {
+      if (
+        descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16 &&
+        !request.location
+      ) {
+        return { outcome: "source_read_failed" };
+      }
       let markdown: Awaited<ReturnType<typeof readMarkdownSource>>;
       try {
         markdown = await readMarkdownSource(
@@ -19045,6 +19585,9 @@ export function createZoteroHostCapabilityBroker(
         analysis = await readCanonicalAnalysis(
           descriptor.itemRef,
           descriptor.source.artifactType,
+          descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16
+            ? SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16
+            : SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
         );
       } catch {
         return { outcome: "source_read_failed" };
@@ -19073,7 +19616,33 @@ export function createZoteroHostCapabilityBroker(
       format !== descriptor.format
     )
       return { outcome: "source_changed" };
-    const location = request.location || fullLocation;
+    let location = request.location || fullLocation;
+    if (
+      (descriptor.source.kind === "fulltext" ||
+        descriptor.source.kind === "analysis") &&
+      content.length > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16
+    ) {
+      if (!request.location) return { outcome: "source_read_failed" };
+      if (
+        descriptor.source.kind === "analysis" &&
+        (location.unit !== "analysis_field" ||
+          typeof location.field !== "string")
+      )
+        return { outcome: "invalid_source" };
+      const { start, end } = location.range;
+      if (end - start > SYNTHESIS_MARKDOWN_READ_PAGE_UTF16)
+        return { outcome: "invalid_source" };
+      if (
+        end < content.length &&
+        end > start &&
+        content.charCodeAt(end - 1) >= 0xd800 &&
+        content.charCodeAt(end - 1) <= 0xdbff &&
+        content.charCodeAt(end) >= 0xdc00 &&
+        content.charCodeAt(end) <= 0xdfff
+      ) {
+        location = { ...location, range: { start, end: end - 1 } };
+      }
+    }
     const span = validateEvidenceSourceLocation(descriptor, content, location);
     if (!span) {
       return { outcome: "invalid_source" };
@@ -20198,6 +20767,7 @@ async function enrichManagedNoteDetail(
       detail.parentRef,
       "references",
       control,
+      "skip",
     );
   } catch (error) {
     // A damaged, legacy, or ambiguous References dependency makes Citation

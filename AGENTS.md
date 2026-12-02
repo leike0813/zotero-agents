@@ -9,6 +9,15 @@
 3. 插件采用模块化、工作流可插拔的设计理念。插件本体提供通用的 UI 界面及菜单。内部通过统一的工作流协议，由各组件分别按流程执行任务。插件本身不包含任何具体的业务逻辑。业务逻辑由用户通过“可插拔”的工作流文件或工作流包来声明和定义。
 4. 插件主要以通过ACP协议调用Agent工具为目标开发，兼容旧的Skill-Runner后端服务，但也应设计为兼容其他通用的REST API后端。
 
+# 局部故障隔离
+
+- 启动、迁移、扫描和批处理先确定可独立完成的最小单元与共享前提。记录失败单元的身份、稳定错误码和恢复状态，继续完成后续独立单元，保留原始数据及成功结果。终止整批或整服务须有共享前提失效的证据。修改相关路径时，用「成功、失败、成功」用例验证失败后的单元仍能完成，并覆盖共享故障。
+
+# 文件系统路径硬约束
+
+- 修改文件写入、目录创建、移动、归档、附件暂存或相邻输出时，先读 `docs/components/runtime-persistence-governance-ssot.md` 的 Safe Operation Paths；完整路径预算与适配器选择统一由 `runtimePersistence.ts` 持有。
+- 操作须在修改旧数据前按实际消费者能力校验最终、暂存、备份及下游派生路径；内部名称长度有界，临时目录独占预留，清理仅限已取得的所有权。普通 Windows I/O 的扩展路径转换仅由 runtimePersistence 适配器持有；对外兼容路径使用短副本和独立预算，预算不足安全拒绝，不修改系统开关或迁移用户目录。
+
 # 目录结构
 
 - 插件 TypeScript 源码：`./src`（入口 `index.ts`，通过 esbuild 构建到 `./addon`）
@@ -149,6 +158,7 @@
 ## 插件构建前准备
 
 - Agent 执行插件 build 前，必须使用 [zotero-agents-build-preflight](.agents/skills/zotero-agents-build-preflight/SKILL.md) 核验并同步所需原生二进制、Host Bridge 配套技能、内置技能与共享生成物；全部必需组件取得当前同步证据后再继续构建。
+- 普通 `npm run build` 必须在帮助文档生成和 XPI 打包前运行 `npm run check:synthesis-sidecar-runtime-freshness`；七个平台的 Synthesis sidecar bundle 缺失、损坏或指纹漂移时停止构建。
 - 内置内容同步后，preflight 必须运行 `npm run check:content-package-release -- --current-branch`：`main` 检查 stable/beta，所有 `dev` 开头的分支检查 dev；其他分支和 detached HEAD 需明确范围。内容漂移或证据不足阻止 build，普通 build 不授予发布权限；实机测试还须安装对应频道的当前内容包。
 - Windows ACP bridge 的 fresh 判定以 `npm run check:acp-ws-bridge-freshness` 为准：它校验当前 ACP crate 与构建/打包脚本 fingerprint、二进制、`.sha256` 与 build record 三件一致，`sourceHead` 仅用于追溯。证据缺失或指纹不符时须在 Windows 重建（`npm run prebuild:acp-ws-bridge`），不能用手工日期或 HEAD 推断 fresh。
 - preflight 全部 fresh 后默认直接运行一次目标 build（默认 `npm run build`），无需另行确认；显式只读或仅准备请求停在准备结果；本 skill 由外层 build 流程调用时交回该流程继续原命令。
@@ -182,7 +192,7 @@
 
 - 全部 submodule（`references/Zotero-7|9|10`、`references/Skill-Runner`、`skills_builtin/literature-analysis|explainer|translator`）都是固定版本 gitlink 基线，`.gitmodules` 以 `update = none` 声明：git 不自动移动它们，`git submodule update --remote` 是空操作。
 - 初始化或重置基线用 `git submodule update --init --checkout -- <path>`；`--checkout` 不可省，`update = none` 会跳过默认 checkout。
-- 升级基线走显式流程：子模块内 `git fetch --tags origin` → 核对目标 tag 的 commit → `git checkout --detach <tag>` → 父仓库 `git add <path>` 并提交 gitlink。禁止用 `--remote` 或分支头代替 tag。
+- 升级基线走显式流程：获取上游发布引用并核对完整 commit SHA，再用 `git checkout --detach <SHA>` 固定工作树，父仓库记录 gitlink。按 tag 发布的上游须核对 tag 与 commit；无 tag 的技能聚合仓须核对已发布包分支的内容及完整 SHA。Zotero 参考基线仍使用稳定 tag；不使用 `--remote` 自动追踪，也不以浮动分支引用代替固定 commit。暂存和提交遵循当前任务的 Git 授权。
 - `skills_builtin/*` 的内容经 `git ls-files --recurse-submodules` 进入 content package，读的是子模块工作树：checkout 偏离 gitlink 会把未固定内容打进产物，因此工作树必须与 gitlink 一致。
 - `references/*` 是文档与参考源码，不是构建输入；其 gitlink 变动不影响构建与发布产物。
 
@@ -224,6 +234,12 @@
 
 # Dashboard / Synthesis 页面约束
 
+- 向量嵌入配置的协议、端点、模型发现和凭据由 Host 持有；首选项与 Workbench 保存共用 `submitSynthesisEmbeddingSettings`。索引身份绑定模型、实际维度、前缀及生效的 query/document 参数 `encodingOptionsKey`，连接测试另绑定请求配置和凭据版本；地址或密钥变化需重测，编码变化需显式重建。发现、保存与合成测试均不启动索引维护。
+
+- 同一嵌入端点的查询与文档编码共享并发配额。调整排队、重试或测速时，按 [Synthesis 运行与重建](docs/synthesis-layer/runtime-and-rebuild.md) 验证慢响应、并发请求与排队取消。前台排队和恢复耗时计入操作总时限。
+
+- 向量构建、重建和增量更新由持久维护回执管理，按来源组保存进度，时限只约束单步 I/O 和发布后尾部任务。Workbench 重开后从检索状态读回任务。改动生命周期或语义取证时，先读 [Synthesis 运行与重建](docs/synthesis-layer/runtime-and-rebuild.md) 和 [Broker 检索适配边界](docs/components/zotero-host-capability-broker-ssot.md)。语义证据读共用已发布索引与当前来源校验，检索不可用时返回原因。
+
 - 页面源码分别由 `src/dashboard/` 与 `src/synthesis/` 持有，HTML 提供固定区域容器；构建产物不得恢复为 `addon/` 下的手写页面实现。
 - 各 Preact 区域仅以自己的可见数据和交互状态比较 signature。日志、trace、graph-page 和 surface 更新不得进入无关 chrome 区域的比较输入。
 - Sigma 实例、camera 与 graph page 累积由 Graph 区域和页面 controller 持有；chrome 更新不得重建 graph 容器。页面卸载必须清理所属监听、observer 和计时器。
@@ -234,11 +250,14 @@
 - Dashboard README 使用共享 Markdown renderer 的 document profile 和原始 baseFileUri；文档滚动位置属于页面本地状态，不得进入区域 signature 或触发宿主消息。
 - 跨页面设计 token（控件色、字阶、间距、徽章）与共享模式（panel header、返回入口、空态、滚动工具类）以 `addon/content/shared/page-chrome.css` 为唯一来源；两页面不得再各自定义同名色值或另起私有别名层。
 - 滚动所有权模型（详见 `page-chrome.css` 头部注释）：页面根与 `.main` 永不滚动；每个面板固定自己的页头/工具栏/筛选/分页区，并有且仅有一个主内容滚动区（Dashboard 使用 `.zs-scroll-region` 工具类，Synthesis 各 surface 以自身表格容器如 `.concept-table-wrap`、`.tags-table-wrap` 充当）；概念审阅面板、标签导入浮层等有界二级子面板（`max-height` 百分比 + `overflow:auto`）允许保留自身滚动，但不得承载主内容；禁止页级滚动容器内嵌 `max-height` 滚动区（Dashboard `.table-wrap` 的 320px 仅对区域外的独立滚动容器生效，区域内以 `max-height:none` 压平）、禁止 grid/flex 行数与子元素数不匹配、sticky 元素必须位于真实滚动容器内。二级视图（详情/文档页）页头左侧第一位固定为 `.zs-back-link` 返回入口。
-- Synthesis Index 在选定库和 scope 内全局搜索及筛选，以每批 25 个来源串行扫描匹配父条目；每页最多展示 100 个匹配父条目，引用子行不占页容量。首批摘要及时显示，后台继续统计准确匹配总数；当前页加载与全局计数分别显示动画。底部图标分页支持首/前/后/末页和输入页码，总数未知时禁止末页与任意跳页。显式翻页成功后清空展开并回到顶部，保留筛选；读取失败保留成功内容，basis mismatch 由刷新从首页恢复。
-- Index 会话 LRU 保存匹配目录和访问过的页（最多四个规范化 query、合计 8 MiB），绑定 library、service instance 与数据失效 revision，关闭页面后仍处理失效；重开回首页。目录超过 2 MiB 时保留完整计数，通过有界重扫定位未缓存页，不截断结果。游标仅属于当前扫描，不能重放；摘要和详情只按 source refs 读取，详情只合并引用与计数。
+- Synthesis Index 在选定库和 scope 内全局搜索及筛选，以每批 25 个来源串行扫描匹配父条目。每页最多展示 100 个匹配父条目，引用子行不占页容量。冷开先显示加载状态并优先发布首批摘要，当页加载与全局计数独立推进。底部图标分页支持首/前/后/末页和输入页码，总数未知时禁止末页与任意跳页。显式翻页成功后清空展开并回到顶部，保留筛选。读取失败保留成功内容，basis mismatch 由刷新从首页恢复。修改 Index 读取与失效时，按 [Index 分页与会话复用](docs/synthesis-layer/workbench-ui.md#index-paging-details-and-session-reuse) 核对 Host 游标和 Reference 数据提交边界。
+- Index 会话 LRU 保存匹配目录和访问过的页（最多四个规范化 query、合计 8 MiB），绑定 library、service instance 与数据失效 revision，关闭页面后仍处理失效；重开回首页。同一工作台切换 tab 保留当前页、展开与滚动，扫描完成当前在途批次后暂停，返回从下一未消费 cursor 续读；隐藏区域暂停测量和 RAF。目录超过 2 MiB 时保留完整计数，通过有界重扫定位未缓存页，不截断结果。游标仅属于当前 runtime 扫描，不进入 LRU、不能重放；摘要和详情只按 source refs 读取，详情只合并引用与计数。
 - Index 父条目和展开引用共用有界、逐行测量的虚拟窗口；分页追加、详情加载和折叠必须保留可见行锚点。库自定义列的 UI-only refresh 不得触发 Index 读取失效或 related-item echo 消费，普通宿主 refresh 保留数据语义。
+- Synthesis Topic 以通过身份、路径与内容校验的 `current` 为唯一运行时权威。仅新路径缺失时迁移历史快照，旧文件原样保留。无效 `current` 使所属 Topic 不可用，其余 Topic 继续处理。变更旧库迁移、启动恢复或 Topic 读取时，按 [持久化与文件](docs/synthesis-layer/persistence-and-files.md#topic-canonical-directory-identity) 核对重试和发布边界。
 
 # Workflow 执行结算硬约束
+
+- [文献产物迁移](docs/components/literature-artifact-migration.md) 按父条目隔离写入和回执。替换附件验证通过前须保留旧附件记录和文件。单组失败或待修复后继续尝试独立候选，整批停止须有取消、宿主关闭、库不可写或回执不可持久化等共享条件的证据。
 
 - 文献/研究包导出显式使用 `failurePolicy: "record_partial"`，以 payload、图片、笔记、附件和文献为局部失败单元；默认调用保留严格行为。恢复只改变导出副本，问题材料与报告纳入完整性清单且不参与正常受管导入。取消、任务超时、宿主关闭、目标写入失败和全局资源耗尽必须终止任务并保留旧目标；资源清理不得释放其它成功单元。
 
@@ -249,6 +268,7 @@
 # Workflow 图片准备硬约束
 
 - Workflow 图片准备由 run scope 持有读取到 ref 登记的 30 秒总预算，转换只由单次固定 ChromeWorker 执行；不得依赖窗口 document。取消、scope disposal、插件关闭和超时必须结束在途调用并终止 worker，迟到结果不得登记 ref。图片准备与笔记事务的嵌入/落库所有权保持分离。
+- Literature Score 雷达由同一图片 worker 从六维数据绘制为 PNG，再经 Broker 写入 note-child 图片附件；普通 apply、score-only 与直接 upsert 共用该路径。替换只清理当前笔记拥有的旧雷达，保留 payload 和其它图片；回归验证须检查图片引用与附件，不能只检查雷达容器标记。
 
 # ACP 依赖准备硬约束
 
@@ -374,14 +394,16 @@
 - `RetrievalApplication` 持有本机派生向量、来源组、staging 和 publication；直接复用 `RepositoryPort` 的短事务。Host 持有 embedding 网络与加密凭据，source owner 持有当前内容、版本与原始 UTF-16 定位；网络、来源读取和评分在 writer 之外执行。
 - 检索先取当前 hard scope，再从原始 float32 向量以顺序 float64 累加计算 cosine。文献按最佳片段聚合，等词法相关性共享融合贡献；分页冻结实际 method、来源与 publication basis，续页不重新编码。
 - build/rebuild/update/cleanup 复用 public maintenance 的 durable winner、checkpoint 和恢复语义。完整重建发布前暂停语义检索；增量只暂停变化来源组。发布后 cleanup/Discovery 问题独立记录，不能撤销成功 publication；启动和普通读取不 dispatch 索引工作。
+- 修改向量索引的来源扫描、续页或发布时，遵循 [向量检索规格](openspec/specs/synthesis-vector-retrieval/spec.md) 的来源校验和发布契约。
 - Home 配置和论文相似推荐为 Workbench 私有投影；凭据不进入快照。相似材料依次使用 metadata 摘要、已有 structured digest overview、标题弱材料；索引与推荐不生成缺失摘要。Discovery 只产生候选，提交时复核 Topic、来源和用户决策；实际采用由 Topic apply 持有。
 
 # 发布流程硬约束
 
 - Host Bridge 发布只能由 Agent 在版本、release set、本地门禁和用户授权明确后，通过 `npm run release:host-bridge:dispatch` 显式触发；普通 `main` push 和 CI 不得触发发布。
 - Host Bridge CLI 七平台预构建只能以内容寻址集合发布到 `host-bridge-cli-prebuilds` 分支，不得创建 GitHub Release 充当预构建仓。
+- Host Bridge stable/dev 的版本计数、release-set 与完成 receipt 独立；stable 仅从 `main` 发布，dev 仅从 `dev` 发布。双轨发布、准备和恢复先读取 `host-bridge-release-pipeline` Skill；CLI 版本改变时须取得对应版本的七平台预构建，不能仅修改清单提升频道。
 - Host Bridge workflow、校验、receipt、同步和恢复脚本不得进入 CLI build fingerprint；构建身份仅由 CLI 源码、Cargo 输入和 build recipe 决定。
-- Host Bridge 完成条件是三表面远端验证、可变指针推进、complete receipt 和自动 source-main finalize 全部成功。
+- Host Bridge 完成条件是所选频道的三表面远端验证、可变指针推进、complete receipt 和对应源码分支 finalize 全部成功。
 - Gitee 同步不属于任何 GitHub 正式发布主线，只能在用户单独要求时运行 `npm run sync:gitee-release`。
 
 # 发布流程硬约束

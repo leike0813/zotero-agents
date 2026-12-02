@@ -130,6 +130,7 @@ function isWorkbenchSurfaceName(
 }
 
 const WORKBENCH_TABS: readonly SynthesisWorkbenchTab[] = [
+  "retrieval",
   "overview",
   "artifacts",
   "registry",
@@ -178,7 +179,13 @@ function isActionPayload<Action extends SynthesisWorkbenchActionName>(
 ): payload is SynthesisWorkbenchActionPayload<Action> {
   switch (action) {
     case "navigateIndexWindow":
-      return payload.direction === "previous" || payload.direction === "next";
+      return (
+        payload.direction === "first" ||
+        payload.direction === "previous" ||
+        payload.direction === "next" ||
+        payload.direction === "last" ||
+        (Number.isSafeInteger(payload.page) && Number(payload.page) > 0)
+      );
     case "selectTab":
       return isWorkbenchTab(payload.tab);
     case "hostCommand":
@@ -341,7 +348,12 @@ export function synthesisWorkbenchOperationKey(
 }
 
 function shouldTrackLocalPendingAction(command: string): boolean {
-  return command !== "openTopicArtifact";
+  return ![
+    "openTopicArtifact",
+    "retrievalSemanticSearch",
+    "retrievalBrowseIndex",
+    "retrievalReadFragments",
+  ].includes(command);
 }
 
 function normalizeSurfaceRequestId(value: unknown): number | undefined {
@@ -869,6 +881,7 @@ export function createSynthesisWorkbenchController(
     const nextSnapshot = stripI18n(
       payload || null,
     ) as SynthesisWorkbenchPageSnapshot | null;
+    const previous = state.snapshot;
     state.snapshot = nextSnapshot;
     clearResolvedLocalPending(state.snapshot);
     if (!state.snapshot) {
@@ -876,7 +889,23 @@ export function createSynthesisWorkbenchController(
       return;
     }
     const nextChromeSignature = chromeSignature();
-    if (i18nChanged) {
+    const retrievalSignature = (snapshot: SynthesisWorkbenchPageSnapshot) =>
+      stableRegionSignature([
+        snapshot.retrieval,
+        Object.entries(snapshot.retrievalExplorer ?? {}).map(([op, slot]) => [
+          op,
+          slot.owner,
+          slot.requestId,
+          slot.status,
+          slot.error,
+        ]),
+        snapshot.actions.inFlight.map((op) => op.key),
+      ]);
+    const retrievalChanged =
+      state.snapshot.selectedTab === "retrieval" &&
+      (previous?.selectedTab !== "retrieval" ||
+        retrievalSignature(previous) !== retrievalSignature(state.snapshot));
+    if (i18nChanged || retrievalChanged) {
       state.lastChromeSignature = nextChromeSignature;
       renderCurrentPanel();
       return;
@@ -911,9 +940,17 @@ export function createSynthesisWorkbenchController(
       return;
     }
     acceptSurfacePayload(surface, requestId);
-    markSurfaceRuntime(surface, "ready", undefined, nextSnapshot, {
-      requestId,
-    });
+    const awaitingIndexRows =
+      surface === "index" &&
+      nextSnapshot.registry.window?.status === "loading" &&
+      !nextSnapshot.registry.rows.length;
+    markSurfaceRuntime(
+      surface,
+      awaitingIndexRows ? "loading" : "ready",
+      undefined,
+      awaitingIndexRows ? undefined : nextSnapshot,
+      { requestId },
+    );
     if (visibleSurface() !== surface) {
       // A payload for a non-visible surface only updates the surface runtime
       // registry; the visible chrome/snapshot stay untouched (surface merge
@@ -1021,7 +1058,7 @@ export function createSynthesisWorkbenchController(
       payload || null,
     ) as SynthesisWorkbenchPageSnapshot | null;
     state.snapshot = nextSnapshot;
-    if (nextSnapshot) {
+    if (nextSnapshot && nextSnapshot.selectedTab !== "retrieval") {
       markSurfaceRuntime(
         synthesisWorkbenchSurfaceForTab(nextSnapshot.selectedTab),
         "ready",
@@ -1065,6 +1102,7 @@ export function createSynthesisWorkbenchController(
         ...state.snapshot,
         selectedTab: "reader",
         reader: {
+          ...state.snapshot.reader,
           topicId,
           previousTab: state.snapshot.reader?.previousTab || "artifacts",
         },
@@ -1248,7 +1286,10 @@ export function createSynthesisWorkbenchController(
         state.snapshot = { ...state.snapshot, selectedTab: tab };
         if (tab !== "graph") graphGeneration = undefined;
         const surface = synthesisWorkbenchSurfaceForTab(tab);
-        if (surfaceRuntime(surface)?.status !== "ready") {
+        if (
+          tab !== "retrieval" &&
+          surfaceRuntime(surface)?.status !== "ready"
+        ) {
           markSurfaceRuntime(surface, "loading");
         }
       }

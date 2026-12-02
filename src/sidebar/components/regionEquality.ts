@@ -149,6 +149,8 @@ export function permissionDrawerEqualityInput(panel: PanelLike): unknown {
   return {
     open,
     request: open ? request : null,
+    elicitation: drawers.elicitationRequest || null,
+    permissionAvailable: !!drawers.elicitationRequest && !!request,
     labels: {
       close: labelOf(panel, "actions.close", "Close"),
       title: labelOf(panel, "permission.title", "Permission request"),

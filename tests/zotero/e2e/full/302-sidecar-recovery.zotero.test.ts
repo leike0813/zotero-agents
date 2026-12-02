@@ -22,12 +22,16 @@ import {
   listSidecarDiscoveries,
   observeSystemE2EHealth,
   processIsAlive,
+  SIDECAR_SETTLE_WINDOW_MS,
   terminateProcess,
   waitUntil,
   type SidecarDiscoveryEntry,
 } from "../../../../scripts/system-e2e/healthGate";
 import {
+  assertRuntimePathBudget,
   getRuntimePersistencePaths,
+  ensureRuntimeDirectoryExclusive,
+  ensureRuntimeDirectoryStrict,
   getRuntimeFilePermissions,
   moveRuntimePath,
   readRuntimeTextFile,
@@ -35,13 +39,16 @@ import {
   runtimePathExists,
   setRuntimeFilePermissions,
   writeRuntimeTextFile,
+  writeRuntimeTextFileStrict,
 } from "../../../../src/modules/runtimePersistence";
+import { buildSubprocessEnvironment } from "../../../../src/platform/env";
 import { detectRuntimePlatform } from "../../../../src/platform/runtimePlatform";
 import { setSystemE2ELaunchFault } from "../../../../src/modules/systemE2ETestRun";
 import { executeOneShotSubprocess } from "../../../../src/platform/subprocess";
 import { joinPath } from "../../../../src/utils/path";
 import { getPref, setPref } from "../../../../src/utils/prefs";
 import { resolveHostBridgeCliBinary } from "../../../../src/modules/hostBridge/cli/hostBridgeCliResolver";
+import { getHostBridgeToken } from "../../../../src/modules/hostBridge/server/hostBridgeAuth";
 import { ensureHostBridgeServer } from "../../../../src/modules/hostBridge/server/hostBridgeServer";
 import { createNativeSynthesisClientComposition } from "../../../../src/modules/synthesisClient/nativeComposition";
 import {
@@ -100,7 +107,14 @@ type HostBridgeCliEnvelope = {
     capability?: string;
     data?: Record<string, unknown>;
   };
-  error?: { code?: string; message?: string };
+  error?: {
+    code?: string;
+    message?: string;
+    details?: {
+      status?: number;
+      bridge?: { error?: { details?: { reasonCode?: string } } };
+    };
+  };
 };
 
 async function readyDiscovery(
@@ -636,13 +650,18 @@ async function productionLockAvailable() {
   return result.outcome === "exited" && result.exitCode === 0;
 }
 
-async function runHostBridgeCli(args: string[]) {
+async function runHostBridgeCli(
+  args: string[],
+  timeoutMs = 120_000,
+  environment?: Record<string, string>,
+) {
   const cli = await resolveHostBridgeCliBinary();
   if (!cli.available) throw new Error(cli.code);
   const result = await executeOneShotSubprocess({
     command: cli.binaryPath,
     args,
-    timeoutMs: 120_000,
+    environment,
+    timeoutMs,
   });
   let output: HostBridgeCliEnvelope;
   try {
@@ -776,17 +795,59 @@ describe("System E2E sidecar recovery", function () {
   this.timeout(readDiagnosticsEnv("ZOTERO_E2E_GOLD_ID") ? 900_000 : 240_000);
 
   // prettier-ignore
-  sl("SL-01", "SL-01 stops through public system.shutdown and restores a healthy owner", async function () {
+  sl("SL-01", "SL-01 restores a healthy owner and exports through the default Bridge", async function () {
     const initial = await responsiveReadyDiscovery();
     const composition = await clientFor(initial);
-    let shutdownAccepted = false;
     let restored: SidecarDiscoveryEntry;
     let caseError = "";
+    const ownedItems: Zotero.Item[] = [];
+    const runRoot = joinPath(getRuntimePersistencePaths().runtimeRoot, "acp", "skill-runs", `acp-skill-sl01-${Date.now().toString(36)}`);
+    let runRootReserved = false;
+    let exportVerified = false;
 
     const result = await runFamilyLifecycle({
       declaration: PHASE1_FAMILY_DECLARATIONS.SL,
       execute: async () => {
         try {
+          const contentChannel = readDiagnosticsEnv("ZOTERO_TEST_CONTENT_CHANNEL");
+          if (contentChannel) {
+            assert.oneOf(contentChannel, ["stable", "beta", "dev"]);
+            if (contentChannel === "dev") {
+              setDebugModeOverrideForTests(true);
+              const primary = getConfiguredContentFeedUrls("dev").find((source) => source.kind === "primary")!;
+              setPref("contentDevFeedMirrorUrl", primary.url);
+            }
+            setPref("contentFeedChannel", contentChannel);
+            const installed = await installContentPackageFromFeed({ channel: contentChannel as "stable" | "beta" | "dev" });
+            if (!installed.ok) throw new Error(`content_install:${installed.code}`);
+            assert.equal(installed.installed.package.version, readDiagnosticsEnv("ZOTERO_TEST_CONTENT_VERSION"));
+          }
+          const [paper] = await createSyntheticReferences("SL01 recovery export", 1);
+          ownedItems.push(paper);
+          const applied = await createWorkflowHostApi({ ownerId: "system-e2e:sl01", interactionMode: "non_interactive" }).literatureArtifacts.applyAnalysis({
+            operationId: "system-e2e:sl01:digest",
+            parentRef: { libraryId: paper.libraryID, key: paper.key },
+            digest: { markdown: "## Summary\n\nSynthetic recovered export digest." },
+          });
+          assert.equal(applied.outcome, "committed");
+          const bridgeProfilePath = joinPath(runRoot, "bridge.json");
+          assertRuntimePathBudget(bridgeProfilePath);
+          await ensureRuntimeDirectoryStrict(parentPath(runRoot));
+          await ensureRuntimeDirectoryExclusive(runRoot);
+          runRootReserved = true;
+          const plugin = (Zotero as any)[config.addonInstance];
+          const bridge = await plugin.hooks.onPrefsEvent("showHostBridgeEndpoint", {});
+          assert.isTrue(bridge.ok);
+          assert.equal(bridge.details.status, "running");
+          const endpoint = String(bridge.details.endpoint);
+          assert.isNotEmpty(endpoint);
+          // Other E2E bundles can publish their Bridge to the well-known profile.
+          await writeRuntimeTextFileStrict(bridgeProfilePath, JSON.stringify({ endpoint }));
+          const environment = buildSubprocessEnvironment({
+            ZOTERO_BRIDGE_TOKEN: getHostBridgeToken(),
+          });
+          const runProductionBridgeCli = (args: string[], timeoutMs?: number) =>
+            runHostBridgeCli(["--endpoint", endpoint, "--profile", bridgeProfilePath, ...args], timeoutMs, environment);
           const fetchOwner = Zotero.getMainWindow() as unknown as {
             fetch: typeof globalThis.fetch;
           };
@@ -794,18 +855,53 @@ describe("System E2E sidecar recovery", function () {
             fetch: fetchOwner.fetch.bind(fetchOwner),
             timeoutMs: 10_000,
           }).shutdown(composition.controlConnection);
-          shutdownAccepted = true;
-          restored = await waitUntil(
-            async () =>
-              (await readyDiscovery(initial.discovery.serviceInstanceId)) ||
-              null,
-          );
           await waitUntil(async () =>
             !(await runtimePathExists(initial.path)) &&
             !(await processIsAlive(initial.discovery.pid))
               ? true
               : null,
           );
+          const query = { paper_refs: [paperRef(paper)], artifact_types: ["digest"] };
+          let lastBridgeReason = "";
+          restored = await waitUntil(async () => {
+            const candidate = await readyDiscovery(initial.discovery.serviceInstanceId);
+            if (!candidate) return null;
+            const probe = await runProductionBridgeCli([
+              "synthesis", "artifact", "manifest", "--query", JSON.stringify(query),
+            ], 10_000);
+            if (probe.output.error?.details?.status === 503) {
+              const error = probe.output.error;
+              lastBridgeReason = error.details?.bridge?.error?.details?.reasonCode || error.code || "unknown";
+              return null;
+            }
+            assert.equal(probe.exitCode, 0, JSON.stringify(probe.output.error));
+            assert.isTrue(probe.output.ok);
+            return candidate;
+          }, SIDECAR_SETTLE_WINDOW_MS, "sl-01-default-bridge-ready").catch((error) => {
+            if (!lastBridgeReason) throw error;
+            throw new Error(`${error.message} (last Bridge 503 ${lastBridgeReason})`, { cause: error });
+          });
+          const exported = await runProductionBridgeCli([
+            "synthesis", "artifact", "export-filtered", "--query",
+            JSON.stringify({ ...query, run_root: runRoot }),
+          ]);
+          assert.equal(exported.exitCode, 0, JSON.stringify(exported.output.error));
+          assert.isTrue(exported.output.ok);
+          const data = exported.output.data?.data as {
+            manifest_file: string;
+            artifact_statuses: Array<{ status: string }>;
+          };
+          assert.equal(data.artifact_statuses[0]?.status, "available");
+          const manifest = JSON.parse(await readRuntimeTextFile(joinPath(runRoot, data.manifest_file)));
+          assert.equal(manifest.schema_id, "synthesis.filtered_paper_artifacts_manifest");
+          assert.deepEqual(manifest.paper_refs, [paperRef(paper)]);
+          assert.lengthOf(manifest.papers, 1);
+          assert.lengthOf(manifest.papers[0].artifacts, 1);
+          const artifact = manifest.papers[0].artifacts[0];
+          assert.equal(artifact.artifact_type, "digest");
+          const content = await readRuntimeTextFile(joinPath(runRoot, artifact.content_file));
+          assert.include(content, "Synthetic recovered export digest.");
+          exportVerified = true;
         } catch (error) {
           caseError = error instanceof Error ? error.message : String(error);
           throw error;
@@ -813,6 +909,11 @@ describe("System E2E sidecar recovery", function () {
       },
       cleanup: async () => {
         await composition.dispose();
+        await eraseItems(ownedItems);
+        if (runRootReserved) {
+          await removeRuntimePath(runRoot);
+          assert.isFalse(await runtimePathExists(runRoot));
+        }
         restored ||= await waitUntil(
           async () =>
             (await readyDiscovery(initial.discovery.serviceInstanceId)) || null,
@@ -826,17 +927,22 @@ describe("System E2E sidecar recovery", function () {
       familyId: "SL",
       caseId: "SL-01",
       result,
-      publicOutcome: result.abort
-        ? undefined
-        : "shutdown_response_flushed_and_owner_restored",
+      publicOutcome: exportVerified
+        ? "shutdown_response_flushed_owner_restored_and_default_export_delivered"
+        : undefined,
       evidence:
-        result.abort || !shutdownAccepted
+        result.abort || !exportVerified
           ? []
           : [
               {
                 kind: "sidecar-lifecycle",
                 schemaVersion: "synthesis-sidecar-discovery.v2",
                 terminalStatus: "stopped",
+              },
+              {
+                kind: "paper-artifacts-export",
+                schemaVersion: "synthesis.filtered_paper_artifacts_manifest",
+                terminalStatus: "available",
               },
             ],
     });

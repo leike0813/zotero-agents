@@ -1,10 +1,10 @@
 import { joinPath } from "../utils/path";
 import type { PortableItemRef } from "../workflows/types";
 import { sha256PrefixedHex } from "../utils/sha256";
-import { normalizeAttachmentFilename } from "../platform/path";
 import { appendRuntimeLog } from "./runtimeLogManager";
 import {
-  getRuntimePersistencePaths,
+  normalizeRuntimeOutputFilename,
+  reserveRuntimeTemporaryDirectory,
   writeRuntimeBytes,
   removeRuntimePath,
   acquireRuntimeTemporaryOwnership,
@@ -356,16 +356,14 @@ export async function registerHostBridgeUploadedFile(
   }
   const fileId = createFileId();
   const displayName = sanitizeDisplayName(args.displayName || "upload.bin");
-  const ownedDirectory = joinPath(
-    getRuntimePersistencePaths().tmpDir,
-    "host-bridge-uploads",
-    fileId,
-  );
+  const reservation = await reserveRuntimeTemporaryDirectory({
+    category: "host-bridge-uploads",
+  });
+  const ownedDirectory = reservation.path;
   const uploadPath = joinPath(
     ownedDirectory,
-    normalizeAttachmentFilename(displayName),
+    normalizeRuntimeOutputFilename(ownedDirectory, displayName),
   );
-  const release = acquireRuntimeTemporaryOwnership();
   try {
     await writeRuntimeBytes(uploadPath, bytes, { overwrite: false });
     const createdAt = nowIso();
@@ -390,10 +388,10 @@ export async function registerHostBridgeUploadedFile(
     handles.set(fileId, handle);
     return descriptorFromHandle(handle);
   } catch (error) {
-    await removeRuntimePath(ownedDirectory).catch(() => false);
+    await reservation.cleanup().catch(() => false);
     throw error;
   } finally {
-    release();
+    reservation.release();
   }
 }
 

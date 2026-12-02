@@ -90,10 +90,20 @@ Chat/Skills 共用选择器：提供方默认折叠，可搜索名称及 ID。�
 | **Pi ACP** | `npx -y pi-acp@latest` | Pi ACP adapter；需要 Pi coding agent CLI，并支持通过 `PI_CODING_AGENT_DIR` 隔离配置目录 |
 | **Amp ACP** | `npx -y amp-acp@latest` | Amp ACP adapter；需要 Amp CLI，隔离仅通过 `AMP_ACP_STATE_DIR` 迁移 adapter 的 thread/session 状态 |
 | **Oh My Pi** | `omp acp` | Oh My Pi ACP 模式；需要 Bun，且仅提供已安装命令入口 |
-
+| **Antigravity CLI** | `agy acp` | 原生 ACP v1 stdio 模式；Antigravity CLI 1.5.0 起提供。需先完成 CLI 登录；与 Google Registry 中的独立二进制不同 |
+| **IBM Bob** | `bob acp`（可选 npm：`npx -y --package @ibm/bob@latest bob acp`） | Bob Shell ACP；需单独安装并登录；npm 选项由项目配置，Registry 使用固定版本包 |
+| **Devin** | `devin acp` | Devin CLI ACP 入口；Registry 当前提供平台二进制；需安装并登录 CLI |
+| **Autohand** | `autohand --acp` | Autohand Code 原生 ACP 模式；Registry 当前提供平台二进制 |
+| **CoStrict** | `cs acp`（可选 npm：`npx -y --package @costrict/cs@latest cs acp`） | 一手文档说明其支持 stdio ACP 与对应 npm 包；部分斜杠命令可能不适用于 ACP（[ACP 文档](https://docs.costrict.ai/en/cli/config/acp)、[安装文档](https://docs.costrict.ai/en/cli/guide/installation/)） |
+| **Prime Agent** | `prime-agent --mode acp` | v0.10.5 变更记录明确提到 ACP 模式；daemon 启动要求见[变更记录](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md) |
+| **SourceCraft Code Assistant** | `src code -- acp` | 一手 Zed 配置文档说明该命令，并要求安装 OpenCode（[集成指南](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed)） |
+| **TRAE CLI（中国版）** | `traecli acp serve` | 一手中国版 CLI 文档列出该 ACP 命令；需要安装并登录 TRAE CLI 2.0（[ACP 文档](https://docs.trae.cn/cli_agent-client-protocol)、[快速开始](https://docs.trae.cn/cli_get-started-with-trae-cli-2)） |
+| **Command Code** | `npx -y --package command-code@latest cmdc acp` | `cmdc` 可避免与 Windows 系统命令重名。[ACP 文档](https://commandcode.ai/docs/acp) · [Windows 文档](https://commandcode.ai/docs/windows) |
 | **OpenCode ACP (Legacy)** | `opencode acp`（可选 npx：`npx -y opencode-ai@1 acp`） | 旧版 OpenCode ACP 预设；保留 v1 `{"permission":{"question":"deny"}}` 格式，并支持 `OPENCODE_CONFIG_DIR` 隔离 |
 
-OpenCode ACP 已由预设源码和测试确认，但尚未实机测试。实机测试覆盖 OpenCode ACP (Legacy)、Codex、Claude Code、Gemini CLI、Qwen Code 和 Hermes Agent。其余 ACP 后端的可用性取决于后端实现，本插件不做保证；若遇到问题可以自行调整命令参数及环境变量尝试，以 ACP 协议和后端官方文档为准。
+安装 Antigravity CLI 1.5.0 或更新版本，运行 `agy` 或 `agy acp --login` 登录，再在后端管理器中选择 Google Antigravity 预设。如果 Zotero 找不到 `agy`，请将命令改为可执行文件的绝对路径，并保留首个参数 `acp`。若为 Antigravity 显式配置了 HTTP MCP 服务器，请在 `acp` 后添加 `--process-per-session`。[Google ACP 配置指南](https://antigravity.google/docs/ide/extensions/acp)
+
+在 ACP Chat 和交互式 ACP Skills 中，Agent 的结构化提问会以表单显示。填写后可以检查并提交，也可以选择**拒绝**或**取消**。
 
 选择预设后仍可手动修改任何字段。添加任一 OpenCode 预设都会创建新配置；已有配置不会改变。
 

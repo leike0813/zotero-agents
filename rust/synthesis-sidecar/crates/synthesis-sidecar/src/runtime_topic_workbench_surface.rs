@@ -108,14 +108,11 @@ fn search_topics(apps: &ProductionApplications, args: &[Value]) -> Result<Value,
     // The application owns admission, so the wire value is rebuilt through the
     // same validator the application and the shared corpus use.
     let request = TopicSearchRequest::from_value(request.clone())?;
-    // Leave time for the bounded partial-result projection before the outer
-    // production operation deadline expires.
-    let budget = crate::runtime_deadline::bounded_timeout(std::time::Duration::from_secs(9))?
-        .saturating_sub(std::time::Duration::from_secs(1));
-    crate::runtime_deadline::with_request_deadline(budget, || {
-        wire(apps.topics.search(request, &|| {
-            crate::runtime_deadline::bounded_timeout(std::time::Duration::from_secs(1)).map(|_| ())
-        })?)
+    crate::runtime_evidence_search::with_vector_search(std::time::Duration::MAX, || {
+        wire(
+            apps.topics
+                .search(request, &crate::runtime_evidence_search::vector_checkpoint)?,
+        )
     })
 }
 
@@ -1912,20 +1909,17 @@ impl ProductionWorkbenchSurfaces<'_> {
             limit: 1,
             ..ReviewPageQuery::default()
         };
-        let (reference_matching_count, index_count) = {
-            let owner = self.apps.repository.owner();
-            let repository = owner
-                .lock()
-                .map_err(|_| "repository_unavailable".to_owned())?;
-            (
-                repository
-                    .list_reference_match_proposals_for_review(&query)?
-                    .total,
-                repository
-                    .list_reference_revision_reviews_for_review(&query)?
-                    .total,
-            )
-        };
+        let (reference_matching_count, index_count) =
+            self.apps.repository.with_reader(|repository| {
+                Ok((
+                    repository
+                        .list_reference_match_proposals_for_review(&query)?
+                        .total,
+                    repository
+                        .list_reference_revision_reviews_for_review(&query)?
+                        .total,
+                ))
+            })?;
         let (_, concept_count) = self.apps.concepts.load_review_page(&query)?;
         let (_, suggested_edge_count, topic_review_count) =
             self.apps.topic_graph.load_review_page(&query)?;

@@ -8,7 +8,12 @@ import {
   ZoteroNotePayloadResourceLimitError,
   type ZoteroNotePayloadBlock,
 } from "./notePayloadCodec";
-import { readRuntimeBytes, statRuntimePath } from "../runtimePersistence";
+import {
+  isRuntimePathMissingError,
+  readRuntimeBytes,
+  statRuntimePath,
+  statRuntimePathStrict,
+} from "../runtimePersistence";
 import { queryZoteroChildItemPage } from "./zoteroLibraryPageQuery";
 import { sha256Hex } from "../../utils/sha256";
 import { yieldToEventLoop } from "../../utils/runtimeCompatibility";
@@ -53,26 +58,40 @@ async function readAttachmentPath(attachment: any, checkCanceled?: () => void) {
   return path;
 }
 
+export class ZoteroNotePayloadAttachmentMissingError extends Error {
+  constructor(readonly attachmentKey: string) {
+    super("Embedded payload attachment file is missing");
+    this.name = "ZoteroNotePayloadAttachmentMissingError";
+  }
+}
+
 async function readAttachmentBytes(
   attachment: any,
   checkCanceled?: () => void,
   maxBytes = NOTE_PAYLOAD_MAX_BYTES,
 ) {
-  const path = await readAttachmentPath(attachment, checkCanceled);
-  if (!path) {
-    throw new Error("embedded payload attachment path is missing");
+  const missing = () =>
+    new ZoteroNotePayloadAttachmentMissingError(attachment.key);
+  try {
+    const path = await readAttachmentPath(attachment, checkCanceled);
+    if (!path) throw missing();
+    const stat = await statRuntimePathStrict(path);
+    checkCanceled?.();
+    if (!stat.exists) throw missing();
+    if (stat.isDir)
+      throw new Error("Embedded payload attachment is a directory");
+    if (stat.size > maxBytes) {
+      throw new ZoteroNotePayloadResourceLimitError("attachment", maxBytes);
+    }
+    const bytes = await readRuntimeBytes(path);
+    checkCanceled?.();
+    return bytes;
+  } catch (error) {
+    if (isRuntimePathMissingError(error)) {
+      throw missing();
+    }
+    throw error;
   }
-  const stat = await statRuntimePath(path);
-  checkCanceled?.();
-  if (!stat.exists || stat.isDir) {
-    throw new Error("embedded payload attachment is unavailable");
-  }
-  if (stat.size > maxBytes) {
-    throw new ZoteroNotePayloadResourceLimitError("attachment", maxBytes);
-  }
-  const bytes = await readRuntimeBytes(path);
-  checkCanceled?.();
-  return bytes;
 }
 
 type PayloadPageCursor = {
@@ -246,8 +265,14 @@ async function yieldAfterPayloadItem(
   budget.processed = 0;
 }
 
-function detachAttachmentSources(attachments: Zotero.Item[]) {
-  return attachments.map((attachment) => {
+function detachAttachmentSources(
+  attachments: Zotero.Item[],
+  ignoredKeys?: ReadonlySet<string>,
+) {
+  const selected = ignoredKeys?.size
+    ? attachments.filter((attachment) => !ignoredKeys.has(attachment.key))
+    : attachments;
+  return selected.map((attachment) => {
     const id = Number((attachment as any)?.id);
     const key = cleanString((attachment as any)?.key);
     if (!Number.isSafeInteger(id) || id <= 0 || !key) {
@@ -322,6 +347,7 @@ export type ZoteroNotePayloadPageOptions = {
   checkCanceled?: () => void;
   maxPayloadBytes?: number;
   recoverPayloadErrors?: boolean;
+  ignoredAttachmentKeys?: ReadonlySet<string>;
 };
 
 export async function listNotePayloadBlocksForItemPage(
@@ -393,7 +419,10 @@ export async function listNotePayloadBlocksForItemPage(
     );
     options.checkCanceled?.();
     const previousAttachments = await runNativeSlice(() =>
-      detachAttachmentSources(previousPage.items),
+      detachAttachmentSources(
+        previousPage.items,
+        options.ignoredAttachmentKeys,
+      ),
     );
     const previousBasis = await attachmentSourceBasis(
       previousAttachments,
@@ -461,8 +490,9 @@ export async function listNotePayloadBlocksForItemPage(
   );
   options.checkCanceled?.();
   const attachments = await runNativeSlice(() =>
-    detachAttachmentSources(childPage.items),
+    detachAttachmentSources(childPage.items, options.ignoredAttachmentKeys),
   );
+  const hasMore = childPage.hasMore;
   scanned += childPage.items.length;
   const anchors = collectPayloadAnchors(html);
   const contentDigests = new Map<number, string>();
@@ -508,12 +538,14 @@ export async function listNotePayloadBlocksForItemPage(
       await yieldAfterPayloadItem(yieldBudget, options.checkCanceled);
       continue;
     }
-    const contentDigest = await sha256Hex(bytes);
-    options.checkCanceled?.();
-    if (!contentDigest) {
-      throw new Error("payload attachment content basis is unavailable");
+    if (hasMore) {
+      const contentDigest = await sha256Hex(bytes);
+      options.checkCanceled?.();
+      if (!contentDigest) {
+        throw new Error("payload attachment content basis is unavailable");
+      }
+      contentDigests.set(attachment.id, contentDigest);
     }
-    contentDigests.set(attachment.id, contentDigest);
     const parsed = parseEmbeddedNotePayloadBlock(
       bytes,
       {
@@ -538,14 +570,6 @@ export async function listNotePayloadBlocksForItemPage(
     }
     await yieldAfterPayloadItem(yieldBudget, options.checkCanceled);
   }
-  const attachmentBasis = await attachmentSourceBasis(
-    attachments,
-    contentDigests,
-    options.checkCanceled,
-    options.maxPayloadBytes,
-    readFailures,
-  );
-  const hasMore = childPage.hasMore;
   return {
     blocks,
     scanned,
@@ -557,7 +581,13 @@ export async function listNotePayloadBlocksForItemPage(
           stage: "attachments",
           htmlIndex,
           attachmentCursor: childPage.nextCursor,
-          attachmentBasis,
+          attachmentBasis: await attachmentSourceBasis(
+            attachments,
+            contentDigests,
+            options.checkCanceled,
+            options.maxPayloadBytes,
+            readFailures,
+          ),
           attachmentPageCursor: attachmentCursor,
           attachmentPageLimit: remaining,
         })

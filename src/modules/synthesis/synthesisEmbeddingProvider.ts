@@ -9,11 +9,55 @@ import {
 } from "../../../packages/synthesis-contracts/src";
 import {
   resolveNativeAbortControllerConstructor,
+  waitForBoundedPromise,
   type CancellationSignal,
 } from "../../utils/wait";
+import {
+  synthesisEmbeddingRequestUrl,
+  synthesisEmbeddingHeaders,
+  synthesisEmbeddingBody,
+  getSynthesisEmbeddingEncodingOptionsKey,
+  validateSynthesisEmbeddingConnection,
+} from "./synthesisEmbeddingProtocol";
+export {
+  resolveSynthesisEmbeddingEndpoints,
+  getSynthesisEmbeddingEncodingOptionsKey,
+} from "./synthesisEmbeddingProtocol";
+import {
+  discoverSynthesisEmbeddingModelsWithClient,
+  inspectSynthesisEmbeddingModelWithClient,
+} from "./synthesisEmbeddingDiscovery";
+import { withEmbeddingAdmission } from "./synthesisEmbeddingAdmission";
+export type {
+  SynthesisEmbeddingDiscoveryResult,
+  SynthesisEmbeddingModel,
+} from "./synthesisEmbeddingDiscovery";
+export async function discoverSynthesisEmbeddingModels(
+  args: Omit<
+    Parameters<typeof discoverSynthesisEmbeddingModelsWithClient>[0],
+    "client"
+  > & { client?: SynthesisEmbeddingHttpClient },
+) {
+  return discoverSynthesisEmbeddingModelsWithClient({
+    ...args,
+    client: args.client ?? createSynthesisEmbeddingHttpClient(),
+  });
+}
+export async function inspectSynthesisEmbeddingModel(
+  args: Omit<
+    Parameters<typeof inspectSynthesisEmbeddingModelWithClient>[0],
+    "client"
+  > & { client?: SynthesisEmbeddingHttpClient },
+) {
+  return inspectSynthesisEmbeddingModelWithClient({
+    ...args,
+    client: args.client ?? createSynthesisEmbeddingHttpClient(),
+  });
+}
 
 export type SynthesisEmbeddingHttpRequest = {
   url: string;
+  method?: "GET" | "POST";
   headers: Record<string, string>;
   body: string;
   timeoutMs: number;
@@ -35,11 +79,22 @@ export type SynthesisEmbeddingHttpClient = {
 export type SynthesisEmbeddingService = {
   connection: SynthesisRetrievalConnection;
   credential?: string;
+  maxConcurrency?: 1 | 2;
+  performanceTestedAt?: string;
 };
 
 export type SynthesisEmbeddingProbeResult = {
   dimensions: number;
   latencyMs: number;
+  maxConcurrency?: 1 | 2;
+  diagnostics?: Array<{ code: string; severity: "warning"; message: string }>;
+  measurements?: {
+    firstQuery: { latencyMs: number; successCount: number };
+    warmQuery: { latencyMs: number; successCount: number };
+    pairRounds: Array<{ latencyMs: number; successCount: number }>;
+    slowestPairMs: number;
+    documentBatch: { latencyMs: number; successCount: number };
+  };
 };
 
 export const SYNTHESIS_EMBEDDING_SYNTHETIC_QUERY =
@@ -90,21 +145,99 @@ export const SYNTHESIS_EMBEDDING_VERIFIED_PRESETS: SynthesisEmbeddingPreset[] =
       modelId: "qwen3-embedding:4b",
       baseUrl: "http://127.0.0.1:11434",
     }),
-    qwen3Preset({
-      id: "ollama-qwen3-embedding-0.6b-remote",
-      modelId: "qwen3-embedding:0.6b",
-      baseUrl: "http://192.168.13.11:11434",
-    }),
-    qwen3Preset({
-      id: "ollama-qwen3-embedding-4b-remote",
-      modelId: "qwen3-embedding:4b",
-      baseUrl: "http://192.168.13.11:11434",
-    }),
   ];
+
+export const SYNTHESIS_EMBEDDING_PRESETS: SynthesisEmbeddingPreset[] = [
+  ...SYNTHESIS_EMBEDDING_VERIFIED_PRESETS,
+  ...(
+    [
+      [
+        "openai",
+        "OpenAI",
+        "openai",
+        "https://api.openai.com/v1",
+        "text-embedding-3-small",
+      ],
+      ["ollama", "Ollama", "ollama", "http://127.0.0.1:11434", ""],
+      ["lm-studio", "LM Studio", "openai", "http://127.0.0.1:1234/v1", ""],
+      ["vllm", "vLLM", "openai", "http://127.0.0.1:8000/v1", ""],
+      ["xinference", "Xinference", "openai", "http://127.0.0.1:9997/v1", ""],
+      ["tei", "TEI", "tei", "http://127.0.0.1:8080", ""],
+      ["cohere", "Cohere", "cohere", "https://api.cohere.com/v2", "embed-v4.0"],
+      [
+        "voyage",
+        "Voyage",
+        "voyage",
+        "https://api.voyageai.com/v1",
+        "voyage-3.5",
+      ],
+      [
+        "gemini",
+        "Gemini",
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "gemini-embedding-001",
+      ],
+      ["azure", "Azure OpenAI", "openai", "", ""],
+      [
+        "jina",
+        "Jina",
+        "openai",
+        "https://api.jina.ai/v1",
+        "jina-embeddings-v3",
+      ],
+    ] as const
+  ).map(([id, name, protocol, baseUrl, modelId]) => ({
+    id,
+    name,
+    connection: {
+      protocol,
+      baseUrl,
+      modelId,
+      queryPrefix: "",
+      documentPrefix: "",
+      auth:
+        protocol === "gemini"
+          ? { type: "header" as const, headerName: "x-goog-api-key" }
+          : { type: "bearer" as const },
+      discovery: {
+        protocol: protocol === "voyage" ? ("none" as const) : protocol,
+      },
+      ...(id === "azure"
+        ? {
+            auth: { type: "header" as const, headerName: "api-key" },
+            discovery: { protocol: "none" as const },
+          }
+        : {}),
+      ...(id === "jina"
+        ? {
+            discovery: { protocol: "none" as const },
+            parameters: {
+              query: { task: "retrieval.query" },
+              document: { task: "retrieval.passage" },
+            },
+          }
+        : {}),
+    },
+  })),
+];
 
 const RETRY_BASE_DELAY_MS = 250;
 const DOCUMENT_ATTEMPT_BUDGET = 3;
-const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
+const DEFAULT_PROBE_TIMEOUT_MS = 60_000;
+const PROBE_LIMITS = {
+  coldQuery: 15_000,
+  warmQuery: 2_000,
+  pairRound: 4_000,
+  documentBatch: 8_000,
+};
+const SYNTHETIC_DOCUMENT_SENTENCE =
+  "This synthetic literature record contains an abstract, citation context, metadata fields, keywords, methods, findings, and source evidence for semantic retrieval.";
+const SYNTHETIC_DOCUMENT_BATCH = Array.from(
+  { length: 8 },
+  (_, index) =>
+    `Synthetic literature record ${index + 1}. ${Array(6).fill(SYNTHETIC_DOCUMENT_SENTENCE).join(" ")}`,
+);
 
 export function createSynthesisEmbeddingHttpClient(): SynthesisEmbeddingHttpClient {
   return {
@@ -126,9 +259,10 @@ export function createSynthesisEmbeddingHttpClient(): SynthesisEmbeddingHttpClie
       const timer = setTimeout(abort, Math.max(1, args.timeoutMs));
       try {
         const response = await fetchImpl(args.url, {
-          method: "POST",
+          method: args.method ?? "POST",
           headers: args.headers,
-          body: args.body,
+          ...(args.method === "GET" ? {} : { body: args.body }),
+          redirect: "error",
           ...(controller ? { signal: controller.signal } : {}),
         });
         const responseHeaders: Record<string, string> = {};
@@ -148,7 +282,7 @@ export function createSynthesisEmbeddingHttpClient(): SynthesisEmbeddingHttpClie
   };
 }
 
-function compatible(
+export function isSynthesisEmbeddingConnectionCompatible(
   connection: SynthesisRetrievalConnection,
   identity: SynthesisEncodingIdentity,
 ) {
@@ -157,54 +291,33 @@ function compatible(
     (connection.dimensions === undefined ||
       connection.dimensions === identity.dimensions) &&
     connection.queryPrefix === identity.queryPrefix &&
-    connection.documentPrefix === identity.documentPrefix
+    connection.documentPrefix === identity.documentPrefix &&
+    getSynthesisEmbeddingEncodingOptionsKey(connection) ===
+      identity.encodingOptionsKey
   );
 }
 
 function embeddingEndpoint(connection: SynthesisRetrievalConnection) {
-  const base = connection.baseUrl.replace(/\/+$/, "");
-  return connection.protocol === "openai"
-    ? `${base}/embeddings`
-    : `${base}/api/embed`;
+  return synthesisEmbeddingRequestUrl(connection);
 }
 
 function embeddingBody(args: {
   connection: SynthesisRetrievalConnection;
   inputs: string[];
+  purpose: SynthesisEmbeddingEncodePurpose;
 }): string {
-  if (args.connection.protocol === "openai") {
-    return JSON.stringify({
-      model: args.connection.modelId,
-      input: args.inputs,
-      ...(args.connection.dimensions === undefined
-        ? {}
-        : { dimensions: args.connection.dimensions }),
-    });
-  }
-  return JSON.stringify({
-    model: args.connection.modelId,
-    input: args.inputs,
-    truncate: false,
-    ...(args.connection.dimensions === undefined
-      ? {}
-      : { dimensions: args.connection.dimensions }),
-  });
+  return JSON.stringify(
+    synthesisEmbeddingBody(args.connection, args.inputs, args.purpose),
+  );
 }
 
 function embeddingHeaders(service: SynthesisEmbeddingService) {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-  };
-  const credential = String(service.credential || "").trim();
-  if (credential && service.connection.protocol === "openai") {
-    headers.authorization = `Bearer ${credential}`;
-  }
-  return headers;
+  return synthesisEmbeddingHeaders(service.connection, service.credential);
 }
 
 type AssociationFailure = {
   retryable: boolean;
-  message: string;
+  reason: string;
   retryAfterMs?: number;
 };
 
@@ -231,13 +344,13 @@ function openAiVectors(
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { retryable: true, message: "Embedding response is not JSON" };
+    return { retryable: false, reason: "embedding_response_invalid" };
   }
   const data = (parsed as { data?: unknown })?.data;
   if (!Array.isArray(data) || data.length !== count) {
     return {
-      retryable: true,
-      message: "Embedding response associations are incomplete",
+      retryable: false,
+      reason: "embedding_association_invalid",
     };
   }
   const byIndex: number[][] = new Array(count);
@@ -252,16 +365,16 @@ function openAiVectors(
       !Array.isArray(record?.embedding)
     ) {
       return {
-        retryable: true,
-        message: "Embedding response association is ambiguous",
+        retryable: false,
+        reason: "embedding_association_invalid",
       };
     }
     byIndex[index as number] = record.embedding as number[];
   }
   if (byIndex.some((vector) => vector === undefined)) {
     return {
-      retryable: true,
-      message: "Embedding response is missing a vector",
+      retryable: false,
+      reason: "embedding_association_invalid",
     };
   }
   return byIndex;
@@ -270,25 +383,35 @@ function openAiVectors(
 function ollamaVectors(
   text: string,
   count: number,
+  protocol: SynthesisRetrievalConnection["protocol"] = "ollama",
 ): number[][] | AssociationFailure {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { retryable: true, message: "Embedding response is not JSON" };
+    return { retryable: false, reason: "embedding_response_invalid" };
   }
-  const embeddings = (parsed as { embeddings?: unknown })?.embeddings;
+  let embeddings =
+    protocol === "tei"
+      ? parsed
+      : (parsed as { embeddings?: unknown })?.embeddings;
+  if (protocol === "cohere")
+    embeddings = (embeddings as { float?: unknown })?.float;
+  if (protocol === "gemini" && Array.isArray(embeddings))
+    embeddings = embeddings.map(
+      (entry) => (entry as { values?: unknown })?.values,
+    );
   if (!Array.isArray(embeddings) || embeddings.length !== count) {
     return {
-      retryable: true,
-      message: "Embedding response associations are incomplete",
+      retryable: false,
+      reason: "embedding_association_invalid",
     };
   }
   for (const vector of embeddings) {
     if (!Array.isArray(vector)) {
       return {
-        retryable: true,
-        message: "Embedding response vector is malformed",
+        retryable: false,
+        reason: "embedding_response_invalid",
       };
     }
   }
@@ -351,6 +474,7 @@ export type SynthesisEmbeddingProvider = {
     inputs: string[];
     deadlineAtMs: number;
     services: SynthesisEmbeddingService[];
+    recordQueueWait?: (ms: number) => void;
     signal?: CancellationSignal;
   }): Promise<SynthesisEmbeddingEncodeResult>;
   probe(args: {
@@ -377,19 +501,28 @@ export function createSynthesisEmbeddingProvider(options?: {
     prefixedInputs: string[];
     timeoutMs: number;
     signal?: CancellationSignal;
+    purpose: SynthesisEmbeddingEncodePurpose;
   }): Promise<number[][] | AssociationFailure> {
     let response: SynthesisEmbeddingHttpResponse;
     try {
-      response = await client.request({
-        url: embeddingEndpoint(args.service.connection),
-        headers: embeddingHeaders(args.service),
-        body: embeddingBody({
-          connection: args.service.connection,
-          inputs: args.prefixedInputs,
+      response = await waitForBoundedPromise(
+        client.request({
+          url: embeddingEndpoint(args.service.connection),
+          headers: embeddingHeaders(args.service),
+          body: embeddingBody({
+            connection: args.service.connection,
+            inputs: args.prefixedInputs,
+            purpose: args.purpose,
+          }),
+          timeoutMs: args.timeoutMs,
+          signal: args.signal,
         }),
-        timeoutMs: args.timeoutMs,
-        signal: args.signal,
-      });
+        {
+          timeoutMs: args.timeoutMs,
+          signal: args.signal,
+          phase: "embedding_request",
+        },
+      );
     } catch (error) {
       if (args.signal?.aborted) {
         throw new SynthesisClientError(
@@ -399,23 +532,26 @@ export function createSynthesisEmbeddingProvider(options?: {
       }
       return {
         retryable: true,
-        message:
-          error instanceof Error ? error.message : "embedding_request_failed",
+        reason: "embedding_request_failed",
       };
     }
     if (response.status < 200 || response.status >= 300) {
       return {
         retryable: retryableStatus(response.status),
-        message: `embedding_http_${response.status}`,
+        reason: `embedding_http_${response.status}`,
         retryAfterMs: parseRetryAfterMs(response.headers),
       };
     }
-    return args.service.connection.protocol === "openai"
+    return ["openai", "voyage"].includes(args.service.connection.protocol)
       ? openAiVectors(response.text, args.prefixedInputs.length)
-      : ollamaVectors(response.text, args.prefixedInputs.length);
+      : ollamaVectors(
+          response.text,
+          args.prefixedInputs.length,
+          args.service.connection.protocol,
+        );
   }
 
-  async function encode(
+  async function encodeBatch(
     args: Parameters<SynthesisEmbeddingProvider["encode"]>[0],
   ): Promise<SynthesisEmbeddingEncodeResult> {
     const request = rebuildSynthesisEmbeddingEncodeRequest({
@@ -425,8 +561,13 @@ export function createSynthesisEmbeddingProvider(options?: {
       deadlineAtMs: args.deadlineAtMs,
     });
     const services = args.services.filter((service) =>
-      compatible(service.connection, request.identity),
+      isSynthesisEmbeddingConnectionCompatible(
+        service.connection,
+        request.identity,
+      ),
     );
+    for (const service of services)
+      validateSynthesisEmbeddingConnection(service.connection);
     if (services.length === 0) {
       throw new SynthesisClientError(
         "unavailable",
@@ -442,12 +583,14 @@ export function createSynthesisEmbeddingProvider(options?: {
     const totalBudget =
       request.purpose === "document"
         ? DOCUMENT_ATTEMPT_BUDGET
-        : services.length;
+        : Math.max(2, services.length);
     let attempts = 0;
     let lastFailure: AssociationFailure | undefined;
     let lastError: SynthesisClientError | undefined;
-    for (const service of services) {
-      let retrySameService = request.purpose === "document";
+    for (let serviceIndex = 0; serviceIndex < services.length; serviceIndex++) {
+      const service = services[serviceIndex];
+      let retrySameService =
+        request.purpose === "document" || services.length === 1;
       for (;;) {
         if (args.signal?.aborted) {
           throw new SynthesisClientError(
@@ -463,11 +606,45 @@ export function createSynthesisEmbeddingProvider(options?: {
           );
         }
         attempts += 1;
-        const vectors = await requestVectors({
-          service,
-          prefixedInputs,
-          timeoutMs: remaining,
+        const timeoutMs =
+          request.purpose === "query"
+            ? Math.max(
+                1,
+                Math.floor(remaining / (services.length - serviceIndex)),
+              )
+            : remaining;
+        const attemptDeadline = now() + timeoutMs;
+        const vectors = await withEmbeddingAdmission({
+          endpoint: embeddingEndpoint(service.connection),
+          query: request.purpose === "query",
+          limit: service.maxConcurrency ?? 1,
+          testedAt: service.performanceTestedAt,
+          deadline: Math.min(attemptDeadline, request.deadlineAtMs),
+          now,
           signal: args.signal,
+          run: async (left, overloaded) => {
+            args.recordQueueWait?.(Math.max(0, timeoutMs - left));
+            const result = await requestVectors({
+              service,
+              prefixedInputs,
+              timeoutMs: Math.min(timeoutMs, left),
+              signal: args.signal,
+              purpose: request.purpose,
+            });
+            if (
+              isFailure(result) &&
+              ["embedding_http_429", "embedding_http_503"].includes(
+                result.reason,
+              )
+            )
+              overloaded(result.retryAfterMs);
+            return result;
+          },
+        }).catch((error: unknown): AssociationFailure => {
+          if (args.signal?.aborted || now() >= request.deadlineAtMs) throw error;
+          if (error instanceof SynthesisClientError && error.code === "timeout")
+            return { retryable: true, reason: "embedding_admission_timeout" };
+          throw error;
         });
         if (args.signal?.aborted || now() >= request.deadlineAtMs) {
           throw new SynthesisClientError(
@@ -483,16 +660,13 @@ export function createSynthesisEmbeddingProvider(options?: {
               request.inputs.length,
             );
             return { identity: request.identity, vectors };
-          } catch (error) {
+          } catch {
             // A dimension or finite-float32 failure means the service is not
             // the identity's service. Skip it and spend the remaining shared
             // budget on the next selected service instead of aborting.
             lastFailure = {
               retryable: false,
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "embedding_validation_failed",
+              reason: "embedding_vector_invalid",
             };
             break;
           }
@@ -502,8 +676,7 @@ export function createSynthesisEmbeddingProvider(options?: {
         if (!vectors.retryable || !retrySameService || !budgetLeft) {
           break;
         }
-        // One same-service retry for documents, then the next selected service:
-        // at most three total attempts including fallback under one deadline.
+        // Prefer a compatible fallback for queries when one is available.
         retrySameService = false;
         const remainingForDelay = request.deadlineAtMs - now();
         const delay = Math.min(
@@ -521,7 +694,7 @@ export function createSynthesisEmbeddingProvider(options?: {
       lastError = new SynthesisClientError(
         "unavailable",
         "Embedding document batch exhausted its attempt budget",
-        { reason: lastFailure?.message ?? "embedding_attempts_exhausted" },
+        { reason: lastFailure?.reason ?? "embedding_attempts_exhausted" },
       );
     }
     throw (
@@ -529,67 +702,248 @@ export function createSynthesisEmbeddingProvider(options?: {
       new SynthesisClientError(
         "unavailable",
         "Every compatible embedding service failed",
-        { reason: lastFailure?.message ?? "embedding_service_failed" },
+        { reason: lastFailure?.reason ?? "embedding_service_failed" },
       )
     );
+  }
+
+  async function encode(
+    args: Parameters<SynthesisEmbeddingProvider["encode"]>[0],
+  ): Promise<SynthesisEmbeddingEncodeResult> {
+    const request = rebuildSynthesisEmbeddingEncodeRequest({
+      identity: args.identity,
+      purpose: args.purpose,
+      inputs: args.inputs,
+      deadlineAtMs: args.deadlineAtMs,
+    });
+    const matching = args.services.filter((service) =>
+      isSynthesisEmbeddingConnectionCompatible(
+        service.connection,
+        request.identity,
+      ),
+    );
+    const batchSize = Math.min(
+      256,
+      ...matching.map((service) =>
+        service.connection.protocol === "cohere"
+          ? 96
+          : service.connection.protocol === "gemini"
+            ? 100
+            : service.connection.protocol === "voyage"
+              ? 128
+              : 256,
+      ),
+    );
+    const vectors: number[][] = [];
+    for (let start = 0; start < args.inputs.length; start += batchSize) {
+      const result = await encodeBatch({
+        ...args,
+        inputs: args.inputs.slice(start, start + batchSize),
+      });
+      vectors.push(...result.vectors);
+    }
+    return { identity: request.identity, vectors };
   }
 
   async function probe(
     args: Parameters<SynthesisEmbeddingProvider["probe"]>[0],
   ): Promise<SynthesisEmbeddingProbeResult> {
+    validateSynthesisEmbeddingConnection(args.connection);
     const startedAt = now();
     const deadlineAtMs = args.deadlineAtMs ?? now() + DEFAULT_PROBE_TIMEOUT_MS;
     const service: SynthesisEmbeddingService = {
       connection: args.connection,
       credential: args.credential,
     };
-    const vectorsFor = async (purpose: SynthesisEmbeddingEncodePurpose) => {
-      const remaining = deadlineAtMs - now();
-      if (remaining <= 0) {
-        throw new SynthesisClientError(
-          "timeout",
-          "Embedding connection test exceeded its deadline",
+    return withEmbeddingAdmission({
+      endpoint: embeddingEndpoint(args.connection),
+      query: true,
+      limit: 2,
+      exclusive: true,
+      deadline: deadlineAtMs,
+      now,
+      signal: args.signal,
+      run: async (_remaining, overloaded) => {
+        const vectorsFor = async (
+          purpose: SynthesisEmbeddingEncodePurpose,
+          inputs = [
+            purpose === "query"
+              ? SYNTHESIS_EMBEDDING_SYNTHETIC_QUERY
+              : SYNTHESIS_EMBEDDING_SYNTHETIC_DOCUMENT,
+          ],
+        ) => {
+          const remaining = deadlineAtMs - now();
+          if (remaining <= 0 || args.signal?.aborted)
+            throw new SynthesisClientError(
+              "timeout",
+              "Embedding connection test exceeded its deadline",
+            );
+          const prefix =
+            purpose === "query"
+              ? args.connection.queryPrefix
+              : args.connection.documentPrefix;
+          const vectors = await requestVectors({
+            service,
+            prefixedInputs: inputs.map((input) => prefix + input),
+            timeoutMs: remaining,
+            signal: args.signal,
+            purpose,
+          });
+          if (isFailure(vectors)) {
+            if (
+              vectors.reason === "embedding_http_429" ||
+              vectors.reason === "embedding_http_503"
+            )
+              overloaded(vectors.retryAfterMs);
+            throw new SynthesisClientError(
+              "unavailable",
+              "Embedding connection test failed",
+              { reason: vectors.reason },
+            );
+          }
+          assertSynthesisEmbeddingVectors(
+            vectors,
+            vectors[0]?.length ?? 0,
+            inputs.length,
+          );
+          return vectors;
+        };
+        const diagnostics: NonNullable<
+          SynthesisEmbeddingProbeResult["diagnostics"]
+        > = [];
+        const warnIfSlow = (
+          code: string,
+          message: string,
+          elapsed: number,
+          limit: number,
+        ) => {
+          if (elapsed <= limit) return false;
+          diagnostics.push({ code, severity: "warning", message });
+          return true;
+        };
+        let maxConcurrency: 1 | 2 = 2;
+        const firstStartedAt = now();
+        const queryVectors = await vectorsFor("query");
+        const firstQuery = {
+          latencyMs: now() - firstStartedAt,
+          successCount: 1,
+        };
+        if (
+          warnIfSlow(
+            "embedding_probe_cold_query_slow",
+            "First query exceeded 15 seconds.",
+            firstQuery.latencyMs,
+            PROBE_LIMITS.coldQuery,
+          )
+        )
+          maxConcurrency = 1;
+        const documentVectors = await vectorsFor("document");
+        const warmStartedAt = now();
+        await vectorsFor("query", [
+          "zotero-agents embedding synthetic warm query",
+        ]);
+        const warmQuery = { latencyMs: now() - warmStartedAt, successCount: 1 };
+        if (
+          warnIfSlow(
+            "embedding_probe_warm_query_slow",
+            "Warm query exceeded 2 seconds.",
+            warmQuery.latencyMs,
+            PROBE_LIMITS.warmQuery,
+          )
+        )
+          maxConcurrency = 1;
+        const dimensions = queryVectors[0].length;
+        if (
+          args.connection.dimensions !== undefined &&
+          dimensions !== args.connection.dimensions
+        )
+          throw new SynthesisClientError(
+            "unavailable",
+            "Embedding dimensions do not match configuration",
+          );
+        const pairRounds: Array<{ latencyMs: number; successCount: number }> =
+          [];
+        for (let round = 0; round < 2; round += 1) {
+          const roundStartedAt = now();
+          const pair = await Promise.allSettled([
+            vectorsFor("query", [
+              `zotero-agents embedding synthetic pair ${round} a`,
+            ]),
+            vectorsFor("query", [
+              `zotero-agents embedding synthetic pair ${round} b`,
+            ]),
+          ]);
+          const successCount = pair.filter(
+            (entry) => entry.status === "fulfilled",
+          ).length;
+          const latencyMs = now() - roundStartedAt;
+          pairRounds.push({ latencyMs, successCount });
+          for (const entry of pair) {
+            if (entry.status === "fulfilled")
+              assertSynthesisEmbeddingVectors(entry.value, dimensions, 1);
+          }
+          if (successCount !== 2) {
+            maxConcurrency = 1;
+            diagnostics.push({
+              code: "embedding_probe_pair_failed",
+              severity: "warning",
+              message: `Concurrent query pair ${round + 1} succeeded ${successCount}/2 requests; using serial requests.`,
+            });
+          }
+          if (latencyMs > PROBE_LIMITS.pairRound) {
+            maxConcurrency = 1;
+            diagnostics.push({
+              code: "embedding_probe_pair_slow",
+              severity: "warning",
+              message: `Concurrent query pair ${round + 1} exceeded 4 seconds; using serial requests.`,
+            });
+          }
+        }
+        const batchStartedAt = now();
+        const batchVectors = await vectorsFor(
+          "document",
+          SYNTHETIC_DOCUMENT_BATCH,
         );
-      }
-      const prefix =
-        purpose === "query"
-          ? args.connection.queryPrefix
-          : args.connection.documentPrefix;
-      const input = SYNTHESIS_EMBEDDING_SYNTHETIC_QUERY;
-      const vectors = await requestVectors({
-        service,
-        prefixedInputs: [
-          prefix +
-            (purpose === "query"
-              ? input
-              : SYNTHESIS_EMBEDDING_SYNTHETIC_DOCUMENT),
-        ],
-        timeoutMs: remaining,
-        signal: args.signal,
-      });
-      if (isFailure(vectors)) {
-        throw new SynthesisClientError(
-          "unavailable",
-          "Embedding connection test failed",
-          { reason: vectors.message },
+        const documentBatch = {
+          latencyMs: now() - batchStartedAt,
+          successCount: batchVectors.length,
+        };
+        if (
+          warnIfSlow(
+            "embedding_probe_document_batch_slow",
+            "Eight-document batch exceeded 8 seconds.",
+            documentBatch.latencyMs,
+            PROBE_LIMITS.documentBatch,
+          )
+        )
+          maxConcurrency = 1;
+        for (const vector of [...documentVectors, ...batchVectors]) {
+          if (vector.length !== dimensions)
+            throw new SynthesisClientError(
+              "internal",
+              "Embedding connection test returned inconsistent dimensions",
+            );
+        }
+        assertSynthesisEmbeddingVectors(queryVectors, dimensions);
+        assertSynthesisEmbeddingVectors(documentVectors, dimensions);
+        const slowestPairMs = Math.max(
+          ...pairRounds.map((round) => round.latencyMs),
         );
-      }
-      return vectors;
-    };
-    const queryVectors = await vectorsFor("query");
-    const documentVectors = await vectorsFor("document");
-    const dimensions = queryVectors[0].length;
-    for (const vector of [...queryVectors, ...documentVectors]) {
-      if (vector.length !== dimensions) {
-        throw new SynthesisClientError(
-          "internal",
-          "Embedding connection test returned inconsistent dimensions",
-        );
-      }
-    }
-    assertSynthesisEmbeddingVectors(queryVectors, dimensions);
-    assertSynthesisEmbeddingVectors(documentVectors, dimensions);
-    return { dimensions, latencyMs: Math.max(0, now() - startedAt) };
+        return {
+          dimensions,
+          latencyMs: Math.max(0, now() - startedAt),
+          maxConcurrency,
+          diagnostics,
+          measurements: {
+            firstQuery,
+            warmQuery,
+            pairRounds,
+            slowestPairMs,
+            documentBatch,
+          },
+        };
+      },
+    });
   }
 
   return { encode, probe };

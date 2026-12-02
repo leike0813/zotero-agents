@@ -223,6 +223,25 @@ function alertFeedbackFor(messagePart: string) {
 }
 
 describe("Synthesis tab UI model", function () {
+  it("opens the vector search tab and dispatches its private reads", function () {
+    const { state } = applySynthesisUiAction(createDefaultSynthesisUiState(), {
+      action: "selectTab",
+      payload: { tab: "retrieval" },
+    });
+    assert.equal(state.selectedTab, "retrieval");
+    for (const command of [
+      "retrievalSemanticSearch",
+      "retrievalBrowseIndex",
+      "retrievalReadFragments",
+    ]) {
+      const result = applySynthesisUiAction(state, {
+        action: "hostCommand",
+        payload: { command },
+      });
+      assert.equal(result.hostCommand?.command, command);
+    }
+  });
+
   for (const scenario of [
     {
       surface: "index",
@@ -309,6 +328,7 @@ describe("Synthesis tab UI model", function () {
       const workbench = await mountTestWorkbench({
         getSynthesisWorkbenchChromeInput: async () => ({ libraryId: 1 }),
         getSynthesisWorkbenchSurfaceInput: async (surface, readState) => {
+          if (surface === "home") return { libraryId: 1 };
           reads.push(surface);
           if (
             surface === "index" &&
@@ -348,6 +368,11 @@ describe("Synthesis tab UI model", function () {
         ];
       };
       try {
+        await waitUntil(() =>
+          workbench.messages.some(
+            (message) => message.type === "synthesis:init",
+          ),
+        );
         await workbench.bridge.postMessage("setFilters", {
           reviews: { activeTab: scenario.reviewTab },
         });
@@ -362,8 +387,9 @@ describe("Synthesis tab UI model", function () {
         assert.lengthOf(visibleRows(), 1);
         const firstMessageCount = messages(scenario.surface).length;
         for (let round = 0; round < 2; round += 1) {
+          const reviewMessageCount = messages("review").length;
           await workbench.bridge.postMessage("selectTab", { tab: "reviews" });
-          await waitUntil(() => messages("review").length === round + 1);
+          await waitUntil(() => messages("review").length > reviewMessageCount);
           await workbench.bridge.postMessage("selectTab", {
             tab: scenario.tab,
           });
@@ -380,8 +406,9 @@ describe("Synthesis tab UI model", function () {
             ? ["index", "index", "review"]
             : [scenario.surface, "review"],
         );
+        const reviewMessageCount = messages("review").length;
         await workbench.bridge.postMessage("selectTab", { tab: "reviews" });
-        await waitUntil(() => messages("review").length === 3);
+        await waitUntil(() => messages("review").length > reviewMessageCount);
         notifySynthesisWorkbenchSidecarChanged({
           invalidatedSurfaces: [scenario.surface],
           reason: "regression_test",
@@ -6338,7 +6365,7 @@ describe("Synthesis tab UI model", function () {
       } as any);
       try {
         await workbench.bridge.postMessage("selectTab", { tab: "registry" });
-        await waitUntil(() => indexMessages(workbench).length >= 1);
+        await waitUntil(() => lastIndexRows(workbench).length === 2);
         assert.deepEqual(
           lastIndexRows(workbench).map((row) => row.paper_ref),
           ["1:P1", "1:P2"],
@@ -6376,6 +6403,7 @@ describe("Synthesis tab UI model", function () {
         }
       >;
       details?: (sourceRefs: string[]) => any[];
+      beforeSummary?: (sourceRefs: string[]) => Promise<void>;
       onIndexRead?: (registry: Record<string, any>) => void;
     }): any => ({
       getSynthesisWorkbenchChromeInput: async () => ({
@@ -6409,6 +6437,8 @@ describe("Synthesis tab UI model", function () {
         }
         args.onIndexRead?.(registry);
         if (Array.isArray(registry.sourceRefs)) {
+          if (registry.projection === "summary")
+            await args.beforeSummary?.(registry.sourceRefs);
           const summaries = Object.values(args.pages).flatMap(
             (page) => page.rows,
           );
@@ -6591,6 +6621,19 @@ describe("Synthesis tab UI model", function () {
         );
         visited.push(...lastIndexRows(workbench).map((row) => row.paper_ref));
         assert.lengthOf(lastIndexRows(workbench), 100);
+        const beforeReturn = indexMessages(workbench).length;
+        await workbench.bridge.postMessage("selectTab", { tab: "tags" });
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => indexMessages(workbench).length > beforeReturn);
+        assert.equal(
+          snapshot().window.number,
+          2,
+          "tab return keeps the current page",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          expected.slice(100, 200),
+        );
         await workbench.bridge.postMessage("navigateIndexWindow", {
           direction: "next",
         });
@@ -6661,6 +6704,177 @@ describe("Synthesis tab UI model", function () {
         assert.lengthOf(reopenedReads, 0);
       } finally {
         await reopened.cleanup();
+      }
+    });
+
+    it("keeps a known Library total when background counting fails", async function () {
+      const gate = deferred<void>();
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": {
+              rows: [indexRow("1:ACCEPTED")],
+              hasMore: true,
+              nextCursor: "c1",
+              total: 274,
+            },
+            "library|c1": {
+              rows: [],
+              gate: gate.promise,
+              error: new Error("request_timeout"),
+            },
+          },
+        }),
+      );
+      const window = () =>
+        (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+          ?.window;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => lastIndexRows(workbench).length === 1);
+        assert.equal(window().total, 274);
+        gate.resolve();
+        await waitUntil(() => window()?.queryStatus === "failed");
+        assert.equal(window().total, 274);
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:ACCEPTED"],
+        );
+      } finally {
+        gate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("pauses a live Index scan while hidden and resumes without replaying consumed cursors", async function () {
+      const gate = deferred<void>();
+      const reads: any[] = [];
+      const pages = {
+        "library|": {
+          rows: [indexRow("1:FIRST")],
+          hasMore: true,
+          nextCursor: "c1",
+        },
+        "library|c1": {
+          rows: [indexRow("1:SECOND")],
+          hasMore: true,
+          nextCursor: "c2",
+          gate: gate.promise,
+        },
+        "library|c2": { rows: [indexRow("1:THIRD")] },
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const scans = () => reads.filter((read) => read.projection === "matches");
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () => scans().length === 2 && lastIndexRows(workbench).length === 1,
+        );
+        await workbench.bridge.postMessage("selectTab", { tab: "tags" });
+        gate.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.deepEqual(
+          scans().map((read) => read.cursor),
+          ["", "c1"],
+        );
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            (
+              indexMessages(workbench).at(-1)?.payload?.snapshot
+                ?.registry as any
+            )?.window?.queryStatus === "ready",
+        );
+        assert.deepEqual(
+          scans().map((read) => read.cursor),
+          ["", "c1", "c2"],
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:FIRST", "1:SECOND", "1:THIRD"],
+        );
+        assert.lengthOf(
+          reads.filter(
+            (read) =>
+              read.projection === "summary" &&
+              read.sourceRefs.includes("1:FIRST"),
+          ),
+          1,
+          "accepted summaries are reused",
+        );
+      } finally {
+        gate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("settles a failed resumed scan without leaving the cached page counting", async function () {
+      const gate = deferred<void>();
+      const summaryGate = deferred<void>();
+      const reads: any[] = [];
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": {
+              rows: [indexRow("1:KEPT")],
+              hasMore: true,
+              nextCursor: "c1",
+            },
+            "library|c1": {
+              rows: [],
+              hasMore: true,
+              nextCursor: "c2",
+              gate: gate.promise,
+            },
+            "library|c2": { rows: [], error: new Error("request_timeout") },
+          },
+          beforeSummary: () => summaryGate.promise,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const window = () =>
+        (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+          ?.window;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => reads.some((read) => read.cursor === "c1"));
+        await workbench.bridge.postMessage("selectTab", { tab: "tags" });
+        gate.resolve();
+        const indexMessageCount = indexMessages(workbench).length;
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () => indexMessages(workbench).length > indexMessageCount,
+        );
+        await waitUntil(() => reads.some((read) => read.cursor === "c2"));
+        summaryGate.resolve();
+        await waitUntil(
+          () =>
+            window()?.status === "failed" && window()?.queryStatus === "failed",
+        );
+        assert.isTrue(
+          workbench.messages.some(
+            (message) =>
+              message.type === "synthesis:surface-error" &&
+              message.payload?.surface === "index",
+          ),
+          "the failed resumed scan reports an Index surface error",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:KEPT"],
+        );
+      } finally {
+        gate.resolve();
+        summaryGate.resolve();
+        await workbench.cleanup();
       }
     });
 
@@ -7130,6 +7344,66 @@ describe("Synthesis tab UI model", function () {
           [["1:SOURCE"]],
         );
       } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("shows loading immediately and counts matches while the first Index rows are being read", async function () {
+      const firstScan = deferred<void>();
+      const firstSummary = deferred<void>();
+      const continuation = deferred<void>();
+      const laterSummaries = deferred<void>();
+      const rows = Array.from({ length: 25 }, (_, index) =>
+        indexRow(`1:P${index + 1}`),
+      );
+      const summaries: string[][] = [];
+      let continuationStarted = false;
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": {
+              rows,
+              hasMore: true,
+              nextCursor: "c1",
+              gate: firstScan.promise,
+            },
+            "library|c1": { rows: [], gate: continuation.promise },
+          },
+          beforeSummary(refs) {
+            if (refs.length > 5) throw new Error("summary request timed out");
+            summaries.push(refs);
+            return summaries.length === 1
+              ? firstSummary.promise
+              : laterSummaries.promise;
+          },
+          onIndexRead(registry) {
+            if (registry.cursor === "c1") continuationStarted = true;
+          },
+        }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() =>
+          indexMessages(workbench).some(
+            ({ payload }) =>
+              payload?.snapshot?.registry.window?.status === "loading",
+          ),
+        );
+        assert.lengthOf(lastIndexRows(workbench), 0);
+        firstScan.resolve();
+        await waitUntil(() => Boolean(summaries.length) && continuationStarted);
+        assert.lengthOf(summaries[0], 5);
+        firstSummary.resolve();
+        await waitUntil(() => lastIndexRows(workbench).length === 5);
+        continuation.resolve();
+        laterSummaries.resolve();
+        await waitUntil(() => lastIndexRows(workbench).length === 25);
+      } finally {
+        firstScan.resolve();
+        firstSummary.resolve();
+        continuation.resolve();
+        laterSummaries.resolve();
         await workbench.cleanup();
       }
     });

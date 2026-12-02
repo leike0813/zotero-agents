@@ -3,14 +3,14 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -929,11 +929,16 @@ mod tests {
     }
 
     #[test]
-    fn call_timeouts_follow_manifest_artifact_policy() {
+    fn call_timeouts_follow_manifest_policy() {
         let cases = [
             ("paper_artifacts.get_manifest", 124_000),
             ("paper_artifacts.read", 124_000),
             ("paper_artifacts.export_filtered", 124_000),
+            ("library.search_items", 304_000),
+            ("synthesis.search_evidence", 304_000),
+            ("synthesis.search_semantic_evidence", 304_000),
+            ("synthesis.read_semantic_context", 39_000),
+            ("topics.search", 304_000),
             ("library.list_items", 30_000),
             ("literature.ingest", 330_000),
             ("item.updateTags", 330_000),
@@ -1084,6 +1089,32 @@ mod tests {
         assert_eq!(
             payload.next_command.as_deref(),
             Some("workflow agent-apply-status agent-1")
+        );
+    }
+
+    #[test]
+    fn preserves_retryable_capability_failure_from_host_bridge_http() {
+        let error = bridge_error_from_value(
+            503,
+            json!({
+                "status": "error",
+                "error": {
+                    "code": "capability_failed",
+                    "category": "capability",
+                    "message": "Synthesis transport is temporarily unavailable",
+                    "details": { "reasonCode": "transport_unavailable" },
+                    "retryable": true
+                }
+            }),
+        );
+
+        let payload = error.to_payload();
+        assert_eq!(payload.code, "capability_failed");
+        assert_eq!(payload.category, crate::error::ErrorCategory::Capability);
+        assert!(payload.retryable);
+        assert_eq!(
+            payload.details.unwrap()["bridge"]["error"]["details"]["reasonCode"],
+            "transport_unavailable"
         );
     }
 

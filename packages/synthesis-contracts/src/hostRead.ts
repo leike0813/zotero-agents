@@ -1,5 +1,11 @@
 import { rebuildSynthesisProtocolDto } from "./protocolSchema.js";
 import {
+  SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16,
+  SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
+  SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16,
+  SYNTHESIS_MARKDOWN_READ_PAGE_UTF16,
+} from "./search.js";
+import {
   SynthesisClientError,
   assertSynthesisExactFields,
   toSynthesisJsonObject,
@@ -7,9 +13,11 @@ import {
   type SynthesisJsonObject,
   type SynthesisJsonValue,
 } from "./common.js";
-import type {
-  LiteratureQualitySnapshot,
-  SynthesisPaperArtifactType,
+import {
+  LITERATURE_SCORE_SCHEMA,
+  LITERATURE_SCORE_V2_SCHEMA,
+  type LiteratureQualitySnapshot,
+  type SynthesisPaperArtifactType,
 } from "./literatureArtifacts.js";
 import type {
   ZoteroLibrarySnapshotPageDto,
@@ -180,6 +188,7 @@ export type SynthesisHostEvidenceScope = {
 export type SynthesisHostEvidenceSourcesRequest = {
   scope: SynthesisLibrarySearchScope;
   sourceKinds?: SynthesisSearchSourceKind[];
+  scanMode?: "retrieval";
   limit?: number;
   cursor?: string;
 };
@@ -495,9 +504,13 @@ function rebuildEvidenceLocation(
   const start = nonNegativeInteger(
     range.start,
     `${location}.range.start`,
-    262_144,
+    SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16,
   );
-  const end = positiveInteger(range.end, `${location}.range.end`, 262_144);
+  const end = positiveInteger(
+    range.end,
+    `${location}.range.end`,
+    SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16,
+  );
   if (end <= start) invalid(`${location}.range`);
   if (
     source.unit === "analysis_field" &&
@@ -518,6 +531,7 @@ function rebuildEvidenceLocation(
 function rebuildEvidenceDescriptor(
   value: unknown,
   location: string,
+  allowLargeAnalysis = false,
 ): SynthesisHostEvidenceDescriptor {
   const descriptor = evidenceObject(value, location);
   evidenceExact(
@@ -533,9 +547,10 @@ function rebuildEvidenceDescriptor(
     descriptor.sourceVersion.length > 256
   )
     invalid(`${location}.sourceVersion`);
+  const source = rebuildEvidenceSource(descriptor.source, `${location}.source`);
   return {
     itemRef: evidenceRef(descriptor.itemRef, `${location}.itemRef`),
-    source: rebuildEvidenceSource(descriptor.source, `${location}.source`),
+    source,
     sourceVersion: stringValue(
       descriptor.sourceVersion,
       `${location}.sourceVersion`,
@@ -545,7 +560,13 @@ function rebuildEvidenceDescriptor(
     contentLength: nonNegativeInteger(
       descriptor.contentLength,
       `${location}.contentLength`,
-      262_144,
+      source.kind === "fulltext"
+        ? SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16
+        : source.kind === "analysis"
+          ? allowLargeAnalysis
+            ? SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16
+            : SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16
+          : SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16,
     ),
   };
 }
@@ -597,9 +618,12 @@ export function rebuildSynthesisHostEvidenceSourcesRequest(
   evidenceExact(
     request,
     ["scope"],
-    ["sourceKinds", "limit", "cursor"],
+    ["sourceKinds", "scanMode", "limit", "cursor"],
     "hostEvidenceSourcesRequest",
   );
+  const scanMode = request.scanMode;
+  if (scanMode !== undefined && scanMode !== "retrieval")
+    invalid("hostEvidenceSourcesRequest.scanMode");
   let sourceKinds: SynthesisHostEvidenceSourcesRequest["sourceKinds"];
   if (request.sourceKinds !== undefined) {
     if (
@@ -625,6 +649,7 @@ export function rebuildSynthesisHostEvidenceSourcesRequest(
     ...(sourceKinds !== undefined
       ? { sourceKinds: [...new Set(sourceKinds)] }
       : {}),
+    ...(scanMode !== undefined ? { scanMode } : {}),
     ...(limit !== undefined ? { limit } : {}),
     ...(request.cursor !== undefined
       ? {
@@ -664,6 +689,7 @@ export function rebuildSynthesisHostEvidenceSourcesResult(
       rebuildEvidenceDescriptor(
         descriptor,
         `hostEvidenceSourcesResult.descriptors[${index}]`,
+        true,
       ),
     ),
     nextCursor:
@@ -692,24 +718,47 @@ export function rebuildSynthesisHostEvidenceReadRequest(
     ["location"],
     "hostEvidenceReadRequest",
   );
+  const locationDto =
+    request.location === undefined
+      ? undefined
+      : rebuildEvidenceLocation(
+          request.location,
+          "hostEvidenceReadRequest.location",
+        );
+  const descriptor = rebuildEvidenceDescriptor(
+    request.descriptor,
+    "hostEvidenceReadRequest.descriptor",
+    Boolean(locationDto),
+  );
+  if (
+    descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16 &&
+    !locationDto
+  )
+    invalid("hostEvidenceReadRequest.location");
+  if (
+    descriptor.source.kind === "analysis" &&
+    locationDto &&
+    locationDto.range.end > SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16
+  )
+    invalid("hostEvidenceReadRequest.location.range");
+  if (
+    descriptor.source.kind === "analysis" &&
+    descriptor.contentLength > SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16 &&
+    locationDto &&
+    (locationDto.unit !== "analysis_field" ||
+      locationDto.field !== "$" ||
+      locationDto.range.end - locationDto.range.start >
+        SYNTHESIS_MARKDOWN_READ_PAGE_UTF16)
+  )
+    invalid("hostEvidenceReadRequest.location");
   return {
     scope: rebuildEvidenceScope(
       request.scope,
       "hostEvidenceReadRequest.scope",
       true,
     ) as SynthesisHostEvidenceScope,
-    descriptor: rebuildEvidenceDescriptor(
-      request.descriptor,
-      "hostEvidenceReadRequest.descriptor",
-    ),
-    ...(request.location !== undefined
-      ? {
-          location: rebuildEvidenceLocation(
-            request.location,
-            "hostEvidenceReadRequest.location",
-          ),
-        }
-      : {}),
+    descriptor,
+    ...(locationDto ? { location: locationDto } : {}),
   };
 }
 
@@ -1025,13 +1074,20 @@ function rebuildLiteratureQuality(
   ) {
     invalid(`${location}.diagnostics`);
   }
+  const rawSchema = record.schema;
+  const schema =
+    rawSchema === undefined
+      ? undefined
+      : rawSchema === LITERATURE_SCORE_SCHEMA ||
+          rawSchema === LITERATURE_SCORE_V2_SCHEMA
+        ? rawSchema
+        : invalid(`${location}.schema`);
+  if (schema !== LITERATURE_SCORE_SCHEMA && record.paper_type !== undefined) {
+    invalid(`${location}.paper_type`);
+  }
   return {
     status,
-    ...(record.schema === undefined
-      ? {}
-      : record.schema === "literature_score.v1"
-        ? { schema: record.schema }
-        : invalid(`${location}.schema`)),
+    ...(schema ? { schema } : {}),
     ...(record.rubric_id === undefined
       ? {}
       : {

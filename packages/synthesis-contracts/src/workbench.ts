@@ -20,6 +20,7 @@ import type {
 } from "./graph.js";
 import type { SynthesisReferenceIndexRow } from "./references.js";
 import type { SynthesisTopicDiscoveryCandidate } from "./topics.js";
+import type { SynthesisTopicPlanningEvidence } from "./workflow.js";
 import type {
   SynthesisTagStagedSuggestion,
   SynthesisTagVocabularySnapshot,
@@ -306,6 +307,10 @@ export type SynthesisWorkbenchProjectionStatus = {
   diagnostics: never[];
 };
 
+type SynthesisWorkbenchTopicGraphEvidence =
+  | SynthesisWorkbenchEvidence
+  | SynthesisTopicPlanningEvidence;
+
 export type SynthesisWorkbenchTopicGraphProjection = {
   nodes: Array<{
     topic_id: string;
@@ -334,8 +339,8 @@ export type SynthesisWorkbenchTopicGraphProjection = {
       | "contrasts_with";
     status: "suggested" | "confirmed" | "rejected" | "stale" | "deleted";
     confidence: number | null;
-    provenance: SynthesisWorkbenchEvidence[];
-    evidence_refs: SynthesisWorkbenchEvidence[];
+    provenance: SynthesisWorkbenchTopicGraphEvidence[];
+    evidence_refs: SynthesisWorkbenchTopicGraphEvidence[];
     created_at: string;
     updated_at: string;
   }>;
@@ -351,8 +356,8 @@ export type SynthesisWorkbenchTopicGraphProjection = {
       | "overlaps_with"
       | "contrasts_with";
     confidence: number | null;
-    provenance: SynthesisWorkbenchEvidence[];
-    evidence_refs: SynthesisWorkbenchEvidence[];
+    provenance: SynthesisWorkbenchTopicGraphEvidence[];
+    evidence_refs: SynthesisWorkbenchTopicGraphEvidence[];
     created_at: string;
     updated_at: string;
     resolved_at: string;

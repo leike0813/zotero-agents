@@ -648,6 +648,10 @@ export async function setAcpSkillRunReasoningEffort(args: {
   });
 }
 
+export function canCheckAcpSkillRunWorkspaceResult(requestId: string) {
+  return !!controllers.get(requestId)?.checkWorkspaceResult;
+}
+
 export async function connectAcpSkillRun(requestIdRaw: string) {
   const requestId = normalizeString(requestIdRaw);
   if (!requestId) {
@@ -662,7 +666,15 @@ export async function connectAcpSkillRun(requestIdRaw: string) {
   if (isTerminalAcpSkillRunStatus(existing.status) && !terminalConversation) {
     throw new Error("Terminal ACP skill run conversation is not recoverable.");
   }
-  if (controllers.has(requestId)) {
+  const controller = controllers.get(requestId);
+  if (controller) {
+    if (
+      existing.status === "failed_retriable" &&
+      controller.checkWorkspaceResult
+    ) {
+      await controller.checkWorkspaceResult();
+      return;
+    }
     if (
       isTerminalAcpSkillRunStatus(existing.status) &&
       controllerPurposes.get(requestId) !== "post-terminal-conversation"

@@ -17,6 +17,7 @@ import { mkTempDir, writeUtf8 } from "../zotero/workflow-test-utils";
 import { joinPath } from "../../src/utils/path";
 import {
   startSynthesisProductionRouteHarness,
+  waitForSynthesisProductionRouteReceipt,
   SYNTHESIS_PRODUCTION_ROUTE_CLIENT_TOKEN,
 } from "../helpers/synthesisProductionRouteHarness";
 import { executeHostBridgeCapability } from "../../src/modules/hostBridgeCapabilityRegistry";
@@ -27,7 +28,10 @@ import {
   getZoteroHostEvidenceSourceControl,
   resolveZoteroHostCapabilityBroker,
 } from "../../src/modules/zoteroHostCapabilityBroker";
-import { createNativeSynthesisLibraryLexicalPort } from "../../src/modules/synthesisClient/nativeComposition";
+import {
+  createNativeSynthesisLibraryLexicalPort,
+  createNativeSynthesisLibraryRetrievalPort,
+} from "../../src/modules/synthesisClient/nativeComposition";
 import {
   recordSynthesisReverseHostErrorEvidence,
   recordSynthesisReverseHostRequestEvidence,
@@ -87,6 +91,277 @@ describe("Synthesis evidence production route", function () {
     resetZoteroLibrarySourcePageQueryAdapterForTests();
   });
 
+  it("rebuilds past eight catalog pages and searches the published paper through the native explorer", async function () {
+    for (let index = 0; index < 8; index += 1) {
+      await nativeFixtureMutations.item.create({
+        itemType: "journalArticle",
+        libraryID: 1,
+        fields: { title: `Other paper ${index + 1}` },
+      });
+    }
+    const title = "隧道衬砌移动装备定位方法";
+    const paper = await nativeFixtureMutations.item.create({
+      itemType: "journalArticle",
+      libraryID: 1,
+      fields: { title },
+    });
+    const analysisNeedle = "独立分析来源核验";
+    await nativeFixtureMutations.note.create({
+      parent: paper,
+      content: managedArtifactContent("references", "References", {
+        schema: "source_reference_artifact.v1",
+        references: Array.from({ length: 5 }, (_, index) => ({
+          sourceReferenceId: `source-reference-${index}`,
+          extraction: {
+            raw: "x".repeat(60_000) + (index === 4 ? analysisNeedle : ""),
+            confidence: 1,
+          },
+          bibliography: {
+            title: `Reference ${index}`,
+            authors: [],
+            year: null,
+          },
+          matching: {},
+        })),
+      }).content,
+    });
+    const host = createZoteroSynthesisHostReadPort({ libraryId: 1 });
+    const catalog = await host.evidence.listSources({
+      scope: { libraryIds: [1], itemRefs: [{ libraryId: 1, key: paper.key }] },
+      sourceKinds: ["analysis"],
+      scanMode: "retrieval",
+    });
+    assert.isEmpty(catalog.issues, JSON.stringify(catalog.issues));
+    assert.isAbove(catalog.descriptors[0]?.contentLength ?? 0, 262_144);
+    const identity = {
+      modelId: "route-fixture",
+      dimensions: 3,
+      queryPrefix: "",
+      documentPrefix: "",
+    };
+    let addPaperDuringEncoding = false;
+    const runtime = await startSynthesisProductionRouteHarness({
+      id: "published-explorer-host",
+      hostFixture: {
+        async handle({ capability, payload }) {
+          if (capability === "retrieval.embedding.describe")
+            return { enabled: true, identity };
+          if (capability === "retrieval.embedding.encode") {
+            if (addPaperDuringEncoding) {
+              addPaperDuringEncoding = false;
+              await nativeFixtureMutations.item.create({
+                itemType: "journalArticle",
+                libraryID: 1,
+                fields: { title: "Paper added during rebuild" },
+              });
+            }
+            return {
+              identity,
+              vectors: (payload.inputs as string[]).map((text) =>
+                text.includes("台车") || text.includes("移动装备")
+                  ? [1, 0, 0]
+                  : text.includes(analysisNeedle)
+                    ? [0, 1, 0]
+                    : [0, 0, 1],
+              ),
+            };
+          }
+          if (capability === "library.evidence.sources")
+            return host.evidence.listSources({ ...payload, limit: 1 } as never);
+          if (capability === "library.evidence.read")
+            return host.evidence.readSource(payload as never);
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
+          return { items: [], missingPaperRefs: [] };
+        },
+      },
+    });
+    try {
+      const request = {
+        identity,
+        scope: {
+          libraryIds: [1],
+          sourceKinds: ["metadata", "analysis"] as ["metadata", "analysis"],
+          includeTopics: false,
+        },
+      };
+      const op = await runtime.retrieval.rebuild(request);
+      const done = await waitForSynthesisProductionRouteReceipt({
+        operationId: op.operation_id,
+        getOperation: (operation_id) =>
+          runtime.retrieval.getOperation({ operation_id }),
+      });
+      assert.equal(done.status, "completed", JSON.stringify(done.receipt));
+      const operations = await runtime.client.debug.listOperations({
+        limit: 100,
+      });
+      assert.include(
+        operations.rows.map((entry) => entry.operationId),
+        op.operation_id,
+      );
+      const page = await runtime.retrieval.explore({ operation: "browse" });
+      const row = page.rows.find((entry) => entry.itemRef?.key === paper.key);
+      assert.exists(row);
+      let cursor: string | undefined;
+      let titlePreview = false;
+      let analysisPreview = false;
+      do {
+        const fragments = await runtime.retrieval.explore({
+          operation: "fragments",
+          publication: page.publication,
+          identity: row!.identity,
+          ...(cursor ? { cursor } : {}),
+          limit: 100,
+        });
+        assert.isEmpty(fragments.issues);
+        for (const entry of fragments.rows) {
+          titlePreview ||= entry.preview === title;
+          if (
+            entry.sourceKind === "analysis" &&
+            entry.preview?.includes(analysisNeedle)
+          ) {
+            assert.isAbove(entry.start ?? 0, 262_144);
+            assert.deepEqual(entry.itemRef, { libraryId: 1, key: paper.key });
+            analysisPreview = true;
+          }
+        }
+        cursor = fragments.nextCursor ?? undefined;
+      } while (cursor && !(titlePreview && analysisPreview));
+      assert.isTrue(titlePreview);
+      assert.isTrue(analysisPreview);
+      for (const query of [title, "如何为台车定位"]) {
+        const found = await runtime.retrieval.explore({
+          operation: "search",
+          target: "paper",
+          query,
+        });
+        assert.equal(
+          found.rows[0]?.identity,
+          row!.identity,
+          JSON.stringify(found.issues),
+        );
+        assert.equal(found.rows[0]?.preview, title);
+      }
+      const analysis = await runtime.retrieval.explore({
+        operation: "search",
+        target: "paper",
+        query: analysisNeedle,
+      });
+      assert.equal(analysis.rows[0]?.sourceKind, "analysis");
+      assert.deepEqual(analysis.rows[0]?.itemRef, {
+        libraryId: 1,
+        key: paper.key,
+      });
+      assert.isAbove(analysis.rows[0]?.start ?? 0, 262_144);
+      assert.include(analysis.rows[0]?.preview || "", analysisNeedle);
+
+      const health = (await (
+        await fetch(`http://127.0.0.1:${runtime.port}/synthesis/v1/health`)
+      ).json()) as { serviceInstanceId: string };
+      const getReadyConnection = () => ({
+        discovery: {
+          host: "127.0.0.1" as const,
+          port: runtime.port,
+          profileId: "1".repeat(64),
+          serviceInstanceId: health.serviceInstanceId,
+        },
+        clientToken: SYNTHESIS_PRODUCTION_ROUTE_CLIENT_TOKEN,
+      });
+      const broker = createZoteroHostCapabilityBroker(undefined, {
+        lexicalPort: createNativeSynthesisLibraryLexicalPort({
+          getReadyConnection,
+        }),
+        retrievalPort: createNativeSynthesisLibraryRetrievalPort({
+          getReadyConnection,
+        }),
+      });
+      const mixedRequest = {
+        query: "台车",
+        libraryIds: [1],
+        itemRefs: [{ libraryId: 1, key: paper.key }],
+        sourceKinds: ["metadata" as const],
+      };
+      for (const concurrency of [3, 6]) {
+        const libraryResults = await Promise.all(
+          Array.from({ length: concurrency }, () =>
+            broker.library.searchItems(mixedRequest),
+          ),
+        );
+        for (const result of libraryResults) {
+          assert.include(
+            ["vector", "hybrid"],
+            result.method,
+            JSON.stringify({
+              coverage: result.coverage,
+              issues: result.issues.map((issue) => issue.code),
+            }),
+          );
+          assert.equal(result.status, "completed");
+          assert.equal(result.coverage.vector?.status, "complete");
+          assert.deepEqual(
+            result.results.map((entry) => entry.item.ref.key),
+            [paper.key],
+          );
+          assert.isTrue(
+            result.results.some((entry) =>
+              entry.matches.some((match) => match.source.kind === "metadata"),
+            ),
+          );
+        }
+        const evidenceResults = await Promise.all(
+          Array.from({ length: concurrency }, () =>
+            runtime.client.searchEvidence(mixedRequest),
+          ),
+        );
+        for (const result of evidenceResults) {
+          assert.include(["vector", "hybrid"], result.method);
+          assert.equal(result.coverage.vector?.status, "complete");
+          assert.equal(result.status, "completed");
+          assert.isTrue(
+            result.results.some(
+              (entry) =>
+                entry.itemRef.libraryId === 1 &&
+                entry.itemRef.key === paper.key,
+            ),
+          );
+          assert.isTrue(
+            result.results.some(
+              (entry) =>
+                entry.itemRef.key === paper.key &&
+                entry.source.kind === "metadata" &&
+                entry.content.length > 0,
+            ),
+          );
+        }
+      }
+
+      addPaperDuringEncoding = true;
+      const changed = await runtime.retrieval.rebuild({
+        ...request,
+        scope: { ...request.scope, sourceKinds: ["metadata"] },
+      });
+      const failed = await waitForSynthesisProductionRouteReceipt({
+        operationId: changed.operation_id,
+        getOperation: (operation_id) =>
+          runtime.retrieval.getOperation({ operation_id }),
+      });
+      assert.isFalse(addPaperDuringEncoding);
+      assert.equal(failed.status, "failed");
+      const receipt = failed.receipt;
+      assert(receipt?.schema === "synthesis.maintenance_receipt.v1");
+      assert.deepInclude(receipt.diagnostics, {
+        code: "source_changed",
+        severity: "error",
+      });
+      const retained = await runtime.retrieval.getState();
+      assert.equal(retained.status, "paused");
+      assert.isString(retained.publication);
+      assert.deepEqual(retained.activeScope, request.scope);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it("reads verified metadata through the typed client, real Rust runtime and Broker owner", async function () {
     const item = await nativeFixtureMutations.item.create({
       itemType: "journalArticle",
@@ -140,6 +415,26 @@ describe("Synthesis evidence production route", function () {
         query: unicodeQuery,
       });
       assert.deepEqual(unicodeTopics.results, []);
+      // The schema bound counts code points, so the real sidecar must accept
+      // the 4096-code-point astral query and reject 4097 with the same code.
+      const oversizedUnicodeQuery = "\u{20000}".repeat(4097);
+      for (const capability of [
+        "client.searchEvidence",
+        "client.searchTopics",
+      ] as const) {
+        let oversizedError: unknown;
+        try {
+          await runtime.call(capability, {
+            args: [{ query: oversizedUnicodeQuery }],
+          });
+        } catch (error) {
+          oversizedError = error;
+        }
+        assert.equal(
+          (oversizedError as { code?: string } | undefined)?.code,
+          "invalid_request",
+        );
+      }
       // The sidecar read the search corpus over the real owner, so both
       // reverse Host capabilities are recorded from typed-consumed exchanges.
       for (const capability of [

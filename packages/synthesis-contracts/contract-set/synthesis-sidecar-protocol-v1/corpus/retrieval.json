@@ -2,6 +2,409 @@
   "schema": "synthesis-sidecar-protocol-corpus.v1",
   "cases": [
     {
+      "id": "semantic-evidence-search-result",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SemanticEvidenceSearchResult",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "status": "completed",
+        "method": "vector",
+        "coverage": {
+          "vector": "complete",
+          "sourceKinds": ["topic"]
+        },
+        "results": [
+          {
+            "evidenceRef": {
+              "publication": "publication",
+              "identity": "topic:topic-a",
+              "fragmentId": "fragment",
+              "sourceVersion": "source-version"
+            },
+            "topicId": "topic-a",
+            "title": "Topic A",
+            "content": "Synthesis",
+            "format": "markdown",
+            "source": {
+              "kind": "topic",
+              "section": "summary"
+            },
+            "sourceVersion": "source-version",
+            "location": {
+              "unit": "topic_section",
+              "field": "summary",
+              "range": {
+                "start": 0,
+                "end": 9
+              }
+            },
+            "score": 0.77
+          }
+        ],
+        "issues": ["fixture"]
+      }
+    },
+    {
+      "id": "semantic-evidence-search-rejects-dual-identity",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SemanticEvidenceSearchResult",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "status": "completed",
+        "method": "vector",
+        "coverage": {
+          "vector": "complete",
+          "sourceKinds": ["topic"]
+        },
+        "results": [
+          {
+            "evidenceRef": {
+              "publication": "publication",
+              "identity": "topic:topic-a",
+              "fragmentId": "fragment",
+              "sourceVersion": "source-version"
+            },
+            "topicId": "topic-a",
+            "title": "Topic A",
+            "content": "Synthesis",
+            "format": "markdown",
+            "source": {
+              "kind": "topic",
+              "section": "summary"
+            },
+            "sourceVersion": "source-version",
+            "location": {
+              "unit": "topic_section",
+              "field": "summary",
+              "range": {
+                "start": 0,
+                "end": 9
+              }
+            },
+            "score": 0.77,
+            "itemRef": {
+              "libraryId": 1,
+              "key": "CITE1"
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "id": "semantic-evidence-context-result",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SemanticEvidenceContextResult",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "status": "completed",
+        "method": "vector",
+        "coverage": {
+          "vector": "complete",
+          "sourceKinds": ["metadata"]
+        },
+        "results": [
+          {
+            "evidenceRef": {
+              "publication": "publication",
+              "identity": "1:CITE1",
+              "fragmentId": "fragment",
+              "sourceVersion": "source-version"
+            },
+            "itemRef": {
+              "libraryId": 1,
+              "key": "CITE1"
+            },
+            "content": "evidence 😀",
+            "format": "text",
+            "source": {
+              "kind": "metadata",
+              "field": "abstract"
+            },
+            "sourceVersion": "source-version",
+            "location": {
+              "unit": "field",
+              "field": "abstract",
+              "range": {
+                "start": 0,
+                "end": 11
+              }
+            },
+            "match": true
+          }
+        ],
+        "issues": ["fixture"]
+      }
+    },
+    {
+      "id": "semantic-evidence-context-rejects-unlocated-text",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SemanticEvidenceContextResult",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "status": "completed",
+        "method": "vector",
+        "coverage": {
+          "vector": "complete",
+          "sourceKinds": ["metadata"]
+        },
+        "results": [
+          {
+            "evidenceRef": {
+              "publication": "publication",
+              "identity": "1:CITE1",
+              "fragmentId": "fragment",
+              "sourceVersion": "source-version"
+            },
+            "itemRef": {
+              "libraryId": 1,
+              "key": "CITE1"
+            },
+            "content": "evidence 😀",
+            "format": "text",
+            "source": {
+              "kind": "metadata",
+              "field": "abstract"
+            },
+            "sourceVersion": "source-version",
+            "match": true
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "id": "semantic-evidence-scoped-search",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SearchSemanticEvidenceClientRequest",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "args": [
+          {
+            "query": "语义检索",
+            "target": "paper",
+            "libraryIds": [1],
+            "collectionRef": { "libraryId": 1, "key": "COLL1" },
+            "itemRefs": [{ "libraryId": 1, "key": "ITEM1" }],
+            "sourceKinds": ["metadata"],
+            "limit": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "semantic-evidence-topic-search",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SearchSemanticEvidenceClientRequest",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "args": [
+          {
+            "query": "语义检索",
+            "target": "topic",
+            "topicIds": ["fixture"],
+            "sections": ["summary"],
+            "limit": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "semantic-evidence-cross-target-filter",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/SearchSemanticEvidenceClientRequest",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "args": [{ "query": "scope", "target": "topic", "libraryIds": [1] }]
+      }
+    },
+    {
+      "id": "semantic-evidence-context",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/ReadSemanticContextClientRequest",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "args": [
+          {
+            "evidenceRef": {
+              "publication": "publication",
+              "identity": "1:ITEM1",
+              "fragmentId": "fragment",
+              "sourceVersion": "source-version"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "semantic-evidence-context-requires-version",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/ReadSemanticContextClientRequest",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "args": [
+          {
+            "evidenceRef": {
+              "publication": "publication",
+              "identity": "1:ITEM1",
+              "fragmentId": "fragment"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "explorer-search",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerClientRequest",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "args": [
+          {
+            "operation": "search",
+            "target": "paper",
+            "query": "example",
+            "limit": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "explorer-browse",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerClientRequest",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "args": [
+          {
+            "operation": "browse",
+            "libraryId": 1,
+            "sourceKind": "metadata",
+            "status": "ready",
+            "publication": "pub",
+            "cursor": "cur",
+            "limit": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "explorer-fragments",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerClientRequest",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "args": [
+          {
+            "operation": "fragments",
+            "identity": "1:ITEM1",
+            "publication": "pub",
+            "cursor": "cur",
+            "limit": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "explorer-empty",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerClientRequest",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "args": [{ "operation": "search", "target": "topic", "query": "" }]
+      }
+    },
+    {
+      "id": "explorer-result",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerResult",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "operation": "search",
+        "publication": "pub",
+        "rows": [
+          {
+            "identity": "1:ITEM1",
+            "title": "Example",
+            "itemRef": { "libraryId": 1, "key": "ITEM1" },
+            "topicId": "topic-A",
+            "section": "summary",
+            "sourceKind": "metadata",
+            "status": "ready",
+            "sourceCount": 1,
+            "fragmentCount": 1,
+            "score": 0.7,
+            "preview": "Example",
+            "start": 0,
+            "end": 7
+          }
+        ],
+        "nextCursor": null,
+        "limited": false,
+        "issues": ["source_changed"]
+      }
+    },
+    {
+      "id": "explorer-cursor",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerResult",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "operation": "search",
+        "publication": "pub",
+        "rows": [
+          {
+            "identity": "1:ITEM1",
+            "title": "Example",
+            "itemRef": { "libraryId": 1, "key": "ITEM1" },
+            "topicId": "topic-A",
+            "section": "summary",
+            "sourceKind": "metadata",
+            "status": "ready",
+            "sourceCount": 1,
+            "fragmentCount": 1,
+            "score": 0.7,
+            "preview": "Example",
+            "start": 0,
+            "end": 7
+          }
+        ],
+        "nextCursor": "next",
+        "limited": false,
+        "issues": ["source_changed"]
+      }
+    },
+    {
+      "id": "explorer-invalid-score",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalExplorerResult",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "operation": "search",
+        "publication": "pub",
+        "rows": [
+          {
+            "identity": "1:ITEM1",
+            "title": "Example",
+            "itemRef": { "libraryId": 1, "key": "ITEM1" },
+            "topicId": "topic-A",
+            "section": "summary",
+            "sourceKind": "metadata",
+            "status": "ready",
+            "sourceCount": 1,
+            "fragmentCount": 1,
+            "score": 2,
+            "preview": "Example",
+            "start": 0,
+            "end": 7
+          }
+        ],
+        "nextCursor": null,
+        "limited": false,
+        "issues": ["source_changed"]
+      }
+    },
+    {
       "id": "retrieval-state-ready",
       "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalState",
       "valid": true,
@@ -40,6 +443,11 @@
       "valid": true,
       "admitted": true,
       "value": {
+        "maintenance": {
+          "schema": "synthesis.maintenance_operation.v1",
+          "operation_id": "fixture",
+          "status": "running"
+        },
         "enabled": true,
         "status": "paused",
         "activeIdentity": null,
@@ -79,6 +487,7 @@
       "valid": true,
       "admitted": true,
       "value": {
+        "maintenance": null,
         "enabled": false,
         "status": "missing",
         "activeIdentity": null,
@@ -201,6 +610,190 @@
       }
     },
     {
+      "id": "retrieval-connection-valid-extended",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "id": "remote-tei",
+        "name": "Remote TEI",
+        "protocol": "tei",
+        "baseUrl": "https://tei.example.test/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "embeddingUrl": "https://tei.example.test/embed",
+        "modelId": "BAAI/bge-m3",
+        "queryPrefix": "query: ",
+        "documentPrefix": "passage: ",
+        "dimensions": 1024,
+        "discovery": {
+          "protocol": "tei",
+          "url": "https://tei.example.test/info"
+        },
+        "auth": { "type": "header", "headerName": "X-Api-Key" },
+        "parameters": {
+          "common": { "truncate": true },
+          "query": { "instruction": "retrieve", "nested": { "depth": 2 } },
+          "document": { "normalize": null }
+        }
+      }
+    },
+    {
+      "id": "retrieval-connection-rejects-unknown-discovery-protocol",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "id": "remote",
+        "name": "Remote",
+        "protocol": "openai",
+        "baseUrl": "https://embeddings.example.test",
+        "modelId": "text-embedding-3-small",
+        "queryPrefix": "",
+        "documentPrefix": "",
+        "discovery": { "protocol": "voyage" }
+      }
+    },
+    {
+      "id": "retrieval-connection-rejects-oversized-embedding-url",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "id": "remote",
+        "name": "Remote",
+        "protocol": "openai",
+        "baseUrl": "https://embeddings.example.test",
+        "embeddingUrl": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "modelId": "text-embedding-3-small",
+        "queryPrefix": "",
+        "documentPrefix": ""
+      }
+    },
+    {
+      "id": "retrieval-connection-rejects-unknown-auth-field",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "id": "remote",
+        "name": "Remote",
+        "protocol": "openai",
+        "baseUrl": "https://embeddings.example.test",
+        "modelId": "text-embedding-3-small",
+        "queryPrefix": "",
+        "documentPrefix": "",
+        "auth": {
+          "type": "bearer",
+          "headerName": "X-Api-Key",
+          "token": "secret"
+        }
+      }
+    },
+    {
+      "id": "retrieval-connection-rejects-oversized-auth-header-name",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "id": "remote",
+        "name": "Remote",
+        "protocol": "openai",
+        "baseUrl": "https://embeddings.example.test",
+        "modelId": "text-embedding-3-small",
+        "queryPrefix": "",
+        "documentPrefix": "",
+        "auth": {
+          "type": "header",
+          "headerName": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      }
+    },
+    {
+      "id": "retrieval-connection-rejects-parameter-map-over-64-keys",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "id": "remote",
+        "name": "Remote",
+        "protocol": "openai",
+        "baseUrl": "https://embeddings.example.test",
+        "modelId": "text-embedding-3-small",
+        "queryPrefix": "",
+        "documentPrefix": "",
+        "parameters": {
+          "common": {
+            "nested": {
+              "k00": 0,
+              "k01": 1,
+              "k02": 2,
+              "k03": 3,
+              "k04": 4,
+              "k05": 5,
+              "k06": 6,
+              "k07": 7,
+              "k08": 8,
+              "k09": 9,
+              "k10": 10,
+              "k11": 11,
+              "k12": 12,
+              "k13": 13,
+              "k14": 14,
+              "k15": 15,
+              "k16": 16,
+              "k17": 17,
+              "k18": 18,
+              "k19": 19,
+              "k20": 20,
+              "k21": 21,
+              "k22": 22,
+              "k23": 23,
+              "k24": 24,
+              "k25": 25,
+              "k26": 26,
+              "k27": 27,
+              "k28": 28,
+              "k29": 29,
+              "k30": 30,
+              "k31": 31,
+              "k32": 32,
+              "k33": 33,
+              "k34": 34,
+              "k35": 35,
+              "k36": 36,
+              "k37": 37,
+              "k38": 38,
+              "k39": 39,
+              "k40": 40,
+              "k41": 41,
+              "k42": 42,
+              "k43": 43,
+              "k44": 44,
+              "k45": 45,
+              "k46": 46,
+              "k47": 47,
+              "k48": 48,
+              "k49": 49,
+              "k50": 50,
+              "k51": 51,
+              "k52": 52,
+              "k53": 53,
+              "k54": 54,
+              "k55": 55,
+              "k56": 56,
+              "k57": 57,
+              "k58": 58,
+              "k59": 59,
+              "k60": 60,
+              "k61": 61,
+              "k62": 62,
+              "k63": 63,
+              "k64": 64
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "retrieval-connection-rejects-unknown-protocol",
       "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalConnection",
       "valid": false,
@@ -229,6 +822,78 @@
         "queryPrefix": "",
         "documentPrefix": "",
         "dimensions": 16385
+      }
+    },
+    {
+      "id": "encoding-identity-valid-options-key",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/EncodingIdentity",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "modelId": "qwen3-embedding:0.6b",
+        "dimensions": 1024,
+        "queryPrefix": "query: ",
+        "documentPrefix": "passage: ",
+        "encodingOptionsKey": "host-opaque-options-v1"
+      }
+    },
+    {
+      "id": "encoding-identity-rejects-empty-options-key",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/EncodingIdentity",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "modelId": "m",
+        "dimensions": 4,
+        "queryPrefix": "",
+        "documentPrefix": "",
+        "encodingOptionsKey": ""
+      }
+    },
+    {
+      "id": "encoding-identity-rejects-oversized-options-key",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/EncodingIdentity",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "modelId": "m",
+        "dimensions": 4,
+        "queryPrefix": "",
+        "documentPrefix": "",
+        "encodingOptionsKey": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "id": "retrieval-scope-topic-only",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalScope",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "libraryIds": [],
+        "sourceKinds": [],
+        "includeTopics": true
+      }
+    },
+    {
+      "id": "retrieval-scope-legacy-empty-library-with-sources-and-topics",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalScope",
+      "valid": true,
+      "admitted": true,
+      "value": {
+        "libraryIds": [],
+        "sourceKinds": ["metadata", "analysis"],
+        "includeTopics": true
+      }
+    },
+    {
+      "id": "retrieval-scope-rejects-no-selected-source",
+      "schemaRef": "schemas/retrieval.schema.json#/$defs/RetrievalScope",
+      "valid": false,
+      "admitted": false,
+      "value": {
+        "libraryIds": [],
+        "sourceKinds": [],
+        "includeTopics": false
       }
     },
     {

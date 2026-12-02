@@ -398,6 +398,7 @@ async function resolveAcpSkillResultFileFallback(args: {
   skillId: string;
   runnerJson: Record<string, unknown>;
   workspaceDir: string;
+  rootResultCreatedAt?: number;
   validator: (payload: unknown) => Promise<AcpSkillOutputValidationResult>;
 }): Promise<AcpSkillResultFileFallbackResolution>
 ```
@@ -407,9 +408,21 @@ Flow:
    result file name pattern.
 2. Search the workspace directory for matching files, excluding runner-owned
    `result/` and `.acp/` subtrees.
-3. Validate each candidate against the output schema using the provided
-   validator function.
+3. Select the newest candidate and validate it against the output schema using
+   the provided validator function. With `rootResultCreatedAt`, only consider
+   the expected root file with an mtime at or after run creation.
 4. Return the best candidate's payload with warning codes.
+
+Pi ACP retry notices are visible in the session transcript. The workflow
+candidate contains the remaining assistant content. A Pi `end_turn` with no
+candidate uses the prompt failure path after eligible file recovery. This avoids
+sending output repair requests for a turn that produced only progress updates.
+
+Explicit Connect checks the same request's workspace root for a validated final
+result before an automatic continuation prompt. A recovered Pi connection may
+remain available until the existing hard timeout when `end_turn` arrived before
+the result. Connect on that retained connection checks the file again. Applying
+a late result uses the existing serialized recovery and workflow apply path.
 
 Warning codes:
 

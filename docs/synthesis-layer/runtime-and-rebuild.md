@@ -469,13 +469,177 @@ application and routes are still under implementation.
 - Publication is source-group atomic. A group stays unavailable while its
   replacement is incomplete, expected absence is a coverage gap rather than a
   failure, and unreadable or unencodable existing content blocks publication.
-- Cleanup after publication is a required tail with its own issue; its failure
-  never revokes a successful index.
+- An unreadable Topic in the selected scope fails the maintenance operation.
+  The failure receipt and debug trace carry a stable reason such as
+  `canonical_snapshot_incomplete` or `canonical_hash_mismatch`.
+- Accepted build, rebuild and update can run across the former whole-operation
+  deadline. The public maintenance owner admits one retrieval operation per
+  data root. Individual source reads and embedding batches retain independent
+  deadlines and timed-out steps have separate receipt diagnostics.
+- An in-flight document batch observes cancellation while waiting for the Host.
+  Canceling the wait closes the reverse Host connection and stops the provider
+  request or its retry delay. A retry reuses completed source groups.
+- Cleanup and Discovery use a separate post-publication budget. Their failure
+  records a tail issue and preserves the successful index.
 - Startup, queries, and Home reads never scan sources, encode missing content,
   or resume maintenance. Startup reconciliation keeps the existing
   continuation-required and external-effect-unknown classification and
   dispatches nothing.
 
-The Host embedding provider, preferences, credentials, and the two
-sidecar-to-Host embedding capabilities are implemented; the index application
-and its routes are not, so acceptance for this section stays open.
+### Foreground retrieval budgets
+
+The operation manifest supplies the outer budget for Library, Evidence and
+Topic search, dedicated semantic search, and similarity. Encoding, exact
+scoring and source verification have independent budgets of 90, 30 and
+30 seconds within a five-minute foreground limit, including admission. Transport
+grace and result projection use the remaining time. Mixed searches run bounded lexical work alongside
+vector ranking. A timed-out phase preserves verified hits and reports reduced
+coverage. Semantic context resolves the referenced passage and its immediate
+neighbors within the same source and published version. It uses the source
+verification budget and can retry a transient transport failure once within
+the same request deadline. It can run while another query is waiting for an
+embedding.
+
+Vector scoring reads only the ready groups in the requested scope. A mixed
+search can exhaust its lexical scan budget while vector coverage remains
+complete. When a transport failure leads Library search to return lexical
+results, the vector coverage includes the classified failure reason when
+available. A stale retrieval group reports `source_changed`. Result caps and
+the state of the citation graph and reference-sidecar caches are tracked
+independently.
+
+The Broker validates indexed matches using their current source version and
+UTF-16 range. Long sources use bounded range reads, including on continuation.
+
+### Host Embedding Configuration
+
+The Host owns connection configuration, endpoint resolution, discovery,
+credentials, file reads and embedding HTTP. The sidecar receives only bounded
+text, vectors and an encoding identity. Existing OpenAI-compatible and Ollama
+connections keep their `baseUrl`, raw model ID, prefix and dimension behavior;
+the new flat optional fields on a connection are `embeddingUrl`, `discovery`,
+`auth` and common/query/document `parameters`. The new optional fields do not
+replace the stored compatibility fields. Parameter JSON is nonsecret request
+configuration; authentication credentials remain in the separate encrypted
+credential value. Preview, save and discovery use the same unsaved draft;
+discovery needs neither a saved connection nor a model ID.
+
+The endpoint resolver accepts a service root, API root or complete endpoint and
+preserves proxy path prefixes and query parameters. A complete endpoint is not
+suffixed a second time, known API roots receive only the protocol tail, and all
+other roots receive the protocol's canonical API path. URL userinfo, fragments
+and credential-looking query keys are rejected. An explicit discovery override
+can select another supported catalog URL or disable discovery with `none`.
+Ollama embedding requests use `/api/embed`; a failed request is not retried by
+an automatic legacy `/api/embeddings` route. The embedding URL is derived
+automatically from the protocol, base URL and model. A manual override is
+retained, and clearing it restores automatic derivation.
+
+| Protocol | Embedding request | Discovery |
+| --- | --- | --- |
+| OpenAI-compatible | `model` + `input`, float output | `GET /models` |
+| Ollama | `model` + `input`, no truncation | `GET /api/tags`, then selected `POST /api/show` |
+| TEI | `inputs`, no truncation | `GET /info` |
+| Cohere | `model` + `texts`, float output, no truncation | `GET /v1/models` filtered for embedding |
+| Voyage | `model` + `input`, float output, no truncation | manual model entry |
+| Gemini | per-input content and task type | `GET /models` with page/capability filtering |
+
+Authentication is `none`, bearer, or one validated custom header. Credentials
+remain encrypted and separate from the connection snapshot. Protocol adapters
+own native envelope, body and response parsing; common parameters are merged
+before purpose parameters, and user parameters cannot override model, input,
+dimension, output-format or truncation ownership. Ollama `truncate: false`,
+Cohere `truncate: "NONE"`, Voyage `truncation: false`, and equivalent protocol
+fields prevent silent query shortening.
+
+Requests are split serially at protocol capacity under one operation deadline.
+The current adapter capacities are 256 inputs for OpenAI-compatible, Ollama and
+TEI, 96 for Cohere, 128 for Voyage, and 100 for Gemini. Queries try each selected
+compatible service once. Each protocol-sized document segment has at most three
+total attempts including fallback, and retry delays consume the same deadline.
+Authentication, model and configuration failures are not retried on the same
+service. Every native response must produce one associated vector per input;
+every coordinate must round-trip as a finite float32 value at the expected
+dimension and the vector norm must be nonzero. Vectors are held until every
+split segment succeeds, so a failed segment returns no successful prefix.
+
+`EncodingIdentity` keeps its model, actual dimension, query prefix and document
+prefix and may add `encodingOptionsKey`. The key is a canonical JSON hash of the
+effective query/document parameter pair, including protocol purpose defaults and
+common parameters, after adapter-owned fields are excluded. Endpoint,
+credential, connection name and discovery do not enter the identity. When the
+effective option pair is empty, OpenAI-compatible and Ollama identities keep the
+legacy four-field form and omit the key. Rust accepts an optional key and omits
+it when absent; no SQL migration is required, but the Host and sidecar contract
+must ship together.
+
+Connection-test invalidation uses a separate request-configuration key rather
+than `encodingOptionsKey`. It hashes request-affecting saved configuration,
+including endpoint and authentication, with the encrypted credential revision.
+Display identity and discovery-only fields are excluded. A changed endpoint or
+credential therefore invalidates a prior test without changing a compatible
+index identity. An older probe for the same request configuration cannot
+overwrite a newer successful result.
+
+Model discovery is explicit and draft-scoped. It can use an unsaved connection
+draft and a credential entered for that draft. OpenAI, Ollama, TEI, Cohere and
+Gemini expose only catalog-returned identifiers and do not guess unreturned
+models. One shared 15-second budget allows at most 20 pages and 1,000 unique
+entries; completed rows remain as an explicit partial result when a later page,
+deadline, cancellation or bound is reached. Discovery keeps the current model ID
+when it remains in the usable candidate list and otherwise selects the first
+candidate. Failure or zero usable candidates leaves the model input unchanged.
+Canceled, dropped or late responses cannot update the current or another draft.
+Failures expose fixed diagnostics without raw response bodies or credentials.
+Voyage, Jina and Azure deployment names remain manual. An Ollama `show`
+dimensional hint is information only; it does not populate the requested output
+dimension. The actual dimension is established by an explicit synthetic probe.
+
+Plain save persists the draft without a network request. Save-and-test validates
+the draft, saves the supplied encrypted credential, then saves the nonsecret
+configuration before launching fixed synthetic query and document probes. A
+failed probe leaves the configuration saved and marks it saved but unverified.
+Success records the request-configuration key and credential revision, and a
+change to either invalidates old success. Late responses are discarded by
+owner/version. Fallback services are filtered by the full effective encoding
+identity before primary/fallback order is applied. The complete draft and
+selection are validated before either mutation; a persistence failure restores
+the previous configuration and encrypted credential and does not start the
+probe. The focused regression covers that rollback. Writes for different
+connections are serialized so one save cannot lose another connection's
+credential-list entry; their probes remain outside that write queue and may
+overlap when they use different endpoints.
+
+The explicit test reserves its endpoint while it measures the first query, a
+warm query, two pairs of simultaneous requests and an eight-document batch.
+The suggested upper bounds are 15, 2, 4 and 8 seconds respectively. Slow
+responses or an unsuccessful pair produce a visible performance warning.
+Connection aliases share HTTP capacity. Runtime encoding starts with one slot
+and may use two after a successful capacity test. A busy endpoint returns to
+serial operation for a minute and honors service wait hints. Foreground
+queries take precedence between document batches, with a waiting document
+admitted after three queries. Canceling a queued request prevents dispatch.
+
+The preset catalog contains six protocol service templates, the LM Studio,
+vLLM, Xinference, Azure OpenAI and Jina provider presets, and local templates
+for `qwen3-embedding:0.6b` and `qwen3-embedding:4b`. The selector displays a
+preset only for a complete normalized match of its non-secret connection
+configuration; changing a matched parameter displays Custom. Connection names,
+credentials and primary/fallback routing are excluded from matching. Presets
+fill a new unsaved draft only and start no request, save, primary/fallback
+selection, enable, test, activation or index work.
+
+Before a Workbench retrieval RPC is sent, it waits for the production owner
+within the existing operation budget. This wait may start the owner
+idempotently and does not trigger sidecar recovery. A maintenance request that
+has already been sent is not replayed automatically; readiness waiting does not
+bypass manual recovery.
+
+Current configuration UI and packaging validation is recorded in
+[Embedding Preferences](workbench-ui.md#embedding-preferences). The seven-platform
+sidecar and Host Bridge CLI, Windows ACP bridge and dev content package have
+current freshness evidence. Earlier provider, repository and controlled HTTP
+validation is retained in the
+[archived change](../../openspec/changes/archive/2026-11-16-improve-synthesis-embedding-configuration/validation.md).
+Live provider endpoints and the complete retrieval acceptance aggregate remain
+unverified.

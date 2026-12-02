@@ -142,6 +142,102 @@ fn placeholders(count: usize) -> String {
 }
 
 impl Repository {
+    pub fn browse_retrieval_items(
+        &self,
+        publication: &str,
+        library: Option<u64>,
+        kind: Option<&str>,
+        status: Option<&str>,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let mut stmt = self.connection()?.prepare(
+            "WITH matched AS (
+               SELECT item_identity, library_id, min(json_extract(source_json,'$.topicId')) topic,
+                 count(*) groups_count, CASE
+                   WHEN max(status='failed') THEN 'failed'
+                   WHEN max(status='missing') THEN 'missing'
+                   WHEN max(status='suspended') THEN 'suspended'
+                   ELSE 'ready' END status
+               FROM synt_retrieval_group WHERE publication_id=?1 AND item_identity>?5
+                 AND (?2 IS NULL OR library_id=?2) AND (?3 IS NULL OR json_extract(source_json,'$.kind')=?3)
+                 AND (?4 IS NULL OR status=?4) GROUP BY item_identity ORDER BY item_identity LIMIT ?6)
+             SELECT item_identity,topic,groups_count,status,(SELECT count(*) FROM synt_retrieval_fragment f
+               JOIN synt_retrieval_group g ON g.publication_id=f.publication_id AND g.group_id=f.group_id
+               WHERE f.publication_id=?1 AND f.item_identity=matched.item_identity
+                 AND (?3 IS NULL OR json_extract(g.source_json,'$.kind')=?3) AND (?4 IS NULL OR g.status=?4)),
+                 coalesce(nullif(substr(t.title,1,2048),''),topic,item_identity)
+             FROM matched LEFT JOIN synt_topic_application_state t ON t.topic_id=matched.topic ORDER BY item_identity").map_err(map_sqlite_error)?;
+        stmt.query_map(rusqlite::params![publication,library.map(|id|id as i64),kind,status,after,limit as i64], |r| {
+            let identity: String = r.get(0)?;
+            let topic: Option<String> = r.get(1)?;
+            let mut row = serde_json::json!({"identity":identity,"title":r.get::<_,String>(5)?,
+                "sourceCount":r.get::<_,i64>(2)?,"status":r.get::<_,String>(3)?,"fragmentCount":r.get::<_,i64>(4)?});
+            if let Some(topic)=topic {row["topicId"]=topic.into();}
+            Ok(row)
+        }).map_err(map_sqlite_error)?.collect::<Result<Vec<_>,_>>().map_err(map_sqlite_error)
+    }
+
+    pub fn browse_retrieval_fragments(
+        &self,
+        publication: &str,
+        identity: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, String, String, i64, i64)>, String> {
+        let mut stmt=self.connection()?.prepare("SELECT fragment_id,source_json,source_version,range_start,range_end
+            FROM synt_retrieval_fragment WHERE publication_id=?1 AND item_identity=?2 AND fragment_id>?3
+            ORDER BY fragment_id LIMIT ?4").map_err(map_sqlite_error)?;
+        stmt.query_map(
+            rusqlite::params![publication, identity, after, limit as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .map_err(map_sqlite_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_sqlite_error)
+    }
+
+    /// Read citation locations only. Neighbor selection uses source offsets,
+    /// since fragment identifiers do not sort numerically.
+    pub fn retrieval_context_locations(
+        &self,
+        publication: &str,
+        identity: &str,
+        fragment: &str,
+        version: &str,
+    ) -> Result<Vec<(String, String, String)>, String> {
+        let mut stmt = self.connection()?.prepare(
+            "WITH hit AS MATERIALIZED (
+               SELECT f.publication_id,f.group_id,f.fragment_id,f.range_start FROM synt_retrieval_fragment f
+               JOIN synt_retrieval_group g USING (publication_id,group_id)
+               WHERE f.publication_id=?1 AND f.item_identity=?2 AND f.fragment_id=?3
+                 AND f.source_version=?4 AND g.source_version=?4 AND g.status='ready'
+             ), chosen AS MATERIALIZED (
+               SELECT publication_id,fragment_id FROM hit
+               UNION ALL
+               SELECT publication_id,(SELECT fragment_id FROM synt_retrieval_fragment
+                 WHERE publication_id=?1 AND item_identity=?2 AND group_id=hit.group_id AND source_version=?4
+                   AND range_start<hit.range_start ORDER BY range_start DESC,fragment_id LIMIT 1)
+               FROM hit
+               UNION ALL
+               SELECT publication_id,(SELECT fragment_id FROM synt_retrieval_fragment
+                 WHERE publication_id=?1 AND item_identity=?2 AND group_id=hit.group_id AND source_version=?4
+                   AND range_start>hit.range_start ORDER BY range_start,fragment_id LIMIT 1)
+               FROM hit
+             )
+             SELECT f.fragment_id,f.source_json,f.location_json FROM chosen
+             JOIN synt_retrieval_fragment f USING (publication_id,fragment_id)
+             ORDER BY f.range_start,f.fragment_id"
+        ).map_err(map_sqlite_error)?;
+        stmt.query_map(
+            rusqlite::params![publication, identity, fragment, version],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(map_sqlite_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_sqlite_error)
+    }
+
     pub fn get_retrieval_state(&self) -> Result<Option<RetrievalStateRecord>, String> {
         self.connection()?
             .query_row(
@@ -556,23 +652,54 @@ impl Repository {
         publication_id: &str,
         item_identities: &[String],
     ) -> Result<Vec<RetrievalFragmentRecord>, String> {
+        self.read_retrieval_fragments_for_items(publication_id, item_identities, None)
+    }
+
+    pub fn list_scoring_fragments(
+        &self,
+        publication_id: &str,
+        item_identities: &[String],
+        scoped_group_ids: &[&str],
+    ) -> Result<Vec<RetrievalFragmentRecord>, String> {
+        if scoped_group_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let group_ids =
+            serde_json::to_string(scoped_group_ids).map_err(|_| "invalid_retrieval_group")?;
+        self.read_retrieval_fragments_for_items(publication_id, item_identities, Some(&group_ids))
+    }
+
+    fn read_retrieval_fragments_for_items(
+        &self,
+        publication_id: &str,
+        item_identities: &[String],
+        scoped_group_ids: Option<&str>,
+    ) -> Result<Vec<RetrievalFragmentRecord>, String> {
         if item_identities.len() > RETRIEVAL_MAX_SCOPED_IDS {
             return Err("retrieval_scope_limit_exceeded".into());
         }
         if item_identities.is_empty() {
             return Ok(Vec::new());
         }
+        let groups = if scoped_group_ids.is_some() {
+            "AND group_id IN (SELECT value FROM json_each(?2))"
+        } else {
+            ""
+        };
         let sql = format!(
             "SELECT publication_id,group_id,fragment_id,item_identity,library_id,
                     source_json,source_version,range_start,range_end,location_json,vector
              FROM synt_retrieval_fragment
-             WHERE publication_id=?1 AND item_identity IN ({})
+             WHERE publication_id=?1 {groups} AND item_identity IN ({})
              ORDER BY fragment_id ASC",
             placeholders(item_identities.len())
         );
         let mut statement = self.connection()?.prepare(&sql).map_err(map_sqlite_error)?;
-        let mut bindings: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(item_identities.len() + 1);
+        let mut bindings: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(item_identities.len() + 2);
         bindings.push(&publication_id);
+        if let Some(ref group_ids) = scoped_group_ids {
+            bindings.push(group_ids);
+        }
         for identity in item_identities {
             bindings.push(identity);
         }

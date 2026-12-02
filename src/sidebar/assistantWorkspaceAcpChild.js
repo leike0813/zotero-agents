@@ -28,6 +28,7 @@ import {
   ASSISTANT_WORKSPACE_PUBLICATION_SCHEMA,
   ASSISTANT_WORKSPACE_TRANSCRIPT_DELTA_KEYS,
   ASSISTANT_WORKSPACE_TRANSCRIPT_SNAPSHOT_KEYS,
+  assistantWorkspacePublicationPayloadKeys,
   isAssistantReplySubmission,
 } from "../shared/assistantWireContract.js";
 import { parseAssistantPendingInteraction } from "../shared/assistantInteractionContract.js";
@@ -97,7 +98,10 @@ function validPublicationPayload(publication) {
   if (
     !hasExactKeys(
       payload,
-      publicationPayloadKeys[publication.publicationKind] || [],
+      assistantWorkspacePublicationPayloadKeys(
+        publication.publicationKind,
+        payload,
+      ),
     )
   ) {
     return false;
@@ -1074,6 +1078,7 @@ function applyOwnerNavigationUiTransition(ui, ownerChanged, nextOwner) {
   ui.contextDrawerOpen = false;
   ui.detailsDrawerOpen = false;
   ui.permissionRequestOpen = false;
+  ui.elicitationDrawer = null;
   return true;
 }
 
@@ -1216,6 +1221,7 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
     contextDrawerOpen: false,
     detailsDrawerOpen: false,
     permissionRequestOpen: false,
+    elicitationDrawer: null,
     completedCollapsed: true,
     queuedCollapsed: true,
     runningCollapsed: false,
@@ -1717,6 +1723,14 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
       renderPanel();
       return;
     }
+    if (action === "open-elicitation") {
+      const id = snapshot.selection?.control?.elicitation?.id;
+      if (id && selectedOwner(snapshot) && source !== "skillrunner") {
+        ui.elicitationDrawer ||= { id, pending: false, failed: false };
+        renderPanel();
+      }
+      return;
+    }
     if (action === "toggle-drawer-section") {
       if (text(payload.sectionId) === "running") {
         ui.runningCollapsed = !ui.runningCollapsed;
@@ -1784,6 +1798,27 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
       fail("invalid-action-route");
       return;
     }
+    if (action === "resolve-elicitation") {
+      const drawer = ui.elicitationDrawer;
+      if (
+        !drawer ||
+        drawer.pending ||
+        drawer.id !== routed.payload.elicitationId ||
+        drawer.id !== snapshot.selection?.control?.elicitation?.id
+      ) {
+        return;
+      }
+      drawer.pending = true;
+      drawer.failed = false;
+      renderPanel();
+      sendAction(action, routed.payload, routed.owner, undefined, (result) => {
+        if (ui.elicitationDrawer !== drawer || result?.ok !== false) return;
+        drawer.pending = false;
+        drawer.failed = true;
+        renderPanel();
+      });
+      return;
+    }
     const replying = [
       "send-prompt",
       "reply-run",
@@ -1797,7 +1832,13 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
       return;
     }
     const owner = routed.owner;
-    if (activeReply(owner)) return;
+    if (activeReply(owner)) {
+      // ACP reverse requests can arrive before the prompt action settles.
+      if (action === "resolve-permission" && source !== "skillrunner") {
+        sendAction(action, routed.payload, owner);
+      }
+      return;
+    }
     const auth =
       snapshot.selection &&
       snapshot.selection.control &&
@@ -1902,9 +1943,15 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
     if (!permission) {
       ui.permissionRequestOpen = false;
     }
+    if (
+      ui.elicitationDrawer?.id !== snapshot.selection?.control?.elicitation?.id
+    ) {
+      ui.elicitationDrawer = null;
+    }
     const panel = model.projectAssistantWorkspacePanel(snapshot, ui, labels);
     const pendingReply = activeReply(selectedOwner(snapshot));
     if (pendingReply) {
+      const acpPermission = source !== "skillrunner" && Boolean(permission);
       if (pendingReply.auth && panel.interaction?.auth) {
         panel.interaction = Object.assign({}, panel.interaction, {
           actions: [],
@@ -1912,12 +1959,17 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
             actionPending: true,
           }),
         });
-      } else
+      } else if (
+        !acpPermission &&
+        !panel.interaction?.elicitationAvailable &&
+        !panel.interaction?.authenticationMethods?.length
+      ) {
         panel.interaction = {
           kind: "notice",
           message:
             text(labels?.assistantPanel?.reply?.submitting) || "Submitting…",
         };
+      }
       panel.reply = Object.assign({}, panel.reply, {
         enabled: false,
         inputEnabled: false,
@@ -1925,9 +1977,7 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         submitLabel:
           text(labels?.assistantPanel?.reply?.submitting) || "Submitting…",
       });
-      panel.drawers = Object.assign({}, panel.drawers, {
-        permissionRequestOpen: false,
-      });
+      if (!acpPermission) panel.drawers.permissionRequestOpen = false;
     }
     renderChromePanel(panel, {
       managed: true,

@@ -444,6 +444,18 @@
       }
     },
     {
+      "id": "evidence-sources-retrieval-scan",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceSourcesRequest",
+      "valid": true,
+      "value": {
+        "scope": { "libraryIds": [1] },
+        "sourceKinds": ["metadata", "fulltext"],
+        "scanMode": "retrieval",
+        "limit": 100,
+        "cursor": "catalog-cursor"
+      }
+    },
+    {
       "id": "evidence-sources-duplicate-kinds-are-accepted",
       "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceSourcesRequest",
       "valid": true,
@@ -477,7 +489,18 @@
             },
             "sourceVersion": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "format": "markdown",
-            "contentLength": 42
+            "contentLength": 262145
+          },
+          {
+            "itemRef": { "libraryId": 1, "key": "ABCD1234" },
+            "source": {
+              "kind": "analysis",
+              "artifactType": "citation-analysis",
+              "noteRef": { "libraryId": 1, "key": "NOTE0001" }
+            },
+            "sourceVersion": "source-v1",
+            "format": "text",
+            "contentLength": 1048576
           }
         ],
         "nextCursor": null,
@@ -922,6 +945,15 @@
           "libraryIds": [1]
         },
         "sourceKinds": ["attachment"]
+      }
+    },
+    {
+      "id": "evidence-sources-request-unknown-scan-mode",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceSourcesRequest",
+      "valid": false,
+      "value": {
+        "scope": { "libraryIds": [1] },
+        "scanMode": "unbounded"
       }
     },
     {
@@ -1770,6 +1802,22 @@
       }
     },
     {
+      "id": "shared-reverse-host-LiteratureQuality-v2-positive",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/LiteratureQuality",
+      "valid": true,
+      "value": {
+        "status": "available",
+        "schema": "literature_score.v2",
+        "rubric_id": "default.v1",
+        "overall_score": 62,
+        "confidence": 0.8,
+        "confidence_adjusted_score": 58,
+        "quality_prior": 0.596,
+        "payload_hash": "sha256:synthetic-v2-score",
+        "diagnostics": []
+      }
+    },
+    {
       "id": "shared-reverse-host-LibraryArtifactsScanPageRequest-0-positive",
       "schemaRef": "schemas/reverse-host.schema.json#/$defs/LibraryArtifactsScanPageRequest",
       "valid": true,
@@ -2427,6 +2475,81 @@
             "end": 1
           }
         }
+      }
+    },
+    {
+      "id": "long-markdown-read-final-range",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceReadRequest",
+      "valid": true,
+      "value": {
+        "scope": { "libraryIds": [1] },
+        "descriptor": {
+          "itemRef": { "libraryId": 1, "key": "SYN00001" },
+          "source": {
+            "kind": "fulltext",
+            "attachmentRef": { "libraryId": 1, "key": "SYN00002" }
+          },
+          "sourceVersion": "v1",
+          "format": "markdown",
+          "contentLength": 8388608
+        },
+        "location": {
+          "unit": "paragraph",
+          "field": null,
+          "range": { "start": 8388605, "end": 8388608 }
+        }
+      }
+    },
+    {
+      "id": "oversized-metadata-descriptor",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceDescriptor",
+      "valid": false,
+      "value": {
+        "itemRef": { "libraryId": 1, "key": "SYN00001" },
+        "source": { "kind": "metadata", "field": "title" },
+        "sourceVersion": "v1",
+        "format": "text",
+        "contentLength": 262145
+      }
+    },
+    {
+      "id": "large-analysis-evidence-read-request",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceReadRequest",
+      "valid": true,
+      "value": {
+        "scope": { "libraryIds": [1] },
+        "descriptor": {
+          "itemRef": { "libraryId": 1, "key": "SYN00001" },
+          "source": {
+            "kind": "analysis",
+            "artifactType": "citation-analysis",
+            "noteRef": { "libraryId": 1, "key": "SYN00002" }
+          },
+          "sourceVersion": "v1",
+          "format": "text",
+          "contentLength": 1048576
+        },
+        "location": {
+          "unit": "analysis_field",
+          "field": "$",
+          "range": { "start": 983040, "end": 1048576 }
+        }
+      }
+    },
+    {
+      "id": "oversized-analysis-descriptor",
+      "schemaRef": "schemas/reverse-host.schema.json#/$defs/EvidenceDescriptor",
+      "valid": false,
+      "value": {
+        "itemRef": { "libraryId": 1, "key": "SYN00001" },
+        "source": {
+          "kind": "analysis",
+          "artifactType": "citation-analysis",
+          "noteRef": { "libraryId": 1, "key": "SYN00002" }
+        },
+        "sourceVersion": "v1",
+        "format": "text",
+        "contentLength": 1048577
       }
     },
     {

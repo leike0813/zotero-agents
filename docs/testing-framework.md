@@ -25,6 +25,14 @@
 常规 gate 固定 offline 并清除继承的 live、gold、resume、grep 和 family 过滤，
 不需要模型或 MinerU token。专项压力测试、真实服务取证和发布操作保持独立。
 
+Windows 上从实际启动测试的终端确认 `cargo`、Info-ZIP 的 `zip` 和
+`sqlite3` 可由 Node 子进程找到。浏览器用例使用
+`npm exec -- playwright install chromium` 准备 Chromium。若 npm
+注入了 `CI=true`，在该终端设置 `$env:CI = "false"` 后先运行
+`npm run test:zotero:core`，确认隔离的 Zotero 宿主能启动并执行用例。
+在 Windows 上串行运行 Synthesis native stage1 和 Zotero E2E。两者共用
+本地 sidecar 构建输出，运行中的可执行文件会阻止 Cargo 替换它。
+
 ### 完整测试报告
 
 每次 `npm test` 或 `npm run test:deep` 的证据保存在 `artifacts/test-diagnostics/npm-test/<时间戳-pid>/`，
@@ -99,6 +107,12 @@ scaffold 递归发现这些目录中的测试。没有聚合 suite、文件白�
 System E2E 是行为证据分类，不由目录名决定。真实 Zotero + 生产插件（Synthesis 场景还包括当前源码真实 sidecar）的 public path 才是 System E2E；替换了承载风险的 seam 时属于 Contract Integration。`e2e` 域持有项目级 catalog suite，但其它域的 public-path 测试可继续提供 System E2E 证据。
 
 `tests/zotero/setup.test.ts` 是唯一宿主 setup，统一安装 grep、失败诊断、后台清理、对象清理、泄漏摘要和性能摘要。
+
+Synthesis 恢复后的导出由三处既有测试共同保护：`228` 通过 owner 的公开接口验证自动恢复先于下一次调用、初始化期间实例更换、失败及关闭；`229` 使用真实 Rust、生产 Reverse Host handlers/broker/HTTP 和内容 transfer，检查交付 manifest 与文件；`302` 的 SL-01 在真实 Zotero 中通过默认 Bridge 导出合成受管材料。discovery 探针可以确认新进程健康，但不能证明默认生产客户端与嵌套 transfer 已切换连接。
+
+SL-01 经已加载插件的公开 preferences event 获取 Bridge，CLI 使用该端点及用例私有的连接配置。各测试 bundle 可启动独立 Bridge 并更新全局 CLI 配置，恢复验收始终连接持有生产 supervisor 的插件实例。
+
+这次遗漏发生在组合边界：原 owner 测试显式触发 recovery，native 导出测试手写 delivery，实机恢复只使用 discovery 创建的客户端。各部分通过仍可能留下缓存旧连接的默认导出回调。回归必须保留这些边界上的生产实现；增加同一路径的普通多篇导出用例不能覆盖该故障。审计测试同时断言安全原因码透传及敏感值剔除，避免把原因丢失固化为预期行为。
 
 ## 归属规则
 

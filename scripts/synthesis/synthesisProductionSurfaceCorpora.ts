@@ -61,9 +61,9 @@ export const SYNTHESIS_PRODUCTION_SURFACES = [
   {
     id: "topic-workbench",
     schema: "synthesis-topic-workbench-surface-parity.v1",
-    operations: 28,
+    operations: 31,
     operationFingerprint:
-      "3f08e5aae72c9a9c9c9c083a720d1cc3c10b2675b1e16b8d3869f215c4cf44a6",
+      "1b57e1ba7ff650f5d1c00c0b4d9dd4f3e3e6f53fd950614270a5a2d3014c3110",
     corpusPath:
       "packages/synthesis-contracts/contract-set/synthesis-topic-workbench-surface-v1/corpus.json",
     evidencePath:

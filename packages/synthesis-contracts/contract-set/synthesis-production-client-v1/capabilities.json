@@ -1,7 +1,7 @@
 {
   "schema": "synthesis-production-client-capabilities.v1",
   "canonicalization": "sorted-newline-terminated",
-  "fingerprintSha256": "2653d9409373b60ff28b571a275bd24000e9df522ba8ea3fa53f706400c6486a",
+  "fingerprintSha256": "560eb6591c3c41ecee04736c723e096959136e8f38d784080321fff99bddbfc2",
   "capabilities": [
     "client.searchTopics",
     "client.searchEvidence",
@@ -116,6 +116,9 @@
     "client.updateRetrievalIndex",
     "client.cleanupRetrievalIndex",
     "client.recommendSimilarPapers",
+    "client.exploreRetrievalIndex",
+    "client.searchSemanticEvidence",
+    "client.readSemanticContext",
     "client.invalidateRetrievalSources"
   ]
 }

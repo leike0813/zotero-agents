@@ -115,6 +115,19 @@ export const ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS: Record<
   ],
 };
 
+export function assistantWorkspacePublicationPayloadKeys(
+  kind: string,
+  payload: unknown,
+): readonly string[] {
+  const keys = ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS[kind] || [];
+  return kind === "owner-control" &&
+    payload &&
+    typeof payload === "object" &&
+    Object.prototype.hasOwnProperty.call(payload, "elicitation")
+    ? [...keys, "elicitation"]
+    : keys;
+}
+
 export const ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS: readonly string[] = [
   "requestId",
   "approvalKind",

@@ -2830,6 +2830,120 @@ describe("workflow execution seams", function () {
     );
   });
 
+  it("uses safe preparation error messaging when input planning throws unexpectedly", async function () {
+    const alerts: string[] = [];
+    const logs: Array<{ stage?: string; details?: unknown }> = [];
+    const workflow = {
+      manifest: {
+        id: "seam-planning-error",
+        label: "Seam Planning Error",
+        provider: "pass-through",
+        trigger: { requiresSelection: true },
+        request: { kind: "skillrunner.job.v1" },
+        hooks: { applyResult: "hooks/applyResult.js" },
+      },
+    } as any;
+
+    const result = await runWorkflowPreparationSeam(
+      {
+        win: {
+          ZoteroPane: {
+            getSelectedItems: () => [{ id: 1 }],
+          },
+        } as unknown as _ZoteroTypes.MainWindow,
+        workflow,
+        messageFormatter: createLocalizedMessageFormatter(),
+        selectionContextOverride: makeCanonicalSelectionContext(),
+      },
+      {
+        planWorkflowExecutionUnits: (async () => {
+          throw new Error("raw input planning secret");
+        }) as any,
+        resolveWorkflowExecutionContext: (async () => ({})) as any,
+        buildSkillRunnerHostBridgeEnv: async () => ({ ok: true, env: {} }),
+        alertWindow: (_win, message) => {
+          alerts.push(message);
+        },
+        appendRuntimeLog: (entry) => {
+          logs.push(entry);
+        },
+      },
+    );
+
+    assert.equal(result.status, "halted");
+    assert.isTrue(
+      alerts.some((message) =>
+        /Unable to check workflow inputs|无法检查工作流输入/.test(message),
+      ),
+      `missing safe preparation alert: ${JSON.stringify(alerts)}`,
+    );
+    assert.isFalse(
+      alerts.some((message) => message.includes("raw input planning secret")),
+      `preparation alert leaked raw exception: ${JSON.stringify(alerts)}`,
+    );
+    const failureLog = logs.find((entry) => entry.stage === "build-requests-failed");
+    assert.isOk(failureLog);
+    assert.include(JSON.stringify(failureLog!.details), "raw input planning secret");
+  });
+
+  it("uses safe preparation error messaging when execution context resolution throws unexpectedly", async function () {
+    const alerts: string[] = [];
+    const logs: Array<{ stage?: string; details?: unknown }> = [];
+    const workflow = {
+      manifest: {
+        id: "seam-context-error",
+        label: "Seam Context Error",
+        provider: "pass-through",
+        trigger: { requiresSelection: true },
+        request: { kind: "skillrunner.job.v1" },
+        hooks: { applyResult: "hooks/applyResult.js" },
+      },
+    } as any;
+
+    const result = await runWorkflowPreparationSeam(
+      {
+        win: {
+          ZoteroPane: {
+            getSelectedItems: () => [{ id: 1 }],
+          },
+        } as unknown as _ZoteroTypes.MainWindow,
+        workflow,
+        messageFormatter: createLocalizedMessageFormatter(),
+        selectionContextOverride: makeCanonicalSelectionContext(),
+      },
+      {
+        planWorkflowExecutionUnits: planSingleWorkflowUnit as any,
+        resolveWorkflowExecutionContext: (async () => {
+          throw new Error("raw execution context secret");
+        }) as any,
+        buildSkillRunnerHostBridgeEnv: async () => ({ ok: true, env: {} }),
+        alertWindow: (_win, message) => {
+          alerts.push(message);
+        },
+        appendRuntimeLog: (entry) => {
+          logs.push(entry);
+        },
+      },
+    );
+
+    assert.equal(result.status, "halted");
+    assert.isTrue(
+      alerts.some((message) =>
+        /Unable to check workflow inputs|无法检查工作流输入/.test(message),
+      ),
+      `missing safe preparation alert: ${JSON.stringify(alerts)}`,
+    );
+    assert.isFalse(
+      alerts.some((message) => message.includes("raw execution context secret")),
+      `preparation alert leaked raw exception: ${JSON.stringify(alerts)}`,
+    );
+    const failureLog = logs.find(
+      (entry) => entry.stage === "execution-context-failed",
+    );
+    assert.isOk(failureLog);
+    assert.include(JSON.stringify(failureLog!.details), "raw execution context secret");
+  });
+
   it("keeps mixed success/failure summary parity after seam refactor", async function () {
     const root = await createWorkflowRoot({
       id: "seam-mixed-outcomes",

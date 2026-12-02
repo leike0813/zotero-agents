@@ -28,7 +28,11 @@ import type {
 } from "./contracts";
 import type { WorkflowScopedSelectionContext } from "../../workflows/workflowInputPlanning";
 import { alertWindow } from "./feedbackSeam";
-import { localizeWorkflowText } from "./messageFormatter";
+import {
+  buildWorkflowCannotRunMessage,
+  buildWorkflowInputCheckFailureMessage,
+  localizeWorkflowText,
+} from "./messageFormatter";
 import { shouldShowWorkflowNotifications } from "./feedbackPolicy";
 import { canWorkflowRunWithoutSelection } from "../../workflows/triggerPolicy";
 import {
@@ -573,14 +577,10 @@ export async function runWorkflowPreparationSeam(
     ) {
       resolved.alertWindow(
         args.win,
-        localizeWorkflowText(
-          "workflow-execute-cannot-run",
-          `Workflow ${workflowLabel} cannot run: ${reason}`,
-          {
-            workflowLabel,
-            reason,
-          },
-        ),
+        buildWorkflowCannotRunMessage({
+          workflowLabel,
+          reason: buildWorkflowInputCheckFailureMessage(),
+        }),
       );
     }
     return {
@@ -654,14 +654,10 @@ export async function runWorkflowPreparationSeam(
     ) {
       resolved.alertWindow(
         args.win,
-        localizeWorkflowText(
-          "workflow-execute-cannot-run",
-          `Workflow ${workflowLabel} cannot run: ${reason}`,
-          {
-            workflowLabel,
-            reason,
-          },
-        ),
+        buildWorkflowCannotRunMessage({
+          workflowLabel,
+          reason: buildWorkflowInputCheckFailureMessage(),
+        }),
       );
     }
     return {

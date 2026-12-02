@@ -1,5 +1,33 @@
 # Zotero E2E 测试
 
+运行 `ZOTERO_TEST_GREP='System E2E runner foundation|retrieval-semantic-search-01' npm run test:zotero:e2e` 可验证工作台语义搜索。用例在隔离库中创建三篇含 Markdown 全文的中文论文、一份受管分析笔记和一个主题，通过工作台发布四类来源，重开页面后检索并打开论文和主题。回环嵌入服务为同义问句延迟 11.5 秒，另以 HTTP 401 验证错误码能传到页面。ACP Chat 使用现有受控 ACP fixture 和真实 Chat prompt；fixture 从 ACP Chat 注入的 Host Bridge profile/token 对本机 MCP `/mcp` 执行真实 `tools/call`，并按 1/3/6 并发，ACP transcript 必须显示完成的 tool call。用例以当前 ACP Chat 注入诊断、Skill ownership manifest 和 Skill 副本 SHA-256 核对 `zotero-bridge-cli` 当前副本。首次 ACP burst 是索引发布后的冷搜索，后续 ACP burst 与真实 Bridge CLI、MCP HTTP、Workbench 生产 client 的 burst 是热搜索；全部路由检查签名 evidence ref、完成状态和 sidecar 健康，耗时写入 `retrieval-search-bursts.json`。ACP fixture 只把合成条目 query/ref 发往本机 Bridge；不会读取或远发真实文库内容。
+
+默认使用本地回环 mock，不访问外部 embedding 服务。显式 opt-in 的 Ollama 校准只能使用 runner 的 `foundation-v1` Committed Seed 和本用例生成的合成条目；禁止 gold 或外部数据目录。该模式会把合成条目的文本发送到 `192.168.13.111:11434` 的 `qwen3-embedding:4b`：
+
+```powershell
+$env:ZOTERO_E2E_RETRIEVAL_LIVE_OLLAMA = '1'
+$env:ZOTERO_TEST_GREP = 'System E2E runner foundation|retrieval-semantic-search-01'
+npm run test:zotero:e2e
+```
+
+并发检索后，CLI、MCP、ACP Chat 和 Workbench client 各自回读 metadata、全文、受管分析和 Topic 命中。每次回读须恰有一个 `match: true`，且内容与引用都和检索结果一致。随后通过 MCP 串行执行 16 次库条目搜索，核对向量参与及覆盖状态。隔离 runner 为该阶段的 Broker 私有端口绑定本轮 sidecar，结束后恢复默认 resolver。回读与串行搜索的端到端时间、覆盖及问题代码同样写入 `retrieval-search-bursts.json`。
+
+Workbench 页面耗时从点击提交算到本次请求返回终态，以请求 ID 对应结果。页面重开后的首次查询记录为冷查询，模型本身可能已经驻留。
+
+慢回环用例运行期间，隔离 profile 临时把 Gecko 的 `network.http.network-changed.timeout` 设为 90 秒，用例结束后恢复。默认设置下，Windows 报告网络接口变化约 5 秒后，Gecko 可能同时取消等待响应的本机 RPC 和编码连接，即使 sidecar 健康检查一直返回 ready。真实 Ollama 验收沿用宿主网络设置。
+
+若要检查 mock 路径，保持 live 标志未设置并运行：
+
+```powershell
+Remove-Item Env:ZOTERO_E2E_RETRIEVAL_LIVE_OLLAMA -ErrorAction SilentlyContinue
+$env:ZOTERO_TEST_GREP = 'System E2E runner foundation|retrieval-semantic-search-01'
+npm run test:zotero:e2e
+```
+
+用 Private Gold Source 运行同一用例时，真实库副本须包含一份至少 262,145 个 UTF-16 单元的引文分析。用例验收全库四来源重建、长分析高位片段回查，以及从检索结果打开论文和主题。`large-analysis-retrieval.json` 在运行 manifest 同目录记录耗时、长度、预览偏移和打开状态。
+
+Windows 普通长路径回归位于 `tests/zotero/core/lite/165-runtime-platform-services.zotero.test.ts`。设置 `ZOTERO_TEST_GREP='supports ordinary Windows long paths'`、对应主版本的 `ZOTERO_TEST_ZOTERO_VERSION` 和实际 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 后运行 `npm run test:zotero:core`。用例覆盖超出 259 UTF-16 的 Unicode 路径上的写入、复制、原子替换、追加、worker 范围读取、XPC 哈希、枚举、移动和 ZIP 兼容中转，并清理自己创建的目录。7/9/10 必须串行运行；长链接最终目标和真实网络 UNC 不由此用例证明。
+
 图片 worker 的真实宿主回归位于 `tests/zotero/core/lite/276-note-image-worker.zotero.test.ts`。设置 `ZOTERO_TEST_GREP='Note image worker real runtime'` 和对应版本的 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 后运行 `npm run test:zotero:core`；用例验证关闭首选项后的 JPEG/PNG 转换和原字节导入。7/9/10 分别执行并记录实际 `Zotero.version`；本机 10.0.2 的结果不替代兼容矩阵 10.0.1 收据。端到端场景继续使用本文既有 E2E runner。
 
 `tests/zotero/e2e/full/306-note-image-apply.zotero.test.ts` 使用真实 worker 准备图片，再通过生产 note owner 随正文提交并验证幂等重放、附件归属与 MIME。设置 `ZOTERO_TEST_GREP='Note image atomic apply E2E'` 后运行 `npm run test:zotero:e2e`，使用 Committed Seed 和当前源码 sidecar。
@@ -64,7 +92,13 @@ sidecar 提供 `reference-after-first-page` 和 `maintenance-after-admission` �
 
 `HB-02` 比较冲突前后完整的 canonical observation（`output.data.data`），并核对其与首次写入结果一致；CLI envelope 的 `meta.operationId` 属于每次查询请求，不属于持久化 mutation evidence。
 
+`SL-01` 在 sidecar 自动恢复后通过默认 Host Bridge 导出合成受管文献材料，核对导出 manifest 与实际文件，再由既有 family cleanup 清理。discovery 客户端负责进程身份和健康观察。测试在默认 Host Bridge 的只读 manifest 可用后执行导出，以验证 Reverse Host 与内容 transfer 跟随新实例。定点运行可用 `ZOTERO_TEST_GREP='System E2E runner foundation|SL-01' npm run test:zotero:e2e`。真实库与 profile 仅作为隔离输入来源。
+
 恢复进程通过 `ZOTERO_SYSTEM_E2E_RESUME_CASE` 指定所属 case，outer runner 通过 `ZOTERO_SYSTEM_E2E_COMPLETED_CASES` 传入已有终态的 case ID。实际 Mocha test 对象携带稳定 ID，reporter 从实际 grep 与 family 选择得到本次所选清单，在执行前确认清单已落盘，再从恢复进程移除已完成的 tests，空 suite 的 hooks 因此不会执行。HB-03 恢复后继续普通 Phase 2；AC-05 恢复后继续 SR-02。已经完成的 admission 不会重放。
+
+`AC-05` 和 `SR-02` 在重启请求获确认后等待 outer runner 终止宿主，超时才记录失败。Windows 上，outer runner 会在终止宿主后核对并回收仍在运行的 ACP bridge。回收范围限于终止前已确认归属旧宿主且位于本轮隔离 data 目录的进程，因为残留进程可能占用工作区与输出管道，阻塞 scaffold 恢复。
+
+`SR-02` 在本次测试的 workflow apply hook 入口暂停。此时生产流程已持久化 `running`，宿主终止期间 apply 不会继续写入。恢复后通过运行记录和结算事件验证中断分类及无重放。
 
 `pending` 表示当前进程没有执行该用例，不能作为整轮失败或通过的判据。outer runner 最后输出 `[system-e2e-summary]`，按全部进程累计所选、通过、失败、允许的平台跳过和缺少证据的用例数，并打印 manifest 路径。任一先前失败、异常跳过、空选择、缺少终态或 family evidence 都使命令非零退出；只有明确声明的 `platform_unsupported` 跳过可作为终态。Run Manifest 的 `cases` 与 `summary` 保存这份逻辑运行结果。
 
@@ -311,6 +345,8 @@ npm run test:zotero:e2e:stress
 ```
 
 `ZOTERO_SYNTHESIS_CLOSE_CYCLES` 可覆盖压测轮数。设置金例 data/profile 目录会选择 Private Gold Source；也可用 `ZOTERO_E2E_FIXTURE=gold` 显式选择，缺少 data source 时 invocation 直接失败。未选择 gold 时使用 Committed Seed。
+
+排查 Index 首屏性能时，可用拥有至少 100 个匹配父条目的冻结库作为 `ZOTERO_E2E_GOLD_DATA_DIR`。运行 `index-projection-01` 对应的 Index 导航用例，并设置 `ZOTERO_E2E_GOLD_ID=index-performance`。用例测一次冷打开和四次清除会话缓存的显式刷新，确认首批五条已挂载，并将耗时写入该次诊断目录的 `index-first-rows.json`。
 
 ### Windows Citation Graph close (`CG-02`)
 

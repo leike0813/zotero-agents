@@ -12,6 +12,7 @@ import {
   evaluateGeneratedNoteFactsReadiness,
   type LibraryArtifactGeneratedNoteFacts,
 } from "../modules/zoteroHost/libraryArtifactReadiness";
+import { managedNoteReadIssue } from "../modules/zoteroHost/zoteroManagedNotes";
 import type {
   LoadedWorkflow,
   WorkflowInputMemberKind,
@@ -251,8 +252,18 @@ async function readAttachments(ref: PortableItemRef, runtime: RuntimeLike) {
   } while (cursor);
   return result;
 }
-async function hydrateSelected(item: SelectionItemFact, runtime: RuntimeLike) {
-  if (item.kind !== "attachment" || item.filename !== undefined) return item;
+async function hydrateSelected(
+  item: SelectionItemFact,
+  runtime: RuntimeLike,
+  requireFileState = false,
+) {
+  if (
+    item.kind !== "attachment" ||
+    (item.filename !== undefined &&
+      (!requireFileState || item.fileState !== undefined))
+  ) {
+    return item;
+  }
   const detail = await runtime.hostApi.library.getItemDetail(item.ref);
   if (detail.kind !== "attachment")
     throw new Error("Selected attachment changed kind");
@@ -281,8 +292,9 @@ function compareByDateAndName(a: AttachmentLike, b: AttachmentLike) {
   );
 }
 function chooseLiteratureSourceByPolicy(entries: AttachmentLike[]) {
-  const md = entries.filter(isMarkdownAttachment);
-  const pdf = entries.filter(isPdfAttachment).sort(compareByDateAndName);
+  const readable = entries.filter((entry) => entry.fileState === "available");
+  const md = readable.filter(isMarkdownAttachment);
+  const pdf = readable.filter(isPdfAttachment).sort(compareByDateAndName);
   if (md.length === 1) return md[0];
   if (md.length > 1)
     return (
@@ -312,7 +324,7 @@ async function collectSelectedLiteratureSources(
   for (const fact of selection.items.filter(
     (item) => item.kind === "attachment",
   )) {
-    const entry = await hydrateSelected(fact, runtime);
+    const entry = await hydrateSelected(fact, runtime, true);
     if (!entry.parentRef) continue;
     const key = itemRefIdentity(entry.parentRef);
     if (selectedParents.has(key)) continue;
@@ -329,14 +341,13 @@ async function readNotes(
   parentRef: PortableItemRef,
   runtime: RuntimeLike,
 ): Promise<GeneratedNoteCandidate[]> {
-  return (await readGeneratedNoteFacts(parentRef, runtime)).map((note) => {
-    if (note.issue) throw Object.assign(new Error("Managed note is unavailable"), { code: note.issue });
-    return {
+  return (await readGeneratedNoteFacts(parentRef, runtime))
+    .filter((note) => !note.issue)
+    .map((note) => ({
       ref: { libraryId: parentRef.libraryId, key: note.key },
       parentRef,
       noteKind: note.noteKind || "ordinary",
-    };
-  });
+    }));
 }
 async function parentHasAllGeneratedNotes(
   parentRef: PortableItemRef,
@@ -359,31 +370,7 @@ async function readGeneratedNoteFacts(
       ...(cursor ? { cursor } : {}),
     });
     for (const note of page.notes) {
-      try {
-        const detail = await runtime.hostApi.library.getNoteDetail(note.ref, { format: "html" });
-        facts.push({
-          key: note.ref.key,
-          title: detail.title,
-          updatedAt: detail.revision,
-          noteKind: detail.kind === "managed" ? detail.noteKind : null,
-          payload: detail.kind === "managed" ? detail.payload : null,
-          ...(detail.kind === "managed" && detail.provenance?.referencesBasis
-            ? { referencesBasis: detail.provenance.referencesBasis }
-            : {}),
-          issue: null,
-        });
-      } catch (error) {
-        const code = error && typeof error === "object" && "code" in error ? error.code : null;
-        if (code !== "invalid_artifact" && code !== "legacy_artifact_requires_migration") throw error;
-        facts.push({
-          key: note.ref.key,
-          title: note.title,
-          updatedAt: "",
-          noteKind: null,
-          payload: null,
-          issue: code,
-        });
-      }
+      facts.push(await readGeneratedNoteFact(note.ref, runtime, note.title));
     }
     if (!page.hasMore) return facts;
     if (!page.nextCursor || cursor === page.nextCursor)
@@ -391,6 +378,40 @@ async function readGeneratedNoteFacts(
     cursor = page.nextCursor;
   } while (cursor);
   return facts;
+}
+
+async function readGeneratedNoteFact(
+  ref: PortableItemRef,
+  runtime: RuntimeLike,
+  title = "",
+): Promise<LibraryArtifactGeneratedNoteFacts> {
+  try {
+    const detail = await runtime.hostApi.library.getNoteDetail(ref, {
+      format: "html",
+    });
+    return {
+      key: ref.key,
+      title: detail.title,
+      updatedAt: detail.revision,
+      noteKind: detail.kind === "managed" ? detail.noteKind : null,
+      payload: detail.kind === "managed" ? detail.payload : null,
+      ...(detail.kind === "managed" && detail.provenance?.referencesBasis
+        ? { referencesBasis: detail.provenance.referencesBasis }
+        : {}),
+      issue: null,
+    };
+  } catch (error) {
+    const issue = managedNoteReadIssue(error);
+    if (!issue) throw error;
+    return {
+      key: ref.key,
+      title,
+      updatedAt: "",
+      noteKind: issue.noteKind,
+      payload: null,
+      issue: issue.code,
+    };
+  }
 }
 
 function normalizePath(value: unknown) {
@@ -551,13 +572,12 @@ async function selectGeneratedNoteCandidates(
           parentTitle: item.title,
         });
     } else if (item.kind === "note") {
-      const detail = await runtime.hostApi.library.getNoteDetail(item.ref, {
-        format: "html",
-      });
+      const detail = await readGeneratedNoteFact(item.ref, runtime);
+      if (detail.issue) continue;
       notes.set(itemRefIdentity(item.ref), {
         ref: item.ref,
         ...(item.parentRef ? { parentRef: item.parentRef } : {}),
-        noteKind: detail.kind === "managed" ? detail.noteKind : "ordinary",
+        noteKind: detail.noteKind || "ordinary",
       });
     }
   }
@@ -576,10 +596,8 @@ async function selectDigestRepresentativeImage(
     return notes.length === 1 ? { ...notes[0], parentTitle: item.title } : null;
   }
   if (item.kind !== "note" || !item.parentRef) return null;
-  const detail = await runtime.hostApi.library.getNoteDetail(item.ref, {
-    format: "html",
-  });
-  return detail.kind === "managed" && detail.noteKind === "digest"
+  const detail = await readGeneratedNoteFact(item.ref, runtime);
+  return !detail.issue && detail.noteKind === "digest"
     ? { ref: item.ref, parentRef: item.parentRef, noteKind: "digest" }
     : null;
 }

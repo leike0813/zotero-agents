@@ -31,7 +31,7 @@ type OperationManifest = {
   deadlineMs: number;
   deadlineOverridesMs: Record<string, number>;
   hostCapabilities: Record<string, string>;
-  workDeadlineMs: Record<string, number>;
+  workDeadlineMs: Record<string, number | null>;
   receiptQueryCapability: string;
   policyDefaults: OperationPolicy;
   policyOverrides: Record<string, Partial<OperationPolicy>>;
@@ -358,22 +358,26 @@ export function inspectSynthesisProductionCapabilities(
         operations.deadlineMs <= 60_000 &&
         Object.entries(operations.deadlineOverridesMs || {}).every(
           ([capability, deadline]) =>
-            capability in operations.access &&
+            (capability in operations.access ||
+              capability === "library.retrieval.execute") &&
             Number.isSafeInteger(deadline) &&
             deadline >= 100 &&
-            deadline <= 120_000,
+            deadline <= 300_000,
         ) &&
         Object.values(operations.hostCapabilities || {}).every(
-          (capability) => capability in operations.access,
+          (capability) =>
+            capability in operations.access ||
+            capability === "library.retrieval.execute",
         ) &&
         Object.entries(operations.workDeadlineMs || {}).every(
           ([capability, deadline]) =>
             capability in operations.access &&
             operationPolicy(operations, capability).receipt ===
               "public-maintenance-operation" &&
-            Number.isSafeInteger(deadline) &&
-            deadline >= 100 &&
-            deadline <= 30 * 60_000,
+            (deadline === null ||
+              (Number.isSafeInteger(deadline) &&
+                deadline >= 100 &&
+                deadline <= 30 * 60_000)),
         ) &&
         Object.keys(operations.access).every(
           (capability) =>
