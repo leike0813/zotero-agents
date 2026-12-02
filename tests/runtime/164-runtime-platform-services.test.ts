@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { repository } from "../../package.json";
 import {
   isAbsolutePathLike,
   isNonNativeAbsolutePath,
@@ -51,6 +52,10 @@ import {
   executeOneShotSubprocess,
   type OneShotSubprocessAdapter,
 } from "../../src/platform/subprocess";
+import {
+  RELEASE_REPOSITORY_URL,
+  resolveAnnouncementStar,
+} from "../../src/modules/releaseAnnouncementStar";
 import { createCancellationController } from "../../src/utils/wait";
 
 function redefineGlobalProperty(key: string, value: unknown) {
@@ -962,6 +967,94 @@ describe("runtime platform services", function () {
     assert.equal(resolved.source, "posix-non-interactive");
     assert.include(checked, "/usr/bin/npx");
     assert.include(checked, "/home/leike/.local/bin/npx");
+  });
+
+  it("resolves a bounded non-interactive GitHub star action from local gh", async function () {
+    const expectedRepositoryPath = repository.url.slice(
+      "git+https://github.com/".length,
+      -".git".length,
+    );
+    const expectedStarEndpoint = `/user/starred/${expectedRepositoryPath}`;
+    const isWindows = process.platform === "win32";
+    const platform = isWindows
+      ? "win32"
+      : process.platform === "darwin"
+        ? "darwin"
+        : "linux";
+    const ghPath = isWindows ? "C:\\fixture\\gh.exe" : "/bin/sh";
+    const pathKey = isWindows ? "Path" : "PATH";
+    const calls: Array<{
+      command: string;
+      arguments?: string[];
+      environment?: Record<string, string>;
+      stderr?: string;
+    }> = [];
+    let exitCode = 0;
+    const subprocess = {
+      pathSearch: async () => ghPath,
+      call: async (request: (typeof calls)[number]) => {
+        calls.push(request);
+        return {
+          stdout: { readString: async () => "" },
+          stderr: { readString: async () => "" },
+          wait: async () => ({ exitValue: exitCode }),
+        };
+      },
+    };
+    const previousChromeUtils = redefineGlobalProperty("ChromeUtils", {
+      importESModule: () => ({ Subprocess: subprocess }),
+    });
+
+    try {
+      seedRuntimeEnvironmentSnapshotForTests({
+        initialized: true,
+        initializedAt: "2026-12-02T00:00:00.000Z",
+        platform,
+        source: "current-process",
+        env: {
+          [pathKey]: ghPath,
+          HOME: isWindows ? "C:\\fixture\\home" : "/fixture/home",
+          GITHUB_TOKEN: "fixture-token",
+        },
+        pathKey,
+        pathEntryCount: 1,
+      });
+
+      const star = await resolveAnnouncementStar();
+      assert.equal(
+        RELEASE_REPOSITORY_URL,
+        `https://github.com/${expectedRepositoryPath}`,
+      );
+      assert.isFunction(star);
+      assert.isEmpty(calls);
+
+      const canceled = new AbortController();
+      canceled.abort();
+      assert.isFalse(await star!(canceled.signal));
+      assert.isEmpty(calls);
+
+      assert.isTrue(await star!(new AbortController().signal));
+      assert.lengthOf(calls, 1);
+      assert.equal(calls[0]?.command, ghPath);
+      assert.deepEqual(calls[0]?.arguments, [
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        "PUT",
+        expectedStarEndpoint,
+      ]);
+      assert.equal(calls[0]?.stderr, "pipe");
+      assert.equal(calls[0]?.environment?.GH_PROMPT_DISABLED, "1");
+      assert.equal(calls[0]?.environment?.GH_NO_UPDATE_NOTIFIER, "1");
+      assert.equal(calls[0]?.environment?.GIT_TERMINAL_PROMPT, "0");
+      assert.equal(calls[0]?.environment?.GITHUB_TOKEN, "fixture-token");
+
+      exitCode = 1;
+      assert.isFalse(await star!(new AbortController().signal));
+    } finally {
+      restoreGlobalProperty("ChromeUtils", previousChromeUtils);
+    }
   });
 
   it("caches cmd.exe launch specs for Windows npm command shims", async function () {

@@ -32,7 +32,9 @@ export type LiteratureMigrationOnboardingDependencies = {
     update: (progress: LiteratureMigrationOnboardingProgress) => void;
     close: () => void;
   };
-  showReminder: (args: { choose: (choice: "open" | "later") => void }) => void;
+  showReminder: (args: {
+    choose: (choice: "open" | "later") => void;
+  }) => void | Promise<void>;
   openMigration: (runId: string) => void;
 };
 
@@ -97,7 +99,7 @@ export function createLiteratureMigrationOnboardingCoordinator(
 
       closeProgress();
       if (result.candidates.length > 0) {
-        dependencies.showReminder({
+        await dependencies.showReminder({
           choose: (choice) => {
             if (choice === "open" && !stopped) {
               dependencies.openMigration(result.runId);

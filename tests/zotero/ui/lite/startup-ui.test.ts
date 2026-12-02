@@ -1,5 +1,6 @@
 import { assert } from "chai";
 import { config } from "../../../../package.json";
+import { openReleaseAnnouncementDialog } from "../../../../src/modules/releaseAnnouncementDialog";
 
 describe("Zotero UI startup", function () {
   it("mounts the workflow menu in the real main window", function () {
@@ -180,6 +181,51 @@ describe("Zotero UI startup", function () {
     } finally {
       plugin.hooks.onPrefsEvent = originalPrefsEvent;
       preferences.close();
+    }
+  });
+
+  it("shows long release announcement copy and closes by Escape", async function () {
+    this.timeout(15000);
+    const runtime = globalThis as any;
+    const previous = { addon: runtime.addon, ztoolkit: runtime.ztoolkit };
+    runtime.addon = (Zotero as any)[config.addonInstance];
+    runtime.ztoolkit = runtime.addon.data.ztoolkit;
+    let handle: ReturnType<typeof openReleaseAnnouncementDialog> | undefined;
+    try {
+      let shown!: () => void;
+      let closed!: () => void;
+      const loaded = new Promise<void>((resolve) => (shown = resolve));
+      const dismissed = new Promise<void>((resolve) => (closed = resolve));
+      const title = "Announcement layout fixture";
+      handle = openReleaseAnnouncementDialog({
+        title,
+        intro: "Long localized announcement. ".repeat(240),
+        highlights: [],
+        onShown: shown,
+        onClosed: closed,
+        onMigration: () => assert.fail("no migration was requested"),
+      });
+      await loaded;
+      const windows = runtime.Services.wm.getEnumerator(null);
+      while (windows.hasMoreElements()) {
+        const win = windows.getNext();
+        const root = win.document.getElementById(
+          "zs-release-announcement-root",
+        );
+        if (root?.querySelector("h1")?.textContent !== title) continue;
+        await new Promise<void>((resolve) =>
+          win.requestAnimationFrame(() => resolve()),
+        );
+        assert.isAbove(root.scrollHeight, root.clientHeight);
+        assert.include(root.querySelector("a")?.href, "github.com/");
+        win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+        await dismissed;
+        return;
+      }
+      assert.fail("the release announcement window is missing");
+    } finally {
+      handle?.close();
+      Object.assign(runtime, previous);
     }
   });
 });

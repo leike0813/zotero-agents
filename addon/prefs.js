@@ -18,6 +18,7 @@ pref("skillRunnerLocalRuntimeVersion", "");
 pref("skillRunnerLocalRuntimeStateJson", "");
 pref("tagVocabularyStagedJson", "");
 pref("literatureMigrationOnboardingMarkerJson", "");
+pref("seenReleaseAnnouncementsJson", "[]");
 pref("collectSkillRunFeedbackEnabled", false);
 pref("markdownReaderEnabled", true);
 pref("assistantStreamingRenderEnabled", true);

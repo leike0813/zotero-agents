@@ -55,10 +55,18 @@ An existing scan, apply, or review preview keeps ownership until it settles;
 onboarding waits for the migration service change notification before trying
 again. Scan and conversion progress are shown in a startup toast, with an
 indeterminate indicator while the total is unknown. When candidates are found,
-the dialog offers Open migration and Later. Open reuses the workspace tab and
-selects the issued run in Dashboard → Migrations. Later completes the check for
-that version; the permanent entry remains available at Dashboard → Migrations.
-An empty scan completes without showing a dialog.
+the current release announcement can show the reminder inline and link to the
+issued preview in Dashboard → Migrations. Closing the announcement postpones
+the review. If the announcement has already closed or has no migration section,
+the existing reminder offers Open migration and Later. Both entry points reuse
+the workspace tab. An empty scan completes without a candidate reminder.
+
+The release announcement has a separate profile preference keyed by announcement
+ID. To publish new copy, update `releaseAnnouncementContent.ts` and the
+corresponding Fluent messages in every bundled `addon.ftl`. Reuse the ID for
+builds that share an announcement. The first available main window shows the
+announcement after startup and records its ID once the body is visible. Debug
+builds show it once per startup and leave the ordinary display history intact.
 
 The Dashboard filters the complete process-local plan by search,
 classification, reason, and disposition before returning 25 candidates per
