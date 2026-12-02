@@ -7,9 +7,10 @@ import {
   RUNTIME_FILE_TRANSFER_POLICY,
   RuntimeFileTransferError,
   beginRuntimeFileResponseTransfer,
-  collectRuntimeFileSourceBytesForTests,
+  readSizedRuntimeFile,
   digestRuntimeFileSource,
   inspectRuntimeFileSource,
+  withTransferSlot,
   runtimeFileTransferInternalsForTests,
 } from "../../src/modules/runtimeFileTransfer";
 import {
@@ -209,7 +210,7 @@ describe("runtime file transfer governance", function () {
     try {
       const source = await inspectRuntimeFileSource(filePath);
       const digest = await digestRuntimeFileSource(source);
-      const collected = await collectRuntimeFileSourceBytesForTests(source);
+      const collected = await readSizedRuntimeFile(source);
       const metrics = runtimeFileTransferInternalsForTests.getMetrics();
 
       assert.strictEqual(source.size, bytes.byteLength);
@@ -288,6 +289,38 @@ describe("runtime file transfer governance", function () {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("rejects a ninth waiting transfer and frees a canceled waiter's place", async function () {
+    let release!: () => void;
+    const first = withTransferSlot(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await waitUntil(() => Boolean(release));
+    const controller = new AbortController();
+    const canceled = observeSettlement(
+      withTransferSlot(async () => {
+        throw Error("Canceled waiter ran");
+      }, controller.signal),
+    );
+    const waiting = Array.from({ length: 7 }, () =>
+      withTransferSlot(async () => 1),
+    );
+    const rejected = observeSettlement(withTransferSlot(async () => 2));
+    try {
+      await waitUntil(() => rejected.settled);
+      assert.propertyVal(rejected.error, "code", "transfer_busy");
+      controller.abort();
+      await waitUntil(() => canceled.settled);
+      waiting.push(withTransferSlot(async () => 1));
+    } finally {
+      release();
+    }
+    await first;
+    assert.deepEqual(await Promise.all(waiting), Array(8).fill(1));
   });
 
   it("settles a failed digest only after the pump stops and closes its stream", async function () {

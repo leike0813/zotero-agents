@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
 import sqlite3
-import subprocess
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from host_rest import call_host, host_health, materialize_export
 
 
 DB_RELATIVE_PATH = Path("runtime/topic-synthesis.sqlite")
@@ -124,7 +122,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 "payload_path": "runtime/payloads/prepare-analysis-context.json",
                 "required_reads": [
                     "runtime/payloads/paper-artifacts-manifest-batch-1.json",
-                    "runtime/payloads/artifacts/",
+                    ".host_exports/",
                 ],
                 "hard_rules": [
                     "paper triage 必须由 LLM 逐篇阅读 runtime 导出的 paper artifacts 后手写判断；不得编写或运行脚本来批量抽取、归纳、评分或生成 assessments。",
@@ -173,7 +171,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 "payload_path": "runtime/payloads/prepare-analysis-context.json",
                 "required_reads": [
                     "runtime/payloads/paper-artifacts-manifest-batch-1.json",
-                    "runtime/payloads/artifacts/",
+                    ".host_exports/",
                 ],
                 "hard_rules": [
                     "paper triage 必须由 LLM 逐篇阅读 runtime 导出的 paper artifacts 后手写判断；不得编写或运行脚本来批量抽取、归纳、评分或生成 assessments。",
@@ -1042,69 +1040,14 @@ def validate_summary_payload(payload: dict) -> None:
         raise ValueError("; ".join(errors))
 
 
-def bridge_executable(run_root: Path) -> Path:
-    env_path = os.environ.get("ZOTERO_BRIDGE_BIN")
-    candidates: list[Path] = []
-    if env_path:
-        candidates.append(Path(env_path))
-    bridge_dir = run_root / ".zotero-bridge" / "bin"
-    if os.name == "nt":
-        candidates.extend([
-            bridge_dir / "zotero-bridge.cmd",
-            bridge_dir / "zotero-bridge.exe",
-            bridge_dir / "zotero-bridge",
-        ])
-    else:
-        candidates.extend([
-            bridge_dir / "zotero-bridge",
-            bridge_dir / "zotero-bridge.cmd",
-            bridge_dir / "zotero-bridge.exe",
-        ])
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate.resolve()
-    path_bridge = shutil.which("zotero-bridge")
-    if path_bridge:
-        return Path(path_bridge).resolve()
-    raise ValueError(
-        "Host Bridge CLI not found. Checked ZOTERO_BRIDGE_BIN, "
-        f"workspace shim under {bridge_dir}, and PATH entry zotero-bridge."
-    )
-
-
-def run_bridge_json(run_root: Path, subcommand: list[str], payload: dict, input_name: str) -> dict:
-    bridge = bridge_executable(run_root)
-    input_path = run_root / "runtime" / "payloads" / input_name
-    write_json(input_path, payload)
-    completed = subprocess.run(
-        [str(bridge), *subcommand, "--query", f"@runtime/payloads/{input_name}"],
-        cwd=str(run_root),
-        capture_output=True,
-        encoding="utf-8",
-        text=True,
-        check=False,
-    )
-    stdout = (completed.stdout or "").strip()
-    if completed.returncode != 0:
-        raise ValueError(
-            "Host Bridge CLI failed: "
-            + (stdout or completed.stderr or f"exit {completed.returncode}")
-        )
-    parsed = json.loads(stdout)
-    if isinstance(parsed, dict) and parsed.get("ok") is False:
-        raise ValueError("Host Bridge CLI failed: " + json.dumps(parsed.get("error"), ensure_ascii=False))
-    return parsed
-
-
-def unwrap_bridge_data(output: dict) -> dict:
-    data = output.get("data") if isinstance(output.get("data"), dict) else output
-    if isinstance(data.get("data"), dict):
-        return data["data"]
-    return data
+def run_host_json(run_root: Path, capability: str, payload: dict) -> dict:
+    host_health()
+    data = call_host(capability, payload, run_root=run_root)
+    return data if isinstance(data, dict) else {"value": data}
 
 
 def context_view_payload(output: dict, view: str) -> dict:
-    data = unwrap_bridge_data(output)
+    data = output
     if data.get("ok") is False:
         return data
     nested = data.get(view)
@@ -1242,13 +1185,7 @@ def resolve_all_resolver_pages(
     errors: list[str] = []
     diagnostics: dict[str, Any] = {}
     while True:
-        output = run_bridge_json(
-            run_root,
-            ["synthesis", "resolver", "resolve"],
-            request,
-            input_name,
-        )
-        page = unwrap_bridge_data(output)
+        page = run_host_json(run_root, "resolvers.resolve", request)
         if normalized_resolver is None:
             normalized_resolver = page.get("normalized_resolver")
         page_candidates = extract_resolver_candidates(page)
@@ -1445,12 +1382,7 @@ def run_update_preflight(
         )
         return {"status": "canceled", "canceled_output": canceled}
 
-    digest_output = run_bridge_json(
-        run_root,
-        ["synthesis", "topic", "get-context"],
-        {"topicId": topic_id, "view": "digest"},
-        "topic-context-digest-input.json",
-    )
+    digest_output = run_host_json(run_root, "topics.get_context", {"topicId": topic_id, "view": "digest"})
     digest = context_view_payload(digest_output, "digest")
     if digest.get("ok") is False or clean_text(digest.get("status")) == "not_found":
         canceled = write_canceled_output(
@@ -1462,12 +1394,7 @@ def run_update_preflight(
         )
         return {"status": "canceled", "canceled_output": canceled}
 
-    semantic_output = run_bridge_json(
-        run_root,
-        ["synthesis", "topic", "get-context"],
-        {"topicId": topic_id, "view": "semantic"},
-        "topic-context-semantic-input.json",
-    )
+    semantic_output = run_host_json(run_root, "topics.get_context", {"topicId": topic_id, "view": "semantic"})
     semantic = context_view_payload(semantic_output, "semantic")
     semantic_definition = semantic.get("topic_definition")
     if semantic.get("ok") is False or not isinstance(semantic_definition, dict):
@@ -1480,12 +1407,7 @@ def run_update_preflight(
         )
         return {"status": "canceled", "canceled_output": canceled}
 
-    audit_output = run_bridge_json(
-        run_root,
-        ["synthesis", "topic", "get-context"],
-        {"topicId": topic_id, "view": "audit"},
-        "topic-context-audit-input.json",
-    )
+    audit_output = run_host_json(run_root, "topics.get_context", {"topicId": topic_id, "view": "audit"})
     audit = context_view_payload(audit_output, "audit")
     if audit.get("ok") is False:
         canceled = write_canceled_output(
@@ -1683,12 +1605,7 @@ def materialize_planned_topic(
     snapshot: dict | None = None,
 ) -> dict:
     if snapshot is None:
-        output = run_bridge_json(
-            run_root,
-            ["synthesis", "topic", "get-context"],
-            {"topicId": topic_id, "view": "semantic"},
-            "planned-topic-context-input.json",
-        )
+        output = run_host_json(run_root, "topics.get_context", {"topicId": topic_id, "view": "semantic"})
         semantic = context_view_payload(output, "semantic")
         try:
             validate_planned_topic_snapshot(semantic, topic_id)
@@ -1938,13 +1855,7 @@ def collect_resolver_cascade(
     )
 
     try:
-        metrics_output = run_bridge_json(
-            run_root,
-            ["synthesis", "graph", "get-metrics"],
-            {"paperRefs": refs, "limit": len(refs)},
-            "citation-graph-metrics-input-1.json",
-        )
-        metrics_result = unwrap_bridge_data(metrics_output)
+        metrics_result = run_host_json(run_root, "citation_graph.get_metrics", {"paperRefs": refs, "limit": len(refs)})
         if metrics_result.get("ok") is False:
             raise ValueError("citation graph metrics are unavailable")
         metrics_receipt = {"paper_refs": refs, "result": metrics_result}
@@ -2007,79 +1918,32 @@ def collect_resolver_cascade(
 
 
 def export_filtered_paper_artifacts_manifest(run_root: Path, refs: list[str]) -> dict:
-    cached_manifest = cached_remote_artifact_manifest(run_root)
-    if cached_manifest is not None:
-        return cached_manifest
-    artifacts_output = run_bridge_json(
-        run_root,
-        ["synthesis", "artifact", "export-filtered"],
-        {"run_root": str(run_root), "paper_refs": refs},
-        "paper-artifacts-export-input-1.json",
+    if not refs:
+        return {
+            "schema_id": "synthesis.filtered_paper_artifacts_manifest",
+            "schema_version": "1.0.0",
+            "exported_by": "paper_artifacts.export_filtered",
+            "paper_refs": [],
+            "papers": [],
+            "diagnostics": [],
+        }
+    payload = {"paper_refs": refs}
+    operation_key = "topic-synthesis:paper-artifacts-export:" + sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    export_data = call_host(
+        "paper_artifacts.export_filtered", payload, run_root=run_root, operation_key=operation_key
     )
-    artifact_data = unwrap_bridge_data(artifacts_output)
-    return extract_artifact_manifest(run_root, artifact_data)
-
-
-def cached_remote_artifact_manifest(run_root: Path) -> dict | None:
-    delivery_path = run_root / "runtime/payloads/paper-artifacts-export-delivery.json"
-    if not delivery_path.exists():
-        return None
-    cached = read_json(delivery_path)
-    if not isinstance(cached, dict):
-        return None
-    export_data = cached.get("export_data") if isinstance(cached.get("export_data"), dict) else cached
-    manifest_file = artifact_manifest_file_from_export(export_data)
-    if not manifest_file:
-        return None
-    manifest_path = resolve_run_path(run_root, manifest_file)
-    if manifest_path.exists():
-        loaded = read_json(manifest_path)
-        if isinstance(loaded, dict):
-            return normalize_paper_artifact_manifest_paths(run_root, loaded)
-    raise ValueError(remote_artifact_delivery_message(run_root, export_data))
-
-
-def artifact_manifest_file_from_export(artifact_data: dict) -> str:
-    delivery = artifact_data.get("delivery") if isinstance(artifact_data.get("delivery"), dict) else {}
-    return clean_text(
-        artifact_data.get("manifest_file")
-        or artifact_data.get("manifestFile")
-        or artifact_data.get("manifest_path")
-        or artifact_data.get("manifestPath")
-        or delivery.get("manifest_file")
-        or delivery.get("manifestFile")
-    )
-
-
-def remote_artifact_delivery_message(run_root: Path, artifact_data: dict) -> str:
-    delivery = artifact_data.get("delivery")
-    delivery = delivery if isinstance(delivery, dict) else {}
-    delivery_path = run_root / "runtime/payloads/paper-artifacts-export-delivery.json"
-    download_command = clean_text(delivery.get("downloadCommand"))
-    unpack_hint = clean_text(delivery.get("unpackHint"))
-    manifest_file = artifact_manifest_file_from_export(artifact_data)
-    instructions = [
-        "artifact export returned a remote bridge-download bundle",
-        f"delivery details were written to {delivery_path.as_posix()}",
-    ]
-    if download_command:
-        instructions.append(f"run delivery.downloadCommand: {download_command}")
-    if unpack_hint:
-        instructions.append(f"then run delivery.unpackHint: {unpack_hint}")
-    if manifest_file:
-        instructions.append(f"manifest_file inside the unpacked bundle: {manifest_file}")
-    instructions.append(
-        "after downloading and unpacking into the run workspace, rerun the gate submit command for the current stage"
-    )
-    return "; ".join(instructions)
+    materialized = materialize_export(run_root, export_data)
+    return extract_artifact_manifest(run_root, {**export_data, **materialized})
 
 
 def extract_artifact_manifest(run_root: Path, artifact_data: dict) -> dict:
-    delivery = artifact_data.get("delivery")
-    if isinstance(delivery, dict) and clean_text(delivery.get("mode")) == "bridge-download":
-        delivery_path = run_root / "runtime/payloads/paper-artifacts-export-delivery.json"
-        write_json(delivery_path, {"delivery": delivery, "export_data": artifact_data})
-        raise ValueError(remote_artifact_delivery_message(run_root, artifact_data))
+    manifest_file = clean_text(artifact_data.get("manifest_file"))
+    if manifest_file:
+        loaded = read_json(resolve_run_path(run_root, manifest_file))
+        if isinstance(loaded, dict):
+            return normalize_paper_artifact_manifest_paths(run_root, loaded)
     for key in ("manifest", "artifact_manifest", "result"):
         value = artifact_data.get(key)
         if isinstance(value, dict) and isinstance(value.get("papers"), list):

@@ -30,6 +30,7 @@ const originalBridgeEnvironment = {
   bin: process.env.ZOTERO_BRIDGE_BIN,
   endpoint: process.env.ZOTERO_BRIDGE_ENDPOINT,
   token: process.env.ZOTERO_BRIDGE_TOKEN,
+  scope: process.env.ZOTERO_BRIDGE_SCOPE,
 };
 
 async function assertFileExists(filePath: string) {
@@ -82,7 +83,14 @@ async function collectFileMap(root: string): Promise<Record<string, string>> {
 
 function pythonCommand(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
   const python = pythonRuntimeCommand(args);
-  const processEnv = { ...process.env, ...env };
+  const sharedPython = path.resolve("skills_src/shared");
+  const processEnv = {
+    ...process.env,
+    ...env,
+    PYTHONPATH: [sharedPython, process.env.PYTHONPATH]
+      .filter(Boolean)
+      .join(path.delimiter),
+  };
   return execFileSync(python.command, python.args, {
     cwd,
     encoding: "utf8",
@@ -371,80 +379,6 @@ function runSourceRuntimeAllowFailure(args: string[], cwd: string) {
 async function readRuntimeView(runRoot: string, fileName: string) {
   return JSON.parse(
     await fs.readFile(path.join(runRoot, "runtime", "views", fileName), "utf8"),
-  );
-}
-
-async function writeRemotePaperArtifactsManifest(
-  runRoot: string,
-  manifestPath: string,
-  paperRefs: string[],
-  artifactTypes: string[],
-) {
-  const papers = [];
-  for (const paperRef of paperRefs) {
-    const safe = paperRef.replace(/[^A-Za-z0-9_.-]+/g, "_");
-    const artifactDir = path.join(
-      runRoot,
-      "runtime",
-      "payloads",
-      "remote-artifacts",
-      safe,
-    );
-    await fs.mkdir(artifactDir, { recursive: true });
-    const artifacts = [];
-    for (const type of artifactTypes) {
-      if (type === "digest") {
-        const contentFile = `runtime/payloads/remote-artifacts/${safe}/digest.md`;
-        await fs.writeFile(
-          path.join(runRoot, contentFile),
-          `# Remote digest for ${paperRef}\n`,
-          "utf8",
-        );
-        artifacts.push({
-          artifact_type: "digest",
-          payload_type: "digest-markdown",
-          content_file: contentFile,
-          status: "available",
-        });
-      } else if (type === "references") {
-        const contentFile = `runtime/payloads/remote-artifacts/${safe}/references.json`;
-        await fs.writeFile(
-          path.join(runRoot, contentFile),
-          JSON.stringify({
-            references: [{ id: "ref-remote", title: "Remote Reference" }],
-          }),
-          "utf8",
-        );
-        artifacts.push({
-          artifact_type: "references",
-          payload_type: "references-json",
-          content_file: contentFile,
-          status: "available",
-        });
-      } else if (type === "citation_analysis") {
-        const contentFile = `runtime/payloads/remote-artifacts/${safe}/citation-analysis.md`;
-        await fs.writeFile(
-          path.join(runRoot, contentFile),
-          `# Remote citation analysis for ${paperRef}\n`,
-          "utf8",
-        );
-        artifacts.push({
-          artifact_type: "citation_analysis",
-          payload_type: "citation-analysis-markdown",
-          content_file: contentFile,
-          status: "available",
-        });
-      }
-    }
-    papers.push({ paper_ref: paperRef, artifacts, diagnostics: [] });
-  }
-  await fs.mkdir(path.dirname(path.join(runRoot, manifestPath)), {
-    recursive: true,
-  });
-  await fs.writeFile(
-    path.join(runRoot, manifestPath),
-    JSON.stringify({ papers }, null, 2),
-    "utf8",
   );
 }
 
@@ -785,7 +719,6 @@ async function installBridgeHarness(
   options?: {
     layoutStatus?: string;
     exportTargetArtifacts?: boolean;
-    remoteExportFiltered?: "bootstrap" | "referenceDigests";
     topicCandidates?: Array<Record<string, unknown>>;
   },
 ) {
@@ -803,7 +736,6 @@ function reply(result) {
   console.log(JSON.stringify(result));
 }
 const exportTargetArtifacts = ${JSON.stringify(options?.exportTargetArtifacts !== false)};
-const remoteExportFiltered = ${JSON.stringify(options?.remoteExportFiltered || "")};
 const topicCandidates = ${JSON.stringify(
       options?.topicCandidates || [
         {
@@ -935,24 +867,6 @@ if (command === "synthesis index reference get") {
   const targetDir = "runtime/payloads/artifacts";
   const manifestFile = "runtime/payloads/paper-artifacts-manifest.json";
   const types = input.artifact_types || ["digest"];
-  const exportPhase = types.includes("references") || types.includes("citation_analysis") || types.includes("citation-analysis") ? "bootstrap" : "referenceDigests";
-  if (remoteExportFiltered === exportPhase) {
-    const remoteManifestFile = exportPhase === "bootstrap"
-      ? "runtime/payloads/remote-bootstrap-paper-artifacts-manifest.json"
-      : "runtime/payloads/remote-reference-digests-paper-artifacts-manifest.json";
-    reply({
-      exported: 0,
-      manifest_file: remoteManifestFile,
-      delivery: {
-        mode: "bridge-download",
-        downloadCommand: "zotero-bridge file download file-remote-artifacts --output paper-artifacts.zip",
-        unpackHint: "unzip paper-artifacts.zip -d .",
-        manifest_file: remoteManifestFile
-      },
-      diagnostics: []
-    });
-    return;
-  }
   const papers = [];
   for (const paperRef of input.paper_refs) {
     const safe = paperRef.replace(/[^A-Za-z0-9_.-]+/g, "_");
@@ -976,7 +890,11 @@ if (command === "synthesis index reference get") {
     }
     papers.push({ paper_ref: paperRef, artifacts, diagnostics: [] });
   }
-  fs.writeFileSync(path.resolve(process.cwd(), manifestFile), JSON.stringify({ papers }, null, 2), "utf8");
+  fs.writeFileSync(path.resolve(process.cwd(), manifestFile), JSON.stringify({
+    exported_at: new Date().toISOString(),
+    diagnostics: [],
+    papers: papers.map((paper) => ({ ...paper, literature_quality: {}, diagnostics: [] }))
+  }, null, 2), "utf8");
   reply({ exported: papers.reduce((sum, paper) => sum + paper.artifacts.length, 0), manifest_file: manifestFile, diagnostics: [] });
 } else if (command === "synthesis artifact resolve-topic-digest") {
   const paperRef = input.paper_ref || input.paperRef || input.digest_ref?.paper_ref || input.digestRef?.paper_ref || "1:B";
@@ -1090,6 +1008,7 @@ if (command === "synthesis index reference get") {
     "utf8",
   );
   const harness = await startHostBridgeCliFixtureHarness({
+    restOnly: true,
     commands: [
       "synthesis index reference get",
       "synthesis artifact manifest",
@@ -1108,6 +1027,9 @@ if (command === "synthesis index reference get") {
   process.env.ZOTERO_BRIDGE_BIN = harness.cliPath;
   process.env.ZOTERO_BRIDGE_ENDPOINT = harness.endpoint;
   process.env.ZOTERO_BRIDGE_TOKEN = harness.env.ZOTERO_BRIDGE_TOKEN;
+  if (harness.env.ZOTERO_BRIDGE_SCOPE) {
+    process.env.ZOTERO_BRIDGE_SCOPE = harness.env.ZOTERO_BRIDGE_SCOPE;
+  }
   return harness;
 }
 
@@ -1125,75 +1047,31 @@ describe("Literature deep reading bootstrap skill", function () {
       ZOTERO_BRIDGE_BIN: originalBridgeEnvironment.bin,
       ZOTERO_BRIDGE_ENDPOINT: originalBridgeEnvironment.endpoint,
       ZOTERO_BRIDGE_TOKEN: originalBridgeEnvironment.token,
+      ZOTERO_BRIDGE_SCOPE: originalBridgeEnvironment.scope,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   });
 
-  it("resolves Host Bridge CLI from PATH when run-local shim is absent", async function () {
-    const tempRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "bridge-path-resolution-"),
+  it("imports the Host REST runtime without resolving a bridge executable", function () {
+    const runtimePath = path.resolve(
+      "skills_src/literature-deep-reading/runtime/deep_reading_runtime.py",
     );
-    const binDir = path.join(tempRoot, "bin");
-    const runRoot = path.join(tempRoot, "run");
-    await fs.mkdir(binDir, { recursive: true });
-    await fs.mkdir(runRoot, { recursive: true });
-    const bridgeName =
-      process.platform === "win32" ? "zotero-bridge.cmd" : "zotero-bridge";
-    const bridgePath = path.join(binDir, bridgeName);
-    if (process.platform === "win32") {
-      await fs.writeFile(bridgePath, "@echo off\r\n", "utf8");
-    } else {
-      await fs.writeFile(bridgePath, "#!/usr/bin/env sh\n", "utf8");
-      await fs.chmod(bridgePath, 0o755);
-    }
-    const probePath = path.join(tempRoot, "probe_bridge.py");
-    await fs.writeFile(
-      probePath,
+    const output = pythonCommand(
       [
-        "from pathlib import Path",
-        "import importlib.util",
-        "import sys",
-        "module_path = Path(sys.argv[1])",
-        "run_root = Path(sys.argv[2])",
-        "spec = importlib.util.spec_from_file_location('runtime_module', module_path)",
-        "module = importlib.util.module_from_spec(spec)",
-        "assert spec.loader is not None",
-        "spec.loader.exec_module(module)",
-        "print(Path(module.bridge_executable(run_root)).name)",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    const env = {
-      PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
-      ZOTERO_BRIDGE_BIN: "",
-    };
-    const deepName = pythonCommand(
-      [
-        probePath,
-        path.resolve(
-          "skills_src/literature-deep-reading/runtime/deep_reading_runtime.py",
-        ),
-        runRoot,
+        "-c",
+        "import runpy,sys; runtime=runpy.run_path(sys.argv[1]); print(callable(runtime['call_host_json']))",
+        runtimePath,
       ],
       process.cwd(),
-      env,
-    ).trim();
-    const topicName = pythonCommand(
-      [
-        probePath,
-        path.resolve(
-          "skills_src/topic-synthesis/runtime/topic_synthesis_runtime/common/topic_synthesis_db.py",
-        ),
-        runRoot,
-      ],
-      process.cwd(),
-      env,
-    ).trim();
-    assert.equal(deepName, bridgeName);
-    assert.equal(topicName, bridgeName);
+      {
+        ZOTERO_BRIDGE_BIN: "",
+        ZOTERO_BRIDGE_ENDPOINT: "",
+        ZOTERO_BRIDGE_TOKEN: "",
+      },
+    );
+    assert.equal(output.trim(), "True");
   });
 
   it("keeps source and generated schemas compatible with Skill Runner meta-schemas", async function () {
@@ -1552,7 +1430,7 @@ describe("Literature deep reading bootstrap skill", function () {
     );
   });
 
-  it("stops bootstrap on remote paper artifact export until the bridge bundle is unpacked", async function () {
+  it("materializes remote paper artifact export and continues bootstrap", async function () {
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "deep-reading-bootstrap-remote-export-"),
     );
@@ -1564,45 +1442,8 @@ describe("Literature deep reading bootstrap skill", function () {
       JSON.stringify({ source_bundle_path: bundlePath }, null, 2),
       "utf8",
     );
-    await installBridgeHarness(runRoot, { remoteExportFiltered: "bootstrap" });
+    const harness = await installBridgeHarness(runRoot);
 
-    const blocked = runRuntimeAllowFailure(
-      ["bootstrap", "--input", "runtime/input.json"],
-      runRoot,
-    );
-    assert.equal(blocked.exitCode, 1);
-    assert.equal(blocked.output.status, "failed");
-    assert.include(
-      blocked.output.error.message,
-      "remote bridge-download bundle",
-    );
-    assert.include(
-      blocked.output.error.message,
-      "bootstrap-paper-artifacts-export-delivery.json",
-    );
-    const delivery = JSON.parse(
-      await fs.readFile(
-        path.join(
-          runRoot,
-          "runtime",
-          "payloads",
-          "bootstrap-paper-artifacts-export-delivery.json",
-        ),
-        "utf8",
-      ),
-    );
-    assert.equal(delivery.delivery.mode, "bridge-download");
-    assert.include(
-      delivery.delivery.downloadCommand,
-      "zotero-bridge file download",
-    );
-
-    await writeRemotePaperArtifactsManifest(
-      runRoot,
-      "runtime/payloads/remote-bootstrap-paper-artifacts-manifest.json",
-      ["1:EIMSDEU3"],
-      ["digest", "references", "citation_analysis"],
-    );
     const bootstrap = runRuntime(
       ["bootstrap", "--input", "runtime/input.json"],
       runRoot,
@@ -1620,17 +1461,15 @@ describe("Literature deep reading bootstrap skill", function () {
         (item: Record<string, unknown>) => item.status === "available",
       ),
     );
-    const calls = (
-      await fs.readFile(path.join(runRoot, "bridge-calls.jsonl"), "utf8")
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const calls = await harness.readRequests();
     assert.equal(
       calls.filter(
-        (entry) => entry.command === "synthesis artifact export-filtered",
+        (entry) => entry.capability === "paper_artifacts.export_filtered",
       ).length,
       1,
+    );
+    await assertFileExists(
+      path.join(runRoot, preflight.paper_artifacts_export.manifest_file),
     );
   });
 
@@ -2382,7 +2221,7 @@ describe("Literature deep reading bootstrap skill", function () {
       JSON.stringify({ source_bundle_path: bundlePath }, null, 2),
       "utf8",
     );
-    await installBridgeHarness(runRoot);
+    const harness = await installBridgeHarness(runRoot);
     runRuntime(["bootstrap", "--input", "runtime/input.json"], runRoot);
     const preflight = JSON.parse(
       await fs.readFile(
@@ -2465,7 +2304,6 @@ describe("Literature deep reading bootstrap skill", function () {
       "synthesis index reference get",
       "synthesis topic find-by-paper-ref",
       "synthesis artifact manifest",
-      "synthesis artifact export-filtered",
       "synthesis topic get-context",
       "synthesis artifact resolve-topic-digest",
       "synthesis graph get-slice",
@@ -2474,6 +2312,11 @@ describe("Literature deep reading bootstrap skill", function () {
     ]) {
       assert.include(commands, command);
     }
+    assert.isTrue(
+      (await harness.readRequests()).some(
+        (entry) => entry.capability === "paper_artifacts.export_filtered",
+      ),
+    );
     const referenceIndexCalls = calls.filter(
       (entry) => entry.command === "synthesis index reference get",
     );
@@ -4203,7 +4046,7 @@ print(json.dumps({"node_ids": [node["id"] for node in model["nodes"]], "edge_cou
     assert.deepEqual(layout.nodes, []);
   });
 
-  it("degrades Stage 10 when Host Bridge CLI is unavailable", async function () {
+  it("degrades Stage 10 when the Host REST task connection is unavailable", async function () {
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "deep-reading-no-host-"),
     );
@@ -4242,7 +4085,9 @@ print(json.dumps({"node_ids": [node["id"] for node in model["nodes"]], "edge_cou
       await fs.chmod(noHostBridge, 0o755);
     }
     const noHostEnv = {
-      ZOTERO_BRIDGE_BIN: noHostBridge,
+      ZOTERO_BRIDGE_ENDPOINT: "",
+      ZOTERO_BRIDGE_TOKEN: "",
+      ZOTERO_BRIDGE_SCOPE: "",
     };
     runRuntime(
       ["bootstrap", "--input", "runtime/input.json"],

@@ -21,8 +21,10 @@ import {
 import { collectOutputBundleArtifactPaths } from "../../workflowExecution/artifactManifest";
 import type { BundleReader } from "../../workflowExecution/bundleIO";
 import type { HostBridgeAgentRunPreparedRequest } from "./hostBridgeWorkflowAgentRunStore";
+import { WORKFLOW_INPUT_MATERIALIZATION_BYTES } from "./hostBridgeWorkflowResources";
 
 export type BoundInputFile = {
+  size: number;
   agentRequestId?: string;
   sourcePath: string;
   bundlePath: string;
@@ -74,12 +76,23 @@ export async function bindWorkflowInputFiles(
   }>,
 ) {
   const bound: BoundInputFile[] = [];
+  let total = 0;
   for (const file of files) {
     try {
       const source = await inspectRuntimeFileSource(file.sourcePath);
-      const { sha256 } = await digestRuntimeFileSource(source);
-      bound.push({ ...file, sha256 });
+      total += source.size;
+      if (total > WORKFLOW_INPUT_MATERIALIZATION_BYTES)
+        throw Object.assign(
+          new Error("Assigned inputs exceed the materialization budget"),
+          { code: "workflow_resource_mismatch" },
+        );
+      const { sha256, bytesRead } = await digestRuntimeFileSource(source);
+      if (bytesRead !== source.size)
+        throw new Error("Assigned input changed during verification");
+      bound.push({ ...file, sha256, size: source.size });
     } catch (cause) {
+      if ((cause as { code?: string })?.code === "workflow_resource_mismatch")
+        throw cause;
       throw Object.assign(
         new Error("Assigned workflow input is unavailable", { cause }),
         { code: "unavailable" },

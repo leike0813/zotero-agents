@@ -903,6 +903,9 @@ export async function cleanupRuntimePersistenceRetention(args?: {
     nowMs,
     getAcceptedAgentBatchPaths(),
   );
+  const { cleanupWorkflowFileTransfers } =
+    await import("./hostBridge/workflow/hostBridgeWorkflowFiles");
+  await cleanupWorkflowFileTransfers(nowMs);
   const cleanerResult = cleanupExpiredAcpSkillRunsForRetention({
     retentionMs: retention.retentionMs,
     nowMs,

@@ -281,6 +281,7 @@ let activeBackendId = "";
 let activeConversationId = "";
 let cachedAcpBackends: BackendInstance[] = [];
 const sessionRuntimes = new Map<string, AcpChatSessionRuntime>();
+const hostBridgeTaskCredentials = new Map<string, () => void | Promise<void>>();
 const chatTranscriptWrites = new Set<Promise<unknown>>();
 
 configureAcpChatTranscriptMirrorHost({
@@ -1891,11 +1892,24 @@ function bindAdapter(
 async function disconnectSessionRuntimeAdapter(
   sessionRuntime: AcpChatSessionRuntime,
 ) {
+  const revokeTaskCredential = hostBridgeTaskCredentials.get(
+    sessionRuntime.key,
+  );
+  let revocationError: unknown;
+  if (revokeTaskCredential) {
+    try {
+      await revokeTaskCredential();
+      hostBridgeTaskCredentials.delete(sessionRuntime.key);
+    } catch (error) {
+      revocationError = error;
+    }
+  }
   sessionRuntime.silentTerminalAssistantCollector.discard();
   cancelSessionRuntimePermissionRequests(sessionRuntime);
   const diagnosticOwner = acpChatDiagnosticOwnerForRuntime(sessionRuntime);
   if (!sessionRuntime.adapter) {
     await releaseAcpChatDiagnosticAudit(diagnosticOwner);
+    if (revocationError) throw revocationError;
     return;
   }
   sessionRuntime.suppressCloseEvent = true;
@@ -1917,6 +1931,7 @@ async function disconnectSessionRuntimeAdapter(
     sessionRuntime.suppressCloseEvent = false;
     await releaseAcpChatDiagnosticAudit(diagnosticOwner);
   }
+  if (revocationError) throw revocationError;
 }
 
 async function finishAcpChatSemanticTraceTurn(
@@ -2085,6 +2100,16 @@ async function ensureAdapter(backendId?: string, conversationId?: string) {
               nextOpaqueId("acp-chat"),
             scopeKind: "acp-chat",
           });
+        const priorCredential = hostBridgeTaskCredentials.get(
+          sessionRuntime.key,
+        );
+        await priorCredential?.();
+        if (hostBridgeCliInjection.revokeTaskCredential) {
+          hostBridgeTaskCredentials.set(
+            sessionRuntime.key,
+            hostBridgeCliInjection.revokeTaskCredential,
+          );
+        }
         await materializeAcpChatInjectedSkills({
           sessionRuntime,
           backends: configuredBackends,
@@ -4106,6 +4131,9 @@ export function resetAcpSessionManagerForTests() {
   unsubscribeExecutionDisplayMode?.();
   unsubscribeExecutionDisplayMode = undefined;
   for (const sessionRuntime of sessionRuntimes.values()) {
+    const taskCredential = hostBridgeTaskCredentials.get(sessionRuntime.key);
+    void Promise.resolve(taskCredential?.()).catch(() => undefined);
+    hostBridgeTaskCredentials.delete(sessionRuntime.key);
     releaseAcpExecutionProgress(acpChatExecutionProgressScope(sessionRuntime));
     sessionRuntime.silentTerminalAssistantCollector.discard();
     sessionRuntime.permissionQueue.cancelAll();

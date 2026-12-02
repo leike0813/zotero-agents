@@ -35,6 +35,7 @@ import {
   normalizeAssistantMessageCounts,
   type AssistantMessageCountsSnapshot,
 } from "../../assistant/publication/assistantMessageCounts";
+import { revokeHostBridgeTaskCredentialsForOwner } from "../../hostBridge/server/hostBridgeAuth";
 
 export type SkillRunnerRunApplyState =
   | "idle"
@@ -826,8 +827,10 @@ function upsertSkillRunnerRunRecord(
     },
   };
   upsertPluginRunStoreEntry("skillrunner", recordToEntry(next));
-  if (isTerminalRunStatus(next.status))
+  if (isTerminalRunStatus(next.status)) {
     revokeAcquisitionGrantsForOwner("skillrunner-run", next.runKey);
+    revokeHostBridgeTaskCredentialsForOwner("skillrunner-run", next.runKey);
+  }
   if (event) {
     appendSkillRunnerRunEventInternal({
       runKey: next.runKey,

@@ -5,6 +5,7 @@ export type HostBridgeRouteAdmission =
   | "read"
   | "task-acquisition"
   | "generic-operation"
+  | "export-operation"
   | "canonical-mutation";
 
 export type HostBridgeRouteMatch = {

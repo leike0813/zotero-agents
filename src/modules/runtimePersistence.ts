@@ -1450,6 +1450,28 @@ export type RuntimeWriteBytesOptions = {
   overwrite?: boolean;
 };
 
+export async function appendRuntimeBytes(path: string, chunk: Uint8Array) {
+  assertNativeRuntimeFsPath(path, "append binary runtime file");
+  const runtime = globalThis as {
+    IOUtils?: {
+      write?: (
+        path: string,
+        bytes: Uint8Array,
+        options: { mode: string },
+      ) => Promise<unknown>;
+    };
+  };
+  if (runtime.IOUtils?.write) {
+    await runtime.IOUtils.write(toRuntimeNativeFsPath(path), chunk, {
+      mode: "appendOrCreate",
+    });
+    return;
+  }
+  const fs = await tryNodeFs();
+  if (!fs) throw new Error("No asynchronous binary append API is available");
+  await fs.writeFile(path, chunk, { flag: "a", mode: 0o600 });
+}
+
 export async function writeRuntimeBytes(
   pathRaw: string,
   bytes: Uint8Array | ArrayBuffer,
@@ -1799,40 +1821,45 @@ export async function readRuntimeTextRanges(
   pathRaw: string,
   rangesRaw: Array<{ offset: number; length: number }>,
 ) {
+  const decoder = new TextDecoder("utf-8");
+  return (await readRuntimeByteRanges(pathRaw, rangesRaw)).map((bytes) =>
+    decoder.decode(bytes),
+  );
+}
+
+export async function readRuntimeByteRanges(
+  pathRaw: string,
+  rangesRaw: Array<{ offset: number; length: number }>,
+) {
   const path = normalizeString(pathRaw);
   const ranges = rangesRaw.map((range) => ({
     offset: Math.max(0, Math.floor(Number(range?.offset || 0) || 0)),
     length: Math.max(0, Math.floor(Number(range?.length || 0) || 0)),
   }));
   if (!path || ranges.length <= 0 || !(await runtimePathExists(path))) {
-    return ranges.map(() => "");
+    return ranges.map(() => new Uint8Array());
   }
   assertNativeRuntimeFsPath(path, "read text runtime file range");
-  const decoder = new TextDecoder("utf-8");
   const fs = await tryNodeFs();
   if (fs?.open) {
     const handle = await fs.open(path, "r");
     try {
-      const output: string[] = [];
+      const output: Uint8Array[] = [];
       for (const range of ranges) {
         if (range.length <= 0) {
-          output.push("");
+          output.push(new Uint8Array());
           continue;
         }
         const buffer = new Uint8Array(range.length);
         const result = await handle.read(buffer, 0, range.length, range.offset);
-        output.push(decoder.decode(buffer.subarray(0, result.bytesRead)));
+        output.push(buffer.subarray(0, result.bytesRead));
       }
       return output;
     } finally {
       await handle.close().catch(() => undefined);
     }
   }
-  const bytes = await readRuntimeFileRangesWithWorker(
-    toRuntimeNativeFsPath(path),
-    ranges,
-  );
-  return bytes.map((entry) => decoder.decode(entry));
+  return readRuntimeFileRangesWithWorker(toRuntimeNativeFsPath(path), ranges);
 }
 
 export type RuntimeUtf8Line = {
@@ -2352,8 +2379,9 @@ export function statRuntimePath(pathRaw: string): Promise<RuntimePathStat> {
 
 export function statRuntimePathStrict(
   pathRaw: string,
+  { followSymlinks = true } = {},
 ): Promise<RuntimePathStat> {
-  return statRuntimePathInternal(pathRaw, true);
+  return statRuntimePathInternal(pathRaw, true, followSymlinks);
 }
 
 export async function setRuntimeFileModificationTime(

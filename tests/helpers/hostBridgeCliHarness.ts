@@ -262,6 +262,8 @@ const http = require("node:http");
 const { execFileSync } = require("node:child_process");
 
 const config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const files = new Map();
+const receipts = new Map();
 const commands = new Map(
   Object.values(config.commands).map((entry) => [entry.capability, entry]),
 );
@@ -317,6 +319,23 @@ const server = http.createServer((request, response) => {
         });
         return;
       }
+      if (config.restOnly && (request.headers.authorization !== "Bearer " + config.token ||
+          request.headers["x-zotero-bridge-scope"] !== config.scope)) {
+        sendJson(response, 403, {status: "error", error: {code: "permission_denied"}});
+        return;
+      }
+      if (request.method === "GET" && files.has(request.url)) {
+        const { bytes, file } = files.get(request.url);
+        response.writeHead(200, {"content-type": file.contentType, "content-length": file.size, "x-zotero-bridge-sha256":file.sha256});
+        response.end(bytes);
+        return;
+      }
+      if (request.method === "GET" && request.url.startsWith("/bridge/v2/operations/")) {
+        const id = decodeURIComponent(request.url.slice("/bridge/v2/operations/".length));
+        const receipt = receipts.get(id);
+        sendJson(response, receipt ? 200 : 404, receipt ? {status: "ok", result: receipt} : {status: "error", error: {code: "operation_not_found"}});
+        return;
+      }
       if (request.method !== "POST" || request.url !== "/bridge/v2/call") {
         sendJson(response, 404, {
           status: "error",
@@ -370,26 +389,45 @@ const server = http.createServer((request, response) => {
         });
         return;
       }
+      const remoteExport = config.restOnly && entry.capability === "paper_artifacts.export_filtered";
+      const providerCwd = remoteExport ? config.exportRoot : config.cwd;
+      const providerContext = remoteExport ? {...context, input: {...input, run_root: providerCwd}} : context;
       const stdout = execFileSync(
         process.execPath,
-        [config.providerPath, JSON.stringify(context)],
+        [config.providerPath, JSON.stringify(providerContext)],
         {
-          cwd: config.cwd,
+          cwd: providerCwd,
           env: { ...process.env, ...config.providerEnv },
           encoding: "utf8",
           maxBuffer: ${MAX_PROCESS_BUFFER},
         },
       );
-      const data = JSON.parse(stdout);
+      let data = JSON.parse(stdout);
+      if (remoteExport) {
+        const archive = require(config.exportHelper).packageFixtureExport(providerCwd, input.paper_refs || [], input.artifact_types || []);
+        data = archive.data;
+        files.set("/bridge/v2/files/" + archive.file.fileId, archive);
+      }
       assertBoundary(entry, data);
-      sendJson(response, 200, {
+      const envelope = {
         status: "ok",
         result: {
           capability: entry.capability,
           approval: entry.approval,
           data,
         },
+      };
+      const operationId = request.headers["x-zotero-bridge-operation-id"];
+      if (remoteExport && operationId) receipts.set(operationId, {
+        schema: "host-bridge.operation-receipt.v1", operationId, state: "completed", method: "POST", path: "/bridge/v2/call",
+        requestDigest: require("node:crypto").createHash("sha256").update(JSON.stringify(body)).digest("hex"),
+        attemptId: String(context.requestIndex), runtimeInstanceId: String(process.pid),
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        retentionExpiresAt: new Date(Date.now() + 1800000).toISOString(),
+        stateChange: "unchanged", handleConsumption: "unconsumed",
+        response: {status: 200, reason: "OK", body: envelope},
       });
+      sendJson(response, 200, envelope);
     } catch (error) {
       sendJson(response, 500, {
         status: "error",
@@ -455,6 +493,7 @@ async function waitForFixtureServer(child: ChildProcess, stderr: () => string) {
 }
 
 export async function startHostBridgeCliFixtureHarness(options: {
+  restOnly?: boolean;
   commands: readonly string[];
   providerPath: string;
   cwd: string;
@@ -462,7 +501,9 @@ export async function startHostBridgeCliFixtureHarness(options: {
   root?: string;
 }): Promise<HostBridgeCliFixtureHarness> {
   const root = options.root || process.cwd();
-  const { cliPath, buildFingerprint } = await resolveCurrentHostBridgeCli(root);
+  const { cliPath, buildFingerprint } = options.restOnly
+    ? { cliPath: "", buildFingerprint: "" }
+    : await resolveCurrentHostBridgeCli(root);
   const commandRegistry = loadHostBridgeCommandContracts(root);
   const capabilityRegistry = loadHostBridgeCapabilityContracts(root);
   const commands: Record<string, JsonObject> = {};
@@ -495,12 +536,28 @@ export async function startHostBridgeCliFixtureHarness(options: {
     path.join(os.tmpdir(), "host-bridge-cli-fixture-"),
   );
   const configPath = path.join(tempRoot, "config.json");
+  const scope = JSON.stringify({
+    kind: "acp-skill-run",
+    requestId: "fixture-run",
+  });
+  const exportRoot = path.join(tempRoot, "host");
+  if (options.restOnly)
+    await fs.mkdir(path.join(exportRoot, "runtime/payloads"), {
+      recursive: true,
+    });
   const requestLog = path.join(tempRoot, "requests.jsonl");
   await fs.writeFile(requestLog, "", "utf8");
   await fs.writeFile(
     configPath,
     JSON.stringify({
       commands,
+      scope,
+      restOnly: options.restOnly,
+      exportRoot,
+      exportHelper: path.resolve(
+        root,
+        "tests/helpers/hostBridgeExportFixture.ts",
+      ),
       token: TEST_TOKEN,
       providerPath: path.resolve(options.providerPath),
       providerEnv: options.providerEnv || {},
@@ -513,7 +570,12 @@ export async function startHostBridgeCliFixtureHarness(options: {
   let stderr = "";
   const child = spawn(
     process.execPath,
-    ["-e", FIXTURE_SERVER_SOURCE, configPath],
+    [
+      ...(options.restOnly ? ["--import", "tsx"] : []),
+      "-e",
+      FIXTURE_SERVER_SOURCE,
+      configPath,
+    ],
     {
       cwd: root,
       env: process.env,
@@ -534,6 +596,7 @@ export async function startHostBridgeCliFixtureHarness(options: {
       ZOTERO_BRIDGE_BIN: cliPath,
       ZOTERO_BRIDGE_ENDPOINT: endpoint,
       ZOTERO_BRIDGE_TOKEN: TEST_TOKEN,
+      ...(options.restOnly ? { ZOTERO_BRIDGE_SCOPE: scope } : {}),
     },
     async readRequests() {
       const content = await fs.readFile(requestLog, "utf8");

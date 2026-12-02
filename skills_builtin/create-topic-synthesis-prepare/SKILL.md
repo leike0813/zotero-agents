@@ -1,6 +1,6 @@
 ---
 name: create-topic-synthesis-prepare
-description: Prepare the context for create topic synthesis workflow. Use this skill when user wants to create a new topic. DO NOT invoke unless you can access to the Zotero library through zotero-bridge CLI.
+description: Prepare the context for a new synthesis topic. Use this skill when the user wants to create a topic and the run has Zotero Host access.
 ---
 
 <!-- 本文件由 skills_src/topic-synthesis 生成，请勿手工修改。 -->
@@ -9,7 +9,7 @@ description: Prepare the context for create topic synthesis workflow. Use this s
 
 ## 范围
 
-Prepare the context for create topic synthesis workflow. Use this skill when user wants to create a new topic. DO NOT invoke unless you can access to the Zotero library through zotero-bridge CLI.
+Prepare the context for a new synthesis topic. Use this skill when the user wants to create a topic and the run has Zotero Host access.
 
 本包由 `skills_src/topic-synthesis/` 生成。执行时以包内 `SKILL.md`、
 `scripts/` 和 `assets/schemas/` 作为当前技能的执行合同。
@@ -23,7 +23,7 @@ Topic Synthesis 是 Zotero 中的信息密集型 topic 知识窗口，也是 Int
 - topic intent 必须把 seed 转成稳定 topic identity：标题、别名、定义、纳入/排除范围都要能指导 resolver。
 - target resolution 必须基于完整 Host topic inventory：materialized duplicate 优先取消，同一身份的 active Planned Topic 优先复用，仅在两者均不存在时新建。
 - resolver proposal 要可复现、边界清楚；runtime 负责执行 `synthesis resolver resolve`、citation metrics 和 filtered artifact export，LLM 不手写 resolver result。
-- 远程 SkillRunner profile 下 filtered artifact export 可能返回 bridge-download；按 runtime 写出的 `runtime/payloads/paper-artifacts-export-delivery.json` 执行 downloadCommand/unpackHint 后再继续。
+- runtime 通过任务连接读取材料。远程导出由当前阶段自动下载并校验，恢复时查询同一导出操作。
 - paper triage 必须保持 paper-local，为每篇 resolved paper 给出 relevance、core_digest 和 caveats；文献内在质量只读取 manifest 固化的 literature_quality，不提前写跨文献综合。
 
 ## Planned Topic 与 ad-hoc 输入
@@ -52,7 +52,7 @@ Topic Synthesis 是 Zotero 中的信息密集型 topic 知识窗口，也是 Int
 ## zotero-bridge CLI 使用说明
 
 Host Bridge CLI 的完整命令映射由内置 `zotero-bridge-cli` wrapper skill 维护。
-使用 Zotero host 能力前，先阅读该 wrapper skill，再从
+各阶段的 Python 脚本通过任务连接直接读取 Zotero。需要手动使用可选 CLI 时，先阅读该 wrapper skill，再从
 `references/command-catalog.md` 按意图选择命令，并只读取所选命令的
 `references/commands/<command-path>.md` 命令卡。
 
@@ -110,7 +110,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 
 - 初始化 SQLite 和 stage state。
 - 执行 resolver cascade：`synthesis resolver resolve`、citation metrics、filtered artifact export。
-- 远程 Host Bridge export 返回 bridge-download 时，写出 `runtime/payloads/paper-artifacts-export-delivery.json` 并要求 agent 执行 downloadCommand/unpackHint。
+- 按 manifest 核对远程导出的论文、材料状态和正文摘要，校验通过后登记本地路径。
 - 校验 create topic context、resolver proposal 和 paper triage payload。
 - 生成 cross-paper context、external-literature context、source evidence index 和 prepare handoff。
 
@@ -295,7 +295,7 @@ Payload JSON 示例（可提交结构样例）：
 4. resolver 至少要有一个有效 selector；只有空数组、空 tag operator 或省略全部 selector 时拒绝提交。`combine` 可省略，默认 `union`；需要收窄到同时满足多个 selector 类型时可显式使用 `combine: intersection`。
 5. 用 `resolver_reasoning` 说明为什么这个 resolver 能覆盖 topic 边界。
 6. 提交后由 runtime 写 resolver result、metrics、artifact manifests 和 workset。
-7. 远程 SkillRunner profile 下，filtered artifact export 可能返回 `delivery.mode="bridge-download"`；如果 submit 报 remote export delivery required，读取 `runtime/payloads/paper-artifacts-export-delivery.json`，执行其中的 `delivery.downloadCommand`，按 `delivery.unpackHint` 解包到 run workspace，再重新运行 gate/submit。
+7. runtime 使用任务连接下载导出包并校验文件大小、摘要和 manifest。提交恢复时继续查询同一导出操作，材料就绪后再进入下一阶段。
 
 上下文获取方式：
 
@@ -318,7 +318,7 @@ Payload JSON 示例（可提交结构样例）：
 
 - resolver 要服务 topic 边界，而不是最大化召回所有相邻文献。
 - 不要写 runtime 会生成的 resolver result、citation metrics 或 artifact manifest。
-- 不要手写或猜测下载包内的 paper artifact manifest；只使用 Host Bridge 返回的 `delivery.downloadCommand` 和 `unpackHint`。
+- 通过 gate 返回的 manifest 路径读取已校验材料；缺失或校验失败时保留原阶段状态和诊断。
 
 常见错误：
 
@@ -361,7 +361,7 @@ Payload JSON 示例（可提交结构样例）：
 语义处理步骤：
 
 1. 先读取 `runtime/payloads/paper-artifacts-manifest-batch-1.json`。
-2. 按 manifest 中每篇 paper 的 `artifacts[].content_file` 读取 digest、references 和 citation-analysis；文献评分使用同一 paper row 中的 `literature_quality`快照；当前 artifact 文件通常位于 `runtime/payloads/artifacts/`。
+2. 按 manifest 中每篇 paper 的 `artifacts[].content_file` 读取 digest、references 和 citation-analysis；文献评分使用同一 paper row 中的 `literature_quality`快照；当前 artifact 文件由 Host REST materializer 管理，按本地 manifest 路径读取。
 3. 逐篇阅读 digest、references 和 citation-analysis；每次判断只面向当前 paper。
 4. 如果使用 subagent，先按 paper_ref 分配 artifacts，收回 assessment row 草案后由主 agent 统一检查并合并。
 5. 按 gate 指令和 runtime audit 判断需要 triage 的 paper refs；create 通常覆盖所有 resolved papers，update 使用 gate 暴露的 `triage_required_refs`。
@@ -374,12 +374,12 @@ Payload JSON 示例（可提交结构样例）：
 上下文获取方式：
 
 - Runtime read：`runtime/payloads/paper-artifacts-manifest-batch-1.json`。来源：Stage 20 submit 的 runtime resolver cascade。用途：读取每篇 resolved paper 的 artifact manifest，并按 `content_file` 定位 digest、references 和 citation-analysis。
-- Runtime read：`runtime/payloads/artifacts/`。来源：Stage 20 submit 的 runtime resolver cascade。用途：读取 manifest 指向的过滤后 digest、references 和 citation-analysis，用于 paper-local triage。
+- Runtime read：`.host_exports/`。来源：Stage 20 submit 的 runtime resolver cascade。用途：读取 manifest 指向的过滤后 digest、references 和 citation-analysis，用于 paper-local triage。
 
 材料使用说明：
 
 - `runtime/payloads/paper-artifacts-manifest-batch-1.json` 是 artifact 索引真源；具体文件以每条 artifact 的 `content_file` 为准。
-- `runtime/payloads/artifacts/` 中的 digest/references/citation-analysis 是 relevance、core_digest 和 caveats 的判断依据；文献内在质量只使用 manifest 固化的 `literature_quality`；不要依赖大段附件路径。
+- manifest 中 digest/references/citation-analysis 是 relevance、core_digest 和 caveats 的判断依据；文献内在质量只使用 manifest 固化的 `literature_quality`；不要依赖大段附件路径。
 - LLM 不手写 cross-paper context 或 external-literature context；这些 view 必须由 runtime 从已校验输入生成。
 - payload 路径：runtime/payloads/prepare-analysis-context.json
 - schema 文件：assets/schemas/stage-30-prepare-analysis-context.schema.json

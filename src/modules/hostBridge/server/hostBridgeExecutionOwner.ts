@@ -1,11 +1,15 @@
 import {
   acquisitionScopeFromPermission,
-  requireAcquisitionGrant,
+  hasAcquisitionGrant,
 } from "../../zoteroHost/zoteroHostAcquisitionAuthority";
 import { isHostBridgeWriteAutoApprovalScope } from "../permissions/hostBridgeWriteAutoApprovalRegistry";
 import { parseHostBridgePermissionScope } from "../permissions/hostBridgePermissionManager";
 import { sha256PrefixedHex } from "../../../utils/sha256";
-import { isHostBridgeAuthorizationValid } from "./hostBridgeAuth";
+import {
+  isHostBridgeAuthorizationValid,
+  isHostBridgeTaskCredential,
+  isHostBridgeTaskCredentialBound,
+} from "./hostBridgeAuth";
 
 export type HostBridgeExecutionOwnerErrorCode =
   | "invalid_request"
@@ -80,21 +84,38 @@ export async function resolveHostBridgeExecutionOwner(args: {
   expectedToken: string;
   connectionMode: "local" | "remote";
 }) {
-  if (
-    !(await isHostBridgeAuthorizationValid(args.headers, args.expectedToken))
-  ) {
-    throw permissionDenied();
-  }
-
   const scope = executionScope(args.headers);
+  const presentedToken = bearerToken(args.headers);
+  if (isHostBridgeTaskCredential(presentedToken)) {
+    if (
+      !scope ||
+      !(await isHostBridgeTaskCredentialBound(
+        presentedToken,
+        scope,
+        args.expectedToken,
+      ))
+    )
+      throw permissionDenied();
+    if (
+      scope.acquisitionGrantId &&
+      !hasAcquisitionGrant(acquisitionScopeFromPermission(scope))
+    ) {
+      throw permissionDenied();
+    }
+    return ownerFingerprint({
+      type: "host-task-scope",
+      kind: scope.kind,
+      requestId: String(scope.requestId || ""),
+      runId: String(scope.runId || ""),
+      frontendScopeId: String(scope.frontendScopeId || ""),
+    });
+  }
+  if (!(await isHostBridgeAuthorizationValid(args.headers, args.expectedToken)))
+    throw permissionDenied();
   if (scope && scope.kind !== "global") {
     if (scope.acquisitionGrantId) {
       const acquisitionScope = acquisitionScopeFromPermission(scope);
-      try {
-        requireAcquisitionGrant(acquisitionScope);
-      } catch {
-        throw permissionDenied();
-      }
+      if (!hasAcquisitionGrant(acquisitionScope)) throw permissionDenied();
       return ownerFingerprint({
         type: "acquisition-grant",
         grantId: acquisitionScope!.grantId,

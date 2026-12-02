@@ -1,4 +1,5 @@
 import { getLoadedWorkflowSourceById } from "../../workflow/catalog/workflowRuntime";
+import { resolveWorkflowUpload } from "./hostBridgeWorkflowFiles";
 import { getVisibleLoadedWorkflowEntries } from "../../workflow/catalog/workflowVisibility";
 import {
   listActiveWorkflowTaskSummaries,
@@ -115,6 +116,7 @@ import {
 } from "./hostBridgeWorkflowResources";
 import {
   acquireHostBridgeUploadedFileLease,
+  bindHostBridgeExportOwner,
   releaseHostBridgeUploadedFileLease,
 } from "../../runtimeFileRegistry";
 import {
@@ -250,10 +252,12 @@ export type HostBridgeWorkflowAgentApplyRequest = {
 export type HostBridgeWorkflowAgentApplyResultRef =
   | {
       agentRequestId: string;
-      bundle: {
-        kind: "local_path";
-        path: string;
-      };
+      bundle:
+        | { kind: "managed_file"; fileId: string }
+        | {
+            kind: "local_path";
+            path: string;
+          };
     }
   | { agentRequestId: string; result: unknown };
 
@@ -1578,6 +1582,10 @@ export async function buildHostBridgeWorkflowAgentRun(args: {
       registry,
     });
     assertExecutionOwner(record, await args.getExecutionOwner());
+    bindHostBridgeExportOwner(
+      handoff.bundle.file.fileId,
+      record.executionOwner!,
+    );
     return handoff;
   } catch (error) {
     abandonHostBridgeAgentRunRecord(record.agentRunId);
@@ -1616,6 +1624,13 @@ function parseAgentApplyResults(
       }
       const bundle = isObject(entry.bundle) ? entry.bundle : {};
       const kind = normalizeString(bundle.kind);
+      if (
+        agentRequestId &&
+        kind === "managed_file" &&
+        typeof bundle.fileId === "string"
+      ) {
+        return { agentRequestId, bundle: { kind, fileId: bundle.fileId } };
+      }
       const path = normalizeString(bundle.path);
       if (!agentRequestId || kind !== "local_path" || !path) {
         throw codedWorkflowValidationError(
@@ -1852,10 +1867,21 @@ async function prepareAgentSubmission(
   result: HostBridgeWorkflowAgentApplyResultRef,
   prepared: HostBridgeAgentRunPreparedRequest,
 ) {
+  let source: Parameters<typeof stageWorkflowSubmissionBundle>[0];
+  if (!("bundle" in result))
+    source = { inlineJson: JSON.stringify(result.result) };
+  else if (result.bundle.kind === "local_path") source = result.bundle.path;
+  else {
+    const upload = await resolveWorkflowUpload(
+      prepared.executionRef!,
+      result.bundle.fileId,
+    );
+    source = result.bundle.fileId.endsWith(".json")
+      ? { jsonFile: upload.path }
+      : upload.path;
+  }
   const bundle = await stageWorkflowSubmissionBundle(
-    "bundle" in result
-      ? result.bundle.path
-      : { inlineJson: JSON.stringify(result.result) },
+    source,
     prepared.resultJsonPath,
   );
   try {
@@ -2010,6 +2036,7 @@ function pendingAgentBatch(record: HostBridgeAgentRunRecord): never {
 }
 
 export async function applyHostBridgeWorkflowAgentRun(args: {
+  allowLocalResultPath?: boolean;
   agentRunId: string;
   payload: HostBridgeWorkflowAgentApplyRequest;
   scope?: HostBridgePermissionScope | null;
@@ -2093,6 +2120,16 @@ export async function applyHostBridgeWorkflowAgentRun(args: {
     return runAcceptedAgentBatch(resumed, getOwner, true);
   }
   const results = parseAgentApplyResults(args.payload);
+  if (
+    args.allowLocalResultPath === false &&
+    results.some(
+      (result) => "bundle" in result && result.bundle.kind === "local_path",
+    )
+  )
+    throw codedAgentApplyError(
+      "permission_denied",
+      "Remote submissions require an uploaded file or inline result",
+    );
   const requests = new Map(
     record.requests.map((request) => [request.agentRequestId, request]),
   );
@@ -2115,6 +2152,14 @@ export async function applyHostBridgeWorkflowAgentRun(args: {
     return { prepared, result };
   });
   const staged = new Map<string, StagedAgentBundle>();
+  const uploadedFiles = Object.fromEntries(
+    units.flatMap(({ prepared, result }) =>
+      "bundle" in result && result.bundle.kind === "managed_file"
+        ? [[prepared.agentRequestId, result.bundle.fileId]]
+        : [],
+    ),
+  );
+  const knownIdentities = new Map<string, string>();
   let leased = false;
   try {
     if (!record.acceptedBatch) {
@@ -2136,6 +2181,14 @@ export async function applyHostBridgeWorkflowAgentRun(args: {
         await requireBoundWorkflow(record, prepared, batch);
     }
     for (const { result, prepared } of units) {
+      const id = result.agentRequestId;
+      if (
+        uploadedFiles[id] &&
+        record.acceptedBatch?.uploadedFiles?.[id] === uploadedFiles[id]
+      ) {
+        knownIdentities.set(id, record.acceptedBatch.identities[id]);
+        continue;
+      }
       staged.set(
         result.agentRequestId,
         await prepareAgentSubmission(result, prepared),
@@ -2146,13 +2199,14 @@ export async function applyHostBridgeWorkflowAgentRun(args: {
     if (!current)
       throw codedAgentApplyError("agent_run_expired", "Execution expired");
     assertExecutionOwner(current, owner);
-    const identities = Object.fromEntries(
-      Array.from(staged, ([id, bundle]) => [id, bundle.identity]),
-    );
+    const identities = Object.fromEntries([
+      ...knownIdentities,
+      ...Array.from(staged, ([id, bundle]) => [id, bundle.identity]),
+    ]);
     if (current.acceptedBatch) {
       const accepted = current.acceptedBatch.identities;
       if (
-        Object.keys(accepted).length !== staged.size ||
+        Object.keys(accepted).length !== units.length ||
         Object.entries(identities).some(
           ([id, identity]) => accepted[id] !== identity,
         )
@@ -2195,7 +2249,13 @@ export async function applyHostBridgeWorkflowAgentRun(args: {
           status: "pending",
         })),
       },
-      { identities, paths, appliedAt: new Date().toISOString(), permission },
+      {
+        identities,
+        paths,
+        uploadedFiles,
+        appliedAt: new Date().toISOString(),
+        permission,
+      },
     );
     if (!sealed)
       throw codedAgentApplyError(

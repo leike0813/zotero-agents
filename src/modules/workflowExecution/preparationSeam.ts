@@ -57,6 +57,7 @@ import {
   type PluginSkillRegistrySnapshot,
 } from "../workflow/catalog/pluginSkillRegistry";
 import type { WorkflowExecutionUnitPreviewState } from "../workflow/settings/workflowSettingsDialogModel";
+import { revokeHostBridgeTaskCredentialsForOwner } from "../hostBridge/server/hostBridgeAuth";
 
 function isNoValidInputUnitsError(error: unknown) {
   if (
@@ -88,6 +89,7 @@ type SkillRunnerHostBridgeEnvResult =
 
 type BuildSkillRunnerHostBridgeEnv = (args: {
   backendUrl: string;
+  scope: { kind: "skillrunner-run"; frontendScopeId: string };
 }) => Promise<SkillRunnerHostBridgeEnvResult>;
 
 function buildSkillRunnerHostBridgeScopeEnv(frontendScopeId: string) {
@@ -122,19 +124,39 @@ async function adaptRequestsForExecutionContext(args: {
         stripZoteroHostAccessRuntimeOptionFromRequest(request),
       );
     }
-    const envResult = await args.buildSkillRunnerHostBridgeEnv({
-      backendUrl: String(args.executionContext.backend?.baseUrl || ""),
-    });
-    if (!envResult.ok) {
-      throw createSkillRunnerHostBridgeEnvError(envResult);
+    const adapted: unknown[] = [];
+    const owners: string[] = [];
+    try {
+      for (const request of args.requests) {
+        if (!request || typeof request !== "object" || Array.isArray(request)) {
+          adapted.push(request);
+          continue;
+        }
+        const frontendScopeId = generateSkillRunnerHostBridgeFrontendScopeId();
+        const scope = { kind: "skillrunner-run" as const, frontendScopeId };
+        const envResult = await args.buildSkillRunnerHostBridgeEnv({
+          backendUrl: String(args.executionContext.backend?.baseUrl || ""),
+          scope,
+        });
+        if (!envResult.ok) {
+          throw createSkillRunnerHostBridgeEnvError(envResult);
+        }
+        owners.push(frontendScopeId);
+        adapted.push(
+          injectSkillRunnerHostBridgeRuntimeEnv({
+            request: stripZoteroHostAccessRuntimeOptionFromRequest(request),
+            env: envResult.env,
+            frontendScopeId,
+          }),
+        );
+      }
+      return adapted;
+    } catch (error) {
+      for (const ownerId of owners) {
+        revokeHostBridgeTaskCredentialsForOwner("skillrunner-run", ownerId);
+      }
+      throw error;
     }
-    return args.requests.map((request) =>
-      injectSkillRunnerHostBridgeRuntimeEnv({
-        request: stripZoteroHostAccessRuntimeOptionFromRequest(request),
-        env: envResult.env,
-        frontendScopeId: generateSkillRunnerHostBridgeFrontendScopeId(),
-      }),
-    );
   }
   return args.requests;
 }

@@ -87,7 +87,6 @@ Valid `next_action` values:
 | --- | --- |
 | `run_stage` | Execute `command` exactly, then rerun the initial gate. |
 | `submit_stage_payload` | Read the current `required_reads`, write only `payload_path` according to `payload_schema`, execute `submit_command`, then rerun the gate. |
-| `complete_bridge_download` | Read the delivery JSON, execute its exact `downloadCommand` and `unpackHint`, then execute the returned current-stage `command`. |
 | `return_final_output` | Read the business result and return the ACP final envelope defined below. |
 
 For `needs_payload: false`, never invent a payload. For `needs_payload: true`, never write any path except `payload_path`. A submit error or non-zero exit does not advance the stage: rerun the gate, repair only the current payload, and submit it again.
@@ -102,7 +101,7 @@ CLI stdout from `run_stage` and `submit_stage_payload` is a receipt, not final a
 | `stage_10_intent_query_plan` | payload | Write the research dimensions and precise library-query plan defined below. |
 | `stage_20_discovery_collect` | command | Run the gate command. The runtime pages the current Topic inventory. |
 | `stage_30_topic_assessment` | payload or automatic skip | Read Topic candidates and select only existing relevant Topics. The runtime skips this stage when `maxTopics=0` or no Topic exists. |
-| `stage_40_evidence_prepare` | command or external blocker | Run the gate command. The runtime reads selected Topics' current source papers, executes pageable metadata-anchor discovery, merges candidates, records discovery status and Topic-scoped diagnostics, gathers evidence, and creates assessment packets. |
+| `stage_40_evidence_prepare` | command | Run the gate command. The runtime reads selected Topics' current source papers, executes pageable metadata-anchor discovery, merges candidates, records discovery status and Topic-scoped diagnostics, gathers evidence, materializes the filtered artifact export, and creates assessment packets. |
 | `stage_50_paper_assessment` | repeated payload | Assess every paper in the current packet exactly once. Repeat only while the gate returns this stage. |
 | `stage_60_enrich_and_select` | command | Run the gate command. The runtime derives graph/readiness values, scores papers, and assigns related/core roles. |
 | `stage_70_render_result` | command | Run the gate command. The runtime validates and renders the selection, audit, artifact manifest, and business result. |
@@ -248,17 +247,7 @@ The main agent must merge rows in packet order, reject overlaps or blockers, ver
 
 ## Host And Remote Delivery
 
-The runtime resolves Host Bridge from `ZOTERO_BRIDGE_BIN`, then the run-local `.zotero-bridge/bin` shim, then `PATH`. It performs all Topic, library, graph, reference, artifact, and readiness reads. The agent must not call Host Bridge directly or read Zotero DB/storage.
-
-The only agent-owned Host transfer occurs when Stage 40 returns `next_action: complete_bridge_download`. Then:
-
-1. Read `runtime/payloads/paper-artifacts-export-delivery.json` from `required_reads`.
-2. Execute `delivery.downloadCommand` exactly.
-3. Execute `delivery.unpackHint` exactly.
-4. Confirm the declared manifest is unpacked into the current run workspace.
-5. Execute the gate-provided Stage 40 `command`, then rerun the initial gate.
-
-Do not guess a download URL, manifest path, archive member, or unpack destination.
+The runtime uses the task-scoped Host REST connection for Topic, library, graph, reference, artifact, and readiness reads. Stage 40 automatically materializes the filtered artifact export into the run workspace and validates its manifest and content before preparing evidence packets. On recovery, the original export operation is queried with its stable operation key before another export can be issued.
 
 ## Responsibilities
 

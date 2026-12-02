@@ -178,6 +178,7 @@ describe("research workflow offline peer", function () {
     const { provider, source } = writeProvider(runRoot, refs, topicIds);
     await fs.writeFile(provider, source, "utf8");
     harness = await startHostBridgeCliFixtureHarness({
+      restOnly: true,
       commands: [
         "synthesis topic list",
         "synthesis topic get-context",

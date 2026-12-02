@@ -88,6 +88,7 @@ export type HostBridgeAgentRunRecord = {
     sourcePath: string;
     bundlePath: string;
     sha256: string;
+    size?: number;
   }>;
   sealedAt?: string;
   renewedAt?: string;
@@ -96,6 +97,7 @@ export type HostBridgeAgentRunRecord = {
   error?: string;
   applyReceipt?: HostBridgeAgentRunApplyReceipt;
   acceptedBatch?: {
+    uploadedFiles?: Record<string, string>;
     identities: Record<string, string>;
     paths: Record<string, string>;
     permission: HostBridgePermissionDecision;
@@ -189,32 +191,36 @@ function receiptNeedsRecovery(executionRef: string | undefined) {
   }
 }
 
+export function agentRunNeedsRecovery(record: HostBridgeAgentRunRecord) {
+  if (["preflighting", "applying", "outcome_unknown"].includes(record.state))
+    return true;
+  if (record.acceptedBatch)
+    return (
+      !record.batchResult ||
+      Object.keys(record.acceptedBatch.identities).some((id) =>
+        ["unknown", "accepted", "not_started"].includes(
+          resolveAcceptedAgentBatchStep(record, id).status,
+        ),
+      )
+    );
+  return (
+    record.applyReceipt?.results.some(
+      (result) => result.status === "unknown",
+    ) ||
+    record.batchResult?.stateChange === "unknown" ||
+    record.requests.some((request) =>
+      receiptNeedsRecovery(request.executionRef),
+    )
+  );
+}
+
 function cleanupRetained(now = Date.now()) {
   for (const entry of listPluginTaskContextEntries(DOMAIN)) {
     const record = parseRecord(entry.payload);
-    const unresolvedBatchStep = record?.acceptedBatch
-      ? Object.keys(record.acceptedBatch.identities).some((agentRequestId) =>
-          ["unknown", "accepted", "not_started"].includes(
-            resolveAcceptedAgentBatchStep(record, agentRequestId).status,
-          ),
-        )
-      : record?.applyReceipt?.results.some(
-          (result) => result.status === "unknown",
-        ) ||
-        record?.batchResult?.stateChange === "unknown" ||
-        record?.requests.some((request) =>
-          receiptNeedsRecovery(request.executionRef),
-        );
-    const protectedRecovery =
-      record?.state === "preflighting" ||
-      record?.state === "applying" ||
-      record?.state === "outcome_unknown" ||
-      Boolean(
-        record?.acceptedBatch && (!record.batchResult || unresolvedBatchStep),
-      );
     if (
       !record ||
-      (!protectedRecovery && Date.parse(record.retentionExpiresAt) <= now)
+      (Date.parse(record.retentionExpiresAt) <= now &&
+        !agentRunNeedsRecovery(record))
     ) {
       deletePluginTaskContextEntry(DOMAIN, entry.contextId);
     }

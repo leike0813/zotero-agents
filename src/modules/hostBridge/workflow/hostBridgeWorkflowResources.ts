@@ -28,6 +28,7 @@ import type {
 } from "../../../workflows/types";
 
 const RESOURCE_SCHEMA = "zotero-bridge.workflow-resources.v1" as const;
+export const WORKFLOW_INPUT_MATERIALIZATION_BYTES = 32 * 1024 ** 3;
 let resourceApiSequence = 0;
 
 export function createWorkflowRunResourceStore(args: {
@@ -638,7 +639,10 @@ export async function createHostBridgeWorkflowResourceApi(args: {
           { slotId: materializeArgs.slotId },
         );
       }
-      if (materializedBytes + source.size > 32 * 1024 * 1024 * 1024) {
+      if (
+        materializedBytes + source.size >
+        WORKFLOW_INPUT_MATERIALIZATION_BYTES
+      ) {
         throw new HostBridgeWorkflowResourceError(
           "workflow_resource_mismatch",
           "materialized resources exceed the run byte limit",

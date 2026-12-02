@@ -241,6 +241,241 @@ describe("host HTTP request reader", function () {
     assert.equal(stream.closeCount, 1);
   });
 
+  it("admits a 17 MiB streamed body beyond the legacy buffered limit", async function () {
+    const bodyBytes = 17 * 1024 * 1024;
+    const stream = new FakeAsyncInputStream();
+    const operation = beginHostHttpRequestRead(stream, { deferBody: true });
+    stream.push(
+      requestBytes({
+        headers: [`Content-Length: ${bodyBytes}`],
+      }),
+    );
+
+    const head = await operation.head;
+    assert.equal(head.contentLength, bodyBytes);
+
+    let receivedBytes = 0;
+    let receivedChunks = 0;
+    let largestChunk = 0;
+    const streaming = operation.streamBody({
+      maxBodyBytes: bodyBytes,
+      idleTimeoutMs: 30_000,
+      totalTimeoutMs: 30 * 60_000,
+      async onChunk(chunk) {
+        receivedBytes += chunk.byteLength;
+        receivedChunks += 1;
+        largestChunk = Math.max(largestChunk, chunk.byteLength);
+        assert.isTrue(chunk.every((value) => value === 0xa5));
+      },
+    });
+    const sourceChunk = new Uint8Array(256 * 1024).fill(0xa5);
+    for (let sent = 0; sent < bodyBytes; sent += sourceChunk.byteLength) {
+      stream.push(
+        sourceChunk.slice(
+          0,
+          Math.min(sourceChunk.byteLength, bodyBytes - sent),
+        ),
+      );
+      await tick();
+    }
+
+    await streaming;
+    assert.equal(receivedBytes, bodyBytes);
+    assert.isAtLeast(receivedChunks, Math.ceil(bodyBytes / (64 * 1024)));
+    assert.isAtMost(largestChunk, 64 * 1024);
+    assert.equal(stream.closeCount, 1);
+  });
+
+  it("keeps deferred admission open beyond the legacy head idle timeout", async function () {
+    const stream = new FakeAsyncInputStream();
+    const operation = beginHostHttpRequestRead(stream, { deferBody: true });
+    stream.push(requestBytes({ headers: ["Content-Length: 1"] }));
+    await operation.head;
+    await tick(650);
+
+    let received = new Uint8Array();
+    const streaming = operation.streamBody({
+      maxBodyBytes: 1,
+      idleTimeoutMs: 30_000,
+      totalTimeoutMs: 30 * 60_000,
+      async onChunk(chunk) {
+        received = chunk;
+      },
+    });
+    stream.push(bytes("x"));
+    await streaming;
+
+    assert.deepEqual(Array.from(received), Array.from(bytes("x")));
+    assert.equal(stream.closeCount, 1);
+  });
+
+  it("keeps the legacy continue path on the buffered body limit", async function () {
+    const bodyBytes = 17 * 1024 * 1024;
+    const stream = new FakeAsyncInputStream();
+    const operation = beginHostHttpRequestRead(stream, { deferBody: true });
+    stream.push(requestBytes({ headers: [`Content-Length: ${bodyBytes}`] }));
+    await operation.head;
+
+    operation.continue(bodyBytes);
+    await expectReadError(operation.completion, "body_too_large");
+    assert.equal(stream.closeCount, 1);
+  });
+
+  it("streams the buffered body prefix before reading more with sink backpressure", async function () {
+    const stream = new FakeAsyncInputStream();
+    const body = Uint8Array.from(
+      { length: 96 * 1024 },
+      (_, index) => index % 251,
+    );
+    const raw = requestBytes({ body });
+    const bodyStart = raw.byteLength - body.byteLength;
+    const splitAt = bodyStart + 512;
+    const operation = beginHostHttpRequestRead(stream, { deferBody: true });
+    stream.push(raw.slice(0, splitAt));
+    await operation.head;
+
+    const received: Uint8Array[] = [];
+    let releaseFirst!: () => void;
+    const firstSink = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const streaming = operation.streamBody({
+      maxBodyBytes: body.byteLength,
+      idleTimeoutMs: 500,
+      totalTimeoutMs: 500,
+      async onChunk(chunk) {
+        received.push(chunk);
+        if (received.length === 1) await firstSink;
+      },
+    });
+    stream.push(raw.slice(splitAt));
+    await tick();
+
+    assert.deepEqual(Array.from(received[0]), Array.from(body.slice(0, 512)));
+    assert.equal(received.length, 1);
+    assert.equal(stream.closeCount, 0);
+
+    releaseFirst();
+    await streaming;
+    assert.isTrue(
+      received.every(
+        (chunk) => chunk.byteLength > 0 && chunk.byteLength <= 64 * 1024,
+      ),
+    );
+    assert.deepEqual(
+      Array.from(Buffer.concat(received.map((chunk) => Buffer.from(chunk)))),
+      Array.from(body),
+    );
+    assert.equal(stream.closeCount, 1);
+  });
+
+  it("counts time spent waiting to start streaming toward its total deadline", async function () {
+    const stream = new FakeAsyncInputStream();
+    const operation = beginHostHttpRequestRead(stream, {
+      deferBody: true,
+      limits: {
+        ...DEFAULT_HOST_HTTP_REQUEST_READ_LIMITS,
+        idleTimeoutMs: 500,
+        totalTimeoutMs: 1_000,
+      },
+    });
+    stream.push(requestBytes({ headers: ["Content-Length: 1"] }));
+    await operation.head;
+    await tick(30);
+
+    let chunks = 0;
+    const streaming = operation.streamBody({
+      maxBodyBytes: 1,
+      idleTimeoutMs: 500,
+      totalTimeoutMs: 20,
+      async onChunk() {
+        chunks += 1;
+      },
+    });
+    await expectReadError(streaming, "total_timeout");
+    assert.equal(chunks, 0);
+    assert.equal(stream.closeCount, 1);
+  });
+
+  it("rejects short and extra streamed bodies", async function () {
+    const shortStream = new FakeAsyncInputStream();
+    const shortRead = beginHostHttpRequestRead(shortStream, {
+      deferBody: true,
+    });
+    shortStream.push(requestBytes({ headers: ["Content-Length: 2"] }));
+    await shortRead.head;
+    const shortChunks: Uint8Array[] = [];
+    const shortBody = shortRead.streamBody({
+      maxBodyBytes: 2,
+      idleTimeoutMs: 500,
+      totalTimeoutMs: 500,
+      async onChunk(chunk) {
+        shortChunks.push(chunk);
+      },
+    });
+    shortStream.push(bytes("x"));
+    await tick();
+    shortStream.end();
+    await expectReadError(shortBody, "early_eof");
+    assert.equal(shortStream.closeCount, 1);
+    assert.equal(shortChunks.length, 1);
+
+    const extraStream = new FakeAsyncInputStream();
+    const extraRead = beginHostHttpRequestRead(extraStream, {
+      deferBody: true,
+    });
+    extraStream.push(requestBytes({ headers: ["Content-Length: 1"] }));
+    await extraRead.head;
+    const extraChunks: Uint8Array[] = [];
+    const extraBody = extraRead.streamBody({
+      maxBodyBytes: 1,
+      idleTimeoutMs: 500,
+      totalTimeoutMs: 500,
+      async onChunk(chunk) {
+        extraChunks.push(chunk);
+      },
+    });
+    extraStream.push(bytes("ab"));
+    await expectReadError(extraBody, "invalid_framing");
+    assert.equal(extraStream.closeCount, 1);
+    assert.equal(extraChunks.length, 1);
+  });
+
+  it("waits for an in-flight sink before settling cancellation and cleanup", async function () {
+    const stream = new FakeAsyncInputStream();
+    const operation = beginHostHttpRequestRead(stream, { deferBody: true });
+    stream.push(requestBytes({ headers: ["Content-Length: 1"] }));
+    await operation.head;
+
+    let sinkStarted = false;
+    let releaseSink!: () => void;
+    const sinkGate = new Promise<void>((resolve) => {
+      releaseSink = resolve;
+    });
+    let emitted = new Uint8Array();
+    const streaming = operation.streamBody({
+      maxBodyBytes: 1,
+      idleTimeoutMs: 500,
+      totalTimeoutMs: 500,
+      async onChunk(chunk) {
+        sinkStarted = true;
+        emitted = chunk;
+        await sinkGate;
+      },
+    });
+    stream.push(bytes("x"));
+    await tick();
+    assert.isTrue(sinkStarted);
+    operation.abort();
+    await tick();
+    assert.equal(stream.closeCount, 0);
+
+    releaseSink();
+    await expectReadError(streaming, "aborted");
+    assert.deepEqual(Array.from(emitted), Array.from(bytes("x")));
+    assert.equal(stream.closeCount, 1);
+  });
+
   it("reads a complete request from one readiness callback", async function () {
     const stream = new FakeAsyncInputStream();
     const raw = requestBytes({ body: bytes("{}") });

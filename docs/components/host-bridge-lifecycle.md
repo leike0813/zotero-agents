@@ -242,13 +242,15 @@ All routes are under the `/bridge/v2/` prefix.
 | `/bridge/v2/skill-runs/{skillRunId}/connect` | POST | `connectSkillRun()` | Connect to a recoverable skill run |
 | `/bridge/v2/files/{fileId}` | GET | `downloadFile()` | Download a file by file ID |
 | `/bridge/v2/files/upload` | POST | file route | Register one bounded upload as an opaque file handle |
+| `/bridge/v2/workflow-files/{agentRun}/{request}/inputs/{index}` | GET | workflow file route | Read an assigned input pinned to the workflow definition and its SHA-256 |
+| `/bridge/v2/workflow-files/{agentRun}/{request}/uploads/{sha256}.{json\|zip}` | PUT, GET | workflow file route | Stream an output with a declared length, or retrieve its verified transfer receipt |
 | `/bridge/v2/synthesis/cache/status` | GET | Synthesis route | Read cache or maintenance-operation status |
 | `/bridge/v2/synthesis/cache/invalidate` | POST | Synthesis route | Request approved cache invalidation |
 | `/bridge/v2/synthesis/index/status` | GET | Synthesis route | Read index availability |
 
 Request processing order:
 
-1. Read bounded bytes and strictly parse the HTTP request.
+1. Read and validate the bounded HTTP head before admitting the body.
 2. Dispatch `/mcp`; otherwise verify the `/bridge/v2/` prefix.
 3. Serve `GET /bridge/v2/health` before authorization.
 4. Authorize every other Host Bridge route and enforce its body limit.

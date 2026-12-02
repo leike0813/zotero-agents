@@ -98,6 +98,20 @@ export async function checkBuiltinSkillContracts(): Promise<{
       renderedRoots,
       skillsRoot: path.join(repoRoot, "skills_builtin"),
     });
+    const shared = await fs.readFile(
+      path.join(repoRoot, "skills_src/shared/host_rest.py"),
+    );
+    for (const name of ["collection-collector", "export-research-bundle"]) {
+      const relative = name + "/scripts/host_rest.py";
+      const copy = await fs
+        .readFile(path.join(repoRoot, "skills_builtin", relative))
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return null;
+        });
+      if (!copy || !shared.equals(copy))
+        issues.push({ kind: copy ? "changed" : "missing", path: relative });
+    }
     if (issues.length > 0) {
       const counts = { missing: 0, extra: 0, changed: 0 };
       for (const issue of issues) counts[issue.kind] += 1;

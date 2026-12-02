@@ -4,6 +4,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { createStoreZipBytes } from "../../src/modules/zipStore";
+import { cleanupWorkflowFileTransfers } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowFiles";
 import {
   configureHostBridgeServerForTests,
   handleHostBridgeHttpRequestForTests,
@@ -270,6 +271,16 @@ describe("host bridge workflow control", function () {
   const bundleReaders: ZipBundleReader[] = [];
   it("rejects an oversized Gecko zip entry before extraction", async function () {
     const runtime = globalThis as any;
+    const fixtureRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), "oversized-gecko-zip-"),
+    );
+    const archivePath = path.join(fixtureRoot, "oversized.zip");
+    fs.writeFileSync(
+      archivePath,
+      createStoreZipBytes([
+        { name: "huge.bin", bytes: new TextEncoder().encode("x") },
+      ]),
+    );
     const previousCc = runtime.Cc;
     const previousCi = runtime.Ci;
     const previousFile = runtime.Zotero.File;
@@ -305,17 +316,18 @@ describe("host bridge workflow control", function () {
     try {
       let failure: unknown;
       try {
-        await new ZipBundleReader("oversized.zip").getExtractedDir();
+        await new ZipBundleReader(archivePath).getExtractedDir();
       } catch (error) {
         failure = error;
       }
-      assert.match(String(failure), /entry size exceeds limits/);
+      assert.equal((failure as { code?: string })?.code, "resource_limited");
       assert.equal(extracted, 0);
       assert.equal(closed, 1);
     } finally {
       runtime.Cc = previousCc;
       runtime.Ci = previousCi;
       runtime.Zotero.File = previousFile;
+      fs.rmSync(fixtureRoot, { recursive: true, force: true });
     }
   });
 
@@ -1027,6 +1039,54 @@ describe("host bridge workflow control", function () {
       ]),
     );
     applyBody.results[0].bundle.path = zipPath;
+    const remote = await bridgeRequest({
+      token,
+      peerHost: "192.0.2.1",
+      method: "POST",
+      headers: { "x-zotero-bridge-connection-mode": "local" },
+      path:
+        "/bridge/v2/workflows/agent-runs/" +
+        handoff.json.result.agentRunId +
+        "/apply",
+      body: applyBody,
+    });
+    assert.equal(remote.status, 403);
+
+    const document = { status: "ok" };
+    const bytes = JSON.stringify(document);
+    const sha = crypto.createHash("sha256").update(bytes).digest("hex");
+    const fileId = sha + ".json";
+    const fileRoute =
+      "/bridge/v2/workflow-files/" +
+      handoff.json.result.agentRunId +
+      "/" +
+      request.agentRequestId +
+      "/uploads/" +
+      fileId;
+    const put = (body: unknown) =>
+      bridgeRequest({
+        token,
+        method: "PUT",
+        path: fileRoute,
+        body,
+        headers: {
+          "content-length": String(Buffer.byteLength(JSON.stringify(body))),
+        },
+      });
+    assert.equal((await put({ status: "no" })).status, 409);
+    assert.equal(
+      (await bridgeRequest({ token, method: "GET", path: fileRoute })).status,
+      404,
+    );
+    const uploaded = await put(document);
+    assert.equal(uploaded.status, 200, uploaded.body);
+    assert.equal(uploaded.json.result.file.fileId, fileId);
+    recoverHostBridgeAgentRunStoreAfterRestart();
+    assert.equal(
+      (await bridgeRequest({ token, method: "GET", path: fileRoute })).status,
+      200,
+    );
+    assert.equal(applyCalls, 0);
 
     const originalDigest = entry.contentDigest;
     entry.contentDigest = "reloaded-definition";
@@ -1043,7 +1103,14 @@ describe("host bridge workflow control", function () {
       token,
       method: "POST",
       path: `/bridge/v2/workflows/agent-runs/${handoff.json.result.agentRunId}/apply`,
-      body: applyBody,
+      body: {
+        results: [
+          {
+            agentRequestId: request.agentRequestId,
+            bundle: { kind: "managed_file", fileId },
+          },
+        ],
+      },
     });
 
     assert.strictEqual(applied.status, 200);
@@ -1052,6 +1119,29 @@ describe("host bridge workflow control", function () {
     assert.strictEqual(applyCalls, 1);
     assert.isNotEmpty(extractedPath);
     assert.isFalse(fs.existsSync(extractedPath));
+    await cleanupWorkflowFileTransfers(Date.now());
+    assert.equal(
+      (await bridgeRequest({ token, method: "GET", path: fileRoute })).status,
+      404,
+    );
+    const fromReceipt = await bridgeRequest({
+      token,
+      method: "POST",
+      path:
+        "/bridge/v2/workflows/agent-runs/" +
+        handoff.json.result.agentRunId +
+        "/apply",
+      body: {
+        results: [
+          {
+            agentRequestId: request.agentRequestId,
+            bundle: { kind: "managed_file", fileId },
+          },
+        ],
+      },
+    });
+    assert.equal(fromReceipt.status, 200, fromReceipt.body);
+    assert.deepEqual(fromReceipt.json.result, applied.json.result);
 
     const second = await bridgeRequest({
       token,
@@ -1377,6 +1467,19 @@ describe("host bridge workflow control", function () {
       {
         token: master.token,
         method: "GET",
+        path:
+          "/bridge/v2/workflow-files/" +
+          agentRunRequests(handoff)[0].executionRef +
+          "/inputs/0",
+      },
+      {
+        token: master.token,
+        method: "GET",
+        path: "/bridge/v2/files/" + handoff.json.result.bundle.file.fileId,
+      },
+      {
+        token: master.token,
+        method: "GET",
         path: `/bridge/v2/workflows/agent-runs/${agentRunId}/apply`,
       },
       {
@@ -1400,7 +1503,12 @@ describe("host bridge workflow control", function () {
     ]) {
       const denied = await bridgeRequest(request);
       assert.strictEqual(denied.status, 403, denied.body);
-      assert.strictEqual(denied.json.error.code, "permission_denied");
+      assert.strictEqual(
+        denied.json.error.code,
+        request.path.startsWith("/bridge/v2/files/")
+          ? "file_download_forbidden"
+          : "permission_denied",
+      );
       assert.notInclude(denied.body, master.token);
       assert.notInclude(denied.body, token);
     }
@@ -2393,6 +2501,18 @@ describe("host bridge workflow control", function () {
     assert.strictEqual(parsed.status, 200);
     assert.strictEqual(parsed.json.status, "ok");
     assert.strictEqual(parsed.json.result.applyStatus.allowed, false);
+    const selected = agentRunRequests(parsed)[0];
+    const inputRoute =
+      "/bridge/v2/workflow-files/" + selected.executionRef + "/inputs/0";
+    const fetchInput = () =>
+      handleHostBridgeHttpRequestForTests({
+        method: "GET",
+        path: inputRoute,
+        headers: { authorization: "Bearer " + token },
+      });
+    assert.include(await fetchInput(), "\r\n\r\npaper body");
+    fs.writeFileSync(attachmentPath, "other body");
+    assert.match(await fetchInput(), /^HTTP\/1\.1 409 /);
     assert.strictEqual(
       parsed.json.result.applyStatus.reasonCode,
       "selection-count-notes",

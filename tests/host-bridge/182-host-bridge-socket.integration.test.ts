@@ -1,4 +1,7 @@
 import { assert } from "chai";
+import { createHash } from "node:crypto";
+import { createHostBridgeAgentRunRecord } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowAgentRunStore";
+import { resolveHostBridgeExecutionOwner } from "../../src/modules/hostBridge/server/hostBridgeExecutionOwner";
 import {
   getHostBridgeServerStatus,
   handleHostBridgeHttpRequestForTests,
@@ -360,6 +363,81 @@ describe("host bridge socket lifecycle", function () {
     await waitUntil(() => transport.output.closeCount === 1);
     assert.match(transport.output.text(), /^HTTP\/1\.1 401 /);
     assert.isAtMost(transport.input.readBytes, 4 * 1024);
+  });
+
+  it("streams an assigned upload larger than the legacy memory route", async function () {
+    this.timeout(60_000);
+    const token = "socket-workflow-transfer";
+    setPref("hostBridgeToken", token);
+    await restartHostBridgeServer();
+    const headers = { authorization: "Bearer " + token };
+    const run = createHostBridgeAgentRunRecord({
+      workflowId: "socket-transfer",
+      selection: { kind: "none" },
+      executionOwner: await resolveHostBridgeExecutionOwner({
+        headers,
+        expectedToken: token,
+        connectionMode: "remote",
+      }),
+      requests: [
+        {
+          agentRequestId: "req-001-transfer",
+          requestIndex: 0,
+          namespace: "transfer",
+          resultJsonPath: "result/transfer/result.json",
+          bundlePath: "bundle/transfer",
+          request: {},
+          definitionBinding: {
+            workflowId: "socket-transfer",
+            stepId: "step",
+            definition: "test",
+            requestDigest: "test",
+            inputs: [],
+            skills: [],
+            expectedArtifacts: [],
+          },
+        },
+      ],
+    });
+    const root = joinPath(
+      getRuntimePersistencePaths().runtimeRoot,
+      "workflow-files",
+      run.agentRunId,
+    );
+    const chunk = new Uint8Array(65536).fill(32);
+    const count = 257;
+    const hash = createHash("sha256");
+    for (let index = 0; index < count; index++) hash.update(chunk);
+    const fileId = hash.digest("hex") + ".json";
+    const route =
+      "/bridge/v2/workflow-files/" +
+      run.requests[0].executionRef +
+      "/uploads/" +
+      fileId;
+    try {
+      const transport = new FakeTransport();
+      listeners[0].onSocketAccepted(null, transport);
+      transport.input.push(
+        rawRequest({
+          method: "PUT",
+          path: route,
+          headers: [
+            "Authorization: Bearer " + token,
+            "Content-Length: " + count * chunk.byteLength,
+          ],
+        }),
+      );
+      for (let index = 0; index < count; index++) transport.input.push(chunk);
+      await waitUntil(() => transport.output.closeCount > 0, 50_000);
+      const result = parseRawHttpResponse(transport.output.text());
+      assert.equal(result.status, 200, result.body);
+      assert.equal(
+        JSON.parse(result.body).result.file.size,
+        count * chunk.byteLength,
+      );
+    } finally {
+      await removeRuntimePath(root);
+    }
   });
 
   it("closes connections accepted beyond the fixed capacity", async function () {

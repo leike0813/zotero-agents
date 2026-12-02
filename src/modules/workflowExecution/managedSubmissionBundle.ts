@@ -9,6 +9,7 @@ import { ZipBundleReader } from "../../workflows/zipBundleReader";
 import {
   digestRuntimeFileSource,
   inspectRuntimeFileSource,
+  reserveRuntimeTransferSpace,
 } from "../runtimeFileTransfer";
 import {
   copyRuntimeFile,
@@ -110,6 +111,7 @@ async function inspectSubmissionTree(
     Awaited<ReturnType<typeof digestRuntimeFileSource>>
   >();
   const seen = new Set<string>();
+  const entries: Array<{ name: string; child: string; size: number }> = [];
   let total = 0;
   async function visit(relative: string) {
     if (target) await ensureRuntimeDirectoryStrict(joinPath(target, relative));
@@ -138,19 +140,30 @@ async function inspectSubmissionTree(
         stat.size + total > limits.totalBytes
       )
         throw invalid("Submission exceeds the archive byte budget");
+      total += stat.size;
+      entries.push({ name, child, size: stat.size });
+    }
+  }
+  await visit("");
+  const reservation = target
+    ? await reserveRuntimeTransferSpace(target, total + 65536 * (seen.size + 1))
+    : undefined;
+  try {
+    for (const { name, child, size } of entries) {
       const copy = target ? joinPath(target, name) : child;
       if (target)
         await copyRuntimeFile({ sourcePath: child, targetPath: copy });
       const digest = await digestRuntimeFileSource(
         await inspectRuntimeFileSource(copy),
       );
-      if (digest.bytesRead !== stat.size)
+      if (digest.bytesRead !== size)
         throw invalid("Submission changed during transfer");
-      total += digest.bytesRead;
+      await reservation?.consumed(size);
       files.set(name, digest);
     }
+  } finally {
+    reservation?.release();
   }
-  await visit("");
   const path = target ?? source;
   const namespace = resultJsonPath.split("/")[1];
   const manifestPath = "bundle/" + namespace + "/manifest.json";
@@ -199,7 +212,7 @@ export async function verifyWorkflowSubmissionBundle(
 }
 
 export async function stageWorkflowSubmissionBundle(
-  sourcePath: string | { inlineJson: string },
+  sourcePath: string | { inlineJson: string } | { jsonFile: string },
   resultJsonPath: string,
 ) {
   if (
@@ -209,6 +222,7 @@ export async function stageWorkflowSubmissionBundle(
     throw invalid("Invalid submission location");
   if (
     typeof sourcePath !== "string" &&
+    "inlineJson" in sourcePath &&
     new TextEncoder().encode(sourcePath.inlineJson).byteLength > 768 * 1024
   )
     throw Object.assign(new Error("Inline result exceeds 768 KiB"), {
@@ -224,10 +238,26 @@ export async function stageWorkflowSubmissionBundle(
   try {
     if (typeof sourcePath !== "string") {
       const namespace = resultJsonPath.split("/")[1];
-      await writeRuntimeTextFileStrict(
-        joinPath(path, resultJsonPath),
-        sourcePath.inlineJson,
-      );
+      const resultPath = joinPath(path, resultJsonPath);
+      if ("jsonFile" in sourcePath) {
+        const stat = await statRuntimePathStrict(sourcePath.jsonFile);
+        if (stat.size > limits.entryBytes)
+          throw invalid("Result exceeds the entry budget");
+        const reservation = await reserveRuntimeTransferSpace(
+          owner,
+          stat.size + 6 * 65536,
+        );
+        try {
+          await copyRuntimeFile({
+            sourcePath: sourcePath.jsonFile,
+            targetPath: resultPath,
+          });
+          await reservation.consumed(stat.size);
+        } finally {
+          reservation.release();
+        }
+      } else
+        await writeRuntimeTextFileStrict(resultPath, sourcePath.inlineJson);
       await writeRuntimeTextFileStrict(
         joinPath(path, "bundle", namespace, "manifest.json"),
         JSON.stringify({ namespace }),
@@ -241,7 +271,7 @@ export async function stageWorkflowSubmissionBundle(
     await checkAncestors(sourcePath);
     const stat = await statRuntimePathStrict(sourcePath);
     const zip = stat.isDir ? undefined : new ZipBundleReader(sourcePath);
-    if (zip && stat.size > limits.totalBytes + 256 * 1024 * 1024)
+    if (zip && stat.size > limits.containerBytes)
       throw invalid("Submission container exceeds the archive byte budget");
     try {
       const source = zip ? await zip.getExtractedDir() : sourcePath;
@@ -262,7 +292,12 @@ export async function stageWorkflowSubmissionBundle(
     }
   } catch (error) {
     await dispose();
-    if ((error as { code?: string })?.code === "unavailable") throw error;
+    if (
+      ["unavailable", "insufficient_space", "transfer_busy"].includes(
+        (error as { code?: string })?.code || "",
+      )
+    )
+      throw error;
     throw invalid(error instanceof Error ? error.message : String(error));
   }
 }

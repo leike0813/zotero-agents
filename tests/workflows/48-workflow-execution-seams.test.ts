@@ -33,6 +33,11 @@ import {
 } from "../../src/modules/workflowExecution/preparationSeam";
 import { runWorkflowApplySeam } from "../../src/modules/workflowExecution/applySeam";
 import { runWorkflowExecutionSeam } from "../../src/modules/workflowExecution/runSeam";
+import {
+  getHostBridgeToken,
+  issueHostBridgeTaskCredential,
+  isHostBridgeTaskCredentialBound,
+} from "../../src/modules/hostBridge/server/hostBridgeAuth";
 import { resolveWorkflowJobTerminalResolution } from "../../src/modules/workflowExecution/terminalResolution";
 import {
   executePreparedWorkflowUnit,
@@ -343,6 +348,17 @@ describe("workflow execution seams", function () {
     it(`binds acquisition to SkillRunner ${sequence ? "sequence" : "single"} dispatch and revokes it on submission failure`, async function () {
       let scope: ReturnType<typeof acquisitionScopeFromPermission>;
       let validAtDispatch = false;
+      let scopedCredential = "";
+      let finalScope: Record<string, unknown> | undefined;
+      const initialScope = {
+        kind: "skillrunner-run",
+        frontendScopeId: "preparation-owner",
+      };
+      const initialCredential = await issueHostBridgeTaskCredential(
+        initialScope,
+        "http://127.0.0.1:27655/bridge/v2",
+        getHostBridgeToken(),
+      );
       const run = runWorkflowExecutionSeam(
         {
           prepared: {
@@ -359,6 +375,14 @@ describe("workflow execution seams", function () {
               sequence
                 ? {
                     kind: "skillrunner.sequence.v1",
+                    runtime_options: {
+                      env: {
+                        ZOTERO_BRIDGE_ENDPOINT:
+                          "http://127.0.0.1:27655/bridge/v2",
+                        ZOTERO_BRIDGE_TOKEN: initialCredential,
+                        ZOTERO_BRIDGE_SCOPE: JSON.stringify(initialScope),
+                      },
+                    },
                     steps: [
                       {
                         id: "ingest",
@@ -374,10 +398,10 @@ describe("workflow execution seams", function () {
                     skill_id: "literature-search-ingest",
                     runtime_options: {
                       env: {
-                        ZOTERO_BRIDGE_SCOPE: JSON.stringify({
-                          kind: "skillrunner-run",
-                          frontendScopeId: "caller-chosen",
-                        }),
+                        ZOTERO_BRIDGE_ENDPOINT:
+                          "http://127.0.0.1:27655/bridge/v2",
+                        ZOTERO_BRIDGE_TOKEN: initialCredential,
+                        ZOTERO_BRIDGE_SCOPE: JSON.stringify(initialScope),
                       },
                     },
                   },
@@ -399,13 +423,21 @@ describe("workflow execution seams", function () {
         },
         {
           executeWithProvider: async ({ request }) => {
+            const scopedEnv = (request as any).runtime_options.env;
+            scopedCredential = scopedEnv.ZOTERO_BRIDGE_TOKEN;
+            finalScope = JSON.parse(scopedEnv.ZOTERO_BRIDGE_SCOPE);
             scope = acquisitionScopeFromPermission(
-              JSON.parse(
-                (request as any).runtime_options.env.ZOTERO_BRIDGE_SCOPE,
-              ),
+              finalScope,
             );
             validAtDispatch = hasAcquisitionGrant(scope);
             assert.notEqual(scope?.ownerId, "caller-chosen");
+            assert.isTrue(
+              await isHostBridgeTaskCredentialBound(
+                scopedCredential,
+                finalScope,
+                getHostBridgeToken(),
+              ),
+            );
             throw new Error("synthetic dispatch failure");
           },
           openAssistantWorkspaceSidebar: () => undefined,
@@ -413,10 +445,431 @@ describe("workflow execution seams", function () {
         },
       );
       await run.idlePromise;
+      await run.terminalPromise;
       assert.isOk(scope);
       assert.isTrue(validAtDispatch);
       assert.isFalse(hasAcquisitionGrant(scope));
+      assert.isFalse(
+        await isHostBridgeTaskCredentialBound(
+          scopedCredential,
+          finalScope,
+          getHostBridgeToken(),
+        ),
+      );
     });
+
+  it("revokes SkillRunner task credentials on terminal failure without an acquisition grant", async function () {
+    const scope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "terminal-owned-task",
+    };
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    let dispatchedToken = "";
+    let dispatchedScope: Record<string, unknown> | undefined;
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "terminal-revoke",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "test-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: token,
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(scope),
+                },
+              },
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "terminal-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        executeWithProvider: async ({ request }) => {
+          const env = (request as any).runtime_options.env;
+          dispatchedToken = env.ZOTERO_BRIDGE_TOKEN;
+          dispatchedScope = JSON.parse(env.ZOTERO_BRIDGE_SCOPE);
+          assert.isTrue(
+            await isHostBridgeTaskCredentialBound(
+              dispatchedToken,
+              dispatchedScope,
+              getHostBridgeToken(),
+            ),
+          );
+          throw new Error("terminal failure");
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        token,
+        scope,
+        getHostBridgeToken(),
+      ),
+    );
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        dispatchedToken,
+        dispatchedScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
+
+  it("revokes runKey-owned task credentials when the persisted SkillRunner run becomes terminal", async function () {
+    const run = applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      init: {
+        backendId: "credential-terminal-backend",
+        workflowId: "credential-terminal-workflow",
+        workflowRunId: "credential-terminal-run",
+        jobId: "credential-terminal-job",
+        taskName: "credential terminal",
+      },
+    });
+    assert.isOk(run);
+    const scope = {
+      kind: "skillrunner-run",
+      frontendScopeId: run!.runKey,
+    };
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    assert.isTrue(
+      await isHostBridgeTaskCredentialBound(token, scope, getHostBridgeToken()),
+    );
+
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey: run!.runKey,
+      status: "failed",
+      error: "terminal test",
+    });
+
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(token, scope, getHostBridgeToken()),
+    );
+  });
+
+  it("does not reissue or revoke credentials for an unbound caller supplied scope", async function () {
+    const otherScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "another-live-task",
+    };
+    const otherToken = await issueHostBridgeTaskCredential(
+      otherScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    const callerScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "another-live-task",
+    };
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "unbound-task-credential",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "test-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: "zbrt1." + "0".repeat(48),
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(callerScope),
+                },
+              },
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "unbound-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        executeWithProvider: async ({ request }) => {
+          const env = (request as any).runtime_options.env;
+          assert.equal(env.ZOTERO_BRIDGE_TOKEN, "zbrt1." + "0".repeat(48));
+          assert.deepEqual(JSON.parse(env.ZOTERO_BRIDGE_SCOPE), callerScope);
+          throw new Error("terminal failure");
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.isTrue(
+      await isHostBridgeTaskCredentialBound(
+        otherToken,
+        otherScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
+
+  it("retains the preparation credential across sequence steps and revokes every step credential at terminal", async function () {
+    const preparationScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "sequence-preparation-owner",
+    };
+    const preparationToken = await issueHostBridgeTaskCredential(
+      preparationScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    const dispatched: Array<{
+      token: string;
+      scope: Record<string, unknown>;
+    }> = [];
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "sequence-credential-lifecycle",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.sequence.v1",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: preparationToken,
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(preparationScope),
+                },
+              },
+              steps: [
+                {
+                  id: "first",
+                  skill_id: "first-skill",
+                  mode: "auto",
+                  workspace: "new",
+                },
+                {
+                  id: "second",
+                  skill_id: "second-skill",
+                  mode: "auto",
+                  workspace: "reuse-workflow",
+                },
+              ],
+              final_step_id: "second",
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.sequence.v1",
+            providerOptions: {},
+            backend: {
+              id: "sequence-credential-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        executeWithProvider: async ({ request }) => {
+          const env = (request as any).runtime_options.env;
+          const token = env.ZOTERO_BRIDGE_TOKEN;
+          const scope = JSON.parse(env.ZOTERO_BRIDGE_SCOPE);
+          assert.notEqual(token, preparationToken);
+          assert.isTrue(
+            await isHostBridgeTaskCredentialBound(
+              token,
+              scope,
+              getHostBridgeToken(),
+            ),
+          );
+          assert.isTrue(
+            await isHostBridgeTaskCredentialBound(
+              preparationToken,
+              preparationScope,
+              getHostBridgeToken(),
+            ),
+          );
+          dispatched.push({ token, scope });
+          return {
+            status: "succeeded",
+            requestId: `sequence-request-${dispatched.length}`,
+            fetchType: "result",
+            resultJson: { ok: true },
+          };
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.lengthOf(dispatched, 2);
+    for (const credential of dispatched) {
+      assert.isFalse(
+        await isHostBridgeTaskCredentialBound(
+          credential.token,
+          credential.scope,
+          getHostBridgeToken(),
+        ),
+      );
+    }
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        preparationToken,
+        preparationScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
+
+  it("revokes only verified preparation credentials when a queued SkillRunner run terminates before dispatch", async function () {
+    const preparedScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "queued-preparation-owner",
+    };
+    const preparedToken = await issueHostBridgeTaskCredential(
+      preparedScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    const unrelatedScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "unrelated-owner",
+    };
+    const unrelatedToken = await issueHostBridgeTaskCredential(
+      unrelatedScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    let dispatchCount = 0;
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "queued-credential-cleanup",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "prepared-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: preparedToken,
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(preparedScope),
+                },
+              },
+            },
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "untrusted-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: "zbrt1." + "f".repeat(48),
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(unrelatedScope),
+                },
+              },
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "queued-cleanup-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        createQueue: () =>
+          ({
+            enqueue: () => "queued-job",
+            waitForIdle: () => Promise.resolve(),
+            getJob: () => ({ id: "queued-job", state: "canceled" }),
+          }) as any,
+        resolveWorkflowJobTerminalResolution: () =>
+          ({ kind: "canonical-ready", slotStatus: "canceled" }) as any,
+        executeWithProvider: async () => {
+          dispatchCount++;
+          throw new Error("must remain queued");
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.equal(dispatchCount, 0);
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        preparedToken,
+        preparedScope,
+        getHostBridgeToken(),
+      ),
+    );
+    assert.isTrue(
+      await isHostBridgeTaskCredentialBound(
+        unrelatedToken,
+        unrelatedScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
 
   for (const backendStatus of [
     "waiting_user",
@@ -2379,7 +2832,7 @@ describe("workflow execution seams", function () {
         resolveWorkflowExecutionContext: async () =>
           fakeExecutionContext as any,
         buildSkillRunnerHostBridgeEnv: async (args) => {
-          assert.deepEqual(args, { backendUrl: "http://127.0.0.1:8030" });
+          assert.equal(args.backendUrl, "http://127.0.0.1:8030");
           return {
             ok: true,
             endpoint: "http://127.0.0.1:27655/bridge/v2",
@@ -2402,41 +2855,48 @@ describe("workflow execution seams", function () {
     if (result.status !== "ready") {
       return;
     }
+    const issuedScopes: Array<{ kind: string; frontendScopeId: string }> = [];
     const built = await buildPreparedWorkflowUnitExecution(
       {
         prepared: result.prepared,
         unit: result.prepared.plan.units[0],
       },
       {
-        executeBuildRequests: async () =>
-          [
-            {
-              kind: "skillrunner.job.v1",
-              skill_id: "literature-search-ingest",
-              runtime_options: {
-                execution_mode: "interactive",
-                env: {
-                  KEEP_ME: "yes",
-                  ZOTERO_BRIDGE_ENDPOINT: "http://old.example/bridge/v2",
-                  ZOTERO_BRIDGE_CONNECTION_MODE: "local",
-                },
-                zotero_host_access: {
-                  required: true,
-                  auto_approve_writes: true,
-                },
+        executeBuildRequests: async () => {
+          const request = {
+            kind: "skillrunner.job.v1",
+            skill_id: "literature-search-ingest",
+            runtime_options: {
+              execution_mode: "interactive",
+              env: {
+                KEEP_ME: "yes",
+                ZOTERO_BRIDGE_ENDPOINT: "http://old.example/bridge/v2",
+                ZOTERO_BRIDGE_CONNECTION_MODE: "local",
               },
-              parameter: { query: "exact paper" },
+              zotero_host_access: {
+                required: true,
+                auto_approve_writes: true,
+              },
             },
-          ] as any,
+            parameter: { query: "exact paper" },
+          };
+          return [
+            request,
+            { ...request, parameter: { query: "second paper" } },
+          ] as any;
+        },
         buildSkillRunnerHostBridgeEnv: async (args) => {
-          assert.deepEqual(args, { backendUrl: "http://127.0.0.1:8030" });
+          assert.equal(args.backendUrl, "http://127.0.0.1:8030");
+          assert.equal(args.scope.kind, "skillrunner-run");
+          assert.match(args.scope.frontendScopeId, /^skillrunner-scope-/);
+          issuedScopes.push(args.scope);
           return {
             ok: true,
             endpoint: "http://127.0.0.1:27655/bridge/v2",
             connectionMode: "local",
             env: {
               ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
-              ZOTERO_BRIDGE_TOKEN: "runtime-token",
+              ZOTERO_BRIDGE_TOKEN: `runtime-token-${args.scope.frontendScopeId}`,
               ZOTERO_BRIDGE_CONNECTION_MODE: "local",
             },
           };
@@ -2456,12 +2916,18 @@ describe("workflow execution seams", function () {
     assert.notProperty(runtimeOptions, "workspace");
     const env = runtimeOptions.env;
     const scope = JSON.parse(env.ZOTERO_BRIDGE_SCOPE);
+    const secondEnv = (built.built.requests[1] as any).runtime_options.env;
+    const secondScope = JSON.parse(secondEnv.ZOTERO_BRIDGE_SCOPE);
+    assert.deepEqual(scope, issuedScopes[0]);
+    assert.deepEqual(secondScope, issuedScopes[1]);
+    assert.notEqual(scope.frontendScopeId, secondScope.frontendScopeId);
+    assert.notEqual(env.ZOTERO_BRIDGE_TOKEN, secondEnv.ZOTERO_BRIDGE_TOKEN);
     assert.deepEqual(
       { ...env, ZOTERO_BRIDGE_SCOPE: undefined },
       {
         KEEP_ME: "yes",
         ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
-        ZOTERO_BRIDGE_TOKEN: "runtime-token",
+        ZOTERO_BRIDGE_TOKEN: `runtime-token-${scope.frontendScopeId}`,
         ZOTERO_BRIDGE_CONNECTION_MODE: "local",
         ZOTERO_BRIDGE_SCOPE: undefined,
       },

@@ -68,9 +68,9 @@ async function createBridgeHarness(runRoot: string) {
       "}",
       "if (command === 'synthesis artifact export-filtered') {",
       "  const refs = input.paper_refs || [];",
-      "  const manifest = { exported_by: 'paper_artifacts.export_filtered', papers: refs.map((paper_ref) => ({ paper_ref, artifacts: [] })) };",
+      "  const manifest = { schema_id: 'synthesis.filtered_paper_artifacts_manifest', schema_version: '1.1.0', exported_by: 'paper_artifacts.export_filtered', exported_at: new Date().toISOString(), paper_refs: refs, diagnostics: [], papers: refs.map((paper_ref) => ({ paper_ref, artifacts: [], diagnostics: [], literature_quality: {} })) };",
       "  fs.writeFileSync(path.join(process.cwd(), 'runtime', 'payloads', 'paper-artifacts-manifest.json'), JSON.stringify(manifest, null, 2));",
-      "  send(manifest);",
+      "  send({ manifest_file: 'runtime/payloads/paper-artifacts-manifest.json' });",
       "  process.exit(0);",
       "}",
       "process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unsupported_command', command } }));",
@@ -80,6 +80,7 @@ async function createBridgeHarness(runRoot: string) {
     "utf8",
   );
   return startHostBridgeCliFixtureHarness({
+    restOnly: true,
     commands: [
       "synthesis resolver resolve",
       "synthesis graph get-metrics",

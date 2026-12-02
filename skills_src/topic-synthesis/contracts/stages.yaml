@@ -2,7 +2,7 @@ contract_version: "0.1.0"
 skills:
   - id: create-topic-synthesis-prepare
     title: Create Topic Synthesis Preparation
-    description: Prepare the context for create topic synthesis workflow. Use this skill when user wants to create a new topic. DO NOT invoke unless you can access to the Zotero library through zotero-bridge CLI.
+    description: Prepare the context for a new synthesis topic. Use this skill when the user wants to create a topic and the run has Zotero Host access.
     operation: create
     output_kind: topic_synthesis_handoff
     handoff: prepare_analysis_context
@@ -36,10 +36,10 @@ skills:
         payload_path: runtime/payloads/prepare-analysis-context.json
         required_reads:
           - runtime/payloads/paper-artifacts-manifest-batch-1.json
-          - runtime/payloads/artifacts/
+          - .host_exports/
   - id: update-topic-synthesis-prepare
     title: Update Topic Synthesis Preparation
-    description: Prepare the context for update topic synthesis workflow. Use this skill when user wants to update an existing topic. DO NOT invoke unless you can access to the Zotero library through zotero-bridge CLI.
+    description: Prepare the context for updating a synthesis topic. Use this skill when the user wants to update a topic and the run has Zotero Host access.
     operation: update_full
     output_kind: topic_synthesis_handoff
     handoff: prepare_analysis_context
@@ -67,7 +67,7 @@ skills:
         payload_path: runtime/payloads/prepare-analysis-context.json
         required_reads:
           - runtime/payloads/paper-artifacts-manifest-batch-1.json
-          - runtime/payloads/artifacts/
+          - .host_exports/
   - id: topic-synthesis-core-enrichment
     title: Topic Synthesis Core Enrichment
     description: Draft the topic-level core synthesis and knowledge graph completion based on the analysis context from the prepare phase. Use this skill after create/update-topic-synthesis-prepare. DO NOT invoke this skill directly.

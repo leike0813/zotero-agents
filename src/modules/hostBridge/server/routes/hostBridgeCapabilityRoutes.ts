@@ -1,4 +1,5 @@
 import { acquisitionScopeFromPermission } from "../../../zoteroHost/zoteroHostAcquisitionAuthority";
+import { bindHostBridgeExportOwner } from "../../../runtimeFileRegistry";
 import {
   getHostBridgeCapability,
   isCanonicalMutationProjectionCapability,
@@ -54,6 +55,7 @@ export type HostBridgeCapabilityRouteContext = {
   getStatus: () => HostBridgeStatusSnapshot;
   getConnectionMode: () => HostBridgeConnectionMode;
   getOperationId: () => string;
+  getExecutionOwner?: () => Promise<string>;
   getPermissionScope: () => HostBridgePermissionScope | null;
   navigationScopeAllowed: () => boolean;
   getWorkflowCallControl: () => WorkflowCallControl | undefined;
@@ -241,6 +243,11 @@ function capabilityAdmission(
       request.body,
     ) as HostBridgeCallRequest;
     const capabilityName = String(payload.capability || "").trim();
+    if (
+      capabilityName === "paper_artifacts.export_filtered" &&
+      request.headers["x-zotero-bridge-operation-id"]
+    )
+      return "export-operation";
     if (getHostBridgeCapability(capabilityName)?.category === "acquisition") {
       return "task-acquisition";
     }
@@ -642,6 +649,19 @@ async function callCapability(
       normalizedInput,
       capabilityContext,
     );
+    if (
+      capability.name === "paper_artifacts.export_filtered" &&
+      requestOperationId &&
+      isRecord(data) &&
+      isRecord(data.delivery) &&
+      isRecord(data.delivery.bundle) &&
+      context.getExecutionOwner
+    ) {
+      bindHostBridgeExportOwner(
+        String(data.delivery.bundle.fileId),
+        await context.getExecutionOwner(),
+      );
+    }
     return context.respond(
       200,
       "OK",

@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
-import shutil
 import sqlite3
-import subprocess
 import unicodedata
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+
+from host_rest import call_host, host_health, materialize_export
 
 
 SKILL_ID = "export-research-bundle"
@@ -32,10 +32,6 @@ LIBRARY_LIST_MAX_PAGES = 2
 LIBRARY_ANCHOR_BUDGET = 24
 PARAMETER_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "assets/parameter.schema.json"
 PAPER_REF_PATTERN = re.compile(r"^[1-9][0-9]*:[A-Za-z0-9]+$")
-
-
-class ExternalActionRequired(RuntimeError):
-    pass
 
 
 def utc_now() -> str:
@@ -335,72 +331,17 @@ def normalize_intent_and_limits(
     return intent, limits
 
 
-def bridge_executable(run_root: Path) -> Path:
-    candidates: list[Path] = []
-    if clean(os.environ.get("ZOTERO_BRIDGE_BIN")):
-        candidates.append(Path(str(os.environ["ZOTERO_BRIDGE_BIN"])))
-    bridge_dir = run_root / ".zotero-bridge/bin"
-    if os.name == "nt":
-        candidates.extend(
-            [
-                bridge_dir / "zotero-bridge.cmd",
-                bridge_dir / "zotero-bridge.exe",
-            ]
-        )
-    else:
-        candidates.append(bridge_dir / "zotero-bridge")
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate.resolve()
-    found = shutil.which("zotero-bridge")
-    if found:
-        return Path(found).resolve()
-    raise FileNotFoundError("Host Bridge CLI was not found in the run workspace, ZOTERO_BRIDGE_BIN, or PATH")
-
-
-def unwrap_bridge(value: Any) -> Any:
-    current = value
-    if isinstance(current, dict) and current.get("ok") is False:
-        raise RuntimeError(json.dumps(current.get("error") or current, ensure_ascii=False))
-    if isinstance(current, dict) and "data" in current:
-        current = current["data"]
-    if isinstance(current, dict) and current.get("ok") is False:
-        raise RuntimeError(
-            json.dumps(current.get("error") or current, ensure_ascii=False)
-        )
-    if (
-        isinstance(current, dict)
-        and "data" in current
-        and (len(current) == 1 or "approval" in current or "capability" in current)
-    ):
-        current = current["data"]
-    if isinstance(current, dict) and isinstance(current.get("result"), dict):
-        current = current["result"]
-    return current
-
-
 def run_bridge_args(
     run_root: Path,
     command: list[str],
     call_name: str,
 ) -> Any:
-    bridge = bridge_executable(run_root)
-    host_dir = run_root / "runtime/host"
-    host_dir.mkdir(parents=True, exist_ok=True)
-    args = [str(bridge), *command]
-    completed = subprocess.run(
-        args,
-        cwd=run_root,
-        capture_output=True,
-        encoding="utf-8",
-        text=True,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError((completed.stdout or completed.stderr or "Host Bridge command failed").strip())
-    parsed = json.loads((completed.stdout or "{}").strip())
-    write_json(host_dir / f"{call_name}.output.json", parsed)
-    return unwrap_bridge(parsed)
+    if command == ["bridge", "status"]:
+        return host_health()
+    payload: dict[str, Any] = {}
+    if command[:3] == ["library", "item", "get"]:
+        payload = {"key": command[command.index("--key") + 1], "libraryId": int(command[command.index("--library-id") + 1])}
+    return call_host(_capability(command), payload, run_root=run_root)
 
 
 def run_bridge_query(
@@ -409,40 +350,70 @@ def run_bridge_query(
     query: dict[str, Any],
     call_name: str,
 ) -> Any:
-    host_dir = run_root / "runtime/host"
-    host_dir.mkdir(parents=True, exist_ok=True)
-    input_path = host_dir / f"{call_name}.input.json"
-    write_json(input_path, query)
-    relative = input_path.relative_to(run_root).as_posix()
-    return run_bridge_args(run_root, [*command, "--query", f"@{relative}"], call_name)
+    return call_host(_capability(command), query, run_root=run_root)
 
 
-def next_page_cursor(data: Any, current_cursor: str) -> str | None:
-    if not isinstance(data, dict) or data.get("hasMore") is not True:
+def _capability(command: list[str]) -> str:
+    return {
+        "synthesis topic list": "topics.list",
+        "synthesis topic get-context": "topics.get_context",
+        "library items list": "library.list_items",
+        "synthesis index reference get": "reference_index.get",
+        "synthesis artifact manifest": "paper_artifacts.get_manifest",
+        "synthesis graph metrics": "citation_graph.get_metrics",
+        "synthesis artifact export-filtered": "paper_artifacts.export_filtered",
+        "library readiness audit": "library.readiness_audit",
+        "library item get": "library.get_item_detail",
+    }[" ".join(command)]
+
+
+def next_page_cursor(data: Any, current_cursor: str | None) -> str | None:
+    if not isinstance(data, dict) or not isinstance(data.get("hasMore"), bool):
+        raise RuntimeError("Host Bridge returned a malformed page")
+    if data["hasMore"] is False:
         return None
-    next_cursor = clean(data.get("nextCursor"))
+    next_cursor = data.get("nextCursor")
     if not next_cursor or next_cursor == current_cursor:
         raise RuntimeError("Host Bridge paged response declared hasMore without a new nextCursor")
+    if not isinstance(next_cursor, str):
+        raise RuntimeError("Host Bridge paged response returned a non-string cursor")
     return next_cursor
 
 
 def page_topic_inventory(run_root: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    cursor = "0"
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    seen_topics: set[str] = set()
     page = 0
     while True:
+        query: dict[str, Any] = {"limit": 100}
+        if cursor is not None:
+            query["cursor"] = cursor
         data = run_bridge_query(
             run_root,
             ["synthesis", "topic", "list"],
-            {"cursor": cursor, "limit": 100},
+            query,
             f"stage20-topic-list-{page + 1}",
         )
-        if not isinstance(data, dict):
-            break
-        rows.extend(entry for entry in data.get("topics", []) if isinstance(entry, dict))
+        if not isinstance(data, dict) or not isinstance(data.get("topics"), list):
+            raise RuntimeError("Topic listing returned a malformed page")
+        if data.get("returned", len(data["topics"])) != len(data["topics"]):
+            raise RuntimeError("Topic listing returned an inconsistent row count")
+        page_rows = [entry for entry in data["topics"] if isinstance(entry, dict)]
+        if len(page_rows) != len(data["topics"]):
+            raise RuntimeError("Topic listing returned a malformed Topic row")
+        page_ids = [clean(entry.get("topic_id", entry.get("topicId", entry.get("id")))) for entry in page_rows]
+        if any(not topic_id for topic_id in page_ids) or seen_topics.intersection(page_ids) or len(set(page_ids)) != len(page_ids):
+            raise RuntimeError("Topic listing repeated or omitted Topic identity")
+        seen_topics.update(page_ids)
+        rows.extend(page_rows)
         next_cursor = next_page_cursor(data, cursor)
         if next_cursor is None:
             break
+        if next_cursor in seen_cursors:
+            raise RuntimeError("Topic listing cursor cycle detected")
+        seen_cursors.add(next_cursor)
         cursor = next_cursor
         page += 1
     return rows
@@ -811,13 +782,15 @@ def list_library_anchor(
     call_prefix: str,
 ) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    cursor = ""
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
     malformed_rows = 0
     complete = True
     pages = 0
+    failure_code = ""
     for page in range(LIBRARY_LIST_MAX_PAGES):
         query: dict[str, Any] = {"filter": anchor, "limit": LIBRARY_LIST_PAGE_SIZE}
-        if cursor:
+        if cursor is not None:
             query["cursor"] = cursor
         data = run_bridge_query(
             run_root,
@@ -826,8 +799,13 @@ def list_library_anchor(
             f"{call_prefix}-page-{page + 1}",
         )
         pages += 1
-        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list) or not isinstance(data.get("hasMore"), bool):
             complete = False
+            failure_code = "malformed_page"
+            break
+        if data.get("returned", len(data["items"])) != len(data["items"]):
+            complete = False
+            failure_code = "returned_count_mismatch"
             break
         for item in data["items"]:
             if not isinstance(item, dict) or not paper_ref_from_row(item):
@@ -836,49 +814,35 @@ def list_library_anchor(
             rows.append(item)
         if data.get("hasMore") is not True:
             break
-        next_cursor = clean(data.get("nextCursor"))
-        if not next_cursor or next_cursor == cursor:
+        next_cursor = data.get("nextCursor")
+        if not isinstance(next_cursor, str) or not next_cursor:
             complete = False
+            failure_code = "missing_cursor"
             break
+        if next_cursor in seen_cursors:
+            complete = False
+            failure_code = "cursor_cycle"
+            break
+        seen_cursors.add(next_cursor)
         cursor = next_cursor
     else:
         complete = data.get("hasMore") is not True
+        failure_code = "page_limit"
     if malformed_rows:
         complete = False
-    return rows, complete, {
+        failure_code = "malformed_rows"
+    return rows if complete else [], complete, {
         "anchor": anchor,
         "pages": pages,
-        "canonical_rows": len(rows),
+        "canonical_rows": len(rows) if complete else 0,
+        "received_rows": len(rows),
         "malformed_rows": malformed_rows,
+        "failure_code": failure_code,
         "complete": complete,
     }
 
 
 def run_stage_40(conn: sqlite3.Connection, run_root: Path) -> dict[str, Any]:
-    pending = get_meta(conn, "pending_delivery", {})
-    if pending:
-        manifest_path = run_root / clean(pending.get("manifest_file"))
-        if not manifest_path.is_file():
-            raise ExternalActionRequired(clean(pending.get("message")) or "Remote artifact delivery must be downloaded and unpacked")
-        digest_paths = manifest_digest_paths(run_root, manifest_path)
-        for ref, digest_path in digest_paths.items():
-            conn.execute(
-                "UPDATE paper_candidates SET digest_path=? WHERE paper_ref=?",
-                (digest_path, ref),
-            )
-        conn.commit()
-        set_meta(conn, "pending_delivery", {})
-        packets = prepare_assessment_packets(conn, run_root)
-        result = {
-            "candidate_count": len(load_candidates(conn)),
-            "assessment_batches": len(packets),
-            "resumed_delivery": True,
-            "discovery_summary": get_meta(conn, "discovery_summary", {}),
-        }
-        record_stage(conn, "stage_40_evidence_prepare", result)
-        render_resume_view(conn, run_root)
-        return result
-
     candidates: dict[str, dict[str, Any]] = {}
 
     limits = get_meta(conn, "limits", {})
@@ -1038,9 +1002,10 @@ def run_stage_40(conn: sqlite3.Connection, run_root: Path) -> dict[str, Any]:
                 anchor,
                 f"stage40-library-list-{ordinal}",
             )
-            successful_searches += 1
             source_complete = source_complete and complete
             anchor_receipts.append(receipt)
+            if complete:
+                successful_searches += 1
             for item in items:
                 ref = paper_ref_from_row(item)
                 upsert_candidate(
@@ -1062,7 +1027,7 @@ def run_stage_40(conn: sqlite3.Connection, run_root: Path) -> dict[str, Any]:
                     "Library item listing returned malformed or unpageable candidate data.",
                     details=receipt,
                 )
-            return len(items)
+            return len(items) if complete else 0
         except Exception as exc:  # noqa: BLE001
             source_complete = False
             anchor_receipts.append(
@@ -1177,70 +1142,45 @@ def run_stage_40(conn: sqlite3.Connection, run_root: Path) -> dict[str, Any]:
 
     if refs:
         try:
-            cursor = "0"
+            cursor: str | None = None
+            seen_cursors: set[str] = set()
             page = 0
             while True:
+                query: dict[str, Any] = {"sourceRefs": refs, "limit": 100}
+                if cursor is not None:
+                    query["cursor"] = cursor
                 index_data = run_bridge_query(
                     run_root,
                     ["synthesis", "index", "reference", "get"],
-                    {"sourceRefs": refs, "cursor": cursor, "limit": 100},
+                    query,
                     f"stage40-reference-index-{page + 1}",
                 )
                 next_cursor = next_page_cursor(index_data, cursor)
                 if next_cursor is None:
                     break
+                if next_cursor in seen_cursors:
+                    raise RuntimeError("Reference index cursor cycle detected")
+                seen_cursors.add(next_cursor)
                 cursor = next_cursor
                 page += 1
         except Exception as exc:  # noqa: BLE001
             add_diagnostic(conn, "reference_index_unavailable", str(exc))
 
         try:
-            export = run_bridge_query(
-                run_root,
-                ["synthesis", "artifact", "export-filtered"],
-                {
-                    "run_root": str(run_root),
-                    "paper_refs": refs,
-                    "artifact_types": ["digest"],
-                },
-                "stage40-artifact-export",
+            operation_key = "export-research-bundle:stage40:" + hashlib.sha256(
+                json.dumps({"paper_refs": sorted(refs), "artifact_types": ["digest"]}, sort_keys=True).encode()
+            ).hexdigest()
+            export = call_host(
+                "paper_artifacts.export_filtered",
+                {"run_root": str(run_root), "paper_refs": refs, "artifact_types": ["digest"]},
+                run_root=run_root,
+                operation_key=operation_key,
             )
-            if not isinstance(export, dict):
-                export = {}
-            delivery = (
-                export.get("delivery")
-                if isinstance(export.get("delivery"), dict)
-                else {}
-            )
-            manifest_file = (
-                clean(export.get("manifest_file"))
-                or "runtime/payloads/paper-artifacts-manifest.json"
-            )
-            if clean(delivery.get("mode")) == "bridge-download":
-                delivery_path = (
-                    run_root / "runtime/payloads/paper-artifacts-export-delivery.json"
-                )
-                write_json(delivery_path, {"delivery": delivery, "export_data": export})
-                message = "; ".join(
-                    value
-                    for value in [
-                        "Remote paper artifact bundle must be downloaded and unpacked",
-                        clean(delivery.get("downloadCommand")),
-                        clean(delivery.get("unpackHint")),
-                    ]
-                    if value
-                )
-                set_meta(
-                    conn,
-                    "pending_delivery",
-                    {
-                        "manifest_file": manifest_file,
-                        "delivery_path": posix(delivery_path),
-                        "message": message,
-                    },
-                )
-                raise ExternalActionRequired(message)
-            manifest_path = run_root / manifest_file
+            materialized = materialize_export(run_root, export)
+            manifest_file = clean(materialized.get("manifest_file"))
+            manifest_path = (run_root / manifest_file).resolve()
+            if not manifest_file or Path(manifest_file).is_absolute() or ".." in Path(manifest_file).parts or not manifest_path.is_relative_to(run_root.resolve()):
+                raise RuntimeError("Host export returned an invalid local manifest_file")
             digest_paths = manifest_digest_paths(run_root, manifest_path)
             for ref, digest_path in digest_paths.items():
                 conn.execute(
@@ -1248,8 +1188,6 @@ def run_stage_40(conn: sqlite3.Connection, run_root: Path) -> dict[str, Any]:
                     (digest_path, ref),
                 )
             conn.commit()
-        except ExternalActionRequired:
-            raise
         except Exception as exc:  # noqa: BLE001
             add_diagnostic(conn, "digest_export_unavailable", str(exc))
 
@@ -1423,23 +1361,51 @@ def normalize_literature_quality(value: Any) -> dict[str, Any]:
 
 
 def paper_artifact_manifests(run_root: Path, refs: list[str]) -> dict[str, dict[str, Any]]:
-    result = run_bridge_query(
-        run_root,
-        ["synthesis", "artifact", "manifest"],
-        {"paper_refs": refs},
-        "stage60-paper-artifact-manifest",
-    )
-    paper_rows = result.get("papers", []) if isinstance(result, dict) else []
     by_ref: dict[str, list[dict[str, Any]]] = {ref: [] for ref in refs}
-    for paper in paper_rows:
-        if not isinstance(paper, dict):
-            continue
-        paper_ref = clean(paper.get("paper_ref"))
-        if paper_ref not in by_ref:
-            continue
-        for artifact in paper.get("artifacts", []):
-            if isinstance(artifact, dict):
-                by_ref[paper_ref].append(artifact)
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    seen_refs: set[str] = set()
+    expected_total: int | None = None
+    page = 0
+    while True:
+        query: dict[str, Any] = {"paper_refs": refs, "limit": 100}
+        if cursor is not None:
+            query["cursor"] = cursor
+        result = run_bridge_query(
+            run_root,
+            ["synthesis", "artifact", "manifest"],
+            query,
+            f"stage60-paper-artifact-manifest-{page + 1}",
+        )
+        if not isinstance(result, dict) or not isinstance(result.get("papers"), list):
+            raise RuntimeError("Paper artifact manifest returned a malformed page")
+        papers = result["papers"]
+        if result.get("returned", len(papers)) != len(papers):
+            raise RuntimeError("Paper artifact manifest returned an inconsistent row count")
+        total = result.get("total")
+        if total is not None and expected_total is not None and total != expected_total:
+            raise RuntimeError("Paper artifact manifest basis changed during pagination")
+        if total is not None:
+            expected_total = total
+        for paper in papers:
+            if not isinstance(paper, dict):
+                raise RuntimeError("Paper artifact manifest contains a malformed paper row")
+            paper_ref = clean(paper.get("paper_ref"))
+            if paper_ref not in by_ref or paper_ref in seen_refs:
+                raise RuntimeError("Paper artifact manifest repeated or returned an unrequested paper")
+            seen_refs.add(paper_ref)
+            artifacts = paper.get("artifacts", [])
+            if not isinstance(artifacts, list) or any(not isinstance(row, dict) for row in artifacts):
+                raise RuntimeError("Paper artifact manifest contains malformed artifact rows")
+            by_ref[paper_ref].extend(artifacts)
+        next_cursor = next_page_cursor(result, cursor)
+        if next_cursor is None:
+            break
+        if next_cursor in seen_cursors:
+            raise RuntimeError("Paper artifact manifest cursor cycle detected")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+        page += 1
     manifests: dict[str, dict[str, Any]] = {}
     for ref in refs:
         artifacts = sorted(
@@ -1478,33 +1444,59 @@ def page_graph_metrics(
     run_root: Path, refs: list[str]
 ) -> tuple[dict[str, dict[str, Any]], str, str, bool]:
     items: dict[str, dict[str, Any]] = {}
-    cursor = "0"
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    seen_refs: set[str] = set()
+    basis: tuple[Any, ...] | None = None
     graph_hash = ""
     status = "missing"
     available = False
     page = 0
     while True:
+        query: dict[str, Any] = {"paperRefs": refs, "limit": 100}
+        if cursor is not None:
+            query["cursor"] = cursor
         data = run_bridge_query(
             run_root,
             ["synthesis", "graph", "get-metrics"],
-            {"paperRefs": refs, "cursor": cursor, "limit": 100},
+            query,
             f"stage60-graph-metrics-{page + 1}",
         )
-        if not isinstance(data, dict):
-            break
+        if not isinstance(data, dict) or not isinstance(data.get("metrics"), list):
+            raise RuntimeError("Citation graph metrics returned a malformed page")
         status = clean(data.get("status")) or "missing"
         graph_hash = clean(data.get("graph_hash"))
+        page_basis = (
+            bool(data.get("ok")),
+            status,
+            graph_hash,
+            clean(data.get("metrics_hash")),
+            bool((data.get("diagnostics") or {}).get("stale")),
+        )
+        if basis is not None and page_basis != basis:
+            raise RuntimeError("Citation graph metrics basis changed during pagination")
+        basis = page_basis
         available = (
             bool(data.get("ok"))
             and status == "ready"
             and not bool((data.get("diagnostics") or {}).get("stale"))
         )
-        for row in data.get("metrics", []):
-            if isinstance(row, dict) and clean(row.get("paper_ref")):
-                items[clean(row.get("paper_ref"))] = row
+        if data.get("returned", len(data["metrics"])) != len(data["metrics"]):
+            raise RuntimeError("Citation graph metrics returned an inconsistent row count")
+        for row in data["metrics"]:
+            if not isinstance(row, dict) or not clean(row.get("paper_ref")):
+                raise RuntimeError("Citation graph metrics contains an invalid paper row")
+            ref = clean(row["paper_ref"])
+            if ref in seen_refs:
+                raise RuntimeError("Citation graph metrics repeated a paper across pages")
+            seen_refs.add(ref)
+            items[ref] = row
         next_cursor = next_page_cursor(data, cursor)
         if next_cursor is None:
             break
+        if next_cursor in seen_cursors:
+            raise RuntimeError("Citation graph metrics cursor cycle detected")
+        seen_cursors.add(next_cursor)
         cursor = next_cursor
         page += 1
     return items, status, graph_hash, available
@@ -1902,9 +1894,6 @@ def run_current_command_stage(db_path: str, input_path: str | None) -> dict[str,
             result = handlers[stage]()
             record_receipt(conn, stage, "run", "completed", result)
             return {"stage": stage, "result": result}
-        except ExternalActionRequired as exc:
-            record_receipt(conn, stage, "run", "external_action_required", {"message": str(exc)})
-            raise
         except Exception as exc:  # noqa: BLE001
             record_receipt(
                 conn,

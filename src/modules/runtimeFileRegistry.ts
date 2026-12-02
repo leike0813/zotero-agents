@@ -51,6 +51,7 @@ export type HostBridgeFileDescriptor = {
 };
 
 type HostBridgeFileHandle = HostBridgeFileDescriptor & {
+  executionOwner?: string;
   localPath: string;
   ownedDirectory?: string;
 };
@@ -184,6 +185,7 @@ function descriptorFromHandle(
 ): HostBridgeFileDescriptor {
   const {
     localPath: _localPath,
+    executionOwner: _executionOwner,
     ownedDirectory: _ownedDirectory,
     ...descriptor
   } = handle;
@@ -448,8 +450,40 @@ export function getHostBridgeFileDescriptor(
 
 export async function resolveHostBridgeFileDownload(
   fileIdRaw: unknown,
+  getExecutionOwner?: () => Promise<string>,
+  requireBoundOwner = false,
 ): Promise<HostBridgeResolvedFileDownload> {
-  return resolveRegisteredFile(fileIdRaw);
+  const handle = handles.get(validateFileId(fileIdRaw));
+  const authorize = async () => {
+    const owner = handle?.executionOwner;
+    if (!requireBoundOwner && (!owner || !getExecutionOwner)) return;
+    if (
+      !owner ||
+      (await getExecutionOwner?.().catch(() => undefined)) !== owner
+    )
+      throw new HostBridgeFileRegistryError(
+        "file_download_forbidden",
+        "File belongs to a different execution owner",
+      );
+  };
+  await authorize();
+  const file = await resolveRegisteredFile(fileIdRaw);
+  await authorize();
+  return file;
+}
+
+export function bindHostBridgeExportOwner(fileId: string, owner: string) {
+  const handle = handles.get(validateFileId(fileId));
+  if (
+    !handle ||
+    handle.sourceKind !== "bridge-export" ||
+    (handle.executionOwner && handle.executionOwner !== owner)
+  )
+    throw new HostBridgeFileRegistryError(
+      "file_download_forbidden",
+      "Export unavailable for this execution owner",
+    );
+  handle.executionOwner = owner;
 }
 
 async function resolveRegisteredFile(

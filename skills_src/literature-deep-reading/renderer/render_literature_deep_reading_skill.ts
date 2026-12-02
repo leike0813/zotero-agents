@@ -125,6 +125,10 @@ async function renderScripts(targetRoot: string) {
     path.join(SUITE_ROOT, "runtime", "deep_reading_runtime.py"),
     path.join(targetRoot, "scripts", "deep_reading_runtime.py"),
   );
+  await fs.copyFile(
+    path.join(SUITE_ROOT, "../shared/host_rest.py"),
+    path.join(targetRoot, "scripts/host_rest.py"),
+  );
 }
 
 async function renderRendererTemplates(targetRoot: string) {
