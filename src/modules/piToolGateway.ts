@@ -5,10 +5,13 @@ import { sha256PrefixedHex } from "../utils/sha256";
 import { resolveNativeAbortControllerConstructor } from "../utils/wait";
 import { waitForPromiseSettlement } from "../utils/wait";
 
-import type { PiGatewayEffect } from "../shared/piToolGatewayContract";
+import {
+  piGatewayFailure as failure,
+  rejectedPiToolCall as fail,
+  type PiGatewayEffect,
+} from "../shared/piToolGatewayContract";
 export type { PiGatewayEffect } from "../shared/piToolGatewayContract";
 import {
-  getPiFailurePolicy,
   type PiFailureEffectCertainty,
   type PiFailureCategory,
 } from "../shared/piFailureContract";
@@ -441,32 +444,6 @@ function deepFreeze<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
-}
-
-function failure(code: string): PiGatewayFailure {
-  // Classification is the shared policy table's job, so a gateway failure and
-  // the canonical core an owner later commits can never disagree.
-  const policy = getPiFailurePolicy(code, "pi_tool_gateway");
-  return {
-    origin: "tool_gateway",
-    category: policy.category,
-    code,
-    retryable: policy.retryable,
-    effectCertainty: "not_started",
-  };
-}
-
-function fail(
-  call: PiGatewayCall | null | undefined,
-  code: string,
-): PiGatewayCallResult {
-  return {
-    callId: call?.callId || "",
-    name: call?.name || "",
-    status: "failed",
-    effectCertainty: "not_started",
-    failure: failure(code),
-  };
 }
 
 function canceled(call: PiGatewayCall): PiGatewayCallResult {

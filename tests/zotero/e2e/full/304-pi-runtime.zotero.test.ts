@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { SYNTHETIC_AUTHORIZED_FULLTEXT } from "../../../mock-skillrunner/authorizedFulltextFixture";
 import {
   approvePiFixtureEndpoint,
   configureInstalledPiBackend,
@@ -71,6 +72,32 @@ function piRoot(prefix: string) {
   );
 }
 
+function summarizePiToolResult(entry?: {
+  name?: string;
+  status?: string;
+  text?: string;
+}) {
+  if (!entry) return { status: "missing" };
+  try {
+    const result = JSON.parse(entry.text || "") as {
+      code?: unknown;
+      failure?: { code?: unknown };
+      error?: { code?: unknown };
+      value?: { state?: string; reason?: string };
+    };
+    return {
+      name: entry.name,
+      status: entry.status,
+      state: result.value?.state,
+      reason: result.value?.reason,
+      code:
+        result.failure?.code || result.error?.code || result.code || undefined,
+    };
+  } catch {
+    return { name: entry.name, status: entry.status, detail: "invalid_result" };
+  }
+}
+
 type PiConversationCoordinator = ReturnType<
   typeof getPiConversationCoordinator
 >;
@@ -102,6 +129,7 @@ async function removeConversation(
   conversationId: string,
 ) {
   // Production lifecycle requires archived before delete.
+  await coordinator.waitForTitle(conversationId);
   await coordinator.archive(conversationId);
   await coordinator.delete(conversationId);
   const remaining = await coordinator.list({ archived: true });
@@ -760,17 +788,13 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
   // prettier-ignore
   systemE2ECase("PI-07", "PI", "PI-07 admits a workflow that ingests, downloads, and attaches a synthetic PDF", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
-    this.timeout(600_000);
+    this.timeout(240_000);
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     const root = piRoot("pi07-acquisition-loop");
     const token = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-    const title = `System E2E Pi Acquisition ${token}`;
     const coordinator = getPiSkillRunCoordinator();
-    let fixture:
-      | Awaited<ReturnType<typeof createPiCapacityFixture>>
-      | undefined;
-    let driver: ReturnType<typeof createPiCapacityAutoDriver> | undefined;
+    let previousBackends = "";
     let previousSkillDir = "";
     let requestId = "";
     let parentRef: { libraryId: number; key: string } | undefined;
@@ -782,7 +806,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           overlayPath: joinNativePath(root, "models.yml"),
           endpoint,
         });
-        fixture = await createPiCapacityFixture({ root });
+        const fixture = await createPiCapacityFixture({ root });
         await writeRuntimeTextFile(
           joinNativePath(fixture.skillsRoot, PI_CAPACITY_SKILL_ID, "SKILL.md"),
           `---\nname: pi-capacity-auto\ndescription: Deterministic acquisition loop fixture.\n---\n\n# Pi Acquisition Loop\n\n[system-e2e:pi07-acquisition-loop:v1:${token}]\n`,
@@ -799,7 +823,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
             name: "Pi Acquisition Loop",
             description: "Synthetic ingest and acquisition acceptance.",
             version: "0.1.0",
-            execution_modes: ["auto"],
+            execution_modes: ["interactive"],
             schemas: {
               input: "assets/input.schema.json",
               parameter: "assets/parameter.schema.json",
@@ -823,7 +847,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
             id: fixture.workflowId,
             label: "Pi Acquisition Loop",
             description: "Synthetic Pi workflow acquisition acceptance.",
-            executionModes: ["auto"],
+            executionModes: ["interactive"],
             version: "0.1.0",
             provider: "skillrunner",
             trigger: { requiresSelection: false },
@@ -836,7 +860,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
               kind: "skillrunner.job.v1",
               create: {
                 skill_id: PI_CAPACITY_SKILL_ID,
-                mode: "auto",
+                mode: "interactive",
                 skill_source: "installed",
               },
             },
@@ -850,16 +874,34 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         );
         previousSkillDir = String(getPref("skillDir") || "");
         setPref("skillDir", fixture.skillsRoot);
+        previousBackends = String(getPref("backendsConfigJson") || "");
+        const configured = await loadBackendsRegistry();
+        if (
+          configured.fatalError ||
+          !configured.backends.some(
+            (entry) => entry.id === BUILTIN_PI_BACKEND_ID,
+          )
+        ) {
+          setPref(
+            "backendsConfigJson",
+            JSON.stringify(
+              createBackendsPrefsDocument([builtinPiBackendInstance()]),
+            ),
+          );
+        }
         const before = new Set(
           (await coordinator.list()).map((run) => run.requestId),
         );
-        driver = createPiCapacityAutoDriver({
+        const loaded = await loadWorkflowManifests(fixture.workflowDir);
+        const workflow = loaded.workflows.find(
+          (entry) => entry.manifest.id === fixture.workflowId,
+        );
+        assert.isOk(workflow, "interactive acquisition workflow must load");
+        const completion = executeWorkflowFromCurrentSelection({
           win: Zotero.getMainWindow(),
-          workflowDir: fixture.workflowDir,
-          workflowId: fixture.workflowId,
-          retainOwner: true,
-        });
-        const completion = driver.runOnce();
+          workflow: workflow!,
+          executionOptionsOverride: { backendId: BUILTIN_PI_BACKEND_ID },
+        }).catch(() => undefined);
         for (let attempt = 0; attempt < 600 && !requestId; attempt += 1) {
           requestId =
             (await coordinator.list()).find((run) => !before.has(run.requestId))
@@ -869,15 +911,81 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         }
         assert.isNotEmpty(
           requestId,
-          "the real workflow admission must create a Pi run",
+          "interactive workflow admission must create a Pi run",
         );
+        const approvedTools = new Set<string>();
+        const permissionCalls = new Set<string>();
+        const permissionSettlements: Promise<{ failed: boolean }>[] = [];
+        for (let attempt = 0; attempt < 480; attempt += 1) {
+          const model = await coordinator.readModel(requestId);
+          terminalStatus = String(model.status);
+          if (terminalStatus === "recovery_required") {
+            const owner = await inspectPiOwner({ kind: "skill_run", ownerId: requestId });
+            const tools = owner.entries
+              .filter((entry) => entry.kind === "tool_result")
+              .map((entry) => summarizePiToolResult(entry.payload as { name?: string; status?: string; text?: string }));
+            assert.fail(`Pi workflow requires recovery (${JSON.stringify({tools, facts: owner.entries.slice(-12).map((entry) => entry.kind)})})`);
+          }
+          if (["succeeded", "failed", "canceled"].includes(terminalStatus))
+            break;
+          if (terminalStatus === "waiting_permission" && model.pending[0]) {
+            const pending = model.pending[0] as {
+              call: { callId: string; name: string };
+            };
+            assert.include(
+              ["zotero_literature_ingest", "zotero_attachment_import"],
+              pending.call.name,
+              "only the two intended mutation permissions should be requested",
+            );
+            if (permissionCalls.has(pending.call.callId)) {
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              continue;
+            }
+            assert.isFalse(
+              approvedTools.has(pending.call.name),
+              "each mutation permission should be requested once",
+            );
+            permissionCalls.add(pending.call.callId);
+            approvedTools.add(pending.call.name);
+            permissionSettlements.push(
+              coordinator.resolvePermission(
+                requestId,
+                pending.call.callId,
+                "approve",
+              ).then(
+                () => ({ failed: false }),
+                () => ({ failed: true }),
+              ),
+            );
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+        }
+        assert.isTrue(
+          ["succeeded", "failed", "canceled"].includes(terminalStatus),
+          `interactive Pi run did not settle (${JSON.stringify({ terminalStatus, approvedTools: [...approvedTools] })})`,
+        );
+        let settlementTimeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const settlements = await Promise.race([
+            Promise.all(permissionSettlements),
+            new Promise<never>((_, reject) => {
+              settlementTimeout = setTimeout(
+                () => reject(new Error("pi07_permission_settlement_timeout")),
+                30_000,
+              );
+            }),
+          ]);
+          assert.isFalse(
+            settlements.some((settlement) => settlement.failed),
+            "a native mutation permission resolution failed",
+          );
+        } finally {
+          if (settlementTimeout) clearTimeout(settlementTimeout);
+        }
         await completion;
         const model = await coordinator.readModel(requestId);
         terminalStatus = String(model.status);
-        assert.equal(terminalStatus, "succeeded");
-        assert.equal(String(model.applyReceipt?.status), "succeeded");
-        assert.isOk(model.terminalAck);
-
         const owner = await inspectPiOwner({
           kind: "skill_run",
           ownerId: requestId,
@@ -892,13 +1000,22 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
                 text?: string;
               },
           );
+        assert.sameMembers(
+          [...approvedTools],
+          ["zotero_literature_ingest", "zotero_attachment_import"],
+          `ingest and attachment import each require explicit permission (${JSON.stringify(toolResults.map(summarizePiToolResult))})`,
+        );
+        assert.equal(terminalStatus, "succeeded");
+        assert.equal(String(model.applyReceipt?.status), "succeeded");
+        assert.isOk(model.terminalAck);
+
         const ingest = toolResults.find(
           (entry) => entry.name === "zotero_literature_ingest",
         );
         assert.equal(
           ingest?.status,
           "completed",
-          "the production ingest tool must commit",
+          `the production ingest tool must commit (${summarizePiToolResult(ingest)})`,
         );
         const ingestResult = JSON.parse(String(ingest?.text || ""));
         assert.equal(
@@ -906,7 +1023,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           "literature.ingest",
         );
         assert.isNotEmpty(ingestResult.value?.receipt?.operationId);
-        assert.isNotEmpty(ingestResult.value?.receipt?.receiptId);
+        assert.isNotEmpty(ingestResult.value?.receiptId);
         parentRef = ingestResult.value?.result?.item?.ref;
         assert.isOk(
           parentRef,
@@ -950,7 +1067,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           parent,
           "the ingested parent must exist in the real library",
         );
-        assert.equal(parent!.getField("title"), title);
+        assert.equal(parent!.getField("title"), SYNTHETIC_AUTHORIZED_FULLTEXT.title);
         assert.lengthOf(parent!.getAttachments(), 1);
         const attachment = Zotero.Items.get(parent!.getAttachments()[0]);
         assert.isOk(attachment);
@@ -961,11 +1078,20 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         );
       },
       cleanup: async () => {
-        driver?.dispose();
         setPref("skillDir", previousSkillDir);
+        setPref("backendsConfigJson", previousBackends);
         if (requestId) {
-          const runs = await coordinator.list();
-          if (runs.some((run) => run.requestId === requestId))
+          let model = await coordinator.readModel(requestId);
+          if (!["succeeded", "failed", "canceled"].includes(model.status)) {
+            await coordinator.cancel(requestId);
+            for (let attempt = 0; attempt < 120; attempt += 1) {
+              model = await coordinator.readModel(requestId);
+              if (["succeeded", "failed", "canceled"].includes(model.status))
+                break;
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+          }
+          if (["succeeded", "failed", "canceled"].includes(model.status))
             await coordinator.archive(requestId);
           const deleted = await coordinator.deleteRun(requestId);
           if (deleted.status !== "deleted") return "failed";
@@ -978,7 +1104,7 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           if (parent) await parent.eraseTx();
         }
         await removeRuntimePath(root);
-        return requestId && parentRef ? "passed" : "indeterminate";
+        return "passed";
       },
       healthGate: () => observeSystemE2EHealth(),
     });
@@ -1018,11 +1144,26 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         );
         const settled = await started.result;
         terminalStatus = String(settled.status);
-        assert.equal(terminalStatus, "completed");
         const owner = await inspectPiOwner({
           kind: "conversation",
           ownerId: conversationId,
         });
+        const observedTools = owner.entries
+          .filter((entry) => entry.kind === "tool_result")
+          .map((entry) => {
+            const payload = entry.payload as {
+              name?: string;
+              status?: string;
+              text?: string;
+            };
+            return summarizePiToolResult(payload);
+          });
+        const conversationModel = await coordinator.readModel(conversationId);
+        assert.equal(
+          terminalStatus,
+          "completed",
+          `Conversation turn failed (${JSON.stringify({ ownerStatus: owner.status, conversationStatus: conversationModel.status, failure: conversationModel.failure || undefined, tools: observedTools })})`,
+        );
         const rejected = owner.entries.find(
           (entry) =>
             entry.kind === "tool_result" &&
@@ -1044,7 +1185,9 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         );
       },
       cleanup: async () => {
-        const removed = await removeConversation(coordinator, conversationId);
+        const removed = conversationId
+          ? await removeConversation(coordinator, conversationId)
+          : "passed";
         await removeRuntimePath(root);
         return removed;
       },

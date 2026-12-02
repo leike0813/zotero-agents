@@ -49,6 +49,7 @@ import {
   type PiCostState,
 } from "../shared/piUsageContract";
 import type { PiModelCost } from "../shared/piProviderContract";
+import { rejectedPiToolCall } from "../shared/piToolGatewayContract";
 import {
   isPiModelFailureCode,
   type PiModelFailureCode,
@@ -1325,6 +1326,22 @@ export class PiRuntime {
       let batchLimitExceeded = false;
       let batchText = "";
       let suppressed = new Set<string>();
+      const preflightObserved = new Set<string>();
+      const preDispatchFailures = new Map<string, string>();
+      const truncatedToolCalls = new Set<string>();
+      let invocationToolNames = new Set<string>();
+      const sanitizePreDispatchResults = (messages: AgentMessage[]) =>
+        messages.map((message) => {
+          if (message.role !== "toolResult" || !message.isError) return message;
+          const text = preDispatchFailures.get(message.toolCallId);
+          return text
+            ? {
+                ...message,
+                content: [{ type: "text" as const, text }],
+                details: {},
+              }
+            : message;
+        });
       let invocationStarted = false;
       let invocationSettled = false;
       let invocationSuppressed = false;
@@ -1560,6 +1577,11 @@ export class PiRuntime {
         prepareFailed = false;
         guardBlocked = false;
         if (suppressing || suspending) return;
+        invocationToolNames = new Set(
+          (context.tools ?? []).map((tool) => tool.name),
+        );
+        if (preDispatchFailures.size)
+          context.messages = sanitizePreDispatchResults(context.messages);
         if (loopGuard.isInvocationBlocked() || loopGuard.isCycleBlocked()) {
           guardBlocked = true;
           failure = "agent_loop_limit_exceeded";
@@ -1583,6 +1605,7 @@ export class PiRuntime {
                 nativeToolDefinition(tool, toolExecute(tool)),
               )
             : context.tools;
+          invocationToolNames = new Set((tools ?? []).map((tool) => tool.name));
           // SDK system/tool deltas are transient. Each prepared request owns a
           // fresh declaration set while canonical user/assistant/tool history stays intact.
           return {
@@ -1644,6 +1667,12 @@ export class PiRuntime {
         });
         try {
           const forwarded = createAssistantMessageEventStream();
+          const providerContext = preDispatchFailures.size
+            ? {
+                ...context,
+                messages: sanitizePreDispatchResults(context.messages),
+              }
+            : context;
           const abortStream = () =>
             forwarded.push({
               type: "error",
@@ -1702,7 +1731,7 @@ export class PiRuntime {
                 turnId: input.turnId,
                 invocationId,
                 model: streamModel,
-                context,
+                context: providerContext,
                 signal,
                 onProviderTerminal: (terminalEvidence) => {
                   providerTerminal = terminalEvidence;
@@ -1825,6 +1854,7 @@ export class PiRuntime {
       agent.beforeToolCall = async (context) => {
         beginBatch(context.assistantMessage);
         const call = context.toolCall;
+        preflightObserved.add(call.id);
         if (input.beforeToolCall) {
           const decision = await input.beforeToolCall({
             turnId: input.turnId,
@@ -1877,6 +1907,11 @@ export class PiRuntime {
         ) {
           if (invocationSuppressed) return;
           const message = event.message;
+          preflightObserved.clear();
+          truncatedToolCalls.clear();
+          if (message.stopReason === "length")
+            for (const call of toolCallsOf(message.content))
+              truncatedToolCalls.add(call.callId);
           nativeFailure = message.stopReason === "error";
           if (
             nativeFailure &&
@@ -1927,11 +1962,30 @@ export class PiRuntime {
           }
         } else if (event.type === "tool_execution_end") {
           if (suppressed.has(event.toolCallId)) return;
+          let text = contentText(event.result?.content ?? []);
+          if (
+            input.executeTools &&
+            event.isError &&
+            !preflightObserved.has(event.toolCallId)
+          ) {
+            const code = truncatedToolCalls.delete(event.toolCallId)
+              ? "invalid_request"
+              : invocationToolNames.has(event.toolName)
+                ? "invalid_request"
+                : "capability_unavailable";
+            text = JSON.stringify(
+              rejectedPiToolCall(
+                { callId: event.toolCallId, name: event.toolName },
+                code,
+              ),
+            );
+            preDispatchFailures.set(event.toolCallId, text);
+          }
           await emit({
             kind: "tool_result",
             callId: event.toolCallId,
             name: event.toolName,
-            text: contentText(event.result?.content ?? []),
+            text,
             isError: event.isError,
           });
         }

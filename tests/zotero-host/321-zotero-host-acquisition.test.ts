@@ -44,7 +44,10 @@ describe("Zotero native acquisition owner", function () {
         (tool) => tool.name === "zotero_acquisition_profiles",
       )!;
       const context = { signal: new AbortController().signal, onUpdate() {} };
-      assert.equal((await list.execute({}, context)).status, "completed");
+      assert.include(await list.execute({}, context), {
+        status: "completed",
+        effectCertainty: "confirmed_complete",
+      });
       revokeAcquisitionGrant(scope.grantId);
       assert.isEmpty(createPiAcquisitionTools(api, scope));
       assert.equal((await list.execute({}, context)).status, "failed");

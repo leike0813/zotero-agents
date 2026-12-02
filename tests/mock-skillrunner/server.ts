@@ -470,15 +470,20 @@ export async function startMockSkillRunnerServer(args: {
           let toolName = "";
           let argumentsPayload: Record<string, unknown> = {};
           let sealedOk = false;
-          if (anyFailed || (ingest && !parentRef)) {
+          if (
+            anyFailed ||
+            (ingest && !parentRef) ||
+            download?.state === "failed" ||
+            download?.state === "canceled" ||
+            observe?.state === "failed"
+          ) {
             toolName = "submit_skill_result";
           } else if (!ingest) {
             toolName = "zotero_literature_ingest";
             argumentsPayload = {
-              operation: "literature.ingest",
               paper: {
                 itemType: "journalArticle",
-                fields: { title: `System E2E Pi Acquisition ${token}` },
+                fields: { title: SYNTHETIC_AUTHORIZED_FULLTEXT.title },
                 creators: [],
                 identifiers: { doi: `10.55555/${token}` },
                 landingUrl: `${baseUrl}${SYNTHETIC_AUTHORIZED_FULLTEXT.articlePath}`,
@@ -489,6 +494,13 @@ export async function startMockSkillRunnerServer(args: {
             toolName = "zotero_acquisition_open";
             argumentsPayload = { parentRef };
           } else if (!observe || observe.state !== "ready") {
+            if (observe)
+              await new Promise((resolve) =>
+                setTimeout(
+                  resolve,
+                  Math.min(5000, Number(observe.pollAfterMs) || 0),
+                ),
+              );
             toolName = "zotero_acquisition_observe";
             argumentsPayload = { pageRef: open.pageRef };
           } else if (!download) {
@@ -512,6 +524,12 @@ export async function startMockSkillRunnerServer(args: {
               toolName = "submit_skill_result";
             }
           } else if (download.state !== "ready") {
+            await new Promise((resolve) =>
+              setTimeout(
+                resolve,
+                Math.min(5000, Number(download.pollAfterMs) || 0),
+              ),
+            );
             toolName = "zotero_acquisition_get_download";
             argumentsPayload = { downloadRef: download.downloadRef };
           } else if (!attachment) {
