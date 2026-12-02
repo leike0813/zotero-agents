@@ -4824,6 +4824,7 @@ describe("ACP SkillRunner-compatible runner", function () {
     const readme = await fs.readFile(injection.readmePath, "utf8");
 
     assert.isTrue(injection.available);
+    assert.isTrue(injection.taskRestAvailable);
     assert.isFalse(injection.autoApproveWrites);
     assert.strictEqual(profile.auth.tokenEnv, "ZOTERO_BRIDGE_TOKEN");
     assert.strictEqual(profile.scope.kind, "acp-skill-run");
@@ -4836,7 +4837,12 @@ describe("ACP SkillRunner-compatible runner", function () {
     assert.include(readme, "references/command-catalog.md");
     assert.notInclude(readme, "zotero-bridge item search");
     assert.notInclude(readme, "secret-token");
-    assert.strictEqual(injection.env.ZOTERO_BRIDGE_TOKEN, "secret-token");
+    assert.notEqual(injection.env.ZOTERO_BRIDGE_TOKEN, "secret-token");
+    assert.equal(
+      injection.env.ZOTERO_BRIDGE_ENDPOINT,
+      "http://127.0.0.1:26570/bridge/v2",
+    );
+    await injection.revokeTaskCredential?.();
     assert.isString(injection.shimDir);
     const shellShimPath = path.join(injection.shimDir || "", "zotero-bridge");
     const shellShim = await fs.readFile(shellShimPath, "utf8");

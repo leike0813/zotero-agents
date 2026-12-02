@@ -1015,6 +1015,7 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   const canceledAfterHostBridge = await settleIfSetupCanceled();
   if (canceledAfterHostBridge) {
+    await hostBridgePreparation.hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledAfterHostBridge;
   }
   const { hostBridgeCliInjection, hostBridgeCliState, zoteroHostAccess } =
@@ -1036,6 +1037,7 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   const canceledAfterHostBridgeAudit = await settleIfSetupCanceled();
   if (canceledAfterHostBridgeAudit) {
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledAfterHostBridgeAudit;
   }
   const dependencyStartedEvent: {
@@ -1090,12 +1092,15 @@ export async function executeAcpSkillRunnerJob(args: {
         ...canceledEvent,
         projectRunEvent: false,
       });
+      await hostBridgeCliInjection.revokeTaskCredential?.();
       return settleSetupCancellation();
     }
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     throw error;
   }
   const canceledAfterDependencies = await settleIfSetupCanceled();
   if (canceledAfterDependencies) {
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledAfterDependencies;
   }
   upsertAcpSkillRun({
@@ -1163,6 +1168,7 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   const canceledAfterDependencyAudit = await settleIfSetupCanceled();
   if (canceledAfterDependencyAudit) {
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledAfterDependencyAudit;
   }
   if (dependencyPlan.diagnostic?.level === "error") {
@@ -1173,6 +1179,7 @@ export async function executeAcpSkillRunnerJob(args: {
       activePrompt: false,
       error: `${dependencyPlan.diagnostic.code}: ${dependencyPlan.diagnostic.message}`,
     });
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     throw new Error(
       `${dependencyPlan.diagnostic.code}: ${dependencyPlan.diagnostic.message}`,
     );
@@ -1189,6 +1196,7 @@ export async function executeAcpSkillRunnerJob(args: {
   );
   const canceledBeforeAdapter = await settleIfSetupCanceled();
   if (canceledBeforeAdapter) {
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledBeforeAdapter;
   }
   let adapter: AcpConnectionAdapter;
@@ -1239,6 +1247,7 @@ export async function executeAcpSkillRunnerJob(args: {
     setupAdapter = adapter;
   } catch (error) {
     if (cancellationRequested) {
+      await hostBridgeCliInjection.revokeTaskCredential?.();
       return settleSetupCancellation();
     }
     const message =
@@ -1255,10 +1264,12 @@ export async function executeAcpSkillRunnerJob(args: {
         level: "error",
       },
     });
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     throw error;
   }
   const canceledAfterAdapter = await settleIfSetupCanceled(adapter);
   if (canceledAfterAdapter) {
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledAfterAdapter;
   }
   await recordAcpSkillRunnerSetupStage({
@@ -1269,6 +1280,7 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   const canceledAfterAdapterAudit = await settleIfSetupCanceled(adapter);
   if (canceledAfterAdapterAudit) {
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     return canceledAfterAdapterAudit;
   }
   const requiredMcpTools = resolveRequiredMcpTools({
@@ -1344,6 +1356,7 @@ export async function executeAcpSkillRunnerJob(args: {
       return;
     }
     cleanupDone = true;
+    await hostBridgeCliInjection.revokeTaskCredential?.();
     unsubscribePermission();
     unsubscribeUpdate();
     unsubscribeDiagnostics();

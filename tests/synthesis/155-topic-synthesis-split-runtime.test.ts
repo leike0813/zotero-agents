@@ -46,6 +46,7 @@ const sourceRuntimeScripts = path.resolve(
   "common",
 );
 const activeHarnesses = new Set<HostBridgeCliFixtureHarness>();
+let activeHarness: HostBridgeCliFixtureHarness | undefined;
 
 async function materializeSourceRuntimePackages(root: string) {
   const result: typeof packages = { ...packages };
@@ -57,9 +58,11 @@ async function materializeSourceRuntimePackages(root: string) {
   ] as const) {
     const target = path.join(root, path.basename(packages[name]));
     await fs.cp(packages[name], target, { recursive: true });
-    for (const script of ["gate.py", "topic_synthesis_db.py"]) {
+    for (const script of ["gate.py", "topic_synthesis_db.py", "host_rest.py"]) {
       await fs.copyFile(
-        path.join(sourceRuntimeScripts, script),
+        script === "host_rest.py"
+          ? path.resolve("skills_src/shared/host_rest.py")
+          : path.join(sourceRuntimeScripts, script),
         path.join(target, "scripts", script),
       );
     }
@@ -126,6 +129,7 @@ function absRunPath(runRoot: string, relativePath: string) {
 }
 
 async function readBridgeCalls(runRoot: string): Promise<any[]> {
+  if (activeHarness) return activeHarness.readRequests();
   const callsPath = path.join(runRoot, "runtime", "bridge-calls.jsonl");
   if (!(await exists(callsPath))) {
     return [];
@@ -260,9 +264,7 @@ function assertStage30HardRules(gateInstruction: any) {
     ),
   );
   assert.isTrue(
-    requiredReads.some((entry: string) =>
-      entry.endsWith("/runtime/payloads/artifacts"),
-    ),
+    requiredReads.some((entry: string) => entry.endsWith("/.host_exports")),
   );
   assert.notInclude(
     gateInstruction.required_reads,
@@ -381,12 +383,18 @@ function runGate(
 ) {
   const scriptPath = path.join(skillRoot, "scripts", "gate.py");
   const command = pythonArgs(scriptPath, args);
-  const output = execFileSync(command.command, command.args, {
-    cwd: runRoot,
-    encoding: "utf8",
-    env: { ...process.env, ...env },
-    stdio: "pipe",
-  });
+  let output: string;
+  try {
+    output = execFileSync(command.command, command.args, {
+      cwd: runRoot,
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+      stdio: "pipe",
+    });
+  } catch (error) {
+    const failure = error as Error & { stdout?: string; stderr?: string };
+    throw new Error(failure.stdout || failure.stderr || failure.message);
+  }
   return JSON.parse(output);
 }
 
@@ -442,7 +450,6 @@ function runGateInCwd(
 async function createBridgeHarness(
   runRoot: string,
   options: {
-    remoteExport?: boolean;
     resolverPageSize?: number;
     resolverRepeatCursor?: boolean;
     resolverErrorWithCandidates?: boolean;
@@ -583,38 +590,36 @@ if (command === "synthesis topic get-context") {
   })), nextCursor: "", hasMore: false, returned: refs.length, total: refs.length, limit: Number(input.limit || 25) });
   }
 } else if (command === "synthesis artifact export-filtered") {
-  if (${JSON.stringify(options.remoteExport === true)}) {
-    reply({
-      delivery: {
-        mode: "bridge-download",
-        downloadCommand: "zotero-bridge file download file-123 --output paper-artifacts.zip",
-        unpackHint: "tar -xf paper-artifacts.zip -C .",
-        manifest_file: "runtime/payloads/paper-artifacts-manifest.json"
-      }
-    });
-    process.exit(0);
-  }
   const refs = input.paper_refs || [];
-  const viewRoot = path.join(input.run_root, "runtime", "payloads", "artifacts");
+  const viewRoot = path.join(process.cwd(), "runtime", "payloads", "artifacts");
   fs.mkdirSync(viewRoot, { recursive: true });
   const manifest = { exported_by: "paper_artifacts.export_filtered", papers: refs.map((paper_ref) => {
     const safe = paper_ref.replace(/[^A-Za-z0-9._-]/g, "_");
     const digest = path.join("runtime", "payloads", "artifacts", safe + "-digest.md");
     const references = path.join("runtime", "payloads", "artifacts", safe + "-references.json");
     const citation = path.join("runtime", "payloads", "artifacts", safe + "-citation-analysis.json");
-    fs.writeFileSync(path.join(input.run_root, digest), "# Digest\n\n## Contribution\n\n" + paper_ref + " digest section one.\n\n## Method\n\nFiltered digest method evidence.\n");
-    fs.writeFileSync(path.join(input.run_root, references), JSON.stringify({ references: [
+    fs.writeFileSync(path.join(process.cwd(), digest), "# Digest\n\n## Contribution\n\n" + paper_ref + " digest section one.\n\n## Method\n\nFiltered digest method evidence.\n");
+    fs.writeFileSync(path.join(process.cwd(), references), JSON.stringify({ references: [
       { id: "ref-" + safe, year: 2024, authors: ["Author One", "Author Two"], title: "External citation signal for " + paper_ref }
     ] }, null, 2));
-    fs.writeFileSync(path.join(input.run_root, citation), JSON.stringify({ report_md: "External citation signal for " + paper_ref + " indicates related DETR-family literature." }, null, 2));
+    fs.writeFileSync(path.join(process.cwd(), citation), JSON.stringify({ report_md: "External citation signal for " + paper_ref + " indicates related DETR-family literature." }, null, 2));
     return { paper_ref, artifacts: [
       { artifact_type: "digest", payload_type: "digest-markdown", content_file: digest, status: "available" },
       { artifact_type: "references", payload_type: "references-json", content_file: references, status: "available" },
       { artifact_type: "citation_analysis", payload_type: "citation-analysis-json", content_file: citation, status: "available" }
     ] };
   }) };
-  fs.writeFileSync(path.join(input.run_root, "runtime", "payloads", "paper-artifacts-manifest.json"), JSON.stringify(manifest, null, 2));
-  reply({ manifest });
+  manifest.schema_id = "synthesis.filtered_paper_artifacts_manifest";
+  manifest.schema_version = "1.0.0";
+  manifest.paper_refs = refs;
+  manifest.exported_at = new Date().toISOString();
+  manifest.diagnostics = [];
+  for (const paper of manifest.papers) {
+    paper.diagnostics = [];
+    paper.literature_quality = {};
+  }
+  fs.writeFileSync(path.join(process.cwd(), "runtime", "payloads", "paper-artifacts-manifest.json"), JSON.stringify(manifest, null, 2));
+  reply({ manifest_file: "runtime/payloads/paper-artifacts-manifest.json" });
 } else {
   reply({ ok: false, status: "unknown_command", command });
   process.exitCode = 1;
@@ -623,6 +628,7 @@ if (command === "synthesis topic get-context") {
     "utf8",
   );
   const harness = await startHostBridgeCliFixtureHarness({
+    restOnly: true,
     commands: [
       "synthesis topic get-context",
       "synthesis resolver resolve",
@@ -633,6 +639,7 @@ if (command === "synthesis topic get-context") {
     cwd: runRoot,
   });
   activeHarnesses.add(harness);
+  activeHarness = harness;
   return harness;
 }
 
@@ -657,6 +664,7 @@ describe("topic synthesis split skill runtime", function () {
         activeHarnesses.delete(harness);
       }),
     );
+    activeHarness = undefined;
   });
 
   after(async function () {
@@ -3033,14 +3041,12 @@ describe("topic synthesis split skill runtime", function () {
     );
   });
 
-  it("surfaces remote artifact export download instructions at stage 20", async function () {
+  it("materializes remote artifact exports before settling stage 20", async function () {
     this.timeout(60_000);
     const runRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "zs-topic-remote-export-"),
     );
-    const harness = await createBridgeHarness(runRoot, {
-      remoteExport: true,
-    });
+    const harness = await createBridgeHarness(runRoot);
     const env = harness.env;
     const dbPath = path.join(runRoot, "runtime", "topic-synthesis.sqlite");
 
@@ -3103,39 +3109,7 @@ describe("topic synthesis split skill runtime", function () {
       env,
     );
     const combinedOutput = `${result.stdout}\n${result.stderr}`;
-    assert.equal(result.status, 2);
-    assert.include(combinedOutput, "bridge-download");
-    assert.include(combinedOutput, "downloadCommand");
-    assert.include(combinedOutput, "unpackHint");
-    assert.include(combinedOutput, "paper-artifacts-export-delivery.json");
-    const delivery = await readJson<any>(
-      path.join(
-        runRoot,
-        "runtime/payloads/paper-artifacts-export-delivery.json",
-      ),
-    );
-    assert.equal(delivery.delivery.mode, "bridge-download");
-    assert.include(
-      delivery.delivery.downloadCommand,
-      "zotero-bridge file download",
-    );
-    assert.property(delivery, "export_data");
-
-    await writeDownloadedPaperArtifactManifest(runRoot, ["1:DETR"]);
-    const recovered = runGate(
-      packages.prepare,
-      runRoot,
-      [
-        "--db",
-        dbPath,
-        "--action",
-        "submit",
-        "--payload",
-        "runtime/payloads/resolver-and-workset.json",
-      ],
-      env,
-    );
-    assert.equal(recovered.stage, "stage_20_resolver_and_workset");
+    assert.equal(result.status, 0, combinedOutput);
     assert.equal(
       runGate(packages.prepare, runRoot, ["--db", dbPath], env).stage,
       "stage_30_prepare_analysis_context",
@@ -3158,7 +3132,7 @@ describe("topic synthesis split skill runtime", function () {
       );
       await fs.access(artifact.content_file);
     }
-    const calls = await readBridgeCalls(runRoot);
+    const calls = await harness.readRequests();
     assert.equal(
       calls.filter(
         (entry) => entry.command === "synthesis artifact export-filtered",

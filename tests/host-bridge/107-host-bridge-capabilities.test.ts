@@ -1832,6 +1832,7 @@ describe("host bridge capability calls", function () {
   });
 
   it("uses the same paged and file-delivery DTOs for Synthesis capability calls", async function () {
+    let artifactDiagnostics: string[] = [];
     const reviewCorpus = JSON.parse(
       await fs.readFile(
         path.join(
@@ -1856,7 +1857,7 @@ describe("host bridge capability calls", function () {
               payload_type: "digest-markdown",
               status: "missing",
               payload_types_seen: [],
-              diagnostics: [],
+              diagnostics: artifactDiagnostics,
             }));
             return {
               papers: paperRefs.map((paper_ref) => ({
@@ -1895,6 +1896,13 @@ describe("host bridge capability calls", function () {
       ),
       ["1:A", "1:B", "1:C"],
     );
+    artifactDiagnostics = ["updated"];
+    const changed = await callBridgeCapability({
+      token,
+      capability: "paper_artifacts.get_manifest",
+      input: { limit: 2, cursor: first.json.result.data.nextCursor },
+    });
+    assert.equal(changed.json.error.code, "invalid_host_bridge_cursor");
 
     const review = await callBridgeCapability({
       token,

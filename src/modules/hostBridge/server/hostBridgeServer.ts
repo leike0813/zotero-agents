@@ -1,7 +1,8 @@
 import {
   getHostBridgeToken,
   getHostBridgeMasterTokenStatus,
-  isHostBridgeAuthorizationValid,
+  isHostBridgeRequestAuthorizationValid,
+  isHostBridgeTaskCredential,
   readHostBridgeMasterToken,
   redactHostBridgeToken,
   rotateHostBridgeMasterToken as rotateStoredHostBridgeMasterToken,
@@ -69,7 +70,7 @@ import {
 } from "../workflow/hostBridgeWorkflowControl";
 import { getHostBridgeFileDownloadManifest } from "../../runtimeFileRegistry";
 import {
-  collectRuntimeFileSourceBytesForTests,
+  readSizedRuntimeFile,
   type RuntimeFileResponseTransfer,
 } from "../../runtimeFileTransfer";
 import {
@@ -161,6 +162,10 @@ import {
 import { matchHostBridgeCapabilityRoute } from "./routes/hostBridgeCapabilityRoutes";
 import { matchHostBridgeWorkflowActivityRoute } from "./routes/hostBridgeWorkflowActivityRoutes";
 import { matchHostBridgeFileRoute } from "./routes/hostBridgeFileRoutes";
+import {
+  handleWorkflowFileRequest,
+  workflowFilePrefix,
+} from "../workflow/hostBridgeWorkflowFiles";
 import { matchHostBridgeSynthesisRoute } from "./routes/hostBridgeSynthesisRoutes";
 import { resolveHostBridgeExecutionOwner } from "./hostBridgeExecutionOwner";
 
@@ -237,6 +242,7 @@ type AcceptedHostConnection = {
 };
 
 type ProfiledHostBridgeRequestReadOperation = {
+  streamBody: ReturnType<typeof beginHostHttpRequestRead>["streamBody"];
   head: Promise<HttpRequest>;
   completion: Promise<HttpRequest>;
   continue: (maxBodyBytes: number) => void;
@@ -977,7 +983,9 @@ async function handleHttpRequestImpl(
     return response(200, "OK", hostBridgeOk(health()));
   }
 
-  if (!(await isHostBridgeAuthorizationValid(request.headers, state.token))) {
+  if (
+    !(await isHostBridgeRequestAuthorizationValid(request.headers, state.token))
+  ) {
     return response(
       401,
       "Unauthorized",
@@ -989,6 +997,47 @@ async function handleHttpRequestImpl(
       "unauthorized",
     );
   }
+
+  const bearer = String(request.headers.authorization || "")
+    .replace(/^Bearer\s+/, "")
+    .trim();
+  if (isHostBridgeTaskCredential(bearer)) {
+    const scopedRoute =
+      request.path === "/bridge/v2/call" ||
+      request.path === "/bridge/v2/context/current" ||
+      request.path === "/bridge/v2/context/selection" ||
+      request.path.startsWith("/bridge/v2/operations/") ||
+      request.path.startsWith("/bridge/v2/files/") ||
+      request.path.startsWith(workflowFilePrefix);
+    if (!scopedRoute) {
+      return response(
+        403,
+        "Forbidden",
+        hostBridgeError(
+          "permission_denied",
+          "Task credential is outside its scoped routes",
+          "auth",
+        ),
+        "permission_denied",
+      );
+    }
+    if (request.path === "/bridge/v2/call") {
+      try {
+        await resolveExecutionOwnerForRequest(request, transportContext);
+      } catch (error) {
+        const ownerErrorResponse = executionOwnerErrorResponse(error);
+        if (ownerErrorResponse) return ownerErrorResponse;
+        throw error;
+      }
+    }
+  }
+
+  if (request.path.startsWith(workflowFilePrefix))
+    return handleWorkflowFileRequest(
+      request,
+      () => resolveExecutionOwnerForRequest(request, transportContext),
+      response,
+    );
 
   if (
     request.path !== "/bridge/v2/files/upload" &&
@@ -1017,6 +1066,20 @@ async function handleHttpRequestImpl(
     const prefix = "/bridge/v2/operations/";
     const operationId =
       safeDecodeURIComponent(request.path.slice(prefix.length)) || "";
+    const taskCredential = isHostBridgeTaskCredential(bearer);
+    let taskExecutionOwner = "";
+    if (taskCredential) {
+      try {
+        taskExecutionOwner = await resolveExecutionOwnerForRequest(
+          request,
+          transportContext,
+        );
+      } catch (error) {
+        const ownerErrorResponse = executionOwnerErrorResponse(error);
+        if (ownerErrorResponse) return ownerErrorResponse;
+        throw error;
+      }
+    }
     const record = getHostBridgeOperation(operationId);
     if (!record) {
       return response(
@@ -1031,16 +1094,33 @@ async function handleHttpRequestImpl(
         "operation_not_found",
       );
     }
-    if (isWorkflowAgentRunOperationPath(record.path)) {
-      let executionOwner: string;
+    if (taskCredential && !record.requestDigest.includes(":owner:")) {
+      return response(
+        403,
+        "Forbidden",
+        hostBridgeError(
+          "permission_denied",
+          "Operation receipt is not bound to this task scope",
+          "auth",
+        ),
+        "permission_denied",
+      );
+    }
+    if (
+      isWorkflowAgentRunOperationPath(record.path) ||
+      record.requestDigest.includes(":owner:")
+    ) {
+      let executionOwner = taskExecutionOwner;
       try {
-        executionOwner = await resolveExecutionOwnerForRequest(
-          request,
-          transportContext,
-        );
+        if (!executionOwner) {
+          executionOwner = await resolveExecutionOwnerForRequest(
+            request,
+            transportContext,
+          );
+        }
       } catch (error) {
-        const ownerErrorResponse = executionOwnerErrorResponse(error);
-        if (ownerErrorResponse) return ownerErrorResponse;
+        const denied = executionOwnerErrorResponse(error);
+        if (denied) return denied;
         throw error;
       }
       if (!operationDigestMatchesOwner(record.requestDigest, executionOwner)) {
@@ -1074,6 +1154,8 @@ async function handleHttpRequestImpl(
       getConnectionMode: () =>
         parseConnectionModeHeader(request, transportContext),
       getOperationId: () => operationIdFromRequest(request),
+      getExecutionOwner: () =>
+        resolveExecutionOwnerForRequest(request, transportContext),
       getPermissionScope: () => parsePermissionScopeHeader(request),
       navigationScopeAllowed: () => navigationScopeAllowed(request),
       getWorkflowCallControl: () => requestWorkflowCallControl(request),
@@ -1089,6 +1171,8 @@ async function handleHttpRequestImpl(
     }) ||
     matchHostBridgeWorkflowActivityRoute(request, {
       respond: response,
+      allowLocalResultPath:
+        parseConnectionModeHeader(request, transportContext) === "local",
       getPermissionScope: () => parsePermissionScopeHeader(request),
       getExecutionOwner: () =>
         resolveExecutionOwnerForRequest(request, transportContext),
@@ -1115,6 +1199,8 @@ async function handleHttpRequestImpl(
     }) ||
     matchHostBridgeFileRoute(request, {
       respond: response,
+      getExecutionOwner: () =>
+        resolveExecutionOwnerForRequest(request, transportContext),
       maxUploadBytes: MAX_UPLOAD_BODY_BYTES,
       recordSuccessfulDownload: () =>
         updateState({ lastResponseStatus: 200, lastError: "" }),
@@ -1131,7 +1217,9 @@ async function handleHttpRequestImpl(
 
   const operationId = operationIdFromRequest(request);
   let operationReserved = false;
-  const stateChangingRequest = routeMatch.admission === "generic-operation";
+  const stateChangingRequest =
+    routeMatch.admission === "generic-operation" ||
+    routeMatch.admission === "export-operation";
   const canonicalMutationExecution =
     routeMatch.admission === "canonical-mutation";
   if (stateChangingRequest && !canonicalMutationExecution && !operationId) {
@@ -1175,7 +1263,11 @@ async function handleHttpRequestImpl(
         "internal_error",
       );
     }
-    if (isWorkflowAgentRunOperationPath(request.path)) {
+    if (
+      isHostBridgeTaskCredential(bearer) ||
+      isWorkflowAgentRunOperationPath(request.path) ||
+      routeMatch.admission === "export-operation"
+    ) {
       let executionOwner: string;
       try {
         executionOwner = await resolveExecutionOwnerForRequest(
@@ -1350,6 +1442,7 @@ function beginProfiledHostBridgeRequestRead(
   const requestRead = beginHostHttpRequestRead(inputStream, { deferBody });
   return {
     head: requestRead.head.then((input) => parseHttpRequestBytes(input.bytes)),
+    streamBody: requestRead.streamBody,
     abort: requestRead.abort,
     continue: requestRead.continue,
     completion: requestRead.completion.then(
@@ -1471,7 +1564,10 @@ async function processAcceptedConnection(connection: AcceptedHostConnection) {
     const authValid =
       isHealth ||
       !recognizedPath ||
-      (await isHostBridgeAuthorizationValid(headRequest.headers, state.token));
+      (await isHostBridgeRequestAuthorizationValid(
+        headRequest.headers,
+        state.token,
+      ));
     if (headRequest.parseError || !recognizedPath || !authValid || isHealth) {
       void connection.requestRead.completion.catch(() => undefined);
       connection.requestRead.abort();
@@ -1490,6 +1586,29 @@ async function processAcceptedConnection(connection: AcceptedHostConnection) {
       connection.responseTransfer = undefined;
       connection.outputClosed = true;
       clearConnectionInitializationError();
+      return;
+    }
+    if (
+      headRequest.method === "PUT" &&
+      headRequest.path.startsWith(workflowFilePrefix)
+    ) {
+      void connection.requestRead.completion.catch(() =>
+        connection.requestControl.abort(),
+      );
+      const result = await handleWorkflowFileRequest(
+        headRequest,
+        () =>
+          resolveExecutionOwnerForRequest(
+            headRequest,
+            connection.transportContext,
+          ),
+        response,
+        connection.requestRead.streamBody,
+      );
+      connection.requestRead.abort();
+      responseWriteStarted = true;
+      await writeOutputStream(connection.outputStream, result);
+      connection.outputClosed = true;
       return;
     }
     connection.requestRead.continue(
@@ -2076,7 +2195,7 @@ export async function handleHostBridgeHttpRequestForTests(args: {
     if (raw.kind === "memory") {
       return `${raw.headers}${new TextDecoder().decode(raw.bodyBytes)}`;
     }
-    const bytes = await collectRuntimeFileSourceBytesForTests(raw.source);
+    const bytes = await readSizedRuntimeFile(raw.source);
     return `${raw.headers}${bytesToBinaryString(bytes)}`;
   }
   const parsedPath = parseTestPath(args.path || "/");
@@ -2101,6 +2220,6 @@ export async function handleHostBridgeHttpRequestForTests(args: {
   if (raw.kind === "memory") {
     return `${raw.headers}${new TextDecoder().decode(raw.bodyBytes)}`;
   }
-  const bytes = await collectRuntimeFileSourceBytesForTests(raw.source);
+  const bytes = await readSizedRuntimeFile(raw.source);
   return `${raw.headers}${bytesToBinaryString(bytes)}`;
 }

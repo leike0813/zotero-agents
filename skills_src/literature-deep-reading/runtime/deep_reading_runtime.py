@@ -8,11 +8,9 @@ import html
 import json
 import math
 import mimetypes
-import os
 import re
 import shutil
 import sqlite3
-import subprocess
 import sys
 import zipfile
 from datetime import datetime, timezone
@@ -22,6 +20,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from host_rest import call_host, host_health, materialize_export
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -65,10 +64,6 @@ PREFACE_SLOT_DEFINITIONS = [
     ("paper_position", "本文位置", "概括本文在相关主题中的作用和贡献位置。"),
     ("core_innovation", "核心创新", "总结本文解决的问题、核心贡献及其奠基作用。"),
 ]
-
-
-class RemoteBridgeDownloadRequired(RuntimeError):
-    pass
 
 
 def utc_now() -> str:
@@ -696,58 +691,8 @@ def source_manifest() -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def bridge_executable(run_root: Path) -> Path:
-    env_path = os.environ.get("ZOTERO_BRIDGE_BIN")
-    candidates: list[Path] = []
-    if env_path:
-        candidates.append(Path(env_path))
-    bridge_dir = run_root / ".zotero-bridge" / "bin"
-    candidates.extend(
-        [
-            bridge_dir / "zotero-bridge.cmd",
-            bridge_dir / "zotero-bridge.exe",
-            bridge_dir / "zotero-bridge",
-        ]
-    )
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate.resolve()
-    path_bridge = shutil.which("zotero-bridge")
-    if path_bridge:
-        return Path(path_bridge).resolve()
-    raise FileNotFoundError(
-        "Host Bridge CLI not found. Checked ZOTERO_BRIDGE_BIN, "
-        f"workspace shim under {bridge_dir}, and PATH entry zotero-bridge."
-    )
-
-
-def run_bridge_json(run_root: Path, subcommand: list[str], payload: dict[str, Any], input_name: str) -> dict[str, Any]:
-    bridge = bridge_executable(run_root)
-    input_path = PAYLOADS_DIR / input_name
-    write_json(input_path, payload)
-    completed = subprocess.run(
-        [str(bridge), *subcommand, "--query", f"@runtime/payloads/{input_name}"],
-        cwd=str(run_root),
-        capture_output=True,
-        encoding="utf-8",
-        text=True,
-        check=False,
-    )
-    stdout = (completed.stdout or "").strip()
-    if completed.returncode != 0:
-        raise RuntimeError(stdout or completed.stderr or f"Host Bridge CLI exited with {completed.returncode}")
-    parsed = json.loads(stdout or "{}")
-    if isinstance(parsed, dict) and parsed.get("ok") is False:
-        raise RuntimeError(json.dumps(parsed.get("error") or parsed, ensure_ascii=False))
-    return parsed if isinstance(parsed, dict) else {"value": parsed}
-
-
-def unwrap_bridge_data(output: dict[str, Any]) -> dict[str, Any]:
-    data = output.get("data") if isinstance(output.get("data"), dict) else output
-    if isinstance(data, dict) and isinstance(data.get("result"), dict):
-        return data["result"]
-    if isinstance(data, dict) and isinstance(data.get("data"), dict):
-        return data["data"]
+def call_host_json(run_root: Path, capability: str, payload: dict[str, Any]) -> dict[str, Any]:
+    data = call_host(capability, payload, run_root=run_root)
     return data if isinstance(data, dict) else {"value": data}
 
 
@@ -1733,61 +1678,13 @@ def export_manifest_artifacts(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return artifacts
 
 
-def remote_export_delivery_message(run_root: Path, delivery_name: str, artifact_data: dict[str, Any]) -> str:
-    delivery_path = run_root / PAYLOADS_DIR / delivery_name
-    delivery = artifact_data.get("delivery") if isinstance(artifact_data.get("delivery"), dict) else {}
-    download_command = clean_text(delivery.get("downloadCommand"))
-    unpack_hint = clean_text(delivery.get("unpackHint"))
-    manifest_file = first_text(
-        artifact_data.get("manifest_file"),
-        artifact_data.get("manifestFile"),
-        artifact_data.get("manifest_path"),
-        artifact_data.get("manifestPath"),
-        delivery.get("manifest_file"),
-        delivery.get("manifestFile"),
-    )
-    instructions = [
-        "synthesis artifact export-filtered returned a remote bridge-download bundle",
-        f"delivery details were written to {normalize_posix(delivery_path)}",
-    ]
-    if download_command:
-        instructions.append(f"run delivery.downloadCommand: {download_command}")
-    if unpack_hint:
-        instructions.append(f"then run delivery.unpackHint: {unpack_hint}")
-    if manifest_file:
-        instructions.append(f"manifest_file inside the unpacked bundle: {manifest_file}")
-    instructions.append("after downloading and unpacking into the run workspace, rerun the same runtime command")
-    return "; ".join(instructions)
-
-
-def cached_remote_export_data(run_root: Path, delivery_name: str) -> dict[str, Any] | None:
-    delivery_path = run_root / PAYLOADS_DIR / delivery_name
-    cached = read_json(delivery_path, {})
-    if not isinstance(cached, dict) or not isinstance(cached.get("export_data"), dict):
-        return None
-    export_data = cached["export_data"]
-    manifest_file = export_manifest_path(run_root, export_data)
-    if manifest_file and manifest_file.exists():
-        return export_data
-    raise RemoteBridgeDownloadRequired(remote_export_delivery_message(run_root, delivery_name, export_data))
-
-
-def export_filtered_paper_artifacts(run_root: Path, payload: dict[str, Any], input_name: str, delivery_name: str) -> dict[str, Any]:
-    cached = cached_remote_export_data(run_root, delivery_name)
-    if cached is not None:
-        return cached
-    export_output = run_bridge_json(
-        run_root,
-        ["synthesis", "artifact", "export-filtered"],
-        payload,
-        input_name,
-    )
-    export_data = unwrap_bridge_data(export_output)
-    delivery = export_data.get("delivery") if isinstance(export_data.get("delivery"), dict) else {}
-    if clean_text(delivery.get("mode")) == "bridge-download":
-        write_json(run_root / PAYLOADS_DIR / delivery_name, {"delivery": delivery, "export_data": export_data})
-        raise RemoteBridgeDownloadRequired(remote_export_delivery_message(run_root, delivery_name, export_data))
-    return export_data
+def export_filtered_paper_artifacts(run_root: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    operation_key = "literature-deep-reading:paper-artifacts-export:" + hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    export_data = call_host("paper_artifacts.export_filtered", payload, run_root=run_root, operation_key=operation_key)
+    materialized = materialize_export(run_root, export_data)
+    return {**export_data, **materialized}
 
 
 def copy_exported_target_artifacts(run_root: Path, target_paper_ref: str, export_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1876,13 +1773,7 @@ def collect_reference_index(run_root: Path, paper_ref: str, input_prefix: str) -
     last_page: dict[str, Any] = {}
     while len(entries) < 250:
         page += 1
-        output = run_bridge_json(
-            run_root,
-            ["synthesis", "index", "reference", "get"],
-            reference_index_request_payload(paper_ref, cursor),
-            f"{input_prefix}-page-{page}.json",
-        )
-        page_data = unwrap_bridge_data(output)
+        page_data = call_host_json(run_root, "reference_index.get", reference_index_request_payload(paper_ref, cursor))
         if not isinstance(page_data, dict):
             raise RuntimeError("reference index returned a non-object page")
         last_page = page_data
@@ -2057,7 +1948,7 @@ def run_host_preflight(run_root: Path, diagnostics: list[dict[str, Any]]) -> dic
         write_json(VIEWS_DIR / "topic-candidates-view.json", build_topic_candidates_view(target, {}, [diagnostic]))
         return result
     try:
-        bridge_executable(run_root)
+        host_health()
     except Exception as exc:  # noqa: BLE001
         diagnostic = {"severity": "warning", "code": "host_bridge_unavailable", "message": str(exc)}
         preflight_diagnostics.append(diagnostic)
@@ -2081,13 +1972,7 @@ def run_host_preflight(run_root: Path, diagnostics: list[dict[str, Any]]) -> dic
         preflight_diagnostics.append(diagnostic)
         diagnostics.append(diagnostic)
     try:
-        topic_output = run_bridge_json(
-            run_root,
-            ["synthesis", "topic", "find-by-paper-ref"],
-            {"paper_refs": [target["paper_ref"]]},
-            "bootstrap-topics-find-by-paper-ref-input.json",
-        )
-        topic_data = unwrap_bridge_data(topic_output)
+        topic_data = call_host_json(run_root, "topics.find_by_paper_ref", {"paper_refs": [target["paper_ref"]]})
         topic_candidates = normalize_topic_candidates(topic_data)
         topic_candidates_view = build_topic_candidates_view(target, topic_data, as_list(topic_data.get("diagnostics")))
         result["topic_candidates"] = topic_candidates
@@ -2104,23 +1989,13 @@ def run_host_preflight(run_root: Path, diagnostics: list[dict[str, Any]]) -> dic
         diagnostics.append(diagnostic)
         topic_candidates_view = build_topic_candidates_view(target, {}, [diagnostic])
     try:
-        manifest_output = run_bridge_json(
-            run_root,
-            ["synthesis", "artifact", "manifest"],
-            {"paper_refs": [target["paper_ref"]], "artifact_types": ["digest", "references", "citation_analysis"]},
-            "bootstrap-paper-artifacts-manifest-input.json",
-        )
-        result["paper_artifacts_manifest"] = unwrap_bridge_data(manifest_output)
+        result["paper_artifacts_manifest"] = call_host_json(run_root, "paper_artifacts.get_manifest", {"paper_refs": [target["paper_ref"]], "artifact_types": ["digest", "references", "citation_analysis"]})
         export_data = export_filtered_paper_artifacts(
             run_root,
             {"run_root": str(run_root), "paper_refs": [target["paper_ref"]], "artifact_types": ["digest", "references", "citation_analysis"]},
-            "bootstrap-paper-artifacts-export-input.json",
-            "bootstrap-paper-artifacts-export-delivery.json",
         )
         result["paper_artifacts_export"] = export_data
         result["exported_target_artifacts"] = copy_exported_target_artifacts(run_root, target["paper_ref"], export_data)
-    except RemoteBridgeDownloadRequired:
-        raise
     except Exception as exc:  # noqa: BLE001
         diagnostic = {"severity": "warning", "code": "host_preflight_artifact_export_failed", "message": str(exc)}
         preflight_diagnostics.append(diagnostic)
@@ -3053,20 +2928,14 @@ def resolve_topic_digest_pages(run_root: Path, paper_ref: str, digest_ref: dict[
     safe_ref = re.sub(r"[^A-Za-z0-9_.-]+", "_", paper_ref)
     while True:
         page += 1
-        output = run_bridge_json(
-            run_root,
-            ["synthesis", "artifact", "resolve-topic-digest"],
-            {
+        page_data = call_host_json(run_root, "paper_artifacts.resolve_topic_digest", {
                 "paper_ref": paper_ref,
                 "digest_ref": digest_ref,
                 "include_representative_image": True,
                 "includeRepresentativeImage": True,
                 "offset": offset,
                 "maxChars": 16000,
-            },
-            f"paper-artifacts-resolve-topic-digest-{safe_ref}-page-{page}.json",
-        )
-        page_data = unwrap_bridge_data(output)
+            })
         if not isinstance(page_data, dict):
             raise RuntimeError("topic digest resolver returned a non-object page")
         result = {**result, **page_data}
@@ -3199,29 +3068,20 @@ def collect_reference_digests(context: dict[str, Any], run_root: Path, bindings:
             "diagnostics": [{"severity": "info", "code": "reference_digest_no_library_bindings"}],
         }
     try:
-        manifest_output = run_bridge_json(
-            run_root,
-            ["synthesis", "artifact", "manifest"],
-            {"paper_refs": paper_refs, "artifact_types": ["digest"]},
-            "paper-artifacts-manifest-input.json",
-        )
+        manifest_data = call_host_json(run_root, "paper_artifacts.get_manifest", {"paper_refs": paper_refs, "artifact_types": ["digest"]})
         export_data = export_filtered_paper_artifacts(
             run_root,
             {"run_root": str(run_root), "paper_refs": paper_refs, "artifact_types": ["digest"]},
-            "paper-artifacts-export-input.json",
-            "reference-digests-paper-artifacts-export-delivery.json",
         )
         items = normalize_exported_digest_items(run_root, selected, export_data, diagnostics)
         return {
             "schema_version": "literature-deep-reading.reference-digests-view.v0",
             "source": "host_paper_artifacts",
             "paper_refs": paper_refs,
-            "manifest": unwrap_bridge_data(manifest_output),
+            "manifest": manifest_data,
             "items": items,
             "diagnostics": [],
         }
-    except RemoteBridgeDownloadRequired:
-        raise
     except Exception as exc:  # noqa: BLE001
         diagnostics.append({"severity": "warning", "code": "reference_digest_collection_failed", "message": str(exc)})
         return {
@@ -3283,8 +3143,7 @@ def collect_citation_graph(context: dict[str, Any], run_root: Path, diagnostics:
     }
     request["filters"] = {"includeLowSignal": context["citation_graph_include_low_signal"]}
     try:
-        slice_output = run_bridge_json(run_root, ["synthesis", "graph", "get-slice"], request, "citation-graph-slice-input.json")
-        slice_data = unwrap_bridge_data(slice_output)
+        slice_data = call_host_json(run_root, "citation_graph.get_slice", request)
         snapshot = {
             "schema_version": "literature-deep-reading.citation-graph-snapshot.v0",
             "source": "host_citation_graph_get_slice",
@@ -3304,8 +3163,7 @@ def collect_citation_graph(context: dict[str, Any], run_root: Path, diagnostics:
         snapshot_empty["diagnostics"] = [diagnostic]
         snapshot = snapshot_empty
     try:
-        layout_output = run_bridge_json(run_root, ["synthesis", "graph", "get-layout"], layout_request, "citation-graph-layout-input.json")
-        layout_data = unwrap_bridge_data(layout_output)
+        layout_data = call_host_json(run_root, "citation_graph.get_layout", layout_request)
         layout_nodes = as_list(layout_data.get("nodes"))
         layout_edges = as_list(layout_data.get("edges"))
         snapshot_node_ids = {clean_text(node.get("node_id") or node.get("id")) for node in as_list(snapshot.get("nodes")) if isinstance(node, dict)}
@@ -3411,13 +3269,7 @@ def collect_concepts(context: dict[str, Any], run_root: Path, diagnostics: list[
             "diagnostics": [],
         }
     try:
-        output = run_bridge_json(
-            run_root,
-            ["synthesis", "concept", "query"],
-            {"labels": labels, "limit": max(20, len(labels))},
-            "concepts-query-input.json",
-        )
-        data = unwrap_bridge_data(output)
+        data = call_host_json(run_root, "concepts.query", {"labels": labels, "limit": max(20, len(labels))})
         return {
             "schema_version": "literature-deep-reading.concept-candidates-view.v0",
             "source": "host_concepts_query",
@@ -3533,8 +3385,7 @@ def collect_topic_context(context: dict[str, Any], run_root: Path, diagnostics: 
         diagnostics.append(diagnostic)
         return {"schema_version": "literature-deep-reading.topic-context.v0", "source": "none", "topic_id": "", "context": {}, "diagnostics": [diagnostic]}
     try:
-        output = run_bridge_json(run_root, ["synthesis", "topic", "get-context"], {"topicId": topic_id, "view": "semantic"}, "topic-context-input.json")
-        raw_data = unwrap_bridge_data(output)
+        raw_data = call_host_json(run_root, "topics.get_context", {"topicId": topic_id, "view": "semantic"})
         data = raw_data if isinstance(raw_data, dict) else {}
         return {"schema_version": "literature-deep-reading.topic-context.v0", "source": "host_topics_get_context", "topic_id": topic_id, "view": "semantic", "context": data, "diagnostics": as_list(data.get("diagnostics"))}
     except Exception as exc:  # noqa: BLE001
@@ -3569,13 +3420,7 @@ def collect_topic_candidate_digests(context: dict[str, Any], run_root: Path, sel
         if selected and topic_id == selected:
             continue
         try:
-            output = run_bridge_json(
-                run_root,
-                ["synthesis", "topic", "get-context"],
-                {"topicId": topic_id, "view": "digest"},
-                f"topic-candidate-digest-{sanitize_runtime_filename_segment(topic_id)}-input.json",
-            )
-            raw_data = unwrap_bridge_data(output)
+            raw_data = call_host_json(run_root, "topics.get_context", {"topicId": topic_id, "view": "digest"})
             data = raw_data if isinstance(raw_data, dict) else {}
             items.append(
                 {
@@ -6786,7 +6631,7 @@ def submit_context_request(payload_path: Path) -> dict[str, Any]:
     run_root = Path.cwd()
     diagnostics: list[dict[str, Any]] = []
     try:
-        bridge_executable(run_root)
+        host_health()
     except Exception as exc:  # noqa: BLE001
         diagnostics.append({"severity": "warning", "code": "host_bridge_unavailable", "message": str(exc)})
     topic_context = collect_topic_context(context, run_root, diagnostics)

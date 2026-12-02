@@ -1,4 +1,8 @@
-import { getHostBridgeToken } from "../server/hostBridgeAuth";
+import {
+  getHostBridgeToken,
+  issueHostBridgeTaskCredential,
+  revokeHostBridgeTaskCredential,
+} from "../server/hostBridgeAuth";
 import { getHostBridgeServerStatus } from "../server/hostBridgeServer";
 import type { HostBridgeStatusSnapshot } from "../server/hostBridgeProtocol";
 import {
@@ -21,6 +25,7 @@ export type SkillRunnerHostBridgeEnvResult =
       env: SkillRunnerHostBridgeEnv;
       endpoint: string;
       connectionMode: SkillRunnerBackendLocality;
+      revokeTaskCredential?: () => void | Promise<void>;
       details?: Record<string, unknown>;
     }
   | {
@@ -268,6 +273,7 @@ export async function buildSkillRunnerHostBridgeRuntimeEnv(args?: {
   token?: string;
   backendUrl?: string;
   detectAdvertisedHost?: typeof detectHostBridgeAdvertisedHostForBackend;
+  scope?: unknown;
 }): Promise<SkillRunnerHostBridgeEnvResult> {
   const status = args?.status || getHostBridgeServerStatus();
   const token = normalizeString(args?.token ?? getHostBridgeToken());
@@ -294,12 +300,32 @@ export async function buildSkillRunnerHostBridgeRuntimeEnv(args?: {
     };
   }
 
-  return locality === "local"
+  const result = await (locality === "local"
     ? buildLocalSkillRunnerHostBridgeRuntimeEnv({ status, token })
     : buildRemoteSkillRunnerHostBridgeRuntimeEnv({
         status,
         token,
         backendUrl: args?.backendUrl,
         detectAdvertisedHost: args?.detectAdvertisedHost,
-      });
+      }));
+  if (!result.ok) return result;
+  if (!args?.scope || typeof args.scope !== "object") {
+    return {
+      ok: false,
+      code: "host_bridge_task_scope_required",
+      message:
+        "A Host-issued task scope is required for SkillRunner REST access.",
+    };
+  }
+  const taskToken = await issueHostBridgeTaskCredential(
+    args.scope,
+    result.endpoint,
+    token,
+  );
+  result.env.ZOTERO_BRIDGE_TOKEN = taskToken;
+  result.env.ZOTERO_BRIDGE_SCOPE = JSON.stringify(args.scope);
+  return {
+    ...result,
+    revokeTaskCredential: () => revokeHostBridgeTaskCredential(taskToken),
+  };
 }

@@ -11,6 +11,8 @@ import {
 } from "../../../platform/env";
 import {
   getHostBridgeToken,
+  issueHostBridgeTaskCredential,
+  revokeHostBridgeTaskCredential,
   redactHostBridgeToken,
 } from "../server/hostBridgeAuth";
 import { ensureHostBridgeServer } from "../server/hostBridgeServer";
@@ -34,6 +36,7 @@ import {
 
 export type HostBridgeCliRunInjection = {
   available: boolean;
+  taskRestAvailable: boolean;
   endpoint: string;
   tokenMasked: string;
   profilePath: string;
@@ -46,6 +49,7 @@ export type HostBridgeCliRunInjection = {
   autoApproveWrites: boolean;
   fallbackReason?: string;
   env: Record<string, string>;
+  revokeTaskCredential?: () => void | Promise<void>;
 };
 
 type MaterializeArgs = {
@@ -211,7 +215,8 @@ export async function materializeHostBridgeCliRunInjection(
   const profilePath = joinPath(bridgeDir, "profile.json");
   const readmePath = joinPath(bridgeDir, "README.md");
   const endpoint = normalizeString(server?.endpoint);
-  const available = cli.available && !!endpoint && !!token;
+  const taskRestAvailable = !!endpoint && !!token;
+  const available = cli.available && taskRestAvailable;
   const fallbackReason = bridgeUnavailable
     ? "host_bridge_unavailable"
     : cli.available
@@ -223,14 +228,30 @@ export async function materializeHostBridgeCliRunInjection(
   await ensureRuntimeDirectory(bridgeDir);
   await ensureRuntimeDirectory(shimDir);
   const grantId =
-    available && autoApproveWrites
+    taskRestAvailable && autoApproveWrites
       ? issueHostBridgeWriteAutoApprovalGrant({ requestId, runId: requestId })
       : undefined;
   const acquisitionGrantId =
-    available && args.acquisition && args.scopeKind !== "acp-chat"
+    taskRestAvailable && args.acquisition && args.scopeKind !== "acp-chat"
       ? issueAcquisitionGrantForTask("acp-skill-run", requestId)
       : undefined;
+  const scope = buildScopeJson({
+    requestId,
+    scopeKind: args.scopeKind,
+    autoApproveWrites,
+    grantId,
+    acquisitionGrantId,
+  });
+  let taskToken = "";
+  const revokeTaskCredential = async () => {
+    if (grantId) revokeHostBridgeWriteAutoApprovalGrant(grantId);
+    if (acquisitionGrantId) revokeAcquisitionGrant(acquisitionGrantId);
+    if (taskToken) await revokeHostBridgeTaskCredential(taskToken);
+  };
   try {
+    if (taskRestAvailable) {
+      taskToken = await issueHostBridgeTaskCredential(scope, endpoint, token);
+    }
     await writeRuntimeTextFile(
       profilePath,
       `${JSON.stringify(
@@ -266,26 +287,17 @@ export async function materializeHostBridgeCliRunInjection(
       );
     }
   } catch (error) {
-    if (grantId) revokeHostBridgeWriteAutoApprovalGrant(grantId);
-    if (acquisitionGrantId) revokeAcquisitionGrant(acquisitionGrantId);
+    await revokeTaskCredential();
     throw error;
   }
 
   const env: Record<string, string> = {
     ZOTERO_BRIDGE_PROFILE: profilePath,
+    ...(taskRestAvailable ? { ZOTERO_BRIDGE_ENDPOINT: endpoint } : {}),
   };
-  if (args.scopeKind === "acp-chat") {
-    env.ZOTERO_BRIDGE_SCOPE = JSON.stringify(
-      buildScopeJson({
-        requestId,
-        scopeKind: args.scopeKind,
-        autoApproveWrites,
-        grantId,
-      }),
-    );
-  }
-  if (token) {
-    env.ZOTERO_BRIDGE_TOKEN = token;
+  env.ZOTERO_BRIDGE_SCOPE = JSON.stringify(scope);
+  if (taskToken) {
+    env.ZOTERO_BRIDGE_TOKEN = taskToken;
   }
   if (available) {
     env.PATH = mergePathEntries(undefined, [shimDir, cli.cliDir]);
@@ -294,8 +306,9 @@ export async function materializeHostBridgeCliRunInjection(
 
   return {
     available,
+    taskRestAvailable,
     endpoint,
-    tokenMasked: redactHostBridgeToken(token),
+    tokenMasked: redactHostBridgeToken(taskToken),
     profilePath,
     readmePath,
     shimDir: cli.available ? shimDir : undefined,
@@ -304,6 +317,7 @@ export async function materializeHostBridgeCliRunInjection(
     binarySource: cli.available ? cli.source : undefined,
     pathInjected: available,
     autoApproveWrites,
+    revokeTaskCredential: taskToken ? revokeTaskCredential : undefined,
     fallbackReason: available ? undefined : fallbackReason,
     env,
   };
@@ -312,6 +326,7 @@ export async function materializeHostBridgeCliRunInjection(
 export function createDisabledHostBridgeCliRunInjection(): HostBridgeCliRunInjection {
   return {
     available: false,
+    taskRestAvailable: false,
     endpoint: "",
     tokenMasked: "",
     profilePath: "",
@@ -351,6 +366,7 @@ export function summarizeHostBridgeCliRunInjection(
 ) {
   return {
     available: injection.available,
+    taskRestAvailable: injection.taskRestAvailable,
     endpoint: injection.endpoint,
     tokenMasked: injection.tokenMasked,
     profilePath: injection.profilePath,

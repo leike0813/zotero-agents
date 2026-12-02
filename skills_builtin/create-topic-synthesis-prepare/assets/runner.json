@@ -1,7 +1,7 @@
 {
   "id": "create-topic-synthesis-prepare",
   "name": "🧩 Create Topic Synthesis Preparation",
-  "description": "Prepare the context for create topic synthesis workflow. Use this skill when user wants to create a new topic. DO NOT invoke unless you can access to the Zotero library through zotero-bridge CLI.",
+  "description": "Prepare the context for a new synthesis topic. Use this skill when the user wants to create a topic and the run has Zotero Host access.",
   "version": "0.1.0",
   "execution_modes": ["auto"],
   "max_attempt": 12,

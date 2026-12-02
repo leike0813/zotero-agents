@@ -70,6 +70,7 @@ export type HostBridgeWorkflowActivityRouteContext = {
   respond: HostBridgeRouteRespond;
   getPermissionScope: () => HostBridgePermissionScope | null;
   getExecutionOwner: () => Promise<string>;
+  allowLocalResultPath: boolean;
   permissionErrorResponse: (
     error: HostBridgePermissionError,
   ) => ReturnType<HostBridgeRouteRespond>;
@@ -294,6 +295,10 @@ function agentRunApplyErrorResponse(
     conflict: 409,
     unknown_request: 400,
     invalid_bundle: 422,
+    insufficient_space: 507,
+    transfer_busy: 503,
+    file_not_found: 404,
+    invalid_file_id: 400,
     request_body_too_large: 413,
     apply_not_allowed: 409,
     resource_limited: 413,
@@ -313,11 +318,13 @@ function agentRunApplyErrorResponse(
               ? "Forbidden"
               : status === 413
                 ? "Payload Too Large"
-                : status === 503
-                  ? "Service Unavailable"
-                  : status === 422
-                    ? "Unprocessable Entity"
-                    : "Internal Server Error";
+                : status === 507
+                  ? "Insufficient Storage"
+                  : status === 503
+                    ? "Service Unavailable"
+                    : status === 422
+                      ? "Unprocessable Entity"
+                      : "Internal Server Error";
   const responseCode = code || "internal_error";
   const category =
     code === "permission_denied"
@@ -714,6 +721,7 @@ async function handleApplyAgentRunWorkflow(
     const result = await applyHostBridgeWorkflowAgentRun({
       agentRunId,
       payload,
+      allowLocalResultPath: context.allowLocalResultPath,
       scope: context.getPermissionScope(),
       getExecutionOwner: context.getExecutionOwner,
     });

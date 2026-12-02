@@ -1,6 +1,8 @@
-import { createStoreZipBytes } from "../modules/zipStore";
+import { createStoreZipBytes, crc32 } from "../modules/zipStore";
 import {
   assertRuntimePathBudget,
+  appendRuntimeBytes,
+  readRuntimeByteRanges,
   copyRuntimeFile,
   createRuntimeTemporarySiblingDirectory,
   ensureRuntimeDirectory,
@@ -10,6 +12,7 @@ import {
   reserveRuntimeTemporaryDirectory,
   runtimeTemporaryFilename,
   setRuntimeFilePermissions,
+  statRuntimePathStrict,
   toRuntimeNativeFsPath,
   writeRuntimeBytes,
   type RuntimeTemporaryDirectory,
@@ -21,6 +24,7 @@ import { sha256Hex } from "../utils/sha256";
 import {
   digestRuntimeFileSource,
   inspectRuntimeFileSource,
+  reserveRuntimeTransferSpace,
 } from "../modules/runtimeFileTransfer";
 import {
   assertWorkflowCallNotCanceled,
@@ -125,10 +129,12 @@ type RuntimeZoteroFileApi = {
   pathToFile: (path: string) => unknown;
 };
 
+const archiveExpandedBytes = 16 * 1024 ** 3;
 export const WORKFLOW_ARCHIVE_LIMITS = Object.freeze({
   entries: 20_000,
   entryBytes: 2 * 1024 * 1024 * 1024,
-  totalBytes: 16 * 1024 * 1024 * 1024,
+  totalBytes: archiveExpandedBytes,
+  containerBytes: archiveExpandedBytes + 256 * 1024 ** 2,
   entryNameLength: 1024,
   depth: 64,
 });
@@ -272,21 +278,61 @@ export function normalizeWorkflowArchiveEntryName(rawName: unknown) {
   return parts.join("/");
 }
 
+type ArchivePathTracker = {
+  explicit: Set<string>;
+  files: Set<string>;
+  directories: Set<string>;
+};
+
+function createArchivePathTracker(): ArchivePathTracker {
+  return {
+    explicit: new Set<string>(),
+    files: new Set<string>(),
+    directories: new Set<string>(),
+  };
+}
+
 function trackUniqueEntryName(
-  seen: Set<string>,
-  portableSeen: Set<string>,
+  tracker: ArchivePathTracker,
   name: string,
+  kind: "file" | "directory",
 ) {
   const portableName = name.toLocaleLowerCase("en-US");
-  if (seen.has(name) || portableSeen.has(portableName)) {
+  if (tracker.explicit.has(portableName)) {
     throw invalidRequest(
       "duplicate_value",
       "Workflow archive contains a duplicate entry path",
       "name",
     );
   }
-  seen.add(name);
-  portableSeen.add(portableName);
+  if (
+    (kind === "file" && tracker.directories.has(portableName)) ||
+    (kind === "directory" && tracker.files.has(portableName))
+  ) {
+    throw invalidRequest(
+      "unsafe_path",
+      "Workflow archive contains a file and directory alias conflict",
+      "name",
+    );
+  }
+  const parts = portableName.split("/");
+  for (let index = 1; index < parts.length; index += 1) {
+    const ancestor = parts.slice(0, index).join("/");
+    if (tracker.files.has(ancestor)) {
+      throw invalidRequest(
+        "unsafe_path",
+        "Workflow archive contains a file and directory alias conflict",
+        "name",
+      );
+    }
+    tracker.directories.add(ancestor);
+  }
+  tracker.explicit.add(portableName);
+  if (kind === "file") {
+    tracker.files.add(portableName);
+  } else {
+    tracker.directories.add(portableName);
+  }
 }
 
 function validateEntries(entries: WorkflowArchiveEntryDto[]) {
@@ -304,11 +350,10 @@ function validateEntries(entries: WorkflowArchiveEntryDto[]) {
       entries.length,
     );
   }
-  const seen = new Set<string>();
-  const portableSeen = new Set<string>();
+  const pathTracker = createArchivePathTracker();
   return entries.map((entry): ValidatedArchiveEntry => {
     const name = normalizeWorkflowArchiveEntryName(entry?.name);
-    trackUniqueEntryName(seen, portableSeen, name);
+    trackUniqueEntryName(pathTracker, name, "file");
     const content = entry?.content;
     if (
       !content ||
@@ -468,6 +513,7 @@ type ArchiveTemporaryDirectoryRequest = {
   category: string;
   rootPath?: string;
   relativePaths?: Array<{ path: string; kind?: "file" | "directory" }>;
+  transferBytes?: number;
 };
 
 async function reserveArchiveTemporaryDirectory(
@@ -526,14 +572,26 @@ async function withZipTemporarySibling<T>(
 
 async function withArchiveTemporaryDirectory<T>(
   args: ArchiveTemporaryDirectoryRequest,
-  work: (temporaryDirectory: string) => Promise<T>,
+  work: (
+    temporaryDirectory: string,
+    transfer?: Awaited<ReturnType<typeof reserveRuntimeTransferSpace>>,
+  ) => Promise<T>,
 ): Promise<T> {
   const directory = await reserveArchiveTemporaryDirectory(args);
+  let transfer:
+    | Awaited<ReturnType<typeof reserveRuntimeTransferSpace>>
+    | undefined;
   let operationFailed = false;
   let operationError: unknown;
   let result: T | undefined;
   try {
-    result = await work(directory.path);
+    if (args.transferBytes !== undefined) {
+      transfer = await reserveRuntimeTransferSpace(
+        directory.path,
+        args.transferBytes,
+      );
+    }
+    result = await work(directory.path, transfer);
   } catch (error) {
     operationFailed = true;
     operationError = error;
@@ -541,6 +599,7 @@ async function withArchiveTemporaryDirectory<T>(
   let cleanupFailed = false;
   let cleanupError: unknown;
   try {
+    transfer?.release();
     await directory.cleanup();
   } catch (error) {
     cleanupFailed = true;
@@ -801,14 +860,31 @@ function assertWrittenMatchesMeasured(
   }
 }
 
-type ParsedZipEntry = {
+export type WorkflowZipEntry = {
+  crc: number;
   name: string;
   directory: boolean;
   method: number;
   compressedSize: number;
   uncompressedSize: number;
-  bytes: Uint8Array;
+  dataOffset: number;
 };
+
+export type WorkflowZipInspection = {
+  sourcePath: string;
+  entries: WorkflowZipEntry[];
+  files: string[];
+  relativePaths: Array<{ path: string; kind: "file" | "directory" }>;
+  totalUncompressedBytes: number;
+};
+
+const ZIP_EOCD_MIN_BYTES = 22;
+const ZIP_MAX_COMMENT_BYTES = 65_535;
+const ZIP64_LOCATOR_BYTES = 20;
+const ZIP64_RECORD_MIN_BYTES = 56;
+const ZIP_CENTRAL_HEADER_BYTES = 46;
+const ZIP_LOCAL_HEADER_BYTES = 30;
+const ZIP64_EXTRA_HEADER_BYTES = 4;
 
 function readU16(bytes: Uint8Array, offset: number) {
   return bytes[offset] | (bytes[offset + 1] << 8);
@@ -824,16 +900,170 @@ function readU32(bytes: Uint8Array, offset: number) {
   );
 }
 
-function parseZipEntries(bytes: Uint8Array): ParsedZipEntry[] {
+function readU64(bytes: Uint8Array, offset: number, label: string) {
+  if (offset + 8 > bytes.length) {
+    throw invalidRequest("invalid_format", `Truncated ZIP ${label}`);
+  }
+  const low = BigInt(readU32(bytes, offset));
+  const high = BigInt(readU32(bytes, offset + 4));
+  const value = (high << 32n) | low;
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw resourceLimited("bytes", Number.MAX_SAFE_INTEGER);
+  }
+  return Number(value);
+}
+
+function readZip64Extra(
+  bytes: Uint8Array,
+  offset: number,
+  length: number,
+  needsUncompressed: boolean,
+  needsCompressed: boolean,
+  needsOffset: boolean,
+) {
+  const end = offset + length;
+  if (length < ZIP64_EXTRA_HEADER_BYTES || end > bytes.length) {
+    throw invalidRequest("invalid_format", "Truncated ZIP64 extra field");
+  }
+  let cursor = offset;
+  while (cursor + ZIP64_EXTRA_HEADER_BYTES <= end) {
+    const id = readU16(bytes, cursor);
+    const size = readU16(bytes, cursor + 2);
+    cursor += ZIP64_EXTRA_HEADER_BYTES;
+    if (cursor + size > end) {
+      throw invalidRequest("invalid_format", "Truncated ZIP extra field");
+    }
+    if (id !== 0x0001) {
+      cursor += size;
+      continue;
+    }
+    let valueCursor = cursor;
+    const values: {
+      uncompressedSize?: number;
+      compressedSize?: number;
+      localOffset?: number;
+    } = {};
+    if (needsUncompressed) {
+      values.uncompressedSize = readU64(
+        bytes,
+        valueCursor,
+        "uncompressed size",
+      );
+      valueCursor += 8;
+    }
+    if (needsCompressed) {
+      values.compressedSize = readU64(bytes, valueCursor, "compressed size");
+      valueCursor += 8;
+    }
+    if (needsOffset) {
+      values.localOffset = readU64(bytes, valueCursor, "local header offset");
+      valueCursor += 8;
+    }
+    if (valueCursor > cursor + size) {
+      throw invalidRequest("invalid_format", "Truncated ZIP64 extra field");
+    }
+    return values;
+  }
+  throw invalidRequest("invalid_format", "ZIP64 extra field is missing");
+}
+
+function readZipCentralEntry(
+  bytes: Uint8Array,
+  offset: number,
+  sourceSize: number,
+) {
+  if (offset + ZIP_CENTRAL_HEADER_BYTES > bytes.length) {
+    throw invalidRequest("invalid_format", "Truncated ZIP central directory");
+  }
+  if (readU32(bytes, offset) !== 0x02014b50) {
+    throw invalidRequest("invalid_format", "Invalid ZIP central directory");
+  }
+  const flags = readU16(bytes, offset + 8);
+  const method = readU16(bytes, offset + 10);
+  const compressed32 = readU32(bytes, offset + 20);
+  const uncompressed32 = readU32(bytes, offset + 24);
+  const nameLength = readU16(bytes, offset + 28);
+  const extraLength = readU16(bytes, offset + 30);
+  const commentLength = readU16(bytes, offset + 32);
+  const localOffset32 = readU32(bytes, offset + 42);
+  const nameStart = offset + ZIP_CENTRAL_HEADER_BYTES;
+  const extraStart = nameStart + nameLength;
+  const entryEnd = extraStart + extraLength + commentLength;
+  if (entryEnd > bytes.length) {
+    throw invalidRequest("invalid_format", "Truncated ZIP entry name");
+  }
+  const needsUncompressed = uncompressed32 === 0xffffffff;
+  const needsCompressed = compressed32 === 0xffffffff;
+  const needsOffset = localOffset32 === 0xffffffff;
+  const zip64 =
+    needsUncompressed || needsCompressed || needsOffset
+      ? readZip64Extra(
+          bytes,
+          extraStart,
+          extraLength,
+          needsUncompressed,
+          needsCompressed,
+          needsOffset,
+        )
+      : {};
+  const compressedSize = zip64.compressedSize ?? compressed32;
+  const uncompressedSize = zip64.uncompressedSize ?? uncompressed32;
+  const localOffset = zip64.localOffset ?? localOffset32;
+  if (
+    !Number.isSafeInteger(compressedSize) ||
+    !Number.isSafeInteger(uncompressedSize) ||
+    !Number.isSafeInteger(localOffset) ||
+    compressedSize < 0 ||
+    uncompressedSize < 0 ||
+    localOffset < 0 ||
+    localOffset >= sourceSize
+  ) {
+    throw invalidRequest("invalid_format", "ZIP entry metadata is invalid");
+  }
+  return {
+    flags,
+    method,
+    compressedSize,
+    uncompressedSize,
+    localOffset,
+    nameLength,
+    rawName: bytes.subarray(nameStart, extraStart),
+    nextOffset: entryEnd,
+  };
+}
+
+async function readZipRange(
+  sourcePath: string,
+  offset: number,
+  length: number,
+) {
+  if (length <= 0) return new Uint8Array();
+  const [bytes] = await readRuntimeByteRanges(sourcePath, [{ offset, length }]);
+  if (!bytes || bytes.byteLength !== length) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP metadata changed while it was being inspected",
+    );
+  }
+  return bytes;
+}
+
+async function readZipTail(sourcePath: string, sourceSize: number) {
+  const tailLength = Math.min(
+    sourceSize,
+    ZIP_EOCD_MIN_BYTES + ZIP_MAX_COMMENT_BYTES,
+  );
+  const tailOffset = sourceSize - tailLength;
+  const tail = await readZipRange(sourcePath, tailOffset, tailLength);
   let eocd = -1;
   for (
-    let offset = bytes.length - 22;
-    offset >= Math.max(0, bytes.length - 65557);
+    let offset = tail.length - ZIP_EOCD_MIN_BYTES;
+    offset >= 0;
     offset -= 1
   ) {
     if (
-      readU32(bytes, offset) === 0x06054b50 &&
-      offset + 22 + readU16(bytes, offset + 20) === bytes.length
+      readU32(tail, offset) === 0x06054b50 &&
+      offset + ZIP_EOCD_MIN_BYTES + readU16(tail, offset + 20) === tail.length
     ) {
       eocd = offset;
       break;
@@ -845,70 +1075,168 @@ function parseZipEntries(bytes: Uint8Array): ParsedZipEntry[] {
       "ZIP end-of-central-directory is missing",
     );
   }
-  const count = readU16(bytes, eocd + 10);
-  if (count > WORKFLOW_ARCHIVE_LIMITS.entries) {
-    throw resourceLimited("entries", WORKFLOW_ARCHIVE_LIMITS.entries, count);
+  return { tailOffset, tail, eocd };
+}
+
+export async function inspectWorkflowZip(
+  sourcePath: string,
+  storedOnly = false,
+): Promise<WorkflowZipInspection> {
+  const source = await inspectRuntimeFileSource(sourcePath);
+  if (!Number.isSafeInteger(source.size) || source.size < 0) {
+    throw invalidRequest("invalid_format", "ZIP source size is invalid");
   }
-  let cursor = readU32(bytes, eocd + 16);
-  const centralStart = cursor;
+  if (source.size > WORKFLOW_ARCHIVE_LIMITS.containerBytes)
+    throw resourceLimited(
+      "bytes",
+      WORKFLOW_ARCHIVE_LIMITS.containerBytes,
+      source.size,
+    );
+  if (source.size < ZIP_EOCD_MIN_BYTES) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP end-of-central-directory is missing",
+    );
+  }
+  const { tailOffset, tail, eocd } = await readZipTail(sourcePath, source.size);
+  const eocdAbsolute = tailOffset + eocd;
+  let directoryEnd = eocdAbsolute;
+  const count32 = readU16(tail, eocd + 10);
+  let count = count32;
+  let centralSize = readU32(tail, eocd + 12);
+  let centralStart = readU32(tail, eocd + 16);
   if (
-    readU16(bytes, eocd + 4) !== 0 ||
-    readU16(bytes, eocd + 6) !== 0 ||
-    readU16(bytes, eocd + 8) !== count ||
-    centralStart + readU32(bytes, eocd + 12) !== eocd
+    readU16(tail, eocd + 4) !== 0 ||
+    readU16(tail, eocd + 6) !== 0 ||
+    readU16(tail, eocd + 8) !== count32
   ) {
     throw invalidRequest(
       "invalid_format",
       "ZIP directory layout cannot be safely preflighted",
     );
   }
+  if (
+    count32 === 0xffff ||
+    centralSize === 0xffffffff ||
+    centralStart === 0xffffffff
+  ) {
+    const locatorOffset = eocdAbsolute - ZIP64_LOCATOR_BYTES;
+    if (locatorOffset < 0) {
+      throw invalidRequest("invalid_format", "ZIP64 locator is missing");
+    }
+    const locator = await readZipRange(
+      sourcePath,
+      locatorOffset,
+      ZIP64_LOCATOR_BYTES,
+    );
+    if (readU32(locator, 0) !== 0x07064b50 || readU32(locator, 4) !== 0) {
+      throw invalidRequest("invalid_format", "ZIP64 locator is invalid");
+    }
+    const recordDisk = readU32(locator, 16);
+    const recordOffset = readU64(locator, 8, "ZIP64 record offset");
+    directoryEnd = recordOffset;
+    if (
+      recordDisk !== 1 ||
+      recordOffset + ZIP64_RECORD_MIN_BYTES > locatorOffset
+    ) {
+      throw invalidRequest("invalid_format", "ZIP64 record is invalid");
+    }
+    const record = await readZipRange(
+      sourcePath,
+      recordOffset,
+      ZIP64_RECORD_MIN_BYTES,
+    );
+    if (readU32(record, 0) !== 0x06064b50) {
+      throw invalidRequest("invalid_format", "ZIP64 record is invalid");
+    }
+    const recordSize = readU64(record, 4, "ZIP64 record size");
+    if (recordSize < 44 || recordOffset + 12 + recordSize > locatorOffset) {
+      throw invalidRequest("invalid_format", "ZIP64 record is invalid");
+    }
+    if (readU32(record, 16) !== 0 || readU32(record, 20) !== 0) {
+      throw invalidRequest("invalid_format", "ZIP64 record is invalid");
+    }
+    count = readU64(record, 32, "ZIP64 entry count");
+    if (count !== readU64(record, 24, "ZIP64 disk entry count"))
+      throw invalidRequest(
+        "invalid_format",
+        "Split ZIP archives are unsupported",
+      );
+    centralSize = readU64(record, 40, "ZIP64 directory size");
+    centralStart = readU64(record, 48, "ZIP64 directory offset");
+  }
+  if (count > WORKFLOW_ARCHIVE_LIMITS.entries) {
+    throw resourceLimited("entries", WORKFLOW_ARCHIVE_LIMITS.entries, count);
+  }
+  const centralEnd = centralStart + centralSize;
+  if (
+    !Number.isSafeInteger(centralStart) ||
+    !Number.isSafeInteger(centralSize) ||
+    !Number.isSafeInteger(centralEnd) ||
+    centralStart < 0 ||
+    centralSize < 0 ||
+    centralEnd !== directoryEnd
+  ) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP directory layout cannot be safely preflighted",
+    );
+  }
+  if (count === 0 && centralSize !== 0) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP directory size does not match its entries",
+    );
+  }
+  const entries: WorkflowZipEntry[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const seen = new Set<string>();
-  const portableSeen = new Set<string>();
-  const entries: ParsedZipEntry[] = [];
+  const pathTracker = createArchivePathTracker();
+  let cursor = centralStart;
   let totalBytes = 0;
   for (let index = 0; index < count; index += 1) {
-    if (cursor + 46 > bytes.length) {
+    if (cursor + ZIP_CENTRAL_HEADER_BYTES > centralEnd) {
       throw invalidRequest("invalid_format", "Truncated ZIP central directory");
     }
-    if (readU32(bytes, cursor) !== 0x02014b50) {
-      throw invalidRequest("invalid_format", "Invalid ZIP central directory");
-    }
-    const method = readU16(bytes, cursor + 10);
-    const compressedSize = readU32(bytes, cursor + 20);
-    const uncompressedSize = readU32(bytes, cursor + 24);
-    if (uncompressedSize > WORKFLOW_ARCHIVE_LIMITS.entryBytes) {
-      throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.entryBytes);
-    }
-    totalBytes += uncompressedSize;
-    if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
-      throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.totalBytes);
-    }
-    const nameLength = readU16(bytes, cursor + 28);
-    const extraLength = readU16(bytes, cursor + 30);
-    const commentLength = readU16(bytes, cursor + 32);
-    const localOffset = readU32(bytes, cursor + 42);
-    const rawName = bytes.subarray(cursor + 46, cursor + 46 + nameLength);
-    if (cursor + 46 + nameLength + extraLength + commentLength > bytes.length) {
-      throw invalidRequest("invalid_format", "Truncated ZIP entry name");
-    }
-    if (
-      !(readU16(bytes, cursor + 8) & 0x0800) &&
-      rawName.some((byte) => byte >= 128)
-    ) {
+    const header = await readZipRange(
+      sourcePath,
+      cursor,
+      ZIP_CENTRAL_HEADER_BYTES,
+    );
+    const nameLength = readU16(header, 28);
+    const extraLength = readU16(header, 30);
+    const commentLength = readU16(header, 32);
+    const variableLength = nameLength + extraLength + commentLength;
+    if (cursor + ZIP_CENTRAL_HEADER_BYTES + variableLength > centralEnd)
+      throw invalidRequest("invalid_format", "Truncated ZIP central entry");
+    const entry = readZipCentralEntry(
+      concatInspectionBytes(
+        header,
+        await readZipRange(
+          sourcePath,
+          cursor + ZIP_CENTRAL_HEADER_BYTES,
+          variableLength,
+        ),
+      ),
+      0,
+      source.size,
+    );
+    if (!(entry.flags & 0x0800) && entry.rawName.some((byte) => byte >= 128)) {
       throw createWorkflowHostError(
         "unsupported_operation",
         "ZIP filename encoding cannot be safely preflighted",
         { memberOrOperation: "archive.withExtractedZip" },
       );
     }
-    const decodedName = decoder.decode(rawName);
+    const decodedName = decoder.decode(entry.rawName);
     const directory = decodedName.endsWith("/");
     const portableName = directory ? decodedName.slice(0, -1) : decodedName;
     const name = normalizeWorkflowArchiveEntryName(portableName);
+    const mode = readU32(header, 38) >>> 16;
+    const fileType = mode & 0xf000;
     if (
       portableName !== name ||
-      ((readU32(bytes, cursor + 38) >>> 16) & 0xf000) === 0xa000
+      (fileType !== 0 && fileType !== (directory ? 0x4000 : 0x8000)) ||
+      entry.flags & 1
     ) {
       throw invalidRequest(
         "unsafe_path",
@@ -916,98 +1244,129 @@ function parseZipEntries(bytes: Uint8Array): ParsedZipEntry[] {
         "name",
       );
     }
-    trackUniqueEntryName(seen, portableSeen, name);
-    if (readU32(bytes, localOffset) !== 0x04034b50) {
-      throw invalidRequest("invalid_format", "Invalid ZIP local entry");
-    }
-    const localNameLength = readU16(bytes, localOffset + 26);
-    const localExtraLength = readU16(bytes, localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
-    const dataEnd = dataStart + compressedSize;
+    trackUniqueEntryName(pathTracker, name, directory ? "directory" : "file");
     if (
-      dataEnd > centralStart ||
-      localOffset + 30 > centralStart ||
-      readU16(bytes, localOffset + 8) !== method ||
-      ((readU16(bytes, localOffset + 6) ^ readU16(bytes, cursor + 8)) &
-        0x0800) !==
-        0
+      storedOnly &&
+      (entry.method !== 0 || entry.compressedSize !== entry.uncompressedSize)
     ) {
-      throw invalidRequest("invalid_format", "Truncated ZIP entry");
-    }
-    if (
-      localNameLength !== rawName.length ||
-      rawName.some((byte, index) => byte !== bytes[localOffset + 30 + index])
-    ) {
-      throw invalidRequest(
-        "invalid_format",
-        "ZIP local and central names differ",
-      );
-    }
-    entries.push({
-      name,
-      directory,
-      method,
-      compressedSize,
-      uncompressedSize,
-      bytes: bytes.subarray(dataStart, dataEnd),
-    });
-    cursor += 46 + nameLength + extraLength + commentLength;
-  }
-  if (cursor !== eocd) {
-    throw invalidRequest(
-      "invalid_format",
-      "ZIP directory size does not match its entries",
-    );
-  }
-  return entries;
-}
-
-type ArchiveExtractionInspection = {
-  files: string[];
-  relativePaths: Array<{ path: string; kind: "file" | "directory" }>;
-};
-
-type StoredZipInspection = ArchiveExtractionInspection & {
-  entries: ParsedZipEntry[];
-};
-
-export async function readWorkflowZipEntryNames(
-  sourcePath: string,
-): Promise<string[]> {
-  return parseZipEntries(await readLocalBytes(sourcePath)).map(
-    (entry) => entry.name + (entry.directory ? "/" : ""),
-  );
-}
-
-async function inspectStoredZip(
-  sourcePath: string,
-): Promise<StoredZipInspection> {
-  const entries = parseZipEntries(await readLocalBytes(sourcePath));
-  for (const entry of entries) {
-    if (entry.method !== 0 || entry.compressedSize !== entry.uncompressedSize) {
       throw createWorkflowHostError(
         "unsupported_operation",
         "Archive fallback supports stored ZIP entries only",
         { memberOrOperation: "archive.withExtractedZip" },
       );
     }
+    if (entry.uncompressedSize > WORKFLOW_ARCHIVE_LIMITS.entryBytes) {
+      throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.entryBytes);
+    }
+    totalBytes += entry.uncompressedSize;
+    if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
+      throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.totalBytes);
+    }
+    const localHeader = await readZipRange(
+      sourcePath,
+      entry.localOffset,
+      ZIP_LOCAL_HEADER_BYTES,
+    );
+    if (readU32(localHeader, 0) !== 0x04034b50) {
+      throw invalidRequest("invalid_format", "Invalid ZIP local entry");
+    }
+    const localNameLength = readU16(localHeader, 26);
+    const localExtraLength = readU16(localHeader, 28);
+    if (
+      readU16(localHeader, 8) !== entry.method ||
+      ((readU16(localHeader, 6) ^ entry.flags) & 0x0800) !== 0 ||
+      localNameLength !== entry.rawName.length
+    ) {
+      throw invalidRequest("invalid_format", "Truncated ZIP entry");
+    }
+    const localName = await readZipRange(
+      sourcePath,
+      entry.localOffset + ZIP_LOCAL_HEADER_BYTES,
+      localNameLength,
+    );
+    if (localName.some((byte, offset) => byte !== entry.rawName[offset])) {
+      throw invalidRequest(
+        "invalid_format",
+        "ZIP local and central names differ",
+      );
+    }
+    const dataOffset =
+      entry.localOffset +
+      ZIP_LOCAL_HEADER_BYTES +
+      localNameLength +
+      localExtraLength;
+    const dataEnd = dataOffset + entry.compressedSize;
+    if (
+      !Number.isSafeInteger(dataOffset) ||
+      !Number.isSafeInteger(dataEnd) ||
+      dataEnd > centralStart
+    ) {
+      throw invalidRequest("invalid_format", "Truncated ZIP entry");
+    }
+    entries.push({
+      crc: readU32(header, 16),
+      name,
+      directory,
+      method: entry.method,
+      compressedSize: entry.compressedSize,
+      uncompressedSize: entry.uncompressedSize,
+      dataOffset,
+    });
+    cursor += entry.nextOffset;
+  }
+  if (cursor !== centralEnd) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP directory size does not match its entries",
+    );
   }
   return {
+    sourcePath,
     entries,
-    files: entries
-      .filter((entry) => !entry.directory)
-      .map((entry) => entry.name),
-    relativePaths: entries.map((entry) => ({
-      path: entry.name,
-      kind: entry.directory ? "directory" : "file",
+    totalUncompressedBytes: totalBytes,
+    files: entries.filter((e) => !e.directory).map((e) => e.name),
+    relativePaths: entries.map((e) => ({
+      path: e.name,
+      kind: e.directory ? "directory" : "file",
     })),
   };
 }
 
+function concatInspectionBytes(first: Uint8Array, second: Uint8Array) {
+  const output = new Uint8Array(first.byteLength + second.byteLength);
+  output.set(first, 0);
+  output.set(second, first.byteLength);
+  return output;
+}
+
+export type ArchiveExtractionInspection = {
+  files: string[];
+  relativePaths: Array<{ path: string; kind: "file" | "directory" }>;
+  totalUncompressedBytes: number;
+  entries: Array<{
+    name: string;
+    directory: boolean;
+    uncompressedSize: number;
+  }>;
+};
+
+export type WorkflowGeckoZipReader = Pick<
+  RuntimeZipReader,
+  "getEntry" | "findEntries"
+>;
+
+export async function readWorkflowZipEntryNames(sourcePath: string) {
+  const { entries } = await inspectWorkflowZip(sourcePath);
+  return entries.map((entry) =>
+    entry.directory ? entry.name + "/" : entry.name,
+  );
+}
+
 async function extractStoredZip(
-  inspection: StoredZipInspection,
+  inspection: WorkflowZipInspection,
   rootPath: string,
   control?: WorkflowCallControl,
+  transfer?: Awaited<ReturnType<typeof reserveRuntimeTransferSpace>>,
 ) {
   for (const entry of inspection.entries) {
     assertWorkflowCallNotCanceled(control);
@@ -1018,7 +1377,24 @@ async function extractStoredZip(
     }
     const parent = dirname(target.replace(/\\/g, "/"));
     if (parent) await ensureDirectory(parent);
-    await writeLocalBytes(target, entry.bytes);
+    await writeLocalBytes(target, new Uint8Array());
+    let checksum = 0;
+    for (let offset = 0; offset < entry.uncompressedSize; offset += 65536) {
+      assertWorkflowCallNotCanceled(control);
+      const chunk = await readZipRange(
+        inspection.sourcePath,
+        entry.dataOffset + offset,
+        Math.min(65536, entry.uncompressedSize - offset),
+      );
+      checksum = crc32(chunk, checksum);
+      await appendRuntimeBytes(target, chunk);
+      await transfer?.consumed(chunk.byteLength);
+    }
+    if (checksum !== entry.crc)
+      throw invalidRequest(
+        "invalid_format",
+        "ZIP entry checksum differs from its directory",
+      );
   }
   return inspection.files;
 }
@@ -1030,48 +1406,80 @@ async function inspectGeckoZip(
   const reader = runtime.factory.createInstance(runtime.interfaceId);
   reader.open(runtime.file.pathToFile(toRuntimeNativeFsPath(sourcePath)));
   try {
-    const files: string[] = [];
-    const relativePaths: ArchiveExtractionInspection["relativePaths"] = [];
-    const names = reader.findEntries(null);
-    while (names.hasMore()) {
-      const raw = names.getNext();
-      const data =
-        raw && typeof raw === "object" && "data" in raw
-          ? (raw as { data?: unknown }).data
-          : raw;
-      const name = String(typeof raw === "string" ? raw : data || raw);
-      if (!name) continue;
-      if (name.length > WORKFLOW_ARCHIVE_LIMITS.entryNameLength) {
-        throw resourceLimited(
-          "path_length",
-          WORKFLOW_ARCHIVE_LIMITS.entryNameLength,
-          name.length,
-        );
-      }
-      if (relativePaths.length >= WORKFLOW_ARCHIVE_LIMITS.entries) {
-        throw resourceLimited(
-          "entries",
-          WORKFLOW_ARCHIVE_LIMITS.entries,
-          relativePaths.length + 1,
-        );
-      }
-      const directory = name.endsWith("/");
-      const normalized = normalizeWorkflowArchiveEntryName(
-        directory ? name.slice(0, -1) : name,
-      );
-      relativePaths.push({
-        path: normalized,
-        kind: directory ? "directory" : "file",
-      });
-      if (!directory) files.push(normalized);
+    return inspectOpenGeckoWorkflowZip(reader);
+  } finally {
+    reader.close();
+  }
+}
+
+export async function inspectOpenGeckoWorkflowZip(
+  reader: WorkflowGeckoZipReader,
+): Promise<ArchiveExtractionInspection> {
+  const files: string[] = [];
+  const relativePaths: ArchiveExtractionInspection["relativePaths"] = [];
+  const entries: ArchiveExtractionInspection["entries"] = [];
+  const names = reader.findEntries(null);
+  const pathTracker = createArchivePathTracker();
+  let totalBytes = 0;
+  while (names.hasMore()) {
+    const raw = names.getNext();
+    const data =
+      raw && typeof raw === "object" && "data" in raw
+        ? (raw as { data?: unknown }).data
+        : raw;
+    const name = String(typeof raw === "string" ? raw : data || raw);
+    if (!name) {
+      throw invalidRequest("invalid_format", "ZIP entry name is empty");
     }
-    const seen = new Set<string>();
-    const portableSeen = new Set<string>();
-    for (const entry of relativePaths)
-      trackUniqueEntryName(seen, portableSeen, entry.path);
-    let totalBytes = 0;
-    for (const name of files) {
-      const entryBytes = Number(reader.getEntry(name)?.realSize);
+    if (name.length > WORKFLOW_ARCHIVE_LIMITS.entryNameLength) {
+      throw resourceLimited(
+        "path_length",
+        WORKFLOW_ARCHIVE_LIMITS.entryNameLength,
+        name.length,
+      );
+    }
+    if (relativePaths.length >= WORKFLOW_ARCHIVE_LIMITS.entries) {
+      throw resourceLimited(
+        "entries",
+        WORKFLOW_ARCHIVE_LIMITS.entries,
+        relativePaths.length + 1,
+      );
+    }
+    const directory = name.endsWith("/");
+    const normalized = normalizeWorkflowArchiveEntryName(
+      directory ? name.slice(0, -1) : name,
+    );
+    trackUniqueEntryName(
+      pathTracker,
+      normalized,
+      directory ? "directory" : "file",
+    );
+    const metadata = reader.getEntry(name) as {
+      realSize?: unknown;
+      permissions?: unknown;
+      mode?: unknown;
+      unixMode?: unknown;
+    } | null;
+    const rawMode = Number(
+      metadata?.permissions ?? metadata?.unixMode ?? metadata?.mode,
+    );
+    if (Number.isFinite(rawMode) && rawMode > 0) {
+      const mode = rawMode > 0xffff ? rawMode >>> 16 : rawMode;
+      const fileType = mode & 0xf000;
+      if (
+        fileType === 0xa000 ||
+        (fileType !== 0 && fileType !== (directory ? 0x4000 : 0x8000))
+      ) {
+        throw invalidRequest(
+          "unsafe_path",
+          "ZIP member does not have a regular file or directory mode",
+          "name",
+        );
+      }
+    }
+    let entryBytes = 0;
+    if (!directory) {
+      entryBytes = Number(metadata?.realSize);
       if (
         !Number.isSafeInteger(entryBytes) ||
         entryBytes < 0 ||
@@ -1083,45 +1491,67 @@ async function inspectGeckoZip(
       if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
         throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.totalBytes);
       }
+      files.push(normalized);
     }
-    return { files, relativePaths };
-  } finally {
-    reader.close();
+    relativePaths.push({
+      path: normalized,
+      kind: directory ? "directory" : "file",
+    });
+    entries.push({ name: normalized, directory, uncompressedSize: entryBytes });
   }
+  return { files, relativePaths, totalUncompressedBytes: totalBytes, entries };
+}
+
+export async function verifyExtractedWorkflowFile(
+  path: string,
+  expectedBytes: number,
+) {
+  const stat = await statRuntimePathStrict(path, { followSymlinks: false });
+  if (
+    !stat.exists ||
+    stat.isSymlink ||
+    stat.isDir ||
+    stat.size !== expectedBytes
+  ) {
+    throw invalidRequest(
+      "invalid_format",
+      "Extracted ZIP member differs from its file entry",
+    );
+  }
+  // Archive permissions must not make owned temporary copies undeletable on Windows.
+  await setRuntimeFilePermissions(path, 0o600);
+  return stat.size;
 }
 
 async function extractInGecko(
   sourcePath: string,
   rootPath: string,
-  fileNames: string[],
+  inspection: ArchiveExtractionInspection,
   runtime: NonNullable<ReturnType<typeof resolveGeckoArchiveReaderRuntime>>,
   control?: WorkflowCallControl,
+  transfer?: Awaited<ReturnType<typeof reserveRuntimeTransferSpace>>,
 ) {
   const reader = runtime.factory.createInstance(runtime.interfaceId);
   reader.open(runtime.file.pathToFile(toRuntimeNativeFsPath(sourcePath)));
   try {
-    let totalBytes = 0;
-    for (const name of fileNames) {
+    for (const entry of inspection.entries) {
       assertWorkflowCallNotCanceled(control);
+      if (entry.directory) continue;
+      const name = entry.name;
       const target = joinPath(rootPath, ...name.split("/"));
       const parent = dirname(target.replace(/\\/g, "/"));
       if (parent) await ensureDirectory(parent);
-      reader.extract(
+      await reader.extract(
         name,
         runtime.file.pathToFile(toRuntimeNativeFsPath(target)),
       );
-      // Archive permissions must not make owned temporary copies undeletable on Windows.
-      await setRuntimeFilePermissions(target, 0o600);
-      const stat = await measureLocalFile(target);
-      if (stat.sizeBytes > WORKFLOW_ARCHIVE_LIMITS.entryBytes) {
-        throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.entryBytes);
-      }
-      totalBytes += stat.sizeBytes;
-      if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
-        throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.totalBytes);
-      }
+      const size = await verifyExtractedWorkflowFile(
+        target,
+        entry.uncompressedSize,
+      );
+      await transfer?.consumed(size);
     }
-    return fileNames;
+    return inspection.files;
   } finally {
     reader.close();
   }
@@ -1197,25 +1627,30 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
           const geckoRuntime = resolveGeckoArchiveReaderRuntime();
           const inspection = geckoRuntime
             ? await inspectGeckoZip(compatibleSourcePath, geckoRuntime)
-            : await inspectStoredZip(compatibleSourcePath);
+            : await inspectWorkflowZip(compatibleSourcePath, true);
           return withArchiveTemporaryDirectory(
             {
               category: "workflow-archive-extract",
               relativePaths: inspection.relativePaths,
+              transferBytes:
+                inspection.totalUncompressedBytes +
+                65536 * (inspection.relativePaths.length + 1),
             },
-            async (rootPath) => {
+            async (rootPath, transfer) => {
               const entries = geckoRuntime
                 ? await extractInGecko(
                     compatibleSourcePath,
                     rootPath,
-                    inspection.files,
+                    inspection,
                     geckoRuntime,
                     control,
+                    transfer,
                   )
                 : await extractStoredZip(
-                    inspection as StoredZipInspection,
+                    inspection as WorkflowZipInspection,
                     rootPath,
                     control,
+                    transfer,
                   );
               let active = true;
               try {

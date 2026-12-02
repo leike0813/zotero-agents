@@ -36,6 +36,8 @@ Runtime source of truth:
 - Read-only views and assessment packets: `runtime/views/`.
 - Business result: `collection-collector.result.json` at the run root.
 
+Stages contact Host through the task-scoped REST connection using `scripts/host_rest.py`; the gate remains the agent-invoked command interface.
+
 Start with:
 
 ```bash

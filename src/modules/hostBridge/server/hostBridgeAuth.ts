@@ -1,5 +1,7 @@
 import { getPref, setPref } from "../../../utils/prefs";
 import { timingSafeEqualString } from "../../../utils/timingSafeEqual";
+import { sha256PrefixedHex } from "../../../utils/sha256";
+import { parseHostBridgePermissionScope } from "../permissions/hostBridgePermissionManager";
 
 const TOKEN_BYTES = 24;
 const MASK_PREFIX = 6;
@@ -8,6 +10,101 @@ const MASTER_TOKEN_SCHEMA_ID = "host_bridge.master_token";
 const MASTER_TOKEN_SCHEMA_VERSION = "1.0.0";
 const MASTER_KEY_BYTES = 32;
 const MASTER_PBKDF2_ITERATIONS = 100000;
+type TaskCredentialRecord = { binding: string; owner: string };
+
+function taskCredentials(): Record<string, TaskCredentialRecord> {
+  const saved: unknown = JSON.parse(
+    String(getPref("hostBridgeTaskCredentialsJson") || "{}"),
+  );
+  if (!saved || typeof saved !== "object" || Array.isArray(saved))
+    throw new Error("Invalid Host Bridge task credential store");
+  return saved as Record<string, TaskCredentialRecord>;
+}
+
+async function credentialDigest(value: string) {
+  const digest = await sha256PrefixedHex(textEncoder().encode(value));
+  if (!digest) throw new Error("Host Bridge credential digest unavailable");
+  return digest;
+}
+
+async function taskScopeBinding(scope: unknown, key: string) {
+  const parsed = parseHostBridgePermissionScope(scope);
+  if (
+    !parsed ||
+    !["acp-skill-run", "skillrunner-run", "acp-chat"].includes(parsed.kind) ||
+    !(parsed.frontendScopeId || parsed.requestId || parsed.runId)
+  )
+    throw new Error("Host Bridge task identity is required");
+  return {
+    owner: JSON.stringify([
+      parsed.kind,
+      parsed.frontendScopeId || parsed.requestId || parsed.runId,
+    ]),
+    binding: await credentialDigest(JSON.stringify([key, parsed])),
+  };
+}
+
+export async function issueHostBridgeTaskCredential(
+  scope: unknown,
+  _endpoint: string,
+  key = getHostBridgeToken(),
+) {
+  const token = "zbrt1." + generateHostBridgeToken();
+  const [digest, record] = await Promise.all([
+    credentialDigest(token),
+    taskScopeBinding(scope, key),
+  ]);
+  const active = taskCredentials();
+  active[digest] = record;
+  setPref("hostBridgeTaskCredentialsJson", JSON.stringify(active));
+  return token;
+}
+
+export async function revokeHostBridgeTaskCredential(token: string) {
+  const digest = await credentialDigest(token);
+  const active = taskCredentials();
+  delete active[digest];
+  setPref("hostBridgeTaskCredentialsJson", JSON.stringify(active));
+}
+
+export function revokeHostBridgeTaskCredentialsForOwner(
+  kind: string,
+  id: string,
+) {
+  const owner = JSON.stringify([kind, id]);
+  const active = taskCredentials();
+  let changed = false;
+  for (const [digest, record] of Object.entries(active)) {
+    if (record?.owner !== owner) continue;
+    delete active[digest];
+    changed = true;
+  }
+  if (changed) setPref("hostBridgeTaskCredentialsJson", JSON.stringify(active));
+}
+
+export function isHostBridgeTaskCredential(token: string) {
+  return /^zbrt1\.[0-9a-f]{48}$/.test(token);
+}
+
+export async function isHostBridgeTaskCredentialBound(
+  token: string,
+  scope: unknown,
+  key = getHostBridgeToken(),
+) {
+  if (!isHostBridgeTaskCredential(token)) return false;
+  try {
+    const [digest, expected] = await Promise.all([
+      credentialDigest(token),
+      taskScopeBinding(scope, key),
+    ]);
+    const active = taskCredentials()[digest];
+    return (
+      active?.binding === expected.binding && active.owner === expected.owner
+    );
+  } catch {
+    return false;
+  }
+}
 
 type HostBridgeMasterTokenEnvelope = {
   schema_id: typeof MASTER_TOKEN_SCHEMA_ID;
@@ -335,4 +432,27 @@ export async function isHostBridgeAuthorizationValid(
   }
   const masterToken = await readHostBridgeMasterToken();
   return masterToken.ok && timingSafeEqualString(token, masterToken.token);
+}
+
+export async function isHostBridgeRequestAuthorizationValid(
+  headers: Record<string, string>,
+  expectedToken = getHostBridgeToken(),
+) {
+  const authorization = String(headers.authorization || "").trim();
+  const token = authorization.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length).trim()
+    : "";
+  if (!isHostBridgeTaskCredential(token))
+    return isHostBridgeAuthorizationValid(headers, expectedToken);
+  const scope = String(headers["x-zotero-bridge-scope"] || "").trim();
+  if (!scope) return false;
+  try {
+    return isHostBridgeTaskCredentialBound(
+      token,
+      JSON.parse(scope),
+      expectedToken,
+    );
+  } catch {
+    return false;
+  }
 }

@@ -125,7 +125,7 @@ function skillQualityGoals(skill: SkillContract): string {
       "topic intent 必须把 seed 转成稳定 topic identity：标题、别名、定义、纳入/排除范围都要能指导 resolver。",
       "target resolution 必须基于完整 Host topic inventory：materialized duplicate 优先取消，同一身份的 active Planned Topic 优先复用，仅在两者均不存在时新建。",
       "resolver proposal 要可复现、边界清楚；runtime 负责执行 `synthesis resolver resolve`、citation metrics 和 filtered artifact export，LLM 不手写 resolver result。",
-      "远程 SkillRunner profile 下 filtered artifact export 可能返回 bridge-download；按 runtime 写出的 `runtime/payloads/paper-artifacts-export-delivery.json` 执行 downloadCommand/unpackHint 后再继续。",
+      "runtime 通过任务连接读取材料。远程导出由当前阶段自动下载并校验，恢复时查询同一导出操作。",
       "paper triage 必须保持 paper-local，为每篇 resolved paper 给出 relevance、core_digest 和 caveats；文献内在质量只读取 manifest 固化的 literature_quality，不提前写跨文献综合。",
     ],
     "update-topic-synthesis-prepare": [
@@ -165,7 +165,7 @@ function llmRuntimeBoundary(skill: SkillContract): {
       runtime: [
         "初始化 SQLite 和 stage state。",
         "执行 resolver cascade：`synthesis resolver resolve`、citation metrics、filtered artifact export。",
-        "远程 Host Bridge export 返回 bridge-download 时，写出 `runtime/payloads/paper-artifacts-export-delivery.json` 并要求 agent 执行 downloadCommand/unpackHint。",
+        "按 manifest 核对远程导出的论文、材料状态和正文摘要，校验通过后登记本地路径。",
         "校验 create topic context、resolver proposal 和 paper triage payload。",
         "生成 cross-paper context、external-literature context、source evidence index 和 prepare handoff。",
       ],
@@ -180,7 +180,7 @@ function llmRuntimeBoundary(skill: SkillContract): {
         "初始化或校验 SQLite 和 stage state。",
         "执行 update preflight：get-context digest/audit、baseline resolver resolve 和 audit report 生成。",
         "校验 resolver proposal 只新增内容，并执行 updated resolver cascade：`synthesis resolver resolve`、citation metrics、filtered artifact export。",
-        "远程 Host Bridge export 返回 bridge-download 时，写出 `runtime/payloads/paper-artifacts-export-delivery.json` 并要求 agent 执行 downloadCommand/unpackHint。",
+        "按 manifest 核对远程导出的论文、材料状态和正文摘要，校验通过后登记本地路径。",
         "校验 paper triage payload，合并已保存 triage 和新增 triage。",
         "生成 cross-paper context、external-literature context、source evidence index 和 prepare handoff。",
       ],
@@ -775,6 +775,10 @@ async function renderSkillPackage(
   const targetRoot = path.join(outRoot, skill.id);
   await fs.rm(targetRoot, { recursive: true, force: true });
   await fs.mkdir(path.join(targetRoot, "scripts"), { recursive: true });
+  await fs.copyFile(
+    path.join(SUITE_ROOT, "../shared/host_rest.py"),
+    path.join(targetRoot, "scripts/host_rest.py"),
+  );
   await fs.mkdir(path.join(targetRoot, "assets", "schemas"), {
     recursive: true,
   });

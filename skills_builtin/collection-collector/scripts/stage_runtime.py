@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
-import shutil
 import sqlite3
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+
+from host_rest import call_host, host_health
 
 
 SKILL_ID = "collection-collector"
@@ -19,10 +18,6 @@ BATCH_SIZE = 20
 INCLUSION_THRESHOLD = 0.65
 PAPER_REF_RE = re.compile(r"^([1-9][0-9]*):([A-Za-z0-9]+)$")
 EXCLUDED_ITEM_TYPES = {"attachment", "note", "annotation"}
-
-
-class HostUnavailableError(RuntimeError):
-    pass
 
 
 class TargetCollectionNotFoundError(RuntimeError):
@@ -219,43 +214,6 @@ def normalize_input(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def bridge_executable(run_root: Path) -> Path:
-    configured = clean(os.environ.get("ZOTERO_BRIDGE_BIN"))
-    candidates: list[Path] = [Path(configured)] if configured else []
-    bridge_dir = run_root / ".zotero-bridge/bin"
-    if os.name == "nt":
-        candidates.extend(
-            [
-                bridge_dir / "zotero-bridge.cmd",
-                bridge_dir / "zotero-bridge.exe",
-            ]
-        )
-    else:
-        candidates.append(bridge_dir / "zotero-bridge")
-    located = shutil.which("zotero-bridge")
-    if located:
-        candidates.append(Path(located))
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate.resolve()
-    raise HostUnavailableError("zotero-bridge executable is unavailable")
-
-
-def unwrap_bridge(value: Any) -> Any:
-    current = value
-    for _ in range(3):
-        if not isinstance(current, dict):
-            break
-        if "data" in current and isinstance(current["data"], (dict, list)):
-            current = current["data"]
-            continue
-        if "result" in current and isinstance(current["result"], (dict, list)):
-            current = current["result"]
-            continue
-        break
-    return current
-
-
 def run_bridge(
     conn: sqlite3.Connection,
     run_root: Path,
@@ -263,40 +221,36 @@ def run_bridge(
     args: list[str],
     payload: dict[str, Any] | None = None,
 ) -> Any:
-    executable = bridge_executable(run_root)
-    command = [str(executable), *args]
-    request = {"command": command, "payload": payload or {}}
-    query = None
-    if payload is not None:
-        command.extend(["--query", "-"])
-        query = json.dumps(payload, ensure_ascii=False)
-    completed = subprocess.run(
-        command,
-        cwd=run_root,
-        capture_output=True,
-        encoding="utf-8",
-        input=query,
-        check=False,
-    )
-    if completed.returncode != 0:
-        message = clean(completed.stderr) or clean(completed.stdout) or f"{operation} failed"
-        try:
-            failure = json.loads(message)
-        except json.JSONDecodeError:
-            failure = {}
-        error = failure.get("error", {}) if isinstance(failure, dict) else {}
-        if isinstance(error, dict) and error.get("code") == "collection_not_found":
-            raise TargetCollectionNotFoundError(message)
-        raise RuntimeError(message)
+    capabilities = {
+        "collection-items": "library.list_items",
+        "library-snapshot": "library.sync_snapshot",
+        "topic-list": "topics.list",
+        "topic-context": "topics.get_context",
+        "item-detail": "library.get_item_detail",
+    }
+    request_payload = payload or {}
+    if operation == "item-detail":
+        request_payload = {
+            "libraryId": int(args[args.index("--library-id") + 1]),
+            "key": args[args.index("--key") + 1],
+        }
+    capability = capabilities.get(operation)
     try:
-        response = json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"{operation} returned invalid JSON") from error
+        response = (
+            host_health()
+            if operation == "bridge-status"
+            else call_host(capability, request_payload, run_root=run_root)
+        )
+    except Exception as error:
+        message = clean(error)
+        if getattr(error, "code", None) == "collection_not_found" or "collection_not_found" in message:
+            raise TargetCollectionNotFoundError(message) from error
+        raise
     conn.execute(
         "INSERT INTO action_receipts(operation, request_json, response_json, created_at) VALUES (?, ?, ?, ?)",
         (
             operation,
-            json.dumps(request, ensure_ascii=False),
+            json.dumps({"capability": capability, "payload": request_payload}, ensure_ascii=False),
             json.dumps(response, ensure_ascii=False),
             utc_now(),
         ),
@@ -304,7 +258,7 @@ def run_bridge(
     conn.commit()
     receipt_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     write_json(run_root / f"runtime/host/{receipt_id:04d}-{operation}.json", response)
-    return unwrap_bridge(response)
+    return response
 
 
 def rows_from_page(value: Any, keys: Iterable[str]) -> list[dict[str, Any]]:
@@ -336,20 +290,36 @@ def page_bridge(
     row_keys: Iterable[str],
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    seen_cursors: set[str] = set()
+    seen_rows: set[str] = set()
     cursor: str | None = None
     for _ in range(10000):
         payload = {**base_payload, "limit": 100}
         if cursor is not None:
             payload["cursor"] = cursor
         page = run_bridge(conn, run_root, operation, args, payload)
-        rows.extend(rows_from_page(page, row_keys))
+        if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool):
+            raise RuntimeError(f"{operation} returned a malformed page")
+        page_rows = next((page.get(key) for key in row_keys if isinstance(page.get(key), list)), None)
+        if page_rows is None or page.get("returned", len(page_rows)) != len(page_rows):
+            raise RuntimeError(f"{operation} returned an inconsistent page")
+        identities = [json.dumps(row, ensure_ascii=False, sort_keys=True) for row in page_rows]
+        if seen_rows.intersection(identities) or len(set(identities)) != len(identities):
+            raise RuntimeError(f"{operation} repeated rows across pages")
+        seen_rows.update(identities)
         has_more, next_cursor = page_cursor(page)
+        if has_more and (
+            not isinstance(next_cursor, str)
+            or not next_cursor
+            or next_cursor in seen_cursors
+        ):
+            raise RuntimeError(
+                f"{operation} reported a missing or repeated cursor"
+            )
+        rows.extend(row for row in page_rows if isinstance(row, dict))
         if not has_more:
             break
-        if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
-            raise RuntimeError(
-                f"{operation} reported more pages without a usable cursor"
-            )
+        seen_cursors.add(next_cursor)
         cursor = next_cursor
     else:
         raise RuntimeError(f"{operation} exceeded pagination guard")
@@ -363,17 +333,64 @@ def snapshot_bridge(
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     payload: dict[str, Any] = {"libraryId": library_id, "batchSize": 500}
-    for _ in range(10000):
+    snapshot_id: str | None = None
+    cursors: set[str] = set()
+    refs: set[str] = set()
+    for batch_index in range(10000):
         page = run_bridge(
             conn, run_root, "library-snapshot", ["library", "snapshot"], payload
         )
-        rows.extend(rows_from_page(page, ("items",)))
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            raise RuntimeError("library-snapshot returned a malformed page")
+        page_snapshot_id = clean(page.get("snapshotId"))
+        if (
+            page.get("schema") != "zotero-agents.library-full-index.v1"
+            or page_snapshot_id == ""
+            or (snapshot_id is not None and page_snapshot_id != snapshot_id)
+            or page.get("libraryId") != library_id
+            or page.get("scope") != "top-level-regular"
+            or page.get("order") != "stable_identity"
+            or page.get("batchSize") != payload["batchSize"]
+            or page.get("batchIndex") != batch_index
+            or page.get("returned") != len(page["items"])
+            or page.get("deliveredBatches") != batch_index + 1
+            or page.get("deliveredItems") != len(rows) + len(page["items"])
+            or not isinstance(page.get("hasMore"), bool)
+        ):
+            raise RuntimeError("library-snapshot page basis or progress changed")
+        snapshot_id = page_snapshot_id
+        page_refs = [paper_ref_from_row(row, library_id) for row in page["items"] if isinstance(row, dict)]
+        if len(page_refs) != len(page["items"]) or any(not ref for ref in page_refs):
+            raise RuntimeError("library-snapshot returned an invalid item identity")
+        if refs.intersection(page_refs) or len(set(page_refs)) != len(page_refs):
+            raise RuntimeError("library-snapshot repeated items across batches")
+        refs.update(page_refs)
         has_more, cursor = page_cursor(page)
+        if page.get("outcome") == "active":
+            if not has_more or not isinstance(cursor, str) or not cursor or cursor in cursors or "completionEvidence" in page:
+                raise RuntimeError("library-snapshot continuation is inconsistent")
+            cursors.add(cursor)
+        elif page.get("outcome") == "completed":
+            evidence = page.get("completionEvidence")
+            if (
+                has_more
+                or cursor is not None
+                or not isinstance(evidence, dict)
+                or evidence.get("snapshotId") != snapshot_id
+                or evidence.get("schema") != page.get("schema")
+                or evidence.get("libraryId") != library_id
+                or evidence.get("scope") != page.get("scope")
+                or evidence.get("order") != page.get("order")
+                or evidence.get("totalItems") != page.get("deliveredItems")
+                or evidence.get("totalBatches") != page.get("deliveredBatches")
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", clean(evidence.get("contentDigest")))
+            ):
+                raise RuntimeError("library-snapshot completion evidence is inconsistent")
+        else:
+            raise RuntimeError("library-snapshot returned an unknown outcome")
+        rows.extend(page["items"])
         if not has_more:
             break
-        snapshot_id = clean(page.get("snapshotId")) if isinstance(page, dict) else ""
-        if not snapshot_id or cursor is None:
-            raise RuntimeError("library-snapshot returned incomplete continuation state")
         payload = {
             "libraryId": library_id,
             "batchSize": 500,
@@ -472,9 +489,23 @@ def run_stage_10(conn: sqlite3.Connection, run_root: Path) -> dict[str, Any]:
 
     inventory_rows = snapshot_bridge(conn, run_root, library_id)
     existing_refs = {
-        paper_ref_from_row(row, library_id) for row in collection_rows
+        paper_ref_from_row(row, library_id)
+        for row in collection_rows
+        if item_type(row).lower() not in EXCLUDED_ITEM_TYPES
     }
     existing_refs.discard("")
+    snapshot_existing_refs = {
+        paper_ref_from_row(row, library_id)
+        for row in inventory_rows
+        if any(
+            isinstance(ref, dict)
+            and int(ref.get("libraryId", 0) or 0) == library_id
+            and clean(ref.get("key")) == collection_key
+            for ref in row.get("collectionRefs", [])
+        )
+    }
+    if existing_refs != snapshot_existing_refs:
+        raise RuntimeError("collection membership changed between Host reads")
     conn.execute("DELETE FROM inventory")
     for row in inventory_rows:
         paper_ref = paper_ref_from_row(row, library_id)

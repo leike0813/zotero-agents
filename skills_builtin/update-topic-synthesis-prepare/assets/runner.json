@@ -1,7 +1,7 @@
 {
   "id": "update-topic-synthesis-prepare",
   "name": "🔄 Update Topic Synthesis Preparation",
-  "description": "Prepare the context for update topic synthesis workflow. Use this skill when user wants to update an existing topic. DO NOT invoke unless you can access to the Zotero library through zotero-bridge CLI.",
+  "description": "Prepare the context for updating a synthesis topic. Use this skill when the user wants to update a topic and the run has Zotero Host access.",
   "version": "0.1.0",
   "execution_modes": ["auto"],
   "max_attempt": 12,

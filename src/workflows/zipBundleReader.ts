@@ -5,16 +5,17 @@ import {
   ensureRuntimeDirectoryStrict,
   readRuntimeTextFileStrict,
   reserveRuntimeTemporaryDirectory,
-  setRuntimeFilePermissions,
   toRuntimeNativeFsPath,
   type RuntimeTemporaryDirectory,
 } from "../modules/runtimePersistence";
 import { normalizeNativeLocalPath } from "../utils/path";
 import {
-  readWorkflowZipEntryNames,
+  inspectOpenGeckoWorkflowZip,
+  inspectWorkflowZip,
+  verifyExtractedWorkflowFile,
   withCompatibleWorkflowZipSource,
-  WORKFLOW_ARCHIVE_LIMITS,
 } from "./archive";
+import { reserveRuntimeTransferSpace } from "../modules/runtimeFileTransfer";
 
 function hasZoteroZipRuntime() {
   const runtime = globalThis as {
@@ -74,6 +75,9 @@ function absoluteOrdinaryPath(pathRaw: string) {
 export class ZipBundleReader {
   private extractedDirPromise: Promise<string> | null = null;
   private extractedDirScope: RuntimeTemporaryDirectory | null = null;
+  private extractionSpace: Awaited<
+    ReturnType<typeof reserveRuntimeTransferSpace>
+  > | null = null;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
 
@@ -81,23 +85,38 @@ export class ZipBundleReader {
     try {
       await scope.cleanup();
     } finally {
+      this.extractionSpace?.release();
+      this.extractionSpace = null;
       scope.release();
     }
   }
 
   constructor(private readonly bundlePath: string) {}
 
-  private async reserveExtractionDirectory(entryNames: string[]) {
+  private async reserveExtractionDirectory(
+    entryNames: string[],
+    expandedBytes: number,
+  ) {
     const scope = await reserveRuntimeTemporaryDirectory({
       category: "workflow-bundle-extract",
       relativePaths: extractionRelativePaths(entryNames),
     });
-    if (this.disposed) {
+    try {
+      scope.path = absoluteOrdinaryPath(scope.path);
+      const reservation = await reserveRuntimeTransferSpace(
+        scope.path,
+        expandedBytes + 65536 * (entryNames.length + 1),
+      );
+      if (this.disposed) {
+        reservation.release();
+        throw new Error("Zip bundle reader is disposed");
+      }
+      this.extractionSpace = reservation;
+      return scope;
+    } catch (error) {
       await this.cleanupExtraction(scope).catch(() => undefined);
-      throw new Error("Zip bundle reader is disposed");
+      throw error;
     }
-    scope.path = absoluteOrdinaryPath(scope.path);
-    return scope;
   }
 
   private async ensureExtractedDirInZotero() {
@@ -124,59 +143,21 @@ export class ZipBundleReader {
           zipReader.open(
             runtime.Zotero.File.pathToFile(toRuntimeNativeFsPath(sourcePath)),
           );
-          const entries = zipReader.findEntries(null);
-          const entryNames: string[] = [];
-          let totalBytes = 0;
-          while (entries.hasMore()) {
-            const rawEntryName = entries.getNext();
-            const entryName = String(
-              typeof rawEntryName === "string"
-                ? rawEntryName
-                : (rawEntryName as { data?: string })?.data || rawEntryName,
-            );
-            if (!entryName) {
-              continue;
-            }
-            const segments = safeZipEntrySegments(entryName);
-            entryNames.push(entryName);
-            if (entryNames.length > WORKFLOW_ARCHIVE_LIMITS.entries) {
-              throw new Error("Workflow bundle contains too many entries");
-            }
-            if (
-              entryName.length > WORKFLOW_ARCHIVE_LIMITS.entryNameLength ||
-              segments.length > WORKFLOW_ARCHIVE_LIMITS.depth
-            ) {
-              throw new Error(
-                `Workflow bundle entry path exceeds limits: ${entryName}`,
-              );
-            }
-            if (!entryName.endsWith("/")) {
-              const entryBytes = Number(
-                zipReader.getEntry(entryName)?.realSize,
-              );
-              if (
-                !Number.isSafeInteger(entryBytes) ||
-                entryBytes < 0 ||
-                entryBytes > WORKFLOW_ARCHIVE_LIMITS.entryBytes
-              ) {
-                throw new Error(
-                  `Workflow bundle entry size exceeds limits: ${entryName}`,
-                );
-              }
-              totalBytes += entryBytes;
-              if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
-                throw new Error("Workflow bundle total size exceeds limits");
-              }
-            }
-          }
-
-          scope = await this.reserveExtractionDirectory(entryNames);
+          const inspection = await inspectOpenGeckoWorkflowZip(zipReader);
+          const entryNames = inspection.relativePaths.map((entry) =>
+            entry.kind === "directory" ? entry.path + "/" : entry.path,
+          );
+          scope = await this.reserveExtractionDirectory(
+            entryNames,
+            inspection.totalUncompressedBytes,
+          );
           const extractedDir = scope.path;
           recordLeakProbeTempArtifactForTests({
             kind: "zip-extracted-dir",
             path: extractedDir,
           });
-          for (const entryName of entryNames) {
+          for (const entry of inspection.entries) {
+            const entryName = entry.directory ? entry.name + "/" : entry.name;
             const segments = safeZipEntrySegments(entryName);
             const targetPath = joinPath(extractedDir, ...segments);
             if (entryName.endsWith("/")) {
@@ -189,11 +170,15 @@ export class ZipBundleReader {
                 joinPath(extractedDir, ...parentSegments),
               );
             }
-            zipReader.extract(
+            await zipReader.extract(
               entryName,
               runtime.Zotero.File.pathToFile(toRuntimeNativeFsPath(targetPath)),
             );
-            await setRuntimeFilePermissions(targetPath, 0o600);
+            const size = await verifyExtractedWorkflowFile(
+              targetPath,
+              entry.uncompressedSize,
+            );
+            await this.extractionSpace?.consumed(size);
           }
           this.extractedDirScope = scope;
           scope = null;
@@ -218,8 +203,14 @@ export class ZipBundleReader {
         async (sourcePath) => {
           let scope: RuntimeTemporaryDirectory | null = null;
           try {
-            const entries = await readWorkflowZipEntryNames(sourcePath);
-            scope = await this.reserveExtractionDirectory(entries);
+            const inspection = await inspectWorkflowZip(sourcePath);
+            const entries = inspection.relativePaths.map((entry) =>
+              entry.kind === "directory" ? entry.path + "/" : entry.path,
+            );
+            scope = await this.reserveExtractionDirectory(
+              entries,
+              inspection.totalUncompressedBytes,
+            );
             const tmpDir = scope.path;
             recordLeakProbeTempArtifactForTests({
               kind: "zip-extracted-dir",
@@ -259,11 +250,21 @@ export class ZipBundleReader {
                 `Failed to extract workflow bundle: ${result.stderr || result.outcome}`,
               );
             }
+            for (const entry of inspection.entries) {
+              if (entry.directory) continue;
+              const target = joinPath(tmpDir, ...entry.name.split("/"));
+              const size = await verifyExtractedWorkflowFile(
+                target,
+                entry.uncompressedSize,
+              );
+              await this.extractionSpace?.consumed(size);
+            }
             this.extractedDirScope = scope;
             scope = null;
             return tmpDir;
           } catch (error) {
-            if (scope) await this.cleanupExtraction(scope).catch(() => undefined);
+            if (scope)
+              await this.cleanupExtraction(scope).catch(() => undefined);
             throw error;
           }
         },
