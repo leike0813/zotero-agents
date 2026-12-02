@@ -2653,6 +2653,100 @@ function bindPrefEvents() {
     });
   }
 
+  const clientType = doc.querySelector<HTMLSelectElement>(
+    "#workflow-client-type",
+  );
+  const connections = doc.querySelector<HTMLSelectElement>(
+    "#workflow-client-connections",
+  );
+  const createConnection = doc.querySelector<XUL.Button>(
+    "#workflow-client-create",
+  );
+  const revokeConnection = doc.querySelector<XUL.Button>(
+    "#workflow-client-revoke",
+  );
+  if (connections && clientType && createConnection && revokeConnection) {
+    const refreshConnections = async () => {
+      const { listHostBridgeExternalCredentials } =
+        await import("./hostBridge/server/hostBridgeAuth");
+      connections.replaceChildren(
+        ...listHostBridgeExternalCredentials().map(({ id, label }) => {
+          const option = doc.createElementNS(
+            "http://www.w3.org/1999/xhtml",
+            "option",
+          );
+          option.setAttribute("value", id);
+          option.textContent = label + " · " + id.slice(-8);
+          return option;
+        }),
+      );
+      revokeConnection.disabled = !connections.value;
+    };
+    void refreshConnections();
+    bindXulButtonActivation(createConnection, () => {
+      void (async () => {
+        createConnection.disabled = true;
+        const {
+          issueHostBridgeExternalCredential,
+          revokeHostBridgeExternalCredential,
+        } = await import("./hostBridge/server/hostBridgeAuth");
+        let id: string | undefined;
+        try {
+          const { ensureHostBridgeServer } =
+            await import("./hostBridge/server/hostBridgeServer");
+          const { ensureZoteroMcpServer } =
+            await import("./hostBridge/mcp/zoteroMcpServer");
+          const server = await ensureHostBridgeServer();
+          const descriptor = await ensureZoteroMcpServer({
+            hostBridgeStatus: server,
+          });
+          const label = clientType.value;
+          const credential = await issueHostBridgeExternalCredential(label);
+          id = credential.id;
+          const connection = {
+            url: descriptor.url,
+            headers: { Authorization: "Bearer " + credential.token },
+          };
+          const profile =
+            label === "Hermes"
+              ? { mcp_servers: { zotero: connection } }
+              : {
+                  mcp: {
+                    zotero: { type: "remote", ...connection, enabled: true },
+                  },
+                };
+          await prefPaneWindow!.navigator.clipboard.writeText(
+            JSON.stringify(profile, null, 2),
+          );
+          renderHostBridgeOperationNotice({
+            ok: true,
+            message: getPrefText(
+              "pref-workflow-client-copied",
+              "Connection configuration copied.",
+            ),
+          });
+        } catch (error) {
+          if (id) revokeHostBridgeExternalCredential(id);
+          renderHostBridgeOperationNotice({
+            ok: false,
+            message: String(error),
+          });
+        } finally {
+          createConnection.disabled = false;
+          await refreshConnections();
+        }
+      })();
+    });
+    bindXulButtonActivation(revokeConnection, () => {
+      void import("./hostBridge/server/hostBridgeAuth").then(
+        ({ revokeHostBridgeExternalCredential }) => {
+          revokeHostBridgeExternalCredential(connections.value);
+          return refreshConnections();
+        },
+      );
+    });
+  }
+
   if (hostBridgeCopyRemoteProfileButton) {
     hostBridgeCopyRemoteProfileButton.addEventListener("command", () => {
       void (async () => {

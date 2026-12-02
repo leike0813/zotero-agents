@@ -48,6 +48,7 @@ declare namespace _ZoteroTypes {
       "hostBridgeMasterTokenMasked": string;
       "hostBridgeMasterTokenUpdatedAt": string;
       "hostBridgeTaskCredentialsJson": string;
+      "hostBridgeExternalCredentialsJson": string;
       "hostBridgeMasterTokenKeyMaterial": string;
       "hostBridgeDisableWriteApproval": boolean;
       "hostBridgeCli.installPrompt.dismissedIdentity": string;

@@ -3,7 +3,9 @@ import {
   getHostBridgeMasterTokenStatus,
   isHostBridgeRequestAuthorizationValid,
   isHostBridgeTaskCredential,
+  isHostBridgeExternalCredential,
   readHostBridgeMasterToken,
+  readHostBridgeBearer,
   redactHostBridgeToken,
   rotateHostBridgeMasterToken as rotateStoredHostBridgeMasterToken,
   rotateHostBridgeToken as rotateStoredHostBridgeToken,
@@ -168,6 +170,7 @@ import {
 } from "../workflow/hostBridgeWorkflowFiles";
 import { matchHostBridgeSynthesisRoute } from "./routes/hostBridgeSynthesisRoutes";
 import { resolveHostBridgeExecutionOwner } from "./hostBridgeExecutionOwner";
+import { workflowExecutionRoutePrefix } from "../workflow/hostBridgeWorkflowExecutionProjection";
 
 export { redactHostBridgeToken };
 
@@ -954,6 +957,7 @@ async function handleHttpRequestImpl(
     return handleZoteroMcpHostAccessRequest(
       request,
       getHostBridgeServerStatus(),
+      parseConnectionModeHeader(request, transportContext),
     );
   }
 
@@ -998,9 +1002,29 @@ async function handleHttpRequestImpl(
     );
   }
 
-  const bearer = String(request.headers.authorization || "")
-    .replace(/^Bearer\s+/, "")
-    .trim();
+  const bearer = readHostBridgeBearer(request.headers);
+  if (
+    (isHostBridgeExternalCredential(bearer) || bearer.startsWith("zbrw1.")) &&
+    !(
+      request.path.startsWith(workflowExecutionRoutePrefix) ||
+      request.path.startsWith(workflowFilePrefix) ||
+      (isHostBridgeExternalCredential(bearer) &&
+        request.path === "/bridge/v2/workflows/agent-run") ||
+      (request.method === "GET" &&
+        (request.path.startsWith("/bridge/v2/files/") ||
+          request.path.startsWith("/bridge/v2/operations/")))
+    )
+  ) {
+    return response(
+      403,
+      "Forbidden",
+      hostBridgeError(
+        "permission_denied",
+        "Connection is limited to assigned workflows",
+        "auth",
+      ),
+    );
+  }
   if (isHostBridgeTaskCredential(bearer)) {
     const scopedRoute =
       request.path === "/bridge/v2/call" ||
@@ -1008,7 +1032,8 @@ async function handleHttpRequestImpl(
       request.path === "/bridge/v2/context/selection" ||
       request.path.startsWith("/bridge/v2/operations/") ||
       request.path.startsWith("/bridge/v2/files/") ||
-      request.path.startsWith(workflowFilePrefix);
+      request.path.startsWith(workflowFilePrefix) ||
+      request.path.startsWith(workflowExecutionRoutePrefix);
     if (!scopedRoute) {
       return response(
         403,
@@ -1066,7 +1091,9 @@ async function handleHttpRequestImpl(
     const prefix = "/bridge/v2/operations/";
     const operationId =
       safeDecodeURIComponent(request.path.slice(prefix.length)) || "";
-    const taskCredential = isHostBridgeTaskCredential(bearer);
+    const taskCredential =
+      isHostBridgeTaskCredential(bearer) ||
+      isHostBridgeExternalCredential(bearer);
     let taskExecutionOwner = "";
     if (taskCredential) {
       try {

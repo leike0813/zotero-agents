@@ -409,6 +409,7 @@ async function readJsonFile(path: string) {
 }
 
 async function writeProxySkill(args: {
+  workflowExecutionRef?: string;
   entry: AcpSharedSkillCatalogEntry;
   targetDir: string;
   workspaceDir: string;
@@ -426,7 +427,13 @@ async function writeProxySkill(args: {
     skillRoot: args.entry.catalogSkillRoot,
     skillMdContent: original,
   });
-  const patch = await buildPatchBlock(args);
+  const patch = args.workflowExecutionRef
+    ? {
+        headerPatchBlock: await buildResourceMappingSection(args),
+        footerPatchBlock: "",
+        outputContractDetails: "",
+      }
+    : await buildPatchBlock(args);
   const content = insertAcpSkillProxyPatchBlock({
     rewrittenSkillMd: rewrite.content,
     headerPatchBlock: patch.headerPatchBlock,
@@ -485,6 +492,7 @@ async function appendFeedbackPatchToSnapshotSkill(args: {
 }
 
 export async function materializeAcpThinProxySkills(args: {
+  workflowExecutionRef?: string;
   catalog: AcpSharedSkillCatalog;
   requestedSkillId: string;
   injectionPlan: AcpSkillInjectionPlan;
@@ -522,6 +530,7 @@ export async function materializeAcpThinProxySkills(args: {
         });
       } else {
         const proxy = await writeProxySkill({
+          workflowExecutionRef: args.workflowExecutionRef,
           entry,
           targetDir,
           workspaceDir: args.workspaceDir,

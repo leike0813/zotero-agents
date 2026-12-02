@@ -1,5 +1,6 @@
 import { getLoadedWorkflowSourceById } from "../../workflow/catalog/workflowRuntime";
 import { resolveWorkflowUpload } from "./hostBridgeWorkflowFiles";
+import { trustedAcpExecutionOwner } from "../server/hostBridgeExecutionOwner";
 import { getVisibleLoadedWorkflowEntries } from "../../workflow/catalog/workflowVisibility";
 import {
   listActiveWorkflowTaskSummaries,
@@ -19,6 +20,7 @@ import {
 import { canWorkflowRunWithoutSelection } from "../../../workflows/triggerPolicy";
 import {
   getHostBridgeApprovalRequirement,
+  requestHostBridgePermission,
   requestHostBridgePermissionForRequirement,
   type HostBridgePermissionDecision,
   type HostBridgePermissionScope,
@@ -42,6 +44,7 @@ import { scanPluginSkillRegistry } from "../../workflow/catalog/pluginSkillRegis
 import {
   openWorkflowAgentExecution,
   getWorkflowExecutionReceiptForRecovery,
+  getWorkflowExecutionBundleForConsumer,
   type WorkflowExecutionReceipt,
 } from "../../workflowExecution/workflowAgentExecution";
 import {
@@ -71,12 +74,14 @@ import {
 } from "../../selectionContext";
 import {
   buildHostBridgeWorkflowAgentRunHandoff,
+  buildOutputContract,
   prepareHostBridgeWorkflowAgentRunHandoff,
   type HostBridgeWorkflowAgentRunApplyStatus,
   type HostBridgeWorkflowAgentRunResult,
 } from "./hostBridgeWorkflowAgentRun";
 import {
   acquireHostBridgeAgentRunApplyLease,
+  claimPerStepWorkflowDelivery,
   resolveAcceptedAgentBatchStep,
   abandonHostBridgeAgentRunRecord,
   createHostBridgeAgentRunRecord,
@@ -1527,10 +1532,24 @@ function buildAgentRunPreparedRequests(args: {
 export async function buildHostBridgeWorkflowAgentRun(args: {
   payload: HostBridgeWorkflowAgentRunRequest;
   getExecutionOwner: () => Promise<string>;
+  approveExternalAssignment?: boolean;
 }): Promise<HostBridgeWorkflowAgentRunResult> {
   const { plan, workflow } = await prepareHostBridgeWorkflowAgentRun(
     args.payload,
   );
+  if (args.approveExternalAssignment) {
+    await requestHostBridgePermission({
+      action: "workflow.submit",
+      title: "Assign workflow to external connection",
+      summary: localizeWorkflowLabel(workflow),
+      detail: JSON.stringify({
+        workflowId: workflow.manifest.id,
+        selection: plan.selection,
+      }),
+      source: "host-bridge-cli",
+    });
+    await args.getExecutionOwner();
+  }
   const selectionContext = await buildSelectionContext(
     selectionRefsForSelection(plan.selection),
   );
@@ -1810,13 +1829,13 @@ async function applyManagedAgentBundle(
   const warnings: string[] = [];
   const runResult = {
     status: "succeeded",
-    requestId: prepared.agentRequestId,
+    requestId: prepared.managedAcp?.requestId ?? prepared.agentRequestId,
     resultJsonPath: prepared.resultJsonPath,
     resultArtifactBasePath: `result/${prepared.namespace}`,
     workspaceDir: path,
     bundleDir: path,
     responseJson: {
-      provider: "agent-run",
+      provider: prepared.managedAcp ? "acp" : "agent-run",
       namespace: prepared.namespace,
       resultJsonPath: prepared.resultJsonPath,
     },
@@ -1894,6 +1913,267 @@ async function prepareAgentSubmission(
     await bundle.dispose();
     throw error;
   }
+}
+
+export function openAssignedWorkflowExecution(
+  executionRef: string,
+  caller: {
+    getExecutionOwner: () => Promise<string>;
+    scope?: HostBridgePermissionScope | null;
+  },
+) {
+  const runId = executionRef.split("/")[0];
+  let assigned: HostBridgeAgentRunPreparedRequest;
+  let workflow: LoadedWorkflow;
+  let staged = false;
+  return openWorkflowAgentExecution({
+    executionRef,
+    get retainForConsumer() {
+      return !!assigned?.managedAcp;
+    },
+    authorize: async (action) => {
+      const owner = await caller.getExecutionOwner();
+      const record =
+        getHostBridgeAgentRunRecord(runId) ??
+        getExpiredHostBridgeAgentRunRecord(runId);
+      if (!record)
+        throw codedAgentApplyError(
+          "agent_run_not_found",
+          "Execution unavailable",
+        );
+      assertExecutionOwner(record, owner);
+      const prepared = record.requests.find(
+        (request) => request.executionRef === executionRef,
+      );
+      if (!prepared?.definitionBinding)
+        throw codedAgentApplyError(
+          "unknown_request",
+          "Unknown assigned attempt",
+        );
+      assigned = prepared;
+      const receipt = getWorkflowExecutionReceiptForRecovery(executionRef);
+      if (action !== "get_submission") {
+        if (
+          record.state !== "prepared" ||
+          (action === "acquire" && receipt && receipt.nextAction !== "revise")
+        ) {
+          throw codedAgentApplyError("conflict", "Execution is closed");
+        }
+        workflow = await requireBoundWorkflow(record, prepared);
+        if (action === "apply" && !prepared.managedAcp) {
+          const selectionContext = await buildSelectionContext(
+            selectionRefsForSelection(record.selection),
+          );
+          const status = await evaluateAgentRunApplyStatus({
+            workflow,
+            selectionContext,
+          });
+          if (!status.allowed)
+            throw codedAgentApplyError("apply_not_allowed", status.message);
+        }
+        assertExecutionOwner(record, await caller.getExecutionOwner());
+        const live = getHostBridgeAgentRunRecord(runId);
+        if (live?.state !== "prepared")
+          throw codedAgentApplyError(
+            "conflict",
+            "Assignment is no longer active",
+          );
+        if (
+          (action === "report_failure" ||
+            (action === "submit_result" && staged)) &&
+          !live.perStepDelivery &&
+          !claimPerStepWorkflowDelivery(runId)
+        )
+          throw codedAgentApplyError(
+            "conflict",
+            "Assignment is already in use",
+          );
+      }
+      const request = requestRecord(prepared.request);
+      const contract = buildOutputContract(
+        prepared,
+        runId,
+        record.inputFiles || [],
+      );
+      return {
+        executionRef,
+        workflowId: record.workflowId,
+        stepId: prepared.definitionBinding.stepId,
+        skillId: prepared.skillId,
+        input: request.input,
+        parameter: request.parameter,
+        outputSchema: prepared.definitionBinding.outputSchema,
+        expectedArtifacts: prepared.definitionBinding.expectedArtifacts,
+        resultJsonPath: prepared.resultJsonPath,
+        namespace: prepared.namespace,
+        fileChannel: contract.fileChannel,
+      };
+    },
+    prepare: async (result: unknown) => {
+      const agentRequestId = assigned.agentRequestId;
+      const bundle = await prepareAgentSubmission(
+        isObject(result) &&
+          result.kind === "managed_file" &&
+          typeof result.fileId === "string"
+          ? {
+              agentRequestId,
+              bundle: { kind: "managed_file", fileId: result.fileId },
+            }
+          : { agentRequestId, result },
+        assigned,
+      );
+      const prior = getWorkflowExecutionReceiptForRecovery(executionRef);
+      if (!assigned.managedAcp && (!prior || prior.nextAction === "revise")) {
+        try {
+          await requestAgentRunApplyPermission({
+            workflow,
+            resultCount: 1,
+            scope: caller.scope,
+          });
+        } catch (error) {
+          await bundle.dispose();
+          throw error;
+        }
+      }
+      staged = true;
+      return {
+        identity: bundle.identity,
+        resource: { kind: "managed-bundle" as const, path: bundle.path },
+        discard: bundle.dispose,
+      };
+    },
+    verifyAccepted: (resource, identity) =>
+      verifyWorkflowSubmissionBundle(
+        resource.path,
+        assigned.resultJsonPath,
+        identity,
+      ),
+    apply: (resource) =>
+      assigned.managedAcp?.effect === "step-output"
+        ? Promise.resolve({
+            status: "succeeded" as const,
+            evidence: { effect: "step-output" },
+          })
+        : applyManagedAgentBundle(resource.path, workflow, assigned),
+  });
+}
+
+export async function prepareManagedAcpWorkflowExecution(args: {
+  requestId: string;
+  workflow: LoadedWorkflow;
+  request: unknown;
+  selectionContext: SelectionContext;
+  stepId?: string;
+  aggregateChild: boolean;
+}) {
+  const preparedRequests = buildAgentRunPreparedRequests({
+    workflow: args.workflow,
+    requests: [args.request],
+  });
+  const handoff = await prepareHostBridgeWorkflowAgentRunHandoff({
+    selectionContext: args.selectionContext,
+    preparedRequests,
+  });
+  const inputFiles = await bindWorkflowInputFiles(handoff.bundleFiles);
+  const [prepared] = handoff.preparedRequests;
+  prepared.managedAcp = {
+    requestId: args.requestId,
+    stepId: args.stepId,
+    effect: args.stepId || args.aggregateChild ? "step-output" : "workflow",
+  };
+  prepared.definitionBinding = await buildWorkflowExecutionBinding(
+    args.workflow,
+    prepared,
+    inputFiles,
+  );
+  const refs = args.selectionContext.items.map((item) => item.ref);
+  const record = createHostBridgeAgentRunRecord({
+    executionOwner: await trustedAcpExecutionOwner(args.requestId),
+    workflowId: args.workflow.manifest.id,
+    selection: refs.length ? { kind: "items", items: refs } : { kind: "none" },
+    inputFiles,
+    requests: [prepared],
+  });
+  return record.requests[0].executionRef!;
+}
+
+export async function prepareRecoveredAcpSequenceExecution(
+  previousRef: string,
+  previousRequestId: string,
+  requestId: string,
+  stepId: string,
+  request: unknown,
+) {
+  const previous =
+    getHostBridgeAgentRunRecord(previousRef.split("/")[0]) ??
+    getExpiredHostBridgeAgentRunRecord(previousRef.split("/")[0]);
+  const assignment = previous?.requests.find(
+    (r) =>
+      r.executionRef === previousRef &&
+      r.managedAcp?.requestId === previousRequestId,
+  );
+  if (
+    !previous ||
+    !assignment ||
+    getWorkflowExecutionReceiptForRecovery(previousRef)?.status !== "succeeded"
+  )
+    throw codedAgentApplyError(
+      "conflict",
+      "Recovered sequence has no successful preceding assignment",
+    );
+  const workflow = await requireBoundWorkflow(previous, assignment);
+  const selectionContext = await buildSelectionContext(
+    selectionRefsForSelection(previous.selection),
+  );
+  return prepareManagedAcpWorkflowExecution({
+    workflow,
+    selectionContext,
+    requestId,
+    stepId,
+    request,
+    aggregateChild: false,
+  });
+}
+
+export async function readManagedWorkflowExecutionResult(
+  executionRef: string,
+  requestId: string,
+) {
+  const runId = executionRef.split("/")[0];
+  const record =
+    getHostBridgeAgentRunRecord(runId) ??
+    getExpiredHostBridgeAgentRunRecord(runId);
+  const prepared = record?.requests.find(
+    (r) =>
+      r.executionRef === executionRef && r.managedAcp?.requestId === requestId,
+  );
+  if (!prepared)
+    throw codedAgentApplyError(
+      "permission_denied",
+      "Workflow execution is not assigned to this ACP request",
+    );
+  let bundleDir = await getWorkflowExecutionBundleForConsumer(executionRef);
+  let receipt = getWorkflowExecutionReceiptForRecovery(executionRef);
+  if (receipt?.status === "accepted" && receipt.nextAction === "wait") {
+    const execution = openAssignedWorkflowExecution(executionRef, {
+      getExecutionOwner: () => trustedAcpExecutionOwner(requestId),
+    });
+    receipt = await execution.resumeAccepted();
+    bundleDir = await getWorkflowExecutionBundleForConsumer(executionRef);
+  }
+  if (!bundleDir) return { receipt };
+  const resultJson = await readRequiredBundleJson({
+    bundleReader: createDirectoryBundleReader(bundleDir),
+    entryPath: prepared.resultJsonPath,
+    errorCode: "invalid_bundle",
+  });
+  return {
+    receipt,
+    resultJson,
+    bundleDir,
+    resultJsonPath: prepared.resultJsonPath,
+    effect: prepared.managedAcp!.effect,
+  };
 }
 
 async function runAcceptedAgentBatch(

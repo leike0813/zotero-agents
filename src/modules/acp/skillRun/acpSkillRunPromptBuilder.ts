@@ -10,7 +10,19 @@ import {
 import type { AcpSkillRunnerWorkspace } from "./acpSkillRunnerWorkspace";
 import { writeRuntimeTextFile } from "../../runtimePersistence";
 
+export function workflowExecutionInstructions(executionRef: string) {
+  return [
+    "Call workflow_execution_acquire with executionRef " +
+      JSON.stringify(executionRef) +
+      " before starting the assigned Skill.",
+    "Use its bound inputs, parameters, output schema and file channel. Submit business JSON with workflow_execution_submit_result. For artifacts, upload the complete bundle and submit its managed file handle.",
+    "If submission is interrupted, call workflow_execution_get_submission on the same reference. Follow the receipt nextAction. Complete only on succeeded, revise only when authorized, and report execution failures with workflow_execution_report_failure.",
+    "The Host receipt confirms delivery. In interactive mode, to request user input return __SKILL_DONE__ false with a message and ui_hints object.",
+  ].join("\n");
+}
+
 type RunPromptContext = {
+  workflowExecutionRef?: string;
   skillId: string;
   workspace: AcpSkillRunnerWorkspace;
   backend: BackendInstance;
@@ -226,6 +238,18 @@ function renderSimpleEntrypointTemplate(args: {
 export async function materializeAcpRunExecutionInstructions(args: {
   context: RunPromptContext;
 }) {
+  if (args.context.workflowExecutionRef) {
+    const path = joinPath(
+      args.context.workspace.workspaceDir,
+      resolveInstructionFilename(args.context.agentFamily),
+    );
+    await writeRuntimeTextFile(
+      path,
+      workflowExecutionInstructions(args.context.workflowExecutionRef) +
+        renderHermesSkillList(args.context),
+    );
+    return path;
+  }
   const template = await loadAcpSkillPatchTemplate(
     ACP_SKILL_PATCH_TEMPLATES_BY_MODULE.run_execution_instructions,
   );
@@ -301,6 +325,9 @@ export async function buildAcpSkillRunPrompt(args: {
   return [
     resolveSkillInvokeLine(args.context.agentFamily, args.context.skillId),
     body,
+    ...(args.context.workflowExecutionRef
+      ? [workflowExecutionInstructions(args.context.workflowExecutionRef)]
+      : []),
     "",
     "ACP run context:",
     `- Run workspace: ${toPortablePath(args.context.workspace.workspaceDir)}`,

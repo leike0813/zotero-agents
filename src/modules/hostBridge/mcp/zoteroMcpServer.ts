@@ -1,10 +1,14 @@
 import type { AcpMcpHealthSnapshot } from "../../acpTypes";
 import {
   getHostBridgeToken,
-  isHostBridgeAuthorizationValid,
+  isHostBridgeRequestAuthorizationValid,
+  isHostBridgeTaskCredential,
+  isHostBridgeExternalCredential,
   redactHostBridgeToken,
+  readHostBridgeBearer,
 } from "../server/hostBridgeAuth";
 import { parseHostBridgePermissionScope } from "../permissions/hostBridgePermissionManager";
+import { resolveHostBridgeExecutionOwner } from "../server/hostBridgeExecutionOwner";
 import {
   acquisitionScopeFromPermission,
   type AcquisitionScope,
@@ -923,7 +927,10 @@ function preparedResponseToRawString(response: PreparedMemoryHttpResponse) {
 }
 
 async function isAuthorized(request: HttpRequest) {
-  return isHostBridgeAuthorizationValid(request.headers, getHostBridgeToken());
+  return isHostBridgeRequestAuthorizationValid(
+    request.headers,
+    getHostBridgeToken(),
+  );
 }
 
 function isOriginAllowed(request: HttpRequest) {
@@ -1661,6 +1668,10 @@ async function runMcpJsonRpcWithMetrics(
   externalSignal?: CancellationSignal,
   mcpScope: ZoteroMcpScope = "operator",
   acquisitionScope?: AcquisitionScope,
+  options: Pick<
+    ZoteroMcpHandlerOptions,
+    "workflowExecution" | "executionToolsOnly" | "connectionMode"
+  > = {},
 ): Promise<{
   response: unknown;
   inflightAtAccept: number;
@@ -1720,6 +1731,7 @@ async function runMcpJsonRpcWithMetrics(
         });
       }
       const response = await handleZoteroMcpJsonRpc(payload, {
+        ...options,
         mcpScope,
         acquisitionScope,
         control: requestControl.control,
@@ -1910,6 +1922,7 @@ async function runMcpJsonRpcWithMetrics(
 async function handleHttpRequest(
   request: HttpRequest,
   requestId = createMcpRequestId(),
+  connectionMode: "local" | "remote" = "local",
 ): Promise<PreparedMemoryHttpResponse> {
   if (!isZoteroMcpServerEnabled()) {
     const responseBody = {
@@ -2101,12 +2114,29 @@ async function handleHttpRequest(
       error: "parse_error",
     });
   }
+  const bearer = readHostBridgeBearer(request.headers);
+  const narrow =
+    isHostBridgeExternalCredential(bearer) ||
+    isHostBridgeTaskCredential(bearer);
   const result = await runMcpJsonRpcWithMetrics(
     payload,
     requestId,
     request.signal,
     mcpScope,
     acquisitionScopeFromPermission(parseMcpPermissionScopeHeader(request)),
+    {
+      connectionMode,
+      executionToolsOnly: narrow,
+      workflowExecution: {
+        getExecutionOwner: () =>
+          resolveHostBridgeExecutionOwner({
+            headers: request.headers,
+            expectedToken: getHostBridgeToken(),
+            connectionMode,
+          }),
+        scope: parseMcpPermissionScopeHeader(request),
+      },
+    },
   );
   const response = result.response;
   if (!response) {
@@ -2422,13 +2452,14 @@ export async function shutdownZoteroMcpServer() {
 export async function handleZoteroMcpHostAccessRequest(
   request: HttpRequest,
   hostBridgeStatus: HostBridgeStatusSnapshot,
+  connectionMode: "local" | "remote" = "local",
 ) {
   if (isZoteroMcpServerEnabled() && state.status !== "running") {
     await ensureZoteroMcpServer({ hostBridgeStatus });
   } else if (isZoteroMcpServerEnabled()) {
     syncMcpRouteStateFromHostBridge(hostBridgeStatus);
   }
-  return handleHttpRequest(request);
+  return handleHttpRequest(request, undefined, connectionMode);
 }
 
 export function resetZoteroMcpServerForTests() {

@@ -3,7 +3,7 @@
   "cli": {
     "version": "0.5.2-dev.7",
     "buildFingerprint": "dc6ba403f7ed627427117a98242508225b9cedbc80980728a87260d4702ea354",
-    "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
+    "commandCatalogChecksum": "affd6cfb75a6b61adc02b94587d2e7f36c1d01fa0a96edf2ad6a1cf47205563c"
   },
   "surfaces": [
     {
@@ -57,8 +57,8 @@
   "files": [
     {
       "path": "zotero-bridge-cli/assets/agent-surface.json",
-      "bytes": 2284478,
-      "sha256": "9a4f4b465dbc60aba06060ac7042c44a42f883690a375c4ff62610e1ab12737d"
+      "bytes": 2309162,
+      "sha256": "6fce5f232399f0921dce2ae90fc1fcb9b41eb59fd41bd7de6bee02a7a289abb1"
     },
     {
       "path": "zotero-bridge-cli/assets/output.schema.json",
@@ -77,8 +77,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/command-catalog.md",
-      "bytes": 47079,
-      "sha256": "cacb86ec12da0a5549a33b0eb5fdac7b458f6147d21d2c9f83d9d6654765503f"
+      "bytes": 47706,
+      "sha256": "9d9b5951de0046234b833558ee78e8940ebfd2f989b9f5247888aa63e75f9e23"
     },
     {
       "path": "zotero-bridge-cli/references/commands/acquisition/activate.md",
@@ -742,8 +742,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/workflow/agent-run.md",
-      "bytes": 18494,
-      "sha256": "07d2dbc7a8e466eb24d52e5da4b51f3fe7adb90da974c392a80dd48baf8e3341"
+      "bytes": 19268,
+      "sha256": "2062f5e9f8c7efc4f3cd874b7e12d9713f9c71503f2e288bc280afb891e488e7"
     },
     {
       "path": "zotero-bridge-cli/references/commands/workflow/defaults.md",
@@ -754,6 +754,26 @@
       "path": "zotero-bridge-cli/references/commands/workflow/describe.md",
       "bytes": 12189,
       "sha256": "ba95040c500d263bc12eb5fb1c2592d79c43fd99a35abc3f7df23572bc78a9e2"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/workflow/execution/acquire.md",
+      "bytes": 13547,
+      "sha256": "36aa5d190f5e23674c4a1534a2bcdb38f231df7e0cbb4f6896426911131fa575"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/workflow/execution/get-submission.md",
+      "bytes": 11964,
+      "sha256": "324b073dc92a87f4778ca341b1d98c7c24a74f35cd6609ebaec0dfc9f9aae1ed"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/workflow/execution/report-failure.md",
+      "bytes": 13705,
+      "sha256": "069eaede611c68415b191ede01678c7c618942d6603486dd8c69da0fd7302fca"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/workflow/execution/submit-result.md",
+      "bytes": 13185,
+      "sha256": "b23ba24a35b87d7f1a2ced32666e3b1df74f59eb8b88d1c855ae49984a088592"
     },
     {
       "path": "zotero-bridge-cli/references/commands/workflow/list.md",
@@ -812,8 +832,8 @@
     },
     {
       "path": "zotero-bridge-cli/SKILL.md",
-      "bytes": 53738,
-      "sha256": "d2d84d7d12bfb822032cf419c3e4077a59b0626f2a8fd703c891555b939ff2cd"
+      "bytes": 54563,
+      "sha256": "9acb8eda9c7703d39e998f1a3b2527202832efbc4cbe5d7958a848bcb86f5eb7"
     },
     {
       "path": "zotero-library-agent/agents/openai.yaml",
@@ -842,8 +862,8 @@
     },
     {
       "path": "zotero-library-agent/SKILL.md",
-      "bytes": 18060,
-      "sha256": "3f5d6764bbf63a4060181a4f1115e128be282cc7a10ff13f6c805dda7665fcf6"
+      "bytes": 18466,
+      "sha256": "5bf40fec628fc8a53b0d32d8366d98b29b2d350664c807301b30d3b6b416f8b9"
     },
     {
       "path": "zotero-library-curation/assets/output.schema.json",
@@ -946,5 +966,5 @@
       "sha256": "80856d3847f4bb62b41f0384394bc3cfc59691c8490b2b2a683aaa1b42ae4136"
     }
   ],
-  "aggregateSha256": "6ad2bd93e4821b34a3710ba519a21f0e82d70a89862fbf42dd184b4a12cbf778"
+  "aggregateSha256": "3358b461b830649e84fdf69f7fc9e2008c3d884a156fd8ff3838ff3efa869a56"
 }

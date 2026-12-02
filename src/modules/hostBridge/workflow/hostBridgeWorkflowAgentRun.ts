@@ -253,10 +253,16 @@ async function projectAgentRunRequest(args: {
   >();
   const requestValue = args.request.request as {
     kind?: string;
+    input?: Record<string, unknown>;
     upload_files?: Array<{ path: string }>;
     steps?: Array<{ input?: Record<string, unknown>; binary_from?: string }>;
   };
   const inputFiles = [...(requestValue.upload_files || [])];
+  if (requestValue.kind === "acp.skill.run.v1") {
+    inputFiles.push(
+      ...buildSkillRunnerUploadMapping(requestValue.input || {}).upload_files,
+    );
+  }
   for (const step of requestValue.steps || []) {
     if (requestValue.kind === "skillrunner.sequence.v1") {
       inputFiles.push(
@@ -517,7 +523,7 @@ function requestViews(
   }));
 }
 
-function buildOutputContract(
+export function buildOutputContract(
   request: HostBridgeAgentRunPreparedRequest,
   runId: string,
   files: HostBridgeWorkflowAgentRunBundleFile[],

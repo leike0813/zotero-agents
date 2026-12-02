@@ -1,5 +1,10 @@
 import type { HostHttpRequest } from "../hostHttpRequestReader";
 import {
+  executeWorkflowExecutionTool,
+  workflowExecutionRoutePrefix,
+} from "../../workflow/hostBridgeWorkflowExecutionProjection";
+import { isHostBridgeExternalCredential, readHostBridgeBearer } from "../hostBridgeAuth";
+import {
   parseHostHttpJsonBody,
   safeDecodeHostHttpPath,
 } from "../hostHttpRequestReader";
@@ -284,6 +289,7 @@ function agentRunApplyErrorResponse(
     (error as { details?: Record<string, unknown> | undefined })?.details ||
     undefined;
   const statusByCode: Record<string, number> = {
+    capability_not_found: 404,
     invalid_agent_run_apply_request: 400,
     invalid_request: 400,
     permission_denied: 403,
@@ -484,6 +490,41 @@ export function matchHostBridgeWorkflowActivityRoute(
     handle,
   });
 
+  if (path.startsWith(workflowExecutionRoutePrefix)) {
+    return read(async () => {
+      if (request.method !== "POST")
+        return methodNotAllowed(
+          context,
+          "Execution operations require POST",
+          "POST",
+        );
+      let input: unknown;
+      try {
+        input = parseHostHttpJsonBody(request.body);
+      } catch {
+        return agentRunApplyErrorResponse(context, {
+          code: "invalid_request",
+          message: "Expected a JSON object",
+        });
+      }
+      try {
+        const result = await executeWorkflowExecutionTool(
+          "workflow_execution_" +
+            path.slice(workflowExecutionRoutePrefix.length),
+          input,
+          {
+            getExecutionOwner: context.getExecutionOwner,
+            scope: context.getPermissionScope(),
+          },
+        );
+        return context.respond(200, "OK", hostBridgeOk(result));
+      } catch (error) {
+        if (error instanceof HostBridgePermissionError)
+          return context.permissionErrorResponse(error);
+        return agentRunApplyErrorResponse(context, error);
+      }
+    });
+  }
   if (path === "/bridge/v2/workflows")
     return read(() => handleListWorkflows(request, context));
   if (path === "/bridge/v2/workflows/describe")
@@ -1346,6 +1387,9 @@ async function handleAgentRunWorkflow(
     const result = await buildHostBridgeWorkflowAgentRun({
       payload,
       getExecutionOwner: context.getExecutionOwner,
+      approveExternalAssignment: isHostBridgeExternalCredential(
+        readHostBridgeBearer(request.headers),
+      ),
     });
     const { requests, ...boundedResult } = result;
     return context.respond(
@@ -1354,12 +1398,17 @@ async function handleAgentRunWorkflow(
       hostBridgeOk({
         ...boundedResult,
         requestCount: requests.length,
+        executionRefs: requests
+          .slice(0, 25)
+          .map((request) => request.executionRef),
         bundleInspectCommand:
           "zotero-bridge workflow agent-bundle inspect --bundle " +
           result.bundle.file.displayName,
       }),
     );
   } catch (error) {
+    if (error instanceof HostBridgePermissionError)
+      return context.permissionErrorResponse(error);
     const executionOwnerResponse = executionOwnerErrorResponse(context, error);
     if (executionOwnerResponse) return executionOwnerResponse;
     const code = (error as { code?: string }).code;

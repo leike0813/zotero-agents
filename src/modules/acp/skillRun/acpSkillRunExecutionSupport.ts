@@ -501,6 +501,7 @@ export async function buildRunPrompt(args: {
   const { context } = args;
   const basePrompt = await buildAcpSkillRunPrompt({
     context: {
+      workflowExecutionRef: context.workflowExecutionRef,
       skillId: context.request.skill_id,
       workspace: context.workspace,
       backend: context.backend,
@@ -635,6 +636,7 @@ function resolveZoteroHostAccessRequirement(args: {
 }
 
 export async function prepareAcpSkillRunHostBridgeCli(args: {
+  workflowExecutionRef?: string;
   requestId: string;
   workspaceDir: string;
   request: AcpSkillRunRequestV1;
@@ -654,10 +656,12 @@ export async function prepareAcpSkillRunHostBridgeCli(args: {
       autoApproveWrites?: boolean;
       acquisition?: boolean;
     }) => materializeHostBridgeCliRunInjection(input));
-  const hostBridgeCliInjection = zoteroHostAccess.required
+  const needsBridge = zoteroHostAccess.required || !!args.workflowExecutionRef;
+  const hostBridgeCliInjection = needsBridge
     ? await hostBridgeCliInjectionFactory({
         workspaceDir: args.workspaceDir,
         requestId: args.requestId,
+        executionOnly: !zoteroHostAccess.required,
         autoApproveWrites: zoteroHostAccess.autoApproveWrites,
         acquisition: zoteroHostAccess.acquisition,
       })
@@ -665,7 +669,7 @@ export async function prepareAcpSkillRunHostBridgeCli(args: {
   const hostBridgeCliState = summarizeHostBridgeCliRunInjection(
     hostBridgeCliInjection,
   );
-  const backend = zoteroHostAccess.required
+  const backend = needsBridge
     ? applyHostBridgeCliEnvToBackend({
         backend: args.backend,
         injection: hostBridgeCliInjection,
@@ -677,27 +681,34 @@ export async function prepareAcpSkillRunHostBridgeCli(args: {
     hostBridgeCliInjection,
     hostBridgeCliState,
     zoteroHostAccess,
-    event: {
-      stage: zoteroHostAccess.required
-        ? hostBridgeCliInjection.available
-          ? "host-bridge-cli-ready"
-          : "host-bridge-cli-unavailable"
-        : "zotero-host-access-disabled",
-      message: zoteroHostAccess.required
-        ? hostBridgeCliInjection.available
-          ? "Host Bridge CLI injection prepared."
-          : "Host Bridge CLI is unavailable for this run; MCP fallback is disabled by default."
-        : "Zotero host access is disabled for this run.",
-      level: zoteroHostAccess.required
-        ? hostBridgeCliInjection.available
-          ? ("info" as const)
-          : ("warn" as const)
-        : ("info" as const),
-      details: {
-        ...hostBridgeCliState,
-        zoteroHostAccess,
-      },
-    },
+    event: args.workflowExecutionRef
+      ? {
+          stage: "workflow-execution-access",
+          message: "Prepared scoped access for workflow delivery.",
+          level: "info" as const,
+          details: hostBridgeCliState,
+        }
+      : {
+          stage: zoteroHostAccess.required
+            ? hostBridgeCliInjection.available
+              ? "host-bridge-cli-ready"
+              : "host-bridge-cli-unavailable"
+            : "zotero-host-access-disabled",
+          message: zoteroHostAccess.required
+            ? hostBridgeCliInjection.available
+              ? "Host Bridge CLI injection prepared."
+              : "Host Bridge CLI is unavailable for this run; MCP fallback is disabled by default."
+            : "Zotero host access is disabled for this run.",
+          level: zoteroHostAccess.required
+            ? hostBridgeCliInjection.available
+              ? ("info" as const)
+              : ("warn" as const)
+            : ("info" as const),
+          details: {
+            ...hostBridgeCliState,
+            zoteroHostAccess,
+          },
+        },
   };
 }
 

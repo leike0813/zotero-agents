@@ -166,6 +166,9 @@ function parseProviderResult(
   if (status === "succeeded") {
     return {
       status,
+      workflowExecutionRef:
+        normalizeString(raw.workflowExecutionRef) || undefined,
+      bundleDir: normalizeString(raw.bundleDir) || undefined,
       requestId,
       fetchType,
       resultJson: raw.resultJson,
@@ -225,6 +228,8 @@ function cloneProviderResult(result: ProviderExecutionResult) {
   if (result.status === "succeeded") {
     return {
       status: "succeeded",
+      workflowExecutionRef: result.workflowExecutionRef,
+      bundleDir: result.bundleDir,
       requestId: result.requestId,
       fetchType: result.fetchType,
       resultJson: result.resultJson,

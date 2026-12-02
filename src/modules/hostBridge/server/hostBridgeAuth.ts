@@ -48,8 +48,10 @@ export async function issueHostBridgeTaskCredential(
   scope: unknown,
   _endpoint: string,
   key = getHostBridgeToken(),
+  executionOnly = false,
 ) {
-  const token = "zbrt1." + generateHostBridgeToken();
+  const token =
+    (executionOnly ? "zbrw1." : "zbrt1.") + generateHostBridgeToken();
   const [digest, record] = await Promise.all([
     credentialDigest(token),
     taskScopeBinding(scope, key),
@@ -83,7 +85,51 @@ export function revokeHostBridgeTaskCredentialsForOwner(
 }
 
 export function isHostBridgeTaskCredential(token: string) {
-  return /^zbrt1\.[0-9a-f]{48}$/.test(token);
+  return /^zbr[tw]1\.[0-9a-f]{48}$/.test(token);
+}
+
+function externalCredentials(): Record<string, string> {
+  const saved = JSON.parse(
+    String(getPref("hostBridgeExternalCredentialsJson") || "{}"),
+  );
+  if (!saved || typeof saved !== "object" || Array.isArray(saved))
+    throw new Error("Invalid external connection store");
+  return saved;
+}
+
+export function isHostBridgeExternalCredential(token: string) {
+  return /^zbre1\.[0-9a-f]{48}$/.test(token);
+}
+
+export async function issueHostBridgeExternalCredential(label: string) {
+  if (!label.trim() || label.length > 128)
+    throw new Error("Expected a connection name");
+  const token = "zbre1." + generateHostBridgeToken();
+  const id = await credentialDigest(token);
+  setPref(
+    "hostBridgeExternalCredentialsJson",
+    JSON.stringify({ ...externalCredentials(), [id]: label.trim() }),
+  );
+  return { id, token };
+}
+
+export function listHostBridgeExternalCredentials() {
+  return Object.entries(externalCredentials()).map(([id, label]) => ({
+    id,
+    label,
+  }));
+}
+
+export function revokeHostBridgeExternalCredential(id: string) {
+  const saved = externalCredentials();
+  delete saved[id];
+  setPref("hostBridgeExternalCredentialsJson", JSON.stringify(saved));
+}
+
+export async function isHostBridgeExternalCredentialValid(token: string) {
+  if (!isHostBridgeExternalCredential(token)) return false;
+  const id = await credentialDigest(token);
+  return Object.hasOwn(externalCredentials(), id);
 }
 
 export async function isHostBridgeTaskCredentialBound(
@@ -414,16 +460,19 @@ export function rotateHostBridgeToken() {
   };
 }
 
+export function readHostBridgeBearer(headers: Record<string, string>) {
+  const authorization = String(headers.authorization || "").trim();
+  const prefix = "Bearer ";
+  return authorization.startsWith(prefix)
+    ? authorization.slice(prefix.length).trim()
+    : "";
+}
+
 export async function isHostBridgeAuthorizationValid(
   headers: Record<string, string>,
   expectedToken = getHostBridgeToken(),
 ) {
-  const authorization = String(headers.authorization || "").trim();
-  const prefix = "Bearer ";
-  if (!authorization.startsWith(prefix)) {
-    return false;
-  }
-  const token = authorization.slice(prefix.length).trim();
+  const token = readHostBridgeBearer(headers);
   if (!token) {
     return false;
   }
@@ -438,10 +487,12 @@ export async function isHostBridgeRequestAuthorizationValid(
   headers: Record<string, string>,
   expectedToken = getHostBridgeToken(),
 ) {
-  const authorization = String(headers.authorization || "").trim();
-  const token = authorization.startsWith("Bearer ")
-    ? authorization.slice("Bearer ".length).trim()
-    : "";
+  const token = readHostBridgeBearer(headers);
+  if (isHostBridgeExternalCredential(token))
+    return (
+      !headers["x-zotero-bridge-scope"] &&
+      isHostBridgeExternalCredentialValid(token)
+    );
   if (!isHostBridgeTaskCredential(token))
     return isHostBridgeAuthorizationValid(headers, expectedToken);
   const scope = String(headers["x-zotero-bridge-scope"] || "").trim();

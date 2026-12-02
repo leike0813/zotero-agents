@@ -349,6 +349,35 @@ export function runWorkflowExecutionSeam(
   const dispatchWithAcquisition: typeof executeWithProvider = async (
     dispatch,
   ) => {
+    if (
+      dispatch.backend.type === ACP_BACKEND_TYPE &&
+      [ACP_SKILL_RUN_REQUEST_KIND, "skillrunner.job.v1"].includes(
+        dispatch.requestKind,
+      )
+    ) {
+      const context = dispatch.orchestrationContext;
+      const index = args.prepared.requests.indexOf(dispatch.request);
+      return resolved.executeWithProvider({
+        ...dispatch,
+        orchestrationContext: {
+          ...context,
+          prepareWorkflowExecution: async (requestId) => {
+            const { prepareManagedAcpWorkflowExecution } =
+              await import("../hostBridge/workflow/hostBridgeWorkflowControl");
+            return prepareManagedAcpWorkflowExecution({
+              requestId,
+              workflow: args.prepared.workflow,
+              request: dispatch.request,
+              selectionContext: args.prepared.unit.selectionContext,
+              stepId: context?.sequenceStepId,
+              aggregateChild: !!args.prepared.preflight?.aggregates.some(
+                (aggregate) => aggregate.requestIndexes.includes(index),
+              ),
+            });
+          },
+        },
+      });
+    }
     if (dispatch.backend.type !== "skillrunner") {
       return resolved.executeWithProvider(dispatch);
     }

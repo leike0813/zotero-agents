@@ -53,6 +53,7 @@ export type ProviderProgressEvent =
     };
 
 export type ProviderOrchestrationContext = {
+  prepareWorkflowExecution?: (requestId: string) => Promise<string>;
   workflowId?: string;
   workflowLabel?: string;
   workflowRunId?: string;

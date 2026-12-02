@@ -404,6 +404,7 @@
                     "skillRunId",
                     "agentRunId",
                     "agentRequestId",
+        "executionRef",
                     "permissionRequestId",
                     "eventId",
                     "fileId",

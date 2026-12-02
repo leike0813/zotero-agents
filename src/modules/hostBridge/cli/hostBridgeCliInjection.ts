@@ -53,6 +53,7 @@ export type HostBridgeCliRunInjection = {
 };
 
 type MaterializeArgs = {
+  executionOnly?: boolean;
   acquisition?: boolean;
   workspaceDir: string;
   requestId: string;
@@ -250,7 +251,12 @@ export async function materializeHostBridgeCliRunInjection(
   };
   try {
     if (taskRestAvailable) {
-      taskToken = await issueHostBridgeTaskCredential(scope, endpoint, token);
+      taskToken = await issueHostBridgeTaskCredential(
+        scope,
+        endpoint,
+        token,
+        args.executionOnly,
+      );
     }
     await writeRuntimeTextFile(
       profilePath,

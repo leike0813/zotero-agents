@@ -44,6 +44,11 @@ export type HostBridgeAgentRunPreparedRequest = {
   bundlePath: string;
   request: unknown;
   definitionBinding?: WorkflowExecutionBinding;
+  managedAcp?: {
+    requestId: string;
+    stepId?: string;
+    effect: "workflow" | "step-output";
+  };
   executionRef?: string;
 };
 
@@ -84,6 +89,7 @@ export type HostBridgeAgentRunRecord = {
   retentionExpiresAt: string;
   requests: HostBridgeAgentRunPreparedRequest[];
   executionOwner?: string;
+  perStepDelivery?: boolean;
   inputFiles?: Array<{
     sourcePath: string;
     bundlePath: string;
@@ -350,7 +356,16 @@ export function acquireHostBridgeAgentRunApplyLease(agentRunId: string) {
   return transition({
     agentRunId,
     expectedStates: ["prepared"],
-    mutate: (record) => ({ ...record, state: "preflighting" }),
+    mutate: (record) =>
+      record.perStepDelivery ? null : { ...record, state: "preflighting" },
+  });
+}
+
+export function claimPerStepWorkflowDelivery(agentRunId: string) {
+  return transition({
+    agentRunId,
+    expectedStates: ["prepared"],
+    mutate: (record) => ({ ...record, perStepDelivery: true }),
   });
 }
 

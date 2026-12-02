@@ -338,6 +338,7 @@ export type AcpSkillRunRecord = {
   sharedSkillCatalogPath?: string;
   proxySkillCount?: number;
   proxySkillRoots?: string[];
+  workflowExecutionRef?: string;
   requestedSkillId?: string;
   requestedSkillProxyPath?: string;
   primarySkillDir?: string;
@@ -1222,6 +1223,7 @@ export function upsertAcpSkillRun(update: {
   sharedSkillCatalogPath?: string;
   proxySkillCount?: number;
   proxySkillRoots?: string[];
+  workflowExecutionRef?: string;
   requestedSkillId?: string;
   requestedSkillProxyPath?: string;
   primarySkillDir?: string;
@@ -1387,6 +1389,7 @@ export function upsertAcpSkillRun(update: {
   }
   assignString("agentFamily", update.agentFamily);
   assignString("sharedSkillCatalogPath", update.sharedSkillCatalogPath);
+  assignString("workflowExecutionRef", update.workflowExecutionRef);
   assignString("requestedSkillId", update.requestedSkillId);
   assignString("requestedSkillProxyPath", update.requestedSkillProxyPath);
   assignString("primarySkillDir", update.primarySkillDir);
