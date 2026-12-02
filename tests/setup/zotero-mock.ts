@@ -107,6 +107,10 @@ type ZoteroMock = {
   Item: typeof MockItem;
   Items: {
     get: (id: number) => MockItem | undefined;
+    getByLibraryAndKeyAsync: (
+      libraryID: number,
+      key: string,
+    ) => Promise<MockItem | undefined>;
     getByLibraryAndKey: (
       libraryID: number,
       key: string,
@@ -389,6 +393,14 @@ function restoreRuntimeGlobalDescriptors() {
 
 export function resetZoteroMockStateForTests() {
   restoreRuntimeGlobalDescriptors();
+  for (const { prototype, descriptors } of baselineMockPrototypes) {
+    for (const key of Reflect.ownKeys(prototype)) {
+      if (!Object.hasOwn(descriptors, key)) {
+        Reflect.deleteProperty(prototype, key);
+      }
+    }
+    Object.defineProperties(prototype, descriptors);
+  }
   Object.defineProperty(globalThis, "Zotero", {
     value: createZoteroMock(),
     writable: false,
@@ -521,7 +533,17 @@ class MockItem {
   }
 
   isRegularItem() {
-    return !this.isNote() && !this.isAttachment();
+    return (
+      !this.isNote() && !this.isAttachment() && this.itemType !== "annotation"
+    );
+  }
+
+  isFileAttachment() {
+    return this.isAttachment() && this.attachmentLinkMode !== 3;
+  }
+
+  isLinkedFileAttachment() {
+    return this.isAttachment() && this.attachmentLinkMode === 2;
   }
 
   isTopLevelItem() {
@@ -550,12 +572,20 @@ class MockItem {
     return [...this.tags];
   }
 
-  getNotes() {
-    return [...this.notes];
+  getNotes(includeTrashed = false) {
+    if (!this.isRegularItem())
+      throw new Error("getNotes() requires a regular item");
+    return this.notes.filter(
+      (id) => includeTrashed || !itemsById.get(id)?.deleted,
+    );
   }
 
-  getAttachments() {
-    return [...this.attachments];
+  getAttachments(includeTrashed = false) {
+    if (this.isAttachment())
+      throw new Error("getAttachments() cannot be called on attachment items");
+    return this.attachments.filter(
+      (id) => includeTrashed || !itemsById.get(id)?.deleted,
+    );
   }
 
   getAttachmentLinkMode() {
@@ -566,10 +596,16 @@ class MockItem {
     return this.isAttachment() && this.attachmentLinkMode === 4;
   }
 
-  getAnnotations() {
-    return this.children
+  getAnnotations(includeTrashed = false, asIDs = false) {
+    if (!this.isFileAttachment())
+      throw new Error("getAnnotations() requires a file attachment");
+    const annotations = this.children
       .map((id) => itemsById.get(id))
-      .filter((item) => item?.itemType === "annotation");
+      .filter(
+        (item) =>
+          item?.itemType === "annotation" && (includeTrashed || !item.deleted),
+      );
+    return asIDs ? annotations.map((item) => item!.id) : annotations;
   }
 
   getChildren() {
@@ -2779,6 +2815,8 @@ function createZoteroMock(): ZoteroMock {
     Item: MockItem,
     Items: {
       get: (id: number) => itemsById.get(id),
+      getByLibraryAndKeyAsync: async (_libraryID: number, key: string) =>
+        itemsByKey.get(key),
       getByLibraryAndKey: (_libraryID: number, key: string) =>
         itemsByKey.get(key),
       getAll: async (libraryID: number) => {
@@ -3086,6 +3124,17 @@ function createZoteroMock(): ZoteroMock {
 
   return mock;
 }
+
+// Toolkit construction can patch shared prototypes before initialization fails.
+const baselineMockPrototypes = [
+  MockItem,
+  MockCollection,
+  MockSearch,
+  MockFile,
+].map(({ prototype }) => ({
+  prototype,
+  descriptors: Object.getOwnPropertyDescriptors(prototype),
+}));
 
 if (!("Zotero" in globalThis)) {
   Object.defineProperty(globalThis, "Zotero", {

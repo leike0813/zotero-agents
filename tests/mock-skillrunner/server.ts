@@ -1,7 +1,14 @@
 import { validateCreatePayload, validateMultipartHasField } from "./contracts";
+import {
+  SYNTHETIC_AUTHORIZED_FULLTEXT,
+  syntheticAuthorizedFulltextArticleHtml,
+  syntheticAuthorizedFulltextLoginHtml,
+  syntheticAuthorizedFulltextPdf,
+} from "./authorizedFulltextFixture";
 import { randomUUID } from "node:crypto";
 import { joinPath } from "../../src/utils/path";
 import { ZipBundleReader } from "../../src/workflows/zipBundleReader";
+import { createMineruMockRoutes } from "./mineru";
 
 type DynamicImport = (specifier: string) => Promise<any>;
 const dynamicImport: DynamicImport = new Function(
@@ -134,6 +141,8 @@ export async function startMockSkillRunnerServer(args: {
     }
   } catch {
     // keep fallback result template when fixture result JSON is unavailable
+  } finally {
+    await bundleReader.dispose();
   }
   const pollDelayMs = Math.max(0, args.pollDelayMs ?? 50);
   let handshakeDelayMs = Math.max(0, args.handshakeDelayMs ?? 0);
@@ -158,7 +167,16 @@ export async function startMockSkillRunnerServer(args: {
         }
       : args.handshake;
 
-  const server = createServer((req, res) => {
+  let baseUrl = "";
+  const handleMineru = createMineruMockRoutes(() => baseUrl);
+  const server = createServer(async (req, res) => {
+    try {
+      if (await handleMineru(req, res)) return;
+    } catch {
+      res.statusCode = 500;
+      res.end(JSON.stringify({ error: "mineru mock request failed" }));
+      return;
+    }
     const method = req.method || "GET";
     const url = req.url || "/";
     const chunks: Buffer[] = [];
@@ -225,6 +243,35 @@ export async function startMockSkillRunnerServer(args: {
             value: "",
           },
         });
+      }
+
+      if (
+        method === "GET" &&
+        url === SYNTHETIC_AUTHORIZED_FULLTEXT.articlePath
+      ) {
+        res.statusCode = 200;
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.setHeader("cache-control", "no-store");
+        res.end(syntheticAuthorizedFulltextArticleHtml());
+        return;
+      }
+
+      if (method === "GET" && url === SYNTHETIC_AUTHORIZED_FULLTEXT.loginPath) {
+        res.statusCode = 200;
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.setHeader("cache-control", "no-store");
+        res.end(syntheticAuthorizedFulltextLoginHtml());
+        return;
+      }
+
+      if (method === "GET" && url === SYNTHETIC_AUTHORIZED_FULLTEXT.pdfPath) {
+        const pdf = syntheticAuthorizedFulltextPdf();
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/pdf");
+        res.setHeader("content-length", String(pdf.byteLength));
+        res.setHeader("cache-control", "no-store");
+        res.end(Buffer.from(pdf));
+        return;
       }
 
       if (method === "POST" && url === "/__test/jobs") {
@@ -333,6 +380,40 @@ export async function startMockSkillRunnerServer(args: {
         const sealsAfterTool = joined.includes(
           "[system-e2e:tool:submit_skill_result]",
         );
+        const piAcquisitionSequence = joined.match(
+          /\[system-e2e:pi07-acquisition-loop:v1:([A-Za-z0-9-]+)\]/,
+        );
+        const piNoAcquisitionConversation = joined.includes(
+          "[system-e2e:pi08-conversation-no-acquisition:v1]",
+        );
+        const piToolResults = messages
+          .filter((message) => message.role === "tool")
+          .map((message) => {
+            let result: Record<string, unknown> = {};
+            try {
+              const parsed = JSON.parse(textOf(message));
+              if (isObject(parsed)) result = parsed;
+            } catch {
+              // A failed tool result still advances to the explicit failed seal.
+            }
+            return {
+              name: String(
+                message.name ||
+                  toolNames.get(String(message.tool_call_id)) ||
+                  "",
+              ),
+              result,
+            };
+          });
+        const piResult = (name: string) =>
+          [...piToolResults].reverse().find((entry) => entry.name === name)
+            ?.result;
+        const piValue = (name: string) => {
+          const result = piResult(name);
+          return result?.status === "completed" && isObject(result.value)
+            ? result.value
+            : undefined;
+        };
         const slow = joined.includes("[system-e2e:slow]");
         // Capacity measurement marker: hold every response (plain and
         // tool-call alike) for a fixed interval after the headers and before
@@ -362,7 +443,131 @@ export async function startMockSkillRunnerServer(args: {
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
         emit({ role: "assistant", content: "" });
-        if (
+        if (piAcquisitionSequence) {
+          const token = piAcquisitionSequence[1]!;
+          const ingest = piResult("zotero_literature_ingest");
+          const open = piValue("zotero_acquisition_open");
+          const observe = piValue("zotero_acquisition_observe");
+          const download =
+            piValue("zotero_acquisition_get_download") ||
+            piValue("zotero_acquisition_download");
+          const attachment = piResult("zotero_attachment_import");
+          const anyFailed = piToolResults.some(
+            ({ name, result }) =>
+              name !== "submit_skill_result" && result.status !== "completed",
+          );
+          const ingestValue = isObject(ingest?.value)
+            ? (ingest.value as Record<string, unknown>)
+            : undefined;
+          const ingestResult = isObject(ingestValue?.result)
+            ? (ingestValue.result as Record<string, unknown>)
+            : undefined;
+          const parentRef = isObject(ingestResult?.item)
+            ? ((ingestResult.item as Record<string, any>).ref as
+                | { libraryId?: unknown; key?: unknown }
+                | undefined)
+            : undefined;
+          let toolName = "";
+          let argumentsPayload: Record<string, unknown> = {};
+          let sealedOk = false;
+          if (anyFailed || (ingest && !parentRef)) {
+            toolName = "submit_skill_result";
+          } else if (!ingest) {
+            toolName = "zotero_literature_ingest";
+            argumentsPayload = {
+              operation: "literature.ingest",
+              paper: {
+                itemType: "journalArticle",
+                fields: { title: `System E2E Pi Acquisition ${token}` },
+                creators: [],
+                identifiers: { doi: `10.55555/${token}` },
+                landingUrl: `${baseUrl}${SYNTHETIC_AUTHORIZED_FULLTEXT.articlePath}`,
+                attachLandingUrlOnMissingPdf: false,
+              },
+            };
+          } else if (!open) {
+            toolName = "zotero_acquisition_open";
+            argumentsPayload = { parentRef };
+          } else if (!observe || observe.state !== "ready") {
+            toolName = "zotero_acquisition_observe";
+            argumentsPayload = { pageRef: open.pageRef };
+          } else if (!download) {
+            const targets = Array.isArray(observe.targets)
+              ? observe.targets
+              : [];
+            const target = targets.find(
+              (entry) =>
+                isObject(entry) &&
+                /synthetic fulltext pdf/i.test(String(entry.label || "")),
+            );
+            if (isObject(target)) {
+              toolName = "zotero_acquisition_download";
+              argumentsPayload = {
+                pageRef: observe.pageRef,
+                revision: observe.revision,
+                targetRef: target.targetRef,
+                idempotencyKey: `system-e2e-pi-acquisition-${token}`,
+              };
+            } else {
+              toolName = "submit_skill_result";
+            }
+          } else if (download.state !== "ready") {
+            toolName = "zotero_acquisition_get_download";
+            argumentsPayload = { downloadRef: download.downloadRef };
+          } else if (!attachment) {
+            toolName = "zotero_attachment_import";
+            argumentsPayload = {
+              fileId: (download.file as Record<string, unknown>).fileId,
+              placement: { kind: "child", parentRef },
+              targetFilename: `system-e2e-pi-acquisition-${token}.pdf`,
+            };
+          } else if (!piValue("zotero_acquisition_release")) {
+            toolName = "zotero_acquisition_release";
+            argumentsPayload = { sessionRef: open.sessionRef };
+          } else {
+            toolName = "submit_skill_result";
+            sealedOk =
+              attachment.status === "completed" &&
+              piResult("zotero_acquisition_release")?.status === "completed";
+          }
+          if (toolName === "submit_skill_result") {
+            argumentsPayload = {
+              protocolVersion: 1,
+              result: { ok: sealedOk },
+            };
+          }
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: toolName,
+                  arguments: JSON.stringify(argumentsPayload),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (piNoAcquisitionConversation && !hasToolResult) {
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: "zotero_acquisition_open",
+                  arguments: JSON.stringify({
+                    parentRef: { libraryId: 1, key: "NO_GRANT" },
+                  }),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (
           pi04Sequence &&
           pi04Step === 2 &&
           messages.some(
@@ -971,8 +1176,9 @@ export async function startMockSkillRunnerServer(args: {
   if (!address || typeof address === "string") {
     throw new Error("mock server failed to bind");
   }
+  baseUrl = `http://${host}:${address.port}`;
   return {
-    baseUrl: `http://${host}:${address.port}`,
+    baseUrl,
     close: async () => {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => {

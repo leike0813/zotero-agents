@@ -1,4 +1,9 @@
 import { assert } from "chai";
+import { handleZoteroMcpJsonRpc } from "../../src/modules/hostBridge/mcp/zoteroMcpProtocol";
+import {
+  issueAcquisitionGrant,
+  revokeAcquisitionGrant,
+} from "../../src/modules/zoteroHost/zoteroHostAcquisitionAuthority";
 import Ajv2020 from "ajv/dist/2020";
 import {
   configureZoteroMcpServerForTests,
@@ -30,6 +35,76 @@ function parseRawHttpResponse(raw: string) {
 }
 
 describe("MCP Host Bridge capability mirror", function () {
+  it("discovers acquisition only for its live grant without enabling navigation", async function () {
+    const grantId = issueAcquisitionGrant({
+      kind: "acp-skill-run",
+      ownerId: "mcp-acquire",
+      isLive: () => true,
+    });
+    const acquisitionScope = {
+      grantId,
+      kind: "acp-skill-run",
+      ownerId: "mcp-acquire",
+    };
+    const request = {
+      jsonrpc: "2.0",
+      id: "acquisition-tools",
+      method: "tools/list",
+      params: {},
+    };
+    try {
+      const ordinary: any = await handleZoteroMcpJsonRpc(request, {
+        mcpScope: "automated",
+      });
+      assert.notInclude(
+        ordinary.result.tools.map((tool: any) => tool.name),
+        "acquisition.open",
+      );
+      const authorized: any = await handleZoteroMcpJsonRpc(request, {
+        mcpScope: "automated",
+        acquisitionScope,
+      });
+      const names = authorized.result.tools.map((tool: any) => tool.name);
+      assert.include(names, "acquisition.open");
+      assert.notInclude(names, "navigation.open_item");
+      const token = configureZoteroMcpServerForTests({
+        token: "acquisition-http-test",
+      });
+      const throughHttp = parseRawHttpResponse(
+        await handleZoteroMcpHttpRequestForTests({
+          method: "POST",
+          path: "/mcp",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            "X-Zotero-Bridge-Scope": JSON.stringify({
+              kind: "acp-skill-run",
+              requestId: "mcp-acquire",
+              acquisitionGrantId: grantId,
+            }),
+          },
+          body: JSON.stringify(request),
+        }),
+      );
+      assert.equal(throughHttp.status, 200);
+      assert.include(
+        throughHttp.json.result.tools.map((tool: any) => tool.name),
+        "acquisition.open",
+      );
+      revokeAcquisitionGrant(grantId);
+      const ended: any = await handleZoteroMcpJsonRpc(request, {
+        mcpScope: "automated",
+        acquisitionScope,
+      });
+      assert.notInclude(
+        ended.result.tools.map((tool: any) => tool.name),
+        "acquisition.open",
+      );
+    } finally {
+      revokeAcquisitionGrant(grantId);
+    }
+  });
+
   beforeEach(function () {
     resetZoteroMcpServerForTests();
     setPref("mcpServer.enabled", true);
@@ -38,6 +113,7 @@ describe("MCP Host Bridge capability mirror", function () {
   afterEach(function () {
     resetZoteroMcpServerForTests();
     setPref("mcpServer.enabled", true);
+    setPref("hostBridgeDisableWriteApproval", false);
   });
 
   it("lists Host Bridge capability names instead of legacy MCP aliases", async function () {
@@ -270,6 +346,76 @@ describe("MCP Host Bridge capability mirror", function () {
     assert.strictEqual(response.result.structuredContent.retryable, false);
   });
 
+  it("passes only HTTP-classified transient search failures through MCP", async function () {
+    const cases = [
+      {
+        tool: "topics.search",
+        reason: "foreground_search_queue_full",
+        retryable: true,
+      },
+      {
+        tool: "synthesis.search_evidence",
+        reason: "service_not_ready",
+        retryable: true,
+      },
+      {
+        tool: "topics.search",
+        reason: "transport_unavailable",
+        retryable: true,
+      },
+      {
+        tool: "synthesis.search_evidence",
+        reason: "sidecar_health_identity_mismatch",
+        retryable: false,
+      },
+    ];
+    let calls = 0;
+    const client = createSynthesisClientFromPort({
+      async searchTopics() {
+        const failure = cases[calls++]!;
+        throw new SynthesisClientError(
+          "unavailable",
+          "Synthesis search temporarily unavailable",
+          { sidecarReason: failure.reason, retryable: true },
+        );
+      },
+      async searchEvidence() {
+        const failure = cases[calls++]!;
+        throw new SynthesisClientError(
+          "unavailable",
+          "Synthesis search temporarily unavailable",
+          { sidecarReason: failure.reason, retryable: true },
+        );
+      },
+    });
+
+    for (const [index, failure] of cases.entries()) {
+      const response: any = await handleZoteroMcpRequestForTests(
+        {
+          jsonrpc: "2.0",
+          id: `search-retryability-${index}`,
+          method: "tools/call",
+          params: {
+            name: failure.tool,
+            arguments: { query: "graph" },
+          },
+        },
+        { resolveSynthesisClient: () => client },
+      );
+
+      assert.isTrue(response.result.isError);
+      assert.strictEqual(
+        response.result.structuredContent.reasonCode,
+        failure.reason,
+      );
+      assert.strictEqual(
+        response.result.structuredContent.retryable,
+        failure.retryable,
+      );
+    }
+    assert.strictEqual(calls, cases.length);
+  });
+
   it("delivers the complete topic planning context through a registered file", async function () {
     const client = createSynthesisClientFromPort({
       async listWorkflowTopicOptions() {
@@ -340,6 +486,128 @@ describe("MCP Host Bridge capability mirror", function () {
       response.result.structuredContent.data.status,
       "running",
     );
+  });
+
+  it("executes globally auto-approved canonical writes without prompting while reads and previews stay prompt-free", async function () {
+    setPref("hostBridgeDisableWriteApproval", true);
+    let permissionCount = 0;
+    let executeCount = 0;
+    const canonicalMutationControl = {
+      async prepare(args: { input: { operation: string } }) {
+        return {
+          state: "prepared",
+          preview: {
+            schema: "zotero-agents.mutation-preview.v1",
+            operation: args.input.operation,
+            outcome: "would_change",
+            observedAt: "2026-09-06T00:00:00.000Z",
+            domainPlanDigest: "auto-approved-mcp-plan",
+            plan: { effect: args.input.operation },
+          },
+          prepared: {},
+        };
+      },
+      async execute() {
+        executeCount += 1;
+        return {
+          outcome: "committed",
+          receipt: {
+            schema: "zotero-agents.mutation-receipt.v1",
+            receiptId: "auto-approved-mcp-receipt",
+            operationId: "auto-approved-mcp-operation",
+            operation: "item.updateMetadata",
+            outcome: "committed",
+            committedAt: "2026-09-06T00:00:00.000Z",
+            effectDigest: "auto-approved-mcp-digest",
+            changes: [],
+          },
+          result: { item: {} },
+        };
+      },
+    } as unknown as ZoteroHostCanonicalMutationControl;
+    const requestToolPermission = () => {
+      permissionCount += 1;
+      return { outcome: "approved" as const };
+    };
+    const broker = createFailClosedZoteroHostCapabilityBroker({
+      mutations: {
+        async preview() {
+          return {
+            schema: "zotero-agents.mutation-preview.v1",
+            operation: "item.updateMetadata",
+            outcome: "would_change",
+            observedAt: "2026-09-06T00:00:00.000Z",
+            domainPlanDigest: "auto-approved-mcp-preview",
+            plan: { effect: "item.updateMetadata" },
+          };
+        },
+      },
+    });
+
+    const read: any = await handleZoteroMcpRequestForTests(
+      {
+        jsonrpc: "2.0",
+        id: "auto-approved-read",
+        method: "tools/call",
+        params: { name: "diagnostic.get_status", arguments: {} },
+      },
+      {
+        resolveHostBridgeStatus: () => ({ status: "running" }) as any,
+        requestToolPermission,
+      },
+    );
+    const preview: any = await handleZoteroMcpRequestForTests(
+      {
+        jsonrpc: "2.0",
+        id: "auto-approved-preview",
+        method: "tools/call",
+        params: {
+          name: "item.updateMetadata",
+          arguments: {
+            operationId: "auto-approved-mcp-operation",
+            itemRef: { libraryId: 1, key: "ITEM0001" },
+            patch: { fields: { title: "Preview" } },
+            dryRun: true,
+          },
+        },
+      },
+      {
+        canonicalMutationControl,
+        requestToolPermission,
+        resolveZoteroHostCapabilityBroker: () => broker,
+      },
+    );
+    const write: any = await handleZoteroMcpRequestForTests(
+      {
+        jsonrpc: "2.0",
+        id: "auto-approved-write",
+        method: "tools/call",
+        params: {
+          name: "item.updateMetadata",
+          arguments: {
+            operationId: "auto-approved-mcp-operation",
+            itemRef: { libraryId: 1, key: "ITEM0001" },
+            patch: { fields: { title: "Automatic" } },
+          },
+        },
+      },
+      { canonicalMutationControl, requestToolPermission },
+    );
+
+    assert.isDefined(preview.result, JSON.stringify(preview));
+    assert.isDefined(write.result, JSON.stringify(write));
+    assert.strictEqual(read.result.structuredContent.approval, "none");
+    assert.strictEqual(preview.result.structuredContent.approval, "none");
+    assert.strictEqual(
+      write.result.structuredContent.approval,
+      "auto-approved",
+    );
+    assert.strictEqual(
+      write.result.structuredContent.data.outcome,
+      "committed",
+    );
+    assert.strictEqual(permissionCount, 0);
+    assert.strictEqual(executeCount, 1);
   });
 
   it("observes canonical mutation evidence through the stable Bridge scope", async function () {

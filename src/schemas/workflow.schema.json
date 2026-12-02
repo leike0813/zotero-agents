@@ -605,6 +605,17 @@
                                     "pattern": "^/"
                                   },
                                   "const": {},
+                                  "enum": {
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        { "type": "string" },
+                                        { "type": "number" },
+                                        { "type": "boolean" },
+                                        { "type": "null" }
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "enum": [
                                       "string",
@@ -781,6 +792,7 @@
         "zoteroHostAccess": {
           "type": "object",
           "properties": {
+            "acquisition": { "type": "boolean" },
             "required": {
               "type": "boolean"
             },

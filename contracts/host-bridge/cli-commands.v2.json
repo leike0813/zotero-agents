@@ -557,46 +557,64 @@
       "inputs": {},
       "resultSchema": {
         "type": "object",
+        "description": "Bare current-view DTO returned by GET /bridge/v2/context/current and published by the CLI as data.",
+        "additionalProperties": false,
         "properties": {
-          "capability": {
-            "type": "string"
+          "target": {
+            "type": "string",
+            "enum": ["library", "reader"]
           },
-          "approval": {
-            "type": "object"
-          },
-          "data": {
-            "type": "object",
-            "description": "Result data owned by context.get_current_view, GET /bridge/v2/context/current.",
-            "additionalProperties": true,
-            "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed.",
-            "properties": {
-              "target": {
-                "type": "string",
-                "enum": ["library", "reader"]
-              },
-              "libraryIds": {
-                "type": "array"
-              },
-              "selectedSources": {
-                "type": "array"
-              },
-              "libraryId": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "selectionEmpty": {
-                "type": "boolean"
-              },
-              "currentItem": {
-                "type": ["object", "null"]
-              },
-              "currentCollection": {
-                "type": ["object", "null"]
-              }
+          "libraryIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
             }
+          },
+          "selectedSources": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "libraryId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "selectionEmpty": {
+            "type": "boolean"
+          },
+          "currentItem": {
+            "type": ["object", "null"]
+          },
+          "currentCollection": {
+            "type": "object",
+            "description": "Optional current collection of the active library view; present only when exactly one collection is selected.",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "libraryId": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": ["libraryId", "key"]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["ref", "name"]
           }
         },
-        "additionalProperties": false
+        "required": ["target", "libraryIds", "selectedSources", "selectionEmpty"]
       },
       "outputBoundary": {
         "strategy": "fixed"
@@ -654,52 +672,43 @@
       "inputs": {},
       "resultSchema": {
         "type": "object",
+        "description": "Bare selection page DTO returned by GET /bridge/v2/context/selection and published by the CLI as data.",
+        "additionalProperties": false,
         "properties": {
-          "capability": {
-            "type": "string"
-          },
-          "approval": {
-            "type": "object"
-          },
-          "data": {
-            "type": "object",
-            "description": "Result data owned by context.get_selected_items, GET /bridge/v2/context/selection.",
-            "additionalProperties": true,
-            "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed.",
-            "properties": {
-              "items": {
-                "type": "array"
-              },
-              "nextCursor": {
-                "type": ["string", "null"]
-              },
-              "hasMore": {
-                "type": "boolean"
-              },
-              "returned": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "total": {
-                "type": "integer",
-                "minimum": 0
-              }
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
             }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "returned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
           }
         },
-        "additionalProperties": false
+        "required": ["items", "nextCursor", "hasMore", "returned", "total"]
       },
       "outputBoundary": {
         "strategy": "cursor",
-        "section": "data.items",
+        "section": "items",
         "defaultLimit": 25,
         "maxLimit": 100,
         "cursorInput": "cursor",
         "continuation": [
-          "data.nextCursor",
-          "data.hasMore",
-          "data.returned",
-          "data.total"
+          "nextCursor",
+          "hasMore",
+          "returned",
+          "total"
         ]
       },
       "target": {
@@ -2307,7 +2316,7 @@
               "prerequisites": [
                 "Use a non-empty query no longer than 4096 UTF-16 code units; replace example identifiers with libraries and portable item refs valid for the current Zotero profile."
               ],
-              "description": "Canonical bounded lexical-search request carried intact by --query."
+              "description": "Scoped search request. Retrieval uses the published vector index when available and reports the executed method."
             }
           ],
           "schemaSource": "target-capability"
@@ -2319,11 +2328,7 @@
         "defaultLimit": 25,
         "maxLimit": 100,
         "cursorInput": "cursor",
-        "continuation": [
-          "data.nextCursor",
-          "data.hasMore",
-          "data.total"
-        ]
+        "continuation": ["data.nextCursor", "data.hasMore", "data.total"]
       },
       "target": {
         "kind": "capability",
@@ -3899,10 +3904,7 @@
             {
               "kind": "shape-only",
               "value": {
-                "collectionRef": {
-                  "libraryId": 1,
-                  "key": "COLL123"
-                },
+                "libraryId": 1,
                 "paper": {
                   "itemType": "journalArticle",
                   "fields": {
@@ -4414,6 +4416,9 @@
             "type": "string"
           },
           "attemptId": {
+            "type": "string"
+          },
+          "runtimeInstanceId": {
             "type": "string"
           },
           "method": {
@@ -7267,11 +7272,35 @@
       "resultSchema": {
         "type": "object",
         "properties": {
+          "schema": {
+            "const": "host-bridge.synthesis-cache-status.v1"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "available"
+          },
+          "readOnly": {
+            "const": true
+          },
+          "cacheView": {
+            "const": true
+          },
+          "supportedInvalidateScopes": {
+            "type": "array",
+            "items": {
+              "enum": ["topic", "graph", "index"]
+            },
+            "uniqueItems": true
+          },
           "capability": {
-            "type": "string"
+            "const": "synthesis.operation.get"
           },
           "approval": {
-            "type": "object"
+            "type": "string",
+            "minLength": 1
           },
           "data": {
             "type": "object",
@@ -7280,6 +7309,38 @@
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
         },
+        "oneOf": [
+          {
+            "required": [
+              "schema",
+              "generatedAt",
+              "status",
+              "readOnly",
+              "cacheView",
+              "supportedInvalidateScopes"
+            ],
+            "not": {
+              "anyOf": [
+                { "required": ["capability"] },
+                { "required": ["approval"] },
+                { "required": ["data"] }
+              ]
+            }
+          },
+          {
+            "required": ["capability", "approval", "data"],
+            "not": {
+              "anyOf": [
+                { "required": ["schema"] },
+                { "required": ["generatedAt"] },
+                { "required": ["status"] },
+                { "required": ["readOnly"] },
+                { "required": ["cacheView"] },
+                { "required": ["supportedInvalidateScopes"] }
+              ]
+            }
+          }
+        ],
         "additionalProperties": false
       },
       "outputBoundary": {
@@ -8241,15 +8302,43 @@
       "resultSchema": {
         "type": "object",
         "properties": {
-          "response": {
-            "type": "object",
-            "description": "Response object returned by GET /bridge/v2/synthesis/index/status.",
-            "additionalProperties": true,
-            "x-openPropertiesReason": "The mapped local endpoint or service owns fields inside response; the command envelope is closed."
+          "schema": {
+            "const": "host-bridge.synthesis-index-status.v1"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "available"
+          },
+          "readOnly": {
+            "const": true
+          },
+          "cacheView": {
+            "const": true
+          },
+          "supportedInvalidateScopes": {
+            "type": "array",
+            "items": {
+              "enum": ["topic", "graph", "index"]
+            },
+            "uniqueItems": true
+          },
+          "indexes": {
+            "const": ["library", "reference", "topic", "graph"]
           }
         },
-        "additionalProperties": true,
-        "x-openPropertiesReason": "The local endpoint returns a command-specific object whose extension fields are preserved explicitly."
+        "required": [
+          "schema",
+          "generatedAt",
+          "status",
+          "readOnly",
+          "cacheView",
+          "supportedInvalidateScopes",
+          "indexes"
+        ],
+        "additionalProperties": false
       },
       "outputBoundary": {
         "strategy": "fixed"
@@ -9052,6 +9141,149 @@
       "pagination": "none",
       "payloadSchemaSource": "target-capability"
     },
+    "synthesis evidence semantic-search": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "query": {
+          "token": "--query",
+          "required": true,
+          "requiredWhen": [],
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "query": "semantic evidence phrase",
+                "target": "paper",
+                "limit": 8
+              },
+              "prerequisites": [
+                "Replace example values with a non-empty query and scope valid for the selected Zotero library; limit is capped at 12."
+              ],
+              "description": "JSON container for the semantic evidence search request."
+            }
+          ],
+          "schemaSource": "target-capability"
+        }
+      },
+      "outputBoundary": { "strategy": "fixed" },
+      "target": {
+        "kind": "capability",
+        "capability": "synthesis.search_semantic_evidence",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "none",
+          "stateChanged": false,
+          "description": "Searches the published vector index without changing Zotero-managed data."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "No Zotero UI approval; provider runtimes may still request their own permission."
+      },
+      "handleTransitions": [],
+      "recovery": [
+        {
+          "when": "The semantic search is limited or unavailable.",
+          "stateCheck": "none",
+          "requiresHandles": [],
+          "action": "Inspect coverage and issues; narrow the scope or retry only after the source owner is available.",
+          "nextCommand": "synthesis evidence semantic-search"
+        }
+      ],
+      "operationalAliases": [
+        "synthesis evidence semantic-search",
+        "synthesis",
+        "evidence",
+        "semantic-search",
+        "query",
+        "JSON_OR_FILE"
+      ],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "synthesis evidence context": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "query": {
+          "token": "--query",
+          "required": true,
+          "requiredWhen": [],
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "evidenceRef": {
+                  "publication": "publication-id",
+                  "identity": "source-identity",
+                  "fragmentId": "fragment-id",
+                  "sourceVersion": "source-version"
+                }
+              },
+              "prerequisites": [
+                "Use the evidence reference returned by a semantic evidence search; replace example identifiers with the current publication, identity, fragment and source version."
+              ],
+              "description": "JSON container for the semantic evidence context request."
+            }
+          ],
+          "schemaSource": "target-capability"
+        }
+      },
+      "outputBoundary": { "strategy": "fixed" },
+      "target": {
+        "kind": "capability",
+        "capability": "synthesis.read_semantic_context",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "none",
+          "stateChanged": false,
+          "description": "Reads neighbouring fragments of one verified evidence source without changing Zotero-managed data."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "No Zotero UI approval; provider runtimes may still request their own permission."
+      },
+      "handleTransitions": [],
+      "recovery": [
+        {
+          "when": "The evidence reference is stale or its source is no longer available.",
+          "stateCheck": "none",
+          "requiresHandles": [],
+          "action": "Preserve the structured reason and run a fresh semantic evidence search; do not substitute another source for the rejected reference.",
+          "nextCommand": "synthesis evidence semantic-search"
+        }
+      ],
+      "operationalAliases": [
+        "synthesis evidence context",
+        "synthesis",
+        "evidence",
+        "context",
+        "query",
+        "JSON_OR_FILE"
+      ],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
     "synthesis topic list": {
       "resultSchemaSource": "target-capability-envelope",
       "inputs": {
@@ -9162,11 +9394,7 @@
         "defaultLimit": 25,
         "maxLimit": 100,
         "cursorInput": "cursor",
-        "continuation": [
-          "data.nextCursor",
-          "data.hasMore",
-          "data.total"
-        ]
+        "continuation": ["data.nextCursor", "data.hasMore", "data.total"]
       },
       "target": {
         "kind": "capability",
@@ -11758,6 +11986,697 @@
       "hiddenFromIntentSearch": false,
       "pagination": "none",
       "payloadSchemaSource": "inline"
+    },
+    "acquisition profiles": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {},
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.profiles",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "none",
+          "stateChanged": false,
+          "description": "Lists native persistent profile refs; returned authProfileRef values do not grant authorization and do not change Host or Zotero state."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "authProfileRef",
+          "direction": "produce",
+          "required": false,
+          "condition": "Returned for each native persistent profile usable by the Host live task; the ref is caller-owned and does not confer authorization.",
+          "lifetime": "caller-owned"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "The profile read fails or its result is incomplete.",
+          "stateCheck": "command-result",
+          "requiresHandles": [],
+          "action": "Use returned authProfileRef values as native persistent profile selectors only; they do not grant authorization. Rerun profiles explicitly for fresh discovery; do not automatically replay an incomplete read."
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition open": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "parentRef": {
+                  "libraryId": 1,
+                  "key": "ITEM0001"
+                }
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.open",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "state-change",
+      "category": "navigation",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ui-navigation",
+          "stateChanged": true,
+          "description": "Opens a task-owned native page from a confirmed parentRef and returns sessionRef and pageRef."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "itemRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "The parentRef must be confirmed by a successful core ingest in this task. This consume is input validation only and does not invalidate the itemRef after open.",
+          "lifetime": "caller-owned"
+        },
+        {
+          "handle": "authProfileRef",
+          "direction": "consume",
+          "required": false,
+          "condition": "Optional native persistent profile selection; the caller-owned ref remains valid across tasks.",
+          "lifetime": "caller-owned"
+        },
+        {
+          "handle": "sessionRef",
+          "direction": "produce",
+          "required": false,
+          "condition": "Returned with the task-owned page opened from the confirmed parentRef.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "pageRef",
+          "direction": "produce",
+          "required": false,
+          "condition": "Returned with the task-owned page opened from the confirmed parentRef.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "The confirmed parentRef is unavailable, open completion is unknown, or the returned sessionRef/pageRef is invalid.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["itemRef"],
+          "action": "Confirm that the parentRef came from a successful core ingest in this task and inspect sessionRef/pageRef before any explicit retry. The itemRef remains caller-owned. Do not automatically replay an operation with unknown completion or invalidated task refs."
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition observe": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "pageRef": "page-1"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.observe",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ephemeral-file",
+          "stateChanged": true,
+          "description": "Re-reads a task page and may time out and clean up task-owned resources; returns revision, targetRef, and cursor facts."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "pageRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Reuses the task-owned pageRef being observed.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "targetRef",
+          "direction": "produce",
+          "required": false,
+          "condition": "Returned for each observed link target on the current page revision.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "Observe returns stale_cursor, completion is unknown, or pageRef is invalid.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["pageRef"],
+          "action": "Re-read the same pageRef and replace revision, targetRef, and cursor from that read. Do not automatically replay an operation with unknown completion or invalidated task refs.",
+          "nextCommand": "acquisition observe"
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition navigate": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "pageRef": "page-1",
+                "url": "https://example.org/article"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.navigate",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "state-change",
+      "category": "navigation",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ui-navigation",
+          "stateChanged": true,
+          "description": "Navigates a task-owned page; an explicit authentication wait can time out and release task-owned page resources."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "pageRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Navigates the task-owned page represented by pageRef.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "Authentication times out, completion is unknown, or pageRef/sessionRef is invalid.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["pageRef"],
+          "action": "Treat the current authentication wait as ended and inspect task state before an explicit retry. Do not automatically replay navigation or restart authentication."
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition activate": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "pageRef": "page-1",
+                "revision": "revision-1",
+                "targetRef": "target-1"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.activate",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "state-change",
+      "category": "navigation",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ui-navigation",
+          "stateChanged": true,
+          "description": "Activates an observed link in its owning task page; the call is bound to the current revision."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "pageRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Activates the target in the task-owned page bound by pageRef.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "targetRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Activates only the observed targetRef bound to the current revision.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "The bound revision is missing or stale, completion is unknown, or pageRef/targetRef is invalid.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["pageRef", "targetRef"],
+          "action": "Re-observe the same pageRef and bind activate to the returned current revision and targetRef before an explicit retry. Do not automatically replay an operation with unknown completion or invalidated task refs.",
+          "nextCommand": "acquisition observe"
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition download": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "pageRef": "page-1",
+                "revision": "revision-1",
+                "targetRef": "target-1",
+                "idempotencyKey": "paper-1"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.download",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "state-change",
+      "category": "write",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ephemeral-file",
+          "stateChanged": true,
+          "description": "Starts an asynchronous task-owned download and creates temporary file ingress; it does not mutate the Zotero library."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "pageRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Starts the download from the task-owned page bound by pageRef.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "targetRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Starts the download from the observed targetRef bound to the current revision.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "downloadRef",
+          "direction": "produce",
+          "required": false,
+          "condition": "Returned when the idempotent native download is accepted or already exists.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "Download submission completion is unknown or its idempotency evidence is incomplete.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["pageRef", "targetRef"],
+          "action": "Inspect the returned download state. Retry only with the same idempotencyKey so the original downloadRef is reused; do not automatically replay an uncertain submission.",
+          "nextCommand": "acquisition download"
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition get-download": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "downloadRef": "download-1"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.get_download",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "none",
+          "stateChanged": false,
+          "description": "Short-polls download state without changing Zotero state; a ready fileId is ingress-only for local import and must never be fetched through remote GET."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "downloadRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Polls the task-owned download represented by downloadRef.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "fileId",
+          "direction": "produce",
+          "required": false,
+          "condition": "Returned only when short polling reaches ready; the fileId is local attachment ingress evidence, never a remote GET target.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "Short polling remains pending or running, ready ingress is unavailable, or completion is unknown.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["downloadRef"],
+          "action": "Continue short polling with the same downloadRef until a typed terminal state. A ready fileId is ingress-only for local import and must never be fetched through remote GET. Do not restart or automatically replay the download.",
+          "nextCommand": "acquisition get-download"
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition cancel-download": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "downloadRef": "download-1"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.cancel_download",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "state-change",
+      "category": "write",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ephemeral-file",
+          "stateChanged": true,
+          "description": "Cancels a task-owned download and may clean temporary download resources without rolling back committed Zotero attachments."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "downloadRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Cancels the task-owned download represented by downloadRef without rolling back committed attachments.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "Cancel completion is unknown, downloadRef is invalid, or temporary resources are already gone.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["downloadRef"],
+          "action": "Inspect download state and keep committed Zotero attachments unchanged; cancellation never rolls them back. Do not automatically replay an operation with unknown completion or invalidated task refs."
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "acquisition release": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "input": {
+          "token": "--input",
+          "required": false,
+          "requiredWhen": [],
+          "schemaSource": "target-capability",
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "sessionRef": "session-1"
+              },
+              "prerequisites": []
+            }
+          ]
+        }
+      },
+      "outputBoundary": {
+        "strategy": "fixed"
+      },
+      "target": {
+        "kind": "capability",
+        "capability": "acquisition.release",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "state-change",
+      "category": "write",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "ephemeral-file",
+          "stateChanged": true,
+          "description": "Releases task pages and temporary files, invalidates task refs, and retains the local authProfileRef."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "The Host live task grant authorizes this command; this is not write approval."
+      },
+      "handleTransitions": [
+        {
+          "handle": "sessionRef",
+          "direction": "consume",
+          "required": true,
+          "condition": "Releases the task session and invalidates its task-scoped refs.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "pageRef",
+          "direction": "consume",
+          "required": false,
+          "condition": "Invalidated if present under the released session.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "targetRef",
+          "direction": "consume",
+          "required": false,
+          "condition": "Invalidated if present under the released session.",
+          "lifetime": "short-lived"
+        },
+        {
+          "handle": "downloadRef",
+          "direction": "consume",
+          "required": false,
+          "condition": "Invalidated if present under the released session.",
+          "lifetime": "short-lived"
+        }
+      ],
+      "recovery": [
+        {
+          "when": "Release completion is unknown or sessionRef and its task resources are already invalid.",
+          "stateCheck": "caller-held-handle",
+          "requiresHandles": ["sessionRef"],
+          "action": "Treat that session's pageRef, revision, targetRef, cursor, downloadRef, and file ingress as invalid while retaining authProfileRef. Do not automatically replay release or reuse invalidated refs."
+        }
+      ],
+      "operationalAliases": [],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
     },
     "navigation focus-zotero": {
       "resultSchemaSource": "target-capability-envelope",

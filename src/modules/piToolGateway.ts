@@ -357,6 +357,7 @@ const EFFECTS = new Set<PiGatewayEffect>([
   "local-network",
   "zotero-mutation",
   "host-control",
+  "task-acquisition",
   "forbidden",
 ]);
 const CERTAINTIES = new Set<PiGatewayCertainty>([

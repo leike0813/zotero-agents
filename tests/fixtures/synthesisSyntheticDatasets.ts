@@ -79,6 +79,7 @@ export type SyntheticSynthesisProductionRouteDataset = {
     hasMore: boolean;
     returned: number;
     limit: number;
+    total: number;
     snapshotRevision: string;
   };
   scanArtifactsPage(request: {
@@ -489,7 +490,7 @@ function boundedPageLimit(limit: number | undefined) {
   return Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
 }
 
-function syntheticTopicApplyRequest(args: {
+export function syntheticTopicApplyRequest(args: {
   name: SyntheticSynthesisBenchmarkDatasetName;
   paperRefs: string[];
 }): SynthesisTopicApplyRequest {
@@ -802,6 +803,7 @@ export function createSyntheticSynthesisProductionRouteDataset(
         hasMore: nextOffset < items.length,
         returned: page.length,
         limit,
+        total: items.length,
         snapshotRevision,
       };
     },

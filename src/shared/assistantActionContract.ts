@@ -32,6 +32,7 @@ import type {
   AssistantInteractionFilePickPayloadV1,
   AssistantInteractionSubmitPayloadV1,
 } from "./userInteractionContract";
+import type { AssistantElicitationValue } from "./assistantInteractionContract";
 
 // ---------------------------------------------------------------------------
 // Registry action payloads (ASSISTANT_WORKSPACE_ACTION_REGISTRY mirror)
@@ -122,8 +123,14 @@ export type AssistantWorkspaceActionPayloadMap = {
     outcome: "selected" | "cancelled";
     optionId: string;
   };
+  "resolve-elicitation": {
+    elicitationId: string;
+    outcome: "accept" | "decline" | "cancel";
+    content: Record<string, AssistantElicitationValue>;
+  };
   "set-mode": { modeId: string };
   "set-model": { modelId: string };
+  "set-model-favorite": { modelId: string; favorite: boolean };
   "set-reasoning-effort": { effortId: string };
   // Versioned multi-question interaction flow (Pi Skill Runs): one draft
   // mutation (CAS), one atomic whole-batch submit, one whole-batch decline.
@@ -270,8 +277,10 @@ export type AcpSharedAction =
   | "set-execution-display-mode"
   | "load-transcript-page"
   | "resolve-permission"
+  | "resolve-elicitation"
   | "set-mode"
   | "set-model"
+  | "set-model-favorite"
   | "set-reasoning-effort"
   | "copy-diagnostics"
   | "open-workspace";
@@ -407,7 +416,10 @@ export type PiSkillRunsOnlyAction =
  * multi-question interaction flow adds draft/submit/decline.
  */
 export type PiSkillRunsAction =
-  | Exclude<AcpSkillsAction, "set-mode">
+  | Exclude<
+      AcpSkillsAction,
+      "set-mode" | "resolve-elicitation" | "set-model-favorite"
+    >
   | PiSkillRunsOnlyAction;
 
 // ---------------------------------------------------------------------------

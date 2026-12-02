@@ -1,5 +1,12 @@
 import { assert } from "chai";
 import { h, render } from "preact";
+import { createAssistantWorkspaceAcpChildHarness } from "../helpers/assistantWorkspaceAcpChildHarness";
+import {
+  assistantWorkspaceTestOwner,
+  assistantWorkspaceTestPage,
+  assistantWorkspaceTestPublication,
+} from "../helpers/assistantWorkspacePublicationHarness";
+import type { AssistantElicitationForm } from "../../src/shared/assistantInteractionContract";
 
 import {
   assertRegionSubtreesPreserved,
@@ -32,6 +39,11 @@ import { ContextDrawerRegion } from "../../src/sidebar/components/ContextDrawerR
 import { TranscriptRegion } from "../../src/sidebar/components/TranscriptRegion";
 import { ViewModeToggle } from "../../src/sidebar/components/ViewModeToggle";
 import { EmptyStateRegion } from "../../src/sidebar/components/EmptyStateRegion";
+import { AcpModelPicker } from "../../src/sidebar/components/AcpModelPicker";
+import {
+  PanelAction,
+  SelectControl,
+} from "../../src/sidebar/components/ActionControls";
 
 function counterSelection(overrides: Record<string, unknown> = {}) {
   return {
@@ -59,6 +71,444 @@ function counterItems(container: Element) {
     container.querySelectorAll(".assistant-message-counter-item"),
   );
 }
+
+describe("ACP child pending requests", function () {
+  function workspace(source: "acp-chat" | "acp-skills") {
+    const child = createAssistantWorkspaceAcpChildHarness(source);
+    const owner = assistantWorkspaceTestOwner(source);
+    let sequence = 0;
+    function apply<
+      K extends Parameters<typeof assistantWorkspaceTestPublication>[0]["kind"],
+    >(
+      kind: K,
+      payload: Parameters<
+        typeof assistantWorkspaceTestPublication<K>
+      >[0]["payload"],
+    ) {
+      sequence += 1;
+      child.runtime.applyPublication(
+        assistantWorkspaceTestPublication({
+          owner:
+            kind === "owner-navigation" ? { source, ownerKey: null } : owner,
+          kind,
+          payload,
+          publicationId: `request-test-${sequence}`,
+          regionRevision: sequence,
+          deliverySequence: sequence,
+        }),
+      );
+    }
+    apply("owner-navigation", {
+      selectedOwner: owner,
+      selectedGroupId: null,
+      groups: [],
+      entries: [],
+      queuedEntries: [],
+      canCreateOwner: false,
+      notice: null,
+    });
+    const control = {
+      status: "prompting",
+      busy: true,
+      hint: { kind: "running", message: null },
+      interaction: null,
+      elicitation: null,
+      connection: {
+        status: "connected",
+        sessionAvailable: true,
+        connected: true,
+        canConnect: false,
+        canDisconnect: true,
+      },
+      execution: { canCancel: true, canInterrupt: false },
+      authentication: {
+        required: false,
+        canAuthenticate: false,
+        methodId: null,
+      },
+      permissionPolicy: { autoApprove: false, canSetAutoApprove: false },
+      badges: null,
+      replySubmission: null,
+    } as const;
+    function click(label: string, scope: ParentNode = child.document) {
+      const button = Array.from(scope.querySelectorAll("button")).find(
+        (entry) =>
+          entry.textContent?.trim() === label && !entry.closest("[hidden]"),
+      );
+      assert.exists(button, label);
+      button!.click();
+    }
+    return { ...child, apply, owner, control, click };
+  }
+
+  it("keeps edited fields during same-owner updates and resolves permission and form independently", function () {
+    const child = workspace("acp-skills");
+    const { document, apply, control, owner, click } = child;
+    try {
+      const elicitation: AssistantElicitationForm = {
+        id: "form-1",
+        agent: "Agent <img>",
+        title: "Review <b>",
+        message: "Configure https://example.com",
+        fields: [
+          {
+            id: "__proto__",
+            title: "Name",
+            type: "string",
+            required: true,
+            defaultValue: "old",
+          },
+          {
+            id: "count",
+            title: "Count",
+            type: "integer",
+            required: true,
+            defaultValue: 0,
+          },
+          {
+            id: "enabled",
+            title: "Enabled",
+            type: "boolean",
+            required: true,
+            defaultValue: false,
+          },
+          {
+            id: "choice",
+            title: "Choice",
+            type: "string",
+            required: false,
+            options: [{ value: "", label: "Empty" }],
+          },
+        ],
+      };
+      apply("owner-control", { ...control, elicitation });
+      click("Review form");
+      const form = document.querySelector<HTMLFormElement>(
+        ".assistant-panel-elicitation",
+      )!;
+      const name = form.querySelector<HTMLInputElement>("input[type=text]")!;
+      name.value = "edited";
+      const choice = form.querySelector("select")!;
+      choice.selectedIndex = 1;
+      for (const value of [
+        elicitation.agent,
+        elicitation.title!,
+        elicitation.message,
+      ]) {
+        assert.include(form.parentElement!.textContent, value);
+      }
+      assert.isNull(form.parentElement!.querySelector("a, img, b"));
+
+      apply("owner-control", {
+        ...control,
+        elicitation: { ...elicitation, description: "More details" },
+      });
+      apply("transcript", {
+        owner,
+        status: "ready",
+        error: null,
+        page: assistantWorkspaceTestPage(owner),
+        transcriptRevision: 1,
+      });
+      assert.strictEqual(form.querySelector("input[type=text]"), name);
+      assert.equal(name.value, "edited");
+      apply("permission", {
+        request: {
+          requestId: "permission-1",
+          approvalKind: "acp-tool",
+          title: "Permission",
+          summary: "Review the tool",
+          tool: { title: "Tool", callId: null },
+          review: { requestedAt: null, command: null, preview: null },
+          options: [{ optionId: "allow", label: "Allow", description: null }],
+        },
+      });
+      click("View permission request");
+      click(
+        "Allow",
+        document.querySelector(".assistant-panel-permission-drawer-overlay")!,
+      );
+      apply("permission", { request: null });
+      assert.strictEqual(
+        document.querySelector(".assistant-panel-elicitation input[type=text]"),
+        name,
+      );
+      assert.equal(name.value, "edited");
+      const submit = () =>
+        form.dispatchEvent(
+          new document.defaultView!.Event("submit", {
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      submit();
+      submit();
+      assert.lengthOf(
+        child.actions.filter((entry) => entry.action === "resolve-permission"),
+        1,
+      );
+      const resolved = child.actions.filter(
+        (entry) => entry.action === "resolve-elicitation",
+      );
+      assert.lengthOf(resolved, 1);
+      assert.deepEqual(resolved[0].owner, owner);
+      assert.deepEqual(resolved[0].payload, {
+        elicitationId: "form-1",
+        outcome: "accept",
+        content: {
+          ["__proto__"]: "edited",
+          count: 0,
+          enabled: false,
+          choice: "",
+        },
+      });
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("shows array and URI errors and leaves a cleared optional field out of the response", async function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click } = child;
+    try {
+      apply("owner-control", {
+        ...control,
+        elicitation: {
+          id: "form-2",
+          agent: "Agent",
+          message: "Configure",
+          fields: [
+            {
+              id: "tags",
+              title: "Tags",
+              type: "array",
+              required: true,
+              minItems: 1,
+              maxItems: 1,
+              options: [
+                { value: "a", label: "A" },
+                { value: "b", label: "B" },
+              ],
+            },
+            {
+              id: "endpoint",
+              title: "Endpoint",
+              type: "string",
+              required: true,
+              format: "uri",
+            },
+            {
+              id: "optional",
+              title: "Optional",
+              type: "string",
+              required: false,
+              minLength: 2,
+            },
+            {
+              id: "empty",
+              title: "Explicit empty",
+              type: "string",
+              required: false,
+              defaultValue: "",
+            },
+          ],
+        },
+      });
+      click("Review form");
+      const form = document.querySelector<HTMLFormElement>(
+        ".assistant-panel-elicitation",
+      )!;
+      const tags = form.querySelector<HTMLSelectElement>("select[multiple]")!;
+      const [endpoint, optional] =
+        form.querySelectorAll<HTMLInputElement>("input[type=text]");
+      const actions = () =>
+        child.actions.filter((entry) => entry.action === "resolve-elicitation");
+      const submit = async () => {
+        form.dispatchEvent(
+          new document.defaultView!.Event("submit", {
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await Promise.resolve();
+      };
+      endpoint.value = "invalid uri";
+      await submit();
+      assert.equal(tags.getAttribute("aria-invalid"), "true");
+      assert.equal(endpoint.getAttribute("aria-invalid"), "true");
+      assert.lengthOf(form.querySelectorAll('[role="alert"]'), 2);
+      tags.options[0].selected = true;
+      tags.options[1].selected = true;
+      await submit();
+      assert.equal(tags.getAttribute("aria-invalid"), "true");
+      assert.isEmpty(actions());
+      tags.options[1].selected = false;
+      endpoint.value = "urn:isbn:9780140328721";
+      optional.value = "updated";
+      optional.dispatchEvent(
+        new document.defaultView!.Event("input", { bubbles: true }),
+      );
+      optional.value = "";
+      optional.dispatchEvent(
+        new document.defaultView!.Event("input", { bubbles: true }),
+      );
+      await submit();
+      assert.lengthOf(actions(), 1);
+      assert.deepEqual(actions()[0].payload, {
+        elicitationId: "form-2",
+        outcome: "accept",
+        content: {
+          tags: ["a"],
+          endpoint: "urn:isbn:9780140328721",
+          empty: "",
+        },
+      });
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("settles decline and backdrop dismissal for separate form requests", function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click } = child;
+    try {
+      const form = {
+        id: "decline",
+        agent: "Agent",
+        message: "Continue?",
+        fields: [],
+      };
+      apply("owner-control", { ...control, elicitation: form });
+      click("Review form");
+      click("Decline");
+      apply("owner-control", {
+        ...control,
+        elicitation: { ...form, id: "cancel" },
+      });
+      click("Review form");
+      document
+        .querySelector<HTMLElement>(
+          ".assistant-panel-permission-drawer-overlay",
+        )!
+        .click();
+      assert.deepEqual(
+        child.actions
+          .filter((entry) => entry.action === "resolve-elicitation")
+          .map((entry) => entry.payload),
+        [
+          { elicitationId: "decline", outcome: "decline", content: {} },
+          { elicitationId: "cancel", outcome: "cancel", content: {} },
+        ],
+      );
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("keeps ACP permission controls actionable after a form settles during an in-flight prompt", function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click } = child;
+    try {
+      apply("composer", { reply: { status: "enabled" }, runtimeOptions: null });
+      const input = child.replyInput() as HTMLTextAreaElement;
+      input.value = "Start";
+      input.dispatchEvent(
+        new document.defaultView!.Event("input", { bubbles: true }),
+      );
+      click("Send");
+      assert.exists(
+        child.actions.find((entry) => entry.action === "send-prompt"),
+      );
+      apply("owner-control", {
+        ...control,
+        elicitation: {
+          id: "form-3",
+          agent: "Agent",
+          message: "Continue?",
+          fields: [],
+        },
+      });
+      click("Review form");
+      apply("permission", {
+        request: {
+          requestId: "permission-2",
+          approvalKind: "acp-tool",
+          title: "Permission",
+          summary: "Review the tool",
+          tool: { title: "Tool", callId: null },
+          review: { requestedAt: null, command: null, preview: null },
+          options: [{ optionId: "allow", label: "Allow", description: null }],
+        },
+      });
+      click("Cancel", document.querySelector(".assistant-panel-elicitation")!);
+      apply("owner-control", { ...control, elicitation: null });
+      click("Allow");
+      assert.deepEqual(
+        child.actions
+          .filter((entry) => entry.action === "resolve-permission")
+          .map((entry) => entry.payload),
+        [
+          {
+            permissionRequestId: "permission-2",
+            outcome: "selected",
+            optionId: "allow",
+          },
+        ],
+      );
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("selects an auth method from the Chat hint and keeps the legacy default action", function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click, owner } = child;
+    try {
+      const authentication = {
+        required: true,
+        canAuthenticate: true,
+        methodId: "default",
+      };
+      apply("owner-control", {
+        ...control,
+        hint: { kind: "error", message: "Try another sign-in method" },
+        authentication: {
+          ...authentication,
+          methods: [
+            { id: "default", name: "Default" },
+            { id: "device", name: "Device" },
+          ],
+        },
+      });
+      const hint = document.querySelector('[data-role="interaction"]')!;
+      assert.lengthOf(hint.querySelectorAll(".assistant-panel-auth-method"), 2);
+      assert.isNull(
+        document.querySelector(".assistant-panel-action-authenticate"),
+      );
+      click("Device", hint);
+      apply("owner-control", {
+        ...control,
+        hint: { kind: "auth", message: null },
+        authentication,
+      });
+      assert.isEmpty(hint.querySelectorAll(".assistant-panel-auth-method"));
+      click("Authenticate");
+      const actions = child.actions.filter(
+        (entry) => entry.action === "authenticate",
+      );
+      assert.deepEqual(
+        actions.map((entry) => entry.owner),
+        [owner, owner],
+      );
+      assert.deepEqual(
+        actions.map((entry) => entry.payload),
+        [{ methodId: "device" }, { methodId: "default" }],
+      );
+    } finally {
+      child.dispose();
+    }
+  });
+});
 
 describe("Assistant Workspace chrome components", function () {
   let environment: ReturnType<typeof createSidebarDomEnvironment>;
@@ -529,23 +979,31 @@ describe("Assistant Workspace chrome components", function () {
       assert.isOk(mount.querySelector(".assistant-panel-banner-meta"));
     });
 
-    it("emits selector changes with the full payload", function () {
+    it("emits model selector changes with the full payload", async function () {
       const mount = environment.document.createElement("div");
       const emitted: Array<{ action: string; payload: unknown }> = [];
       renderBannerRegion(mount, bannerProps(), (action, payload) => {
         emitted.push({ action, payload });
       });
-      const select = mount.querySelector<HTMLSelectElement>(
-        ".assistant-panel-select",
+      const trigger = mount.querySelector<HTMLButtonElement>(
+        ".assistant-model-picker-trigger",
       )!;
-      const selected = Array.from(select.options).find(
-        (option) => option.selected,
+      assert.equal(trigger.textContent?.trim(), "Sonnet▾");
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const search = environment.document.body.querySelector(
+        ".assistant-model-picker-search",
+      ) as HTMLInputElement;
+      search.value = "opus";
+      search.dispatchEvent(
+        new environment.window.Event("input", { bubbles: true }),
       );
-      assert.equal(selected!.value, "sonnet");
-      select.value = "opus";
-      select.dispatchEvent(
-        new environment.window.Event("change", { bubbles: true }),
-      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      (
+        environment.document.body.querySelector(
+          '[data-model-value="opus"]',
+        ) as HTMLButtonElement
+      ).click();
       assert.lengthOf(emitted, 1);
       assert.equal(emitted[0].action, "set-model");
       const payload = emitted[0].payload as Record<string, unknown>;
@@ -553,6 +1011,7 @@ describe("Assistant Workspace chrome components", function () {
       assert.equal(payload.value, "opus");
       assert.equal(payload.model, "opus");
       assert.deepEqual(payload.option, { value: "opus", label: "Opus" });
+      render(null, mount as never);
     });
 
     it("emits context actions on click", function () {
@@ -591,6 +1050,47 @@ describe("Assistant Workspace chrome components", function () {
         mount.querySelector(".assistant-panel-banner-subtitle")!.textContent,
         "kimi · default",
       );
+    });
+
+    it("keeps transcript nodes when raw model selection and configuration errors update", function () {
+      const root = environment.document.createElement("div");
+      const banner = environment.document.createElement("div");
+      const transcript = environment.document.createElement("section");
+      root.append(banner, transcript);
+      const row = environment.document.createElement("div");
+      row.textContent = "Existing assistant message";
+      transcript.append(row);
+      let resets = 0;
+      const renderPanel = (subtitle: string, notice: string) => {
+        const props = bannerProps();
+        props.context = {
+          ...props.context,
+          subtitle,
+          notice: { tone: "warning", text: notice },
+        };
+        renderBannerRegion(banner, props);
+        render(
+          h(TranscriptRegion, {
+            container: transcript,
+            state: "ready",
+            mode: "bubble",
+            ownerKey: "run-options",
+            onResetVirtualState: () => {
+              resets += 1;
+            },
+          } as never),
+          transcript as never,
+        );
+      };
+      renderPanel("model@low", "");
+      assert.strictEqual(transcript.firstChild, row);
+      const before = subtreeNodes(transcript);
+      renderPanel("model@high", "Invalid model reasoning");
+      const after = subtreeNodes(transcript);
+      assert.equal(after.length, before.length);
+      after.forEach((node, index) => assert.strictEqual(node, before[index]));
+      assert.equal(resets, 0);
+      assert.include(banner.textContent, "Invalid model reasoning");
     });
   });
 
@@ -2396,6 +2896,360 @@ describe("Assistant Workspace chrome components", function () {
         container as never,
       );
       assert.equal(container.textContent, "Select a conversation");
+    });
+  });
+
+  describe("AcpModelPicker", function () {
+    const options = [
+      {
+        value: "anthropic/claude-4",
+        label: "Claude 4",
+        description: "General purpose",
+        providerId: "anthropic",
+        providerLabel: "Anthropic",
+        modelIdentifier: "claude-4",
+        favorite: true,
+      },
+      {
+        value: "openai/gpt-5",
+        label: "GPT 5",
+        providerId: "openai",
+        providerLabel: "OpenAI",
+        modelIdentifier: "gpt-5",
+        favorite: false,
+      },
+    ];
+    const labels = {
+      search: "Search models",
+      favorites: "Favorites",
+      otherModels: "Other models",
+      noResults: "No models found",
+      addFavorite: "Add favorite",
+      removeFavorite: "Remove favorite",
+    };
+
+    it("searches options and favorite toggles do not select or close", async function () {
+      const mount = environment.document.createElement("div");
+      const actions: Array<{ action: unknown; payload: unknown }> = [];
+      const selections: string[] = [];
+      render(
+        h(AcpModelPicker, {
+          options,
+          value: options[0].value,
+          labels,
+          onSelect: (value: string) => selections.push(value),
+          onAction: (action: unknown, payload: unknown) =>
+            actions.push({ action, payload }),
+        } as never),
+        mount as never,
+      );
+      (mount.querySelector("button") as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const popup = environment.document.body.querySelector(
+        ".assistant-model-picker-popup",
+      );
+      assert.isOk(popup, environment.document.body.innerHTML);
+      assert.isOk(
+        popup!.querySelector('[data-model-value="anthropic/claude-4"]'),
+      );
+      assert.isNull(popup!.querySelector('[data-model-value="openai/gpt-5"]'));
+      assert.equal(
+        popup!
+          .querySelector(".assistant-model-picker-group-toggle")!
+          .getAttribute("aria-expanded"),
+        "false",
+      );
+      const search = popup.querySelector("input") as HTMLInputElement;
+      search.value = "GPT-5";
+      search.dispatchEvent(
+        new environment.window.Event("input", { bubbles: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const favorite = popup.querySelector(
+        '[data-model-favorite="openai/gpt-5"]',
+      ) as HTMLButtonElement;
+      assert.isOk(favorite);
+      assert.equal(favorite.getAttribute("aria-label"), "Add favorite: GPT 5");
+      favorite.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(actions, [
+        {
+          action: "set-model-favorite",
+          payload: { modelId: "openai/gpt-5", favorite: true },
+        },
+      ]);
+      assert.isOk(
+        environment.document.body.querySelector(
+          ".assistant-model-picker-popup",
+        ),
+      );
+      assert.deepEqual(selections, []);
+      render(null, mount as never);
+    });
+
+    it("keeps its open popup and expanded search results across parent rerenders", async function () {
+      const mount = environment.document.createElement("div");
+      const renderPicker = (revision: number) =>
+        render(
+          h(AcpModelPicker, {
+            options: options.map((option) => ({ ...option, revision })),
+            value: options[0].value,
+            labels,
+            onSelect: () => {},
+            onAction: () => {},
+          } as never),
+          mount as never,
+        );
+      renderPicker(0);
+      (mount.querySelector("button") as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const popup = environment.document.body.querySelector(
+        ".assistant-model-picker-popup",
+      )!;
+      const search = popup.querySelector("input") as HTMLInputElement;
+      search.value = "openai";
+      search.dispatchEvent(
+        new environment.window.Event("input", { bubbles: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      renderPicker(1);
+      assert.strictEqual(
+        environment.document.body.querySelector(
+          ".assistant-model-picker-popup",
+        ),
+        popup,
+      );
+      assert.equal(
+        (popup.querySelector("input") as HTMLInputElement).value,
+        "openai",
+      );
+      assert.isOk(popup.querySelector('[data-model-value="openai/gpt-5"]'));
+      render(null, mount as never);
+    });
+
+    it("supports arrow navigation and restores trigger focus after selection", async function () {
+      environment.dom.reconfigure({ url: "https://assistant.test/" });
+      const mount = environment.document.createElement("div");
+      const selected: string[] = [];
+      render(
+        h(AcpModelPicker, {
+          options,
+          value: options[0].value,
+          labels,
+          onSelect: (value: string) => selected.push(value),
+          onAction: () => {},
+        } as never),
+        mount as never,
+      );
+      const trigger = mount.querySelector("button") as HTMLButtonElement;
+      let focusRestored = false;
+      Object.defineProperty(trigger, "focus", {
+        value: () => {
+          focusRestored = true;
+        },
+      });
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const popup = environment.document.body.querySelector(
+        ".assistant-model-picker-popup",
+      )!;
+      const search = popup.querySelector("input") as HTMLInputElement;
+      search.value = "openai";
+      search.dispatchEvent(
+        new environment.window.Event("input", { bubbles: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      search.dispatchEvent(
+        new environment.window.KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+        }),
+      );
+      const option = popup.querySelector(
+        '[data-model-value="openai/gpt-5"]',
+      ) as HTMLButtonElement;
+      assert.strictEqual(environment.document.activeElement, option);
+      option.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(selected, ["openai/gpt-5"]);
+      assert.isNull(
+        environment.document.body.querySelector(
+          ".assistant-model-picker-popup",
+        ),
+      );
+      assert.isTrue(focusRestored);
+      render(null, mount as never);
+    });
+
+    it("bounds popup height to the available side of the anchor", async function () {
+      const mount = environment.document.createElement("div");
+      render(
+        h(AcpModelPicker, {
+          options,
+          value: options[0].value,
+          label: "Model",
+          labels,
+          onSelect: () => {},
+          onAction: () => {},
+        } as never),
+        mount as never,
+      );
+      const trigger = mount.querySelector("button")!;
+      Object.defineProperty(environment.window, "innerHeight", {
+        configurable: true,
+        value: 400,
+      });
+      Object.defineProperty(trigger, "getBoundingClientRect", {
+        value: () => ({
+          top: 330,
+          bottom: 350,
+          left: 50,
+          right: 250,
+          width: 200,
+          height: 20,
+          x: 50,
+          y: 330,
+          toJSON: () => ({}),
+        }),
+      });
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const popup = environment.document.body.querySelector(
+        ".assistant-model-picker-popup",
+      ) as HTMLElement;
+      assert.equal(popup.style.maxHeight, "318px");
+      assert.equal(popup.style.top, "8px");
+      assert.isAtMost(
+        Number.parseFloat(popup.style.top) +
+          Number.parseFloat(popup.style.maxHeight),
+        330,
+      );
+      render(null, mount as never);
+    });
+
+    it("closes when the selected owner changes and groups unknown providers by ID", async function () {
+      const mount = environment.document.createElement("div");
+      const renderPicker = (ownerKey: string, disabled = false) =>
+        render(
+          h(AcpModelPicker, {
+            options: [
+              {
+                value: "custom/model",
+                label: "Custom model",
+                providerId: "custom-provider",
+              },
+            ],
+            value: "custom/model",
+            label: "Model",
+            ownerKey,
+            disabled,
+            labels,
+            onSelect: () => {},
+            onAction: () => {},
+          } as never),
+          mount as never,
+        );
+      renderPicker("owner-a");
+      (mount.querySelector("button") as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const popup = environment.document.body.querySelector(
+        ".assistant-model-picker-popup",
+      )!;
+      assert.equal(
+        popup.querySelector(".assistant-model-picker-group-toggle")!
+          .textContent,
+        "custom-provider+",
+      );
+      renderPicker("owner-b");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isNull(
+        environment.document.body.querySelector(
+          ".assistant-model-picker-popup",
+        ),
+      );
+      render(null, mount as never);
+    });
+  });
+
+  describe("PanelAction busy state", function () {
+    it("sets aria-busy and disables a busy action", function () {
+      const mount = environment.document.createElement("div");
+      render(
+        h(PanelAction, {
+          action: { action: "connect", label: "Connect", busy: true },
+          onAction: () => {},
+        } as never),
+        mount as never,
+      );
+      const button = mount.querySelector("button")!;
+      assert.equal(button.getAttribute("aria-busy"), "true");
+      assert.equal((button as HTMLButtonElement).disabled, true);
+      assert.isOk(button.querySelector(".assistant-panel-action-spinner"));
+    });
+  });
+
+  describe("SelectControl unset selection", function () {
+    function renderSelector(selector: Record<string, unknown>) {
+      const mount = environment.document.createElement("div");
+      render(
+        h(SelectControl, { selector, onAction: () => {} } as never),
+        mount as never,
+      );
+      return mount.querySelector(
+        "select.assistant-panel-select",
+      ) as HTMLSelectElement;
+    }
+
+    const efforts = [
+      { value: "low", label: "Low" },
+      { value: "high", label: "High" },
+    ];
+
+    function reasoningSelector(overrides: Record<string, unknown>) {
+      return {
+        id: "reasoning",
+        label: "Reasoning",
+        action: "set-reasoning-effort",
+        payloadKey: "effortId",
+        options: efforts,
+        ...overrides,
+      };
+    }
+
+    it("keeps an unset value on a disabled empty placeholder", function () {
+      const select = renderSelector(reasoningSelector({ value: "" }));
+      const options = Array.from(select.options);
+      assert.deepEqual(
+        options.map((option) => option.value),
+        ["", "low", "high"],
+      );
+      assert.isTrue(options[0].disabled, "placeholder must not be selectable");
+      assert.equal(options[0].textContent, "-");
+      assert.isTrue(options[0].selected, "unset value must stay unset");
+      assert.isFalse(options[1].selected, "first effort must not be implied");
+    });
+
+    it("shows an unmatched raw value without replacing it", function () {
+      const select = renderSelector(
+        reasoningSelector({ value: "high@thinking" }),
+      );
+      const placeholder = select.options[0];
+      assert.isTrue(placeholder.disabled);
+      assert.equal(placeholder.textContent, "high@thinking");
+      assert.equal(placeholder.value, "");
+      assert.isFalse(
+        select.options[2].selected,
+        "unmatched value must not fall back to an entry",
+      );
+    });
+
+    it("keeps a declared selection without a placeholder", function () {
+      const select = renderSelector(reasoningSelector({ value: "high" }));
+      assert.deepEqual(
+        Array.from(select.options).map((option) => option.value),
+        ["low", "high"],
+      );
+      assert.isTrue(select.options[1].selected);
     });
   });
 });

@@ -4,6 +4,7 @@ import {
 } from "./piConversation";
 import {
   createReadyTranscriptRegion,
+  projectAssistantWorkspaceModelOptionGroup,
   createFailedTranscriptRegion,
   type AssistantWorkspaceOwner,
   type AssistantWorkspaceOwnerNavigation,
@@ -301,12 +302,15 @@ export function createPiConversationWorkspaceSurfaceAdapter(
             },
             runtimeOptions: {
               mode: optionGroup([], undefined),
-              model: optionGroup(
+              model: projectAssistantWorkspaceModelOptionGroup(
                 modelChoices.map((item) => ({
                   id: item.id,
-                  name: item.label,
+                  label: item.label,
+                  modelIdentifier: item.modelId,
                 })),
                 model.model?.configurationId,
+                replyable && modelChoices.length > 0,
+                new Set(),
               ),
               reasoningEffort: optionGroup(
                 (selectedChoice?.reasoning ?? []).map((id) => ({

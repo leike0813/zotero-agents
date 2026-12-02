@@ -1,6 +1,18 @@
 import { assert } from "chai";
-import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import Mocha from "mocha";
+import vm from "node:vm";
+import { prepareSystemE2ECases } from "../zotero/systemE2ECases";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "fs/promises";
 import os from "os";
 import path from "path";
 import {
@@ -10,12 +22,14 @@ import {
   parseSystemE2ERestartRequest,
   parseSystemE2EPeerRestartRequest,
   buildSystemE2EResumeEnvironment,
+  resolveSystemE2EExitCode,
   terminateExactProcess,
   snapshotSystemE2EScaffold,
   parseWrappedTestInvocation,
   normalizeTestDomain,
   resolveMockSkillRunnerPort,
   resolveSystemE2EScaffoldRoot,
+  selectWindowsRestartStdioBridges,
   waitForSystemE2EAdmissionCheckpoint,
 } from "../../scripts/run-zotero-test-with-mock";
 import { buildSynthesisCloseTestEnvironment } from "../../scripts/run-zotero-e2e-stress";
@@ -29,17 +43,21 @@ import {
   patchGeneratedZoteroTestRunner,
   patchZoteroTestRunnerHtml,
 } from "../../scripts/patch-zotero-test-runner";
-import {
+import scaffoldConfig, {
   applyZoteroTestHeadlessEnvironment,
   resolveSystemE2ETestPrefs,
   resolveTestEntries,
   resolveZoteroTestDisplayMode,
+  resolveZoteroStderrDrainLauncher,
   SYSTEM_E2E_EVENT_URL_ENV,
   SYSTEM_E2E_EVENT_URL_PREF,
+  SYSTEM_E2E_LITERATURE_MIGRATION_MARKER_PREF,
   ZOTERO_TEST_FIRST_RUN_PREFS,
   ZOTERO_TEST_HEADLESS_ENV,
   stageZoteroE2EFixture,
 } from "../../zotero-plugin.config";
+import pkg from "../../package.json";
+import { LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION } from "../../src/modules/literatureArtifactMigration/definition";
 import {
   canRetireFixtureRevision,
   materializeCommittedSeed,
@@ -57,10 +75,17 @@ import {
 import {
   PHASE1_FAMILY_DECLARATIONS,
   resolvePhase1FamilySelection,
+  resolveSystemE2EFamilySelection,
   runFamilyLifecycle,
+  SYSTEM_E2E_FAMILY_DECLARATIONS,
   validateFamilyDeclarations,
 } from "../../scripts/system-e2e/familyLifecycle";
 import { shouldRunPerTestSharedTeardown } from "../zotero/diagnosticBridge";
+import { observeSystemE2EHealth } from "../../scripts/system-e2e/healthGate";
+import {
+  getRuntimePersistencePaths,
+  getSynthesisSidecarRuntimePaths,
+} from "../../src/modules/runtimePersistence";
 import {
   buildZoteroNativeCrashEnvironment,
   parseCdbCrashEvidence,
@@ -143,6 +168,44 @@ function Reporter(runner) {
 </html>`;
 
 describe("zotero test infrastructure helpers", function () {
+  it("waits for a late sidecar manifest within the shared readiness budget", async function () {
+    const runtime = getSynthesisSidecarRuntimePaths(
+      getRuntimePersistencePaths().runtimeRoot,
+    );
+    const manifest = PathUtils.join(runtime.currentDir, "manifest.json");
+    const previousIO = (globalThis as any).IOUtils;
+    const previousNow = Date.now;
+    const previousDelay = Zotero.Promise.delay;
+    const started = previousNow();
+    let elapsed = 0;
+    Date.now = () => started + elapsed;
+    Zotero.Promise.delay = async (ms: number) => {
+      elapsed += ms;
+    };
+    (globalThis as any).IOUtils = {
+      ...previousIO,
+      exists: async (file: string) =>
+        file === manifest ? elapsed >= 100 : previousIO.exists(file),
+      readUTF8: async (file: string) => {
+        if (file !== manifest) return previousIO.readUTF8(file);
+        if (elapsed < 100) throw new Error("manifest not yet installed");
+        return JSON.stringify({ bundleId: "synthetic-startup-bundle" });
+      },
+      getChildren: async (file: string) =>
+        file === runtime.profilesDir ? [] : previousIO.getChildren(file),
+    };
+    try {
+      const result = await observeSystemE2EHealth();
+      assert.equal(result.status, "indeterminate");
+      assert.isFalse(result.sidecarReady);
+      assert.isAtLeast(elapsed, 60_000);
+      assert.isAtMost(elapsed, 60_050);
+    } finally {
+      (globalThis as any).IOUtils = previousIO;
+      Date.now = previousNow;
+      Zotero.Promise.delay = previousDelay;
+    }
+  });
   describe("System E2E committed seed", function () {
     const registry = {
       schemaVersion: "system-e2e-fixture-registry.v1",
@@ -574,6 +637,7 @@ describe("zotero test infrastructure helpers", function () {
           ...env,
           ZOTERO_SYSTEM_E2E_RESUME_CASE: "SR-02",
           ZOTERO_SYSTEM_E2E_RESUME_ROOT: "/resume",
+          ZOTERO_SYSTEM_E2E_COMPLETED_CASES: "[]",
         },
       );
       assert.deepEqual(
@@ -582,6 +646,37 @@ describe("zotero test infrastructure helpers", function () {
           data: { kind: "system-e2e-peer-restart-request", caseId: "SR-03" },
         }),
         { caseId: "SR-03" },
+      );
+    });
+
+    it("selects only the isolated owner's stdio bridge that still has the same identity", function () {
+      const scaffoldRoot = "D:/test/scaffold";
+      const bridge = {
+        ProcessId: 4243,
+        ParentProcessId: 4242,
+        CreationDate: "2026-11-24T06:00:00Z",
+        ExecutablePath:
+          "D:/test/scaffold/data/zotero-agents/runtime/bin/stdio-bridge/5efa9797146c430e/zotero-stdio-bridge.exe",
+      };
+      const otherOwner = { ...bridge, ProcessId: 4244, ParentProcessId: 42 };
+      const outside = {
+        ...bridge,
+        ProcessId: 4245,
+        ExecutablePath:
+          "D:/test/scaffold-other/data/zotero-agents/runtime/bin/zotero-stdio-bridge.exe",
+      };
+      const reused = {
+        ...bridge,
+        ProcessId: 4246,
+      };
+      assert.deepEqual(
+        selectWindowsRestartStdioBridges(
+          [bridge, otherOwner, outside, reused],
+          [bridge, otherOwner, outside, { ...reused, CreationDate: "later" }],
+          4242,
+          scaffoldRoot,
+        ),
+        [bridge],
       );
     });
 
@@ -605,6 +700,7 @@ describe("zotero test infrastructure helpers", function () {
         } else {
           assert.isNull(exitCode);
         }
+        assert.equal(await exited, process.platform === "win32" ? 1 : null);
       } finally {
         child.kill("SIGKILL");
       }
@@ -811,6 +907,154 @@ describe("zotero test infrastructure helpers", function () {
       }
     });
 
+    it("requires every selected case across restarts and retains earlier failures", function () {
+      const selection = {
+        type: "debug",
+        data: {
+          kind: "system-e2e-selection",
+          cases: [
+            { caseId: "PA-02", familyId: "PA" },
+            { caseId: "AC-05", familyId: "AC" },
+          ],
+        },
+      };
+      const collector = createRunManifestEventCollector(identity);
+      collector.accept(selection);
+      collector.accept({ type: "start" });
+      collector.accept({ type: "fail", data: { caseId: "PA-02" } });
+      collector.accept({
+        type: "debug",
+        data: {
+          kind: "system-e2e-family-result",
+          family: {
+            familyId: "PA",
+            caseId: "PA-02",
+            result: "failed",
+            ...evidence,
+          },
+        },
+      });
+      collector.accept({ type: "start" });
+      collector.accept(selection);
+      collector.accept({ type: "pass", data: { caseId: "AC-05" } });
+      collector.accept({
+        type: "debug",
+        data: {
+          kind: "system-e2e-family-result",
+          family: {
+            familyId: "AC",
+            caseId: "AC-05",
+            result: "passed",
+            ...evidence,
+          },
+        },
+      });
+      collector.accept({ type: "end", data: { failed: 0, aborted: 0 } });
+      assert.equal(collector.finalize(0).terminalState, "incomplete");
+      assert.equal(resolveSystemE2EExitCode(collector.finalize(0), 0), 1);
+      assert.deepEqual(collector.finalize(0).summary, {
+        selected: 2,
+        passed: 1,
+        failed: 1,
+        skipped: 0,
+        incomplete: 0,
+      });
+      assert.sameMembers(collector.completedCaseIds(), ["PA-02", "AC-05"]);
+
+      for (const cases of [[], [{ caseId: "PA-02", familyId: "PA" }]]) {
+        const missing = createRunManifestEventCollector(identity);
+        missing.accept({
+          type: "debug",
+          data: { kind: "system-e2e-selection", cases },
+        });
+        missing.accept({ type: "end", data: { failed: 0 } });
+        assert.equal(missing.finalize(0).terminalState, "incomplete");
+      }
+    });
+
+    it("accepts only declared platform skips and complete family evidence", function () {
+      for (const allowedSkip of [undefined, "platform_unsupported"]) {
+        const collector = createRunManifestEventCollector(identity);
+        collector.accept({
+          type: "debug",
+          data: {
+            kind: "system-e2e-selection",
+            cases: [{ caseId: "AW-02", familyId: "AW", allowedSkip }],
+          },
+        });
+        collector.accept({
+          type: "pending",
+          data: { caseId: "AW-02", skipReason: allowedSkip },
+        });
+        collector.accept({ type: "end", data: { failed: 0 } });
+        assert.equal(
+          collector.finalize(0).terminalState,
+          allowedSkip ? "complete" : "incomplete",
+        );
+      }
+      const collector = createRunManifestEventCollector(identity);
+      collector.accept({
+        type: "debug",
+        data: {
+          kind: "system-e2e-selection",
+          cases: [{ caseId: "PA-02", familyId: "PA" }],
+        },
+      });
+      collector.accept({ type: "pass", data: { caseId: "PA-02" } });
+      collector.accept({ type: "end", data: { failed: 0 } });
+      assert.equal(collector.finalize(0).terminalState, "incomplete");
+      collector.accept({
+        type: "debug",
+        data: {
+          kind: "system-e2e-family-result",
+          family: {
+            familyId: "PA",
+            caseId: "PA-02",
+            result: "passed",
+            ...evidence,
+          },
+        },
+      });
+      assert.equal(collector.finalize(0).terminalState, "complete");
+      assert.equal(resolveSystemE2EExitCode(collector.finalize(0), 0), 0);
+      collector.accept({ type: "start" });
+      assert.equal(collector.finalize(0).terminalState, "incomplete");
+    });
+
+    it("rejects empty, changing and duplicate selections without inferring missing cases", function () {
+      for (const changed of [
+        [{ caseId: "other" }],
+        [{ caseId: "smoke" }, { caseId: "smoke" }],
+      ]) {
+        const collector = createRunManifestEventCollector(identity, {
+          requireSelection: true,
+        });
+        collector.accept({
+          type: "debug",
+          data: { kind: "system-e2e-selection", cases: [{ caseId: "smoke" }] },
+        });
+        collector.accept({ type: "pass", data: { caseId: "smoke" } });
+        collector.accept({
+          type: "debug",
+          data: { kind: "system-e2e-selection", cases: changed },
+        });
+        collector.accept({ type: "end", data: { failed: 0 } });
+        assert.equal(collector.finalize(0).terminalState, "incomplete");
+      }
+      const missing = createRunManifestEventCollector(identity, {
+        requireSelection: true,
+      });
+      missing.accept({
+        type: "debug",
+        data: {
+          kind: "system-e2e-family-result",
+          family: { familyId: "SL", result: "passed", ...evidence },
+        },
+      });
+      missing.accept({ type: "end", data: { failed: 0 } });
+      assert.equal(missing.finalize(0).terminalState, "incomplete");
+    });
+
     it("retains runner-owned crash evidence when the host exits before reporting its family", function () {
       const collector = createRunManifestEventCollector({
         runId: "run-native-crash",
@@ -866,6 +1110,155 @@ describe("zotero test infrastructure helpers", function () {
     });
   });
 
+  describe("System E2E Mocha selection", function () {
+    it("continues actual selected tests once across three owner restarts", async function () {
+      const ids = ["smoke", "HB-03", "AC-01", "AC-05", "SR-02"];
+      const executed: string[] = [];
+      const completed: string[] = [];
+      for (const boundary of [
+        "HB-03",
+        "AC-05",
+        "SR-02",
+        undefined,
+        "invalid-selection",
+      ]) {
+        const root = new Mocha.Suite("", new Mocha.Context());
+        const runner = new Mocha.Runner(root);
+        const events: any[] = [];
+        let finish!: () => void;
+        const ended = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        for (const caseId of ids) {
+          const suite = Mocha.Suite.create(root, caseId);
+          suite.addTest(
+            Object.assign(
+              new Mocha.Test(caseId, () => {
+                if (caseId !== boundary) executed.push(caseId);
+              }),
+              { systemE2ECase: { caseId } },
+            ),
+          );
+        }
+        root.addTest(
+          Object.assign(
+            new Mocha.Test("excluded", () =>
+              assert.fail("grep must exclude this case"),
+            ),
+            { systemE2ECase: { caseId: "excluded" } },
+          ),
+        );
+        const context = vm.createContext({
+          performance,
+          Services: { prefs: { setStringPref() {} } },
+          Zotero: {
+            HTTP: {
+              request: async (method: string, url: string, options: any) => {
+                if (url.endsWith("/events")) {
+                  const event = JSON.parse(options.body);
+                  events.push(event);
+                  if (event.type === "end") finish();
+                }
+                return { status: 200, responseText: "{}" };
+              },
+            },
+          },
+          window: {
+            __zsPrepareSystemE2ECases: (actual: any, publish: any) =>
+              prepareSystemE2ECases(actual, publish, {
+                families: boundary === "invalid-selection" ? "invalid" : "",
+                completed: JSON.stringify(completed),
+              }),
+          },
+          document: {
+            querySelector: () => ({ appendChild() {} }),
+            createTextNode: () => ({ appendData() {} }),
+          },
+          console,
+          indents: 0,
+          passed: 0,
+          failed: 0,
+          aborted: 0,
+          str: "",
+        });
+        const script = patchZoteroTestRunnerHtml(SAMPLE_HTML, {
+          systemE2EEventUrl: "http://127.0.0.1:1234/events",
+        })
+          .split("<script>")[1]
+          .split("</script>")[0]
+          .replaceAll("&lt;", "<")
+          .replaceAll("&amp;", "&");
+        vm.runInContext(script, context);
+        vm.runInContext(
+          "new Reporter(actualRunner)",
+          Object.assign(context, { actualRunner: runner }),
+        );
+        runner.grep(new RegExp(ids.join("|")));
+        if (boundary)
+          runner.on("test", (test) => {
+            if (test.title === boundary) runner.abort();
+          });
+        await new Promise<void>((resolve) => runner.run(() => resolve()));
+        await ended;
+        if (boundary === "invalid-selection") {
+          assert.isFalse(events.some((event) => event.type === "pass"));
+          continue;
+        }
+        assert.deepEqual(
+          events
+            .find((event) => event.data?.kind === "system-e2e-selection")
+            ?.data.cases.map((entry: any) => entry.caseId),
+          ids,
+        );
+        for (const event of events.filter(
+          (event) => event.type === "pass" && event.data.caseId !== boundary,
+        ))
+          completed.push(event.data.caseId);
+      }
+      assert.deepEqual(executed, ids);
+      assert.sameMembers(completed, ids);
+    });
+
+    it("uses actual grep and family selection including empty selections", async function () {
+      for (const [families, pattern, expected] of [
+        ["", /./, ["PA-02", "AC-01", "WF-01", "unrelated"]],
+        ["PA", /./, ["PA-02", "unrelated"]],
+        ["WF", /./, ["WF-01"]],
+        ["WF,PA", /./, ["PA-02", "WF-01", "unrelated"]],
+        ["", /AC/, ["AC-01"]],
+        ["", /absent/, []],
+      ] as const) {
+        const root = new Mocha.Suite("", new Mocha.Context());
+        for (const [caseId, familyId] of [
+          ["PA-02", "PA"],
+          ["AC-01", "AC"],
+          ["WF-01", "WF"],
+          ["unrelated", undefined],
+        ])
+          root.addTest(
+            Object.assign(new Mocha.Test(caseId, () => {}), {
+              systemE2ECase: { caseId, familyId },
+            }),
+          );
+        const runner = new Mocha.Runner(root);
+        runner.grep(pattern);
+        let selected: any;
+        await prepareSystemE2ECases(
+          runner,
+          async (event) => {
+            selected = event;
+          },
+          { families, completed: "[]" },
+        );
+        assert.deepEqual(
+          selected.data.cases.map((entry: any) => entry.caseId),
+          expected,
+        );
+        assert.equal(runner.total, expected.length);
+      }
+    });
+  });
+
   describe("System E2E family lifecycle", function () {
     const family = PHASE1_FAMILY_DECLARATIONS.SL;
 
@@ -901,6 +1294,26 @@ describe("zotero test infrastructure helpers", function () {
       ]);
     });
 
+    it("declares WF alongside Phase 1 without promoting it into Phase 1", function () {
+      assert.notProperty(PHASE1_FAMILY_DECLARATIONS, "WF");
+      assert.deepEqual(Object.keys(SYSTEM_E2E_FAMILY_DECLARATIONS), [
+        "SL",
+        "RH",
+        "PA",
+        "PM",
+        "CG",
+        "HB",
+        "PI",
+        "WF",
+      ]);
+      assert.deepEqual(
+        validateFamilyDeclarations(
+          Object.values(SYSTEM_E2E_FAMILY_DECLARATIONS),
+        ),
+        Object.values(SYSTEM_E2E_FAMILY_DECLARATIONS),
+      );
+    });
+
     it("accepts carry-over only within its declaring family", function () {
       assert.deepEqual(validateFamilyDeclarations([family]), [family]);
       assert.throws(
@@ -929,6 +1342,31 @@ describe("zotero test infrastructure helpers", function () {
       assert.deepEqual(resolvePhase1FamilySelection("PM,SL,PM"), ["SL", "PM"]);
       assert.throws(
         () => resolvePhase1FamilySelection("SL,SL-01"),
+        /family_selection_invalid/,
+      );
+    });
+
+    it("selects WF explicitly while keeping the Phase 1 default", function () {
+      assert.deepEqual(resolveSystemE2EFamilySelection(), [
+        "SL",
+        "RH",
+        "PA",
+        "PM",
+        "CG",
+        "HB",
+        "PI",
+      ]);
+      assert.deepEqual(resolveSystemE2EFamilySelection("WF"), ["WF"]);
+      assert.deepEqual(resolveSystemE2EFamilySelection("PM,WF,PM"), [
+        "PM",
+        "WF",
+      ]);
+      assert.throws(
+        () => resolveSystemE2EFamilySelection("WF-01"),
+        /family_selection_invalid/,
+      );
+      assert.throws(
+        () => resolvePhase1FamilySelection("WF"),
         /family_selection_invalid/,
       );
     });
@@ -1604,65 +2042,71 @@ try {
       }
     });
 
-    it("routes the Zotero binary through a stderr-draining launcher", function () {
-      const invocation = parseWrappedTestInvocation(
-        ["test:zotero:e2e", "full", "e2e"],
-        {},
-      );
-      const written: Array<{ path: string; content: string; log: string }> = [];
-      const env = buildTestEnvironment(
-        invocation,
-        { ZOTERO_PLUGIN_ZOTERO_BIN_PATH: "/opt/zotero/zotero" },
-        {
-          platform: "linux",
-          root: "/work",
-          writeLauncher: (launcherPath, content, logPath) => {
-            written.push({ path: launcherPath, content, log: logPath });
-          },
-        },
-      );
-
-      assert.equal(
-        env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH,
-        "/work/.scaffold/zotero-stderr-drain.sh",
-      );
-      assert.lengthOf(written, 1);
-      assert.equal(written[0].path, env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH);
-      assert.equal(written[0].log, "/work/.scaffold/zotero-stderr.log");
-      assert.include(written[0].content, "'/opt/zotero/zotero' \"$@\"");
-      assert.include(
-        written[0].content,
-        "2>>'/work/.scaffold/zotero-stderr.log'",
-      );
+    it("drains a large stderr burst when the binary is configured after wrapper setup", async function () {
+      if (process.platform === "win32") this.skip();
+      const root = await mkdtemp(path.join(os.tmpdir(), "zs-stderr ' "));
+      const previousCwd = process.cwd();
+      const previousBin = process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH;
+      try {
+        process.chdir(root);
+        // The scaffold loads .env after the outer wrapper prepares its env.
+        process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH = process.execPath;
+        const initialize = scaffoldConfig.test?.hooks?.["test:init"];
+        assert.isFunction(initialize);
+        await (initialize as () => Promise<unknown>)();
+        const child = spawn(process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH!, [
+          "-e",
+          'require("node:fs").writeSync(2, Buffer.alloc(1024 * 1024, 120)); console.log(JSON.stringify(process.argv.slice(1)));',
+          "argument ' with spaces",
+        ]);
+        let stdout = "";
+        child.stdout.on("data", (chunk) => (stdout += chunk));
+        // Like the scaffold, leave the child's stderr pipe unread.
+        const timer = setTimeout(() => child.kill("SIGKILL"), 2_000);
+        try {
+          const exitCode = await new Promise<number | null>(
+            (resolve, reject) => {
+              child.once("error", reject);
+              child.once("close", resolve);
+            },
+          );
+          assert.equal(exitCode, 0, "stderr output must not block the child");
+        } finally {
+          clearTimeout(timer);
+        }
+        assert.deepEqual(JSON.parse(stdout), ["argument ' with spaces"]);
+        const stderr = await readFile(
+          path.join(root, ".scaffold/zotero-stderr.log"),
+        );
+        assert.equal(stderr.length, 1024 * 1024);
+      } finally {
+        process.chdir(previousCwd);
+        if (previousBin === undefined) {
+          delete process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH;
+        } else {
+          process.env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH = previousBin;
+        }
+        await rm(root, { recursive: true, force: true });
+      }
     });
 
     it("keeps the configured Zotero binary where no launcher can run", function () {
-      const invocation = parseWrappedTestInvocation(
-        ["test:zotero:e2e", "full", "e2e"],
-        {},
-      );
-      const env = buildTestEnvironment(
-        invocation,
-        { ZOTERO_PLUGIN_ZOTERO_BIN_PATH: "C:\\Zotero\\zotero.exe" },
-        {
+      assert.isUndefined(
+        resolveZoteroStderrDrainLauncher({
+          binPath: "C:\\Zotero\\zotero.exe",
           platform: "win32",
           root: "C:\\work",
-          writeLauncher: () => {
-            throw new Error("win32 must not install a shell launcher");
-          },
-        },
+        }),
       );
-
-      assert.equal(env.ZOTERO_PLUGIN_ZOTERO_BIN_PATH, "C:\\Zotero\\zotero.exe");
     });
 
     it("resolves the System E2E scaffold tree from the run-local data dir", function () {
-      const runRoot = path.join(os.tmpdir(), "e2e-1");
+      const scaffold = path.resolve("/run/e2e-1/.scaffold/test");
       assert.equal(
         resolveSystemE2EScaffoldRoot({
-          ZOTERO_TEST_DATA_DIR: path.join(runRoot, ".scaffold", "test", "data"),
+          ZOTERO_TEST_DATA_DIR: path.join(scaffold, "data"),
         }),
-        path.join(runRoot, ".scaffold", "test"),
+        scaffold,
       );
       assert.equal(
         resolveSystemE2EScaffoldRoot({
@@ -1685,6 +2129,11 @@ try {
         }),
         {
           [SYSTEM_E2E_EVENT_URL_PREF]: "http://127.0.0.1:43210/events",
+          [SYSTEM_E2E_LITERATURE_MIGRATION_MARKER_PREF]: JSON.stringify({
+            addonVersion: pkg.version,
+            definitionVersion: LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
+            libraryId: 1,
+          }),
         },
       );
     });
@@ -1795,6 +2244,57 @@ try {
         path.join("/tmp/node-test-shards", "node-core", "Zotero_data"),
       );
       assert.equal(overridden.FORCE_COLOR, "0");
+    });
+
+    it("gives child runtimes canonical temp paths when the launcher uses an alias", async function () {
+      const root = await mkdtemp(path.join(os.tmpdir(), "node-shard-temp-"));
+      try {
+        const physical = path.join(root, "physical");
+        const alias = path.join(root, "alias");
+        await mkdir(physical);
+        await symlink(
+          physical,
+          alias,
+          process.platform === "win32" ? "junction" : "dir",
+        );
+        const launchTemp =
+          process.platform === "win32"
+            ? execFileSync(
+                "cmd.exe",
+                ["/d", "/c", `for %I in ("${physical}") do @echo %~sI`],
+                { encoding: "utf8", windowsVerbatimArguments: true },
+              ).trim()
+            : alias;
+        const output = execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `import { buildShardEnv } from "./scripts/run-node-test-shards.ts";
+             import { spawnSync } from "node:child_process";
+             const child = spawnSync(process.execPath, ["-p", "require('os').tmpdir()"], {
+               env: buildShardEnv("probe", process.cwd()), encoding: "utf8"
+             });
+             if (child.status !== 0) throw child.error || new Error(child.stderr);
+             process.stdout.write(child.stdout);`,
+          ],
+          {
+            cwd: process.cwd(),
+            env: {
+              ...process.env,
+              TMPDIR: launchTemp,
+              TEMP: launchTemp,
+              TMP: launchTemp,
+            },
+            encoding: "utf8",
+          },
+        );
+        assert.equal(path.resolve(output.trim()), await realpath(physical));
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
     });
   });
 
@@ -1937,16 +2437,6 @@ try {
         patched,
         '<div id="mocha" style="white-space: pre-wrap; overflow-wrap: anywhere;"></div>',
       );
-    });
-
-    it("keeps fail and end events blocking while lightening progress events", function () {
-      const patched = patchZoteroTestRunnerHtml(SAMPLE_HTML);
-      assert.include(
-        patched,
-        '__zsScheduleProgressEvent({ type: "pass", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, indents: indents + 1 } });',
-      );
-      assert.include(patched, 'await sendBlocking({ type: "fail", data: {');
-      assert.include(patched, 'await sendBlocking({\n      type: "end",');
     });
 
     it("is idempotent when patching the same html twice", function () {

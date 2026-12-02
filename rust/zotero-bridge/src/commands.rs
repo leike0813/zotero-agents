@@ -14,16 +14,17 @@ use serde_json::{json, Map, Value};
 use crate::args::MutationGetOperationArgs;
 use crate::{
     args::{
-        AnnotationArgs, AnnotationCommand, AnnotationExportArgs, AnnotationItemArgs, BridgeArgs,
-        BridgeBackendArgs, BridgeBackendCommand, BridgeBackendStatusArgs, BridgeCommand,
-        BridgeInputArgs, BridgeProfileArgs, BridgeProfileCommand, BridgeQueryArgs, CallArgs,
-        CitationGraphArgs, CitationGraphCommand, ConceptsArgs, ConceptsCommand, ContextArgs,
-        ContextCommand, ContextSelectionCommand, DebugAcpSkillRunCommand, DebugArgs, DebugCommand,
-        DebugInputArgs, DebugSynthesisCommand, DirectPaperResearchBundleArgs,
-        DirectTopicResearchBundleArgs, EvidenceCommand, FileArgs, FileCommand, FileDownloadArgs,
-        FileUploadArgs, InsightsArgs, InsightsCommand, ItemArgs, ItemCommand, ItemNotesArgs,
-        ItemPageArgs, ItemRefArgs, LibraryArgs, LibraryCommand, LibraryItemsCommand,
-        LibraryReadinessCommand, LibrarySavedSearchesCommand, MutationArgs, MutationCollectionArgs,
+        AcquisitionArgs, AcquisitionCommand, AnnotationArgs, AnnotationCommand,
+        AnnotationExportArgs, AnnotationItemArgs, BridgeArgs, BridgeBackendArgs,
+        BridgeBackendCommand, BridgeBackendStatusArgs, BridgeCommand, BridgeInputArgs,
+        BridgeProfileArgs, BridgeProfileCommand, BridgeQueryArgs, CallArgs, CitationGraphArgs,
+        CitationGraphCommand, ConceptsArgs, ConceptsCommand, ContextArgs, ContextCommand,
+        ContextSelectionCommand, DebugAcpSkillRunCommand, DebugArgs, DebugCommand, DebugInputArgs,
+        DebugSynthesisCommand, DirectPaperResearchBundleArgs, DirectTopicResearchBundleArgs,
+        EvidenceCommand, FileArgs, FileCommand, FileDownloadArgs, FileUploadArgs, InsightsArgs,
+        InsightsCommand, ItemArgs, ItemCommand, ItemNotesArgs, ItemPageArgs, ItemRefArgs,
+        LibraryArgs, LibraryCommand, LibraryItemsCommand, LibraryReadinessCommand,
+        LibrarySavedSearchesCommand, MutationArgs, MutationCollectionArgs,
         MutationCollectionCommand, MutationCommand, MutationItemArgs, MutationItemCommand,
         MutationNoteArgs, MutationNoteCommand, MutationTagArgs, MutationTagCommand, NavigationArgs,
         NavigationCommand, NoteArgs, NoteCommand, NoteDetailArgs, NotePayloadArgs,
@@ -225,12 +226,41 @@ pub fn navigation(config: &BridgeConfig, args: NavigationArgs) -> Result<Value, 
     )
 }
 
+pub fn acquisition(config: &BridgeConfig, args: AcquisitionArgs) -> Result<Value, CliError> {
+    let (capability, input) = match args.command {
+        AcquisitionCommand::Profiles(a) => ("acquisition.profiles", a.input),
+        AcquisitionCommand::Open(a) => ("acquisition.open", a.input),
+        AcquisitionCommand::Observe(a) => ("acquisition.observe", a.input),
+        AcquisitionCommand::Navigate(a) => ("acquisition.navigate", a.input),
+        AcquisitionCommand::Activate(a) => ("acquisition.activate", a.input),
+        AcquisitionCommand::Download(a) => ("acquisition.download", a.input),
+        AcquisitionCommand::GetDownload(a) => ("acquisition.get_download", a.input),
+        AcquisitionCommand::CancelDownload(a) => ("acquisition.cancel_download", a.input),
+        AcquisitionCommand::Release(a) => ("acquisition.release", a.input),
+    };
+    call_declared_capability(
+        config,
+        capability,
+        read_contract_json_arg("input", input.as_deref())?,
+    )
+}
+
 pub fn synthesis(config: &BridgeConfig, args: SynthesisArgs) -> Result<Value, CliError> {
     match args.command {
         SynthesisCommand::Evidence(args) => match args.command {
             EvidenceCommand::Search(input) => call_declared_capability(
                 config,
                 "synthesis.search_evidence",
+                read_contract_json_arg("query", Some(input.query.as_str()))?,
+            ),
+            EvidenceCommand::SemanticSearch(input) => call_declared_capability(
+                config,
+                "synthesis.search_semantic_evidence",
+                read_contract_json_arg("query", Some(input.query.as_str()))?,
+            ),
+            EvidenceCommand::Context(input) => call_declared_capability(
+                config,
+                "synthesis.read_semantic_context",
                 read_contract_json_arg("query", Some(input.query.as_str()))?,
             ),
         },
@@ -3501,6 +3531,25 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn literature_ingest_accepts_library_root_destinations() {
+        contract::set_current_command("mutation literature-ingest");
+        for library_id in [None, Some(2)] {
+            let mut payload = json!({
+                "paper": {"itemType": "journalArticle", "fields": {"title": "Root paper"}, "creators": [], "identifiers": {}}
+            });
+            if let Some(id) = library_id {
+                payload["libraryId"] = json!(id);
+            }
+            let input = literature_ingest_input(LiteratureIngestArgs {
+                input: payload.to_string(),
+            })
+            .unwrap();
+            assert_eq!(input, payload);
+            assert!(input.get("collectionRef").is_none());
+        }
     }
 
     #[test]

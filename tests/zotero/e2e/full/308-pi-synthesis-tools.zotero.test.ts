@@ -17,6 +17,7 @@ import {
   writeDiagnosticsText,
 } from "../../testDiagnosticsOutput";
 import { emitZoteroTestDebug } from "../../diagnosticBridge";
+import { systemE2ECase } from "../../systemE2ECases";
 
 const TOOL = "zotero_paper_artifacts_export_filtered";
 const MANIFEST = "runtime/payloads/paper-artifacts-manifest.json";
@@ -40,7 +41,7 @@ async function until<T>(read: () => Promise<T | undefined>) {
 describe("Installed Pi Synthesis directory export", function () {
   this.timeout(180_000);
 
-  it("exports a synthetic paper through the installed owner and preserves its canonical manifest", async function () {
+  const piSynthesisExportCase = async function () {
     // Settings are configured with a deterministic fixture connection. Opt in
     // only on an isolated test profile, like the synthetic cleanup canary.
     if (readDiagnosticsEnv("ZOTERO_PI_SYNTHESIS_TOOLS") !== "1") this.skip();
@@ -254,5 +255,11 @@ describe("Installed Pi Synthesis directory export", function () {
         await Zotero.Items.trashTx([parent.id]);
       }
     }
-  });
+  };
+  systemE2ECase(
+    "PI-09",
+    "PI",
+    "exports a synthetic paper through the installed owner and preserves its canonical manifest",
+    piSynthesisExportCase,
+  );
 });

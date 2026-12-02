@@ -1,8 +1,9 @@
 import { assert } from "chai";
-import { spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { pythonRuntimeCommand } from "../helpers/pythonRuntime";
 
 const PROFILE_SOURCE = path.join(
   process.cwd(),
@@ -12,44 +13,93 @@ const SERVICE = path.join(
   PROFILE_SOURCE,
   "scripts/zotero_librarian_service.py",
 );
+const WINDOWS_PACKAGED_BRIDGE = path.join(
+  process.cwd(),
+  "addon/bin/win32-x64/zotero-bridge.exe",
+);
+const BRIDGE_SERVER_FIXTURE = path.join(
+  process.cwd(),
+  "tests/host-bridge/fixtures/librarian-bridge-server.cjs",
+);
 
 function runPython(args: string[], env: NodeJS.ProcessEnv) {
-  return spawnSync(
-    "uv",
-    [
-      "run",
-      "--project",
-      path.join(os.homedir(), ".ar"),
-      "--locked",
-      "--",
-      "python",
-      SERVICE,
-      ...args,
-    ],
-    { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...env } },
-  );
+  const runtime = pythonRuntimeCommand([SERVICE, ...args]);
+  return spawnSync(runtime.command, runtime.args, {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: { ...process.env, UV_NO_SYNC: "1", ...env },
+    timeout: 10_000,
+  });
 }
 
 function runInstaller(args: string[], env: NodeJS.ProcessEnv) {
-  return spawnSync(
-    "uv",
-    [
-      "run",
-      "--project",
-      path.join(os.homedir(), ".ar"),
-      "--locked",
-      "--",
-      "python",
-      path.join(PROFILE_SOURCE, "scripts/install_zotero_bridge_cli.py"),
-      ...args,
-    ],
-    { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...env } },
-  );
+  const runtime = pythonRuntimeCommand([
+    path.join(PROFILE_SOURCE, "scripts/install_zotero_bridge_cli.py"),
+    ...args,
+  ]);
+  return spawnSync(runtime.command, runtime.args, {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: { ...process.env, UV_NO_SYNC: "1", ...env },
+    timeout: 10_000,
+  });
 }
 
 function payload(proc: ReturnType<typeof spawnSync>) {
   assert.strictEqual(proc.status, 0, proc.stderr || proc.stdout);
   return JSON.parse(String(proc.stdout));
+}
+
+async function startBridgeServer() {
+  if (process.platform !== "win32") return undefined;
+  const child = spawn(process.execPath, [BRIDGE_SERVER_FIXTURE], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  const endpoint = await new Promise<string>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(`bridge fixture did not start\n${stderr}`));
+    }, 5_000);
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      reject(new Error(`bridge fixture exited with ${code}\n${stderr}`));
+    });
+    child.stdout?.once("data", (chunk) => {
+      clearTimeout(timeout);
+      resolve(String(chunk).trim());
+    });
+  });
+  return {
+    endpoint,
+    async close() {
+      child.kill();
+      if (child.exitCode === null) {
+        await new Promise<void>((resolve) =>
+          child.once("exit", () => resolve()),
+        );
+      }
+    },
+  };
+}
+
+function writePackagedBridgeFixture(sourceRoot: string) {
+  const platform = process.platform === "win32" ? "win32-x64" : "linux-x64";
+  const binaryName =
+    process.platform === "win32" ? "zotero-bridge.exe" : "zotero-bridge";
+  const binary = path.join(
+    sourceRoot,
+    "assets",
+    "zotero-bridge",
+    "bin",
+    platform,
+    binaryName,
+  );
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, "binary");
+  return binaryName;
 }
 
 function writeFakeBridge(root: string) {
@@ -190,19 +240,25 @@ if (args.join(" ") === "context selection get") {
 `,
     "utf8",
   );
-  const sh = path.join(
+  const launcher = path.join(
     root,
     process.platform === "win32" ? "zotero-bridge.cmd" : "zotero-bridge",
   );
-  fs.writeFileSync(
-    sh,
-    process.platform === "win32"
-      ? `@echo off\r\n"${process.execPath}" "%~dp0fake-bridge.js" %*\r\n`
-      : `#!/usr/bin/env sh\nnode "$(dirname "$0")/fake-bridge.js" "$@"\n`,
-    "utf8",
-  );
-  if (process.platform !== "win32") fs.chmodSync(sh, 0o755);
-  return sh;
+  if (process.platform === "win32") {
+    fs.writeFileSync(
+      launcher,
+      `@echo off\r\n"${process.execPath}" "%~dp0fake-bridge.js" %*\r\n`,
+      "utf8",
+    );
+  } else {
+    fs.writeFileSync(
+      launcher,
+      `#!/usr/bin/env sh\nnode "$(dirname "$0")/fake-bridge.js" "$@"\n`,
+      "utf8",
+    );
+    fs.chmodSync(launcher, 0o755);
+  }
+  return launcher;
 }
 
 function writePackagedBridge(sourceRoot: string) {
@@ -439,27 +495,35 @@ describe("zotero-librarian resident service", function () {
     assert.strictEqual(attention.status, "unchanged");
   });
 
-  it("isolates explicit profile workspaces and preserves default state", function () {
+  it("isolates explicit profile workspaces and preserves default state", async function () {
     const temp = fs.mkdtempSync(
       path.join(os.tmpdir(), "zotero-librarian-profile-"),
     );
-    const bridge = writeFakeBridge(temp);
-    const profileA = path.join(temp, "profiles", "a.json");
-    const profileB = path.join(temp, "profiles", "b.json");
-    fs.mkdirSync(path.dirname(profileA), { recursive: true });
-    fs.writeFileSync(profileA, '{"endpoint":"a","token":"one"}');
-    fs.writeFileSync(profileB, '{"endpoint":"b","token":"two"}');
-    const env = { ZOTERO_LIBRARIAN_STATE_DIR: temp };
+    const bridgeServer = await startBridgeServer();
+    try {
+      const bridge = writeFakeBridge(temp);
+      const profileA = path.join(temp, "profiles", "a.json");
+      const profileB = path.join(temp, "profiles", "b.json");
+      const profileEndpoint = bridgeServer?.endpoint ?? "a";
+      fs.mkdirSync(path.dirname(profileA), { recursive: true });
+      fs.writeFileSync(
+        profileA,
+        JSON.stringify({ endpoint: profileEndpoint, token: "one" }),
+      );
+      fs.writeFileSync(
+        profileB,
+        JSON.stringify({ endpoint: "b", token: "two" }),
+      );
+      const env = { ZOTERO_LIBRARIAN_STATE_DIR: temp };
 
-    const refreshed = payload(
-      runPython(
-        ["--bridge", bridge, "--profile", profileA, "index", "refresh"],
-        env,
-      ),
-    );
-    assert.strictEqual(refreshed.status, "changed");
-    const workspaceDir = fs.readdirSync(path.join(temp, "workspaces"))[0];
-    if (process.platform !== "win32") {
+      const refreshed = payload(
+        runPython(
+          ["--bridge", bridge, "--profile", profileA, "index", "refresh"],
+          env,
+        ),
+      );
+      assert.strictEqual(refreshed.status, "changed");
+      const workspaceDir = fs.readdirSync(path.join(temp, "workspaces"))[0];
       const localBin = path.join(
         temp,
         "workspaces",
@@ -468,89 +532,102 @@ describe("zotero-librarian resident service", function () {
         "bin",
       );
       fs.mkdirSync(localBin, { recursive: true });
-      fs.copyFileSync(bridge, path.join(localBin, "zotero-bridge"));
       fs.copyFileSync(
-        path.join(temp, "fake-bridge.js"),
-        path.join(localBin, "fake-bridge.js"),
+        bridgeServer ? WINDOWS_PACKAGED_BRIDGE : bridge,
+        path.join(
+          localBin,
+          bridgeServer ? "zotero-bridge.exe" : "zotero-bridge",
+        ),
       );
+      if (!bridgeServer) {
+        fs.copyFileSync(
+          path.join(temp, "fake-bridge.js"),
+          path.join(localBin, "fake-bridge.js"),
+        );
+      }
       const localPreferred = payload(
         runPython(["--profile", profileA, "workflow", "catalog-refresh"], env),
       );
       assert.strictEqual(localPreferred.operation, "workflow.catalog-refresh");
-    }
-    const bSearch = payload(
-      runPython(
-        ["--bridge", bridge, "--profile", profileB, "index", "search", "One"],
-        env,
-      ),
-    );
-    assert.deepEqual(bSearch.data.items, []);
-    const aSearch = payload(
-      runPython(
-        [
-          "--bridge",
-          bridge,
-          "--profile",
-          path.join(temp, "profiles", ".", "a.json"),
-          "index",
-          "search",
-          "One",
-        ],
-        env,
-      ),
-    );
-    assert.lengthOf(aSearch.data.items, 1);
-    const profileLink = path.join(temp, "profiles", "a-link.json");
-    if (process.platform !== "win32") fs.symlinkSync(profileA, profileLink);
-    fs.writeFileSync(profileA, '{"endpoint":"a","token":"changed"}');
-    const linkedSearch = payload(
-      runPython(
-        [
-          "--bridge",
-          bridge,
-          "--profile",
-          process.platform === "win32" ? profileA : profileLink,
-          "index",
-          "search",
-          "One",
-        ],
-        env,
-      ),
-    );
-    assert.lengthOf(linkedSearch.data.items, 1);
-    assert.lengthOf(fs.readdirSync(path.join(temp, "workspaces")), 2);
-
-    const outside = path.join(temp, "outside.sqlite");
-    const rejected = runPython(
-      [
-        "--bridge",
-        bridge,
-        "--profile",
+      const bSearch = payload(
+        runPython(
+          ["--bridge", bridge, "--profile", profileB, "index", "search", "One"],
+          env,
+        ),
+      );
+      assert.deepEqual(bSearch.data.items, []);
+      const aSearch = payload(
+        runPython(
+          [
+            "--bridge",
+            bridge,
+            "--profile",
+            path.join(temp, "profiles", ".", "a.json"),
+            "index",
+            "search",
+            "One",
+          ],
+          env,
+        ),
+      );
+      assert.lengthOf(aSearch.data.items, 1);
+      const profileLink = path.join(temp, "profiles", "a-link.json");
+      fs.symlinkSync(profileA, profileLink);
+      fs.writeFileSync(
         profileA,
-        "--db",
-        outside,
-        "index",
-        "stats",
-      ],
-      env,
-    );
-    assert.notStrictEqual(rejected.status, 0);
-    assert.include(rejected.stdout, "workspace_path_outside_profile");
-    assert.isFalse(fs.existsSync(outside));
+        JSON.stringify({ endpoint: profileEndpoint, token: "changed" }),
+      );
+      const linkedSearch = payload(
+        runPython(
+          [
+            "--bridge",
+            bridge,
+            "--profile",
+            profileLink,
+            "index",
+            "search",
+            "One",
+          ],
+          env,
+        ),
+      );
+      assert.lengthOf(linkedSearch.data.items, 1);
+      assert.lengthOf(fs.readdirSync(path.join(temp, "workspaces")), 2);
 
-    const missing = runPython(
-      [
-        "--bridge",
-        bridge,
-        "--profile",
-        path.join(temp, "missing.json"),
-        "index",
-        "stats",
-      ],
-      env,
-    );
-    assert.notStrictEqual(missing.status, 0);
-    assert.include(missing.stdout, "profile_path_unavailable");
+      const outside = path.join(temp, "outside.sqlite");
+      const rejected = runPython(
+        [
+          "--bridge",
+          bridge,
+          "--profile",
+          profileA,
+          "--db",
+          outside,
+          "index",
+          "stats",
+        ],
+        env,
+      );
+      assert.notStrictEqual(rejected.status, 0);
+      assert.include(rejected.stdout, "workspace_path_outside_profile");
+      assert.isFalse(fs.existsSync(outside));
+
+      const missing = runPython(
+        [
+          "--bridge",
+          bridge,
+          "--profile",
+          path.join(temp, "missing.json"),
+          "index",
+          "stats",
+        ],
+        env,
+      );
+      assert.notStrictEqual(missing.status, 0);
+      assert.include(missing.stdout, "profile_path_unavailable");
+    } finally {
+      await bridgeServer?.close();
+    }
   });
 
   it("passes explicit profile identity to the bridge and keeps catalog, runs, and notifications local", function () {
@@ -601,16 +678,14 @@ describe("zotero-librarian resident service", function () {
         env,
       ),
     );
-    const logged = fs
-      .readFileSync(bridgeLog, "utf8")
-      .trim()
+    const logged = fs.readFileSync(bridgeLog, "utf8");
+    const loggedArgs = logged
       .split(/\r?\n/)
+      .filter(Boolean)
       .map((line) => JSON.parse(line) as string[]);
-    assert.isTrue(
-      logged.some(
-        (args) => args[0] === "--profile" && args[1] === path.resolve(profile),
-      ),
-    );
+    assert.isNotEmpty(loggedArgs);
+    assert.isTrue(loggedArgs.every((args) => args[0] === "--profile"));
+    assert.strictEqual(path.resolve(loggedArgs[0][1]), path.resolve(profile));
     const workspaceRoot = path.join(temp, "workspaces");
     assert.strictEqual(fs.readdirSync(workspaceRoot).length, 1);
   });
@@ -622,7 +697,7 @@ describe("zotero-librarian resident service", function () {
     const profile = path.join(temp, "profile.json");
     fs.writeFileSync(profile, "{}");
     const sourceRoot = path.join(temp, "source");
-    const binaryName = writePackagedBridge(sourceRoot);
+    const binaryName = writePackagedBridgeFixture(sourceRoot);
     const result = runInstaller(
       [
         "--source-root",
@@ -657,48 +732,14 @@ describe("zotero-librarian resident service", function () {
       path.join(os.tmpdir(), "zotero-librarian-installer-default-"),
     );
     const sourceRoot = path.join(temp, "source");
-    const binaryName = writePackagedBridge(sourceRoot);
-    const result = runInstaller(
-      ["--source-root", sourceRoot, "--no-link-well-known-profile"],
-      { ZOTERO_LIBRARIAN_STATE_DIR: path.join(temp, "state") },
-    );
-    assert.strictEqual(result.status, 0, result.stderr || result.stdout);
-    assert.isTrue(
-      fs.existsSync(
-        path.join(temp, "state", ".zotero-bridge", "bin", binaryName),
-      ),
-    );
-  });
-
-  it("links the well-known profile when file symlinks are available", function () {
-    const temp = fs.mkdtempSync(
-      path.join(os.tmpdir(), "zotero-librarian-installer-link-"),
-    );
+    const binaryName = writePackagedBridgeFixture(sourceRoot);
     const hostProfile = path.join(temp, "host-profile.json");
     fs.writeFileSync(hostProfile, "{}");
-    const probe = path.join(temp, "symlink-probe.json");
-    try {
-      fs.symlinkSync(hostProfile, probe);
-      fs.unlinkSync(probe);
-    } catch (error) {
-      if (
-        ["EPERM", "EACCES"].includes(
-          (error as NodeJS.ErrnoException).code || "",
-        )
-      ) {
-        this.skip();
-      }
-      throw error;
-    }
-    const sourceRoot = path.join(temp, "source");
-    const binaryName = writePackagedBridge(sourceRoot);
     const home = path.join(temp, "home");
-    const localAppData = path.join(temp, "local-app-data");
     const result = runInstaller(["--source-root", sourceRoot], {
       HOME: home,
       USERPROFILE: home,
-      LOCALAPPDATA: localAppData,
-      XDG_DATA_HOME: path.join(home, ".local", "share"),
+      LOCALAPPDATA: path.join(home, "AppData", "Local"),
       ZOTERO_LIBRARIAN_STATE_DIR: path.join(temp, "state"),
       ZOTERO_BRIDGE_HOST_PROFILE: hostProfile,
     });

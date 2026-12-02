@@ -12,11 +12,7 @@ import {
   assertRequestKindProviderCompatible,
 } from "./requestContracts";
 import { SkillRunnerProvider } from "./skillrunner/provider";
-import type {
-  Provider,
-  ProviderOrchestrationContext,
-  ProviderProgressEvent,
-} from "./types";
+import type { Provider, ProviderExecuteArgs } from "./types";
 
 let providers: Provider[] | null = null;
 
@@ -159,14 +155,9 @@ export function resolveProvider(args: {
   return matched;
 }
 
-export async function executeWithProvider(args: {
-  requestKind: string;
-  request: unknown;
-  backend: BackendInstance;
-  providerOptions?: Record<string, unknown>;
-  onProgress?: (event: ProviderProgressEvent) => void;
-  orchestrationContext?: ProviderOrchestrationContext;
-}): Promise<ProviderExecutionResult> {
+export async function executeWithProvider(
+  args: ProviderExecuteArgs,
+): Promise<ProviderExecutionResult> {
   const provider = resolveProvider(args);
   assertProviderRequestDispatchContract({
     requestKind: args.requestKind,
@@ -222,6 +213,8 @@ export async function executeWithProvider(args: {
       stage: "provider-dispatch-failed",
       message: "provider dispatch failed",
       error,
+      details: (error as { diagnostic?: { details?: Record<string, unknown> } })
+        ?.diagnostic?.details,
     });
     throw error;
   }

@@ -254,14 +254,18 @@ The runtime log pipeline SHALL record high-signal backend cache refresh events f
 
 ### Requirement: Runtime Log SHALL contain business semantics only
 
-Synthesis Runtime Log details SHALL contain operation, trigger, stage, outcome,
-duration, Host classification, and public semantic status only.
+Synthesis business Runtime Log details SHALL contain operation, trigger, stage, outcome, duration, Host classification, and public semantic status only. Supervisor lifecycle incidents SHALL additionally retain a bounded normalized health-control failure code alongside the lifecycle reason; raw transport details, credentials, paths, and exception text SHALL remain excluded.
 
 #### Scenario: RPC transport fails
 
 - **WHEN** a Synthesis call fails after crossing HTTP and a worker boundary
 - **THEN** one Host-normalized business incident is stored
 - **AND** HTTP status, sizes, request IDs, worker codes, and trace data are absent
+
+#### Scenario: Health failure initiates replacement
+- **WHEN** a health-control failure causes the supervisor to retire its session
+- **THEN** the lifecycle incident retains the normalized control cause
+- **AND** business-operation entries remain transport-free
 
 ### Requirement: Workflow logging adapter SHALL bind trusted identity and bounded data
 
@@ -299,6 +303,21 @@ Performance-span and leak-artifact probe controls SHALL be available only throug
 - **WHEN** workflow code addresses a performance or leak-probe test member
 - **THEN** no such member exists on the workflow logging contract
 - **AND** ordinary bounded logging remains available
+
+### Requirement: Runtime Log session scope
+
+The global Runtime Log SHALL default to the current plugin session.
+
+#### Scenario: The global dashboard opens after a restart
+
+- **WHEN** the user opens the global Runtime Log with its default filters
+- **THEN** the dashboard SHALL show logs from the current plugin session
+- **AND** the retained history option SHALL include earlier sessions without modifying retention.
+
+#### Scenario: A task or request started in an earlier session
+
+- **WHEN** the dashboard is scoped to a request, job, or run
+- **THEN** its log list and diagnostic exports SHALL read matching retained entries across sessions.
 
 ### Requirement: Workspace protocol success chatter SHALL bypass persistent logs
 

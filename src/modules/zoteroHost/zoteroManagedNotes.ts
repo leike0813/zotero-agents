@@ -4,7 +4,11 @@ import {
   validateCitationAnalysisArtifact,
   validateSourceReferenceArtifact,
 } from "../../../packages/synthesis-contracts/src/sourceReferenceArtifact";
-import { validateLiteratureScoreArtifact } from "../../../packages/synthesis-contracts/src/literatureArtifacts";
+import {
+  LITERATURE_SCORE_V2_SCHEMA,
+  validateLiteratureScoreArtifact,
+  type LiteratureScoreArtifact,
+} from "../../../packages/synthesis-contracts/src/literatureArtifacts";
 import { parseStoredLiteratureScoreArtifact } from "../../shared/literatureScore";
 import {
   buildMarkdownBackedNoteContent,
@@ -15,8 +19,10 @@ import {
   type ZoteroNotePayloadBlock,
 } from "./notePayloadCodec";
 import {
+  collectPayloadAnchors,
   listNotePayloadBlocksForItemPage,
   selectPreferredNotePayloadBlock,
+  ZoteroNotePayloadAttachmentMissingError,
 } from "./zoteroNotePayloadResolver";
 import { hashSynthesisContractCanonicalJson } from "../../../packages/synthesis-contracts/src/index";
 import type {
@@ -33,6 +39,9 @@ import type {
   PortableItemRef,
   LiteratureArtifactApplyAnalysisResultDto,
   LiteratureArtifactApplyAnalysisRequestDto,
+  ExportIssueDto,
+  ExportRecoveryDto,
+  AttachmentDetailDto,
   WorkflowCallControl,
 } from "../../workflows/types";
 import type { ZoteroHostMutationCallerScope } from "../zoteroHostMutationAuthority";
@@ -97,6 +106,39 @@ export class ManagedNoteOwnerError extends Error {
   }
 }
 
+export function managedNoteReadIssue(error: unknown) {
+  if (error instanceof ZoteroNotePayloadResourceLimitError) {
+    return { code: "resource_limited" as const, noteKind: null };
+  }
+  if (!error || typeof error !== "object" || !("code" in error)) return null;
+  const details =
+    "details" in error && error.details && typeof error.details === "object"
+      ? (error.details as Record<string, unknown>)
+      : {};
+  const code = error.code;
+  if (
+    code !== "invalid_artifact" &&
+    code !== "legacy_artifact_requires_migration" &&
+    !(code === "resource_limited" && details.resource === "bytes") &&
+    !(
+      code === "conflict" &&
+      details.kind === "note" &&
+      details.reason === "ambiguous_state"
+    )
+  ) {
+    return null;
+  }
+  const kind = details.noteKind ?? details.managedType;
+  return {
+    code,
+    noteKind:
+      typeof kind === "string" &&
+      Object.hasOwn(MANAGED_NOTE_PAYLOAD_TYPES, kind)
+        ? (kind as ManagedNoteKind)
+        : null,
+  };
+}
+
 export type ManagedNoteHealth = {
   state: "current" | "stale";
   currentReferencesBasis?: string;
@@ -120,15 +162,46 @@ export type ManagedNoteReadOptions = Readonly<{
   checkCanceled?: () => void;
   /** Broker-owned canonical revision SSOT, evaluated inside the native slice. */
   readRevision?: () => string;
-  /** Migration-only verification may hide exact legacy v1 attachments queued for cleanup. */
-  ignoredLegacyPayloadAttachmentKeys?: ReadonlySet<string>;
+  /** Migration-only verification may omit exact source attachments queued for cleanup. */
+  ignoredMigrationPayloadAttachmentKeys?: ReadonlySet<string>;
   maxPayloadBytes?: number;
 }>;
 
 export const MIGRATION_NOTE_PAYLOAD_MAX_BYTES = 4 * 1024 * 1024;
 
+export type ManagedNoteTransferOptions = Readonly<{
+  failurePolicy?: "fail_fast" | "record_partial";
+}>;
+
+export type ManagedNoteTransferIssue = Omit<ExportIssueDto, "paperRef">;
+
+export type ManagedNoteTransferRecovery = Omit<
+  ExportRecoveryDto,
+  "paperRef" | "noteRef" | "resourceRef"
+> &
+  Readonly<{ sourcePath?: string }>;
+
+export type ManagedNoteTransferResult = {
+  detail:
+    | Pick<
+        Extract<NoteDetailResultDto, { kind: "ordinary" }>,
+        "kind" | "ref" | "revision"
+      >
+    | Pick<
+        ManagedNoteDetailDto,
+        "kind" | "ref" | "revision" | "noteKind" | "payload" | "provenance"
+      >;
+  html: string;
+  payloads: NotePayloadValueDto[];
+  tags: string[];
+  attachments?: AttachmentDetailDto[];
+  issues?: ManagedNoteTransferIssue[];
+  recovery?: ManagedNoteTransferRecovery[];
+  recoveryOnly?: true;
+};
+
 export type ZoteroManagedNoteLocalControl = Readonly<{
-  /** Host-only library mutability fact used by the migration planner. */
+  /** Host-only library mutability fact used for migration admission. */
   isLibraryWritable?(
     libraryId: number,
     control?: WorkflowCallControl,
@@ -142,12 +215,22 @@ export type ZoteroManagedNoteLocalControl = Readonly<{
   readForTransfer(
     ref: PortableItemRef,
     control?: WorkflowCallControl,
+    options?: ManagedNoteTransferOptions,
+  ): Promise<ManagedNoteTransferResult>;
+  /** Trusted per-unit child attachment capture; public reads remain strict. */
+  readAttachmentsForTransfer(
+    ref: PortableItemRef,
+    control?: WorkflowCallControl,
+    options?: ManagedNoteTransferOptions,
   ): Promise<{
-    detail: NoteDetailResultDto;
-    html: string;
-    payloads: NotePayloadValueDto[];
-    tags: string[];
+    attachments: AttachmentDetailDto[];
+    issues: ManagedNoteTransferIssue[];
   }>;
+  /** Trusted bounded child note identity capture without public summary projection. */
+  readNoteRefsForTransfer(
+    ref: PortableItemRef,
+    control?: WorkflowCallControl,
+  ): Promise<PortableItemRef[]>;
   /** Private migration seam; bypasses canonical detail normalization. */
   readLegacyForMigration(
     ref: PortableItemRef,
@@ -276,6 +359,11 @@ export async function readLegacyManagedNoteForMigration(
       maxPayloadBytes: MIGRATION_NOTE_PAYLOAD_MAX_BYTES,
     });
   } catch (error) {
+    if (error instanceof ZoteroNotePayloadAttachmentMissingError) {
+      throw new ManagedNoteOwnerError("not_found", error.message, {
+        kind: "attachment",
+      });
+    }
     if (error instanceof ZoteroNotePayloadResourceLimitError) {
       throw new ManagedNoteOwnerError(
         "resource_limited",
@@ -453,77 +541,57 @@ function managedRepresentativeImageFromHtml(
   };
 }
 
+export function managedNoteTransferProvenance(
+  noteKind: ManagedNoteKind,
+  html: string,
+  payload: JsonValue,
+  libraryId: number,
+): ManagedNoteDetailDto["provenance"] {
+  if (noteKind === "digest") {
+    const sourceRef = managedSourceRefFromHtml(html, libraryId);
+    return sourceRef ? { sourceRef } : undefined;
+  }
+  if (
+    noteKind === "citation-analysis" &&
+    payload &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    typeof (payload as { referencesBasis?: unknown }).referencesBasis ===
+      "string"
+  ) {
+    return {
+      referencesBasis: String(
+        (payload as { referencesBasis: string }).referencesBasis,
+      ),
+    };
+  }
+  return undefined;
+}
+
 function literatureScoreStars(score: number) {
   return Math.round(Math.max(0, Math.min(100, score)) / 10) / 2;
 }
 
-function literatureScoreRadarSvg(score: {
-  dimensions: Array<{ name: string; score: number | null }>;
-}) {
-  const width = 640;
-  const height = 520;
-  const centerX = 320;
-  const centerY = 250;
-  const radius = 175;
-  const point = (index: number, value = 100) => {
-    const angle =
-      -Math.PI / 2 + (Math.PI * 2 * index) / score.dimensions.length;
-    const distance = radius * (Math.max(0, Math.min(100, value)) / 100);
-    return [
-      centerX + Math.cos(angle) * distance,
-      centerY + Math.sin(angle) * distance,
-    ];
-  };
-  const rings = [20, 40, 60, 80, 100]
-    .map(
-      (value) =>
-        `<polygon points="${score.dimensions
-          .map((_, index) => point(index, value).join(","))
-          .join(" ")}" fill="none" stroke="#c8ccd0" stroke-width="1"/>`,
-    )
-    .join("");
-  const axes = score.dimensions
-    .map((_, index) => {
-      const [x, y] = point(index, 100);
-      return `<line x1="${centerX}" y1="${centerY}" x2="${x}" y2="${y}" stroke="#c8ccd0" stroke-width="1"/>`;
-    })
-    .join("");
-  const polygon = score.dimensions
-    .map((dimension, index) => point(index, dimension.score ?? 0).join(","))
-    .join(" ");
-  const labels = score.dimensions
-    .map((dimension, index) => {
-      const [x, y] = point(index, 116);
-      return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="13" fill="#2f3337">${escapeManagedHtml(dimension.name)}</text>`;
-    })
-    .join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#fff"/><g>${rings}${axes}<polygon points="${polygon}" fill="#d28a00" fill-opacity="0.28" stroke="#b36d00" stroke-width="3"/>${labels}</g></svg>`;
-}
-
-function renderLiteratureScoreBody(score: {
-  overall_score: number;
-  paper_type: string;
-  confidence: number;
-  confidence_adjusted_score: number;
-  dimensions: Array<{
-    name: string;
-    score: number | null;
-    confidence: number | null;
-    summary: string;
-  }>;
-}) {
+function renderLiteratureScoreBody(
+  score: LiteratureScoreArtifact,
+  radarImageHtml: string,
+) {
   const rows = score.dimensions
     .map(
       (dimension) =>
         `<tr><td>${escapeManagedHtml(dimension.name)}</td><td>${dimension.score === null ? "N/A" : escapeManagedHtml(dimension.score)}</td><td>${dimension.confidence === null ? "N/A" : escapeManagedHtml(dimension.confidence)}</td><td>${escapeManagedHtml(dimension.summary)}</td></tr>`,
     )
     .join("");
+  const classification =
+    score.schema === LITERATURE_SCORE_V2_SCHEMA
+      ? `<p data-zs-view="literature-score-classification">Profile: ${escapeManagedHtml(score.literature_classification.profile_id)} · Disciplines: ${escapeManagedHtml(score.literature_classification.disciplines.join(", "))} · Classification confidence: ${escapeManagedHtml(score.literature_classification.confidence)} · ${escapeManagedHtml(score.literature_classification.reason)}</p><p>Confidence: ${escapeManagedHtml(score.confidence)} · Confidence-adjusted score: ${escapeManagedHtml(score.confidence_adjusted_score)}</p>`
+      : `<p>Paper type: ${escapeManagedHtml(score.paper_type)} · Confidence: ${escapeManagedHtml(score.confidence)} · Confidence-adjusted score: ${escapeManagedHtml(score.confidence_adjusted_score)}</p>`;
   return [
     '<div data-schema-version="9" data-zs-note-kind="literature-score">',
     "<h1>Literature Score</h1>",
     `<p><strong>${escapeManagedHtml(score.overall_score)}/100</strong> (${escapeManagedHtml(literatureScoreStars(score.overall_score))}/5 stars)</p>`,
-    `<p>Paper type: ${escapeManagedHtml(score.paper_type)} · Confidence: ${escapeManagedHtml(score.confidence)} · Confidence-adjusted score: ${escapeManagedHtml(score.confidence_adjusted_score)}</p>`,
-    `<div data-zs-block="literature-score-radar">${literatureScoreRadarSvg(score)}</div>`,
+    classification,
+    `<div data-zs-block="literature-score-radar">${radarImageHtml}</div>`,
     '<table data-zs-view="literature-score-dimensions"><thead><tr><th>Dimension</th><th>Score</th><th>Confidence</th><th>Summary</th></tr></thead>',
     `<tbody>${rows}</tbody></table>`,
     "</div>",
@@ -819,10 +887,11 @@ export function classifyManagedNoteContent(
   const normalizedTitle = title || textFromHtml(html).slice(0, 80);
   if (candidates.length === 0) {
     if (reservedMarker(html)) {
+      const kind = managedNoteKindHint(html) || "unknown";
       throw new ManagedNoteOwnerError(
         "legacy_artifact_requires_migration",
         "note contains a legacy managed artifact",
-        { managedType: "unknown", noteKind: "unknown" },
+        { managedType: kind, noteKind: kind },
       );
     }
     return { kind: "ordinary", title: normalizedTitle };
@@ -849,16 +918,16 @@ export function classifyManagedNoteContent(
       { managedType: kind, noteKind: kind },
     );
   }
-  if (candidates.some(({ block }) => !semanticBlockHash(kind, block))) {
+  const hashes = new Set(
+    candidates.map(({ block }) => semanticBlockHash(kind, block)),
+  );
+  if (hashes.has(undefined) || hashes.has("")) {
     throw new ManagedNoteOwnerError(
       "invalid_artifact",
       "managed note payload is unreadable",
       { managedType: kind, noteKind: kind },
     );
   }
-  const hashes = new Set(
-    candidates.map(({ block }) => semanticBlockHash(kind, block)),
-  );
   if (hashes.size !== 1) {
     throw new ManagedNoteOwnerError(
       "conflict",
@@ -1553,18 +1622,25 @@ export async function inspectManagedNote(
       {
         runNativeSlice,
         checkCanceled: options.checkCanceled,
+        ignoredAttachmentKeys: options.ignoredMigrationPayloadAttachmentKeys,
       },
-    );
-    blocks.push(
-      ...page.blocks.filter(
-        (block) =>
-          !(
-            block.payloadStorageVersion === 1 &&
-            block.attachmentKey &&
-            options.ignoredLegacyPayloadAttachmentKeys?.has(block.attachmentKey)
-          ),
-      ),
-    );
+    ).catch((error) => {
+      if (!(error instanceof ZoteroNotePayloadAttachmentMissingError))
+        throw error;
+      const payloadType = [...collectPayloadAnchors(html)].find(
+        ([, key]) => key === error.attachmentKey,
+      )?.[0];
+      const hint = managedNoteKindHint(html);
+      const kind =
+        hint && MANAGED_NOTE_PAYLOAD_TYPES[hint] === payloadType
+          ? hint
+          : "unknown";
+      throw new ManagedNoteOwnerError("invalid_artifact", error.message, {
+        noteKind: kind,
+        managedType: kind,
+      });
+    });
+    blocks.push(...page.blocks);
     if (!page.hasMore) break;
     if (!page.nextCursor) {
       throw new ManagedNoteOwnerError(
@@ -1663,28 +1739,12 @@ export async function readManagedNoteDetail(
         })()
       : inspection.payload;
   const payloadBytes = byteLength(publicPayload);
-  const provenance =
-    inspection.noteKind === "digest"
-      ? (() => {
-          const sourceRef = managedSourceRefFromHtml(
-            nativeFacts.html,
-            ref.libraryId,
-          );
-          return sourceRef ? { sourceRef } : undefined;
-        })()
-      : inspection.noteKind === "citation-analysis" &&
-          inspection.payload &&
-          typeof inspection.payload === "object" &&
-          !Array.isArray(inspection.payload) &&
-          typeof (inspection.payload as { referencesBasis?: unknown })
-            .referencesBasis === "string"
-        ? {
-            referencesBasis: String(
-              (inspection.payload as { referencesBasis: string })
-                .referencesBasis,
-            ),
-          }
-        : undefined;
+  const provenance = managedNoteTransferProvenance(
+    inspection.noteKind,
+    nativeFacts.html,
+    inspection.payload,
+    ref.libraryId,
+  );
   const derivedImage =
     inspection.noteKind === "digest"
       ? managedRepresentativeImageFromHtml(nativeFacts.html, ref.libraryId)
@@ -1757,11 +1817,33 @@ export function managedMarkdownPayload(
   };
 }
 
+function managedPayloadSchemaVersion(
+  noteKind: Exclude<ManagedNoteKind, "custom" | "conversation-note">,
+  payload: JsonValue,
+) {
+  const fallback = MANAGED_NOTE_SCHEMA_VERSIONS[noteKind];
+  // A v2 score payload owns its logical version; v1 and the non-score kinds
+  // keep the managed-note constant that predates versioned artifacts.
+  if (
+    noteKind !== "literature-score" ||
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload)
+  ) {
+    return fallback;
+  }
+  const schema = "schema" in payload ? payload.schema : undefined;
+  return schema === LITERATURE_SCORE_V2_SCHEMA
+    ? LITERATURE_SCORE_V2_SCHEMA
+    : fallback;
+}
+
 export function managedArtifactContent(
   noteKind: Exclude<ManagedNoteKind, "custom" | "conversation-note">,
   title: string,
   payload: JsonValue,
   visibleHtml?: string,
+  radarImageHtml = "",
 ) {
   const digestMarkdown =
     noteKind === "digest" &&
@@ -1781,18 +1863,8 @@ export function managedArtifactContent(
         )
       : noteKind === "literature-score"
         ? renderLiteratureScoreBody(
-            payload as {
-              overall_score: number;
-              paper_type: string;
-              confidence: number;
-              confidence_adjusted_score: number;
-              dimensions: Array<{
-                name: string;
-                score: number | null;
-                confidence: number | null;
-                summary: string;
-              }>;
-            },
+            payload as unknown as LiteratureScoreArtifact,
+            radarImageHtml,
           )
         : noteKind === "references"
           ? renderReferencesBody(
@@ -1867,14 +1939,14 @@ export function managedArtifactContent(
     payload: {
       payloadType: MANAGED_NOTE_PAYLOAD_TYPES[noteKind],
       noteKind,
-      schemaVersion: MANAGED_NOTE_SCHEMA_VERSIONS[noteKind],
+      schemaVersion: managedPayloadSchemaVersion(noteKind, payload),
       format: noteKind === "digest" ? ("text" as const) : ("json" as const),
       value: jsonClone(storedValue),
     },
   };
 }
 
-function assertManagedWriteWithinLimit(args: {
+export function assertManagedWriteWithinLimit(args: {
   noteKind: ManagedNoteKind;
   title: string;
   content: string;
@@ -1939,6 +2011,8 @@ export function canonicalManagedPayloadHash(payload: JsonValue) {
 
 export type ManagedParentSetSemanticInput = {
   parentRef: PortableItemRef;
+  /** Local analysis regeneration policy, selected by the Workflow owner. */
+  replaceInvalidAnalysisArtifacts?: true;
   /** Trusted apply/migration policy; direct public Citation upsert stays strict. */
   compactCitationSnippets?: true;
   entries?: Array<{

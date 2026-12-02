@@ -1,5 +1,7 @@
+import { version } from "../../../../package.json";
 import { ACP_PROMPT_REQUEST_KIND } from "../../../config/defaults";
 import type { BackendInstance } from "../../../backends/types";
+import type { AssistantElicitationForm } from "../../../shared/assistantInteractionContract";
 import type {
   AcpAuthMethod,
   AcpDiagnosticsEntry,
@@ -14,6 +16,10 @@ import {
 } from "./acpClientConnection";
 import { createAcpNdJsonMessageStream } from "./acpMessageStream";
 import {
+  projectAcpElicitationForm,
+  type AcpElicitationResponse,
+} from "./acpElicitation";
+import {
   launchAcpTransport,
   type AcpTransportDiagnosticCaptureOptions,
   type AcpTransportLifecycle,
@@ -27,6 +33,7 @@ import {
   serializeAcpError,
 } from "../diagnostics/acpDiagnostics";
 import {
+  ACP_AUTH_REQUIRED_CODE,
   ACP_PROTOCOL_VERSION,
   type AcpSessionConfigCategory,
   type AcpSessionConfigOption,
@@ -69,11 +76,14 @@ import {
   createCancellationController,
   waitForBoundedPromise,
   type BoundedWaitStartupOptions,
+  type CancellationSignal,
 } from "../../../utils/wait";
 
 const ACP_STARTUP_PHASE_TIMEOUT_MS = 60_000;
 
-export type AcpConnectionUpdate = SessionNotification;
+export type AcpConnectionUpdate = SessionNotification & {
+  piRetryProgress?: true;
+};
 export type AcpConnectionUpdateListener = (
   update: AcpConnectionUpdate,
 ) => void | Promise<void>;
@@ -104,6 +114,10 @@ export type AcpConnectionAdapterFactoryArgs = {
   performanceProfileRequestId?: string;
   semanticTraceContext?: AcpConnectionSemanticTraceContext;
   startup?: BoundedWaitStartupOptions;
+  onElicitation?: (
+    form: AssistantElicitationForm,
+    signal: CancellationSignal,
+  ) => Promise<AcpElicitationResponse>;
 };
 
 export type AcpConnectionSemanticTraceBinding = {
@@ -217,6 +231,13 @@ export type AcpPromptBackendError = {
 
 export type AcpConnectionError = Error & {
   transportSnapshot?: AcpConnectionTransportSnapshot | null;
+  configurationRequest?: AcpConfigurationRequestContext;
+};
+
+export type AcpConfigurationRequestContext = {
+  method: string;
+  configId: string;
+  value: string;
 };
 
 export type AcpPromptResult = {
@@ -224,6 +245,12 @@ export type AcpPromptResult = {
   observedAcpActivity?: boolean;
   standardAssistantTextSeen?: boolean;
   backendError?: AcpPromptBackendError;
+  piSession?: boolean;
+};
+
+type AcpPromptCapture = Pick<AcpPromptResult, "backendError" | "piSession"> & {
+  observedAcpActivity: boolean;
+  standardAssistantTextSeen: boolean;
 };
 
 export type AcpConnectionAdapter = {
@@ -263,11 +290,11 @@ export type AcpConnectionAdapter = {
   close: () => Promise<void>;
 };
 
-export class AcpAuthRequiredError extends Error {
+export class AcpAuthRequiredError extends RequestError {
   readonly authMethods: AcpAuthMethod[];
 
-  constructor(message: string, authMethods?: AcpAuthMethod[]) {
-    super(message);
+  constructor(message: string, authMethods?: AcpAuthMethod[], data?: unknown) {
+    super(ACP_AUTH_REQUIRED_CODE, message, data);
     this.name = "AcpAuthRequiredError";
     this.authMethods = Array.isArray(authMethods) ? authMethods : [];
   }
@@ -290,6 +317,20 @@ function attachTransportSnapshotToError(
   }
   try {
     (error as AcpConnectionError).transportSnapshot = snapshot;
+  } catch {
+    // Some platform errors are not extensible.
+  }
+}
+
+function attachConfigurationRequestToError(
+  error: unknown,
+  request: AcpConfigurationRequestContext,
+) {
+  if (!error || typeof error !== "object") {
+    return;
+  }
+  try {
+    (error as AcpConnectionError).configurationRequest = request;
   } catch {
     // Some platform errors are not extensible.
   }
@@ -425,6 +466,7 @@ function normalizeAuthMethods(value: unknown) {
   }
   const normalized: AcpAuthMethod[] = [];
   for (const entry of value) {
+    if (entry?.type != null && entry.type !== "agent") continue;
     const id = String(entry?.id || "").trim();
     const name = String(entry?.name || "").trim();
     if (!id || !name) {
@@ -453,6 +495,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   private connection: AcpClientConnection | null = null;
   private transport: Awaited<ReturnType<typeof launchAcpTransport>> | null =
     null;
+  private transportTerminated = false;
   private closePromise: Promise<void> | null = null;
   private initializePromise: Promise<AcpConnectionInitializeResult> | null =
     null;
@@ -461,6 +504,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   private commandLine = "";
   private agentName = "";
   private agentVersion = "";
+  private piAdapter = false;
   private canLoadSession = false;
   private canResumeSession = false;
   private canUseHttpMcp = false;
@@ -473,11 +517,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   private readonly rawAssistantTextBySession = new Map<string, string[]>();
   private readonly promptCapturesBySession = new Map<
     string,
-    {
-      observedAcpActivity: boolean;
-      standardAssistantTextSeen: boolean;
-      backendError?: AcpPromptBackendError;
-    }
+    AcpPromptCapture
   >();
   private closing = false;
   private readonly startupController = createCancellationController();
@@ -777,8 +817,18 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           reason?: unknown;
           configOptions?: unknown;
           content?: { type?: string | null; text?: string | null };
+          _meta?: unknown;
         }
       | undefined;
+    const kind = normalizeString(update?.sessionUpdate);
+    if (
+      capture &&
+      kind === "session_info_update" &&
+      isJsonObject(update?._meta) &&
+      isJsonObject(update._meta.piAcp)
+    ) {
+      capture.piSession = true;
+    }
     if (
       __acp_runtime_semantic_trace_recorder_enabled__ &&
       (typeof __debug_mode__ === "undefined"
@@ -797,7 +847,6 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         ? isDebugModeEnabled()
         : __debug_mode__)
     ) {
-      const kind = String(update?.sessionUpdate || "").trim();
       incrementAcpRuntimeMetric(
         this.args.performanceProfileRequestId,
         "session_update",
@@ -819,7 +868,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         },
       );
     }
-    if (String(update?.sessionUpdate || "").trim() === "config_option_update") {
+    if (kind === "config_option_update") {
       this.updateLatestConfigOptions(update?.configOptions);
     }
     const backendError = this.extractBackendErrorFromSessionUpdate(update);
@@ -835,18 +884,29 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         code: backendError.code,
       });
     }
-    if (
-      String(update?.sessionUpdate || "").trim() === "agent_message_chunk" &&
-      normalizeString(update?.content?.type) === "text" &&
-      String(update?.content?.text || "").length > 0
-    ) {
+    const assistantText =
+      kind === "agent_message_chunk" &&
+      normalizeString(update?.content?.type) === "text"
+        ? String(update?.content?.text || "")
+        : "";
+    // pi-acp 0.0.35 emits each retry notice as a standalone assistant chunk.
+    const piRetryProgress =
+      (this.piAdapter || capture?.piSession) &&
+      (assistantText === "Retry finished, resuming." ||
+        /^Retrying \(attempt \d+\/\d+, waiting \d+(?:\.\d+)?s\)\.\.\.$/.test(
+          assistantText,
+        ));
+    if (assistantText && !piRetryProgress) {
       this.standardAssistantTextSessions.add(sessionId);
       if (capture) {
         capture.standardAssistantTextSeen = true;
       }
     }
+    const event: AcpConnectionUpdate = piRetryProgress
+      ? { ...params, piRetryProgress: true }
+      : params;
     for (const listener of this.updateListeners) {
-      await listener(params);
+      await listener(event);
     }
   }
 
@@ -946,14 +1006,11 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     this.promptCapturesBySession.delete(sessionId);
   }
 
-  private beginPromptCapture(sessionId: string): {
-    observedAcpActivity: boolean;
-    standardAssistantTextSeen: boolean;
-    backendError?: AcpPromptBackendError;
-  } {
-    const capture = {
+  private beginPromptCapture(sessionId: string): AcpPromptCapture {
+    const capture: AcpPromptCapture = {
       observedAcpActivity: false,
       standardAssistantTextSeen: false,
+      piSession: this.piAdapter || undefined,
     };
     this.promptCapturesBySession.set(sessionId, capture);
     return capture;
@@ -1157,7 +1214,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       commandLabel: this.transport.getCommandLabel(),
       commandLine: this.transport.getCommandLine(),
       exitCode: this.transport.getExitCode(),
-      stdoutText: this.transport.getStdoutText(),
+      stdoutText: this.args.onElicitation ? "" : this.transport.getStdoutText(),
       stderrText: this.transport.getStderrText(),
       transportLifecycle: this.transport.getLifecycle(),
     };
@@ -1174,8 +1231,24 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     };
   }
 
-  private buildClient(): AcpClientHandler {
+  private buildClient(connection: AcpClientConnection): AcpClientHandler {
     return {
+      createElicitation: this.args.onElicitation
+        ? (params, signal) =>
+            this.args.onElicitation!(
+              projectAcpElicitationForm(
+                params,
+                nextOpaqueId("acp-elicitation"),
+                this.agentName ||
+                  this.args.backend.displayName ||
+                  this.args.backend.id,
+                (sessionId) =>
+                  sessionId === this.currentSessionId ||
+                  connection.isAttachingSession(sessionId),
+              ),
+              signal,
+            )
+        : undefined,
       requestPermission: async (params) => {
         const normalizedOptions = Array.isArray(params.options)
           ? params.options.reduce(
@@ -1205,7 +1278,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             params.toolCall?.title || "tool call",
           ).trim()}`,
         });
-        if (this.permissionListeners.size === 0) {
+        if (this.transportTerminated || this.permissionListeners.size === 0) {
           return {
             outcome: {
               outcome: "cancelled",
@@ -1319,7 +1392,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       commandLabel: transport.getCommandLabel(),
       commandLine: transport.getCommandLine(),
       exitCode: transport.getExitCode(),
-      stdoutText: transport.getStdoutText(),
+      stdoutText: this.args.onElicitation ? "" : transport.getStdoutText(),
       stderrText: transport.getStderrText(),
       transportLifecycle: transport.getLifecycle(),
     };
@@ -1378,6 +1451,16 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     connection: AcpClientConnection;
     transport: Awaited<ReturnType<typeof launchAcpTransport>>;
   }) {
+    void args.transport.closed
+      .catch(() => undefined)
+      .then(() => {
+        if (this.closing || this.connection !== args.connection) {
+          return;
+        }
+        this.transportTerminated = true;
+        // Unblock permissions without preempting final messages or connection.closed.
+        this.cancelPendingPermissions();
+      });
     void args.connection.closed.then(async (closeResult) => {
       if (this.closing || this.connection !== args.connection) {
         return;
@@ -1486,7 +1569,14 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             launchAcpTransport({
               backend,
               cwd: this.args.agentWorkspaceDir || this.args.sessionCwd,
-              diagnosticCapture: this.args.diagnosticCapture,
+              diagnosticCapture:
+                this.args.onElicitation && this.args.diagnosticCapture
+                  ? {
+                      ...this.args.diagnosticCapture,
+                      captureStdout: false,
+                      onStdoutChunk: undefined,
+                    }
+                  : this.args.diagnosticCapture,
               performanceProfileRequestId:
                 this.args.performanceProfileRequestId,
               startup: {
@@ -1503,6 +1593,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           );
           this.throwIfStartupStopped("acp-transport-launch");
           this.transport = transport;
+          this.transportTerminated = false;
           this.emitDiagnostic({
             kind: "spawned",
             message: "Spawned ACP backend process",
@@ -1513,7 +1604,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             transport.stdout,
           );
           connection = new AcpClientConnection(
-            () => this.buildClient(),
+            (clientConnection) => this.buildClient(clientConnection),
             stream,
             {
               onTrace: (event) => this.emitTrace(event),
@@ -1525,7 +1616,14 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           const response = await this.waitForStartupPhase(
             connection.initialize({
               protocolVersion: ACP_PROTOCOL_VERSION,
-              clientCapabilities: {},
+              clientInfo: {
+                name: "zotero-agents",
+                title: "Zotero Agents",
+                version,
+              },
+              clientCapabilities: this.args.onElicitation
+                ? { elicitation: { form: {} } }
+                : {},
             }),
             "acp-initialize",
           );
@@ -1544,6 +1642,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
             String(response.agentInfo?.title || "").trim() ||
             String(response.agentInfo?.name || "").trim();
           this.agentVersion = String(response.agentInfo?.version || "").trim();
+          this.piAdapter = response.agentInfo?.name === "pi-acp";
           this.canLoadSession =
             response.agentCapabilities?.loadSession === true;
           this.canResumeSession =
@@ -1699,8 +1798,38 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     }
   }
 
+  private async withAuthenticationRequired<T>(request: Promise<T>): Promise<T> {
+    try {
+      return await request;
+    } catch (error) {
+      if (error instanceof AcpAuthRequiredError) throw error;
+      const requestError = isRequestError(error) ? error : null;
+      if (
+        requestError?.code === ACP_AUTH_REQUIRED_CODE ||
+        /authentication required/i.test(
+          requestError?.message || compactError(error),
+        )
+      ) {
+        const message =
+          requestError?.message ||
+          compactError(error) ||
+          "Authentication required";
+        this.emitDiagnostic({ kind: "auth_required", level: "warn", message });
+        throw new AcpAuthRequiredError(
+          message,
+          this.authMethods,
+          requestError?.data,
+        );
+      }
+      throw error;
+    }
+  }
+
   async newSession() {
-    return this.waitForStartupPhase(this.newSessionOnce(), "acp-session-new");
+    return this.waitForStartupPhase(
+      this.withAuthenticationRequired(this.newSessionOnce()),
+      "acp-session-new",
+    );
   }
 
   private async newSessionOnce() {
@@ -1766,20 +1895,6 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
           models: response.models || null,
         };
       }
-      if (
-        (isRequestError(error) && error.code === -32000) ||
-        /authentication required/i.test(compactError(error))
-      ) {
-        this.emitDiagnostic({
-          kind: "auth_required",
-          level: "warn",
-          message: compactError(error) || "Authentication required",
-        });
-        throw new AcpAuthRequiredError(
-          compactError(error) || "Authentication required",
-          this.authMethods,
-        );
-      }
       this.emitErrorDiagnostic({
         kind: "session_created",
         message: "Failed to create ACP session",
@@ -1792,7 +1907,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
 
   async loadSession(args: { sessionId: string }) {
     return this.waitForStartupPhase(
-      this.loadSessionOnce(args),
+      this.withAuthenticationRequired(this.loadSessionOnce(args)),
       "acp-session-load",
     );
   }
@@ -1873,7 +1988,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
 
   async resumeSession(args: { sessionId: string }) {
     return this.waitForStartupPhase(
-      this.resumeSessionOnce(args),
+      this.withAuthenticationRequired(this.resumeSessionOnce(args)),
       "acp-session-resume",
     );
   }
@@ -1960,6 +2075,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       kind: "prompt_started",
       message: `Prompt started for ${args.sessionId}`,
     });
+    const connection = this.connection!;
     const sessionId = normalizeString(args.sessionId);
     this.clearPromptCapture(sessionId);
     const capture = this.beginPromptCapture(sessionId);
@@ -1967,18 +2083,20 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       this.activePromptSessions.add(sessionId);
     }
     try {
-      const response = await this.connection!.prompt({
-        sessionId: args.sessionId,
-        prompt: [
-          {
-            type: "text",
-            text: buildPromptText(args.message, this.mcpCompatibilityMode()),
-            _meta: {
-              requestKind: ACP_PROMPT_REQUEST_KIND,
+      const response = await this.withAuthenticationRequired(
+        connection.prompt({
+          sessionId: args.sessionId,
+          prompt: [
+            {
+              type: "text",
+              text: buildPromptText(args.message, this.mcpCompatibilityMode()),
+              _meta: {
+                requestKind: ACP_PROMPT_REQUEST_KIND,
+              },
             },
-          },
-        ],
-      });
+          ],
+        }),
+      );
       await this.flushClaudeRawSdkAssistantText(args.sessionId);
       this.emitDiagnostic({
         kind: "prompt_finished",
@@ -1989,6 +2107,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         observedAcpActivity: capture.observedAcpActivity,
         standardAssistantTextSeen: capture.standardAssistantTextSeen,
         backendError: capture.backendError,
+        ...(capture.piSession ? { piSession: true } : {}),
       };
     } catch (error) {
       const requestError = isRequestError(error)
@@ -2012,6 +2131,7 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
       });
       throw error;
     } finally {
+      connection.cancelSessionElicitations(sessionId);
       this.clearPromptCapture(args.sessionId);
     }
   }
@@ -2043,9 +2163,15 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     ) {
       return;
     }
-    await this.connection!.setSessionMode({
-      sessionId: args.sessionId,
-      modeId: args.modeId,
+    await this.applyNativeConfigControl({
+      method: "session/set_mode",
+      label: "Mode",
+      value: args.modeId,
+      call: () =>
+        this.connection!.setSessionMode({
+          sessionId: args.sessionId,
+          modeId: args.modeId,
+        }),
     });
     this.emitDiagnostic({
       kind: "initialized",
@@ -2066,9 +2192,15 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     ) {
       return;
     }
-    await this.connection!.setSessionModel({
-      sessionId: args.sessionId,
-      modelId: args.modelId,
+    await this.applyNativeConfigControl({
+      method: "session/set_model",
+      label: "Model",
+      value: args.modelId,
+      call: () =>
+        this.connection!.setSessionModel({
+          sessionId: args.sessionId,
+          modelId: args.modelId,
+        }),
     });
     this.emitDiagnostic({
       kind: "initialized",
@@ -2084,6 +2216,30 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     return this.latestConfigOptions.map((entry) => ({ ...entry }));
   }
 
+  private async applyNativeConfigControl(args: {
+    method: string;
+    label: string;
+    value: string;
+    call: () => Promise<unknown>;
+  }) {
+    try {
+      await args.call();
+    } catch (error) {
+      attachConfigurationRequestToError(error, {
+        method: args.method,
+        configId: "",
+        value: args.value,
+      });
+      this.emitErrorDiagnostic({
+        kind: "config_option_failed",
+        message: `${args.label} ${args.value} rejected`,
+        error,
+        stage: args.method,
+      });
+      throw error;
+    }
+  }
+
   async setConfigOption(args: {
     sessionId: string;
     category: AcpSessionConfigCategory;
@@ -2092,10 +2248,21 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
     if (!this.connection) {
       await this.initialize();
     }
-    const option = findAcpSessionConfigOptionByCategory(
-      this.latestConfigOptions,
-      args.category,
-    );
+    let option: AcpSessionConfigOption | undefined;
+    try {
+      option = findAcpSessionConfigOptionByCategory(
+        this.latestConfigOptions,
+        args.category,
+      );
+    } catch (error) {
+      this.emitErrorDiagnostic({
+        kind: "config_option_ambiguous",
+        message: `Config category ${args.category} is ambiguous`,
+        error,
+        stage: "session_set_config_option",
+      });
+      throw error;
+    }
     if (!option) {
       return false;
     }
@@ -2105,16 +2272,35 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
         configId: option.id,
         value: args.value,
       });
-      this.updateLatestConfigOptions(response?.configOptions);
+      const configOptions = this.updateLatestConfigOptions(
+        response?.configOptions,
+      );
+      if (configOptions) {
+        await this.emitSessionUpdate({
+          sessionId: args.sessionId,
+          update: {
+            sessionUpdate: "config_option_update",
+            configOptions,
+          },
+        });
+      }
       this.emitDiagnostic({
         kind: "initialized",
         message: `Config option ${option.id} set to ${args.value}`,
       });
       return true;
     } catch (error) {
-      if (isRequestError(error) && error.code === -32601) {
-        return false;
-      }
+      attachConfigurationRequestToError(error, {
+        method: "session/set_config_option",
+        configId: option.id,
+        value: args.value,
+      });
+      this.emitErrorDiagnostic({
+        kind: "config_option_failed",
+        message: `Config option ${option.id} rejected value ${args.value}`,
+        error,
+        stage: "session_set_config_option",
+      });
       throw error;
     }
   }
@@ -2122,6 +2308,9 @@ class NativeAcpConnectionAdapter implements AcpConnectionAdapter {
   async authenticate(args: { methodId: string }) {
     if (!this.connection) {
       await this.initialize();
+    }
+    if (!this.authMethods.some((method) => method.id === args.methodId)) {
+      throw RequestError.invalidParams();
     }
     await this.connection!.authenticate({
       methodId: args.methodId,

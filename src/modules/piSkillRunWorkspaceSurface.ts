@@ -2,6 +2,7 @@ import { getPiSkillRunCoordinator, type PiSkillRunChange } from "./piSkillRun";
 import {
   createFailedTranscriptRegion,
   createReadyTranscriptRegion,
+  projectAssistantWorkspaceModelOptionGroup,
   type AssistantWorkspaceDetailsAction,
   type AssistantWorkspaceDetailsFieldId,
   type AssistantWorkspaceOwner,
@@ -338,12 +339,15 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
             },
             runtimeOptions: {
               mode: optionGroup([], undefined),
-              model: optionGroup(
+              model: projectAssistantWorkspaceModelOptionGroup(
                 modelChoices.map((item) => ({
                   id: item.id,
-                  name: item.label,
+                  label: item.label,
+                  modelIdentifier: item.modelId,
                 })),
                 model.model?.configurationId,
+                selectionEditable && modelChoices.length > 0,
+                new Set(),
               ),
               reasoningEffort: optionGroup(
                 (selectedChoice?.reasoning ?? []).map((id) => ({

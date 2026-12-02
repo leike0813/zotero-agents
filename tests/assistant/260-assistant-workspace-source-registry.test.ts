@@ -15,6 +15,7 @@ import {
   handleChildAction,
   invalidateAssistantWorkspacePiNavigationTargets,
 } from "../../src/modules/assistant/workspace/assistantWorkspaceActionRouter.js";
+import { getAssistantReplySubmission } from "../../src/modules/assistant/workspace/assistantWorkspaceReplySubmission.js";
 import {
   createSidebarDomEnvironment,
   installSidebarDomGlobals,
@@ -632,6 +633,7 @@ describe("C18 diagnostic export routing", function () {
   let pickerGate: Promise<void> | null = null;
   let exportResult: { status: string; code?: string } = { status: "exported" };
   let selectedConversationId = "conv-1";
+  let piSkillReply: () => Promise<unknown> = async () => undefined;
   const composerErrors: Array<{ conversationId: string; code: string }> = [];
   const actionNotices: Array<{ requestId: string; code: string | null }> = [];
 
@@ -653,6 +655,7 @@ describe("C18 diagnostic export routing", function () {
     selectedConversationId = "conv-1";
     composerErrors.length = 0;
     actionNotices.length = 0;
+    piSkillReply = async () => undefined;
   });
 
   afterEach(function () {
@@ -670,7 +673,8 @@ describe("C18 diagnostic export routing", function () {
           },
         }) as never,
       piSkillRunsSurface: () => ({ adapter: {} as never }),
-      piSkillRunCoordinator: () => ({ selectedId: "run-1" }) as never,
+      piSkillRunCoordinator: () =>
+        ({ selectedId: "run-1", reply: () => piSkillReply() }) as never,
       exportPiDiagnostics: async (args) => {
         exports.push({ scope: args.scope, targetPath: args.targetPath });
         return exportResult as never;
@@ -811,6 +815,43 @@ describe("C18 diagnostic export routing", function () {
     assert.deepEqual(actionNotices, [
       { requestId: "run-1", code: "diagnostic_export_failed" },
     ]);
+  });
+
+  it("settles Pi Skill Run replies from coordinator acceptance or stable failure", async function () {
+    const owner = {
+      source: "pi-skill-runs",
+      ownerKey: "run-1",
+      requestId: "run-1",
+    };
+    const reply = (actionId: string) =>
+      ({
+        source: "pi-skill-runs",
+        owner,
+        actionId,
+        action: "reply-run",
+        payload: { message: "continue" },
+      }) as never;
+    await handleChildAction(
+      hostForTab("pi-skill-runs"),
+      "library" as never,
+      reply("pi-skill-reply-accepted"),
+    );
+    assert.equal(
+      getAssistantReplySubmission(owner as never)?.phase,
+      "accepted",
+    );
+
+    piSkillReply = async () => {
+      throw new Error("private provider detail");
+    };
+    await handleChildAction(
+      hostForTab("pi-skill-runs"),
+      "library" as never,
+      reply("pi-skill-reply-failed"),
+    );
+    const submission = getAssistantReplySubmission(owner as never);
+    assert.equal(submission?.phase, "failed");
+    assert.equal(submission?.error, "pi_skill_run_action_failed");
   });
 });
 
@@ -1218,6 +1259,7 @@ describe("pi conversation navigation target binding", function () {
     message: string;
     target: CapturedTarget;
   }> = [];
+  let sendFailure: unknown;
   let hostAlive = true;
   let selectedId = "conv-1";
   let shellWindow: Record<string, unknown> | null = { id: "shell-1" };
@@ -1234,6 +1276,7 @@ describe("pi conversation navigation target binding", function () {
       _authorize: unknown,
       target: CapturedTarget,
     ) => {
+      if (sendFailure) throw sendFailure;
       sent.push({ conversationId, message, target });
     },
     setComposerError: () => undefined,
@@ -1291,6 +1334,7 @@ describe("pi conversation navigation target binding", function () {
 
   beforeEach(function () {
     sent.length = 0;
+    sendFailure = undefined;
     hostAlive = true;
     selectedId = "conv-1";
     shellWindow = { id: "shell-1" };
@@ -1311,6 +1355,22 @@ describe("pi conversation navigation target binding", function () {
     // The trusted authority never serializes: no window, path or identity.
     assert.equal(JSON.stringify(target), "{}");
     assert.strictEqual(target.resolveAndValidate(), win);
+    assert.equal(
+      getAssistantReplySubmission(piOwnerOf("conv-1"))?.phase,
+      "accepted",
+    );
+  });
+
+  it("settles a failed Pi send with its stable action error", async function () {
+    sendFailure = new Error("provider details must not cross the UI boundary");
+    await handleChildAction(
+      createHost({ id: "win-a" }) as never,
+      "library" as never,
+      sendEnvelope() as never,
+    );
+    const submission = getAssistantReplySubmission(piOwnerOf("conv-1"));
+    assert.equal(submission?.phase, "failed");
+    assert.equal(submission?.error, "pi_conversation_action_failed");
   });
 
   it("binds each window to its own presented owner without cross-window fallback", async function () {

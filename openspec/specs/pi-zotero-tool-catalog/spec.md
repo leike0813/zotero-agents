@@ -8,7 +8,7 @@ Zotero Native Tools expose reviewed canonical broker capabilities to the Built-i
 
 ### Requirement: Native catalog exposes only reviewed broker capabilities
 
-The catalog SHALL bind to an explicitly supplied complete Zotero capability broker and owner-scoped managed-file capability. It SHALL retain `context.get_current_view` as `zotero_context_get_current_view` with strict empty-object input among the sixteen reviewed context, library, and metadata read mappings, including Saved Search discovery and bounded lexical item search, and SHALL expose the twenty-three reviewed business mutations when their trusted owner and durable evidence dependencies are supplied. It SHALL expose seven reviewed navigation mappings when transient navigation authority is supplied. When an optional lazy Synthesis client resolver is supplied it SHALL additionally expose the two reviewed Synthesis search reads, for eighteen reads. It SHALL NOT expose low-level note payload, generic mutation, or unreviewed Broker members, resolve a global broker, or substitute direct Zotero calls. Inputs SHALL be closed portable JSON objects with no caller-supplied operation identity, owner, signal, native path, callback, prepared resource, storage wrapper, artifact schema, or computed basis; enumeration inputs SHALL use `filter` and search inputs SHALL use `query` with no alias between them.
+The catalog SHALL bind to an explicitly supplied complete Zotero capability broker and owner-scoped managed-file capability. It SHALL retain `context.get_current_view` as `zotero_context_get_current_view` with strict empty-object input among the sixteen reviewed context, library, and metadata read mappings, including Saved Search discovery and bounded item search over lexical evidence and the published vector index, and SHALL expose the reviewed business mutations, including literature ingest, when their trusted owner and durable evidence dependencies are supplied. It SHALL expose seven reviewed navigation mappings when transient navigation authority is supplied. When an optional lazy Synthesis client resolver is supplied it SHALL additionally expose canonical evidence and Topic search, semantic evidence search, and semantic context expansion. It SHALL NOT expose low-level note payload, generic mutation, or unreviewed Broker members, resolve a global broker, or substitute direct Zotero calls. Inputs SHALL be closed portable JSON objects with no caller-supplied operation identity, owner, signal, native path, callback, prepared resource, storage wrapper, artifact schema, or computed basis; enumeration inputs SHALL use `filter` and search inputs SHALL use `query` with no alias between them.
 
 #### Scenario: Valid current-view call
 
@@ -23,7 +23,7 @@ The catalog SHALL bind to an explicitly supplied complete Zotero capability brok
 #### Scenario: Reviewed complete catalog
 
 - **WHEN** a turn freezes the catalog with trusted mutation dependencies and valid navigation authority
-- **THEN** it contains sixteen reads, twenty-three mutations and seven navigation tools, with unique names and IDs and no generic note-payload tool
+- **THEN** it contains sixteen Broker reads, twenty-four mutations and seven navigation tools, with unique names and IDs and no generic note-payload tool
 
 #### Scenario: Reviewed read catalog
 
@@ -135,7 +135,7 @@ Custom and conversation tools SHALL accept a create-parent or update-note target
 
 ### Requirement: Mutation results preserve domain evidence without duplication
 
-The trusted owner SHALL durably allocate one operation identity before effect and retain the original source turn across approval continuations. Full domain receipts SHALL be recorded once in canonical transcript before success; Gateway receipts SHALL reference them. Success SHALL project only outcome, receiptId and result within 50 KiB. Unknown or repair-required outcomes SHALL retain bounded residual and recovery facts and SHALL NOT automatically replay.
+The trusted owner SHALL durably allocate one operation identity before effect and retain the original source turn across approval continuations. Full domain receipts SHALL be recorded once in canonical transcript before success; Gateway receipts SHALL reference them. Success SHALL project outcome, receiptId and result within 50 KiB. Literature ingest and attachment import SHALL also project the committed receipt's operation and operationId so the workflow can verify its ledger. Attachment import SHALL include the parent reference and content type. Unknown or repair-required outcomes SHALL retain bounded residual and recovery facts and SHALL NOT automatically replay.
 
 #### Scenario: Domain receipt persistence fails
 
@@ -170,9 +170,9 @@ zotero_library_list_saved_searches SHALL forward libraryId, optional limit and c
 - **WHEN** the Agent reads a bounded Saved Search page and selects a returned ref
 - **THEN** the canonical ref reaches navigation unchanged without lookup by name
 
-### Requirement: Native search tools project canonical bounded lexical reads
+### Requirement: Native search tools project canonical bounded retrieval
 
-The catalog SHALL expose `library.search_items` as `zotero_library_search_items` through the Broker's `library.searchItems`, and SHALL expose `synthesis.search_evidence` as `zotero_synthesis_search_evidence` and `topics.search` as `zotero_topics_search` through the optionally injected Synthesis client. The two Synthesis tools SHALL exist only when a lazy client resolver is supplied. All three SHALL claim `bounded-read`, accept closed canonical query and scope/paging inputs, and forward them unchanged.
+The catalog SHALL expose `library.search_items` through the injected Broker. Evidence search, Topic search, semantic evidence search and semantic context expansion SHALL use the lazily resolved canonical Synthesis client. Each tool SHALL claim bounded read access, validate the canonical request, retain coverage and provenance, and allow the production operation deadline within the remaining turn budget.
 
 #### Scenario: Library search dispatches through the Broker
 
@@ -187,7 +187,7 @@ The catalog SHALL expose `library.search_items` as `zotero_library_search_items`
 #### Scenario: Synthesis resolver is absent
 
 - **WHEN** a turn freezes the catalog without a Synthesis client resolver
-- **THEN** the two Synthesis search tools are absent, no Synthesis client or sidecar is started, and the Broker read tools remain available
+- **THEN** the Synthesis retrieval tools are absent, no Synthesis client or sidecar is started, and the Broker read tools remain available
 
 #### Scenario: Query is distinct from enumeration filter
 

@@ -27,9 +27,13 @@ import {
 import {
   createSynthesisProductionRuntimeSupervisor,
   narrowSynthesisSidecarHealth,
+  synthesisSidecarRuntimeSupervisorInternalsForTests,
   type SynthesisSidecarSupervisorSnapshot,
   type SynthesisSidecarSupervisorStatus,
 } from "../../src/modules/synthesis/sidecar/synthesisSidecarRuntimeSupervisor";
+
+const { DEFAULT_HEALTH_INTERVAL_MS } =
+  synthesisSidecarRuntimeSupervisorInternalsForTests;
 
 const PROFILE_PATH = "/profile/test";
 const BUNDLE_ID = "4".repeat(64);
@@ -146,7 +150,597 @@ async function waitForSnapshot(
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+async function waitForCondition(predicate: () => boolean, message: string) {
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(message);
+}
+
+function sessionSupervisorHarness(
+  options: {
+    stderr?: (attempt: number) => Promise<string>;
+    diagnosticsEnabled?: boolean;
+    beforeSpawn?: () => Promise<void>;
+    health?: (serviceId: string) => Promise<void>;
+    handshake?: (serviceId: string) => Promise<void>;
+    shutdown?: () => Promise<void>;
+    useDefaultHealthInterval?: boolean;
+  } = {},
+) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "zs-session-"));
+  const children: Array<{ alive: boolean; close(): void }> = [];
+  const restarts: Array<{ run(): void; canceled: boolean }> = [];
+  const healthTimers: Array<{
+    run(): void;
+    canceled: boolean;
+    delay: number;
+  }> = [];
+  const supervisor = createSynthesisProductionRuntimeSupervisor({
+    runtimeRoot: path.join(root, "runtime"),
+    profilePath: PROFILE_PATH,
+    libraryId: 7,
+    repositoryDbPath: path.join(root, "state", "synthesis.db"),
+    canonicalRoot: path.join(root, "data", "synthesis"),
+    reverseHost: {
+      host: "127.0.0.1",
+      port: 9134,
+      authorizationToken: "8".repeat(64),
+    },
+    resolvedInstall: readyInstall(),
+    diagnosticsEnabled: options.diagnosticsEnabled,
+    subprocess: {
+      call: async (invocation: { arguments: string[] }) => {
+        const config = JSON.parse(
+          fs.readFileSync(invocation.arguments[2], "utf8"),
+        ) as LaunchConfig;
+        await options.beforeSpawn?.();
+        const closed = deferred<{ exitCode: number }>();
+        const child = {
+          alive: true,
+          close() {
+            child.alive = false;
+            closed.resolve({ exitCode: 0 });
+          },
+        };
+        children.push(child);
+        const attempt = children.length;
+        fs.mkdirSync(config.profileRuntimeRoot, { recursive: true });
+        fs.writeFileSync(
+          path.join(config.profileRuntimeRoot, "discovery.json"),
+          JSON.stringify(discovery(config, `service-${attempt}`)),
+        );
+        return {
+          stdout: { readString: async () => "" },
+          stderr: {
+            readString: () => options.stderr?.(attempt) ?? Promise.resolve(""),
+          },
+          stdin: { close: async () => child.close() },
+          wait: () => closed.promise,
+          kill: () => child.close(),
+        };
+      },
+    } as never,
+    controlClient: {
+      health: async (connection: {
+        discovery: { serviceInstanceId: string };
+      }) => {
+        const serviceId = connection.discovery.serviceInstanceId;
+        await options.health?.(serviceId);
+        return {
+          serviceVersion: "0.1.0",
+          serviceInstanceId: serviceId,
+          bundleId: BUNDLE_ID,
+          computePool: { state: "idle", active: 0, queued: 0 },
+        };
+      },
+      handshake: async (connection: {
+        discovery: { serviceInstanceId: string };
+      }) => {
+        await options.handshake?.(connection.discovery.serviceInstanceId);
+        return {};
+      },
+      shutdown: async () => options.shutdown?.(),
+    } as never,
+    healthIntervalMs: options.useDefaultHealthInterval ? undefined : 0,
+    restartDelaysMs: [1_000, 5_000, 15_000],
+    setTimeout: ((run: () => void, delay: number) => {
+      if (delay <= 100) return setTimeout(run, delay);
+      const timer = { run, canceled: false, delay };
+      if (delay === DEFAULT_HEALTH_INTERVAL_MS) {
+        healthTimers.push(timer);
+      } else {
+        restarts.push(timer);
+      }
+      return timer;
+    }) as typeof setTimeout,
+    clearTimeout: ((timer: ReturnType<typeof setTimeout>) => {
+      const captured =
+        restarts.find((candidate) => candidate === (timer as unknown)) ||
+        healthTimers.find((candidate) => candidate === (timer as unknown));
+      if (captured) captured.canceled = true;
+      else clearTimeout(timer);
+    }) as typeof clearTimeout,
+  });
+  return {
+    supervisor,
+    children,
+    healthTimers,
+    restart() {
+      const timer = restarts.find((candidate) => !candidate.canceled);
+      assert.exists(timer, "a replacement is scheduled");
+      timer!.canceled = true;
+      timer!.run();
+    },
+    advanceRestart() {
+      const timer = restarts.find((candidate) => !candidate.canceled);
+      if (timer) {
+        timer.canceled = true;
+        timer.run();
+      }
+    },
+  };
+}
+
 describe("Synthesis production runtime supervisor", function () {
+  for (const diagnosticsEnabled of [false, true]) {
+    it(`logs one retrieval maintenance failure and timeout with diagnostics ${diagnosticsEnabled}`, async function () {
+      const operation = "client.buildRetrievalIndex";
+      const operationIds = [
+        `maintenance:buildRetrievalIndex:${(diagnosticsEnabled ? "1" : "2").repeat(24)}`,
+        `maintenance:buildRetrievalIndex:${(diagnosticsEnabled ? "3" : "4").repeat(24)}`,
+      ];
+      const terminal = (operationId: string, status: string, code: string) => ({
+        schema: "synthesis-maintenance-failure.v1",
+        capability: operation,
+        operationId,
+        status,
+        code,
+      });
+      const failure = terminal(
+        operationIds[0],
+        "failed",
+        "canonical_snapshot_incomplete",
+      );
+      const timeout = terminal(
+        operationIds[1],
+        "timed_out",
+        "operation_timeout",
+      );
+      const chunk = [
+        failure,
+        timeout,
+        { ...timeout, code: "C:/private/topic" },
+        { ...failure, private: "fixture-secret" },
+        {
+          schema: "synthesis-sidecar-observation.v2",
+          traceId: "1".repeat(32),
+          spanId: "2".repeat(16),
+          attempt: 0,
+          source: "rust-sidecar",
+          boundary: "operation",
+          phase: "maintenance-terminal",
+          outcome: "failed",
+          occurredAtMs: 1,
+          identities: { capability: operation, operation: operationIds[0] },
+        },
+      ]
+        .map((row) => JSON.stringify(row) + "\n")
+        .join("");
+      const chunks = [chunk.slice(0, 53), chunk.slice(53)];
+      const { supervisor } = sessionSupervisorHarness({
+        diagnosticsEnabled,
+        stderr: async () => chunks.shift() || "",
+      });
+      const entries = () =>
+        listRuntimeLogs({ component: "synthesis-sidecar-business" }).filter(
+          (entry) => operationIds.includes(String(entry.details?.operationId)),
+        );
+      try {
+        supervisor.start();
+        await waitForStatus(supervisor, "ready");
+        await waitForCondition(
+          () => entries().length > 0,
+          "maintenance failure missing",
+        );
+        for (const expected of [failure, timeout]) {
+          const records = entries().filter(
+            (entry) => entry.details?.operationId === expected.operationId,
+          );
+          assert.lengthOf(records, 1);
+          assert.include(records[0], {
+            level: "error",
+            operation,
+            phase: "maintenance-terminal",
+          });
+          assert.deepInclude(records[0].details, {
+            semanticStatus: expected.status,
+            errorCode: expected.code,
+          });
+        }
+        if (!diagnosticsEnabled) {
+          assert.equal(supervisor.getDiagnosticEvidence().stderrTail, "");
+        }
+      } finally {
+        await supervisor.stop();
+      }
+    });
+  }
+
+  it("does not publish a ready connection after the child exits during handshake", async function () {
+    const handshakeStarted = deferred<void>();
+    const handshake = deferred<void>();
+    const { supervisor, children } = sessionSupervisorHarness({
+      handshake: async () => {
+        handshakeStarted.resolve();
+        await handshake.promise;
+      },
+    });
+    try {
+      supervisor.start();
+      await handshakeStarted.promise;
+      children[0].close();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      handshake.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.isNull(supervisor.getReadyConnection());
+      assert.equal(supervisor.getSnapshot().recoveryState, "scheduled");
+    } finally {
+      handshake.resolve();
+      await supervisor.stop();
+    }
+  });
+
+  for (const [failure, expected] of [
+    ["sidecar_control_timeout", "sidecar_control_timeout"],
+    [
+      "request failed at C:/private/profile with Bearer secret",
+      "control_failed",
+    ],
+  ]) {
+    it(`persists the safe health cause ${expected} without recording raw errors`, async function () {
+      let failHealth = false;
+      let observedHealthCalls = 0;
+      const { supervisor } = sessionSupervisorHarness({
+        health: async () => {
+          observedHealthCalls += 1;
+          if (failHealth) throw new Error(failure);
+        },
+      });
+      try {
+        supervisor.start();
+        await waitForStatus(supervisor, "ready");
+        failHealth = true;
+        await supervisor.observeHealth();
+        const logs = listRuntimeLogs({
+          component: "synthesis-sidecar-runtime",
+        });
+        const incident = logs
+          .filter((entry) => entry.stage === "restart-scheduled")
+          .at(-1);
+        assert.equal(incident?.details?.code, "sidecar_health_failed");
+        assert.equal(incident?.details?.controlFailureCode, expected);
+        assert.equal(
+          observedHealthCalls,
+          expected === "sidecar_control_timeout" ? 3 : 2,
+        );
+        assert.notInclude(JSON.stringify(incident), "secret");
+        assert.notInclude(JSON.stringify(incident), "C:/private");
+      } finally {
+        await supervisor.stop();
+      }
+    });
+  }
+
+  for (const boundary of ["spawn", "handshake", "health"] as const) {
+    it(`ignores ${boundary} completion after the generation stops`, async function () {
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      let armed = boundary !== "health";
+      const hold = async () => {
+        if (armed) {
+          entered.resolve();
+          await release.promise;
+        }
+      };
+      const { supervisor, children } = sessionSupervisorHarness({
+        beforeSpawn: boundary === "spawn" ? hold : undefined,
+        handshake: boundary === "handshake" ? hold : undefined,
+        health: boundary === "health" ? hold : undefined,
+      });
+      try {
+        supervisor.start();
+        let observation: Promise<unknown> | undefined;
+        if (boundary === "health") {
+          await waitForStatus(supervisor, "ready");
+          armed = true;
+          observation = supervisor.observeHealth();
+        }
+        await entered.promise;
+        await supervisor.stop();
+        release.resolve();
+        await observation;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.equal(supervisor.getSnapshot().status, "stopped");
+        assert.isNull(supervisor.getReadyConnection());
+        assert.isFalse(children.some((child) => child.alive));
+      } finally {
+        release.resolve();
+        await supervisor.stop();
+      }
+    });
+  }
+
+  it("retires concurrent health failures and intentional exit only once", async function () {
+    const failure = deferred<void>();
+    const shutdown = deferred<void>();
+    const stopping = deferred<void>();
+    let observing = false;
+    let shutdowns = 0;
+    const { supervisor, restart, children } = sessionSupervisorHarness({
+      health: async () => {
+        if (observing) await failure.promise;
+      },
+      shutdown: async () => {
+        shutdowns += 1;
+        stopping.resolve();
+        await shutdown.promise;
+      },
+    });
+    try {
+      supervisor.start();
+      await waitForStatus(supervisor, "ready");
+      observing = true;
+      const observations = [
+        supervisor.observeHealth(),
+        supervisor.observeHealth(),
+      ];
+      failure.reject(new Error("sidecar_control_timeout"));
+      await stopping.promise;
+      assert.isNull(supervisor.getReadyConnection());
+      shutdown.resolve();
+      await Promise.all(observations);
+      assert.equal(shutdowns, 1);
+      assert.equal(supervisor.getSnapshot().restartCount, 1);
+      observing = false;
+      restart();
+      await waitForStatus(supervisor, "ready");
+      assert.lengthOf(children, 2);
+    } finally {
+      shutdown.resolve();
+      await supervisor.stop();
+    }
+  });
+
+  it("keeps a replacement ready when its predecessor's stderr completes late", async function () {
+    const oldStderr = deferred<string>();
+    const handshake = deferred<void>();
+    const handshakeStarted = deferred<void>();
+    let failHealth = false;
+    const { supervisor, children, restart, advanceRestart } =
+      sessionSupervisorHarness({
+        stderr: (attempt) =>
+          attempt === 1 ? oldStderr.promise : Promise.resolve(""),
+        health: async () => {
+          if (failHealth) throw new Error("sidecar_control_timeout");
+        },
+        handshake: (serviceId) => {
+          if (serviceId === "service-2") {
+            handshakeStarted.resolve();
+            return handshake.promise;
+          }
+          return Promise.resolve();
+        },
+      });
+    try {
+      supervisor.start();
+      await waitForStatus(supervisor, "ready");
+      failHealth = true;
+      await supervisor.observeHealth();
+      failHealth = false;
+      restart();
+      await handshakeStarted.promise;
+      oldStderr.resolve("");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      handshake.resolve();
+      await waitForStatus(supervisor, "ready");
+      advanceRestart();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(supervisor.getSnapshot().status, "ready");
+      assert.equal(
+        supervisor.getReadyConnection()?.discovery.serviceInstanceId,
+        "service-2",
+      );
+      assert.equal(supervisor.getSnapshot().restartCount, 0);
+      assert.equal(children.filter((child) => child.alive).length, 1);
+      assert.lengthOf(children, 2);
+    } finally {
+      oldStderr.resolve("");
+      handshake.resolve();
+      await supervisor.stop();
+    }
+  });
+  it("keeps one default health timer per session without overlapping probes", async function () {
+    const healthCalls: string[] = [];
+    const release = deferred<void>();
+    const secondHealthEntered = deferred<void>();
+    let blockHealth = false;
+    const { supervisor, healthTimers } = sessionSupervisorHarness({
+      useDefaultHealthInterval: true,
+      health: async (serviceId) => {
+        healthCalls.push(serviceId);
+        if (blockHealth) {
+          secondHealthEntered.resolve();
+          await release.promise;
+        }
+      },
+    });
+    try {
+      supervisor.start();
+      await waitForStatus(supervisor, "ready");
+      // The startup probe is the only health read so far.
+      assert.lengthOf(healthCalls, 1);
+      assert.lengthOf(healthTimers, 1);
+      assert.equal(healthTimers[0]?.delay, DEFAULT_HEALTH_INTERVAL_MS);
+
+      blockHealth = true;
+      healthTimers[0]!.run();
+      await secondHealthEntered.promise;
+      assert.lengthOf(healthCalls, 2);
+      // An in-flight probe must not schedule a successor.
+      assert.lengthOf(healthTimers, 1);
+
+      // Re-entering the same callback is a no-op while the probe is in flight.
+      healthTimers[0]!.run();
+      assert.lengthOf(healthCalls, 2);
+      assert.lengthOf(healthTimers, 1);
+
+      release.resolve();
+      await waitForCondition(
+        () => healthTimers.length === 2,
+        "the health scheduler must schedule exactly one successor timer",
+      );
+      assert.lengthOf(healthCalls, 2);
+
+      await supervisor.stop();
+      assert.equal(supervisor.getSnapshot().status, "stopped");
+      assert.isTrue(healthTimers[1]?.canceled);
+
+      // A late callback from the cancelled timer must not read health again.
+      healthTimers[1]!.run();
+      assert.lengthOf(healthCalls, 2);
+      assert.lengthOf(healthTimers, 2);
+      assert.equal(supervisor.getSnapshot().status, "stopped");
+    } finally {
+      release.resolve();
+      await supervisor.stop();
+    }
+  });
+
+  it("rechecks one transient periodic health failure and shares the probe with readers", async function () {
+    const firstRecheckEntered = deferred<void>();
+    const releaseFirstRecheck = deferred<void>();
+    let rejectNextHealth = false;
+    let healthCalls = 0;
+    const { supervisor, healthTimers, children } = sessionSupervisorHarness({
+      useDefaultHealthInterval: true,
+      health: async () => {
+        healthCalls += 1;
+        if (rejectNextHealth) {
+          rejectNextHealth = false;
+          firstRecheckEntered.resolve();
+          await releaseFirstRecheck.promise;
+          throw new Error("sidecar_control_timeout");
+        }
+      },
+    });
+    try {
+      supervisor.start();
+      await waitForStatus(supervisor, "ready");
+      rejectNextHealth = true;
+      healthTimers[0]!.run();
+      await firstRecheckEntered.promise;
+      const sharedRead = supervisor.observeHealth();
+      releaseFirstRecheck.resolve();
+      await sharedRead;
+      await waitForCondition(
+        () => healthTimers.length === 2,
+        "the periodic probe should schedule one successor after recovery",
+      );
+
+      assert.equal(healthCalls, 3);
+      assert.equal(supervisor.getSnapshot().status, "ready");
+      assert.equal(supervisor.getSnapshot().restartCount, 0);
+      assert.lengthOf(children, 1);
+      assert.lengthOf(healthTimers, 2);
+      assert.isFalse(healthTimers[1]?.canceled);
+    } finally {
+      releaseFirstRecheck.resolve();
+      await supervisor.stop();
+    }
+  });
+
+  it("fails immediately on health identity mismatch without retrying", async function () {
+    let healthCalls = 0;
+    const { supervisor } = sessionSupervisorHarness({
+      health: async () => {
+        healthCalls += 1;
+        if (healthCalls > 1) {
+          throw new Error("sidecar_health_identity_mismatch");
+        }
+      },
+    });
+    try {
+      supervisor.start();
+      await waitForStatus(supervisor, "ready");
+      await supervisor.observeHealth();
+
+      assert.equal(healthCalls, 2);
+      assert.equal(supervisor.getSnapshot().restartCount, 0);
+      assert.equal(
+        supervisor.getSnapshot().reasonCode,
+        "sidecar_health_identity_mismatch",
+      );
+    } finally {
+      await supervisor.stop();
+    }
+  });
+
+  it("does not recheck health after the current sidecar process exits", async function () {
+    const healthEntered = deferred<void>();
+    const releaseHealth = deferred<void>();
+    let healthCalls = 0;
+    const { supervisor, children } = sessionSupervisorHarness({
+      health: async () => {
+        healthCalls += 1;
+        if (healthCalls > 1) {
+          healthEntered.resolve();
+          await releaseHealth.promise;
+          throw new TypeError("fetch failed");
+        }
+      },
+    });
+    try {
+      supervisor.start();
+      await waitForStatus(supervisor, "ready");
+      const observing = supervisor.observeHealth();
+      await healthEntered.promise;
+      children[0]!.close();
+      await waitForSnapshot(
+        supervisor,
+        (snapshot) => snapshot.status === "unavailable",
+      );
+      releaseHealth.resolve();
+      await observing;
+      await waitForSnapshot(
+        supervisor,
+        (snapshot) => snapshot.recoveryState === "scheduled",
+      );
+
+      assert.equal(healthCalls, 2);
+      assert.equal(supervisor.getSnapshot().restartCount, 1);
+      assert.equal(
+        supervisor.getSnapshot().reasonCode,
+        "sidecar_process_exited",
+      );
+    } finally {
+      releaseHealth.resolve();
+      await supervisor.stop();
+    }
+  });
+
   it("narrows health to the Workbench runtime status contract", function () {
     const status = narrowSynthesisSidecarHealth({
       serviceVersion: "0.1.0",
@@ -225,11 +819,12 @@ describe("Synthesis production runtime supervisor", function () {
 
     assert.equal(await owner.start(), connection);
     await owner.shutdown();
-    assert.deepEqual(events, [
+    assert.sameMembers(events, [
       "reverse-host:start",
       "supervisor:start",
       "reverse-host:bind:service-current",
       "client:ready",
+      "reverse-host:bind:null",
       "client:invalidate",
       "supervisor:stop",
       "reverse-host:stop",
@@ -301,7 +896,7 @@ describe("Synthesis production runtime supervisor", function () {
     await owner.shutdown();
   });
 
-  it("rebinds the replacement generation and rejects only the departed instance", async function () {
+  it("follows an automatically ready replacement before the next caller and rejects the departed instance", async function () {
     const oldConnection = {
       discovery: {
         host: "127.0.0.1" as const,
@@ -365,10 +960,9 @@ describe("Synthesis production runtime supervisor", function () {
       reasonCode: "sidecar_process_exited",
     });
     connection = null;
-    const recovery = owner.recoverIfEligible();
     connection = newConnection;
     publish({ status: "ready", recoveryState: "none", restartCount: 1 });
-    assert.equal(await recovery, newConnection);
+    assert.equal(await owner.whenReady(), newConnection);
     assert.equal(boundServiceInstance, "service-new");
 
     const page = {
@@ -376,6 +970,7 @@ describe("Synthesis production runtime supervisor", function () {
       nextCursor: "",
       hasMore: false,
       returned: 0,
+      total: 0,
       limit: 50,
       items: [],
     };
@@ -427,6 +1022,249 @@ describe("Synthesis production runtime supervisor", function () {
     assert.equal(snapshot.status, "ready");
     broker.dispose();
     await owner.shutdown();
+  });
+
+  for (const outcome of [
+    "replacement",
+    "departed-failure",
+    "failed-replacement",
+    "shutdown",
+  ] as const) {
+    it(`does not publish departed initialization after ${outcome}`, async function () {
+      const oldConnection = {
+        discovery: {
+          host: "127.0.0.1" as const,
+          port: 9135,
+          serviceInstanceId: "service-old",
+        },
+        clientToken: "7".repeat(64),
+      };
+      const replacement = {
+        ...oldConnection,
+        discovery: {
+          ...oldConnection.discovery,
+          port: 9136,
+          serviceInstanceId: "service-new",
+        },
+      };
+      let connection: typeof oldConnection | null = oldConnection;
+      let bound: string | null = null;
+      let snapshot: SynthesisSidecarSupervisorSnapshot = {
+        status: "ready",
+        recoveryState: "none",
+        restartCount: 0,
+      };
+      const subscribers = new Set<
+        (value: SynthesisSidecarSupervisorSnapshot) => void
+      >();
+      const publish = (next: SynthesisSidecarSupervisorSnapshot) => {
+        snapshot = next;
+        for (const subscriber of subscribers) subscriber(snapshot);
+      };
+      let release!: () => void;
+      const pendingInitialization = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered!: () => void;
+      const initializationStarted = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const owner = createSynthesisProductionOwner({
+        createReverseHostEndpoint: () => ({
+          start: () => ({
+            host: "127.0.0.1",
+            port: 9134,
+            authorizationToken: "8".repeat(64),
+          }),
+          bindServiceInstance: (value) => {
+            bound = value;
+          },
+          stop() {},
+        }),
+        startProductionSupervisor: () => ({
+          subscribe: (subscriber) => {
+            subscribers.add(subscriber);
+            return () => subscribers.delete(subscriber);
+          },
+          getSnapshot: () => snapshot,
+          getReadyConnection: () => connection,
+          getDiagnosticEvidence: () => ({ stdoutTail: "", stderrTail: "" }),
+          recover() {},
+        }),
+        stopProductionSupervisor: async () => {},
+        async afterReady(value) {
+          if (value.discovery.serviceInstanceId === "service-old") {
+            entered();
+            await pendingInitialization;
+            if (outcome === "departed-failure") {
+              throw new Error("departed_initialization_failed");
+            }
+          } else if (outcome === "failed-replacement") {
+            throw new Error("replacement_initialization_failed");
+          }
+        },
+        invalidateClient() {},
+      });
+      const original = Promise.allSettled([owner.start()]);
+      try {
+        await initializationStarted;
+        connection = null;
+        publish({
+          status: "unavailable",
+          recoveryState: "scheduled",
+          restartCount: 1,
+        });
+        if (outcome === "shutdown") {
+          await owner.shutdown();
+        } else {
+          connection = replacement;
+          publish({ status: "ready", recoveryState: "none", restartCount: 1 });
+        }
+        release();
+        const [result] = await original;
+        if (outcome === "replacement" || outcome === "departed-failure") {
+          assert.equal(result.status, "fulfilled");
+          if (result.status === "fulfilled")
+            assert.equal(result.value, replacement);
+          assert.equal(bound, "service-new");
+        } else {
+          assert.equal(result.status, "rejected");
+          if (outcome === "shutdown") assert.isNull(bound);
+        }
+      } finally {
+        release();
+        await owner.shutdown();
+      }
+    });
+  }
+
+  it("settles a pending readiness caller when shutdown starts", async function () {
+    const subscribers = new Set<
+      (value: SynthesisSidecarSupervisorSnapshot) => void
+    >();
+    let started!: () => void;
+    const observing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const owner = createSynthesisProductionOwner({
+      createReverseHostEndpoint: () => ({
+        start: () => ({
+          host: "127.0.0.1",
+          port: 9134,
+          authorizationToken: "8".repeat(64),
+        }),
+        bindServiceInstance() {},
+        stop() {},
+      }),
+      startProductionSupervisor: () => ({
+        subscribe: (subscriber) => {
+          subscribers.add(subscriber);
+          started();
+          return () => subscribers.delete(subscriber);
+        },
+        getSnapshot: () => ({
+          status: "starting",
+          recoveryState: "none",
+          restartCount: 0,
+        }),
+        getReadyConnection: () => null,
+        getDiagnosticEvidence: () => ({ stdoutTail: "", stderrTail: "" }),
+        recover() {},
+      }),
+      stopProductionSupervisor: async () => {},
+      invalidateClient() {},
+    });
+    const pending = Promise.allSettled([owner.whenReady()]);
+    await observing;
+    await owner.shutdown();
+    const [result] = await pending;
+    assert.equal(result.status, "rejected");
+    assert.isEmpty(subscribers);
+  });
+
+  it("does not bind a connection superseded before initialization begins", async function () {
+    const oldConnection = {
+      discovery: {
+        host: "127.0.0.1" as const,
+        port: 9135,
+        serviceInstanceId: "service-old",
+      },
+      clientToken: "7".repeat(64),
+    };
+    const replacement = {
+      ...oldConnection,
+      discovery: {
+        ...oldConnection.discovery,
+        port: 9136,
+        serviceInstanceId: "service-new",
+      },
+    };
+    let connection: typeof oldConnection | null = oldConnection;
+    let snapshot: SynthesisSidecarSupervisorSnapshot = {
+      status: "ready",
+      recoveryState: "none",
+      restartCount: 0,
+    };
+    const subscribers = new Set<
+      (value: SynthesisSidecarSupervisorSnapshot) => void
+    >();
+    const publish = (next: SynthesisSidecarSupervisorSnapshot) => {
+      snapshot = next;
+      for (const subscriber of subscribers) subscriber(snapshot);
+    };
+    let replacementQueued = false;
+    let bound: string | null = null;
+    const owner = createSynthesisProductionOwner({
+      createReverseHostEndpoint: () => ({
+        start: () => ({
+          host: "127.0.0.1",
+          port: 9134,
+          authorizationToken: "8".repeat(64),
+        }),
+        bindServiceInstance: (value) => {
+          bound = value;
+        },
+        stop() {},
+      }),
+      startProductionSupervisor: () => ({
+        subscribe: (subscriber) => {
+          subscribers.add(subscriber);
+          return () => subscribers.delete(subscriber);
+        },
+        getSnapshot: () => snapshot,
+        getReadyConnection: () => {
+          const current = connection;
+          if (!replacementQueued) {
+            replacementQueued = true;
+            queueMicrotask(() => {
+              connection = null;
+              publish({
+                status: "unavailable",
+                recoveryState: "scheduled",
+                restartCount: 1,
+              });
+              connection = replacement;
+              publish({
+                status: "ready",
+                recoveryState: "none",
+                restartCount: 1,
+              });
+            });
+          }
+          return current;
+        },
+        getDiagnosticEvidence: () => ({ stdoutTail: "", stderrTail: "" }),
+        recover() {},
+      }),
+      stopProductionSupervisor: async () => {},
+      invalidateClient() {},
+    });
+    try {
+      assert.equal(await owner.start(), replacement);
+      assert.equal(bound, "service-new");
+    } finally {
+      await owner.shutdown();
+    }
   });
 
   it("retries a failed production owner through the existing supervisor generation", async function () {

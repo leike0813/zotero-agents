@@ -43,7 +43,10 @@ import {
   startAcpRuntimeProfile,
 } from "../diagnostics/acpRuntimePerformanceProfiler";
 import { recordAcpRuntimeSemanticTraceEvent } from "../diagnostics/acpRuntimeSemanticTraceRecorder";
-import { normalizeAcpSkillRuntimeSelection } from "../chat/acpSessionConfigOptions";
+import {
+  describeAcpError,
+  serializeAcpError,
+} from "../diagnostics/acpDiagnostics";
 import { materializeAcpRunExecutionInstructions } from "./acpSkillRunPromptBuilder";
 import {
   buildAcpSkillOutputRepairPrompt,
@@ -108,6 +111,7 @@ import {
   buildAcpSkillOutputValidationFailureDetails,
   buildRunPrompt,
   createAcpHardTimeoutMonitor,
+  createAcpSkillRunUserWait,
   errorMessage,
   findWorkspaceActivitySnapshot,
   handleAcpSkillRunPermissionRequest,
@@ -188,6 +192,7 @@ export type AcpSkillRunnerDependencies = {
   dependencyProbe?: AcpRuntimeDependencyProbe;
   mcpPreflight?: AcpRequiredMcpPreflightProbe;
   hostBridgeCliInjection?: (args: {
+    acquisition?: boolean;
     workspaceDir: string;
     requestId: string;
     autoApproveWrites?: boolean;
@@ -205,6 +210,7 @@ export type AcpPromptOutcome = {
   observedAcpActivity: boolean;
   standardAssistantTextSeen?: boolean;
   backendError?: AcpPromptBackendError;
+  piSession?: boolean;
 };
 
 export type AcpPromptFailureDiagnostic = {
@@ -310,7 +316,7 @@ export function classifyAcpPromptFailure(
       stage: "acp-prompt-failed",
       message:
         "ACP backend returned a prompt error before workflow output validation.",
-      error: outcome.backendError.message,
+      error: describeAcpError(outcome.backendError),
       details: {
         errorName: outcome.backendError.name,
         code: outcome.backendError.code,
@@ -334,14 +340,15 @@ export function classifyAcpPromptFailure(
   if (
     stopReason === "end_turn" &&
     !normalizeString(outcome.assistantText) &&
-    !outcome.observedAcpActivity
+    (!outcome.observedAcpActivity || outcome.piSession)
   ) {
     return {
       stage: "acp-prompt-no-output",
       message:
         "ACP backend ended the prompt without returning observable ACP output for validation.",
-      error:
-        "ACP prompt ended without observable output. Check backend authentication, model availability, quota, or retry the run.",
+      error: outcome.piSession
+        ? "Pi ACP ended the turn without workflow output. Connect to check for a result or resume the session."
+        : "ACP prompt ended without observable output. Check backend authentication, model availability, quota, or retry the run.",
       details: {
         stopReason,
       },
@@ -353,24 +360,14 @@ export function classifyAcpPromptFailure(
 export function classifyAcpPromptError(
   error: unknown,
 ): AcpPromptFailureDiagnostic {
-  const message = errorMessage(error);
-  const maybeRequestError = error as {
-    code?: unknown;
-    data?: unknown;
-    name?: unknown;
-  };
+  const message = describeAcpError(error);
   return {
     stage: "acp-prompt-failed",
     message:
       "ACP backend returned a prompt error before workflow output validation.",
     error: message,
     details: {
-      errorName: normalizeString(maybeRequestError.name),
-      code:
-        typeof maybeRequestError.code === "number"
-          ? maybeRequestError.code
-          : undefined,
-      data: maybeRequestError.data,
+      ...serializeAcpError(error),
     },
   };
 }
@@ -391,6 +388,7 @@ export async function runPrompt(args: {
   observedAcpActivity?: boolean;
   standardAssistantTextSeen?: boolean;
   backendError?: AcpPromptBackendError;
+  piSession?: boolean;
 }> {
   let sessionId = String(args.sessionId || "").trim();
   if (!sessionId) {
@@ -532,6 +530,7 @@ export async function runPrompt(args: {
     observedAcpActivity: response.observedAcpActivity,
     standardAssistantTextSeen: response.standardAssistantTextSeen,
     backendError: response.backendError,
+    piSession: response.piSession,
   };
 }
 
@@ -549,6 +548,7 @@ type AcpSkillRunnerSetupStage =
   | "registry-ready"
   | "skill-materialized"
   | "host-bridge-cli-ready"
+  | "runtime-dependencies-preparation-started"
   | "runtime-dependencies-resolved"
   | "adapter-created"
   | "transport-spawned"
@@ -563,6 +563,7 @@ async function recordAcpSkillRunnerSetupStage(args: {
   message: string;
   details?: Record<string, unknown>;
   projectRunEvent?: boolean;
+  level?: "info" | "warn" | "error";
 }) {
   const record = getAcpSkillRunRecord(args.requestId);
   const details = {
@@ -576,7 +577,7 @@ async function recordAcpSkillRunnerSetupStage(args: {
       event: {
         stage: args.stage,
         message: args.message,
-        level: "info",
+        level: args.level || "info",
         details,
       },
     });
@@ -588,7 +589,7 @@ async function recordAcpSkillRunnerSetupStage(args: {
       ts: new Date().toISOString(),
       stage: args.stage,
       message: args.message,
-      level: "info",
+      level: args.level || "info",
       details,
     },
   });
@@ -627,10 +628,6 @@ export async function executeAcpSkillRunnerJob(args: {
     workflowWorkspace: resolveWorkflowWorkspaceIntent(request),
   });
   const taskName = normalizeString(request.taskName) || resolveJobId(request);
-  const submittedRuntimeSelection = normalizeAcpSkillRuntimeSelection({
-    options: args.providerOptions,
-    cache: args.backend.acp?.runtimeOptionsCache,
-  });
   const auditTrail = await initializeAcpSkillRunAuditTrail({
     workspace,
     backend: args.backend,
@@ -662,11 +659,7 @@ export async function executeAcpSkillRunnerJob(args: {
     inputManifestPath: workspace.inputManifestPath,
     resultJsonPath: workspace.resultJsonPath,
     auditTrail,
-    acpModeId: submittedRuntimeSelection.modeId,
-    acpModelId: submittedRuntimeSelection.modelId,
     acpModelProvider: normalizeString(args.providerOptions?.acpModelProvider),
-    acpReasoningEffort: submittedRuntimeSelection.reasoningEffort,
-    acpRawModelId: submittedRuntimeSelection.rawModelId,
     event: {
       stage: "workspace-created",
       message: "ACP skill run workspace created.",
@@ -1081,13 +1074,62 @@ export async function executeAcpSkillRunnerJob(args: {
   if (canceledAfterHostBridgeAudit) {
     return canceledAfterHostBridgeAudit;
   }
-  const dependencyPlan = await buildAcpRuntimeDependencyPlan({
-    backend: hostBridgePreparation.backend,
-    runnerJson: materialization.runnerJson,
-    cwd: workspace.workspaceDir,
-    mode: "probe-and-wrap",
-    probe: args.dependencies?.dependencyProbe,
+  const dependencyStartedEvent: {
+    stage: AcpSkillRunnerSetupStage;
+    message: string;
+    level: "info";
+    details: Record<string, unknown>;
+  } = {
+    stage: "runtime-dependencies-preparation-started",
+    message: "ACP skill runtime dependency preparation started.",
+    level: "info" as const,
+    details: {
+      submissionId: args.orchestrationContext?.submissionId,
+      submissionUnitId: args.orchestrationContext?.submissionUnitId,
+    },
+  };
+  upsertAcpSkillRun({
+    requestId: workspace.requestId,
+    event: dependencyStartedEvent,
   });
+  await recordAcpSkillRunnerSetupStage({
+    requestId: workspace.requestId,
+    runtimeDir: workspace.runtimeDir,
+    ...dependencyStartedEvent,
+    projectRunEvent: false,
+  });
+  const dependencyPreparationStartedAt = Date.now();
+  let dependencyPlan: Awaited<ReturnType<typeof buildAcpRuntimeDependencyPlan>>;
+  try {
+    dependencyPlan = await buildAcpRuntimeDependencyPlan({
+      backend: hostBridgePreparation.backend,
+      runnerJson: materialization.runnerJson,
+      cwd: workspace.workspaceDir,
+      mode: "probe-and-wrap",
+      probe: args.dependencies?.dependencyProbe,
+      signal: setupAbortController.signal,
+    });
+  } catch (error) {
+    if (error instanceof BoundedWaitError && error.kind === "canceled") {
+      const canceledEvent = {
+        stage: "runtime-dependencies-resolved" as const,
+        message: "ACP skill runtime dependency preparation was canceled.",
+        level: "warn" as const,
+      };
+      upsertAcpSkillRun({
+        requestId: workspace.requestId,
+        event: canceledEvent,
+      });
+      await recordAcpSkillRunnerSetupStage({
+        requestId: workspace.requestId,
+        runtimeDir: workspace.runtimeDir,
+        ...canceledEvent,
+        projectRunEvent: false,
+      });
+      return settleSetupCancellation();
+    }
+    throw error;
+  }
   const canceledAfterDependencies = await settleIfSetupCanceled();
   if (canceledAfterDependencies) {
     return canceledAfterDependencies;
@@ -1130,14 +1172,28 @@ export async function executeAcpSkillRunnerJob(args: {
       },
     },
   });
+  const dependencyResultLevel =
+    dependencyPlan.diagnostic?.level === "error"
+      ? "error"
+      : dependencyPlan.diagnostic?.level === "warning"
+        ? "warn"
+        : "info";
+  const dependencyResultMessage =
+    dependencyPlan.diagnostic?.message ||
+    (dependencyPlan.dependencies.length > 0
+      ? "Runtime dependencies detected."
+      : "No runtime dependency wrapper required.");
   await recordAcpSkillRunnerSetupStage({
     requestId: workspace.requestId,
     runtimeDir: workspace.runtimeDir,
     stage: "runtime-dependencies-resolved",
-    message: "ACP skill runtime dependencies are resolved.",
+    message: dependencyResultMessage,
+    level: dependencyResultLevel,
     details: {
+      durationMs: Date.now() - dependencyPreparationStartedAt,
       dependencyCount: dependencyPlan.dependencies.length,
       wrapperMode: dependencyPlan.wrapperMode,
+      diagnostic: dependencyPlan.diagnostic,
     },
     projectRunEvent: false,
   });
@@ -1160,6 +1216,13 @@ export async function executeAcpSkillRunnerJob(args: {
 
   const createAdapter =
     args.dependencies?.createAdapter || createAcpConnectionAdapter;
+  let hardTimeoutMonitor: ReturnType<
+    typeof createAcpHardTimeoutMonitor
+  > | null = null;
+  const userWait = createAcpSkillRunUserWait(
+    workspace.requestId,
+    () => hardTimeoutMonitor,
+  );
   const canceledBeforeAdapter = await settleIfSetupCanceled();
   if (canceledBeforeAdapter) {
     return canceledBeforeAdapter;
@@ -1175,6 +1238,8 @@ export async function executeAcpSkillRunnerJob(args: {
       workspaceDir: workspace.workspaceDir,
       runtimeDir: workspace.runtimeDir,
       performanceProfileRequestId: workspace.requestId,
+      onElicitation:
+        executionMode === "interactive" ? userWait.onElicitation : undefined,
       startup: {
         signal: setupAbortController.signal,
         timeoutMs: ACP_SKILL_STARTUP_PHASE_TIMEOUT_MS,
@@ -1293,10 +1358,6 @@ export async function executeAcpSkillRunnerJob(args: {
   let unsubscribeUpdate: () => void = () => undefined;
   let unsubscribeDiagnostics: () => void = () => undefined;
   let unsubscribeClose: () => void = () => undefined;
-  let hardTimeoutMonitor: ReturnType<
-    typeof createAcpHardTimeoutMonitor
-  > | null = null;
-  const pendingPermissionPauseIds = new Set<string>();
   let promoteLiveController: ((sessionId: string) => Promise<void>) | null =
     null;
   let liveControllerPromoted = false;
@@ -2092,16 +2153,8 @@ export async function executeAcpSkillRunnerJob(args: {
   unsubscribePermission = adapter.onPermissionRequest((request) => {
     const wrappedRequest = wrapAcpSkillRunPermissionRequestForTimeoutPause({
       request,
-      pause: (permissionRequestId) => {
-        pendingPermissionPauseIds.add(permissionRequestId);
-        hardTimeoutMonitor?.pause();
-      },
-      resume: (permissionRequestId) => {
-        pendingPermissionPauseIds.delete(permissionRequestId);
-        if (pendingPermissionPauseIds.size === 0) {
-          hardTimeoutMonitor?.resume();
-        }
-      },
+      pause: userWait.pause,
+      resume: userWait.resume,
     });
     handleAcpSkillRunPermissionRequest({
       requestId: workspace.requestId,
@@ -2110,6 +2163,19 @@ export async function executeAcpSkillRunnerJob(args: {
   });
   unsubscribeUpdate = adapter.onUpdate(async (event) => {
     const update = event.update || { sessionUpdate: "" };
+    if (update.sessionUpdate === "config_option_update") {
+      refreshAcpSkillRunRuntimeCatalogFromSession({
+        requestId: workspace.requestId,
+        session: {
+          configOptions:
+            (
+              update as {
+                configOptions?: import("../../acpProtocol").AcpSessionConfigOption[];
+              }
+            ).configOptions || [],
+        },
+      });
+    }
     await appendAcpSkillRunAuditUpdate({
       requestId: workspace.requestId,
       runtimeDir: workspace.runtimeDir,
@@ -2123,6 +2189,7 @@ export async function executeAcpSkillRunnerJob(args: {
     }
     if (
       captureAssistantText &&
+      !event.piRetryProgress &&
       normalizeString(update.sessionUpdate) === "agent_message_chunk"
     ) {
       const content = (

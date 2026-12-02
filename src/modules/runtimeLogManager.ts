@@ -150,6 +150,8 @@ export type RuntimeLogInput = Omit<
   diagnosticMode?: boolean;
 };
 
+export const runtimeLogSessionStartedAt = new Date().toISOString();
+
 export type RuntimeLogListFilters = PiRuntimeLogCorrelation & {
   levels?: RuntimeLogLevel[];
   scopes?: RuntimeLogScope[];

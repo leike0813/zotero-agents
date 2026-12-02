@@ -3,6 +3,7 @@ import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { createStoreZipBytes } from "../../src/modules/zipStore";
 import {
   configureHostBridgeServerForTests,
   handleHostBridgeHttpRequestForTests,
@@ -13,6 +14,12 @@ import {
   resetHostBridgePermissionManagerForTests,
 } from "../../src/modules/hostBridge/permissions/hostBridgePermissionManager";
 import { issueHostBridgeWriteAutoApprovalGrant } from "../../src/modules/hostBridge/permissions/hostBridgeWriteAutoApprovalRegistry";
+import {
+  issueAcquisitionGrantForTask,
+  revokeAcquisitionGrant,
+  issueAcquisitionGrant,
+} from "../../src/modules/zoteroHost/zoteroHostAcquisitionAuthority";
+import { resolveZoteroHostCapabilityBroker } from "../../src/modules/zoteroHostCapabilityBroker";
 import {
   recordWorkflowTaskUpdate,
   resetWorkflowTasks,
@@ -39,7 +46,7 @@ import {
   registerHostBridgeUploadedFile,
   resetHostBridgeFileRegistryForTests,
   resolveHostBridgeFileDownload,
-} from "../../src/modules/hostBridge/server/hostBridgeFileRegistry";
+} from "../../src/modules/runtimeFileRegistry";
 import { validateWorkflowResourceBindings } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowResources";
 import {
   acknowledgeHostBridgeNotificationEvents,
@@ -254,6 +261,7 @@ function agentRunRequests(handoff: any) {
 }
 
 describe("host bridge workflow control", function () {
+  const bundleReaders: ZipBundleReader[] = [];
   it("rejects an oversized Gecko zip entry before extraction", async function () {
     const runtime = globalThis as any;
     const previousCc = runtime.Cc;
@@ -310,7 +318,10 @@ describe("host bridge workflow control", function () {
       createMockZoteroLibrarySourcePageQueryAdapter(),
     );
   });
-  afterEach(function () {
+  afterEach(async function () {
+    await Promise.all(
+      bundleReaders.splice(0).map((reader) => reader.dispose()),
+    );
     setZoteroLibrarySourcePageQueryAdapterForTests();
     resetHostBridgeServerForTests();
     resetHostBridgePermissionManagerForTests();
@@ -694,6 +705,7 @@ describe("host bridge workflow control", function () {
         .digest("hex")}`,
     );
     const reader = new ZipBundleReader(download.source.path);
+    bundleReaders.push(reader);
     const workflowJson = JSON.parse(
       await reader.readText("workflow/workflow.json"),
     );
@@ -822,6 +834,7 @@ describe("host bridge workflow control", function () {
       parsed.json.result.bundle.file.fileId,
     );
     const reader = new ZipBundleReader(download.source.path);
+    bundleReaders.push(reader);
     const requestEntry = `agent-run/requests/${preparedRequests[0].agentRequestId}/request.json`;
     const requestText = await reader.readText(requestEntry);
     const bundleRequest = JSON.parse(requestText);
@@ -924,6 +937,7 @@ describe("host bridge workflow control", function () {
       parsed.json.result.bundle.file.fileId,
     );
     const reader = new ZipBundleReader(download.source.path);
+    bundleReaders.push(reader);
     const requestEntry = `agent-run/requests/${preparedRequests[0].agentRequestId}/request.json`;
     const requestText = await reader.readText(requestEntry);
     assert.notInclude(requestText, attachmentPath);
@@ -955,8 +969,11 @@ describe("host bridge workflow control", function () {
   it("applies finalized workflow agent-run bundles once through workflow applyResult", async function () {
     const entry = workflow("bridge-workflow");
     let applyCalls = 0;
-    entry.hooks.applyResult = async () => {
+    let extractedPath = "";
+    entry.hooks.applyResult = async ({ bundleReader }) => {
       applyCalls += 1;
+      extractedPath = (await bundleReader.getExtractedDir?.()) || "";
+      assert.isTrue(fs.existsSync(extractedPath));
     };
     installWorkflowRegistryForTests([entry]);
     const token = configureHostBridgeServerForTests({
@@ -985,6 +1002,21 @@ describe("host bridge workflow control", function () {
     assert.strictEqual(handoff.status, 200);
     const request = agentRunRequests(handoff)[0];
     const applyBody = createAgentRunApplyBody(request);
+    const zipPath = `${applyBody.results[0].bundle.path}.zip`;
+    fs.writeFileSync(
+      zipPath,
+      createStoreZipBytes([
+        {
+          name: `result/${request.namespace}/result.json`,
+          text: JSON.stringify({ status: "ok" }),
+        },
+        {
+          name: `bundle/${request.namespace}/manifest.json`,
+          text: JSON.stringify({ namespace: request.namespace }),
+        },
+      ]),
+    );
+    applyBody.results[0].bundle.path = zipPath;
 
     const applied = await bridgeRequest({
       token,
@@ -997,6 +1029,8 @@ describe("host bridge workflow control", function () {
     assert.strictEqual(applied.json.status, "ok");
     assert.strictEqual(applied.json.result.summary.succeeded, 1);
     assert.strictEqual(applyCalls, 1);
+    assert.isNotEmpty(extractedPath);
+    assert.isFalse(fs.existsSync(extractedPath));
 
     const second = await bridgeRequest({
       token,
@@ -1065,6 +1099,7 @@ describe("host bridge workflow control", function () {
     assert.strictEqual(receipt.status, 200);
     assert.strictEqual(receipt.json.result.state, "completed");
     assert.strictEqual(receipt.json.result.stateChange, "changed");
+    assert.notProperty(receipt.json.result, "runtimeInstanceId");
 
     const conflict = await bridgeRequest({
       token,
@@ -2032,6 +2067,38 @@ describe("host bridge workflow control", function () {
       );
       assert.notProperty(validated.json.result, "workflowId");
 
+      for (const providerOptions of [
+        { autoApproveAcpPermissions: false },
+        { hard_timeout_seconds: null },
+      ]) {
+        const checked = await bridgeRequest({
+          token,
+          method: "POST",
+          path: "/bridge/v2/workflows/provider-profiles/validate",
+          body: {
+            providerProfile: { backendId: "acp-opencode", providerOptions },
+          },
+        });
+        if ("hard_timeout_seconds" in providerOptions) {
+          assert.equal(checked.status, 400);
+          assert.equal(
+            checked.json.error.code,
+            "provider_profile_option_invalid",
+          );
+          assert.equal(
+            checked.json.error.details.optionKey,
+            "hard_timeout_seconds",
+          );
+        } else {
+          assert.equal(checked.status, 200);
+          assert.strictEqual(
+            checked.json.result.normalizedProfile.providerOptions
+              .autoApproveAcpPermissions,
+            false,
+          );
+        }
+      }
+
       const unavailable = await bridgeRequest({
         token,
         method: "POST",
@@ -2649,6 +2716,79 @@ describe("host bridge workflow control", function () {
     );
   });
 
+  for (const applyFails of [false, true]) {
+    it(`settles direct workflow resources after ${applyFails ? "failed" : "successful"} apply`, async function () {
+      const entry = workflow("bridge-direct-input");
+      entry.manifest.supportedInvocationModes = [
+        "interactive",
+        "non-interactive",
+      ];
+      entry.manifest.resourceRequirements = [
+        {
+          id: "input",
+          direction: "input",
+          kind: "file",
+          cardinality: "many",
+          required: true,
+        },
+      ];
+      let stagedPath = "";
+      let uploadedId = "";
+      entry.hooks.applyResult = async ({ runtime }: any) => {
+        const input = runtime.hostApi.resources.getInput("input");
+        assert.isTrue(hasHostBridgeUploadedFileLease(uploadedId));
+        const staged = await runtime.hostApi.resources.materializeFile({
+          slotId: "input",
+          sourcePath: input.path,
+          displayName: "copy.txt",
+          contentType: "text/plain",
+        });
+        stagedPath = staged.path;
+        assert.isTrue(fs.existsSync(stagedPath));
+        if (applyFails) throw new Error("synthetic_apply_failure");
+        return { ok: true };
+      };
+      installWorkflowRegistryForTests([entry]);
+      const token = configureHostBridgeServerForTests({
+        token: "direct-input-token",
+      });
+      const parent = new Zotero.Item("journalArticle");
+      parent.setField("title", "Direct input parent");
+      await parent.saveTx();
+      const uploaded = await registerHostBridgeUploadedFile({
+        bytes: new TextEncoder().encode("input"),
+        displayName: "input.txt",
+        contentType: "text/plain",
+      });
+      uploadedId = uploaded.fileId;
+      configureHostBridgeGlobalApprovalHandlerForTests((request) => ({
+        outcome: "approved",
+        requestId: request.requestId,
+        channel: "global",
+      }));
+      const parsed = await bridgeRequest({
+        token,
+        method: "POST",
+        path: "/bridge/v2/workflows/submit",
+        body: {
+          workflowId: entry.manifest.id,
+          selection: { items: [portableItemRef(parent)] },
+          resourceBindings: {
+            schema: "zotero-bridge.workflow-resources.v1",
+            inputs: { input: { fileIds: [uploadedId] } },
+          },
+        },
+      });
+      assert.equal(parsed.status, applyFails ? 500 : 200);
+      if (applyFails)
+        assert.equal(parsed.json.error?.code, "workflow_submit_failed");
+      else assert.equal(parsed.json.result.admission, "direct");
+      assert.isFalse(hasHostBridgeUploadedFileLease(uploadedId));
+      assert.isNotEmpty(stagedPath);
+      assert.isFalse(fs.existsSync(stagedPath));
+    });
+  }
+
   it("returns queued admission without fabricated workflow run or job handles", async function () {
     const previousBackends = getPref("backendsConfigJson");
     try {
@@ -2941,72 +3081,148 @@ describe("host bridge workflow control", function () {
     assert.strictEqual(parsed.json.result.workflowId, "bridge-workflow");
   });
 
-  it("routes SkillRunner scoped Host Bridge write approval through the SkillRunner run UI model", async function () {
-    installWorkflowRegistryForTests([workflow("bridge-workflow")]);
+  it("rechecks acquisition grants instead of replaying a cached HTTP response", async function () {
     const token = configureHostBridgeServerForTests({
-      token: "workflow-token",
+      token: "acquisition-replay",
     });
-    let globalApprovalCalls = 0;
-    configureHostBridgeGlobalApprovalHandlerForTests((request) => {
-      globalApprovalCalls += 1;
-      return {
-        outcome: "approved",
-        requestId: request.requestId,
-        channel: "global",
-      };
+    const grantId = issueAcquisitionGrant({
+      kind: "acp-skill-run",
+      ownerId: "replay-task",
+      isLive: () => true,
     });
-    const parent = new Zotero.Item("journalArticle");
-    parent.setField("title", "Bridge SkillRunner Scoped Submit Parent");
-    await parent.saveTx();
-
-    const pendingSubmit = bridgeRequest({
+    const broker = resolveZoteroHostCapabilityBroker();
+    const original = broker.acquisition.profiles;
+    let calls = 0;
+    broker.acquisition.profiles = async () => {
+      calls++;
+      return { profiles: [] };
+    };
+    const request = {
       token,
       method: "POST",
-      path: "/bridge/v2/workflows/submit",
+      path: "/bridge/v2/call",
       headers: {
+        "x-zotero-bridge-operation-id": "replayed-acquisition-call",
         "x-zotero-bridge-scope": JSON.stringify({
-          kind: "skillrunner-run",
-          requestId: "skillrunner-run-approval-1",
+          kind: "acp-skill-run",
+          requestId: "replay-task",
+          acquisitionGrantId: grantId,
         }),
       },
-      body: {
-        workflowId: "bridge-workflow",
-        selection: {
-          items: [portableItemRef(parent)],
-        },
-      },
-    });
-
-    let permissionRequestId = "";
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const pending = getSkillRunnerHostBridgePermissionRequest(
-        "skillrunner-run-approval-1",
-      );
-      permissionRequestId = pending?.requestId || "";
-      if (permissionRequestId) {
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      body: { capability: "acquisition.profiles", input: {} },
+    };
+    try {
+      assert.equal((await bridgeRequest(request)).status, 200);
+      revokeAcquisitionGrant(grantId);
+      const ended = await bridgeRequest(request);
+      assert.notEqual(ended.status, 200);
+      assert.equal(ended.json.error.code, "permission_denied");
+      assert.equal(calls, 1);
+    } finally {
+      broker.acquisition.profiles = original;
+      revokeAcquisitionGrant(grantId);
     }
-    assert.isNotEmpty(permissionRequestId);
-    assert.strictEqual(globalApprovalCalls, 0);
-
-    resolveSkillRunnerHostBridgePermissionRequest({
-      runRequestId: "skillrunner-run-approval-1",
-      permissionRequestId,
-      outcome: "selected",
-      optionId: "approve_once",
-    });
-    const parsed = await pendingSubmit;
-
-    assert.strictEqual(parsed.status, 200);
-    assert.strictEqual(
-      parsed.json.result.permission.channel,
-      "skillrunner-run",
-    );
-    assert.strictEqual(parsed.json.result.workflowId, "bridge-workflow");
-    assert.strictEqual(globalApprovalCalls, 0);
   });
+
+  for (const withAcquisition of [false, true])
+    it(`routes SkillRunner write approval through its run UI (acquisition=${withAcquisition})`, async function () {
+      installWorkflowRegistryForTests([workflow("bridge-workflow")]);
+      const token = configureHostBridgeServerForTests({
+        token: "workflow-token",
+      });
+      let globalApprovalCalls = 0;
+      configureHostBridgeGlobalApprovalHandlerForTests((request) => {
+        globalApprovalCalls += 1;
+        return {
+          outcome: "approved",
+          requestId: request.requestId,
+          channel: "global",
+        };
+      });
+      const parent = new Zotero.Item("journalArticle");
+      parent.setField("title", "Bridge SkillRunner Scoped Submit Parent");
+      await parent.saveTx();
+      let grantId: string | undefined;
+      if (withAcquisition) {
+        applySkillRunnerRunEvent({
+          type: "submit.local_created",
+          init: {
+            runKey: "local-approval-owner",
+            backendId: "backend-sr",
+            workflowId: "bridge-workflow",
+            workflowRunId: "approval-workflow-run",
+            jobId: "approval-job",
+            taskName: "Approval test",
+          },
+        });
+        applySkillRunnerRunEvent({
+          type: "request.created",
+          runKey: "local-approval-owner",
+          requestId: "skillrunner-run-approval-1",
+        });
+        grantId = issueAcquisitionGrantForTask(
+          "skillrunner-run",
+          "local-approval-owner",
+        );
+      }
+
+      const pendingSubmit = bridgeRequest({
+        token,
+        method: "POST",
+        path: "/bridge/v2/workflows/submit",
+        headers: {
+          "x-zotero-bridge-scope": JSON.stringify({
+            kind: "skillrunner-run",
+            requestId: withAcquisition
+              ? "untrusted-request-id"
+              : "skillrunner-run-approval-1",
+            ...(withAcquisition
+              ? {
+                  acquisitionGrantId: grantId,
+                  frontendScopeId: "local-approval-owner",
+                }
+              : {}),
+          }),
+        },
+        body: {
+          workflowId: "bridge-workflow",
+          selection: {
+            items: [portableItemRef(parent)],
+          },
+        },
+      });
+
+      let permissionRequestId = "";
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const pending = getSkillRunnerHostBridgePermissionRequest(
+          "skillrunner-run-approval-1",
+        );
+        permissionRequestId = pending?.requestId || "";
+        if (permissionRequestId) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.isNotEmpty(permissionRequestId);
+      assert.strictEqual(globalApprovalCalls, 0);
+
+      resolveSkillRunnerHostBridgePermissionRequest({
+        runRequestId: "skillrunner-run-approval-1",
+        permissionRequestId,
+        outcome: "selected",
+        optionId: "approve_once",
+      });
+      const parsed = await pendingSubmit;
+
+      assert.strictEqual(parsed.status, 200);
+      assert.strictEqual(
+        parsed.json.result.permission.channel,
+        "skillrunner-run",
+      );
+      assert.strictEqual(parsed.json.result.workflowId, "bridge-workflow");
+      assert.strictEqual(globalApprovalCalls, 0);
+      if (grantId) revokeAcquisitionGrant(grantId);
+    });
 
   it("auto-approves ACP scoped workflow submits when the run enables Host Bridge write auto approval", async function () {
     installWorkflowRegistryForTests([workflow("bridge-workflow")]);
@@ -3940,11 +4156,16 @@ describe("host bridge workflow control", function () {
   it("exposes permission projections for approved cache invalidation", async function () {
     const token = configureHostBridgeServerForTests({ token: "task-token" });
     let permissionRequestId = "";
+    let permissionStarted!: () => void;
+    const permissionReady = new Promise<void>((resolve) => {
+      permissionStarted = resolve;
+    });
     let approve: (() => void) | null = null;
     configureHostBridgeGlobalApprovalHandlerForTests(
       (request) =>
         new Promise((resolve) => {
           permissionRequestId = request.requestId;
+          permissionStarted();
           approve = () =>
             resolve({
               outcome: "approved",
@@ -3963,7 +4184,14 @@ describe("host bridge workflow control", function () {
         id: "metrics",
       },
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.race([
+      permissionReady,
+      pendingInvalidate.then((response) => {
+        throw new Error(
+          `Invalidation settled before requesting approval: ${JSON.stringify(response)}`,
+        );
+      }),
+    ]);
 
     assert.match(permissionRequestId, /^host-bridge-permission-/);
     const pending = await bridgeRequest({

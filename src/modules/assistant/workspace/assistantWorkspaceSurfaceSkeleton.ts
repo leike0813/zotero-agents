@@ -78,13 +78,15 @@ export async function readWorkspaceOwnerRegions(args: {
 
 /**
  * Owner-control DTO assembly. All field values are sourced per-source; this
- * factory only pins the shared 8-field block shape (and its key order).
+ * factory pins the shared owner-control shape.
  */
 export function createWorkspaceOwnerControl(args: {
+  replySubmission?: AssistantWorkspaceOwnerControl["replySubmission"];
   status: string;
   busy: boolean;
   hint: AssistantWorkspaceOwnerControl["hint"];
   interaction: AssistantWorkspaceOwnerControl["interaction"];
+  elicitation?: AssistantWorkspaceOwnerControl["elicitation"];
   connection: AssistantWorkspaceOwnerControl["connection"];
   execution: AssistantWorkspaceOwnerControl["execution"];
   authentication: AssistantWorkspaceOwnerControl["authentication"];
@@ -92,10 +94,12 @@ export function createWorkspaceOwnerControl(args: {
   badges: AssistantWorkspaceOwnerControl["badges"];
 }): AssistantWorkspaceOwnerControl {
   return {
+    replySubmission: args.replySubmission || null,
     status: args.status,
     busy: args.busy,
     hint: args.hint,
     interaction: args.interaction,
+    ...(args.elicitation ? { elicitation: args.elicitation } : {}),
     connection: args.connection,
     execution: args.execution,
     authentication: args.authentication,

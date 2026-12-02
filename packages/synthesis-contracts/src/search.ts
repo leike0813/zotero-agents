@@ -6,6 +6,10 @@ export const SYNTHESIS_SEARCH_SCHEMA_ID =
   "https://zotero-agents.local/synthesis/sidecar-protocol/v1/search.schema.json";
 
 export type SynthesisSearchSourceKind = "metadata" | "fulltext" | "analysis";
+export const SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16 = 8 * 1024 * 1024;
+export const SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16 = 262_144;
+export const SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16 = 1_048_576;
+export const SYNTHESIS_MARKDOWN_READ_PAGE_UTF16 = 65_536;
 export type SynthesisSearchStatus = "completed" | "limited" | "unavailable";
 export type SynthesisSearchMethod = "lexical" | "vector" | "hybrid";
 export type SynthesisSearchWorkStatus =
@@ -43,9 +47,15 @@ export type SynthesisTopicSearchRequest = SynthesisSearchRequest & {
   sections?: string[];
 };
 
+type VectorCoverage = {
+  status: "complete" | "limited" | "unavailable";
+  reason?: string;
+};
+
 export type SynthesisSearchCoverage =
   | {
       kind: "library";
+      vector?: VectorCoverage;
       sources: Record<
         SynthesisSearchSourceKind,
         { status: SynthesisSearchWorkStatus; sourcesScanned: number }
@@ -53,6 +63,7 @@ export type SynthesisSearchCoverage =
     }
   | {
       kind: "topic";
+      vector?: VectorCoverage;
       sections: Array<{ section: string; status: SynthesisSearchWorkStatus }>;
     };
 
@@ -116,7 +127,7 @@ export type SynthesisEvidenceSearchResult =
 export type SynthesisTopicSearchMatch = {
   topicId: string;
   matchedSections: string[];
-  matchReasons: Array<"query_terms" | "exact_phrase">;
+  matchReasons: Array<"query_terms" | "exact_phrase" | "semantic">;
 };
 export type SynthesisTopicSearchResult =
   SynthesisSearchResult<SynthesisTopicSearchMatch>;
@@ -173,11 +184,7 @@ function assertPagingOrder(request: SynthesisSearchRequest) {
   const limit = request.limit ?? 25;
   const maxResults = request.maxResults ?? 100;
   const query = request.query;
-  if (
-    !query.trim() ||
-    query.length > 4096 ||
-    (request.cursor !== undefined && request.cursor.length > 4096)
-  ) {
+  if (!query.trim()) {
     throw new SynthesisClientError(
       "invalid_request",
       "Search request is out of bounds",
@@ -201,34 +208,7 @@ export function rebuildSynthesisEvidenceSearchRequest(
     direction: "request",
   });
   assertPagingOrder(request);
-  if (
-    (request.libraryIds?.length ?? 0) > 100 ||
-    (request.itemRefs?.length ?? 0) > 100 ||
-    (request.sourceKinds?.length ?? 0) > 3 ||
-    request.libraryIds?.some(
-      (libraryId) => !Number.isSafeInteger(libraryId) || libraryId <= 0,
-    ) ||
-    request.itemRefs?.some((ref) => !isPortableRef(ref)) ||
-    (request.collectionRef !== undefined &&
-      !isPortableRef(request.collectionRef)) ||
-    (request.tag !== undefined && (!request.tag || request.tag.length > 256)) ||
-    (request.itemType !== undefined &&
-      (!request.itemType || request.itemType.length > 64))
-  ) {
-    throw new SynthesisClientError(
-      "invalid_request",
-      "Evidence search request is out of bounds",
-    );
-  }
   return request;
-}
-
-function isPortableRef(value: SynthesisPortableItemRef) {
-  return (
-    Number.isSafeInteger(value.libraryId) &&
-    value.libraryId > 0 &&
-    /^[A-Za-z0-9]{1,64}$/.test(value.key)
-  );
 }
 
 export function rebuildSynthesisTopicSearchRequest(
@@ -289,13 +269,11 @@ function assertEvidenceText(
   value: SynthesisEvidenceContext,
   libraryId?: number,
 ) {
-  if (value.content.length > 8192 || value.sourceVersion.length > 256) {
-    throw new SynthesisClientError(
-      "internal",
-      "Search evidence text is out of bounds",
-    );
-  }
-  assertTextRange(value.location.range, value.content.length);
+  assertTextRange(
+    value.location.range,
+    value.content.length,
+    value.source.kind,
+  );
   if (
     (value.source.kind === "metadata" &&
       (value.location.unit !== "field" ||
@@ -312,10 +290,9 @@ function assertEvidenceText(
       value.location.unit === "list_item" ||
       value.location.unit === "table_row") &&
       value.location.field !== null) ||
-    (value.location.unit === "field" &&
-      (!value.location.field?.trim() || value.location.field.length > 128)) ||
+    (value.location.unit === "field" && !value.location.field?.trim()) ||
     (value.location.unit === "analysis_field" &&
-      (!value.location.field?.trim() || value.location.field.length > 128)) ||
+      !value.location.field?.trim()) ||
     (libraryId !== undefined &&
       value.source.kind === "fulltext" &&
       value.source.attachmentRef.libraryId !== libraryId) ||
@@ -330,10 +307,19 @@ function assertEvidenceText(
   }
 }
 
-function assertTextRange(range: SynthesisTextRange, contentLength: number) {
+function assertTextRange(
+  range: SynthesisTextRange,
+  contentLength: number,
+  kind: SynthesisSearchSourceKind,
+) {
   if (
     range.start >= range.end ||
-    range.end > 262144 ||
+    range.end >
+      (kind === "fulltext"
+        ? SYNTHESIS_MARKDOWN_SOURCE_MAX_UTF16
+        : kind === "analysis"
+          ? SYNTHESIS_ANALYSIS_SOURCE_MAX_UTF16
+          : SYNTHESIS_EVIDENCE_SOURCE_MAX_UTF16) ||
     range.end - range.start !== contentLength
   ) {
     throw new SynthesisClientError(
@@ -344,10 +330,7 @@ function assertTextRange(range: SynthesisTextRange, contentLength: number) {
 }
 
 function assertContinuation(result: SynthesisSearchResult<unknown>) {
-  if (
-    result.hasMore !== (result.nextCursor !== null) ||
-    (result.nextCursor !== null && result.nextCursor.length > 4096)
-  ) {
+  if (result.hasMore !== (result.nextCursor !== null)) {
     throw new SynthesisClientError(
       "internal",
       "Search continuation state is invalid",

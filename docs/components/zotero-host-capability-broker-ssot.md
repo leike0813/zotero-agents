@@ -65,7 +65,7 @@ Canonical mutations cover item metadata/type/tag/related changes, collections an
 `WorkflowHostApi` explicitly projects a subset of the broker for workflow packages:
 
 - `context`: small current Zotero view and exact selected-item pages as DTOs; selection preserves order and child refs, defaults to 25 and permits at most 100 entries per page. The opaque cursor binds the ordered selection ref digest and after-index; a changed basis fails with `conflict.details.reason = basis_mismatch`. Selection has no TTL, persistence, aggregate snapshot cap, promotion or deduplication.
-- `library`: bounded lexical item search, deterministic list/traversal, item
+- `library`: scoped lexical and vector item search, deterministic list/traversal, item
   detail, notes, and attachments as DTOs
 - `metadata`: controlled read-only metadata translation facade as DTOs
 - `mutations`: preview/execute command API and durable getOperation observation
@@ -134,6 +134,36 @@ clients remain late-bound by their owning modules.
 
 Host Bridge and MCP own authorization, approval, exposure, noninteractive behavior, transport concerns, and remote locality. They must not expose `Zotero.Item`, `Zotero.Collection`, `nsIFile`, DOM windows, local paths, or other host runtime objects.
 
+## Native authorized full text
+
+The Broker's `acquisition` owner exposes nine task-scoped operations through Host Bridge, CLI and MCP: profiles, open, observe, navigate, activate, download, get_download, cancel_download and release. Workflow Host API v12 is unchanged. The `literature-search-ingest` main Agent performs ingest, acquisition and canonical attachment submission before producing its output; its apply hook reads current PDF availability and projects status tags.
+
+Workflow `execution.zoteroHostAccess.acquisition` requests a separate, unguessable Host grant bound to the live ACP request or local SkillRunner task. Write auto-approval is independent. Confirmed canonical ingest binds a portable parent ref and source to that grant. Download idempotency belongs to the acquisition owner; HTTP operation caching cannot replay acquisition responses after the grant ends. Canonical attachment operation replay remains durable and precedes temporary file preparation.
+
+Persistent authentication uses a named native contextual identity. Sessions own separate windows and targets even when they share that identity. Normal release or task termination closes resources without logging out. Explicit sign-out in preferences first closes owned pages and drains canceled transfers, then clears only that identity's website state. It preserves the contextual identity itself. In-memory task resources and grants are invalid after restart.
+
+Release invalidates page targets and ingress immediately and returns without waiting for canceled transfers to drain. Closing sessions keep their resource slots until cleanup completes; sign-out and shutdown await that cleanup before clearing authentication or unloading the actor.
+
+Observation returns at most 8000 text characters and 40 targets per page, from at most 400 targets per document; target refs and cursors bind the page revision. Authentication forms are withheld. Ten-minute authentication waits are not renewed by polling. Closing a waiting window, cancellation, timeout and sign-out suppress automatic re-prompting in that task. Website text is untrusted data.
+
+Native downloads write directly to files and enforce a 64 MiB limit and 120-second deadline. At most two downloads/parses are active per owner. The bundled Zotero PDF parser runs in an independently terminable Worker with a 30-second deadline; parsing may allocate a size-capped whole-file buffer, extracts two pages and returns at most 128000 characters internally for title matching. PDF decompression memory can exceed source file size. The public result contains bounded PDF facts, never the extracted text, signed download URL, local path or credentials.
+
+Parser selection follows the Zotero major version: 7/9 load `chrome://zotero/content/xpcom/pdfWorker/worker.js` and call `getFulltext`; 10 loads `resource://zotero/document-worker/worker.js` and calls `pdf.getFulltext`. The native adapter handles each parser's font, CMap and WASM requests through bounded local resource paths, including the different 7/9 CMap response envelopes. The validation Worker keeps the same text bound and termination ownership across versions.
+
+`runtimeFileRegistry.ts` owns both export handles and acquisition ingress handles. Acquisition files are rejected by remote download before source reads. Only the same live task may lease one for a child attachment on its bound parent. Preparation, approval-time validation and canonical mutation authority remain shared with existing stored-file ingress. Cleanup waits for active leases; a committed Zotero attachment has independent storage. A ready download is not attachment evidence: the Agent records the canonical receipt and verifies current PDF attachments separately.
+
+The initial native pilot is Linux/Zotero 10 with CNKI/CARSI and PDF. CAJ conversion is outside the feature. Real authentication expiry and same-process reauthentication require their own acceptance evidence; component probes are recorded in the active change's `native-validation.md`.
+
+## Attachment File Lifecycle
+
+`docs/components/attachment-file-lifecycle.md` is the ownership map for file
+attachment ingress, temporary preparation, permanent Zotero storage,
+source-adjacent workflow outputs, and native file sync. Ordinary file
+attachments created from files are imported as stored attachments; the create
+contract permits `linked_url` for URL attachments and does not create
+`linked_file` attachments. Note images and note payloads follow their own
+preparation and persistence paths, separate from ordinary file attachments.
+
 ## Portable Contract Invariants
 
 Broker inputs and DTOs use strict JSON values: null, booleans, strings, finite numbers, arrays, and plain objects. Undefined properties, non-finite numbers, class instances, dates, maps, sets, functions, bigint values, and cycles are outside the contract. Known internal serializers must construct valid DTOs directly; unknown payload ingress is validated recursively before it becomes broker output.
@@ -193,6 +223,12 @@ Managed-note singleton discovery is scoped to the requested kind. A child whose 
 
 `literature.ingest` requires bibliographic item creation/reuse and requested collection membership to complete. Existing matches preserve curated metadata. Required-effect failure rolls back only changes made by this invocation. PDF acquisition and conditional landing-URL attachment are optional enrichment: clean failure is reported separately, while uncertain or residual writes produce unknown or repair_required evidence. Landing creation requires `attachLandingUrlOnMissingPdf` and no PDF. Identity lookup is bounded and does not materialize the complete library.
 
+Ingest accepts optional `libraryId` and `collectionRef`. A collection fixes its owning library and rejects a conflicting explicit library. Without a collection, an explicit library or the personal library supplies the captured destination; ambient selection does not. Preview exposes the resolved library, and root receipts use `collectionRef: null` and `collectionOutcome: "not_requested"`. New root items receive no membership; reused items retain their curated metadata and memberships. Revalidation compares the captured destination even when no collection or existing item observations exist.
+
+Permanent `item.remove` enumerates regular-item notes and attachments, note embedded attachments, and file-attachment annotations through native type-specific readers, including trashed descendants. Preview and receipt cover the bounded complete removal scope; descendants are erased before their parents. Unsupported reader combinations are avoided, while supported-reader failures prevent effects. `reject_if_present` rejects child-bearing targets. This operation permanently erases objects; native Trash remains a separate capability.
+
+The live Bridge manifest reports the effective approval policy: `zotero-ui-required`, `auto-approved` under global automatic approval, or `none` for approval-free operations. HTTP and MCP prompt only for `zotero-ui-required`; execution preserves the effective value in its receipt, while canonical previews retain `none`. Static capability declarations describe the normal approval requirement. Per-run auto-approval still requires its trusted grant and retains its workflow-submit boundary.
+
 Identity lookup compiles the existing native Search conditions and UNIONs their results with a source-side LIMIT of 26. The ceiling is 25 unique candidates across all conditions; the 26th is an overflow sentinel, not a truncated match set. Candidate hydration must be complete. SQL compilation and preparation yield through short Host slices; the final bounded query, prepared identity/revision check and metadata creation share one Host admission and native transaction. A newly appeared or changed match invalidates the prepared plan rather than silently changing creation into reuse. Collection membership and optional enrichment retain their existing lifecycle. This serializes Broker callers and native transaction owners, not unrelated bare writes on Zotero's shared database connection; it does not claim to exclude all native, Sync or user writers.
 
 Every write has effect-free preparation with private revision/state and file evidence. Public preview exposes safe plan facts and `domainPlanDigest`. Approval wait triggers preparation again; changed digests require renewed approval. Execute revalidates inside the admitted native slice before effects, without silently refreshing a stale plan.
@@ -229,7 +265,7 @@ Exact Reader locations reuse the captured window's built-in Reader tab or initia
 
 Broker `library.listItems`, `syncSnapshot`, and `readinessAudit` share `zoteroLibraryPageQuery.ts` as their library-selection SSOT. Listing and readiness use the optional string `filter` for literal enumeration; traversal uses the same criterion while preserving complete coverage. The service normalizes library, collection, tag, item type, and filter criteria; builds one parameterized SQLite predicate for both count and page queries; orders by `items.itemID`; selects `limit + 1` IDs; and hydrates only the returned page through array-form `Zotero.Items.getAsync(ids)`. These broker paths must not use `Zotero.Items.getAll()` as a pagination fallback.
 
-The filter matches title, creator, date, publication, abstract, tag, or item key independently under Zotero SQLite `NOCASE` semantics; a match in any one field is sufficient. `%`, `_`, and backslash are treated as literal filter characters, not as a search language. Omitted, empty, and whitespace-only filters add no text predicate. This is deterministic enumeration, not relevance-ranked content search. Host Bridge `library.search_items` and Workflow Host `library.searchItems` route to the Broker's separate bounded lexical search contract; neither adapts `query` to `filter` nor returns the legacy `{ items, truncated }` list wrapper. The structural predicate excludes deleted items, child notes, and child attachments before paging.
+The filter matches title, creator, date, publication, abstract, tag, or item key independently under Zotero SQLite `NOCASE` semantics; a match in any one field is sufficient. `%`, `_`, and backslash are treated as literal filter characters, not as a search language. Omitted, empty, and whitespace-only filters add no text predicate. This is deterministic enumeration, not relevance-ranked content search. Host Bridge `library.search_items` and Workflow Host `library.searchItems` route to the Broker's automatic lexical and vector search contract; neither adapts `query` to `filter` nor returns the legacy `{ items, truncated }` list wrapper. The structural predicate excludes deleted items, child notes, and child attachments before paging.
 
 Workflow Host v12 explicitly projects `library.searchItems` with the shared C2
 request and result DTOs plus `WorkflowCallControl`. A hit contains the regular
@@ -241,6 +277,18 @@ native execution owner yields `status: "unavailable"`, a `source_unavailable`
 issue and `total: null` in the shared result envelope. Hooks inspect status to
 distinguish it from completed zero hits. No search member is added to
 `host.synthesis`.
+
+Library item search and evidence source enumeration share the Broker's scope
+resolver. Explicit `libraryIds` takes precedence; if omitted, a supplied
+`collectionRef` fixes its owning Library, otherwise the resolver captures one
+current Library. Empty explicit Library lists, ambiguous defaults, and a
+collection outside explicit Libraries fail with structured errors. Complete
+`itemRefs` are deduplicated and intersected with the resolved Libraries; an
+explicitly empty list or empty intersection stays empty. Collection, tag, and
+item-type constraints further restrict the candidates. Continuation uses the
+captured scope even when the current view changes. The scoped reverse-Host
+adapter authorizes a collection-derived Library before asking the Broker for
+sources; item references do not authorize additional Libraries.
 
 Bridge and MCP use one process-local default Broker so their opaque search
 cursors retain the same owner across calls. Explicit Workflow Host instances
@@ -254,6 +302,12 @@ Collections, Saved Searches, child notes, attachments, and annotations use sourc
 Long native loops release admission after at most 100 items or 50 ms, whichever comes first. Network/file work, callbacks, detached JSON processing, and completion hashing stay outside admission. Cancellation is checked before enqueue, before entry, between bounded targets, and after awaited Host work. Snapshot sessions retain their independent 30-minute TTL, 500/1000 public batches, and fixed-basis completion evidence; multiple native slices may serve one public batch.
 
 `syncSnapshot` captures its existing fixed item set without a text filter; enumeration filters do not change snapshot membership or completion evidence. Synthesis reverse-host `listItemsPage` is a separate bounded metadata-page port whose request contains only library, cursor, and limit; it accepts no filter or search query.
+
+Snapshot annotation counts use Zotero's `isFileAttachment()` eligibility before
+calling the annotation API. Linked-URL attachments remain in `attachmentCount`
+and contribute no annotations; file attachments are not filtered by MIME type.
+A real file-attachment annotation read failure still fails the snapshot without
+completion evidence, preserving the previous usable consumer index.
 
 `totalScanned` remains the total number of items matching the current normalized criteria, while `returned` is the number of DTOs emitted by the capability. The count may therefore exceed the current page size without causing non-page Zotero items to be materialized in JavaScript.
 
@@ -300,6 +354,14 @@ embedding concrete workflow semantics in core modules:
   paths or transferring file bytes across the package boundary.
 - `researchBundles.materializePapers` and `researchBundles.importPapers`
   transfer the complete portable paper graph through the canonical owner.
+  Materialization defaults to `failurePolicy: "fail_fast"`; exports select
+  `record_partial` to isolate unreadable payloads, images, notes, attachments
+  and papers. `includeNotes: false` avoids note reads for source-only exports.
+  Issues identify source units, stages, error codes and recovery outcomes;
+  separate recovery resources never become valid managed import input.
+  `missingFilePolicy` still determines file completeness. Cancellation,
+  timeout, host shutdown, write failure and global resource exhaustion terminate
+  the task and release its resources. A failed unit releases only its resources.
 - Local attachment import uses trusted managed staging and native importFromFile.
   Stored-file and stored-URL replacement preserves attachment identity, placement
   and link mode; linked-file, linked-URL and embedded-image replacement is unsupported.
@@ -324,3 +386,27 @@ Update this SSOT in the same change when:
 - Workflow package runtime capability boundaries change.
 
 This document complements `docs/components/workflow-hook-helpers.md` and defines the governance boundary across host APIs.
+
+## Retrieval Adapter Boundary
+
+Host Bridge and MCP expose `synthesis.search_semantic_evidence` and
+`synthesis.read_semantic_context` as bounded Synthesis reads. The first returns
+source-verified excerpts from the published vector index. The second uses the
+source owner to verify adjacent text for the same evidence reference. Workbench
+semantic search shares the same ranking and verification. Workbench state,
+maintenance, recommendations and invalidation use private native adapters.
+
+- The Host alone owns embedding connections, credentials, and embedding HTTP.
+  The sidecar receives bounded text, vectors, and encoding identity only.
+- `retrieval.embedding.describe` and `retrieval.embedding.encode` are
+  sidecar-to-Host reverse capabilities. Describe performs no network call, and
+  an identity exists only after an explicit synthetic connection test supplies
+  the actual dimension.
+- Scoped invalidation is derived from notifier events. Child items resolve to
+  their owning paper, so an attachment identity is never emitted as a paper
+  reference; the collector reports unresolved ids and bounded batch failures
+  instead of dropping them silently, and it performs no source read, scan, or
+  encoding.
+
+The Broker implementation owner is unchanged by retrieval; this section only
+records the Host-side boundary the feature relies on.

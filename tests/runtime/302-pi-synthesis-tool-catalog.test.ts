@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { createPiTrustedNativeExecution } from "../../src/modules/piTrustedNativeExecution";
 import { createSynthesisHostExportDeliveryPort } from "../../src/modules/synthesis/exportDeliveryAdapter";
 import { createWorkflowHostError } from "../../src/workflows/workflowHostErrorContract";
+import { synthesisHostCapabilityTransportDeadlineMs } from "../../src/modules/synthesis/production/synthesisProductionRpcPolicy";
 
 const workspace = {
   outputResourceKey: "workspace:/owner",
@@ -70,7 +71,7 @@ async function gateway(
 }
 
 describe("Pi Synthesis tool catalog", function () {
-  it("exposes all 29 public tools with unique names and closed canonical inputs", async function () {
+  it("exposes all 31 public tools with unique names and closed canonical inputs", async function () {
     let resolved = false;
     const definitions = createPiSynthesisToolDefinitions({
       workspace,
@@ -80,9 +81,22 @@ describe("Pi Synthesis tool catalog", function () {
       },
       recordOperation: async () => "entry",
     });
-    assert.lengthOf(definitions, 29);
-    assert.equal(new Set(definitions.map((d) => d.name)).size, 29);
-    assert.equal(new Set(definitions.map((d) => d.capabilityId)).size, 29);
+    assert.lengthOf(definitions, 31);
+    assert.equal(new Set(definitions.map((d) => d.name)).size, 31);
+    assert.equal(new Set(definitions.map((d) => d.capabilityId)).size, 31);
+    for (const capabilityId of [
+      "synthesis.search_evidence",
+      "synthesis.search_semantic_evidence",
+      "synthesis.read_semantic_context",
+      "topics.search",
+    ]) {
+      assert.equal(
+        definitions.find((tool) => tool.capabilityId === capabilityId)
+          ?.timeLimitMs,
+        synthesisHostCapabilityTransportDeadlineMs(capabilityId),
+        capabilityId,
+      );
+    }
     const turn = await gateway(definitions);
     const result = await turn.executeBatch([
       {

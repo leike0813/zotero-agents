@@ -12,7 +12,12 @@ import type {
   PiGatewayToolDefinition,
 } from "./piToolGateway";
 import type { createPiTrustedNativeExecution } from "./piTrustedNativeExecution";
-import { resolveHostBridgeFileDownload } from "./hostBridge/server/hostBridgeFileRegistry";
+import { synthesisHostCapabilityTransportDeadlineMs } from "./synthesis/production/synthesisProductionRpcPolicy";
+import {
+  isRetryableHostBridgeSynthesisFailure,
+  synthesisFailureReasonCode,
+} from "./hostBridge/server/synthesisFailurePolicy";
+import { resolveHostBridgeFileDownload } from "./runtimeFileRegistry";
 import { normalizeWorkflowArchiveEntryName } from "../workflows/archive";
 import {
   WORKFLOW_HOST_ERROR_SCHEMA,
@@ -55,6 +60,13 @@ type Mapping = {
   maintenance?: true;
 };
 
+const READ_SEARCH_CAPABILITIES = new Set([
+  "synthesis.search_evidence",
+  "topics.search",
+  "synthesis.search_semantic_evidence",
+  "synthesis.read_semantic_context",
+]);
+
 // Literal reviewed bindings; remote Host Bridge policy does not own this catalog.
 function mappings(): Mapping[] {
   const topic = (d: string) => schema("client-topic-workbench", d);
@@ -78,6 +90,24 @@ function mappings(): Mapping[] {
       invoke: (c, p) =>
         c.searchEvidence(
           p as unknown as Parameters<SynthesisClient["searchEvidence"]>[0],
+        ),
+    },
+    {
+      capabilityId: "synthesis.search_semantic_evidence",
+      name: "zotero_synthesis_search_semantic_evidence",
+      schema: schema("retrieval", "SemanticEvidenceSearchRequest"),
+      invoke: (c, p) =>
+        c.searchSemanticEvidence(
+          p as unknown as Parameters<SynthesisClient["searchSemanticEvidence"]>[0],
+        ),
+    },
+    {
+      capabilityId: "synthesis.read_semantic_context",
+      name: "zotero_synthesis_read_semantic_context",
+      schema: schema("retrieval", "SemanticEvidenceContextRequest"),
+      invoke: (c, p) =>
+        c.readSemanticContext(
+          p as unknown as Parameters<SynthesisClient["readSemanticContext"]>[0],
         ),
     },
     {
@@ -331,6 +361,9 @@ export function createPiSynthesisToolDefinitions(
   deps: Dependencies,
 ): readonly PiGatewayToolDefinition[] {
   return mappings().map<PiGatewayToolDefinition>((mapping) => {
+    const timeLimitMs = synthesisHostCapabilityTransportDeadlineMs(
+      mapping.capabilityId,
+    );
     const fileDelivery = (input: SynthesisJsonObject) =>
       mapping.delivery === "directory" ||
       mapping.delivery === "planning" ||
@@ -358,6 +391,7 @@ export function createPiSynthesisToolDefinitions(
         ? ["external-mutation"]
         : ["bounded-read"],
       maxResultBytes: 50 * 1024,
+      ...(timeLimitMs === undefined ? {} : { timeLimitMs }),
       classify: (value) => {
         const input = value as SynthesisJsonObject;
         return {
@@ -546,14 +580,41 @@ export function createPiSynthesisToolDefinitions(
                 ? "internal_error"
                 : error.code
               : "internal_error";
+          const searchRead = READ_SEARCH_CAPABILITIES.has(mapping.capabilityId);
+          const reasonCode =
+            searchRead && error instanceof SynthesisClientError
+              ? synthesisFailureReasonCode(error.details, error.code)
+              : undefined;
+          const retryable =
+            searchRead && error instanceof SynthesisClientError
+              ? isRetryableHostBridgeSynthesisFailure({
+                  errorCode: error.code,
+                  reasonCode,
+                  retryable: error.details?.retryable,
+                })
+              : false;
+          const safeReason =
+            retryable && typeof reasonCode === "string"
+              ? reasonCode
+              : error instanceof SynthesisClientError &&
+                  error.code === "conflict" &&
+                  ["search_cursor", "search_cursor_expired"].includes(
+                    String(reasonCode),
+                  )
+                ? String(reasonCode)
+                : undefined;
+          const details = safeReason
+            ? { reason: safeReason }
+            : !searchRead && error instanceof SynthesisClientError
+              ? error.details
+              : undefined;
           return {
             status: "failed",
             effectCertainty:
               mapping.maintenance && started ? "unknown" : "confirmed_none",
             code,
-            ...(error instanceof SynthesisClientError
-              ? { details: error.details }
-              : {}),
+            ...(searchRead ? { retryable } : {}),
+            ...(details === undefined ? {} : { details }),
           };
         }
       },

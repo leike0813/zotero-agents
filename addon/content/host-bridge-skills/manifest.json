@@ -1,64 +1,64 @@
 {
   "schema": "host-bridge.plugin-skill-bundle.v1",
   "cli": {
-    "version": "0.5.5",
-    "buildFingerprint": "2ef15640bcf10945895ab4a1daa65e89337d6f99978316278c8aa4b1ecb4b4c1",
-    "commandCatalogChecksum": "43dc0249764a14d48fc828be0673c96b94abca4de51e923ca4cf92efd1c6bb4f"
+    "version": "0.5.2-dev.7",
+    "buildFingerprint": "dc6ba403f7ed627427117a98242508225b9cedbc80980728a87260d4702ea354",
+    "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
   },
   "surfaces": [
     {
       "id": "zotero-bridge-cli",
       "kind": "minimum-core",
-      "version": "0.5.4"
+      "version": "0.5.4-dev.7"
     },
     {
       "id": "zotero-library-agent",
       "kind": "generic-agent",
-      "version": "0.5.5"
+      "version": "0.5.5-dev.7"
     }
   ],
   "skills": [
     {
       "id": "zotero-bridge-cli",
       "mount": "skills/zotero-bridge-cli",
-      "runnerVersion": "0.5.4"
+      "runnerVersion": "0.5.4-dev.7"
     },
     {
       "id": "zotero-library-agent",
       "mount": "skills/zotero-library-agent",
-      "runnerVersion": "0.5.5"
+      "runnerVersion": "0.5.5-dev.7"
     },
     {
       "id": "zotero-library-query",
       "mount": "skills/zotero-library-query",
-      "runnerVersion": "0.5.5"
+      "runnerVersion": "0.5.5-dev.7"
     },
     {
       "id": "zotero-literature-acquisition",
       "mount": "skills/zotero-literature-acquisition",
-      "runnerVersion": "0.5.5"
+      "runnerVersion": "0.5.5-dev.7"
     },
     {
       "id": "zotero-literature-analysis",
       "mount": "skills/zotero-literature-analysis",
-      "runnerVersion": "0.5.5"
+      "runnerVersion": "0.5.5-dev.7"
     },
     {
       "id": "zotero-research-synthesis",
       "mount": "skills/zotero-research-synthesis",
-      "runnerVersion": "0.5.5"
+      "runnerVersion": "0.5.5-dev.7"
     },
     {
       "id": "zotero-library-curation",
       "mount": "skills/zotero-library-curation",
-      "runnerVersion": "0.5.5"
+      "runnerVersion": "0.5.5-dev.7"
     }
   ],
   "files": [
     {
       "path": "zotero-bridge-cli/assets/agent-surface.json",
-      "bytes": 2142988,
-      "sha256": "3cd41e4b0db8d5d9f9fc7a0f8e89596d901a1f876e7a32846982a65ca03d8ad2"
+      "bytes": 2284478,
+      "sha256": "9a4f4b465dbc60aba06060ac7042c44a42f883690a375c4ff62610e1ab12737d"
     },
     {
       "path": "zotero-bridge-cli/assets/output.schema.json",
@@ -72,13 +72,58 @@
     },
     {
       "path": "zotero-bridge-cli/assets/runner.json",
-      "bytes": 696,
-      "sha256": "1b0626a463031626c85629b41903ee0eebe3a0dea810594d8777128f2327c2fe"
+      "bytes": 702,
+      "sha256": "886becd6b2b7881158ca4d7f3da1c88038e0db8487eb977d88a17d31028c48d5"
     },
     {
       "path": "zotero-bridge-cli/references/command-catalog.md",
-      "bytes": 41897,
-      "sha256": "6a1dacfff8f220db65975dc1f5f21622067ef1948d3b9b63faa08e54a0a1b5f1"
+      "bytes": 47079,
+      "sha256": "cacb86ec12da0a5549a33b0eb5fdac7b458f6147d21d2c9f83d9d6654765503f"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/activate.md",
+      "bytes": 13443,
+      "sha256": "f3747768b7dc79c73329a7797b7c415c06286566e4432ad12039153eda6a7857"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/cancel-download.md",
+      "bytes": 19219,
+      "sha256": "6e97c5e0c1a73147b7ba2f987e0f59187ffd76608605a0fa79ce2c49233ad654"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/download.md",
+      "bytes": 21611,
+      "sha256": "9d6ab24fd497366e07f736f7a8905bf3fd571574f4c0c903611d93ad2991cb51"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/get-download.md",
+      "bytes": 19809,
+      "sha256": "7617253c16f2fe3dc6fe2fe19fed5c27e7891eb3eb0a8052812dc13140367c5f"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/navigate.md",
+      "bytes": 12503,
+      "sha256": "22132df8577ceffe210a43b2e219959e0c6f9a6d3666f284715768bca8d0a692"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/observe.md",
+      "bytes": 17313,
+      "sha256": "1433af79c49efc82cc28fa1f90b430b08e60db3580d2139a0ce5a6fa2d36d066"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/open.md",
+      "bytes": 15190,
+      "sha256": "c106825f5cfc96bd54e4e618e08995d484774eab5efccd6cd4f668639c72d32f"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/profiles.md",
+      "bytes": 11462,
+      "sha256": "ff8177d7d82d083b534594614d061881503bbfab4a45b5cd2b0976a58591e393"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/acquisition/release.md",
+      "bytes": 12329,
+      "sha256": "36845d0d7677104882082669de6e627e41a5b72dca1fba9c82af291088bb4675"
     },
     {
       "path": "zotero-bridge-cli/references/commands/bridge/backend/list.md",
@@ -117,13 +162,13 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/context/current.md",
-      "bytes": 9284,
-      "sha256": "b3f94a155f6ddf45773b8d2d9fb85cbb166a80752d9efd78720f7fc756b9b4bf"
+      "bytes": 10288,
+      "sha256": "e82db7913b549a3e29d632dc3e03a76f1c7271533860006abe371f2cb67a8c13"
     },
     {
       "path": "zotero-bridge-cli/references/commands/context/selection/get.md",
-      "bytes": 11671,
-      "sha256": "09d7dc2b904409556cb7b3b6fb02ba5cfabe6ea65a5d02dbc4b53ecfcf8561c8"
+      "bytes": 11121,
+      "sha256": "09cb3546eacd57165a5ad65220a87b6c5ab8473a6f11477171298029e89e36bf"
     },
     {
       "path": "zotero-bridge-cli/references/commands/debug/acp-skill-run/reapply-result.md",
@@ -222,8 +267,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/library/item/search.md",
-      "bytes": 32732,
-      "sha256": "07e8cba178e3b5dae1123425145223e28a8d5499a15af51e0251cdcc338d16c3"
+      "bytes": 32998,
+      "sha256": "41a9988fddc9952deef2c34ce81fd9bceb64e0fac8095aa612b2ef511c94d17d"
     },
     {
       "path": "zotero-bridge-cli/references/commands/library/items/export-research-bundle.md",
@@ -282,63 +327,63 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/collection/add-items.md",
-      "bytes": 178158,
-      "sha256": "8f90c8ca2a20b7ae96921a3fe6e531c77a7e0965c301ec92b179943743c8f582"
+      "bytes": 185538,
+      "sha256": "b529228b63436f1465a6d4739af2f850a5cb30492359809edfdc832139b9e463"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/collection/create.md",
-      "bytes": 182884,
-      "sha256": "54d037d251f106fecd95b3fca31fbc9ee400a388ceb5aeb98a80f5a84f1fe77a"
+      "bytes": 190264,
+      "sha256": "56eb7004ac29d9a74c8a78b759a2287804e316085d757f8093a9a1e7ac53de64"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/collection/remove-items.md",
-      "bytes": 178195,
-      "sha256": "904b8eb90463399abb2bff067b0e414da854841928674ceeb9332c762bc73cc1"
+      "bytes": 185575,
+      "sha256": "c9946498b077159f1019a83cfb5dc64016e2383912ce6ade2cba3ad888d09a3c"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/get-operation.md",
-      "bytes": 321095,
-      "sha256": "93ef7599fc6539a7ee409a102e93745a9c1519a3456266ca5b3fa8e77126cfbc"
+      "bytes": 325823,
+      "sha256": "d320dcd2488ad04bc5b893068ced0b458688fe9bfd76cd40b080e5881a565aa2"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/item/attach-file.md",
-      "bytes": 184481,
-      "sha256": "860b050db67ed53fd9e61f3b1419a86f634ac55bad720308671e095f3e5fe787"
+      "bytes": 191861,
+      "sha256": "12152be3d34eaee5a9b74c6b3d832258e1c58290dfe638678b27c8a25154ba2a"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/item/update.md",
-      "bytes": 179929,
-      "sha256": "23bdc562f946af463f23f82349f57c98acef56bb6f54f4effe1ada249130d63b"
+      "bytes": 187309,
+      "sha256": "977afa9386e140af1c35d6daadde48e9a484c480d9eb99a29cfdcf6b99679d55"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/literature-ingest.md",
-      "bytes": 192143,
-      "sha256": "8422bd3c42a46fd4c046728bcf2e1592d3a1c6bb4fc4f633f7417ade40faefe6"
+      "bytes": 200142,
+      "sha256": "b3e5a8ddecd0f4f4de43a9c74e9b75a3080ba1f1ca458305f488dedf96923655"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/note/create.md",
-      "bytes": 188665,
-      "sha256": "f870ae5c93f382f4cba14cbe7853e7e38b5915b8fcd02bdc40d9be1aa96d6fdc"
+      "bytes": 196045,
+      "sha256": "080f19235661fdf55036d4985b4a8247d425342d5bb1682dea68fb6a473fa7db"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/note/update.md",
-      "bytes": 184045,
-      "sha256": "99e76a2f0dffb0cd02d4f3492d9c8b8f6f0d124f587b0682ee000e9f53724c56"
+      "bytes": 191425,
+      "sha256": "731085d98bdea36c8996379781f94391b009ef075f8891f228fb679a07d13196"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/note/upsert-payload.md",
-      "bytes": 184463,
-      "sha256": "288bf23981847eae520f086c85ef11b42c433dc872ce31c061be3bdfa5ad63fd"
+      "bytes": 191843,
+      "sha256": "de6ce484ca321c0d5cce0a2efb37e444f57b6c1ab944731745cf96be059010d3"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/tag/add.md",
-      "bytes": 176557,
-      "sha256": "fa6cba931769a4417a41aa2a601d7551d00679d44d3cf4d228272e12d26e87f5"
+      "bytes": 183937,
+      "sha256": "dd3c8ea1a099c4380074ebfee88781e69c10ab65d0d33ee196450a33067517b8"
     },
     {
       "path": "zotero-bridge-cli/references/commands/mutation/tag/remove.md",
-      "bytes": 176594,
-      "sha256": "7a1cebd83cfe0f3e2045bd6f69258686234f39d2e6108fe685b4b357c0f17140"
+      "bytes": 183974,
+      "sha256": "5471ea618a9a3e68247217b3bd52c5c0230d375c1b8833fc70fe69936b047640"
     },
     {
       "path": "zotero-bridge-cli/references/commands/navigation/focus-zotero.md",
@@ -377,8 +422,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/operation/index.md",
-      "bytes": 11506,
-      "sha256": "ac425087e8ea20a4c9dc15a36458111f37a3173e0c64866bd2e7c0b2b304fe4f"
+      "bytes": 11626,
+      "sha256": "74502268e797c9fcb6bcaafd06ba3f154ac7debb27deb16010d23662392dfb15"
     },
     {
       "path": "zotero-bridge-cli/references/commands/product/download.md",
@@ -497,18 +542,18 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/artifact/export-filtered.md",
-      "bytes": 17875,
-      "sha256": "0ab9f5c0e728fde50a9444b421c55adfcde0f3cb103d3f5817e777e7068ad84f"
+      "bytes": 18202,
+      "sha256": "f218f3d1f1e8645cef5b75a4aa3444616dfc813ca0c8d6e84f87479b84e60c6d"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/artifact/manifest.md",
-      "bytes": 16351,
-      "sha256": "6257b210416c161235aa4db163ed08c484de4f2f13079d3336e32aeadaddba95"
+      "bytes": 16678,
+      "sha256": "4ebe0f21880a7419735792d70ef7e8e50ce4c0bd9d9987076b09495cbf5a6b97"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/artifact/read.md",
-      "bytes": 17334,
-      "sha256": "6b8a71c81c8bc7f8915ffe8a2db7859c12a81617cf0e164ac1ce32816499fde5"
+      "bytes": 17661,
+      "sha256": "d31f31234871379bbf2ebc9ec63fd5073003a6a0d4e10e4fb3a9bc0ba3e2edbb"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/artifact/resolve-topic-digest.md",
@@ -527,8 +572,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/cache/status.md",
-      "bytes": 9616,
-      "sha256": "28a262c376910c9ec2cddf2793496e38ef4313264e7a3220e31bab9b49c6a08c"
+      "bytes": 13338,
+      "sha256": "1d60ff9f15c74a0c00b083f1afbf72f6e5a96cfd1dcfa038af278b638184089a"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/concept/query.md",
@@ -536,9 +581,19 @@
       "sha256": "dcb399792301ecc3e1c00d47b7649ae53d2ce6ef02631b30e012f01e1abf74e8"
     },
     {
+      "path": "zotero-bridge-cli/references/commands/synthesis/evidence/context.md",
+      "bytes": 11199,
+      "sha256": "5456c45e3e65ff306a6ec732247f601b31683753b0b2510b6a528cf4e69ddc90"
+    },
+    {
       "path": "zotero-bridge-cli/references/commands/synthesis/evidence/search.md",
       "bytes": 10372,
       "sha256": "ed63d9fc537739223403f4a189a5990ad9eabb6ee58ea3da3c7faa193e312fb3"
+    },
+    {
+      "path": "zotero-bridge-cli/references/commands/synthesis/evidence/semantic-search.md",
+      "bytes": 10816,
+      "sha256": "39899dc6fb252133d3237396c49c574048c6dba77a4146747b2f6a4471815fc7"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/graph/get-layout.md",
@@ -562,8 +617,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/graph/query-cluster.md",
-      "bytes": 16235,
-      "sha256": "872c0a97ea835a512577edd04f5d217f1fb4eea3c453c9a7ad6c4409ab0f2a96"
+      "bytes": 16947,
+      "sha256": "a88dce34d5fcad32b934c8d3f4bd0f40ff4cc06290112260c12952ad5fb88071"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/graph/rank-external-references.md",
@@ -597,8 +652,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/index/status.md",
-      "bytes": 8022,
-      "sha256": "519679007941d0452e007326fface167b9ff5339c8dcc2627aff34f076791b8b"
+      "bytes": 8756,
+      "sha256": "2fbd5987ad91ed392c35402ace84368c52f36f1ff906e4b2d6dd170702c6dcd4"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/insight/attention-queue.md",
@@ -627,8 +682,8 @@
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/topic/get-context.md",
-      "bytes": 19931,
-      "sha256": "0458c70a7cfe04c5fa30f7dc34fbcf0507da7302d53645061a339376fc93c1a9"
+      "bytes": 20003,
+      "sha256": "a513e1969c3a6006466cb580185c58476218971c11639180d8b754ccdf36f874"
     },
     {
       "path": "zotero-bridge-cli/references/commands/synthesis/topic/get-planning-context.md",
@@ -757,8 +812,8 @@
     },
     {
       "path": "zotero-bridge-cli/SKILL.md",
-      "bytes": 48537,
-      "sha256": "8bb137cffffb9fddd96daa466b6747d846b00a6cedccd121bd523f5602f25c56"
+      "bytes": 53738,
+      "sha256": "d2d84d7d12bfb822032cf419c3e4077a59b0626f2a8fd703c891555b939ff2cd"
     },
     {
       "path": "zotero-library-agent/agents/openai.yaml",
@@ -772,8 +827,8 @@
     },
     {
       "path": "zotero-library-agent/assets/runner.json",
-      "bytes": 772,
-      "sha256": "4b0e33444db5da6b59e0c04f58a2cdbea0180066583e68fa52d489e4d14e07ce"
+      "bytes": 778,
+      "sha256": "831f7deafd29eb38f06cc90b1770e33402677aca52464ddbaf002186ca1487d5"
     },
     {
       "path": "zotero-library-agent/references/research-task-model.md",
@@ -782,8 +837,8 @@
     },
     {
       "path": "zotero-library-agent/references/workflow-catalog.md",
-      "bytes": 42728,
-      "sha256": "1ab3084ec319787e778a073c50fbe7aeee66110b09a64d0073cffc22ed239cb1"
+      "bytes": 43488,
+      "sha256": "28be793d803d7cd9aa4322ec5d8bd6ce5e77163dac32b8f4d29f4240598d5d43"
     },
     {
       "path": "zotero-library-agent/SKILL.md",
@@ -797,8 +852,8 @@
     },
     {
       "path": "zotero-library-curation/assets/runner.json",
-      "bytes": 1105,
-      "sha256": "8b5f3aa43847e4adac0129e62b65d9d006bb21814b6e0c3423445d6b8f1619f3"
+      "bytes": 1111,
+      "sha256": "6392ca3fb2a9defa0a942b4d3ab1418d29ea4328de523a9ead17f0629adbe86f"
     },
     {
       "path": "zotero-library-curation/references/playbook.md",
@@ -817,8 +872,8 @@
     },
     {
       "path": "zotero-library-query/assets/runner.json",
-      "bytes": 1103,
-      "sha256": "d3210dca53628a9d523814cd7b9d1f8912351fbede0d7b9f89ae1ad3224dfc8f"
+      "bytes": 1109,
+      "sha256": "8743ecf6be97a2492f480a0fa84c4779e6777595bb883f16e45fc9160b48ac77"
     },
     {
       "path": "zotero-library-query/references/playbook.md",
@@ -837,8 +892,8 @@
     },
     {
       "path": "zotero-literature-acquisition/assets/runner.json",
-      "bytes": 1110,
-      "sha256": "89caa4042bb42f16c0297e3896d42f90ac2c5c18c65b2d85795bf0b689bf25cd"
+      "bytes": 1116,
+      "sha256": "cbbc0df756df63801d71ebf6bf0b495335cc28c23face7d618124d9e3552f32f"
     },
     {
       "path": "zotero-literature-acquisition/references/playbook.md",
@@ -847,8 +902,8 @@
     },
     {
       "path": "zotero-literature-acquisition/SKILL.md",
-      "bytes": 13738,
-      "sha256": "05c34b2eb34fe8e65ae0afcf0cbfa50a54c192dbae59bd61b1e21a854075c5ed"
+      "bytes": 16525,
+      "sha256": "86ed1d92d8dc2a63b14ea02aacf5c1d1205efdd587f7bf6163454d5eac1c09d2"
     },
     {
       "path": "zotero-literature-analysis/assets/output.schema.json",
@@ -857,8 +912,8 @@
     },
     {
       "path": "zotero-literature-analysis/assets/runner.json",
-      "bytes": 1138,
-      "sha256": "ba9d91ba880dadedce845138a6fcf7804a0706dfe8b61b935529391bb763c4c7"
+      "bytes": 1144,
+      "sha256": "1448bed37ddc7db33be6b95a95058c276858063f26434005bd89868fc0456afe"
     },
     {
       "path": "zotero-literature-analysis/references/playbook.md",
@@ -877,8 +932,8 @@
     },
     {
       "path": "zotero-research-synthesis/assets/runner.json",
-      "bytes": 1115,
-      "sha256": "0a533393fb90cccaaff5b6d17bdf98b4238cf44dd6577e139afdf2acb92b8c8c"
+      "bytes": 1121,
+      "sha256": "5b31932cda5439a1777f3564ad90a50d2693b796235192f68a649942d686afdf"
     },
     {
       "path": "zotero-research-synthesis/references/playbook.md",
@@ -887,9 +942,9 @@
     },
     {
       "path": "zotero-research-synthesis/SKILL.md",
-      "bytes": 22069,
-      "sha256": "2889284e90a84a126941245bbcde86f78078e3fe6b93c2abd65259cd21874a8b"
+      "bytes": 23736,
+      "sha256": "80856d3847f4bb62b41f0384394bc3cfc59691c8490b2b2a683aaa1b42ae4136"
     }
   ],
-  "aggregateSha256": "4d1cdc8ce0758792ba070ecef594e279e99a478284863af28c46d0e5807346ca"
+  "aggregateSha256": "e2101be4957930d865e82a8340cfa37f14364d37635d8b05d88f2117a63710b5"
 }

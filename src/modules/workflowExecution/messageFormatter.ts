@@ -28,6 +28,27 @@ export function localizeWorkflowText(
   }
 }
 
+export function buildWorkflowInputCheckFailureMessage() {
+  return localizeWorkflowText(
+    "workflow-input-check-failed",
+    "Unable to check workflow inputs",
+  );
+}
+
+export function buildWorkflowCannotRunMessage(args: {
+  workflowLabel: string;
+  reason: string;
+}) {
+  return localizeWorkflowText(
+    "workflow-execute-cannot-run",
+    `Workflow ${args.workflowLabel} cannot run: ${args.reason}`,
+    {
+      workflowLabel: args.workflowLabel,
+      reason: args.reason,
+    },
+  );
+}
+
 export function createLocalizedMessageFormatter(): WorkflowMessageFormatter {
   return {
     summary: ({ workflowLabel, succeeded, failed, skipped }) => {
@@ -87,6 +108,12 @@ export function createLocalizedMessageFormatter(): WorkflowMessageFormatter {
         "workflow-execute-toast-job-canceled",
         `Workflow ${workflowLabel} job ${index}/${total} canceled: ${taskLabel}`,
         { workflowLabel, taskLabel, index, total },
+      ),
+    applyPartialToast: ({ taskLabel, partialCount, reportPath }) =>
+      localizeWorkflowText(
+        "workflow-execute-toast-apply-partial",
+        `${taskLabel}: partial export (${partialCount} unresolved, report: ${reportPath})`,
+        { taskLabel, partialCount, reportPath },
       ),
   };
 }

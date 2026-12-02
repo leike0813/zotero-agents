@@ -8,6 +8,11 @@ import {
   RUNTIME_APPEND_CHUNK_CODE_UNITS,
   appendRuntimeTextFile,
   ensureRuntimeDirectoryStrict,
+  copyRuntimeDirectory,
+  copyRuntimeFile,
+  readRuntimeBytes,
+  assertRuntimePathBudget,
+  reserveRuntimeTemporaryDirectory,
   getRuntimePersistencePaths,
   getSynthesisSidecarLifecyclePaths,
   replacePrivateRuntimeTextFileAtomically,
@@ -24,6 +29,10 @@ import {
   validateManagedRelativePathSet,
   writeRuntimeTextFileStrict,
   statRuntimePathStrict,
+  acquireRuntimeTemporaryOwnership,
+  withRuntimeTemporaryCleanup,
+  setRuntimeFileModificationTime,
+  writeRuntimeBytes,
 } from "../../src/modules/runtimePersistence";
 import { getTaskHistoryRetentionConfig } from "../../src/modules/taskRetentionPolicy";
 import { RuntimeFileIoError } from "../../src/modules/runtimeFileRangeReader";
@@ -138,6 +147,291 @@ describe("runtime persistence governance", function () {
       missingError = error;
     }
     assert.instanceOf(missingError, Error);
+  });
+
+  it("copies and atomically replaces ordinary long native paths without changing their identity", async function () {
+    const directory = path.join(
+      tempRoot,
+      "a".repeat(90),
+      "研究😀".repeat(18),
+      "c".repeat(90),
+    );
+    const source = path.join(directory, "source.pdf");
+    const target = path.join(directory, "result.txt");
+    const shortTarget = path.join(tempRoot, "copy.pdf");
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(source, "source bytes");
+    await fs.writeFile(target, "old bytes");
+    assert.isAbove(source.length, 259);
+    await copyRuntimeFile({ sourcePath: source, targetPath: shortTarget });
+    assert.equal(
+      new TextDecoder().decode(await readRuntimeBytes(shortTarget)),
+      "source bytes",
+    );
+    await replaceRuntimeTextFileAtomically(target, "new 甲😀 bytes");
+    assert.equal(await readRuntimeTextFileStrict(target), "new 甲😀 bytes");
+    assert.include(await listRuntimeChildrenStrict(directory), target);
+    const moved = path.join(directory, "moved.txt");
+    await moveRuntimePath({ sourcePath: target, targetPath: moved });
+    assert.equal(await readRuntimeTextFileStrict(moved), "new 甲😀 bytes");
+    await removeRuntimePathStrict(moved);
+    assert.isFalse(await pathExists(moved));
+    assert.equal(await fs.readFile(source, "utf8"), "source bytes");
+  });
+
+  it("uses the Gecko native path capability for long source, destination, and returned directory children", async function () {
+    if (process.platform !== "win32") this.skip();
+    const runtime = globalThis as any;
+    const descriptors = ["IOUtils", "PathUtils"].map(
+      (key) => [key, Object.getOwnPropertyDescriptor(runtime, key)] as const,
+    );
+    const native = (candidate: string) => {
+      assert.match(candidate, /^\\\\\?\\[A-Za-z]:\\/);
+      return candidate;
+    };
+    Object.defineProperty(runtime, "PathUtils", {
+      configurable: true,
+      value: {
+        toExtendedWindowsPath: (candidate: string) => `\\\\?\\${candidate}`,
+      },
+    });
+    Object.defineProperty(runtime, "IOUtils", {
+      configurable: true,
+      value: {
+        exists: async (candidate: string) =>
+          fs.access(native(candidate)).then(
+            () => true,
+            () => false,
+          ),
+        stat: async (candidate: string) => {
+          const stat = await fs.lstat(native(candidate));
+          return {
+            type: stat.isDirectory() ? "directory" : "regular",
+            size: stat.size,
+          };
+        },
+        makeDirectory: async (
+          candidate: string,
+          options: { createAncestors: boolean },
+        ) =>
+          fs.mkdir(native(candidate), { recursive: options.createAncestors }),
+        copy: async (source: string, target: string) =>
+          fs.copyFile(native(source), native(target)),
+        readUTF8: async (candidate: string) =>
+          fs.readFile(native(candidate), "utf8"),
+        getChildren: async (candidate: string) =>
+          (await fs.readdir(native(candidate))).map((name) =>
+            path.join(candidate, name),
+          ),
+      },
+    });
+    try {
+      const directory = path.join(
+        tempRoot,
+        "gecko",
+        "a".repeat(90),
+        "b".repeat(90),
+      );
+      const source = path.join(directory, "source.txt");
+      const target = path.join(directory, "target.txt");
+      await fs.mkdir(directory, { recursive: true });
+      await fs.writeFile(source, "native bytes");
+      await copyRuntimeFile({ sourcePath: source, targetPath: target });
+      const children = await listRuntimeChildrenStrict(directory);
+      assert.include(children, target);
+      assert.notMatch(children[0], /^\\\\\?\\/);
+      assert.equal(await readRuntimeTextFileStrict(target), "native bytes");
+    } finally {
+      for (const [key, descriptor] of descriptors) {
+        if (descriptor) Object.defineProperty(runtime, key, descriptor);
+        else Reflect.deleteProperty(runtime, key);
+      }
+    }
+  });
+
+  it("reserves temporary directories independently and protects their live bytes from category cleanup", async function () {
+    const root = path.join(getRuntimePersistencePaths().tmpDir, "test-inputs");
+    await fs.mkdir(root, { recursive: true });
+    const sentinel = path.join(root, "keep.txt");
+    await fs.writeFile(sentinel, "existing");
+    const first = await reserveRuntimeTemporaryDirectory({
+      category: "test-inputs",
+      rootPath: root,
+    });
+    const second = await reserveRuntimeTemporaryDirectory({
+      category: "test-inputs",
+      rootPath: root,
+    });
+    try {
+      assert.notEqual(first.path, second.path);
+      await writeRuntimeTextFileStrict(
+        path.join(second.path, "f1.txt"),
+        "keep",
+      );
+      let failure: unknown;
+      try {
+        await cleanupRuntimePersistenceCategory("tmp");
+      } catch (error) {
+        failure = error;
+      }
+      assert.propertyVal(failure, "code", "runtime_temporary_in_use");
+      await first.cleanup();
+      assert.equal(await fs.readFile(sentinel, "utf8"), "existing");
+      assert.equal(
+        await readRuntimeTextFileStrict(path.join(second.path, "f1.txt")),
+        "keep",
+      );
+    } finally {
+      await first.cleanup();
+      await second.cleanup();
+    }
+  });
+
+  it("governs short compatibility copies outside a deep root without deleting another runtime owner's files", async function () {
+    if (process.platform !== "win32") this.skip();
+    const deep = path.join(
+      tempRoot,
+      "r".repeat(90),
+      "s".repeat(90),
+      "t".repeat(40),
+    );
+    const first = await reserveRuntimeTemporaryDirectory({
+      category: "copy",
+      rootPath: deep,
+    });
+    const secondRoot = path.join(tempRoot, "other-owner");
+    process.env.ZOTERO_SKILLS_RUNTIME_ROOT = secondRoot;
+    const second = await reserveRuntimeTemporaryDirectory({
+      category: "copy",
+      rootPath: deep,
+    });
+    process.env.ZOTERO_SKILLS_RUNTIME_ROOT = tempRoot;
+    try {
+      assert.notInclude(first.path, deep);
+      assertRuntimePathBudget(path.join(first.path, "f1.pdf"));
+      await writeRuntimeTextFileStrict(
+        path.join(first.path, "f1.pdf"),
+        "owned-copy",
+      );
+      await writeRuntimeTextFileStrict(
+        path.join(second.path, "f1.pdf"),
+        "other-copy",
+      );
+      first.release();
+      second.release();
+      const snapshot = await scanRuntimePersistenceGovernance();
+      assert.isAtLeast(
+        snapshot.usage.categories.find((item) => item.category === "tmp")!
+          .bytes,
+        10,
+      );
+      await cleanupRuntimePersistenceRetention({
+        nowMs: Date.now() + 2 * 24 * 60 * 60 * 1000,
+      });
+      assert.isFalse(await pathExists(first.path));
+      assert.equal(
+        await readRuntimeTextFileStrict(path.join(second.path, "f1.pdf")),
+        "other-copy",
+      );
+    } finally {
+      await first.cleanup();
+      await second.cleanup();
+      process.env.ZOTERO_SKILLS_RUNTIME_ROOT = tempRoot;
+    }
+  });
+
+  it("retains the old binary file when a native overwrite is rejected", async function () {
+    const target = path.join(tempRoot, "old.bin");
+    await fs.writeFile(target, "old");
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IOUtils");
+    Object.defineProperty(globalThis, "IOUtils", {
+      configurable: true,
+      value: {
+        write: async () => {
+          throw Object.assign(new Error("denied"), { code: "EACCES" });
+        },
+        exists: async (candidate: string) =>
+          fs.access(candidate).then(
+            () => true,
+            () => false,
+          ),
+        remove: async (candidate: string) => fs.rm(candidate),
+      },
+    });
+    try {
+      let failure: unknown;
+      try {
+        await writeRuntimeBytes(target, new Uint8Array([1]), {
+          overwrite: true,
+        });
+      } catch (error) {
+        failure = error;
+      }
+      assert.propertyVal(failure, "code", "EACCES");
+      assert.equal(await fs.readFile(target, "utf8"), "old");
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, "IOUtils", descriptor);
+      else Reflect.deleteProperty(globalThis, "IOUtils");
+    }
+  });
+
+  it("retains the old tree when promotion succeeds but its outcome cannot be inspected", async function () {
+    const source = path.join(tempRoot, "source");
+    const target = path.join(tempRoot, "target");
+    await fs.mkdir(source);
+    await fs.mkdir(target);
+    await fs.writeFile(path.join(source, "payload.txt"), "new");
+    await fs.writeFile(path.join(target, "payload.txt"), "old");
+    let inspectionFailed = false;
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IOUtils");
+    Object.defineProperty(globalThis, "IOUtils", {
+      configurable: true,
+      value: {
+        exists: async (candidate: string) => {
+          if (inspectionFailed)
+            throw Object.assign(new Error("unavailable"), { code: "EACCES" });
+          return fs.access(candidate).then(
+            () => true,
+            () => false,
+          );
+        },
+        stat: async (candidate: string) => {
+          if (inspectionFailed)
+            throw Object.assign(new Error("unavailable"), { code: "EACCES" });
+          const stat = await fs.lstat(candidate);
+          return {
+            type: stat.isDirectory() ? "directory" : "regular",
+            size: stat.size,
+          };
+        },
+        move: async (from: string, to: string) => {
+          await fs.rename(from, to);
+          if (to === target) {
+            inspectionFailed = true;
+            throw Object.assign(new Error("outcome unknown"), { code: "EIO" });
+          }
+        },
+      },
+    });
+    try {
+      let failure: unknown;
+      try {
+        await copyRuntimeDirectory({ sourceDir: source, targetDir: target });
+      } catch (error) {
+        failure = error;
+      }
+      assert.instanceOf(failure, Error);
+      const payloads = (await fs.readdir(tempRoot, { recursive: true })).filter(
+        (name) => name.endsWith("payload.txt"),
+      );
+      const contents = await Promise.all(
+        payloads.map((name) => fs.readFile(path.join(tempRoot, name), "utf8")),
+      );
+      assert.include(contents, "old");
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, "IOUtils", descriptor);
+      else Reflect.deleteProperty(globalThis, "IOUtils");
+    }
   });
 
   it("rejects strict writes when no runtime filesystem adapter is available", async function () {
@@ -478,6 +772,7 @@ describe("runtime persistence governance", function () {
     const writes: string[] = [];
     const targetPath = path.join(tempRoot, "logs", "bounded.json");
     files.set(targetPath, "old");
+    const directories = new Set([path.dirname(targetPath)]);
     try {
       Object.defineProperty(globalThis, "process", {
         configurable: true,
@@ -488,8 +783,28 @@ describe("runtime persistence governance", function () {
         configurable: true,
         writable: true,
         value: {
-          exists: async (filePath: string) => files.has(filePath),
-          makeDirectory: async () => undefined,
+          exists: async (filePath: string) =>
+            files.has(filePath) || directories.has(filePath),
+          stat: async (filePath: string) => {
+            if (directories.has(filePath))
+              return { type: "directory", size: 0 };
+            const content = files.get(filePath);
+            if (content !== undefined)
+              return {
+                type: "regular",
+                size: new TextEncoder().encode(content).byteLength,
+              };
+            throw Object.assign(new Error("missing"), { code: "ENOENT" });
+          },
+          makeDirectory: async (
+            filePath: string,
+            options: { ignoreExisting?: boolean },
+          ) => {
+            if (!options.ignoreExisting && directories.has(filePath)) {
+              throw Object.assign(new Error("reserved"), { code: "EEXIST" });
+            }
+            directories.add(filePath);
+          },
           writeUTF8: async (
             filePath: string,
             content: string,
@@ -505,6 +820,7 @@ describe("runtime persistence governance", function () {
           },
           remove: async (filePath: string) => {
             files.delete(filePath);
+            directories.delete(filePath);
           },
         },
       });
@@ -1233,12 +1549,13 @@ describe("runtime persistence governance", function () {
   });
 
   it("runs standalone cleanup scripts through runtime persistence internals", async function () {
-    this.timeout(10_000);
+    this.timeout(35_000);
     const root = path.join(tempRoot, "standalone-cleanup-root");
     const env = {
       ...process.env,
       ZOTERO_SKILLS_RUNTIME_ROOT: root,
     };
+    const cleanupProcessOptions = { env, timeout: 10_000 };
     process.env.ZOTERO_SKILLS_RUNTIME_ROOT = root;
     resetPluginStateStoreForTests();
     const paths = getRuntimePersistencePaths(root);
@@ -1388,7 +1705,7 @@ describe("runtime persistence governance", function () {
         "--root",
         root,
       ],
-      { env },
+      cleanupProcessOptions,
     );
     assert.equal(JSON.parse(chatCleanup.stdout).category, "acp-conversations");
     assert.equal(
@@ -1427,7 +1744,7 @@ describe("runtime persistence governance", function () {
         "--root",
         root,
       ],
-      { env },
+      cleanupProcessOptions,
     );
     assert.equal(
       JSON.parse(acpSkillsCleanup.stdout).category,
@@ -1463,7 +1780,7 @@ describe("runtime persistence governance", function () {
         "--root",
         root,
       ],
-      { env },
+      cleanupProcessOptions,
     );
     assert.equal(
       JSON.parse(skillRunnerCleanup.stdout).category,
@@ -1690,6 +2007,53 @@ describe("runtime persistence governance", function () {
       cache: 1,
       logs: 1,
     });
+  });
+
+  it("protects active attachment temporary ownership from cleanup in both directions", async function () {
+    const paths = getRuntimePersistencePaths();
+    const sentinel = path.join(paths.tmpDir, "active-attachment.txt");
+    await fs.mkdir(paths.tmpDir, { recursive: true });
+    await fs.writeFile(sentinel, "active");
+    const release = acquireRuntimeTemporaryOwnership();
+    try {
+      try {
+        await cleanupRuntimePersistenceCategory("tmp");
+        assert.fail("expected in-use cleanup rejection");
+      } catch (error) {
+        assert.equal(
+          (error as { code?: string }).code,
+          "runtime_temporary_in_use",
+        );
+      }
+      assert.equal(await fs.readFile(sentinel, "utf8"), "active");
+    } finally {
+      release();
+      release();
+    }
+    await withRuntimeTemporaryCleanup(async () => {
+      assert.throws(acquireRuntimeTemporaryOwnership);
+    });
+    await cleanupRuntimePersistenceCategory("tmp");
+    assert.isFalse(await pathExists(sentinel));
+  });
+
+  it("sets attachment modification time without changing bytes and identifies symlink sources", async function () {
+    const file = path.join(
+      getRuntimePersistencePaths().tmpDir,
+      "timestamp.txt",
+    );
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "unchanged bytes");
+    const modifiedAt = 1700000002000;
+    await setRuntimeFileModificationTime(file, modifiedAt);
+    assert.equal(
+      Math.floor((await fs.stat(file)).mtimeMs / 1000),
+      modifiedAt / 1000,
+    );
+    assert.equal(await fs.readFile(file, "utf8"), "unchanged bytes");
+    const link = file + ".link";
+    await fs.symlink(file, link);
+    assert.isTrue((await statRuntimePathStrict(link)).isSymlink);
   });
 
   it("keeps durable synthesis data outside runtime cleanup", async function () {

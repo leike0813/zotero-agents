@@ -448,7 +448,7 @@ function exactWorkspaceOptionGroup(
   label,
   action,
   payloadKey,
-  emptyOption,
+  labels,
 ) {
   const source = group && typeof group === "object" ? group : {};
   const options = (Array.isArray(source.options) ? source.options : []).map(
@@ -457,20 +457,27 @@ function exactWorkspaceOptionGroup(
         value: safeText(option && option.optionId),
         label: safeText(option && option.label),
         description: safeText(option && option.description),
+        ...(id === "model"
+          ? {
+              providerId: safeText(option && option.providerId),
+              providerLabel: safeText(option && option.providerLabel),
+              modelIdentifier: safeText(option && option.modelIdentifier),
+              favorite: option && option.favorite === true,
+            }
+          : {}),
       };
     },
   );
-  if (options.length === 0 && emptyOption) options.push(emptyOption);
   return {
     id,
     label,
-    value:
-      safeText(source.selectedOptionId) ||
-      safeText(emptyOption && emptyOption.value),
+    // Unset stays unset: only an explicitly advertised option may be selected.
+    value: safeText(source.selectedOptionId),
     options,
     action,
     payloadKey,
     disabled: source.enabled !== true,
+    ...(id === "model" ? { labels: labels || {} } : {}),
   };
 }
 
@@ -1631,6 +1638,7 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           ? labelFrom(labelSource, "actions.connecting", "Connecting...")
           : labelFrom(labelSource, "actions.connect", "Connect"),
       enabled: owner ? control.connection.canConnect === true : true,
+      busy: connectionStatus === "connecting",
       payload: { groupId: selectedGroupId },
     });
   }
@@ -1656,14 +1664,21 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       payload: {},
     });
   }
-  if (source.source === "acp-chat" && owner && control.authentication) {
+  const chatAuth =
+    source.source === "acp-chat" && owner ? control.authentication : null;
+  const authMethods =
+    Array.isArray(chatAuth?.methods) &&
+    (chatAuth.required === true || control.hint?.kind === "auth")
+      ? chatAuth.methods.filter((method) => safeText(method?.id))
+      : [];
+  if (chatAuth && authMethods.length === 0) {
     contextActions.push({
       action: "authenticate",
       label: labelFrom(labelSource, "actions.authenticate", "Authenticate"),
       enabled:
-        control.authentication.canAuthenticate === true &&
-        Boolean(safeText(control.authentication.methodId)),
-      payload: { methodId: safeText(control.authentication.methodId) },
+        chatAuth.canAuthenticate === true &&
+        Boolean(safeText(chatAuth.methodId)),
+      payload: { methodId: safeText(chatAuth.methodId) },
     });
   }
   if (source.source === "acp-chat" && owner && control.permissionPolicy) {
@@ -1739,7 +1754,15 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           },
         ])
     : [];
-  const interaction = (function () {
+  const elicitation =
+    owner && source.source !== "skillrunner" && control.elicitation?.id
+      ? control.elicitation
+      : null;
+  const elicitationState =
+    elicitation && local.elicitationDrawer?.id === elicitation.id
+      ? local.elicitationDrawer
+      : null;
+  let interaction = (function () {
     if (request) {
       return {
         kind: "permission",
@@ -1874,12 +1897,12 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
         Array.isArray(sharedAuth.methods) ? sharedAuth.methods : []
       ).map(function (method) {
         return contextAction(
-          "reply-run",
+          "select-interaction-option",
           safeText(method && (method.label || method.value)) ||
             labelFrom(labelSource, "actions.useMethod", "Use method"),
           {
-            mode: "auth",
-            selection: {
+            responseLabel: safeText(method && (method.label || method.value)),
+            responseValue: {
               kind: "auth_method",
               value: safeText(method && (method.value || method.label)),
             },
@@ -1924,11 +1947,37 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       ? composer.runtimeOptions
       : {};
   const replyStatus = safeText(composer.reply && composer.reply.status);
+  const replySubmitting = replyStatus === "submitting";
+  if (replySubmitting && interaction.kind !== "permission") {
+    interaction = {
+      kind: "notice",
+      message: labelFrom(labelSource, "reply.submitting", "Submitting…"),
+    };
+  }
+  if (elicitation) {
+    if (interaction.kind !== "permission" && interaction.kind !== "auth") {
+      interaction = {
+        kind: "elicitation",
+        message: labelFrom(
+          labelSource,
+          "elicitation.waiting",
+          "Agent is waiting for form input.",
+        ),
+      };
+    }
+    interaction.elicitationAvailable = true;
+  }
+  if (authMethods.length > 0) {
+    if (interaction.kind === "hidden") interaction = { kind: "auth" };
+    interaction.authenticationMethods = authMethods;
+    interaction.canAuthenticate = chatAuth.canAuthenticate === true;
+  }
   const replyCancelling = replyStatus === "cancelling";
   const replyBusy = replyStatus === "busy" || replyCancelling;
   const replyEnabled =
     Boolean(owner) &&
     replyStatus !== "disabled" &&
+    !replySubmitting &&
     !replyCancelling &&
     !request;
   const detailsState =
@@ -2088,13 +2137,15 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
                     "Reply to the selected run…",
                   ),
         hint: "",
-        submitLabel: replyCancelling
-          ? labelFrom(labelSource, "actions.cancelling", "Cancelling...")
-          : replyBusy
-            ? labelFrom(labelSource, "actions.cancel", "Cancel")
-            : auth
-              ? authSubmitLabel
-              : labelFrom(labelSource, "actions.send", "Send"),
+        submitLabel: replySubmitting
+          ? labelFrom(labelSource, "reply.submitting", "Submitting…")
+          : replyCancelling
+            ? labelFrom(labelSource, "actions.cancelling", "Cancelling...")
+            : replyBusy
+              ? labelFrom(labelSource, "actions.cancel", "Cancel")
+              : auth
+                ? authSubmitLabel
+                : labelFrom(labelSource, "actions.send", "Send"),
         sending: replyBusy || (auth && auth.actionPending === true),
         action: replyBusy
           ? source.source === "acp-chat" || isPiConversations
@@ -2125,12 +2176,16 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
                       "modeId",
                     ),
                   ]),
-              exactWorkspaceOptionGroup(
-                runtimeOptions.model,
-                "model",
-                labelFrom(labelSource, "fields.model", "Model"),
-                "set-model",
-                "modelId",
+              Object.assign(
+                exactWorkspaceOptionGroup(
+                  runtimeOptions.model,
+                  "model",
+                  labelFrom(labelSource, "fields.model", "Model"),
+                  "set-model",
+                  "modelId",
+                  labelSource.modelPicker,
+                ),
+                { ownerKey: owner && owner.ownerKey },
               ),
               exactWorkspaceOptionGroup(
                 runtimeOptions.reasoningEffort,
@@ -2138,17 +2193,6 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
                 labelFrom(labelSource, "fields.reasoning", "Reasoning"),
                 "set-reasoning-effort",
                 "effortId",
-                owner && source.source === "acp-chat"
-                  ? {
-                      value: "default",
-                      label: labelFrom(
-                        labelSource,
-                        "options.default",
-                        "Default",
-                      ),
-                      description: "",
-                    }
-                  : null,
               ),
             ],
         showUsageGauge: !isSkillRunner && !isPiSkillRuns,
@@ -2274,6 +2318,14 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           }
         : null,
       permissionRequestOpen: local.permissionRequestOpen === true && !!request,
+      elicitationRequest: elicitationState
+        ? {
+            ownerKey: owner.ownerKey,
+            form: elicitation,
+            pending: elicitationState.pending === true,
+            failed: elicitationState.failed === true,
+          }
+        : null,
     },
     actions: {
       toolbar: [

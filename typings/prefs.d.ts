@@ -24,6 +24,7 @@ declare namespace _ZoteroTypes {
       "skillRunnerLocalRuntimeVersion": string;
       "skillRunnerLocalRuntimeStateJson": string;
       "tagVocabularyStagedJson": string;
+      "literatureMigrationOnboardingMarkerJson": string;
       "collectSkillRunFeedbackEnabled": boolean;
       "markdownReaderEnabled": boolean;
       "assistantStreamingRenderEnabled": boolean;
@@ -64,6 +65,12 @@ declare namespace _ZoteroTypes {
       "synthesisWebDavSyncAutoSyncEnabled": boolean;
       "synthesisWebDavSyncAutoRetryEnabled": boolean;
       "synthesisWebDavSyncConnectionTestJson": string;
+      "synthesisEmbeddingEnabled": boolean;
+      "synthesisEmbeddingConnectionsJson": string;
+      "synthesisEmbeddingSelectionJson": string;
+      "synthesisEmbeddingPendingScopeJson": string;
+      "synthesisEmbeddingCredentialsJson": string;
+      "synthesisEmbeddingConnectionTestJson": string;
     };
   }
 }

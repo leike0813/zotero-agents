@@ -33,6 +33,15 @@ This section is generated from the executable Host Bridge capability and CLI com
 
 | Capability | Category | Approval | Input | CLI exposure | Flags |
 | --- | --- | --- | --- | --- | --- |
+| `acquisition.activate` | acquisition | `none` | `object required` | `acquisition activate` | response:limit-bounded, mcp-mirror |
+| `acquisition.cancel_download` | acquisition | `none` | `object required` | `acquisition cancel-download` | response:limit-bounded, mcp-mirror |
+| `acquisition.download` | acquisition | `none` | `object required` | `acquisition download` | response:limit-bounded, mcp-mirror |
+| `acquisition.get_download` | acquisition | `none` | `object required` | `acquisition get-download` | response:limit-bounded, mcp-mirror |
+| `acquisition.navigate` | acquisition | `none` | `object required` | `acquisition navigate` | response:limit-bounded, mcp-mirror |
+| `acquisition.observe` | acquisition | `none` | `object required` | `acquisition observe` | response:limit-bounded, mcp-mirror |
+| `acquisition.open` | acquisition | `none` | `object required` | `acquisition open` | response:limit-bounded, mcp-mirror |
+| `acquisition.profiles` | acquisition | `none` | `object` | `acquisition profiles` | response:limit-bounded, mcp-mirror |
+| `acquisition.release` | acquisition | `none` | `object required` | `acquisition release` | response:limit-bounded, mcp-mirror |
 | `items.export_research_bundle` | items | `none` | `object required` | `library items export-research-bundle` | response:file-output, mcp-mirror |
 | `workflow_products.export` | workflow_products | `none` | `object required` | `product download` | response:file-output, mcp-mirror |
 | `workflow_products.get` | workflow_products | `none` | `object required` | `product get` | response:selector-bounded, mcp-mirror |
@@ -60,7 +69,9 @@ This section is generated from the executable Host Bridge capability and CLI com
 | `library.readiness_audit` | library | `none` | `object` | `library readiness audit`, `library readiness missing-analysis`, `library readiness missing-markdown`, `library readiness missing-pdf` | response:paged, mcp-mirror |
 | `library.search_items` | library | `none` | `object required` | `library item search` | response:paged, mcp-mirror |
 | `library.sync_snapshot` | library | `none` | `object required` | `library snapshot` | response:paged, mcp-mirror |
+| `synthesis.read_semantic_context` | library | `none` | `object required` | `synthesis evidence context` | response:limit-bounded, mcp-mirror |
 | `synthesis.search_evidence` | library | `none` | `object required` | `synthesis evidence search` | response:limit-bounded, mcp-mirror |
+| `synthesis.search_semantic_evidence` | library | `none` | `object required` | `synthesis evidence semantic-search` | response:limit-bounded, mcp-mirror |
 | `topics.export_research_bundle` | topics | `none` | `object required` | `synthesis topic export-research-bundle` | response:file-output, mcp-mirror |
 | `topics.find_by_paper_ref` | topics | `none` | `object` | `synthesis topic find-by-paper-ref` | response:selector-bounded, mcp-mirror |
 | `topics.get_context` | topics | `none` | `object` | `synthesis topic get-context` | response:file-output, mcp-mirror |
@@ -158,7 +169,9 @@ This section is generated from the executable Host Bridge capability and CLI com
 | `synthesis cache refresh-reference-sidecar` | `reference_sidecar.refresh` | capability | dangerous |
 | `synthesis cache status` | `GET /bridge/v2/synthesis/cache/status` | endpoint | - |
 | `synthesis concept query` | `concepts.query` | capability | - |
+| `synthesis evidence context` | `synthesis.read_semantic_context` | capability | - |
 | `synthesis evidence search` | `synthesis.search_evidence` | capability | - |
+| `synthesis evidence semantic-search` | `synthesis.search_semantic_evidence` | capability | - |
 | `synthesis graph get-layout` | `citation_graph.get_layout` | capability | cache-view |
 | `synthesis graph get-metrics` | `citation_graph.get_metrics` | capability | cache-view |
 | `synthesis graph get-slice` | `citation_graph.get_slice` | capability | cache-view |
@@ -251,6 +264,15 @@ This section is generated from the executable Host Bridge capability and CLI com
 | `call` | `POST /bridge/v2/call` | service | - |
 | `context current` | `GET /bridge/v2/context/current` | endpoint | - |
 | `context selection get` | `GET /bridge/v2/context/selection` | endpoint | - |
+| `acquisition activate` | `acquisition.activate` | capability | - |
+| `acquisition cancel-download` | `acquisition.cancel_download` | capability | - |
+| `acquisition download` | `acquisition.download` | capability | - |
+| `acquisition get-download` | `acquisition.get_download` | capability | - |
+| `acquisition navigate` | `acquisition.navigate` | capability | - |
+| `acquisition observe` | `acquisition.observe` | capability | - |
+| `acquisition open` | `acquisition.open` | capability | - |
+| `acquisition profiles` | `acquisition.profiles` | capability | - |
+| `acquisition release` | `acquisition.release` | capability | - |
 | `navigation focus-zotero` | `navigation.focus_zotero` | capability | - |
 | `navigation open-item` | `navigation.open_item` | capability | - |
 | `navigation open-reader-location` | `navigation.open_reader_location` | capability | - |
@@ -439,6 +461,8 @@ Bridge 写库 mutation；该 per-run 标记不影响 workflow submit。workflow 
 - macOS：`~/Library/Application Support/zotero-agents/bridge-profile.json`
 - Linux：`${XDG_DATA_HOME:-~/.local/share}/zotero-agents/bridge-profile.json`
 
+Zotero 在监听成功后发布 profile。更新以完整文件原子替换，避免 CLI 在恢复或轮换令牌时读到半份 JSON。
+
 well-known profile 可直接保存 `auth.token`：
 
 ```json
@@ -596,7 +620,7 @@ zotero-bridge bridge manifest
 zotero-bridge call <capability> [--input <JSON_OR_FILE>]
 zotero-bridge library items list --query '{"limit":50,"collectionKey":"COLL"}'
 zotero-bridge library snapshot --query '{"libraryId":1,"batchSize":200}'
-zotero-bridge library item search --query '{"query":"...","limit":10,"libraryId":1}'
+zotero-bridge library item search --query '{"query":"...","limit":10,"libraryIds":[1]}'
 zotero-bridge library item get (--key <key> | --id <id>) [--library-id <id>]
 zotero-bridge library item notes (--key <key> | --id <id>) [--limit <n>] [--cursor <opaque>]
 zotero-bridge library item attachments (--key <key> | --id <id>) [--library-id <id>] [--limit <n>] [--cursor <opaque>]
@@ -1111,6 +1135,21 @@ Linux 只会选择 PATH 中的 `~/.local/bin` 或 `~/bin`；macOS 只会选择 P
 修改用户的 shell 配置。Windows 上如果自动写入用户 PATH 成功，需要重启终端后
 裸 `zotero-bridge` 才会生效。安装状态中的 `cli.supported` 不表示当前 shell
 PATH 已经可用。
+
+正式插件启动时会检查上述安装目标，不把 PATH 中其它位置的 CLI 当作该目标。
+目标缺失时提示安装；二进制 SHA-256 与内置 CLI 相同时不提示。字节不同或目标
+字节无法读取时，按以下规则决定提示：
+
+- 同一发布轨道按完整 SemVer 比较：内置版本更高时提示更新，已安装版本更高时
+  不提示降级；dev 序号按数值排序，例如 `dev.10` 高于 `dev.2`。
+- stable 与 dev 跨轨时提示切换轨道，不宣称内置 CLI 更新或已安装 CLI 过旧。
+  即使已安装 `0.5.5`、内置 `0.5.2-dev.1`，也提供明确的切换确认。
+- 同版本但二进制不同，或任一版本无法解析时，提示构建不同或无法核验，保留
+  安装内置 CLI 的选择，不将其标为旧版本。
+
+确认窗口同时显示已安装版本和内置版本，无法取得的已安装版本显示为 `-`。
+只有用户确认后才安装；取消会记住本次内置 CLI 的版本与 SHA-256 身份，同一
+身份不重复提示，身份改变后重新判断。开发构建和自动化测试不弹启动安装提示。
 
 发布的 CLI bundle 提供不依赖 Node 的安装入口：
 
@@ -1764,7 +1803,9 @@ Capability input：
 {
   "query": "graph neural network",
   "limit": 10,
-  "libraryId": 1
+  "maxResults": 100,
+  "libraryIds": [1],
+  "sourceKinds": ["metadata"]
 }
 ```
 
@@ -1775,29 +1816,69 @@ Capability input：
   "capability": "library.search_items",
   "approval": "none",
   "data": {
-    "items": [
+    "results": [
       {
-        "id": 123,
-        "key": "ABCD1234",
-        "libraryId": 1,
-        "itemType": "journalArticle",
-        "title": "Paper title",
-        "creators": ["Author One"],
-        "year": "2026",
-        "date": "2026-05-21",
-        "publicationTitle": "Journal",
-        "tags": ["tag"],
-        "collections": [1]
+        "item": {
+          "ref": { "libraryId": 1, "key": "ABCD1234" },
+          "kind": "regular",
+          "itemType": "journalArticle",
+          "title": "Graph neural network survey",
+          "parentRef": null,
+          "state": "active",
+          "revision": "12",
+          "tags": ["tag"],
+          "collectionRefs": [{ "libraryId": 1, "key": "COLL" }],
+          "creators": [{ "representation": "two_field", "creatorType": "author", "firstName": "Author", "lastName": "One" }],
+          "year": "2026",
+          "date": "2026-05-21",
+          "publicationTitle": "Journal"
+        },
+        "matches": [
+          {
+            "source": { "kind": "metadata", "field": "title" },
+            "sourceVersion": "v1",
+            "location": { "unit": "field", "field": "title", "range": { "start": 0, "end": 20 } },
+            "matchedTerms": ["graph", "neural", "network"],
+            "phraseMatch": true
+          }
+        ]
       }
     ],
-    "truncated": false
+    "status": "completed",
+    "method": "lexical",
+    "coverage": {
+      "kind": "library",
+      "sources": {
+        "metadata": { "status": "complete", "sourcesScanned": 12 },
+        "fulltext": { "status": "not_requested", "sourcesScanned": 0 },
+        "analysis": { "status": "not_requested", "sourcesScanned": 0 }
+      }
+    },
+    "issues": [],
+    "nextCursor": null,
+    "hasMore": false,
+    "total": 1
   }
 }
 ```
 
-`--query` 必须解码为只含 `query`、`limit`、`libraryId` 的 JSON object，
-其中 `query` 是非空字符串。`text`、裸文本和额外字段会在连接 Host Bridge
-之前返回 `command_input_invalid`；错误详情中的 `phase` 为
+`data.results` 的每个元素是一个 `{ item, matches }` 对：`item` 是 regular item
+摘要，`matches` 是该条目的命中来源证据，每条带 `source`、`sourceVersion`、
+`location`、`matchedTerms` 和 `phraseMatch`。`method` 报告实际执行的方法
+（`lexical`、`vector` 或 `hybrid`），`coverage` 是
+`{ kind: "library", sources: { metadata, fulltext, analysis } }`，每个来源带
+`status` 和 `sourcesScanned`，并可带一个可选 `vector` 对象说明语义检索这一轮
+进行到什么程度。`status`、`issues` 和 `total` 一起界定这一页是否已经覆盖完整
+范围：`limited`、来源覆盖不可用或 `total` 为 `null` 时，响应不能证明完整命中
+清单。
+
+`--query` 必须解码为共享搜索请求契约的 JSON object：必填非空字符串 `query`，
+可选 `limit`（默认 25，最大 100）、`maxResults`（默认 100，最大 500）、
+`cursor`，以及可选 `libraryIds`、`itemRefs`、`collectionRef`、`tag`、
+`itemType`、`sourceKinds` 范围过滤。省略 `sourceKinds` 时 `metadata`、
+`fulltext` 和 `analysis` 三者都参与；上例显式只请求 `metadata`，因此另外两类的
+`coverage` 状态是 `not_requested`。`text`、裸文本和契约外字段会在连接
+Host Bridge 之前返回 `command_input_invalid`；错误详情中的 `phase` 为
 `command_input`，并包含命令名、参数 ID 和具体 schema violations。
 
 ### 12.9 `library item get`

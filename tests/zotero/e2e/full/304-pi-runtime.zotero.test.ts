@@ -7,6 +7,7 @@ import { configurePiLocalProviderProfile } from "../../../helpers/piRuntimeOwner
 import {
   createPiCapacityAutoDriver,
   createPiCapacityFixture,
+  PI_CAPACITY_SKILL_ID,
 } from "../../../helpers/piCapacityWorkflowDriver";
 import { getPiConversationCoordinator } from "../../../../src/modules/piConversation";
 import {
@@ -17,6 +18,7 @@ import { getPiSkillRunCoordinator } from "../../../../src/modules/piSkillRun";
 import {
   ensureRuntimeDirectoryStrict,
   getRuntimePersistencePaths,
+  removeRuntimePath,
   writeRuntimeTextFile,
 } from "../../../../src/modules/runtimePersistence";
 import { executeWorkflowFromCurrentSelection } from "../../../../src/modules/workflow/ui/workflowExecute";
@@ -37,6 +39,7 @@ import {
 import { observeSystemE2EHealth } from "../../../../scripts/system-e2e/healthGate";
 import { emitZoteroTestDebug, isSystemE2ERun } from "../../diagnosticBridge";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { systemE2ECase } from "../../systemE2ECases";
 
 /**
  * C20 PI family. Cases drive the plugin's production owners: the conversation
@@ -166,7 +169,8 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.isTrue(isSystemE2ERun(), "runner event sink must be visible");
   });
 
-  it("configures hosted Agent Settings through the public connection/card/default actions", async function () {
+  // prettier-ignore
+  systemE2ECase("pi-provider-settings", undefined, "configures hosted Agent Settings through the public connection/card/default actions", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
@@ -183,7 +187,8 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
       assert.equal(state.defaults[purpose]?.configurationId, card.id);
   });
 
-  it("PI-01 streams durable conversation turns through the coordinator", async function () {
+  // prettier-ignore
+  systemE2ECase("PI-01", "PI", "PI-01 streams durable conversation turns through the coordinator", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
@@ -252,7 +257,8 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.equal(result.result, "passed");
   });
 
-  it("PI-02 rejects late content after an interrupt", async function () {
+  // prettier-ignore
+  systemE2ECase("PI-02", "PI", "PI-02 rejects late content after an interrupt", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
@@ -302,7 +308,8 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.equal(result.result, "passed");
   });
 
-  it("PI-03 seals an Auto Skill Run through the workflow admission path", async function () {
+  // prettier-ignore
+  systemE2ECase("PI-03", "PI", "PI-03 seals an Auto Skill Run through the workflow admission path", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
@@ -363,7 +370,8 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.equal(result.result, "passed");
   });
 
-  it("PI-05 preserves an unknown-effect hold across a real restart without replay", async function () {
+  // prettier-ignore
+  systemE2ECase("PI-05", "PI", "PI-05 preserves an unknown-effect hold across a real restart without replay", async function () {
     const caseId = "PI-05";
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === "PI-05-safe") {
       this.skip();
@@ -499,7 +507,8 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.isFalse(result.abort, result.abortCode);
     assert.equal(result.result, "passed");
   });
-  it("PI-04 waits for a user answer, then continues to a sealed result", async function () {
+  // prettier-ignore
+  systemE2ECase("PI-04", "PI", "PI-04 waits for a user answer, then continues to a sealed result", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === "PI-05-safe")
       this.skip();
     const endpoint = piEndpoint();
@@ -747,7 +756,314 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.isFalse(result.abort, result.abortCode);
     assert.equal(result.result, "passed");
   });
-  it("PI-05-safe continues a checkpointed Auto run after a real restart", async function () {
+
+  // prettier-ignore
+  systemE2ECase("PI-07", "PI", "PI-07 admits a workflow that ingests, downloads, and attaches a synthetic PDF", async function () {
+    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
+    this.timeout(600_000);
+    const endpoint = piEndpoint();
+    assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
+    const root = piRoot("pi07-acquisition-loop");
+    const token = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const title = `System E2E Pi Acquisition ${token}`;
+    const coordinator = getPiSkillRunCoordinator();
+    let fixture:
+      | Awaited<ReturnType<typeof createPiCapacityFixture>>
+      | undefined;
+    let driver: ReturnType<typeof createPiCapacityAutoDriver> | undefined;
+    let previousSkillDir = "";
+    let requestId = "";
+    let parentRef: { libraryId: number; key: string } | undefined;
+    let terminalStatus = "";
+    const result = await runFamilyLifecycle({
+      declaration: PI_DECLARATION,
+      execute: async () => {
+        await configurePiLocalProviderProfile({
+          overlayPath: joinNativePath(root, "models.yml"),
+          endpoint,
+        });
+        fixture = await createPiCapacityFixture({ root });
+        await writeRuntimeTextFile(
+          joinNativePath(fixture.skillsRoot, PI_CAPACITY_SKILL_ID, "SKILL.md"),
+          `---\nname: pi-capacity-auto\ndescription: Deterministic acquisition loop fixture.\n---\n\n# Pi Acquisition Loop\n\n[system-e2e:pi07-acquisition-loop:v1:${token}]\n`,
+        );
+        await writeRuntimeTextFile(
+          joinNativePath(
+            fixture.skillsRoot,
+            PI_CAPACITY_SKILL_ID,
+            "assets",
+            "runner.json",
+          ),
+          JSON.stringify({
+            id: PI_CAPACITY_SKILL_ID,
+            name: "Pi Acquisition Loop",
+            description: "Synthetic ingest and acquisition acceptance.",
+            version: "0.1.0",
+            execution_modes: ["auto"],
+            schemas: {
+              input: "assets/input.schema.json",
+              parameter: "assets/parameter.schema.json",
+              output: "assets/output.schema.json",
+            },
+            entrypoint: {
+              prompts: {
+                common: `[system-e2e:pi07-acquisition-loop:v1:${token}]`,
+              },
+            },
+          }),
+        );
+        await writeRuntimeTextFile(
+          joinNativePath(
+            fixture.workflowDir,
+            fixture.workflowId,
+            "workflow.json",
+          ),
+          JSON.stringify({
+            schemaVersion: 2,
+            id: fixture.workflowId,
+            label: "Pi Acquisition Loop",
+            description: "Synthetic Pi workflow acquisition acceptance.",
+            executionModes: ["auto"],
+            version: "0.1.0",
+            provider: "skillrunner",
+            trigger: { requiresSelection: false },
+            inputs: {
+              member: { kind: "selection" },
+              grouping: { mode: "all" },
+            },
+            validateSelection: { select: { policy: "selection" }, filters: [] },
+            request: {
+              kind: "skillrunner.job.v1",
+              create: {
+                skill_id: PI_CAPACITY_SKILL_ID,
+                mode: "auto",
+                skill_source: "installed",
+              },
+            },
+            execution: {
+              feedback: { showNotifications: false },
+              zoteroHostAccess: { required: true, acquisition: true },
+            },
+            result: { fetch: { type: "result" } },
+            hooks: { applyResult: "hooks/applyResult.js" },
+          }),
+        );
+        previousSkillDir = String(getPref("skillDir") || "");
+        setPref("skillDir", fixture.skillsRoot);
+        const before = new Set(
+          (await coordinator.list()).map((run) => run.requestId),
+        );
+        driver = createPiCapacityAutoDriver({
+          win: Zotero.getMainWindow(),
+          workflowDir: fixture.workflowDir,
+          workflowId: fixture.workflowId,
+          retainOwner: true,
+        });
+        const completion = driver.runOnce();
+        for (let attempt = 0; attempt < 600 && !requestId; attempt += 1) {
+          requestId =
+            (await coordinator.list()).find((run) => !before.has(run.requestId))
+              ?.requestId || "";
+          if (!requestId)
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.isNotEmpty(
+          requestId,
+          "the real workflow admission must create a Pi run",
+        );
+        await completion;
+        const model = await coordinator.readModel(requestId);
+        terminalStatus = String(model.status);
+        assert.equal(terminalStatus, "succeeded");
+        assert.equal(String(model.applyReceipt?.status), "succeeded");
+        assert.isOk(model.terminalAck);
+
+        const owner = await inspectPiOwner({
+          kind: "skill_run",
+          ownerId: requestId,
+        });
+        const toolResults = owner.entries
+          .filter((entry) => entry.kind === "tool_result")
+          .map(
+            (entry) =>
+              entry.payload as {
+                name?: string;
+                status?: string;
+                text?: string;
+              },
+          );
+        const ingest = toolResults.find(
+          (entry) => entry.name === "zotero_literature_ingest",
+        );
+        assert.equal(
+          ingest?.status,
+          "completed",
+          "the production ingest tool must commit",
+        );
+        const ingestResult = JSON.parse(String(ingest?.text || ""));
+        assert.equal(
+          ingestResult.value?.receipt?.operation,
+          "literature.ingest",
+        );
+        assert.isNotEmpty(ingestResult.value?.receipt?.operationId);
+        assert.isNotEmpty(ingestResult.value?.receipt?.receiptId);
+        parentRef = ingestResult.value?.result?.item?.ref;
+        assert.isOk(
+          parentRef,
+          "ingest must return the canonical parent reference",
+        );
+        const attachmentImport = toolResults.find(
+          (entry) => entry.name === "zotero_attachment_import",
+        );
+        assert.equal(
+          attachmentImport?.status,
+          "completed",
+          "the canonical attachment import must commit",
+        );
+        const attachmentResult = JSON.parse(
+          String(attachmentImport?.text || ""),
+        );
+        assert.equal(
+          attachmentResult.value?.result?.attachment?.contentType,
+          "application/pdf",
+        );
+        for (const name of [
+          "zotero_acquisition_open",
+          "zotero_acquisition_observe",
+          "zotero_acquisition_download",
+          "zotero_acquisition_get_download",
+          "zotero_attachment_import",
+          "zotero_acquisition_release",
+        ]) {
+          assert.isTrue(
+            toolResults.some(
+              (entry) => entry.name === name && entry.status === "completed",
+            ),
+            `the admitted Pi run must complete ${name}`,
+          );
+        }
+        const parent = Zotero.Items.getByLibraryAndKey(
+          parentRef.libraryId,
+          parentRef.key,
+        );
+        assert.isOk(
+          parent,
+          "the ingested parent must exist in the real library",
+        );
+        assert.equal(parent!.getField("title"), title);
+        assert.lengthOf(parent!.getAttachments(), 1);
+        const attachment = Zotero.Items.get(parent!.getAttachments()[0]);
+        assert.isOk(attachment);
+        assert.equal(attachment!.parentItemID, parent!.id);
+        assert.equal(attachment!.attachmentContentType, "application/pdf");
+        assert.isTrue(
+          await IOUtils.exists(await attachment!.getFilePathAsync()),
+        );
+      },
+      cleanup: async () => {
+        driver?.dispose();
+        setPref("skillDir", previousSkillDir);
+        if (requestId) {
+          const runs = await coordinator.list();
+          if (runs.some((run) => run.requestId === requestId))
+            await coordinator.archive(requestId);
+          const deleted = await coordinator.deleteRun(requestId);
+          if (deleted.status !== "deleted") return "failed";
+        }
+        if (parentRef) {
+          const parent = Zotero.Items.getByLibraryAndKey(
+            parentRef.libraryId,
+            parentRef.key,
+          );
+          if (parent) await parent.eraseTx();
+        }
+        await removeRuntimePath(root);
+        return requestId && parentRef ? "passed" : "indeterminate";
+      },
+      healthGate: () => observeSystemE2EHealth(),
+    });
+    await emitPiCase({
+      caseId: "PI-07",
+      result,
+      publicOutcome: "pi_workflow_acquisition_attached",
+      kind: "pi-workflow-acquisition",
+      terminalStatus,
+      operationId: requestId,
+    });
+    assert.isFalse(result.abort, result.abortCode);
+    assert.equal(result.result, "passed");
+  });
+
+  // prettier-ignore
+  systemE2ECase("PI-08", "PI", "PI-08 keeps acquisition tools unavailable to a Conversation without a task grant", async function () {
+    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
+    const endpoint = piEndpoint();
+    assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
+    const root = piRoot("pi08-conversation-no-acquisition");
+    const coordinator = getPiConversationCoordinator();
+    let conversationId = "";
+    let terminalStatus = "";
+    const result = await runFamilyLifecycle({
+      declaration: PI_DECLARATION,
+      execute: async () => {
+        conversationId = await createConversationAfterConfiguration({
+          coordinator,
+          root,
+          endpoint,
+        });
+        const started = await coordinator.send(
+          conversationId,
+          "PI-08 [system-e2e:pi08-conversation-no-acquisition:v1]",
+          async () => true,
+        );
+        const settled = await started.result;
+        terminalStatus = String(settled.status);
+        assert.equal(terminalStatus, "completed");
+        const owner = await inspectPiOwner({
+          kind: "conversation",
+          ownerId: conversationId,
+        });
+        const rejected = owner.entries.find(
+          (entry) =>
+            entry.kind === "tool_result" &&
+            (entry.payload as { name?: string }).name ===
+              "zotero_acquisition_open",
+        );
+        assert.isOk(
+          rejected,
+          "the production Conversation path must reject the attempted tool",
+        );
+        const rejection = JSON.parse(
+          String((rejected!.payload as { text?: string }).text || ""),
+        );
+        assert.equal(rejection.status, "failed");
+        assert.equal(rejection.failure?.code, "capability_unavailable");
+        assert.isFalse(
+          owner.entries.some((entry) => entry.kind === "permission_pending"),
+          "a Conversation must not receive a task acquisition permission",
+        );
+      },
+      cleanup: async () => {
+        const removed = await removeConversation(coordinator, conversationId);
+        await removeRuntimePath(root);
+        return removed;
+      },
+      healthGate: () => observeSystemE2EHealth(),
+    });
+    await emitPiCase({
+      caseId: "PI-08",
+      result,
+      publicOutcome: "pi_conversation_acquisition_unavailable",
+      kind: "pi-conversation-acquisition-policy",
+      terminalStatus,
+      operationId: conversationId,
+    });
+    assert.isFalse(result.abort, result.abortCode);
+    assert.equal(result.result, "passed");
+  });
+
+  // prettier-ignore
+  systemE2ECase("PI-05-safe", "PI", "PI-05-safe continues a checkpointed Auto run after a real restart", async function () {
     const caseId = "PI-05-safe";
     const resume =
       readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === caseId;

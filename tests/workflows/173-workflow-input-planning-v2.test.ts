@@ -129,6 +129,51 @@ describe("workflow input planning protocol v2", function () {
       }
     });
 
+    it("validates generated-note payload enums as JSON primitives", function () {
+      const withRequirement = (requirement: Record<string, unknown>) =>
+        manifest({
+          inputs: {
+            member: { kind: "attachment" },
+            grouping: { mode: "each" },
+          },
+          validateSelection: {
+            select: { policy: "input-member", source: "selected" },
+            filters: [
+              {
+                kind: "generated-note-readiness",
+                phase: "availability",
+                artifacts: [
+                  {
+                    id: "score",
+                    noteKinds: ["literature-score"],
+                    payload: {
+                      type: "literature-score-json",
+                      requirements: [{ pointer: "/schema", ...requirement }],
+                    },
+                  },
+                ],
+                modes: [
+                  { id: "ready", allAvailable: ["score"] },
+                  { id: "missing", default: true },
+                ],
+                acceptModes: ["ready"],
+              },
+            ],
+          },
+        });
+
+      assert.isOk(
+        parse(
+          withRequirement({
+            enum: ["literature_score.v1", "literature_score.v2"],
+          }),
+        ).manifest,
+      );
+      assert.isNull(
+        parse(withRequirement({ enum: [{ nested: true }] })).manifest,
+      );
+    });
+
     it("rejects removed v1 fields", function () {
       const cases = [
         { inputs: { unit: "parent" } },
@@ -260,6 +305,118 @@ describe("workflow input planning protocol v2", function () {
   });
 
   describe("confirmed planning", function () {
+    it("plans the readable notes on either side of a failed legacy artifact", async function () {
+      const item = parent(1, "Paper");
+      const refs = ["DIGEST01", "LEGACY01", "SCORE001"].map((key) => ({
+        libraryId: 1,
+        key,
+      }));
+      const broker = createFailClosedZoteroHostCapabilityBroker({
+        library: {
+          getItemNotes: async () => ({
+            notes: refs.map((ref) => ({
+              ref,
+              parentRef: item.ref,
+              title: ref.key,
+              textExcerpt: "",
+              textLength: 0,
+              htmlLength: 0,
+              revision: "1",
+            })),
+            limit: 100,
+            returned: 3,
+            total: 3,
+            hasMore: false,
+            nextCursor: null,
+          }),
+          getNoteDetail: async (ref) => {
+            if (ref.key === "LEGACY01") {
+              throw Object.assign(new Error("Old payload is unreadable"), {
+                code: "legacy_artifact_requires_migration",
+                details: { noteKind: "references" },
+              });
+            }
+            return {
+              kind: "managed",
+              noteKind: ref.key === "DIGEST01" ? "digest" : "literature-score",
+              ref: { libraryId: 1, key: ref.key },
+              parentRef: item.ref,
+              title: ref.key,
+              payload: "Readable",
+              payloadBytes: 8,
+              detailBytes: 8,
+              revision: "1",
+            };
+          },
+        },
+      });
+      const workflowManifest = manifest({
+        inputs: {
+          member: { kind: "generated-note" },
+          grouping: { mode: "all" },
+        },
+        validateSelection: {
+          select: { policy: "generated-note-candidates" },
+          filters: [],
+        },
+      });
+      for (const mode of ["menu", "execute"] as const) {
+        const result = await planWorkflowInput({
+          manifest: workflowManifest,
+          selectionContext: lockSelection([
+            item,
+            {
+              kind: "note",
+              itemType: "note",
+              ref: refs[1],
+              parentRef: item.ref,
+            },
+          ]),
+          runtime: {
+            hostApi: { ...createWorkflowHostApi(), library: broker.library },
+          },
+          mode,
+        });
+        assert.equal(result.state, "enabled");
+        assert.deepEqual(
+          result.units[0].members.map(
+            (member) => member.scopedContext.items[0].ref,
+          ),
+          [refs[0], refs[2]],
+        );
+      }
+    });
+
+    it("chooses a readable PDF when the preferred Markdown source is missing", async function () {
+      const pdf = { ...attachment(1, 1), fileState: "available" as const };
+      const missingMarkdown = {
+        ...attachment(2, 1),
+        filename: "1.md",
+        contentType: "text/markdown",
+        fileState: "missing" as const,
+      };
+      const workflowManifest = manifest({
+        inputs: { member: { kind: "attachment" }, grouping: { mode: "each" } },
+        validateSelection: {
+          select: { policy: "literature-source" },
+          filters: [],
+        },
+      });
+      const result = await planWorkflowInput({
+        manifest: workflowManifest,
+        selectionContext: lockSelection([missingMarkdown, pdf]),
+        mode: "menu",
+      });
+      assert.deepEqual(
+        result.units[0].selectionContext.items.map((item) => item.ref),
+        [pdf.ref],
+      );
+      const missing = await plan(
+        workflowManifest,
+        lockSelection([missingMarkdown]),
+      );
+      assert.equal(missing.reasonCode, "no-valid-input-units");
+    });
     it("preserves repeated refs and order in whole-selection units", async function () {
       const selection = lockSelection([
         parent(2, "Second"),

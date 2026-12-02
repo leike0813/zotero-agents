@@ -28,6 +28,17 @@ import {
   rebuildSynthesisEvidenceSearchRequest,
 } from "../../packages/synthesis-contracts/src/index";
 import type { ZoteroHostMutationCallerScope } from "./zoteroHostMutationAuthority";
+import {
+  AcquisitionError,
+  bindIngestedAcquisitionParent,
+  hasAcquisitionGrant,
+  onAcquisitionGrantRevoked,
+  requireAcquisitionGrant,
+  type AcquisitionScope,
+} from "./zoteroHost/zoteroHostAcquisitionAuthority";
+import { preparePiAcquiredAttachment } from "./piAcquisitionTools";
+import { createCancellationController } from "../utils/wait";
+import { synthesisHostCapabilityTransportDeadlineMs } from "./synthesis/production/synthesisProductionRpcPolicy";
 import type {
   JsonObject,
   JsonValue,
@@ -120,6 +131,7 @@ function readDefinition(
   effects: PiGatewayEffect[] = ["bounded-read"],
   description = `Read Zotero ${capabilityId.replaceAll("_", " ")}`,
   resourceKeys: string[] = [],
+  timeLimitMs?: number,
 ): PiGatewayToolDefinition {
   const writes = effects.includes("workspace-mutation");
   return {
@@ -129,6 +141,7 @@ function readDefinition(
     schema,
     minimumEffects: effects,
     maxResultBytes: BYTE_LIMIT,
+    ...(timeLimitMs === undefined ? {} : { timeLimitMs }),
     classify: () => ({
       effects,
       authorizationKeys: [],
@@ -470,6 +483,8 @@ export function createZoteroNativeToolDefinitions(args: {
         ) as Promise<JsonValue>,
       ["bounded-read"],
       "Search regular Zotero items by a lexical query across metadata, fulltext and managed analysis. Results retain item summaries, evidence matches, coverage and issues; pass nextCursor unchanged for continuation.",
+      [],
+      synthesisHostCapabilityTransportDeadlineMs("library.search_items"),
     ),
     readDefinition(
       "library.list_items",
@@ -788,6 +803,7 @@ export type PiZoteroMutationIdentity = {
 };
 
 export type PiZoteroMutationDependencies = {
+  acquisitionScope?: AcquisitionScope;
   identity(context: PiZoteroMutationContext): Promise<PiZoteroMutationIdentity>;
   recordSourceIds(
     context: PiZoteroMutationContext,
@@ -906,6 +922,9 @@ function projectContractArtifact(
   const projected = cloneJson(schema);
   const properties = (projected.properties || {}) as SchemaObject;
   delete properties.schema;
+  delete projected.if;
+  delete projected.then;
+  delete projected.else;
   const meta = properties.meta as SchemaObject | undefined;
   if (meta?.properties)
     delete (meta.properties as SchemaObject).referencesBasis;
@@ -1263,6 +1282,21 @@ function createMutationSpecs(): NativeMutationSpec[] {
   });
   return [
     passthrough(
+      "literature.ingest",
+      "literature.ingest",
+      "zotero_literature_ingest",
+      (result) => ({
+        ...(projectItemResult(result) as JsonObject),
+        ...pickFields(result, [
+          "collectionRef",
+          "itemOutcome",
+          "collectionOutcome",
+          "enrichment",
+        ]),
+      }),
+      { enhanced: true },
+    ),
+    passthrough(
       "item.create",
       "item.create",
       "zotero_item_create",
@@ -1462,6 +1496,7 @@ const MANAGED_NOTE_FIELDS = [
 const ATTACHMENT_RESULT_FIELDS = [
   "ref",
   "parentRef",
+  "contentType",
   "revision",
   "linkMode",
   "role",
@@ -1562,6 +1597,12 @@ const projectLiteratureArtifact: MutationResultProjection = (result) => ({
 const NATIVE_MUTATION_SPECS = createMutationSpecs();
 
 function mutationFailure(error: unknown): PiGatewayPreflight {
+  if (error instanceof AcquisitionError)
+    return {
+      status: "failed",
+      code: error.code,
+      details: { reason: error.reason },
+    };
   if (error instanceof CatalogFailure) {
     return { status: "failed", code: error.code, details: error.details };
   }
@@ -1690,6 +1731,16 @@ async function finalizeMutation(
   const value = {
     outcome: result.outcome,
     receiptId: result.receipt.receiptId,
+    ...(["literature.ingest", "attachments.create"].includes(
+      result.receipt.operation,
+    )
+      ? {
+          receipt: {
+            operation: result.receipt.operation,
+            operationId: result.receipt.operationId,
+          },
+        }
+      : {}),
     result: project(result.result as JsonObject),
   } as JsonValue;
   return {
@@ -1771,6 +1822,27 @@ async function runMutationPreflight(
     callId: context.callId,
   };
   let stage: PiPreparedStoredAttachment | undefined;
+  let acquiredFile:
+    | Awaited<ReturnType<typeof preparePiAcquiredAttachment>>
+    | undefined;
+  const acquisition = dependencies.acquisitionScope;
+  const finish = async (result: MutationExecutionResult<JsonObject>) => {
+    if (result.outcome === "committed" || result.outcome === "unchanged") {
+      acquiredFile?.consume();
+      if (spec.operation === "literature.ingest" && acquisition)
+        bindIngestedAcquisitionParent(
+          acquisition,
+          result.result.item as { ref: PortableItemRef; title: string },
+          args.paper as { landingUrl?: string; fields?: { url?: string } },
+        );
+    }
+    return finalizeMutation(
+      result,
+      spec.projectResult,
+      mutationContext,
+      dependencies,
+    );
+  };
   let cleanupPending = false;
   const cleanupPendingFailure = (): PiGatewayPreflight => ({
     status: "failed",
@@ -1791,7 +1863,17 @@ async function runMutationPreflight(
     if (overflow !== undefined) {
       return { status: "failed", code: "resource_limited", details: overflow };
     }
-    if (spec.files) {
+    if (args.fileId !== undefined) {
+      if (
+        spec.operation !== "attachments.create" ||
+        !acquisition ||
+        context.owner.kind !== "skill_run" ||
+        acquisition.ownerId !== context.owner.ownerId
+      )
+        throw new AcquisitionError("permission_denied", "task_grant_invalid");
+      acquiredFile = await preparePiAcquiredAttachment(acquisition, args);
+      stage = acquiredFile;
+    } else if (spec.files) {
       if (typeof workspace.prepareStoredAttachment !== "function") {
         return {
           status: "failed",
@@ -1847,8 +1929,10 @@ async function runMutationPreflight(
         ? {
             resources: {
               deferredStoredAttachment: {
-                prepare: async () =>
-                  (stage as PiPreparedStoredAttachment).prepared,
+                prepare: async () => {
+                  if (acquiredFile) requireAcquisitionGrant(acquisition);
+                  return (stage as PiPreparedStoredAttachment).prepared;
+                },
               },
               preparedFiles: stage.preparedFiles,
             },
@@ -1870,13 +1954,7 @@ async function runMutationPreflight(
             : "settled",
         admissionFacts: admissionFacts(spec, identity, args, undefined),
         domainOperation,
-        execute: async () =>
-          finalizeMutation(
-            prepared.result,
-            spec.projectResult,
-            mutationContext,
-            dependencies,
-          ),
+        execute: async () => finish(prepared.result),
         dispose: async () => undefined,
       };
     }
@@ -1912,18 +1990,35 @@ async function runMutationPreflight(
       domainPlanDigest: preview.domainPlanDigest,
       admissionFacts: facts,
       domainOperation,
-      execute: async (executeContext) =>
-        finalizeMutation(
-          await control.execute({
-            input: input as MutationRequestByOperation[MutationOperation],
-            scope,
-            prepared: prepared.prepared,
-            control: { signal: executeContext.signal },
-          }),
-          spec.projectResult,
-          mutationContext,
-          dependencies,
-        ),
+      execute: async (executeContext) => {
+        const revoked = acquiredFile
+          ? createCancellationController()
+          : undefined;
+        const cancel = () => revoked?.abort();
+        const unsubscribe = revoked
+          ? onAcquisitionGrantRevoked(acquisition!, cancel)
+          : undefined;
+        if (revoked) {
+          executeContext.signal.addEventListener("abort", cancel, {
+            once: true,
+          });
+          if (executeContext.signal.aborted) cancel();
+        }
+        try {
+          return await finish(
+            await control.execute({
+              input: input as MutationRequestByOperation[MutationOperation],
+              scope,
+              prepared: prepared.prepared,
+              control: { signal: revoked?.signal ?? executeContext.signal },
+            }),
+          );
+        } finally {
+          unsubscribe?.();
+          if (revoked)
+            executeContext.signal.removeEventListener("abort", cancel);
+        }
+      },
       dispose,
     };
   } catch (error) {
@@ -1958,8 +2053,16 @@ function mutationDefinition(
     deadlineCategory: spec.files ? "long-traversal" : "ordinary",
     classify: (value) => {
       const dryRun = (value as JsonObject | undefined)?.dryRun === true;
+      const downloadsPdf =
+        spec.operation === "literature.ingest" &&
+        !!((value as JsonObject | undefined)?.paper as JsonObject | undefined)
+          ?.pdfUrl;
       return {
-        effects: dryRun ? ["bounded-read"] : effects,
+        effects: dryRun
+          ? ["bounded-read"]
+          : downloadsPdf
+            ? [...effects, "external-egress", "local-network"]
+            : effects,
         authorizationKeys:
           dryRun || !spec.enhanced ? [] : [ENHANCED_AUTHORIZATION_KEY],
         resourceKeys: dryRun ? [] : resourceKeys(value),
@@ -1990,7 +2093,33 @@ export function createZoteroNativeMutationDefinitions(args: {
 }): readonly PiGatewayToolDefinition[] {
   const { broker, workspace, mutations } = args || {};
   if (!mutations) throw new Error("pi_zotero_mutation_dependencies_missing");
-  return NATIVE_MUTATION_SPECS.map((spec) =>
-    mutationDefinition(broker, workspace, mutations, spec),
-  );
+  return NATIVE_MUTATION_SPECS.map((spec) => {
+    if (
+      spec.operation === "attachments.create" &&
+      hasAcquisitionGrant(mutations.acquisitionScope)
+    ) {
+      const schema = cloneJson(spec.schema);
+      (schema.properties as SchemaObject).fileId = {
+        type: "string",
+        minLength: 1,
+        maxLength: 160,
+      };
+      schema.required = ["placement"];
+      schema.oneOf = [
+        { required: ["path"], not: { required: ["fileId"] } },
+        {
+          required: ["fileId"],
+          not: { required: ["path"] },
+          properties: {
+            placement: { properties: { kind: { const: "child" } } },
+          },
+        },
+      ];
+      return mutationDefinition(broker, workspace, mutations, {
+        ...spec,
+        schema,
+      });
+    }
+    return mutationDefinition(broker, workspace, mutations, spec);
+  });
 }

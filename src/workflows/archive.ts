@@ -1,13 +1,21 @@
 import { createStoreZipBytes } from "../modules/zipStore";
 import {
+  assertRuntimePathBudget,
+  copyRuntimeFile,
+  createRuntimeTemporarySiblingDirectory,
   ensureRuntimeDirectory,
   moveRuntimePath,
   readRuntimeBytes,
   removeRuntimePath,
-  resolveRuntimeTemporaryDirectory,
+  reserveRuntimeTemporaryDirectory,
+  runtimeTemporaryFilename,
+  setRuntimeFilePermissions,
   statRuntimePathStrict,
+  toRuntimeNativeFsPath,
   writeRuntimeBytes,
+  type RuntimeTemporaryDirectory,
 } from "../modules/runtimePersistence";
+import { getParentPath } from "../platform/path";
 import { joinPath, normalizeNativeLocalPath } from "../utils/path";
 import { resolveRuntimeZotero } from "../utils/runtimeBridge";
 import { sha256Hex } from "../utils/sha256";
@@ -18,6 +26,7 @@ import {
 import {
   assertWorkflowCallNotCanceled,
   createWorkflowHostError,
+  reportWorkflowCallProgress,
 } from "./workflowHostErrorContract";
 import type { WorkflowCallControl } from "./types";
 
@@ -87,15 +96,26 @@ type RuntimeZipWriter = {
     queue: boolean,
   ) => void;
   close: () => void;
+  processQueue: (
+    observer: {
+      onStartRequest(request: unknown): void;
+      onStopRequest(
+        request: unknown,
+        statusOrContext: unknown,
+        status?: number,
+      ): void;
+    },
+    context: null,
+  ) => void;
 };
 
 type RuntimeZipReader = {
   open: (file: unknown) => void;
+  getEntry: (name: string) => { realSize?: unknown } | null;
   findEntries: (pattern: string | null) => {
     hasMore: () => boolean;
     getNext: () => unknown;
   };
-  getEntry: (name: string) => { realSize: number };
   extract: (name: string, file: unknown) => void;
   close: () => void;
 };
@@ -227,7 +247,7 @@ function resolveRuntimeZoteroFileApi() {
 
 function resolveGeckoArchiveWriterRuntime() {
   const factory = resolveXpcFactory<RuntimeZipWriter>(
-    "@mozilla.org/libjar/zip-writer;1",
+    "@mozilla.org/zipwriter;1",
   );
   const interfaceId =
     resolveXpcInterface<RuntimeZipWriterInterface>("nsIZipWriter");
@@ -359,15 +379,6 @@ function validateEntries(entries: WorkflowArchiveEntryDto[]) {
   });
 }
 
-async function makeTempDir(prefix: string) {
-  const target = joinPath(
-    resolveRuntimeTemporaryDirectory(),
-    `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
-  await ensureRuntimeDirectory(target);
-  return target;
-}
-
 async function removePath(targetPath: string) {
   await removeRuntimePath(targetPath);
 }
@@ -419,6 +430,12 @@ async function measureValidatedEntries(
     totalEntries: 0,
     totalBytes: 0,
   };
+  reportWorkflowCallProgress(control, {
+    phase: "measure",
+    completed: 0,
+    total: entries.length,
+    unit: "items",
+  });
   for (const entry of entries) {
     assertWorkflowCallNotCanceled(control);
     if (entry.content.kind === "file") {
@@ -434,6 +451,12 @@ async function measureValidatedEntries(
         sha256: await hashBytes(bytes),
       });
     }
+    reportWorkflowCallProgress(control, {
+      phase: "measure",
+      completed: measurement.totalEntries,
+      total: entries.length,
+      unit: "items",
+    });
   }
   return measurement;
 }
@@ -459,13 +482,177 @@ async function moveLocalPath(sourcePath: string, targetPath: string) {
   await moveRuntimePath({ sourcePath, targetPath, overwrite: true });
 }
 
+function toArchiveBudgetError(error: unknown) {
+  const budget = error as {
+    code?: unknown;
+    details?: { limit?: unknown; observed?: unknown };
+  } | null;
+  if (
+    budget?.code !== "resource_limited" ||
+    typeof budget.details?.limit !== "number" ||
+    typeof budget.details?.observed !== "number"
+  ) {
+    return error;
+  }
+  // The Host contract exposes a single path resource without unit metadata.
+  return resourceLimited(
+    "path_length",
+    budget.details.limit,
+    budget.details.observed,
+  );
+}
+
+function assertArchivePathBudget(
+  path: string,
+  kind: "file" | "directory",
+  policy: "native" | "interop" = "interop",
+) {
+  try {
+    assertRuntimePathBudget(path, kind, policy);
+  } catch (error) {
+    throw toArchiveBudgetError(error);
+  }
+}
+
+type ArchiveTemporaryDirectoryRequest = {
+  category: string;
+  rootPath?: string;
+  relativePaths?: Array<{ path: string; kind?: "file" | "directory" }>;
+};
+
+async function reserveArchiveTemporaryDirectory(
+  args: ArchiveTemporaryDirectoryRequest,
+): Promise<RuntimeTemporaryDirectory> {
+  try {
+    return await reserveRuntimeTemporaryDirectory(args);
+  } catch (error) {
+    throw toArchiveBudgetError(error);
+  }
+}
+
+async function reserveArchiveTemporarySiblingDirectory(targetPath: string) {
+  try {
+    return await createRuntimeTemporarySiblingDirectory(targetPath);
+  } catch (error) {
+    throw toArchiveBudgetError(error);
+  }
+}
+
+function assertArchiveTargetBudget(targetPath: string) {
+  assertArchivePathBudget(targetPath, "file", "native");
+  const parent = getParentPath(targetPath);
+  if (parent) assertArchivePathBudget(parent, "directory", "native");
+}
+
+async function withZipTemporarySibling<T>(
+  targetPath: string,
+  work: (temporaryPath: string) => Promise<T>,
+): Promise<T> {
+  // The reservation creates the target parent directory and a short sibling.
+  const directory = await reserveArchiveTemporarySiblingDirectory(targetPath);
+  const temporaryPath = joinPath(directory, "data.zip");
+  let operationFailed = false;
+  let operationError: unknown;
+  let result: T | undefined;
+  try {
+    assertArchivePathBudget(temporaryPath, "file", "native");
+    result = await work(temporaryPath);
+  } catch (error) {
+    operationFailed = true;
+    operationError = error;
+  }
+  let cleanupFailed = false;
+  let cleanupError: unknown;
+  try {
+    await removePath(directory);
+  } catch (error) {
+    cleanupFailed = true;
+    cleanupError = error;
+  }
+  if (operationFailed) throw operationError;
+  if (cleanupFailed) throw cleanupError;
+  return result as T;
+}
+
+async function withArchiveTemporaryDirectory<T>(
+  args: ArchiveTemporaryDirectoryRequest,
+  work: (temporaryDirectory: string) => Promise<T>,
+): Promise<T> {
+  const directory = await reserveArchiveTemporaryDirectory(args);
+  let operationFailed = false;
+  let operationError: unknown;
+  let result: T | undefined;
+  try {
+    result = await work(directory.path);
+  } catch (error) {
+    operationFailed = true;
+    operationError = error;
+  }
+  let cleanupFailed = false;
+  let cleanupError: unknown;
+  try {
+    await directory.cleanup();
+  } catch (error) {
+    cleanupFailed = true;
+    cleanupError = error;
+  }
+  if (operationFailed) throw operationError;
+  if (cleanupFailed) throw cleanupError;
+  return result as T;
+}
+
+function canUseInteropPath(path: string, kind: "file" | "directory" = "file") {
+  try {
+    assertRuntimePathBudget(path, kind, "interop");
+    return true;
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "resource_limited"
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+export async function withCompatibleWorkflowZipSource<T>(
+  sourcePath: string,
+  control: WorkflowCallControl | undefined,
+  work: (compatiblePath: string) => Promise<T>,
+): Promise<T> {
+  const source = normalizeNativeLocalPath(sourcePath);
+  if (canUseInteropPath(source)) return work(source);
+  return withArchiveTemporaryDirectory(
+    {
+      category: "workflow-zip-source",
+      relativePaths: [{ path: "source.zip" }],
+    },
+    async (directory) => {
+      const compatiblePath = joinPath(directory, "source.zip");
+      assertWorkflowCallNotCanceled(control);
+      await copyRuntimeFile({ sourcePath: source, targetPath: compatiblePath });
+      return work(compatiblePath);
+    },
+  );
+}
+
 async function writeStoredZipAtomic(
   targetPath: string,
   entries: ValidatedArchiveEntry[],
+  measurement: WorkflowArchiveMeasureResultDto,
   control?: WorkflowCallControl,
 ) {
   const payloads: Array<{ name: string; bytes: Uint8Array }> = [];
   const files: Record<string, WorkflowArchiveFileIntegrityDto> = {};
+  reportWorkflowCallProgress(control, {
+    phase: "archive",
+    completed: 0,
+    total: entries.length,
+    unit: "items",
+  });
   for (const entry of entries) {
     assertWorkflowCallNotCanceled(control);
     const bytes =
@@ -477,61 +664,161 @@ async function writeStoredZipAtomic(
       sizeBytes: bytes.length,
       sha256: await hashBytes(bytes),
     };
+    reportWorkflowCallProgress(control, {
+      phase: "archive",
+      completed: payloads.length,
+      total: entries.length,
+      unit: "items",
+    });
   }
-  const temporary = `${targetPath}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  try {
+  return withZipTemporarySibling(targetPath, async (temporary) => {
     await writeLocalBytes(temporary, createStoreZipBytes(payloads));
+    assertWrittenMatchesMeasured(measurement, files);
+    assertWorkflowCallNotCanceled(control);
     await moveLocalPath(temporary, targetPath);
-  } catch (error) {
-    await removePath(temporary);
-    throw error;
-  }
-  return { files };
+    return { files };
+  });
+}
+
+async function processZipQueue(
+  writer: RuntimeZipWriter,
+  control?: WorkflowCallControl,
+) {
+  await new Promise<void>((resolve, reject) => {
+    writer.processQueue(
+      {
+        onStartRequest() {},
+        onStopRequest(_request, statusOrContext, legacyStatus) {
+          const status = legacyStatus ?? statusOrContext;
+          if (typeof status === "number" && status >>> 31 === 0) resolve();
+          else
+            reject(
+              createWorkflowHostError(
+                "execution_failed",
+                "Native archive write failed",
+                { phase: "write", recovery: "none" },
+              ),
+            );
+        },
+      },
+      null,
+    );
+  });
+  assertWorkflowCallNotCanceled(control);
 }
 
 async function writeZipInGecko(
   targetPath: string,
   entries: ValidatedArchiveEntry[],
   runtime: NonNullable<ReturnType<typeof resolveGeckoArchiveWriterRuntime>>,
+  measurement: WorkflowArchiveMeasureResultDto,
   control?: WorkflowCallControl,
 ) {
-  const temporary = `${targetPath}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const materializedRoot = await makeTempDir("zs-zip-entry");
-  const files: Record<string, WorkflowArchiveFileIntegrityDto> = {};
-  const writer = runtime.factory.createInstance(runtime.interfaceId);
-  try {
-    writer.open(runtime.file.pathToFile(temporary), 0x02 | 0x08 | 0x20);
-    for (let index = 0; index < entries.length; index += 1) {
-      assertWorkflowCallNotCanceled(control);
-      const entry = entries[index];
-      let sourcePath =
-        entry.content.kind === "file" ? entry.content.sourcePath : "";
-      if (!sourcePath) {
-        sourcePath = joinPath(materializedRoot, `${index}.bin`);
-        await writeLocalBytes(sourcePath, entryBytes(entry.content)!);
+  const normalizedSources = entries.map((entry) =>
+    entry.content.kind === "file"
+      ? normalizeNativeLocalPath(entry.content.sourcePath)
+      : "",
+  );
+  const temporaryNames = entries.map((entry, index) => {
+    const needsMaterialization = entry.content.kind !== "file";
+    const needsCompatibilityCopy =
+      entry.content.kind === "file" &&
+      !canUseInteropPath(normalizedSources[index]);
+    return needsMaterialization || needsCompatibilityCopy
+      ? runtimeTemporaryFilename(entry.name, index + 1)
+      : "";
+  });
+  return withArchiveTemporaryDirectory(
+    {
+      category: "workflow-archive-write",
+      rootPath: getParentPath(targetPath) || undefined,
+      relativePaths: [
+        { path: "data.zip" },
+        ...temporaryNames
+          .filter(Boolean)
+          .map((path) => ({ path, kind: "file" as const })),
+      ],
+    },
+    async (compatibilityRoot) => {
+      const inputPaths = normalizedSources.slice();
+      const files: Record<string, WorkflowArchiveFileIntegrityDto> = {};
+      const writer = runtime.factory.createInstance(runtime.interfaceId);
+      let closed = false;
+      try {
+        for (let index = 0; index < entries.length; index += 1) {
+          assertWorkflowCallNotCanceled(control);
+          const temporaryName = temporaryNames[index];
+          if (!temporaryName) continue;
+          const targetPath = joinPath(compatibilityRoot, temporaryName);
+          const entry = entries[index];
+          if (entry.content.kind === "file") {
+            await copyRuntimeFile({
+              sourcePath: normalizedSources[index],
+              targetPath,
+            });
+          } else {
+            await writeLocalBytes(targetPath, entryBytes(entry.content)!);
+          }
+          inputPaths[index] = targetPath;
+        }
+
+        const temporaryZip = joinPath(compatibilityRoot, "data.zip");
+        writer.open(
+          runtime.file.pathToFile(toRuntimeNativeFsPath(temporaryZip)),
+          0x04 | 0x08 | 0x20,
+        );
+        reportWorkflowCallProgress(control, {
+          phase: "archive",
+          completed: 0,
+          total: entries.length,
+          unit: "items",
+        });
+        for (let index = 0; index < entries.length; index += 1) {
+          assertWorkflowCallNotCanceled(control);
+          const entry = entries[index];
+          const sourcePath = inputPaths[index];
+          writer.addEntryFile(
+            entry.name,
+            runtime.interfaceId.COMPRESSION_DEFAULT,
+            runtime.file.pathToFile(toRuntimeNativeFsPath(sourcePath)),
+            true,
+          );
+          await processZipQueue(writer, control);
+          files[entry.name] = await measureLocalFile(
+            entry.content.kind === "file"
+              ? normalizedSources[index]
+              : sourcePath,
+          );
+          reportWorkflowCallProgress(control, {
+            phase: "archive",
+            completed: index + 1,
+            total: entries.length,
+            unit: "items",
+          });
+        }
+        writer.close();
+        closed = true;
+        assertWrittenMatchesMeasured(measurement, files);
+        assertWorkflowCallNotCanceled(control);
+        await withZipTemporarySibling(targetPath, async (temporary) => {
+          await copyRuntimeFile({
+            sourcePath: temporaryZip,
+            targetPath: temporary,
+          });
+          assertWorkflowCallNotCanceled(control);
+          await moveLocalPath(temporary, targetPath);
+        });
+        return { files };
+      } catch (error) {
+        try {
+          if (!closed) writer.close();
+        } catch {
+          // The writer may not have opened successfully.
+        }
+        throw error;
       }
-      files[entry.name] = await measureLocalFile(sourcePath);
-      writer.addEntryFile(
-        entry.name,
-        runtime.interfaceId.COMPRESSION_DEFAULT,
-        runtime.file.pathToFile(sourcePath),
-        false,
-      );
-    }
-    writer.close();
-    await moveLocalPath(temporary, targetPath);
-    return { files };
-  } catch (error) {
-    try {
-      writer.close();
-    } catch {
-      // The writer may not have opened successfully.
-    }
-    await removePath(temporary);
-    throw error;
-  } finally {
-    await removePath(materializedRoot);
-  }
+    },
+  );
 }
 
 function assertWrittenMatchesMeasured(
@@ -564,7 +851,14 @@ function assertWrittenMatchesMeasured(
   }
 }
 
-type ParsedStoredEntry = { name: string; bytes: Uint8Array };
+type ParsedZipEntry = {
+  name: string;
+  directory: boolean;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  bytes: Uint8Array;
+};
 
 function readU16(bytes: Uint8Array, offset: number) {
   return bytes[offset] | (bytes[offset + 1] << 8);
@@ -580,17 +874,20 @@ function readU32(bytes: Uint8Array, offset: number) {
   );
 }
 
-function parseStoredZip(
+function parseZipEntries(
   bytes: Uint8Array,
-  limits: ResolvedExtractionLimits,
-): ParsedStoredEntry[] {
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
+): ParsedZipEntry[] {
   let eocd = -1;
   for (
     let offset = bytes.length - 22;
     offset >= Math.max(0, bytes.length - 65557);
     offset -= 1
   ) {
-    if (readU32(bytes, offset) === 0x06054b50) {
+    if (
+      readU32(bytes, offset) === 0x06054b50 &&
+      offset + 22 + readU16(bytes, offset + 20) === bytes.length
+    ) {
       eocd = offset;
       break;
     }
@@ -606,12 +903,27 @@ function parseStoredZip(
     throw resourceLimited("entries", limits.entries, count);
   }
   let cursor = readU32(bytes, eocd + 16);
-  const decoder = new TextDecoder("utf-8");
+  const centralStart = cursor;
+  if (
+    readU16(bytes, eocd + 4) !== 0 ||
+    readU16(bytes, eocd + 6) !== 0 ||
+    readU16(bytes, eocd + 8) !== count ||
+    centralStart + readU32(bytes, eocd + 12) !== eocd
+  ) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP directory layout cannot be safely preflighted",
+    );
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   const seen = new Set<string>();
   const portableSeen = new Set<string>();
-  const entries: ParsedStoredEntry[] = [];
+  const entries: ParsedZipEntry[] = [];
   let totalBytes = 0;
   for (let index = 0; index < count; index += 1) {
+    if (cursor + 46 > bytes.length) {
+      throw invalidRequest("invalid_format", "Truncated ZIP central directory");
+    }
     if (readU32(bytes, cursor) !== 0x02014b50) {
       throw invalidRequest("invalid_format", "Invalid ZIP central directory");
     }
@@ -629,71 +941,171 @@ function parseStoredZip(
     const extraLength = readU16(bytes, cursor + 30);
     const commentLength = readU16(bytes, cursor + 32);
     const localOffset = readU32(bytes, cursor + 42);
-    const name = normalizeWorkflowArchiveEntryName(
-      decoder.decode(bytes.slice(cursor + 46, cursor + 46 + nameLength)),
-      limits.depth,
-    );
-    trackUniqueEntryName(seen, portableSeen, name);
-    if (method !== 0 || compressedSize !== uncompressedSize) {
+    const rawName = bytes.subarray(cursor + 46, cursor + 46 + nameLength);
+    if (cursor + 46 + nameLength + extraLength + commentLength > bytes.length) {
+      throw invalidRequest("invalid_format", "Truncated ZIP entry name");
+    }
+    if (
+      !(readU16(bytes, cursor + 8) & 0x0800) &&
+      rawName.some((byte) => byte >= 128)
+    ) {
       throw createWorkflowHostError(
         "unsupported_operation",
-        "Archive fallback supports stored ZIP entries only",
+        "ZIP filename encoding cannot be safely preflighted",
         { memberOrOperation: "archive.withExtractedZip" },
       );
     }
+    const decodedName = decoder.decode(rawName);
+    const directory = decodedName.endsWith("/");
+    const portableName = directory ? decodedName.slice(0, -1) : decodedName;
+    const name = normalizeWorkflowArchiveEntryName(
+      portableName,
+      limits.depth,
+    );
+    if (
+      portableName !== name ||
+      ((readU32(bytes, cursor + 38) >>> 16) & 0xf000) === 0xa000
+    ) {
+      throw invalidRequest(
+        "unsafe_path",
+        "ZIP member does not have a canonical file destination",
+        "name",
+      );
+    }
+    trackUniqueEntryName(seen, portableSeen, name);
     if (readU32(bytes, localOffset) !== 0x04034b50) {
       throw invalidRequest("invalid_format", "Invalid ZIP local entry");
     }
     const localNameLength = readU16(bytes, localOffset + 26);
     const localExtraLength = readU16(bytes, localOffset + 28);
     const dataStart = localOffset + 30 + localNameLength + localExtraLength;
-    const dataEnd = dataStart + uncompressedSize;
-    if (dataEnd > bytes.length) {
+    const dataEnd = dataStart + compressedSize;
+    if (
+      dataEnd > centralStart ||
+      localOffset + 30 > centralStart ||
+      readU16(bytes, localOffset + 8) !== method ||
+      ((readU16(bytes, localOffset + 6) ^ readU16(bytes, cursor + 8)) &
+        0x0800) !==
+        0
+    ) {
       throw invalidRequest("invalid_format", "Truncated ZIP entry");
     }
-    entries.push({ name, bytes: bytes.slice(dataStart, dataEnd) });
+    if (
+      localNameLength !== rawName.length ||
+      rawName.some((byte, index) => byte !== bytes[localOffset + 30 + index])
+    ) {
+      throw invalidRequest(
+        "invalid_format",
+        "ZIP local and central names differ",
+      );
+    }
+    entries.push({
+      name,
+      directory,
+      method,
+      compressedSize,
+      uncompressedSize,
+      bytes: bytes.subarray(dataStart, dataEnd),
+    });
     cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  if (cursor !== eocd) {
+    throw invalidRequest(
+      "invalid_format",
+      "ZIP directory size does not match its entries",
+    );
   }
   return entries;
 }
 
-async function extractStoredZip(
+type ArchiveExtractionInspection = {
+  files: string[];
+  relativePaths: Array<{ path: string; kind: "file" | "directory" }>;
+};
+
+type StoredZipInspection = ArchiveExtractionInspection & {
+  entries: ParsedZipEntry[];
+};
+
+export async function readWorkflowZipEntryNames(
   sourcePath: string,
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
+): Promise<string[]> {
+  // ZIP parsing reads the whole source into memory, so reject an oversized
+  // container before allocation. Parsed entry totals are bounded separately.
+  const source = await statRuntimePathStrict(sourcePath);
+  if (source.size > limits.totalBytes) {
+    throw resourceLimited("bytes", limits.totalBytes, source.size);
+  }
+  return parseZipEntries(await readLocalBytes(sourcePath), limits).map(
+    (entry) => entry.name + (entry.directory ? "/" : ""),
+  );
+}
+
+async function inspectStoredZip(
+  sourcePath: string,
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
+): Promise<StoredZipInspection> {
+  const source = await statRuntimePathStrict(sourcePath);
+  if (source.size > limits.totalBytes) {
+    throw resourceLimited("bytes", limits.totalBytes, source.size);
+  }
+  const entries = parseZipEntries(await readLocalBytes(sourcePath), limits);
+  for (const entry of entries) {
+    if (entry.method !== 0 || entry.compressedSize !== entry.uncompressedSize) {
+      throw createWorkflowHostError(
+        "unsupported_operation",
+        "Archive fallback supports stored ZIP entries only",
+        { memberOrOperation: "archive.withExtractedZip" },
+      );
+    }
+  }
+  return {
+    entries,
+    files: entries
+      .filter((entry) => !entry.directory)
+      .map((entry) => entry.name),
+    relativePaths: entries.map((entry) => ({
+      path: entry.name,
+      kind: entry.directory ? "directory" : "file",
+    })),
+  };
+}
+
+async function extractStoredZip(
+  inspection: StoredZipInspection,
   rootPath: string,
   control?: WorkflowCallControl,
-  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
 ) {
-  // A stored ZIP is read whole into memory, so bound the raw file against the
-  // same total before reading it. A stored file cannot be smaller than its
-  // uncompressed total, so this preserves the parsed-header bound.
-  const source = await statRuntimePathStrict(sourcePath);
-  if (source.size > limits.totalBytes)
-    throw resourceLimited("bytes", limits.totalBytes, source.size);
-  const entries = parseStoredZip(await readLocalBytes(sourcePath), limits);
-  for (const entry of entries) {
+  for (const entry of inspection.entries) {
     assertWorkflowCallNotCanceled(control);
     const target = joinPath(rootPath, ...entry.name.split("/"));
+    if (entry.directory) {
+      await ensureDirectory(target);
+      continue;
+    }
     const parent = dirname(target.replace(/\\/g, "/"));
     if (parent) await ensureDirectory(parent);
     await writeLocalBytes(target, entry.bytes);
   }
-  return entries.map((entry) => entry.name);
+  return inspection.files;
 }
 
-async function extractInGecko(
+async function inspectGeckoZip(
   sourcePath: string,
-  rootPath: string,
   runtime: NonNullable<ReturnType<typeof resolveGeckoArchiveReaderRuntime>>,
   control?: WorkflowCallControl,
   limits: ResolvedExtractionLimits = resolveExtractionLimits(),
-) {
+): Promise<ArchiveExtractionInspection> {
   const reader = runtime.factory.createInstance(runtime.interfaceId);
-  reader.open(runtime.file.pathToFile(sourcePath));
+  reader.open(runtime.file.pathToFile(toRuntimeNativeFsPath(sourcePath)));
   try {
-    const rawNames: string[] = [];
+    const files: string[] = [];
+    const relativePaths: ArchiveExtractionInspection["relativePaths"] = [];
     const names = reader.findEntries(null);
     let enumerated = 0;
     while (names.hasMore()) {
+      assertWorkflowCallNotCanceled(control);
       if (++enumerated > limits.entries)
         throw resourceLimited("entries", limits.entries, enumerated);
       const raw = names.getNext();
@@ -702,46 +1114,84 @@ async function extractInGecko(
           ? (raw as { data?: unknown }).data
           : raw;
       const name = String(typeof raw === "string" ? raw : data || raw);
-      if (!name || name.endsWith("/")) continue;
-      rawNames.push(normalizeWorkflowArchiveEntryName(name, limits.depth));
+      if (!name) continue;
+      if (name.length > limits.entryNameLength) {
+        throw resourceLimited(
+          "path_length",
+          limits.entryNameLength,
+          name.length,
+        );
+      }
+      const directory = name.endsWith("/");
+      const normalized = normalizeWorkflowArchiveEntryName(
+        directory ? name.slice(0, -1) : name,
+        limits.depth,
+      );
+      relativePaths.push({
+        path: normalized,
+        kind: directory ? "directory" : "file",
+      });
+      if (!directory) files.push(normalized);
     }
     const seen = new Set<string>();
     const portableSeen = new Set<string>();
-    for (const name of rawNames) {
-      trackUniqueEntryName(seen, portableSeen, name);
-    }
-    if (rawNames.length > limits.entries) {
-      throw resourceLimited("entries", limits.entries, rawNames.length);
-    }
-    // Validate every declared size before extracting any entry.
-    let preflightBytes = 0;
-    for (const name of rawNames) {
-      const realSize = reader.getEntry(name).realSize;
-      if (!Number.isSafeInteger(realSize) || realSize < 0)
-        throw invalidRequest("invalid_format", "Archive entry size is invalid");
-      if (realSize > limits.entryBytes)
-        throw resourceLimited("bytes", limits.entryBytes, realSize);
-      preflightBytes += realSize;
-      if (preflightBytes > limits.totalBytes)
-        throw resourceLimited("bytes", limits.totalBytes, preflightBytes);
-    }
+    for (const entry of relativePaths)
+      trackUniqueEntryName(seen, portableSeen, entry.path);
     let totalBytes = 0;
-    for (const name of rawNames) {
+    for (const name of files) {
+      assertWorkflowCallNotCanceled(control);
+      const entryBytes = Number(reader.getEntry(name)?.realSize);
+      if (!Number.isSafeInteger(entryBytes) || entryBytes < 0) {
+        throw invalidRequest("invalid_format", "Archive entry size is invalid");
+      }
+      if (entryBytes > limits.entryBytes) {
+        throw resourceLimited("bytes", limits.entryBytes, entryBytes);
+      }
+      totalBytes += entryBytes;
+      if (totalBytes > limits.totalBytes) {
+        throw resourceLimited("bytes", limits.totalBytes, totalBytes);
+      }
+    }
+    return { files, relativePaths };
+  } finally {
+    reader.close();
+  }
+}
+
+async function extractInGecko(
+  sourcePath: string,
+  rootPath: string,
+  fileNames: string[],
+  runtime: NonNullable<ReturnType<typeof resolveGeckoArchiveReaderRuntime>>,
+  control?: WorkflowCallControl,
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
+) {
+  const reader = runtime.factory.createInstance(runtime.interfaceId);
+  reader.open(runtime.file.pathToFile(toRuntimeNativeFsPath(sourcePath)));
+  try {
+    let totalBytes = 0;
+    for (const name of fileNames) {
       assertWorkflowCallNotCanceled(control);
       const target = joinPath(rootPath, ...name.split("/"));
       const parent = dirname(target.replace(/\\/g, "/"));
       if (parent) await ensureDirectory(parent);
-      reader.extract(name, runtime.file.pathToFile(target));
+      reader.extract(
+        name,
+        runtime.file.pathToFile(toRuntimeNativeFsPath(target)),
+      );
+      assertWorkflowCallNotCanceled(control);
+      // Archive permissions must not make owned temporary copies undeletable on Windows.
+      await setRuntimeFilePermissions(target, 0o600);
       const stat = await measureLocalFile(target);
       if (stat.sizeBytes > limits.entryBytes) {
-        throw resourceLimited("bytes", limits.entryBytes);
+        throw resourceLimited("bytes", limits.entryBytes, stat.sizeBytes);
       }
       totalBytes += stat.sizeBytes;
       if (totalBytes > limits.totalBytes) {
-        throw resourceLimited("bytes", limits.totalBytes);
+        throw resourceLimited("bytes", limits.totalBytes, totalBytes);
       }
     }
-    return rawNames;
+    return fileNames;
   } finally {
     reader.close();
   }
@@ -767,14 +1217,26 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
         );
       }
       const entries = validateEntries(input?.entries || []);
-      const measurement = await measureValidatedEntries(entries, control);
+      assertArchiveTargetBudget(targetPath);
       const geckoRuntime = resolveGeckoArchiveWriterRuntime();
+      if (!geckoRuntime && !(globalThis as { process?: unknown }).process) {
+        throw createWorkflowHostError(
+          "unavailable",
+          "Native archive writer is unavailable",
+          { reason: "capability" },
+        );
+      }
+      const measurement = await measureValidatedEntries(entries, control);
       const written = geckoRuntime
-        ? writeZipInGecko(targetPath, entries, geckoRuntime, control)
-        : writeStoredZipAtomic(targetPath, entries, control);
-      const result = await written;
-      assertWrittenMatchesMeasured(measurement, result.files);
-      assertWorkflowCallNotCanceled(control);
+        ? writeZipInGecko(
+            targetPath,
+            entries,
+            geckoRuntime,
+            measurement,
+            control,
+          )
+        : writeStoredZipAtomic(targetPath, entries, measurement, control);
+      await written;
       return { ...measurement, targetPath };
     },
     async withExtractedZip<T>(
@@ -798,118 +1260,135 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
           "sourcePath",
         );
       }
-      const rootPath = await makeTempDir("zs-workflow-archive");
       const limits = resolveExtractionLimits(input?.limits);
-      let active = true;
-      let operationFailed = false;
-      let operationError: unknown;
-      let result: T | undefined;
-      try {
-        const geckoRuntime = resolveGeckoArchiveReaderRuntime();
-        const entries = geckoRuntime
-          ? await extractInGecko(
-              sourcePath,
-              rootPath,
-              geckoRuntime,
-              control,
-              limits,
-            )
-          : await extractStoredZip(sourcePath, rootPath, control, limits);
-        if (entries.length > limits.entries) {
-          throw resourceLimited("entries", limits.entries, entries.length);
-        }
-        const requireActive = () => {
-          if (!active) {
-            throw invalidRequest(
-              "invalid_value",
-              "Extracted archive scope has ended",
-            );
-          }
-        };
-        const resolvePath = (entryName: string) => {
-          requireActive();
-          return joinPath(
-            rootPath,
-            ...normalizeWorkflowArchiveEntryName(entryName, limits.depth).split(
-              "/",
-            ),
+      return withCompatibleWorkflowZipSource(
+        sourcePath,
+        control,
+        async (compatibleSourcePath) => {
+          const geckoRuntime = resolveGeckoArchiveReaderRuntime();
+          const inspection = geckoRuntime
+            ? await inspectGeckoZip(
+                compatibleSourcePath,
+                geckoRuntime,
+                control,
+                limits,
+              )
+            : await inspectStoredZip(compatibleSourcePath, limits);
+          return withArchiveTemporaryDirectory(
+            {
+              category: "workflow-archive-extract",
+              relativePaths: inspection.relativePaths,
+            },
+            async (rootPath) => {
+              assertWorkflowCallNotCanceled(control);
+              const entries = geckoRuntime
+                ? await extractInGecko(
+                    compatibleSourcePath,
+                    rootPath,
+                    inspection.files,
+                    geckoRuntime,
+                    control,
+                    limits,
+                  )
+                : await extractStoredZip(
+                    inspection as StoredZipInspection,
+                    rootPath,
+                    control,
+                  );
+              if (entries.length > limits.entries) {
+                throw resourceLimited("entries", limits.entries, entries.length);
+              }
+              let active = true;
+              try {
+                const requireActive = () => {
+                  if (!active) {
+                    throw invalidRequest(
+                      "invalid_value",
+                      "Extracted archive scope has ended",
+                    );
+                  }
+                };
+                const resolvePath = (entryName: string) => {
+                  requireActive();
+                  return joinPath(
+                    rootPath,
+                     ...normalizeWorkflowArchiveEntryName(
+                       entryName,
+                       limits.depth,
+                     ).split("/"),
+                  );
+                };
+                const entrySet = new Set(entries);
+                const measureEntries = async (entryNamesInput: string[]) => {
+                  requireActive();
+                  const entryNames = (entryNamesInput || []).map(
+                     (entryName) =>
+                       normalizeWorkflowArchiveEntryName(
+                         entryName,
+                         limits.depth,
+                       ),
+                  );
+                  if (new Set(entryNames).size !== entryNames.length) {
+                    throw invalidRequest(
+                      "duplicate_value",
+                      "Duplicate extracted archive measurement entry",
+                    );
+                  }
+                  const measurement: WorkflowArchiveMeasureResultDto = {
+                    files: {},
+                    totalEntries: 0,
+                    totalBytes: 0,
+                  };
+                  for (const entryName of entryNames) {
+                    assertWorkflowCallNotCanceled(control);
+                    if (!entrySet.has(entryName)) {
+                      throw createWorkflowHostError(
+                        "not_found",
+                        "Extracted archive measurement entry is unavailable",
+                        { kind: "archive_entry" },
+                      );
+                    }
+                    addMeasuredFile(
+                      measurement,
+                      entryName,
+                      await measureLocalFile(resolvePath(entryName)),
+                    );
+                  }
+                  return measurement;
+                };
+                const scopedArchive: WorkflowExtractedArchive = {
+                  get rootPath() {
+                    requireActive();
+                    return rootPath;
+                  },
+                  entries: [...entries],
+                  resolvePath,
+                  readText: async (entryName) => {
+                    requireActive();
+                    assertWorkflowCallNotCanceled(control);
+                    return new TextDecoder("utf-8").decode(
+                      await readLocalBytes(resolvePath(entryName)),
+                    );
+                  },
+                  readBytes: async (entryName) => {
+                    requireActive();
+                    assertWorkflowCallNotCanceled(control);
+                    return readLocalBytes(resolvePath(entryName));
+                  },
+                  measureEntries,
+                };
+                const result = await callback(scopedArchive);
+                // The native extract and callback are not interruptible; a canceled
+                // run must not publish a late success result.
+                assertWorkflowCallNotCanceled(control);
+                return result;
+              } finally {
+                active = false;
+              }
+            },
           );
-        };
-        const entrySet = new Set(entries);
-        const measureEntries = async (entryNamesInput: string[]) => {
-          requireActive();
-          const entryNames = (entryNamesInput || []).map((entryName) =>
-            normalizeWorkflowArchiveEntryName(entryName, limits.depth),
-          );
-          if (new Set(entryNames).size !== entryNames.length) {
-            throw invalidRequest(
-              "duplicate_value",
-              "Duplicate extracted archive measurement entry",
-            );
-          }
-          const measurement: WorkflowArchiveMeasureResultDto = {
-            files: {},
-            totalEntries: 0,
-            totalBytes: 0,
-          };
-          for (const entryName of entryNames) {
-            assertWorkflowCallNotCanceled(control);
-            if (!entrySet.has(entryName)) {
-              throw createWorkflowHostError(
-                "not_found",
-                "Extracted archive measurement entry is unavailable",
-                { kind: "archive_entry" },
-              );
-            }
-            addMeasuredFile(
-              measurement,
-              entryName,
-              await measureLocalFile(resolvePath(entryName)),
-            );
-          }
-          return measurement;
-        };
-        const scopedArchive: WorkflowExtractedArchive = {
-          get rootPath() {
-            requireActive();
-            return rootPath;
-          },
-          entries: [...entries],
-          resolvePath,
-          readText: async (entryName) => {
-            requireActive();
-            assertWorkflowCallNotCanceled(control);
-            return new TextDecoder("utf-8").decode(
-              await readLocalBytes(resolvePath(entryName)),
-            );
-          },
-          readBytes: async (entryName) => {
-            requireActive();
-            assertWorkflowCallNotCanceled(control);
-            return readLocalBytes(resolvePath(entryName));
-          },
-          measureEntries,
-        };
-        result = await callback(scopedArchive);
-        // The native extract and callback are not interruptible; a canceled
-        // run must not publish a late success result.
-        assertWorkflowCallNotCanceled(control);
-      } catch (error) {
-        operationFailed = true;
-        operationError = error;
-      }
-      active = false;
-      let cleanupFailed = false;
-      let cleanupError: unknown;
-      try {
-        await removePath(rootPath);
-      } catch (error) {
-        cleanupFailed = true;
-        cleanupError = error;
-      }
-      if (operationFailed) throw operationError;
-      if (cleanupFailed) throw cleanupError;
-      return result as T;
+        },
+      );
     },
   };
 }

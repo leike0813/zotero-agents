@@ -27,6 +27,16 @@ The system SHALL expose exactly six semantic operations for managed note content
 - **THEN** the operation SHALL fail with a stable type-conflict error
 - **AND** it SHALL not change the note, move it, or silently convert it.
 
+#### Scenario: An illustrated managed write exceeds the ordinary-note input limit
+- **WHEN** a trusted parent-set write supplies managed content above 50,000 characters with matched image slots and bindings
+- **THEN** validation SHALL use the managed content, payload, and envelope byte budget instead of the ordinary-note character limit
+- **AND** the write SHALL commit when the final planned content stays within that budget.
+
+#### Scenario: An illustrated managed write exceeds the managed budget
+- **WHEN** the final planned content, payload, or envelope exceeds the managed-note budget
+- **THEN** the write SHALL fail with `resource_limited` before native mutation
+- **AND** the existing managed note SHALL remain unchanged.
+
 ### Requirement: Ordinary notes SHALL be protected from managed semantic writes
 
 Managed operations SHALL reject ordinary notes, and ordinary `notes.updateContent` SHALL reject managed notes. Ordinary note creation SHALL reject reserved managed markers or anchors. Corrupt or ambiguous managed content SHALL fail closed instead of being treated as an ordinary note.
@@ -156,6 +166,27 @@ The Synthesis Application SHALL receive complete canonical Source Reference arti
 - **THEN** the source artifact and its evidence SHALL remain unchanged
 - **AND** no alternate persisted DTO SHALL become a second source of truth.
 
+#### Scenario: Bundle transfer reads notes with complete canonical facts
+- **WHEN** a research bundle materializes a paper with multiple notes and images
+- **THEN** it SHALL stage notes and their images in note order
+- **AND** the transfer SHALL preserve canonical payload, provenance, visible HTML, image data, and tags without requiring derived public detail Markdown.
+
+#### Scenario: Public detail remains bounded during bundle transfer
+- **WHEN** a managed note is transferred successfully but its enriched public detail would exceed 1 MiB
+- **THEN** the private transfer SHALL still return its canonical facts
+- **AND** public `getNoteDetail` SHALL retain its existing 1 MiB bound.
+
+#### Scenario: Research bundle staging fails
+- **WHEN** a note or image stage fails during strict research bundle materialization
+- **THEN** no later sibling stage SHALL start
+- **AND** cleanup SHALL run before the original error is returned
+- **AND** a cleanup failure SHALL be recorded as a separate diagnostic without replacing that error.
+
+#### Scenario: Partial research bundle staging fails locally
+- **WHEN** record_partial materialization encounters an unreadable note or image
+- **THEN** later siblings SHALL continue and successful resources SHALL remain available
+- **AND** the failed unit SHALL be diagnosed with its source identity.
+
 ### Requirement: Stored Literature Score compatibility SHALL remain internal
 
 Stored Literature Score reads SHALL accept the bare canonical artifact and the exact historical four-field storage envelope emitted by the former workflow, normalize both to the same canonical payload, and SHALL NOT widen the external producer or import contract.
@@ -170,14 +201,28 @@ Stored Literature Score reads SHALL accept the bare canonical artifact and the e
 - **THEN** strict canonical validation SHALL reject it
 - **AND** stored-read compatibility SHALL NOT become an alternate public score schema.
 
+### Requirement: Literature Score versions SHALL retain their producer semantics
+
+Score writes and reads SHALL accept strict native v1 and v2 artifacts. Version v1 SHALL retain its paper type; version v2 SHALL retain its literature classification. Unknown versions, cross-version fields, and invalid classifications SHALL fail canonical validation.
+
+#### Scenario: A classified score is stored
+- **WHEN** a valid v2 score is applied
+- **THEN** its managed logical schema SHALL be `literature_score.v2`
+- **AND** the readable body SHALL display the producer classification and the artifact's six dimensions
+- **AND** existing v1 scores SHALL remain readable and importable without being rewritten or assigned a profile.
+
 ### Requirement: Managed singleton discovery SHALL be kind-scoped
 
-Managed singleton discovery SHALL be scoped to the requested managed kind. A different known managed kind SHALL not be parsed as a dependency, while unknown, conflicting, or same-kind content SHALL continue to fail closed.
+Managed singleton discovery SHALL be scoped to the requested managed kind. Ordinary singleton writes SHALL fail closed on unknown, conflicting, or invalid same-kind content. Canonical dependency and evidence lookups SHALL consider only successfully validated artifacts and SHALL report a conflict when multiple valid singleton matches remain.
 
 #### Scenario: An unrelated managed sibling is damaged
 - **WHEN** a caller discovers References or Citation and another child note is explicitly marked as a different managed kind but has an invalid or unreadable payload
 - **THEN** discovery SHALL ignore that sibling for the requested kind
-- **AND** direct discovery or reading of the damaged sibling SHALL still return its own typed diagnostic.
+- **AND** directly reading the damaged sibling SHALL still return its typed diagnostic.
+
+#### Scenario: A verified replacement and an invalid predecessor remain visible
+- **WHEN** lookup finds a verified canonical artifact alongside a same-kind predecessor with a typed artifact rejection
+- **THEN** canonical dependency and evidence lookups SHALL return the valid artifact.
 
 ### Requirement: References and Citation writes SHALL preserve paired semantic behavior within managed-note limits
 
@@ -203,3 +248,91 @@ An opted-in trusted Citation write MAY compact snippet text to fit the existing 
 #### Scenario: Direct Citation upsert is oversized
 - **WHEN** a direct strict Citation upsert exceeds a managed-note limit
 - **THEN** it SHALL fail without automatic compaction.
+
+### Requirement: Managed replacement SHALL retain omitted auxiliary payloads
+
+Trusted in-place managed parent-set updates SHALL retain valid auxiliary payloads that the request does not explicitly replace, including their readable anchors. Explicit replacement of an auxiliary type SHALL take precedence. Migration SHALL follow its declared conversion plan. Regeneration that creates a new note SHALL preserve the predecessor's attachments and auxiliary data with the predecessor.
+
+#### Scenario: Digest update omits matching metadata
+- **WHEN** a digest with matching metadata is updated without new matching metadata
+- **THEN** the updated note SHALL retain the existing metadata value and a valid anchor
+- **AND** subsequent bundle export SHALL include that metadata.
+
+#### Scenario: Digest update supplies replacement metadata
+- **WHEN** a digest update supplies a new value for an existing auxiliary payload type
+- **THEN** exactly the new value SHALL be retained for that type.
+
+#### Scenario: Regeneration replaces an invalid artifact with a new note
+
+- **WHEN** a regenerated canonical note receives a new note key
+- **THEN** the predecessor's attachments and auxiliary data SHALL remain associated with the predecessor.
+
+### Requirement: Private transfer SHALL preserve intact auxiliary data with missing anchors
+
+Private bundle transfer SHALL preserve unique, owned, semantically valid main and auxiliary payloads with absent or stale anchors, independently of HTML markers. It SHALL repair only the detached export copy and report recovery. Public semantic reads and writes SHALL retain validation of actual stored data. Invalid or ambiguous payloads SHALL never be selected as valid managed content.
+
+#### Scenario: An intact auxiliary attachment has lost its anchor
+- **WHEN** one valid owned main or auxiliary payload has an absent or stale anchor, including a note without a managed marker
+- **THEN** export SHALL preserve its complete value and restore its association in the export copy
+- **AND** import SHALL restore its readable association without export changing the source note.
+
+#### Scenario: The auxiliary attachment is ambiguous or damaged
+- **WHEN** an auxiliary payload has multiple candidates or malformed content during a partial export
+- **THEN** transfer SHALL retain valid main data and readable body and images
+- **AND** raw problem material SHALL be retained separately with a diagnostic instead of being selected as valid semantics.
+
+### Requirement: Bundle export SHALL isolate local failures and preserve recovery material
+
+Partial export SHALL isolate payload, image, note, attachment and paper failures, preserving healthy later units. Issues SHALL identify stage, source identities, payload type where known, error code and outcome. Recovery material and a report SHALL be covered by the bundle integrity inventory and excluded from normal managed import.
+
+#### Scenario: A middle paper cannot be read
+- **WHEN** a good, unreadable, good paper sequence is exported
+- **THEN** both good papers SHALL retain their own metadata and content
+- **AND** progress SHALL count every processed paper and the report SHALL identify the failed paper.
+
+#### Scenario: A main payload is invalid
+- **WHEN** main semantics cannot be validated
+- **THEN** readable body and raw attachments SHALL enter recovery while sibling notes, images and paper attachments continue
+- **AND** recovery SHALL not masquerade as a valid managed note during import.
+
+#### Scenario: Export outcome reflects delivered material
+- **WHEN** export finishes with only complete anchor recoveries
+- **THEN** outcome SHALL be completed
+- **AND** skipped or recovery-only material SHALL instead produce partial with issue count and report location.
+
+#### Scenario: Every paper lacks basic data
+- **WHEN** no requested paper can provide its basic metadata
+- **THEN** export SHALL fail with its issue summary without creating an empty package or replacing the old target.
+
+#### Scenario: Task-wide failure occurs
+- **WHEN** cancellation, task timeout, host shutdown, destination write failure or global resource exhaustion occurs
+- **THEN** export SHALL terminate, release its resources and preserve the old target.
+
+#### Scenario: Strict caller does not opt into continuation
+- **WHEN** failurePolicy is omitted or fail_fast
+- **THEN** a local read failure SHALL retain the existing fail-fast behavior and cleanup contract.
+
+### Requirement: Literature Analysis SHALL verify regeneration before retiring an invalid artifact
+
+The Workflow-local Literature Analysis parent-set operation SHALL allow regeneration when a requested kind has a uniquely identifiable invalid artifact and lacks a valid singleton. The Broker SHALL revalidate the target and verify the new canonical artifact under the existing parent-set operation before moving the predecessor to Zotero Trash.
+
+#### Scenario: A migration left an invalid References note
+
+- **WHEN** Literature Analysis writes a valid replacement for the uniquely identified invalid note
+- **THEN** it SHALL create and verify a new canonical note with a new key before moving the predecessor to Trash
+- **AND** the predecessor SHALL remain recoverable with its attachments.
+
+#### Scenario: Replacement admission is ambiguous or the target has changed
+
+- **WHEN** more than one same-kind invalid target can be identified or a prepared target changes before commit
+- **THEN** the operation SHALL report a conflict before mutation and preserve the original notes.
+
+#### Scenario: The new artifact cannot be written or verified
+
+- **WHEN** the replacement write or its canonical verification fails
+- **THEN** the predecessor SHALL remain in its original state and compensation SHALL follow the parent-set authority.
+
+#### Scenario: Retirement fails after canonical verification
+
+- **WHEN** the replacement has passed verification and retiring the predecessor fails
+- **THEN** the verified new artifact SHALL remain readable and the operation SHALL settle as `repair_required`.

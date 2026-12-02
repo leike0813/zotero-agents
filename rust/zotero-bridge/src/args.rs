@@ -92,6 +92,9 @@ pub enum Command {
     #[command(about = "Perform canonical Zotero navigation")]
     Navigation(NavigationArgs),
 
+    #[command(about = "Inspect and control task-owned browser acquisition")]
+    Acquisition(AcquisitionArgs),
+
     #[command(about = "Read Synthesis topics, graph, indexes, artifacts, and insights")]
     Synthesis(SynthesisArgs),
 
@@ -309,6 +312,31 @@ pub enum NavigationCommand {
 #[derive(Debug, Clone, Args)]
 pub struct NavigationInputArgs {
     #[arg(long, value_name = "JSON_OR_FILE", help = "Navigation input JSON")]
+    pub input: Option<String>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct AcquisitionArgs {
+    #[command(subcommand)]
+    pub command: AcquisitionCommand,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum AcquisitionCommand {
+    Profiles(AcquisitionInputArgs),
+    Open(AcquisitionInputArgs),
+    Observe(AcquisitionInputArgs),
+    Navigate(AcquisitionInputArgs),
+    Activate(AcquisitionInputArgs),
+    Download(AcquisitionInputArgs),
+    GetDownload(AcquisitionInputArgs),
+    CancelDownload(AcquisitionInputArgs),
+    Release(AcquisitionInputArgs),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct AcquisitionInputArgs {
+    #[arg(long, value_name = "JSON_OR_FILE", help = "Acquisition input JSON")]
     pub input: Option<String>,
 }
 
@@ -702,6 +730,18 @@ pub struct EvidenceArgs {
 pub enum EvidenceCommand {
     #[command(about = "Search metadata, full-text, and analysis evidence")]
     Search(EvidenceSearchArgs),
+
+    #[command(
+        about = "Search the published vector index for citable semantic evidence",
+        long_about = "Call Zotero capability synthesis.search_semantic_evidence. --query is the JSON request container for the semantic evidence search and is forwarded without field translation. It requires a non-empty query of at most 4096 UTF-16 code units, optionally targets papers or topics, and accepts a limit of at most 12."
+    )]
+    SemanticSearch(SemanticEvidenceSearchArgs),
+
+    #[command(
+        about = "Read neighbouring fragments of one verified semantic evidence hit",
+        long_about = "Call Zotero capability synthesis.read_semantic_context. --query is the JSON request container that carries the evidenceRef returned by a semantic evidence search and is forwarded without field translation. A stale reference returns a structured reason instead of another source."
+    )]
+    Context(SemanticEvidenceContextArgs),
 }
 
 #[derive(Debug, Clone, Args)]
@@ -712,6 +752,30 @@ pub struct EvidenceSearchArgs {
         value_name = "JSON_OR_FILE",
         required = true,
         help = "Evidence search request as inline JSON, a file path, @file, or '-' for stdin"
+    )]
+    pub query: String,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct SemanticEvidenceSearchArgs {
+    #[arg(
+        long,
+        alias = "input",
+        value_name = "JSON_OR_FILE",
+        required = true,
+        help = "Semantic evidence search request as inline JSON, a file path, @file, or '-' for stdin"
+    )]
+    pub query: String,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct SemanticEvidenceContextArgs {
+    #[arg(
+        long,
+        alias = "input",
+        value_name = "JSON_OR_FILE",
+        required = true,
+        help = "Semantic evidence context request as inline JSON, a file path, @file, or '-' for stdin"
     )]
     pub query: String,
 }
@@ -1105,6 +1169,8 @@ pub enum MutationCommand {
 #[derive(Debug, Clone, Args)]
 pub struct MutationGetOperationArgs {
     #[arg(
+        id = "observed_operation_id",
+        value_name = "OPERATION_ID",
         value_parser = parse_operation_id,
         help = "Canonical mutation operation id returned by or supplied to a semantic mutation"
     )]
@@ -2318,7 +2384,7 @@ pub struct FileUploadArgs {
 mod tests {
     use std::path::PathBuf;
 
-    use clap::{CommandFactory, Parser};
+    use clap::{CommandFactory, FromArgMatches, Parser};
 
     use super::{
         AnnotationCommand, BridgeBackendCommand, BridgeCommand, BridgeProfileCommand,
@@ -2678,16 +2744,26 @@ mod tests {
 
     #[test]
     fn parses_canonical_mutation_observation() {
-        let cli = Cli::parse_from(["zotero-bridge", "mutation", "get-operation", "mutation-1"]);
+        for request_id in [None, Some("request-1")] {
+            let mut argv = vec!["zotero-bridge", "mutation", "get-operation", "mutation-1"];
+            if let Some(request_id) = request_id {
+                argv.extend(["--operation-id", request_id]);
+            }
+            let matches = Cli::command()
+                .mut_arg("operation_id", |arg| arg.env(None::<&str>))
+                .get_matches_from(argv);
+            let cli = Cli::from_arg_matches(&matches).unwrap();
+            assert_eq!(cli.operation_id.as_deref(), request_id);
 
-        match cli.command {
-            Command::Mutation(args) => match args.command {
-                MutationCommand::GetOperation(args) => {
-                    assert_eq!(args.operation_id, "mutation-1");
-                }
-                _ => panic!("expected mutation get-operation"),
-            },
-            _ => panic!("expected mutation command"),
+            match cli.command {
+                Command::Mutation(args) => match args.command {
+                    MutationCommand::GetOperation(args) => {
+                        assert_eq!(args.operation_id, "mutation-1");
+                    }
+                    _ => panic!("expected mutation get-operation"),
+                },
+                _ => panic!("expected mutation command"),
+            }
         }
     }
 
@@ -2848,7 +2924,7 @@ mod tests {
         match cli.command {
             Command::File(args) => match args.command {
                 FileCommand::Upload(input) => {
-                    assert_eq!(input.path, PathBuf::from("digest.md"));
+                    assert_eq!(input.path, "digest.md");
                     assert_eq!(input.display_name.as_deref(), Some("Topic Digest.md"));
                     assert_eq!(input.content_type.as_deref(), Some("text/markdown"));
                 }
@@ -2924,10 +3000,62 @@ mod tests {
                         input.query,
                         r#"{"query":"needle","libraryIds":[1],"limit":10}"#
                     ),
+                    EvidenceCommand::SemanticSearch(_) | EvidenceCommand::Context(_) => {
+                        panic!("expected Synthesis evidence search")
+                    }
                 },
                 _ => panic!("expected Synthesis evidence command"),
             },
             _ => panic!("expected Synthesis evidence search"),
+        }
+    }
+
+    #[test]
+    fn parses_synthesis_semantic_evidence_commands_with_json_query_container() {
+        let search = Cli::try_parse_from([
+            "zotero-bridge",
+            "synthesis",
+            "evidence",
+            "semantic-search",
+            "--query",
+            r#"{"query":"semantic needle","target":"paper","limit":8}"#,
+        ])
+        .unwrap();
+        let context = Cli::try_parse_from([
+            "zotero-bridge",
+            "synthesis",
+            "evidence",
+            "context",
+            "--query",
+            r#"{"evidenceRef":{"publication":"p","identity":"i","fragmentId":"f","sourceVersion":"v"}}"#,
+        ])
+        .unwrap();
+
+        match search.command {
+            Command::Synthesis(args) => match args.command {
+                SynthesisCommand::Evidence(args) => match args.command {
+                    EvidenceCommand::SemanticSearch(input) => assert_eq!(
+                        input.query,
+                        r#"{"query":"semantic needle","target":"paper","limit":8}"#
+                    ),
+                    _ => panic!("expected Synthesis semantic evidence search"),
+                },
+                _ => panic!("expected Synthesis evidence command"),
+            },
+            _ => panic!("expected Synthesis semantic evidence search"),
+        }
+        match context.command {
+            Command::Synthesis(args) => match args.command {
+                SynthesisCommand::Evidence(args) => match args.command {
+                    EvidenceCommand::Context(input) => assert_eq!(
+                        input.query,
+                        r#"{"evidenceRef":{"publication":"p","identity":"i","fragmentId":"f","sourceVersion":"v"}}"#
+                    ),
+                    _ => panic!("expected Synthesis semantic evidence context"),
+                },
+                _ => panic!("expected Synthesis evidence command"),
+            },
+            _ => panic!("expected Synthesis semantic evidence context"),
         }
     }
 

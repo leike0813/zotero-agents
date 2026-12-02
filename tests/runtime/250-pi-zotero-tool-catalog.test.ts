@@ -6,9 +6,15 @@ import {
   type PiGatewayPolicy,
 } from "../../src/modules/piToolGateway";
 import { createZoteroNativeToolDefinitions } from "../../src/modules/zoteroNativeToolCatalog";
+import {
+  issueAcquisitionGrant,
+  revokeAcquisitionGrant,
+} from "../../src/modules/zoteroHost/zoteroHostAcquisitionAuthority";
 import { createPiSynthesisToolDefinitions } from "../../src/modules/piSynthesisToolCatalog";
 import {
   ZoteroHostCapabilityError,
+  createZoteroHostCapabilityBroker,
+  getZoteroHostCanonicalMutationControl,
   type ZoteroHostCapabilityBroker,
 } from "../../src/modules/zoteroHostCapabilityBroker";
 import type { JsonObject } from "../../src/workflows/types";
@@ -21,6 +27,7 @@ import {
   type SynthesisTopicSearchResult,
 } from "../../packages/synthesis-contracts/src/index";
 import { createSynthesisClientFromPort } from "../../src/modules/synthesisClient/clientPortAdapter";
+import { synthesisHostCapabilityTransportDeadlineMs } from "../../src/modules/synthesis/production/synthesisProductionRpcPolicy";
 
 const capabilityId = "context.get_current_view";
 const name = "zotero_context_get_current_view";
@@ -59,6 +66,11 @@ async function turn(
   }),
   availableCapabilityIds = [capabilityId],
   resolveSynthesisClient?: () => SynthesisClient | Promise<SynthesisClient>,
+  options: {
+    signal?: AbortSignal;
+    timeLimitMs?: number;
+    trackPhysical?: (settlement: Promise<"settled" | "unknown">) => void;
+  } = {},
 ) {
   const started: { capabilityId: string; name: string }[] = [];
   const receipts: PiGatewayAttemptReceipt[] = [];
@@ -71,24 +83,29 @@ async function turn(
     maxConcurrent: 1,
     maxCost: 1,
   };
+  const definitions = [
+    ...createZoteroNativeToolDefinitions({ broker, workspace }),
+    ...(resolveSynthesisClient
+      ? createPiSynthesisToolDefinitions({
+          workspace,
+          resolveSynthesisClient,
+          recordOperation: async () => "entry",
+        })
+      : []),
+  ].map((definition) =>
+    definition.capabilityId === "synthesis.search_evidence" &&
+    options.timeLimitMs !== undefined
+      ? { ...definition, timeLimitMs: options.timeLimitMs }
+      : definition,
+  );
   const gateway = await freezePiToolGatewayTurn({
     owner: { kind: "conversation", ownerId: "owner" },
     turnId: "turn",
-    definitions: [
-      ...createZoteroNativeToolDefinitions({
-        broker,
-        workspace,
-      }),
-      ...(resolveSynthesisClient
-        ? createPiSynthesisToolDefinitions({
-            workspace,
-            resolveSynthesisClient,
-            recordOperation: async () => "entry",
-          })
-        : []),
-    ],
+    definitions,
     policy,
     runtimeCapability: { identity: "test", availableCapabilityIds },
+    signal: options.signal,
+    trackPhysical: options.trackPhysical,
     hooks: {
       recordStarted: async (fact) => {
         started.push(fact);
@@ -105,7 +122,7 @@ async function turn(
 }
 
 describe("Pi Zotero Native Tool Catalog", function () {
-  it("lazily exposes evidence and topic search through the canonical Synthesis client", async function () {
+  it("lazily exposes lexical and semantic search through the canonical Synthesis client", async function () {
     const evidence: SynthesisEvidenceSearchResult = {
       results: [],
       status: "unavailable",
@@ -142,6 +159,13 @@ describe("Pi Zotero Native Tool Catalog", function () {
       hasMore: false,
       total: 0,
     };
+    const semantic = {
+      status: "completed" as const,
+      method: "vector" as const,
+      results: [],
+      coverage: { vector: "complete" as const },
+      issues: [],
+    };
     let received: unknown;
     const client = createSynthesisClientFromPort({
       searchEvidence: async (input) => {
@@ -152,14 +176,22 @@ describe("Pi Zotero Native Tool Catalog", function () {
         received = input;
         return topics;
       },
+      searchSemanticEvidence: async (input) => {
+        received = input;
+        return semantic;
+      },
+      readSemanticContext: async (input) => {
+        received = input;
+        return semantic;
+      },
     });
     const definitions = createPiSynthesisToolDefinitions({
       workspace,
       resolveSynthesisClient: () => client,
       recordOperation: async () => "entry",
     });
-    assert.lengthOf(definitions, 29);
-    assert.equal(new Set(definitions.map((tool) => tool.name)).size, 29);
+    assert.lengthOf(definitions, 31);
+    assert.equal(new Set(definitions.map((tool) => tool.name)).size, 31);
     for (const [id, toolName, request, page] of [
       [
         "synthesis.search_evidence",
@@ -180,6 +212,25 @@ describe("Pi Zotero Native Tool Catalog", function () {
           cursor: "opaque-topic-page",
         },
         topics,
+      ],
+      [
+        "synthesis.search_semantic_evidence",
+        "zotero_synthesis_search_semantic_evidence",
+        { query: "synthetic", target: "paper", limit: 3 },
+        semantic,
+      ],
+      [
+        "synthesis.read_semantic_context",
+        "zotero_synthesis_read_semantic_context",
+        {
+          evidenceRef: {
+            publication: "publication-1",
+            identity: "identity-1",
+            fragmentId: "fragment-1",
+            sourceVersion: "source-version-1",
+          },
+        },
+        semantic,
       ],
     ] as const) {
       let resolved = false;
@@ -255,6 +306,12 @@ describe("Pi Zotero Native Tool Catalog", function () {
         },
       },
     });
+    assert.equal(
+      createZoteroNativeToolDefinitions({ broker, workspace }).find(
+        (tool) => tool.capabilityId === "library.search_items",
+      )?.timeLimitMs,
+      synthesisHostCapabilityTransportDeadlineMs("library.search_items"),
+    );
     const { gateway, receipts } = await turn(broker, ["library.search_items"]);
     const result = (
       await gateway.executeBatch([
@@ -319,21 +376,74 @@ describe("Pi Zotero Native Tool Catalog", function () {
     assert.isFalse(dispatched);
   });
 
-  it("preserves typed search cursor failures and sanitizes other search exceptions", async function () {
-    for (const [error, code, details] of [
+  it("keeps only approved transient search failures retryable and hides diagnostics", async function () {
+    for (const [error, code, retryable, details] of [
+      [
+        new SynthesisClientError("unavailable", "private diagnostic", {
+          reason: "transport_unavailable",
+          retryable: true,
+          diagnostics: { private: "secret" },
+        }),
+        "unavailable",
+        true,
+        { reason: "transport_unavailable" },
+      ],
+      [
+        new SynthesisClientError("unavailable", "private diagnostic", {
+          reason: "foreground_search_queue_full",
+          retryable: true,
+        }),
+        "unavailable",
+        true,
+        { reason: "foreground_search_queue_full" },
+      ],
+      [
+        new SynthesisClientError("unavailable", "private diagnostic", {
+          sidecarReason: "service_not_ready",
+          retryable: true,
+        }),
+        "unavailable",
+        true,
+        { reason: "service_not_ready" },
+      ],
+      [
+        new SynthesisClientError("unavailable", "private diagnostic", {
+          reason: "service_not_ready",
+          retryable: false,
+          diagnostics: { private: "secret" },
+        }),
+        "unavailable",
+        false,
+        undefined,
+      ],
+      [
+        new SynthesisClientError("unavailable", "private diagnostic", {
+          reason: "other_transient",
+          retryable: true,
+          diagnostics: { private: "secret" },
+        }),
+        "unavailable",
+        false,
+        undefined,
+      ],
       [
         new SynthesisClientError("conflict", "private diagnostic", {
           reason: "search_cursor",
+          diagnostics: { private: "secret" },
         }),
         "conflict",
+        false,
         { reason: "search_cursor" },
       ],
       [
-        new SynthesisClientError("internal", "private diagnostic"),
+        new SynthesisClientError("internal", "private diagnostic", {
+          diagnostics: { private: "secret" },
+        }),
         "internal_error",
+        false,
         undefined,
       ],
-      [new Error("private diagnostic"), "internal_error", undefined],
+      [new Error("private diagnostic"), "internal_error", false, undefined],
     ] as const) {
       const client = createSynthesisClientFromPort({
         searchEvidence: async () => {
@@ -358,9 +468,123 @@ describe("Pi Zotero Native Tool Catalog", function () {
         ])
       ).results[0];
       assert.equal(result.failure?.code, code);
+      assert.equal(result.failure?.retryable, retryable);
       assert.deepEqual(result.failure?.details, details);
-      assert.notInclude(JSON.stringify(result), "private diagnostic");
+      assert.notInclude(JSON.stringify(result), "private");
     }
+  });
+
+  it("times out a slow search without declaring its physical work settled", async function () {
+    let finishSearch!: (result: SynthesisEvidenceSearchResult) => void;
+    let physical: Promise<"settled" | "unknown"> | undefined;
+    const client = createSynthesisClientFromPort({
+      searchEvidence: () =>
+        new Promise((resolve) => {
+          finishSearch = resolve;
+        }),
+    });
+    const { gateway } = await turn(
+      createFailClosedZoteroHostCapabilityBroker(),
+      ["synthesis.search_evidence"],
+      () => client,
+      {
+        timeLimitMs: 20,
+        trackPhysical: (settlement) => {
+          physical = settlement;
+        },
+      },
+    );
+    const result = (
+      await gateway.executeBatch([
+        {
+          callId: "slow-search",
+          name: "zotero_synthesis_search_evidence",
+          arguments: { query: "synthetic" },
+        },
+      ])
+    ).results[0];
+    assert.equal(result.failure?.code, "execution_timeout");
+    assert.equal(result.failure?.retryable, true);
+    assert.isDefined(physical);
+    finishSearch({
+      results: [],
+      status: "unavailable",
+      method: "lexical",
+      coverage: {
+        kind: "library",
+        sources: {
+          metadata: { status: "unavailable", sourcesScanned: 0 },
+          fulltext: { status: "not_requested", sourcesScanned: 0 },
+          analysis: { status: "not_requested", sourcesScanned: 0 },
+        },
+      },
+      issues: [],
+      nextCursor: null,
+      hasMore: false,
+      total: null,
+    });
+    assert.equal(await physical, "settled");
+  });
+
+  it("returns active cancellation while retaining the unresolved search settlement", async function () {
+    const controller = new AbortController();
+    let started!: () => void;
+    let finishSearch!: (result: SynthesisEvidenceSearchResult) => void;
+    let physical: Promise<"settled" | "unknown"> | undefined;
+    const searchStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const client = createSynthesisClientFromPort({
+      searchEvidence: () =>
+        new Promise((resolve) => {
+          finishSearch = resolve;
+          started();
+        }),
+    });
+    const { gateway } = await turn(
+      createFailClosedZoteroHostCapabilityBroker(),
+      ["synthesis.search_evidence"],
+      () => client,
+      {
+        signal: controller.signal,
+        timeLimitMs: 5_000,
+        trackPhysical: (settlement) => {
+          physical = settlement;
+        },
+      },
+    );
+    const pending = gateway.executeBatch([
+      {
+        callId: "canceled-search",
+        name: "zotero_synthesis_search_evidence",
+        arguments: { query: "synthetic" },
+      },
+    ]);
+    await searchStarted;
+    controller.abort();
+    const result = (await pending).results[0];
+    assert.equal(result.status, "state_unknown");
+    assert.equal(result.failure?.code, "state_unknown");
+    assert.equal(result.failure?.retryable, false);
+    assert.isDefined(physical);
+    finishSearch({
+      results: [],
+      status: "unavailable",
+      method: "lexical",
+      coverage: {
+        kind: "library",
+        sources: {
+          metadata: { status: "unavailable", sourcesScanned: 0 },
+          fulltext: { status: "not_requested", sourcesScanned: 0 },
+          analysis: { status: "not_requested", sourcesScanned: 0 },
+        },
+      },
+      issues: [],
+      nextCursor: null,
+      hasMore: false,
+      total: null,
+    });
+    assert.equal(await physical, "settled");
   });
 
   it("does not dispatch Synthesis search after cancellation during lazy resolution", async function () {
@@ -1102,6 +1326,7 @@ describe("Pi Zotero Native Tool Catalog", function () {
   });
 });
 const MUTATION_MAPPINGS = [
+  ["literature.ingest", "zotero_literature_ingest", true],
   ["item.create", "zotero_item_create", false],
   ["item.update_metadata", "zotero_item_update_metadata", false],
   ["item.update_tags", "zotero_item_update_tags", false],
@@ -1202,6 +1427,63 @@ function mutationTool(
 }
 
 describe("Pi Zotero Native Mutation Tool Catalog", function () {
+  it("accepts exactly one source and binds acquired files to child placement", function () {
+    const owner = { kind: "pi-skill-run" as const, ownerId: "owner" };
+    const grantId = issueAcquisitionGrant({ ...owner, isLive: () => true });
+    try {
+      const dependencies = {
+        ...mutationDependencies().dependencies,
+        acquisitionScope: { ...owner, grantId },
+      };
+      const tool = mutationTool(dependencies, "attachment.import");
+      const validate = new Ajv2020({ strict: false }).compile(tool.schema);
+      const placement = {
+        kind: "child",
+        parentRef: { libraryId: 1, key: "ITEM0001" },
+      };
+      assert.isTrue(validate({ placement, fileId: "acquired" }));
+      assert.isTrue(validate({ placement, path: "paper.pdf" }));
+      assert.isFalse(
+        validate({ placement, fileId: "acquired", path: "paper.pdf" }),
+      );
+      assert.isFalse(
+        validate({
+          placement: { kind: "standalone", libraryId: 1 },
+          fileId: "acquired",
+        }),
+      );
+    } finally {
+      revokeAcquisitionGrant(grantId);
+    }
+  });
+  it("accepts a library-scoped ingest and declares network access for a direct PDF download", async function () {
+    const tool = mutationTool(
+      mutationDependencies().dependencies,
+      "literature.ingest",
+    );
+    const validate = new Ajv2020({ strict: false }).compile(tool.schema);
+    const paper = {
+      itemType: "journalArticle",
+      fields: { title: "Paper" },
+      creators: [],
+      identifiers: {},
+    };
+    assert.isTrue(validate({ paper }));
+    assert.isTrue(validate({ libraryId: 1, paper }));
+    assert.notInclude(
+      (await tool.classify({ paper })).effects,
+      "external-egress",
+    );
+    assert.includeMembers(
+      (
+        await tool.classify({
+          paper: { ...paper, pdfUrl: "https://example.org/paper.pdf" },
+        })
+      ).effects,
+      ["zotero-mutation", "external-egress", "local-network"],
+    );
+  });
+
   it("registers the reviewed read and mutation schemas through the real Gateway catalog", async function () {
     const { dependencies } = mutationDependencies();
     const definitions = [...mutationCatalog(dependencies)];
@@ -1230,7 +1512,7 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
         recordPermission: async () => undefined,
       },
     });
-    assert.lengthOf(gateway.catalog.tools, 39);
+    assert.lengthOf(gateway.catalog.tools, 16 + MUTATION_MAPPINGS.length);
   });
 
   it("keeps every mutation schema self-contained and small enough for one model catalog", function () {
@@ -1241,7 +1523,7 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
         ([capabilityId]) => capabilityId === definition.capabilityId,
       ),
     );
-    assert.lengthOf(mutations, 23);
+    assert.lengthOf(mutations, MUTATION_MAPPINGS.length);
     let total = 0;
     for (const definition of mutations) {
       const schema = definition.schema as Record<string, unknown>;
@@ -1290,9 +1572,9 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
     );
     assert.isString(imported.$id);
   });
-  it("exposes the twenty-three reviewed mutation mappings with unique static identities", function () {
+  it("exposes the reviewed mutation mappings with unique static identities", function () {
     const catalog = mutationCatalog(mutationDependencies().dependencies);
-    assert.lengthOf(catalog, 39);
+    assert.lengthOf(catalog, 16 + MUTATION_MAPPINGS.length);
     for (const [capabilityId, name] of MUTATION_MAPPINGS) {
       const tool = catalog.find(
         (definition) => definition.capabilityId === capabilityId,
@@ -1303,11 +1585,11 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
     }
     assert.equal(
       new Set(catalog.map((definition) => definition.capabilityId)).size,
-      39,
+      catalog.length,
     );
     assert.equal(
       new Set(catalog.map((definition) => definition.name)).size,
-      39,
+      catalog.length,
     );
     assert.notInclude(
       catalog.map((definition) => definition.name),
@@ -1469,6 +1751,75 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
     assert.notProperty(
       score.$defs.literatureScoreArtifact.properties,
       "schema",
+    );
+    assert.notProperty(score.$defs.literatureScoreArtifact, "if");
+    assert.notProperty(score.$defs.literatureScoreArtifact, "then");
+    assert.notProperty(score.$defs.literatureScoreArtifact, "else");
+  });
+
+  it("preserves v1 and v2 semantic Score authoring when schema is omitted", async function () {
+    const control = getZoteroHostCanonicalMutationControl(
+      createZoteroHostCapabilityBroker(),
+    );
+    const dimensions = Array.from({ length: 6 }, (_, index) => ({
+      dimension_key: `dimension-${index}`,
+      name: `Dimension ${index}`,
+      configured_weight: 1 / 6,
+      effective_weight: 1 / 6,
+      raw_score: 1,
+      applicable_max_score: 1,
+      score: 100,
+      confidence: 1,
+      summary: "Scored",
+      criteria: [
+        {
+          criterion_key: "criterion-1",
+          name: "Criterion",
+          status: "scored",
+          score: 1,
+          max_score: 1,
+          reason: "Evidence",
+          evidence: [],
+        },
+      ],
+    }));
+    const shared = {
+      rubric_id: "test-rubric",
+      overall_score: 90,
+      confidence: 0.9,
+      confidence_adjusted_score: 81,
+      dimensions,
+    };
+    const parentRef = { libraryId: 1, key: "ITEM0001" };
+    const v1 = await control.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_score",
+      parentRef,
+      value: {
+        ...shared,
+        paper_type: "empirical",
+        paper_type_reason: "Study design",
+      },
+    });
+    const v2 = await control.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_score",
+      parentRef,
+      value: {
+        ...shared,
+        literature_classification: {
+          disciplines: ["history"],
+          profile_id: "interpretive_historical",
+          confidence: "high",
+          reason: "Historical analysis",
+        },
+      },
+    });
+    assert.equal(
+      (v1.value as Record<string, unknown>).schema,
+      "literature_score.v1",
+    );
+    assert.equal(
+      (v2.value as Record<string, unknown>).schema,
+      "literature_score.v2",
     );
   });
 
@@ -1874,14 +2225,14 @@ describe("Pi Zotero Native Navigation Tool Catalog", function () {
     );
   });
 
-  it("exposes sixteen reads, twenty-three mutations and seven navigation tools together", function () {
+  it("exposes the reviewed reads, mutations and navigation tools together", function () {
     const catalog = createZoteroNativeToolDefinitions({
       broker: createFailClosedZoteroHostCapabilityBroker(),
       workspace,
       mutations: mutationDependencies().dependencies as never,
       navigationTarget,
     });
-    assert.lengthOf(catalog, 46);
+    assert.lengthOf(catalog, 16 + MUTATION_MAPPINGS.length + 7);
     assert.lengthOf(
       catalog.filter((definition) =>
         definition.capabilityId.startsWith("navigation."),
@@ -1894,7 +2245,7 @@ describe("Pi Zotero Native Navigation Tool Catalog", function () {
           ([capabilityId]) => capabilityId === definition.capabilityId,
         ),
       ),
-      23,
+      MUTATION_MAPPINGS.length,
     );
   });
 });

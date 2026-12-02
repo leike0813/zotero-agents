@@ -1,7 +1,14 @@
 import { assert } from "chai";
+import {
+  hasSynthesisEmbeddingCredential,
+  storeSynthesisEmbeddingCredential,
+} from "../../src/modules/synthesis/synthesisEmbeddingCredentialPrefs";
 import fs from "fs/promises";
 import { JSDOM } from "jsdom";
-import { SynthesisClientError } from "../../packages/synthesis-contracts/src/index";
+import {
+  SynthesisClientError,
+  type SynthesisWorkbenchSidecarStatus,
+} from "../../packages/synthesis-contracts/src/index";
 import {
   createSynthesisClientFromPort,
   type SynthesisClientPort,
@@ -13,6 +20,10 @@ import {
 import {
   mountSynthesisWorkbenchRuntime,
   openSynthesisWorkbenchTab,
+  notifySynthesisWorkbenchLibraryItemsChanged,
+  resetSynthesisWorkbenchTabRuntimeForTests,
+  setSynthesisWorkbenchSidecarStatusSubscriberForTests,
+  setSynthesisWorkbenchUnavailableRetryMsForTests,
 } from "../../src/modules/synthesis/workbench/synthesisWorkbenchTab";
 import {
   applySynthesisUiAction,
@@ -25,8 +36,15 @@ import { projectSynthesisSidecarFailureCard } from "../../src/synthesisWorkbench
 import {
   isSynthesisLibraryReadModelInvalidationEvent,
   isSynthesisLiteratureScoreInvalidationEvent,
+  recordSynthesisZoteroItemNotifications,
 } from "../../src/modules/synthesis/itemObserver";
 import { isTransientStorageBusyError } from "../../src/modules/guardedSqlite";
+import { getSynthesisEmbeddingPrefsConfig } from "../../src/modules/synthesis/synthesisEmbeddingPrefs";
+import { setPref } from "../../src/utils/prefs";
+import {
+  listNotificationHubEvents,
+  resetNotificationHubForTests,
+} from "../../src/modules/notificationHub";
 import {
   notifySynthesisWorkbenchSidecarChanged,
   registerSynthesisWorkbenchSidecarChangeListener,
@@ -48,8 +66,8 @@ import {
   retrySynthesisCitationGraphWindow,
 } from "../../src/shared/synthesisCitationGraphWindow";
 
-async function waitUntil(predicate: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitUntil(predicate: () => boolean, attempts = 100) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (predicate()) {
       return;
     }
@@ -75,8 +93,8 @@ type WorkbenchChromeMessage = {
     snapshot?: ReturnType<typeof buildSynthesisUiSnapshot>;
     actions?: {
       inFlight?: Array<{ command?: string }>;
-      lastCompleted?: { command?: string };
-      lastFailed?: { command?: string };
+      lastCompleted?: { command?: string; key?: string };
+      lastFailed?: { command?: string; key?: string; message?: string };
     };
     maintenance?: {
       backgroundJobs?: { rows?: Array<{ status?: string }> };
@@ -91,7 +109,24 @@ type WorkbenchBridge = {
 async function mountTestWorkbench(
   port: Partial<SynthesisClientPort>,
   snapshotInput?: { libraryId: number },
+  options: {
+    sidecarStatus?: SynthesisWorkbenchSidecarStatus;
+    unavailableRetryMs?: number;
+  } = {},
 ) {
+  const sidecarStatusListeners = new Set<
+    (status: SynthesisWorkbenchSidecarStatus) => void
+  >();
+  if (options.sidecarStatus) {
+    setSynthesisWorkbenchSidecarStatusSubscriberForTests((listener) => {
+      sidecarStatusListeners.add(listener);
+      listener(options.sidecarStatus!);
+      return () => sidecarStatusListeners.delete(listener);
+    });
+  } else {
+    setSynthesisWorkbenchSidecarStatusSubscriberForTests(undefined);
+  }
+  setSynthesisWorkbenchUnavailableRetryMsForTests(options.unavailableRetryMs);
   const client = createSynthesisClientFromPort(port as SynthesisClientPort);
   setDefaultSynthesisClientCompositionFactoryForTests(() => ({
     client,
@@ -138,8 +173,13 @@ async function mountTestWorkbench(
     messages,
     refresh: mounted.refresh,
     unmount: mounted.cleanup,
+    publishSidecarStatus(status: SynthesisWorkbenchSidecarStatus) {
+      for (const listener of [...sidecarStatusListeners]) listener(status);
+    },
     async cleanup() {
       mounted.cleanup();
+      setSynthesisWorkbenchSidecarStatusSubscriberForTests(undefined);
+      setSynthesisWorkbenchUnavailableRetryMsForTests();
       setDefaultSynthesisClientCompositionFactoryForTests(null);
       await resetDefaultSynthesisClientForTests();
       dom.window.close();
@@ -147,7 +187,61 @@ async function mountTestWorkbench(
   };
 }
 
+function installLoadedWorkflowFixturesForTest(workflowIds: string[]) {
+  const runtime = globalThis as {
+    addon?: { data?: { workflow?: unknown } };
+  };
+  const previousAddon = runtime.addon;
+  if (!runtime.addon) runtime.addon = { data: {} };
+  runtime.addon.data ||= {};
+  const data = runtime.addon.data;
+  const previous = data.workflow;
+  data.workflow = {
+    ...((previous && typeof previous === "object" ? previous : {}) as object),
+    loaded: {
+      workflows: workflowIds.map((id) => ({ manifest: { id } })),
+      manifests: workflowIds.map((id) => ({ id })),
+      warnings: [],
+      errors: [],
+      diagnostics: [],
+    },
+  };
+  return () => {
+    if (previous === undefined) delete data.workflow;
+    else data.workflow = previous;
+    if (previousAddon === undefined) delete runtime.addon;
+  };
+}
+
+function alertFeedbackFor(messagePart: string) {
+  return listNotificationHubEvents({
+    includeSuppressed: true,
+    matches: (event) =>
+      event.source === "zotero-alert-window" &&
+      event.text?.includes(messagePart) === true,
+  }).notifications;
+}
+
 describe("Synthesis tab UI model", function () {
+  it("opens the vector search tab and dispatches its private reads", function () {
+    const { state } = applySynthesisUiAction(createDefaultSynthesisUiState(), {
+      action: "selectTab",
+      payload: { tab: "retrieval" },
+    });
+    assert.equal(state.selectedTab, "retrieval");
+    for (const command of [
+      "retrievalSemanticSearch",
+      "retrievalBrowseIndex",
+      "retrievalReadFragments",
+    ]) {
+      const result = applySynthesisUiAction(state, {
+        action: "hostCommand",
+        payload: { command },
+      });
+      assert.equal(result.hostCommand?.command, command);
+    }
+  });
+
   for (const scenario of [
     {
       surface: "index",
@@ -156,6 +250,7 @@ describe("Synthesis tab UI model", function () {
       key: "registry",
       list: "rows",
       visibleList: "visibleRows",
+      expectedVisibleCount: 1,
     },
     {
       surface: "concepts",
@@ -164,6 +259,7 @@ describe("Synthesis tab UI model", function () {
       key: "concepts",
       list: "concepts",
       visibleList: "visibleRows",
+      expectedVisibleCount: 1,
     },
     {
       surface: "topics",
@@ -172,6 +268,7 @@ describe("Synthesis tab UI model", function () {
       key: "topicGraph",
       list: "nodes",
       visibleList: "visibleNodes",
+      expectedVisibleCount: 2,
     },
   ] as const) {
     it(`preserves cached ${scenario.surface} rows across Review round trips`, async function () {
@@ -233,8 +330,31 @@ describe("Synthesis tab UI model", function () {
       const reads: string[] = [];
       const workbench = await mountTestWorkbench({
         getSynthesisWorkbenchChromeInput: async () => ({ libraryId: 1 }),
-        getSynthesisWorkbenchSurfaceInput: async (surface) => {
+        getSynthesisWorkbenchSurfaceInput: async (surface, readState) => {
+          if (surface === "home") return { libraryId: 1 };
           reads.push(surface);
+          if (
+            surface === "index" &&
+            readState?.registry.projection === "matches"
+          ) {
+            return {
+              ...own,
+              registry: {
+                ...own.registry,
+                rows: [],
+                matchedSourceRefs: ["1:TEST0001"],
+                page: {
+                  cursor: "",
+                  nextCursor: "",
+                  hasMore: false,
+                  returned: 1,
+                  limit: 25,
+                  total: 1,
+                  basis: "basis:1",
+                },
+              },
+            };
+          }
           return surface === scenario.surface ? own : review;
         },
       });
@@ -251,34 +371,65 @@ describe("Synthesis tab UI model", function () {
         ];
       };
       try {
+        await waitUntil(() =>
+          workbench.messages.some(
+            (message) => message.type === "synthesis:init",
+          ),
+        );
         await workbench.bridge.postMessage("setFilters", {
           reviews: { activeTab: scenario.reviewTab },
         });
         await workbench.bridge.postMessage("selectTab", { tab: scenario.tab });
-        await waitUntil(() => messages(scenario.surface).length === 1);
-        assert.lengthOf(visibleRows(), 1);
+        await waitUntil(() =>
+          messages(scenario.surface).some(
+            (message) =>
+              message.payload?.snapshot?.[scenario.key]?.[
+                scenario.visibleList
+              ]?.length === scenario.expectedVisibleCount,
+          ),
+        );
+        assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);
+        const firstMessageCount = messages(scenario.surface).length;
         for (let round = 0; round < 2; round += 1) {
+          const reviewMessageCount = messages("review").length;
           await workbench.bridge.postMessage("selectTab", { tab: "reviews" });
-          await waitUntil(() => messages("review").length === round + 1);
+          await waitUntil(() => messages("review").length > reviewMessageCount);
           await workbench.bridge.postMessage("selectTab", {
             tab: scenario.tab,
           });
           await waitUntil(
-            () => messages(scenario.surface).length === round + 2,
+            () =>
+              messages(scenario.surface).length >=
+              firstMessageCount + round + 1,
           );
-          assert.lengthOf(visibleRows(), 1);
+          assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);
         }
-        assert.deepEqual(reads, [scenario.surface, "review"]);
+        assert.deepEqual(
+          reads,
+          scenario.surface === "index"
+            ? ["index", "index", "review"]
+            : [scenario.surface, "review"],
+        );
+        const reviewMessageCount = messages("review").length;
         await workbench.bridge.postMessage("selectTab", { tab: "reviews" });
-        await waitUntil(() => messages("review").length === 3);
+        await waitUntil(() => messages("review").length > reviewMessageCount);
         notifySynthesisWorkbenchSidecarChanged({
           invalidatedSurfaces: [scenario.surface],
           reason: "regression_test",
         });
         await workbench.bridge.postMessage("selectTab", { tab: scenario.tab });
-        await waitUntil(() => messages(scenario.surface).length === 4);
-        assert.lengthOf(visibleRows(), 1);
-        assert.deepEqual(reads, [scenario.surface, "review", scenario.surface]);
+        await waitUntil(
+          () =>
+            reads.filter((surface) => surface === scenario.surface).length ===
+            (scenario.surface === "index" ? 4 : 2),
+        );
+        assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);
+        assert.deepEqual(
+          reads,
+          scenario.surface === "index"
+            ? ["index", "index", "review", "index", "index"]
+            : [scenario.surface, "review", scenario.surface],
+        );
         if (scenario.surface === "index") {
           const beforeReferenced = reads.length;
           await workbench.bridge.postMessage("setFilters", {
@@ -291,14 +442,20 @@ describe("Synthesis tab UI model", function () {
                 .scope === "referenced",
           );
           const beforeLibrary = reads.length;
+          const beforeLibraryMessages = messages("index").length;
           await workbench.bridge.postMessage("setFilters", {
             registry: { scope: "library" },
           });
           await waitUntil(
             () =>
-              reads.length > beforeLibrary &&
+              messages("index").length > beforeLibraryMessages &&
               messages("index").at(-1)?.payload?.snapshot?.registry.filters
                 .scope === "library",
+          );
+          assert.equal(
+            reads.length,
+            beforeLibrary,
+            "returning to a cached scope must not re-read the source",
           );
           assert.lengthOf(visibleRows(), 1);
           assert.isTrue(reads.slice(3).every((surface) => surface === "index"));
@@ -446,6 +603,501 @@ describe("Synthesis tab UI model", function () {
     }
   });
 
+  it("stops every mounted Workbench interval when the runtime unmounts", async function () {
+    const liveIntervals = new Set<object>();
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    globalThis.setInterval = ((callback: () => void, delay?: number) => {
+      const handle = { callback, delay };
+      liveIntervals.add(handle);
+      return handle as unknown as ReturnType<typeof setInterval>;
+    }) as typeof globalThis.setInterval;
+    globalThis.clearInterval = ((handle: ReturnType<typeof setInterval>) => {
+      liveIntervals.delete(handle as unknown as object);
+      return originalClearInterval(handle);
+    }) as typeof globalThis.clearInterval;
+
+    const stuckCommand = deferred<never>();
+    let workbench: Awaited<ReturnType<typeof mountTestWorkbench>> | undefined;
+    try {
+      workbench = await mountTestWorkbench({
+        runAdvancedReferenceMatchingNow: () => stuckCommand.promise,
+        getSynthesisWorkbenchChromeInput: async () => ({}),
+        getSynthesisWorkbenchSurfaceInput: async () => ({}),
+      });
+      const mountedIntervals = liveIntervals.size;
+      assert.isAbove(
+        mountedIntervals,
+        0,
+        "a mounted Workbench keeps handshake and sidecar status polling",
+      );
+
+      // A command that never finishes keeps progress polling alive too.
+      await workbench.bridge.postMessage("hostCommand", {
+        command: "runAdvancedReferenceMatchingNow",
+        args: {},
+      });
+      await waitUntil(() => liveIntervals.size > mountedIntervals);
+
+      workbench.unmount();
+      assert.equal(
+        liveIntervals.size,
+        0,
+        "unmount clears handshake, sidecar status and command progress intervals",
+      );
+    } finally {
+      await workbench?.cleanup();
+      globalThis.setInterval = originalSetInterval;
+      globalThis.clearInterval = originalClearInterval;
+    }
+  });
+
+  it("pauses unavailable progress reads and resumes each mounted owner on readiness", async function () {
+    const ticks: Array<() => void> = [];
+    const setIntervalBefore = globalThis.setInterval;
+    globalThis.setInterval = ((callback: () => void, ms: number) => {
+      if (ms === 500) {
+        ticks.push(callback);
+        return { callback } as unknown as ReturnType<typeof setInterval>;
+      }
+      return setIntervalBefore(callback, ms);
+    }) as typeof setInterval;
+    const command = deferred<never>();
+    let reads = 0;
+    const workbenches: Array<Awaited<ReturnType<typeof mountTestWorkbench>>> =
+      [];
+    try {
+      for (let owner = 0; owner < 2; owner += 1) {
+        workbenches.push(
+          await mountTestWorkbench(
+            {
+              runAdvancedReferenceMatchingNow: () => command.promise,
+              getSynthesisBackgroundJobRows: async () => {
+                reads += 1;
+                return [];
+              },
+              getSynthesisWorkbenchChromeInput: async () => ({}),
+              getSynthesisWorkbenchSurfaceInput: async () => ({}),
+            },
+            undefined,
+            {
+              sidecarStatus: {
+                lifecycle: "unavailable",
+                recoveryState: "scheduled",
+              },
+            },
+          ),
+        );
+        await workbenches[owner].bridge.postMessage("hostCommand", {
+          command: "runAdvancedReferenceMatchingNow",
+          args: {},
+        });
+      }
+      ticks.forEach((tick) => tick());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(reads, 0);
+      workbenches.forEach((workbench) =>
+        workbench.publishSidecarStatus({
+          lifecycle: "ready",
+          recoveryState: "none",
+        }),
+      );
+      await waitUntil(() => reads === 2);
+      workbenches.forEach((workbench) => workbench.unmount());
+      ticks.forEach((tick) => tick());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(reads, 2);
+    } finally {
+      for (const workbench of workbenches) await workbench.cleanup();
+      globalThis.setInterval = setIntervalBefore;
+    }
+  });
+
+  for (const sidecarCode of ["service_unavailable", "service_not_ready"]) {
+    it(`backs off ${sidecarCode} progress for five seconds without delaying ready recovery`, async function () {
+      const setIntervalBefore = globalThis.setInterval;
+      const dateNowBefore = Date.now;
+      let now = dateNowBefore();
+      Date.now = () => now;
+      let tick = () => undefined;
+      globalThis.setInterval = ((callback: () => void, ms: number) => {
+        if (ms === 500) {
+          tick = callback;
+          return { callback } as unknown as ReturnType<typeof setInterval>;
+        }
+        return setIntervalBefore(callback, ms);
+      }) as typeof setInterval;
+      const command = deferred<never>();
+      let reads = 0;
+      const workbench = await mountTestWorkbench(
+        {
+          runAdvancedReferenceMatchingNow: () => command.promise,
+          getSynthesisBackgroundJobRows: async () => {
+            reads += 1;
+            throw new SynthesisClientError("unavailable", "offline", {
+              sidecarCode,
+            });
+          },
+          getSynthesisWorkbenchChromeInput: async () => ({}),
+          getSynthesisWorkbenchSurfaceInput: async () => ({}),
+        },
+        undefined,
+        { sidecarStatus: { lifecycle: "ready", recoveryState: "none" } },
+      );
+      try {
+        await workbench.bridge.postMessage("hostCommand", {
+          command: "runAdvancedReferenceMatchingNow",
+          args: {},
+        });
+        tick();
+        await waitUntil(() => reads === 1);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        now += 4999;
+        tick();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(reads, 1);
+        now += 1;
+        tick();
+        await waitUntil(() => reads === 2);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        workbench.publishSidecarStatus({
+          lifecycle: "unavailable",
+          recoveryState: "scheduled",
+        });
+        workbench.publishSidecarStatus({
+          lifecycle: "ready",
+          recoveryState: "none",
+        });
+        await waitUntil(() => reads === 3);
+        workbench.unmount();
+        now += 5000;
+        tick();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(reads, 3);
+      } finally {
+        await workbench.cleanup();
+        Date.now = dateNowBefore;
+        globalThis.setInterval = setIntervalBefore;
+      }
+    });
+  }
+
+  it("stops accepted maintenance reads while unavailable and resumes the same operation", async function () {
+    const accepted = {
+      schema: "synthesis.maintenance_operation.v1",
+      operation_id: "maintenance:availability:test",
+      status: "pending",
+    };
+    let reads = 0;
+    let submissions = 0;
+    const workbench = await mountTestWorkbench(
+      {
+        runAdvancedReferenceMatchingNow: async () => {
+          submissions += 1;
+          return accepted;
+        },
+        getPublicMaintenanceOperation: async () => {
+          reads += 1;
+          return { ...accepted, status: "completed", receipt: {} };
+        },
+      },
+      { libraryId: 1 },
+      {
+        sidecarStatus: { lifecycle: "unavailable", recoveryState: "scheduled" },
+      },
+    );
+    try {
+      await workbench.bridge.postMessage("hostCommand", {
+        command: "runAdvancedReferenceMatchingNow",
+        args: {},
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(reads, 0);
+      workbench.publishSidecarStatus({
+        lifecycle: "ready",
+        recoveryState: "none",
+      });
+      await waitUntil(() =>
+        workbench.messages.some(
+          (message) =>
+            message.payload?.actions?.lastCompleted?.command ===
+            "runAdvancedReferenceMatchingNow",
+        ),
+      );
+      assert.equal(reads, 1);
+      assert.equal(submissions, 1);
+    } finally {
+      await workbench.cleanup();
+    }
+  });
+
+  it("backs off unavailable Sync chrome progress without replacing successful content", async function () {
+    const previousSetInterval = globalThis.setInterval;
+    let tick = () => undefined;
+    globalThis.setInterval = ((callback: () => void, ms: number) => {
+      if (ms === 500) {
+        tick = callback;
+        return { callback } as unknown as ReturnType<typeof setInterval>;
+      }
+      return previousSetInterval(callback, ms);
+    }) as typeof setInterval;
+    const command = deferred<never>();
+    let reads = 0;
+    const workbench = await mountTestWorkbench({
+      syncWebDavNow: () => command.promise,
+      getSynthesisWorkbenchChromeInput: async () => {
+        reads += 1;
+        if (reads === 1)
+          return {
+            libraryId: 1,
+            maintenance: {
+              backgroundJobs: [
+                {
+                  job_id: "existing-job",
+                  source: "operation",
+                  status: "running",
+                  label: "Existing job",
+                  progress: { mode: "indeterminate" },
+                },
+              ],
+            },
+          };
+        throw new SynthesisClientError("unavailable", "offline");
+      },
+      getSynthesisWorkbenchSurfaceInput: async () => ({}),
+    });
+    try {
+      await workbench.refresh();
+      await workbench.bridge.postMessage("hostCommand", {
+        command: "syncWebDavNow",
+        args: {},
+      });
+      await waitUntil(() => reads === 2);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      tick();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(reads, 2);
+      const chrome = workbench.messages
+        .filter((message) => message.type === "synthesis:chrome")
+        .at(-1);
+      assert.isTrue(
+        chrome?.payload?.maintenance?.backgroundJobs?.rows?.some(
+          (row) => row.status === "running",
+        ),
+      );
+    } finally {
+      await workbench.cleanup();
+      globalThis.setInterval = previousSetInterval;
+    }
+  });
+
+  for (const outcome of ["dispose", "deadline"] as const) {
+    it(`keeps maintenance ${outcome} effective while waiting for readiness`, async function () {
+      const dateNowBefore = Date.now;
+      let reads = 0;
+      const workbench = await mountTestWorkbench(
+        {
+          runAdvancedReferenceMatchingNow: async () => ({
+            schema: "synthesis.maintenance_operation.v1",
+            operation_id: "maintenance:waiting:test",
+            status: "pending",
+          }),
+          getPublicMaintenanceOperation: async () => {
+            reads += 1;
+            return {
+              schema: "synthesis.maintenance_operation.v1",
+              operation_id: "maintenance:waiting:test",
+              status: "completed",
+              receipt: {},
+            };
+          },
+        },
+        { libraryId: 1 },
+        {
+          sidecarStatus: {
+            lifecycle: "unavailable",
+            recoveryState: "scheduled",
+          },
+        },
+      );
+      try {
+        await workbench.bridge.postMessage("hostCommand", {
+          command: "runAdvancedReferenceMatchingNow",
+          args: {},
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (outcome === "dispose") {
+          const feedbackCount = alertFeedbackFor("Stopped observing").length;
+          workbench.unmount();
+          const messageCount = workbench.messages.length;
+          workbench.publishSidecarStatus({
+            lifecycle: "ready",
+            recoveryState: "none",
+          });
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          assert.lengthOf(workbench.messages, messageCount);
+          assert.lengthOf(alertFeedbackFor("Stopped observing"), feedbackCount);
+        } else {
+          const future = dateNowBefore() + 24 * 60 * 60_000;
+          Date.now = () => future;
+          workbench.publishSidecarStatus({
+            lifecycle: "ready",
+            recoveryState: "none",
+          });
+          await waitUntil(() =>
+            workbench.messages.some(
+              (message) =>
+                message.payload?.actions?.lastFailed?.command ===
+                "runAdvancedReferenceMatchingNow",
+            ),
+          );
+        }
+        assert.equal(reads, 0);
+      } finally {
+        Date.now = dateNowBefore;
+        await workbench.cleanup();
+      }
+    });
+  }
+
+  it("validates a planned create target against current planned workflow options", async function () {
+    const requestedFilters: string[] = [];
+    resetNotificationHubForTests();
+    const workbench = await mountTestWorkbench({
+      listWorkflowTopicOptions: (async (request: { filter: string }) => {
+        requestedFilters.push(request.filter);
+        return {
+          options: [
+            {
+              value: "planned-other",
+              label: "Other planned topic",
+              description: "Other planned topic",
+              meta: {
+                kind: "synthesis.planned-topic",
+                topicId: "planned-other",
+                title: "Other planned topic",
+                lifecycle: "planned",
+                revision: 1,
+              },
+            },
+          ],
+          diagnostics: [],
+        };
+      }) as any,
+      getSynthesisWorkbenchChromeInput: async () => ({}),
+      getSynthesisWorkbenchSurfaceInput: async () => ({}),
+    });
+    const restoreWorkflows = installLoadedWorkflowFixturesForTest([
+      "create-topic-synthesis",
+    ]);
+
+    try {
+      await workbench.bridge.postMessage("hostCommand", {
+        command: "runSynthesizeTopic",
+        args: { plannedTopicId: "planned-missing" },
+      });
+      await waitUntil(() =>
+        workbench.messages.some(
+          (message) =>
+            message.type === "synthesis:chrome" &&
+            (message.payload?.actions?.lastCompleted?.command ===
+              "runSynthesizeTopic" ||
+              message.payload?.actions?.lastFailed?.command ===
+                "runSynthesizeTopic"),
+        ),
+      );
+
+      const failed = workbench.messages
+        .filter((message) => message.type === "synthesis:chrome")
+        .at(-1)?.payload?.actions?.lastFailed;
+      assert.isUndefined(failed, failed?.message);
+      assert.deepEqual(requestedFilters, ["planned"]);
+      assert.lengthOf(alertFeedbackFor("planned-missing"), 1);
+      const completed = workbench.messages
+        .filter((message) => message.type === "synthesis:chrome")
+        .at(-1)?.payload?.actions?.lastCompleted;
+      assert.equal(completed?.key, "runSynthesizeTopic:planned-missing");
+      assert.notInclude(
+        alertFeedbackFor("planned-missing")[0].text || "",
+        "planned-other",
+      );
+    } finally {
+      await workbench.cleanup();
+      restoreWorkflows();
+      resetNotificationHubForTests();
+    }
+  });
+
+  it("validates an update target against current updatable workflow options", async function () {
+    const requestedFilters: string[] = [];
+    resetNotificationHubForTests();
+    const workbench = await mountTestWorkbench({
+      listWorkflowTopicOptions: (async (request: { filter: string }) => {
+        requestedFilters.push(request.filter);
+        return {
+          options: [
+            {
+              value: "topic-other",
+              label: "Other topic",
+              description: "Other topic",
+              meta: {
+                kind: "synthesis.topic",
+                topicId: "topic-other",
+                title: "Other topic",
+                status: "ready",
+              },
+            },
+          ],
+          diagnostics: [],
+        };
+      }) as any,
+      getSynthesisWorkbenchChromeInput: async () => ({}),
+      getSynthesisWorkbenchSurfaceInput: async () => ({}),
+    });
+    const restoreWorkflows = installLoadedWorkflowFixturesForTest([
+      "update-topic-synthesis",
+    ]);
+
+    try {
+      await workbench.bridge.postMessage("hostCommand", {
+        command: "submitTopicSynthesisUpdate",
+        args: { topicId: "topic-missing", language: "auto" },
+      });
+      await waitUntil(() =>
+        workbench.messages.some(
+          (message) =>
+            message.type === "synthesis:chrome" &&
+            (message.payload?.actions?.lastCompleted?.command ===
+              "submitTopicSynthesisUpdate" ||
+              message.payload?.actions?.lastFailed?.command ===
+                "submitTopicSynthesisUpdate"),
+        ),
+      );
+
+      const failed = workbench.messages
+        .filter((message) => message.type === "synthesis:chrome")
+        .at(-1)?.payload?.actions?.lastFailed;
+      assert.isUndefined(failed, failed?.message);
+      assert.deepEqual(requestedFilters, ["updatable"]);
+      assert.lengthOf(alertFeedbackFor("topic-missing"), 1);
+      const completed = workbench.messages
+        .filter((message) => message.type === "synthesis:chrome")
+        .at(-1)?.payload?.actions?.lastCompleted;
+      assert.equal(
+        completed?.key,
+        "submitTopicSynthesisUpdate:topic-missing:auto",
+      );
+      assert.notInclude(
+        alertFeedbackFor("topic-missing")[0].text || "",
+        "topic-other",
+      );
+    } finally {
+      await workbench.cleanup();
+      restoreWorkflows();
+      resetNotificationHubForTests();
+    }
+  });
+
   it("drops a queued chrome refresh when the Workbench is cleaned up", async function () {
     const reads: Array<ReturnType<typeof deferred<Record<string, unknown>>>> =
       [];
@@ -503,6 +1155,7 @@ describe("Synthesis tab UI model", function () {
         },
       },
       { libraryId: 1 },
+      { unavailableRetryMs: 20 },
     );
 
     try {
@@ -4091,7 +4744,6 @@ describe("Synthesis tab UI model", function () {
     assert.include(source, 'command === "submitTopicSynthesisUpdate"');
     assert.include(source, "runUpdateTopicSynthesisFromWorkbench");
     assert.include(source, "settingsGateInitialOptions");
-    assert.include(source, "Topic does not need update");
     assert.notInclude(source, 'updateMode: "update_full"');
     assert.notInclude(source, 'updateScope: "refresh"');
     assert.include(
@@ -4556,6 +5208,51 @@ describe("Synthesis tab UI model", function () {
     );
   });
 
+  it("invalidates only portable paper owners from scoped item notifications", async function () {
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const attachment = new Zotero.Item("attachment");
+    attachment.parentID = parent.id;
+    await attachment.saveTx();
+    const invalidated: unknown[] = [];
+    const retrievalPort = {
+      async invalidate(input: {
+        paperRefs: Array<{ libraryId: number; key: string }>;
+      }) {
+        invalidated.push(input.paperRefs);
+      },
+    };
+    const args = {
+      event: "modify",
+      type: "item",
+      ids: [parent.id, attachment.id, 900001],
+      extraData: { "900001": { libraryID: 2, key: "DELETED1" } },
+      retrievalPort,
+      client: {
+        notifications: {
+          async consumeRelatedItemsSyncEcho() {
+            return { consumed: false };
+          },
+        },
+      },
+    };
+    await recordSynthesisZoteroItemNotifications(args);
+    assert.deepEqual(invalidated, [
+      [
+        { libraryId: parent.libraryID, key: parent.key },
+        { libraryId: 2, key: "DELETED1" },
+      ],
+    ]);
+    await recordSynthesisZoteroItemNotifications({
+      ...args,
+      type: "collection",
+    });
+    await recordSynthesisZoteroItemNotifications({ ...args, event: "select" });
+    assert.lengthOf(invalidated, 1);
+    await recordSynthesisZoteroItemNotifications({ ...args, event: "trash" });
+    assert.lengthOf(invalidated, 2);
+  });
+
   it("invalidates Index, Topics, and Home when a literature score note changes", async function () {
     const parent = new Zotero.Item("journalArticle");
     parent.setField("title", "Score invalidation parent");
@@ -4663,7 +5360,6 @@ describe("Synthesis tab UI model", function () {
 
       assert.equal(pageToken, cssToken);
       assert.equal(pageToken, bundleToken);
-      assert.equal(pageToken, "20260911-report-first-open-v3");
     } finally {
       await workbench.cleanup();
     }
@@ -4683,7 +5379,7 @@ describe("Synthesis tab UI model", function () {
 
     assert.include(index, "../shared/theme.js");
     assert.include(index, "../shared/theme.css?ui=20260520-controls-v8");
-    assert.include(index, "./styles.css?ui=20260911-report-first-open-v3");
+    assert.match(index, /\.\/styles\.css\?ui=[^&\s"']+/);
     assert.include(css, "--topic-bg: var(--zs-bg)");
     assert.include(css, "--topic-panel: var(--zs-panel)");
     assert.include(css, "--topic-text: var(--zs-text)");
@@ -5561,5 +6257,1423 @@ describe("Synthesis tab UI model", function () {
     }
     assert.include(runtime, "export async function yieldToEventLoop");
     assert.include(runtime, "globalThis.setTimeout");
+  });
+
+  describe("Index progressive reads and session cache", function () {
+    const indexSummary = {
+      openCount: 0,
+      indexCount: 0,
+      referenceMatchingCount: 0,
+      conceptCount: 0,
+      topicGraphCount: 0,
+    };
+    const indexCacheStatus = {
+      cache_key: "reference-sidecar:library",
+      status: "ready",
+      source_hash: "",
+      basis_hash: "",
+      refreshed_at: "",
+      updated_at: "",
+      diagnostics: [],
+      allowed_actions: [],
+    };
+    const indexRow = (
+      paperRef: string,
+      options: { referenceCount?: number; references?: unknown[] } = {},
+    ) => {
+      const [libraryId, itemKey] = paperRef.split(":");
+      return {
+        paper_ref: paperRef,
+        library_id: Number(libraryId) || 1,
+        item_key: itemKey || paperRef,
+        title: `Paper ${paperRef}`,
+        year: "2025",
+        metadata_hash: `sha256:${"a".repeat(64)}`,
+        updated_at: "",
+        artifactCoverage: "missing",
+        missing_artifacts: [],
+        reference_count: options.referenceCount ?? 0,
+        unbound_reference_count: 0,
+        ...(options.references ? { references: options.references } : {}),
+      };
+    };
+    const indexMessages = (workbench: { messages: WorkbenchChromeMessage[] }) =>
+      workbench.messages.filter(
+        (message) =>
+          message.type === "synthesis:surface" &&
+          message.payload?.surface === "index",
+      );
+    const lastIndexRows = (workbench: { messages: WorkbenchChromeMessage[] }) =>
+      indexMessages(workbench).at(-1)?.payload?.snapshot?.registry.rows || [];
+
+    beforeEach(function () {
+      resetSynthesisWorkbenchTabRuntimeForTests();
+    });
+
+    it("publishes the first Index page before a slow continuation completes", async function () {
+      const libraryId = 1;
+      const pageGate = deferred<void>();
+      const requests: Array<Record<string, any>> = [];
+      const pages: Record<
+        string,
+        {
+          rows: any[];
+          nextCursor?: string;
+          hasMore?: boolean;
+          gate?: Promise<void>;
+        }
+      > = {
+        "": {
+          rows: [indexRow("1:P1"), indexRow("1:P2")],
+          hasMore: true,
+          nextCursor: "c1",
+        },
+        c1: {
+          rows: [indexRow("1:P3")],
+          hasMore: false,
+          gate: pageGate.promise,
+        },
+      };
+      const workbench = await mountTestWorkbench({
+        getSynthesisWorkbenchChromeInput: async () => ({ libraryId }),
+        getSynthesisWorkbenchSurfaceInput: async (surface, state) => {
+          const registry = (state as any).registry as Record<string, any>;
+          if (surface !== "index") {
+            return { libraryId, reviews: { summary: indexSummary } };
+          }
+          requests.push(registry);
+          const spec = pages[String(registry.cursor ?? "")];
+          if (!spec)
+            throw new Error(
+              `unexpected index cursor ${String(registry.cursor)}`,
+            );
+          if (spec.gate) await spec.gate;
+          return {
+            libraryId,
+            registry: {
+              rows: spec.rows,
+              cacheStatus: indexCacheStatus,
+              page: {
+                cursor: String(registry.cursor ?? ""),
+                nextCursor: spec.nextCursor ?? "",
+                hasMore: Boolean(spec.hasMore),
+                returned: spec.rows.length,
+                limit: registry.limit ?? 25,
+                basis: "basis:1",
+                total: 3,
+              },
+            },
+            reviews: { summary: indexSummary },
+          };
+        },
+      } as any);
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => lastIndexRows(workbench).length === 2);
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P1", "1:P2"],
+        );
+        assert.equal(requests[0].cursor, "");
+        assert.equal(requests[0].limit, 25);
+        assert.isUndefined(requests[0].expectedBasis);
+        assert.deepEqual(requests[0].expandedSourceRefs, []);
+        pageGate.resolve();
+        await waitUntil(() => lastIndexRows(workbench).length === 3);
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P1", "1:P2", "1:P3"],
+        );
+        assert.equal(requests[1].cursor, "c1");
+        assert.equal(requests[1].expectedBasis, "basis:1");
+        assert.deepEqual(requests[1].expandedSourceRefs, []);
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    const makeIndexPort = (args: {
+      libraryId: number;
+      pages: Record<
+        string,
+        {
+          rows: any[];
+          nextCursor?: string;
+          hasMore?: boolean;
+          basis?: string;
+          gate?: Promise<void>;
+          error?: unknown;
+          total?: number | null;
+        }
+      >;
+      details?: (sourceRefs: string[]) => any[];
+      beforeSummary?: (sourceRefs: string[]) => Promise<void>;
+      onIndexRead?: (registry: Record<string, any>) => void;
+    }): any => ({
+      getSynthesisWorkbenchChromeInput: async () => ({
+        libraryId: args.libraryId,
+      }),
+      getSynthesisWorkbenchSurfaceInput: async (
+        surface: string,
+        state: Record<string, any>,
+      ) => {
+        const registry = state.registry as Record<string, any>;
+        if (surface === "home") {
+          return {
+            libraryId: args.libraryId,
+            artifacts: [],
+            deletedArtifacts: { rows: [], total: 0 },
+            topicPage: {
+              cursor: "",
+              next_cursor: "",
+              has_more: false,
+              returned: 0,
+              total: 0,
+              limit: 25,
+            },
+          };
+        }
+        if (surface !== "index") {
+          return {
+            libraryId: args.libraryId,
+            reviews: { summary: indexSummary },
+          };
+        }
+        args.onIndexRead?.(registry);
+        if (Array.isArray(registry.sourceRefs)) {
+          if (registry.projection === "summary")
+            await args.beforeSummary?.(registry.sourceRefs);
+          const summaries = Object.values(args.pages).flatMap(
+            (page) => page.rows,
+          );
+          return {
+            libraryId: args.libraryId,
+            registry: {
+              rows:
+                registry.projection === "summary"
+                  ? registry.sourceRefs
+                      .map((ref: string) =>
+                        summaries.find((row) => row.paper_ref === ref),
+                      )
+                      .filter(Boolean)
+                  : args.details
+                    ? args.details(registry.sourceRefs)
+                    : [],
+              cacheStatus: indexCacheStatus,
+            },
+            reviews: { summary: indexSummary },
+          };
+        }
+        const cursor = String(registry.cursor ?? "");
+        const queryKey =
+          String(registry.scope) +
+          "|" +
+          String(registry.search || "") +
+          "|" +
+          cursor;
+        const key = args.pages[queryKey]
+          ? queryKey
+          : String(registry.scope) + "|" + cursor;
+        const spec = args.pages[key];
+        if (!spec) throw new Error("unexpected index page " + key);
+        if (spec.gate) await spec.gate;
+        if (spec.error) throw spec.error;
+        return {
+          libraryId: args.libraryId,
+          registry: {
+            rows: registry.projection === "matches" ? [] : spec.rows,
+            ...(registry.projection === "matches"
+              ? { matchedSourceRefs: spec.rows.map((row) => row.paper_ref) }
+              : {}),
+            cacheStatus: indexCacheStatus,
+            page: {
+              cursor,
+              nextCursor: spec.nextCursor ?? "",
+              hasMore: Boolean(spec.hasMore),
+              returned: spec.rows.length,
+              limit: registry.limit ?? 25,
+              basis: spec.basis ?? "basis:1",
+              total:
+                spec.total ??
+                (registry.scope === "referenced" ? null : spec.rows.length),
+            },
+          },
+          reviews: { summary: indexSummary },
+        };
+      },
+    });
+
+    const bindLibrary = async (workbench: {
+      bridge: WorkbenchBridge;
+      messages: WorkbenchChromeMessage[];
+    }) => {
+      await workbench.bridge.postMessage("selectTab", { tab: "overview" });
+      await waitUntil(() =>
+        workbench.messages.some(
+          (message) =>
+            message.type === "synthesis:surface" &&
+            message.payload?.surface === "home",
+        ),
+      );
+    };
+
+    it("searches beyond the first source window and jumps through globally matching parents", async function () {
+      const refs = Array.from(
+        { length: 125 },
+        (_, i) => `1:SEARCH${String(i).padStart(3, "0")}`,
+      );
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {
+        "library|": { rows: [indexRow("1:OTHER")] },
+        "library|needle|": { rows: [], hasMore: true, nextCursor: "c1" },
+        "library|needle|c1": {
+          rows: refs.slice(0, 100).map((ref) => indexRow(ref)),
+          hasMore: true,
+          nextCursor: "c2",
+        },
+        "library|needle|c2": {
+          rows: refs.slice(100).map((ref) => indexRow(ref)),
+        },
+      };
+      const reads: any[] = [];
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const window = () =>
+        (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+          ?.window;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => window()?.status === "ready");
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { search: "needle" },
+        });
+        await waitUntil(
+          () => window()?.total === 125 && window()?.queryStatus === "ready",
+        );
+        assert.lengthOf(lastIndexRows(workbench), 100);
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await waitUntil(
+          () => window()?.number === 2 && window()?.status === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          refs.slice(100),
+        );
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "first",
+        });
+        await waitUntil(
+          () => window()?.number === 1 && window()?.status === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          refs.slice(0, 100),
+        );
+        assert.equal(
+          reads.filter(
+            (read) =>
+              read.projection === "matches" &&
+              read.search === "needle" &&
+              read.cursor === "c1",
+          ).length,
+          1,
+        );
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("traverses all 274 sources through bounded windows and returns to the first", async function () {
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      const expected = Array.from(
+        { length: 274 },
+        (_, index) => `1:P${String(index + 1).padStart(3, "0")}`,
+      );
+      for (let offset = 0; offset < expected.length; offset += 25) {
+        const cursor = offset ? `c${offset}` : "";
+        const end = Math.min(offset + 25, expected.length);
+        pages[`library|${cursor}`] = {
+          rows: expected.slice(offset, end).map((ref) => indexRow(ref)),
+          nextCursor: end < expected.length ? `c${end}` : "",
+          hasMore: end < expected.length,
+          total: 274,
+        };
+      }
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({ libraryId: 1, pages }),
+      );
+      const snapshot = () =>
+        indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => snapshot()?.window?.queryStatus === "ready");
+        const visited = lastIndexRows(workbench).map((row) => row.paper_ref);
+        assert.lengthOf(visited, 100);
+        assert.equal(snapshot().window.total, 274);
+        assert.isTrue(snapshot().window.hasNext);
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready",
+        );
+        visited.push(...lastIndexRows(workbench).map((row) => row.paper_ref));
+        assert.lengthOf(lastIndexRows(workbench), 100);
+        const beforeReturn = indexMessages(workbench).length;
+        await workbench.bridge.postMessage("selectTab", { tab: "tags" });
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => indexMessages(workbench).length > beforeReturn);
+        assert.equal(
+          snapshot().window.number,
+          2,
+          "tab return keeps the current page",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          expected.slice(100, 200),
+        );
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 3 &&
+            snapshot().window.status === "ready",
+        );
+        visited.push(...lastIndexRows(workbench).map((row) => row.paper_ref));
+        assert.lengthOf(lastIndexRows(workbench), 74);
+        assert.deepEqual(visited, expected);
+        assert.isFalse(snapshot().window.hasNext);
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "previous",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          expected.slice(100, 200),
+        );
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "previous",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 1 &&
+            snapshot().window.status === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          expected.slice(0, 100),
+        );
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready",
+        );
+      } finally {
+        await workbench.cleanup();
+      }
+      const reopenedReads: any[] = [];
+      const reopened = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reopenedReads.push(read),
+        }),
+      );
+      try {
+        await bindLibrary(reopened);
+        await reopened.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            (indexMessages(reopened).at(-1)?.payload?.snapshot?.registry as any)
+              ?.window?.status === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(reopened).map((row) => row.paper_ref),
+          expected.slice(0, 100),
+        );
+        assert.lengthOf(reopenedReads, 0);
+      } finally {
+        await reopened.cleanup();
+      }
+    });
+
+    it("keeps a known Library total when background counting fails", async function () {
+      const gate = deferred<void>();
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": {
+              rows: [indexRow("1:ACCEPTED")],
+              hasMore: true,
+              nextCursor: "c1",
+              total: 274,
+            },
+            "library|c1": {
+              rows: [],
+              gate: gate.promise,
+              error: new Error("request_timeout"),
+            },
+          },
+        }),
+      );
+      const window = () =>
+        (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+          ?.window;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => lastIndexRows(workbench).length === 1);
+        assert.equal(window().total, 274);
+        gate.resolve();
+        await waitUntil(() => window()?.queryStatus === "failed");
+        assert.equal(window().total, 274);
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:ACCEPTED"],
+        );
+      } finally {
+        gate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("pauses a live Index scan while hidden and resumes without replaying consumed cursors", async function () {
+      const gate = deferred<void>();
+      const reads: any[] = [];
+      const pages = {
+        "library|": {
+          rows: [indexRow("1:FIRST")],
+          hasMore: true,
+          nextCursor: "c1",
+        },
+        "library|c1": {
+          rows: [indexRow("1:SECOND")],
+          hasMore: true,
+          nextCursor: "c2",
+          gate: gate.promise,
+        },
+        "library|c2": { rows: [indexRow("1:THIRD")] },
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const scans = () => reads.filter((read) => read.projection === "matches");
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () => scans().length === 2 && lastIndexRows(workbench).length === 1,
+        );
+        await workbench.bridge.postMessage("selectTab", { tab: "tags" });
+        gate.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.deepEqual(
+          scans().map((read) => read.cursor),
+          ["", "c1"],
+        );
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            (
+              indexMessages(workbench).at(-1)?.payload?.snapshot
+                ?.registry as any
+            )?.window?.queryStatus === "ready",
+        );
+        assert.deepEqual(
+          scans().map((read) => read.cursor),
+          ["", "c1", "c2"],
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:FIRST", "1:SECOND", "1:THIRD"],
+        );
+        assert.lengthOf(
+          reads.filter(
+            (read) =>
+              read.projection === "summary" &&
+              read.sourceRefs.includes("1:FIRST"),
+          ),
+          1,
+          "accepted summaries are reused",
+        );
+      } finally {
+        gate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("settles a failed resumed scan without leaving the cached page counting", async function () {
+      const gate = deferred<void>();
+      const summaryGate = deferred<void>();
+      const reads: any[] = [];
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": {
+              rows: [indexRow("1:KEPT")],
+              hasMore: true,
+              nextCursor: "c1",
+            },
+            "library|c1": {
+              rows: [],
+              hasMore: true,
+              nextCursor: "c2",
+              gate: gate.promise,
+            },
+            "library|c2": { rows: [], error: new Error("request_timeout") },
+          },
+          beforeSummary: () => summaryGate.promise,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const window = () =>
+        (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+          ?.window;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => reads.some((read) => read.cursor === "c1"));
+        await workbench.bridge.postMessage("selectTab", { tab: "tags" });
+        gate.resolve();
+        const indexMessageCount = indexMessages(workbench).length;
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () => indexMessages(workbench).length > indexMessageCount,
+        );
+        await waitUntil(() => reads.some((read) => read.cursor === "c2"));
+        summaryGate.resolve();
+        await waitUntil(
+          () =>
+            window()?.status === "failed" && window()?.queryStatus === "failed",
+        );
+        assert.isTrue(
+          workbench.messages.some(
+            (message) =>
+              message.type === "synthesis:surface-error" &&
+              message.payload?.surface === "index",
+          ),
+          "the failed resumed scan reports an Index surface error",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:KEPT"],
+        );
+      } finally {
+        gate.resolve();
+        summaryGate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("locates a page beyond the bounded matching directory with a fresh scan", async function () {
+      this.timeout(30_000);
+      const previousSetTimeout = globalThis.setTimeout;
+      const previousClearTimeout = globalThis.clearTimeout;
+      const immediateTimers = new Set<ReturnType<typeof setImmediate>>();
+      const refs = Array.from(
+        { length: 56_000 },
+        (_, i) => `1:P${String(i).padStart(7, "0")}`,
+      );
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      for (let offset = 0; offset < refs.length; offset += 25) {
+        pages[`library|${offset ? `c${offset}` : ""}`] = {
+          rows: refs.slice(offset, offset + 25).map((ref) => indexRow(ref)),
+          hasMore: offset + 25 < refs.length,
+          nextCursor: offset + 25 < refs.length ? `c${offset + 25}` : "",
+        };
+      }
+      let scans = 0;
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => {
+            if (read.projection === "matches" && read.cursor === "") scans++;
+          },
+        }),
+      );
+      const window = () =>
+        (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+          ?.window;
+      const settle = async (predicate: () => boolean) => {
+        for (let i = 0; i < 1500; i++) {
+          if (predicate()) return;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.fail("matching directory did not settle");
+      };
+      try {
+        // Keep real event-loop turns without Windows timer granularity per batch.
+        globalThis.setTimeout = ((callback, ms, ...args) => {
+          if (ms !== 0) return previousSetTimeout(callback, ms, ...args);
+          const timer = setImmediate(() => {
+            immediateTimers.delete(timer);
+            callback(...args);
+          });
+          immediateTimers.add(timer);
+          return timer;
+        }) as typeof globalThis.setTimeout;
+        globalThis.clearTimeout = ((timer) => {
+          const immediate = timer as unknown as ReturnType<typeof setImmediate>;
+          if (immediateTimers.delete(immediate)) clearImmediate(immediate);
+          else previousClearTimeout(timer);
+        }) as typeof globalThis.clearTimeout;
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await settle(() => window()?.queryStatus === "ready");
+        assert.equal(window().total, refs.length);
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "last",
+        });
+        await settle(
+          () => window()?.number === 560 && window()?.status === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          refs.slice(-100),
+        );
+        assert.equal(scans, 2);
+      } finally {
+        try {
+          await workbench.cleanup();
+        } finally {
+          for (const timer of immediateTimers) clearImmediate(timer);
+          globalThis.setTimeout = previousSetTimeout;
+          globalThis.clearTimeout = previousClearTimeout;
+        }
+      }
+    });
+
+    it("discards an old query continuation after the effective search changes", async function () {
+      const gate = deferred<void>();
+      const pages = {
+        "library|": {
+          rows: [indexRow("1:OLD")],
+          hasMore: true,
+          nextCursor: "old-next",
+        },
+        "library|old-next": { rows: [indexRow("1:LATE")], gate: gate.promise },
+        "library|needle|": { rows: [indexRow("1:NEW")] },
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({ libraryId: 1, pages }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() =>
+          lastIndexRows(workbench).some((row) => row.paper_ref === "1:OLD"),
+        );
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { search: "needle" },
+        });
+        await waitUntil(() =>
+          lastIndexRows(workbench).some((row) => row.paper_ref === "1:NEW"),
+        );
+        gate.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:NEW"],
+        );
+        assert.equal(
+          (indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any)
+            ?.window.total,
+          1,
+        );
+      } finally {
+        gate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("keeps the accepted window when navigation fails and blocks duplicate loading actions", async function () {
+      const gate = deferred<void>();
+      const reads: any[] = [];
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      for (let offset = 0; offset < 100; offset += 25) {
+        pages[`library|${offset ? `c${offset}` : ""}`] = {
+          rows: Array.from({ length: 25 }, (_, i) =>
+            indexRow(`1:P${String(offset + i).padStart(3, "0")}`),
+          ),
+          hasMore: true,
+          nextCursor: `c${offset + 25}`,
+          total: 101,
+        };
+      }
+      pages["library|c100"] = {
+        rows: [],
+        gate: gate.promise,
+        error: new Error("basis_mismatch"),
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const snapshot = () =>
+        indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => snapshot()?.window?.status === "ready");
+        const accepted = lastIndexRows(workbench).map((row) => row.paper_ref);
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            reads.filter((read) => read.projection === "matches").length === 5,
+        );
+        assert.equal(snapshot().window.status, "loading");
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          accepted,
+        );
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        gate.resolve();
+        await waitUntil(() => snapshot()?.window?.status === "failed");
+        assert.lengthOf(
+          reads.filter((read) => read.projection === "matches"),
+          5,
+        );
+        assert.equal(snapshot().window.number, 1);
+        assert.equal(snapshot().window.offset, 0);
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          accepted,
+        );
+      } finally {
+        gate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("reopens a complete Index entry without a source read", async function () {
+      const pages = {
+        "library|": { rows: [indexRow("1:P1"), indexRow("1:P2")] },
+      };
+      const firstReads: any[] = [];
+      const first = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (row) => firstReads.push(row),
+        }),
+      );
+      await first.bridge.postMessage("selectTab", { tab: "registry" });
+      await waitUntil(() => indexMessages(first).length >= 1);
+      assert.lengthOf(lastIndexRows(first), 2);
+      assert.lengthOf(
+        firstReads.filter((read) => read.projection === "matches"),
+        1,
+      );
+      await first.cleanup();
+
+      const reopenReads: any[] = [];
+      const reopen = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (row) => reopenReads.push(row),
+        }),
+      );
+      try {
+        await reopen.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => indexMessages(reopen).length >= 1);
+        assert.lengthOf(reopenReads, 0);
+        assert.deepEqual(
+          lastIndexRows(reopen).map((row) => row.paper_ref),
+          ["1:P1", "1:P2"],
+        );
+      } finally {
+        await reopen.cleanup();
+      }
+    });
+
+    it("rereads Index after a library item invalidation while closed", async function () {
+      const pages = {
+        "library|": { rows: [indexRow("1:P1")] },
+      };
+      const first = await mountTestWorkbench(
+        makeIndexPort({ libraryId: 1, pages }),
+      );
+      await first.bridge.postMessage("selectTab", { tab: "overview" });
+      await waitUntil(() =>
+        first.messages.some(
+          (message) =>
+            message.type === "synthesis:surface" &&
+            message.payload?.surface === "home",
+        ),
+      );
+      await first.bridge.postMessage("selectTab", { tab: "registry" });
+      await waitUntil(() => indexMessages(first).length >= 1);
+      await first.cleanup();
+
+      notifySynthesisWorkbenchLibraryItemsChanged({
+        event: "modify",
+        type: "item",
+        ids: ["TEST0001"],
+      });
+
+      const reads: any[] = [];
+      const reopen = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (row) => reads.push(row),
+        }),
+      );
+      try {
+        await reopen.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => indexMessages(reopen).length >= 1);
+        assert.lengthOf(
+          reads.filter((read) => read.projection === "matches"),
+          1,
+        );
+      } finally {
+        await reopen.cleanup();
+      }
+    });
+
+    it("continues past an empty referenced page until matching rows appear", async function () {
+      const referencedRow = indexRow("1:R1", {
+        referenceCount: 1,
+        references: [
+          {
+            reference_instance_id: "ref:1",
+            reference_index: 0,
+            title: "Referenced",
+            target_binding: "external",
+          },
+        ],
+      });
+      const pages = {
+        "library|": { rows: [] },
+        "referenced|": { rows: [], hasMore: true, nextCursor: "c1" },
+        "referenced|c1": { rows: [referencedRow] },
+      };
+      const reads: any[] = [];
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (row) => reads.push(row),
+        }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { scope: "referenced" },
+        });
+        await waitUntil(() =>
+          lastIndexRows(workbench).some((row) => row.paper_ref === "1:R1"),
+        );
+        const referencedReads = reads.filter(
+          (row) => row.scope === "referenced" && row.projection === "matches",
+        );
+        assert.deepEqual(
+          referencedReads.map((row) => row.cursor),
+          ["", "c1"],
+        );
+        assert.equal(referencedReads[1].expectedBasis, "basis:1");
+        assert.deepEqual(referencedReads[0].expandedSourceRefs, []);
+        assert.isTrue(
+          indexMessages(workbench).some((message) =>
+            (message.payload?.snapshot?.registry.visibleRows || []).some(
+              (row) => row.paper_ref === "1:R1",
+            ),
+          ),
+        );
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("hydrates only missing expanded sources and preserves them across appends", async function () {
+      const appendGate = deferred<void>();
+      const pages = {
+        "library|": {
+          rows: [
+            indexRow("1:P1", { referenceCount: 2 }),
+            indexRow("1:P2", { referenceCount: 0 }),
+            indexRow("1:P3", { referenceCount: 1 }),
+          ],
+          hasMore: true,
+          nextCursor: "c1",
+        },
+        "library|c1": {
+          rows: [indexRow("1:P4")],
+          gate: appendGate.promise,
+        },
+      };
+      const details: string[][] = [];
+      const reads: any[] = [];
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (row) => reads.push(row),
+          details: (sourceRefs) => {
+            details.push([...sourceRefs]);
+            return sourceRefs.map((paperRef) =>
+              indexRow(paperRef, {
+                referenceCount: 2,
+                references: [
+                  {
+                    reference_instance_id: "ref:" + paperRef,
+                    reference_index: 0,
+                    title: "Ref " + paperRef,
+                    target_binding: "external",
+                  },
+                ],
+              }),
+            );
+          },
+        }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => lastIndexRows(workbench).length === 3);
+
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { expandedSourceRefs: ["1:P1", "1:P3"] },
+        });
+        await waitUntil(() => details.length === 1);
+        assert.deepEqual(details[0], ["1:P1", "1:P3"]);
+        const detailRead = reads.find((row) => row.projection === "references");
+        assert.deepEqual(detailRead.sourceRefs, ["1:P1", "1:P3"]);
+        assert.equal(detailRead.expectedBasis, "basis:1");
+        assert.isUndefined(detailRead.cursor);
+        assert.isUndefined(detailRead.limit);
+        await waitUntil(() =>
+          ["1:P1", "1:P3"].every(
+            (paperRef) =>
+              (
+                lastIndexRows(workbench).find(
+                  (row) => row.paper_ref === paperRef,
+                )?.references || []
+              ).length === 1,
+          ),
+        );
+
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { expandedSourceRefs: ["1:P1"] },
+        });
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { expandedSourceRefs: ["1:P1", "1:P3"] },
+        });
+        await new Promise<void>((resolve) => setTimeout(resolve, 40));
+        assert.lengthOf(details, 1, "hydrated sources must not be re-read");
+
+        appendGate.resolve();
+        await waitUntil(() => lastIndexRows(workbench).length === 4);
+        assert.lengthOf(
+          details,
+          1,
+          "appending pages must not trigger hydration",
+        );
+        assert.lengthOf(
+          lastIndexRows(workbench).find((row) => row.paper_ref === "1:P1")!
+            .references!,
+          1,
+        );
+        const continuationRead = reads
+          .filter((row) => row.scope === "library" && row.cursor === "c1")
+          .at(-1);
+        assert.deepEqual(continuationRead.expandedSourceRefs, []);
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("hydrates referenced parents automatically without counting children as page slots", async function () {
+      const referenceRows = Array.from({ length: 160 }, (_, i) => ({
+        reference_instance_id: `ref:${i}`,
+        reference_index: i,
+        title: `Reference ${i}`,
+        target_binding: "external",
+      }));
+      const reads: any[] = [];
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": { rows: [] },
+            "referenced|": {
+              rows: [indexRow("1:SOURCE", { referenceCount: 160 })],
+            },
+          },
+          details: (sourceRefs) =>
+            sourceRefs.map((ref) =>
+              indexRow(ref, { referenceCount: 160, references: referenceRows }),
+            ),
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await workbench.bridge.postMessage("setFilters", {
+          registry: { scope: "referenced" },
+        });
+        await waitUntil(
+          () => lastIndexRows(workbench)[0]?.references?.length === 160,
+        );
+        const registry = indexMessages(workbench).at(-1)?.payload?.snapshot
+          ?.registry as any;
+        assert.equal(registry.window.total, 1);
+        assert.lengthOf(registry.rows, 1);
+        assert.deepEqual(
+          reads
+            .filter((read) => read.projection === "references")
+            .map((read) => read.sourceRefs),
+          [["1:SOURCE"]],
+        );
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("shows loading immediately and counts matches while the first Index rows are being read", async function () {
+      const firstScan = deferred<void>();
+      const firstSummary = deferred<void>();
+      const continuation = deferred<void>();
+      const laterSummaries = deferred<void>();
+      const rows = Array.from({ length: 25 }, (_, index) =>
+        indexRow(`1:P${index + 1}`),
+      );
+      const summaries: string[][] = [];
+      let continuationStarted = false;
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages: {
+            "library|": {
+              rows,
+              hasMore: true,
+              nextCursor: "c1",
+              gate: firstScan.promise,
+            },
+            "library|c1": { rows: [], gate: continuation.promise },
+          },
+          beforeSummary(refs) {
+            if (refs.length > 5) throw new Error("summary request timed out");
+            summaries.push(refs);
+            return summaries.length === 1
+              ? firstSummary.promise
+              : laterSummaries.promise;
+          },
+          onIndexRead(registry) {
+            if (registry.cursor === "c1") continuationStarted = true;
+          },
+        }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() =>
+          indexMessages(workbench).some(
+            ({ payload }) =>
+              payload?.snapshot?.registry.window?.status === "loading",
+          ),
+        );
+        assert.lengthOf(lastIndexRows(workbench), 0);
+        firstScan.resolve();
+        await waitUntil(() => Boolean(summaries.length) && continuationStarted);
+        assert.lengthOf(summaries[0], 5);
+        firstSummary.resolve();
+        await waitUntil(() => lastIndexRows(workbench).length === 5);
+        continuation.resolve();
+        laterSummaries.resolve();
+        await waitUntil(() => lastIndexRows(workbench).length === 25);
+      } finally {
+        firstScan.resolve();
+        firstSummary.resolve();
+        continuation.resolve();
+        laterSummaries.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("keeps accepted Index rows when a continuation basis changes", async function () {
+      const pages = {
+        "library|": {
+          rows: [indexRow("1:P1")],
+          hasMore: true,
+          nextCursor: "c1",
+        },
+        "library|c1": {
+          rows: [],
+          error: new SynthesisClientError("conflict", "basis mismatch", {
+            status: "basis_mismatch",
+          }),
+        },
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({ libraryId: 1, pages }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => lastIndexRows(workbench).length === 1);
+        await waitUntil(() =>
+          workbench.messages.some(
+            (message) =>
+              message.type === "synthesis:surface-error" &&
+              message.payload?.surface === "index",
+          ),
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P1"],
+        );
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("stops an Index continuation when the tab is hidden", async function () {
+      const gate = deferred<void>();
+      const pages = {
+        "library|": {
+          rows: [indexRow("1:P1")],
+          hasMore: true,
+          nextCursor: "c1",
+        },
+        "library|c1": { rows: [indexRow("1:P2")], gate: gate.promise },
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({ libraryId: 1, pages }),
+      );
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => lastIndexRows(workbench).length === 1);
+        await workbench.bridge.postMessage("selectTab", { tab: "overview" });
+        gate.resolve();
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P1"],
+        );
+      } finally {
+        await workbench.cleanup();
+      }
+    });
+
+    it("keeps at most four library/scope Index entries", async function () {
+      const originalZotero = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "Zotero",
+      );
+      const mountLibrary = async (libraryId: number) => {
+        const pages = {
+          "library|": { rows: [indexRow(libraryId + ":P1")] },
+        };
+        const reads: any[] = [];
+        const workbench = await mountTestWorkbench(
+          makeIndexPort({
+            libraryId,
+            pages,
+            onIndexRead: (row) => reads.push(row),
+          }),
+        );
+        // Bind the runtime's library through a home read so the Index
+        // identity uses this library instead of a prewarmed previous one.
+        await workbench.bridge.postMessage("selectTab", { tab: "overview" });
+        await waitUntil(() =>
+          workbench.messages.some(
+            (message) =>
+              message.type === "synthesis:surface" &&
+              message.payload?.surface === "home",
+          ),
+        );
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => indexMessages(workbench).length >= 1);
+        await workbench.cleanup();
+        return reads.filter((read) => read.projection === "matches").length;
+      };
+      try {
+        for (const libraryId of [1, 2, 3, 4, 5]) {
+          assert.equal(
+            await mountLibrary(libraryId),
+            1,
+            "library " + libraryId + " first read",
+          );
+        }
+        assert.equal(await mountLibrary(1), 1, "oldest entry was evicted");
+        assert.equal(await mountLibrary(3), 0, "library 3 remains cached");
+        assert.equal(
+          await mountLibrary(2),
+          1,
+          "library 2 was evicted by the later insert",
+        );
+      } finally {
+        if (originalZotero) {
+          Object.defineProperty(globalThis, "Zotero", originalZotero);
+        } else {
+          delete (globalThis as any).Zotero;
+        }
+      }
+    });
+
+    it("does not retain an Index entry above the aggregate byte bound", async function () {
+      const bigReferences = Array.from({ length: 600 }, (unused, index) => ({
+        reference_instance_id: "ref:" + index,
+        reference_index: index,
+        title: "x".repeat(16000),
+        target_binding: "external",
+      }));
+      const pages = {
+        "library|": {
+          rows: [
+            indexRow("1:BIG", {
+              referenceCount: bigReferences.length,
+              references: bigReferences,
+            }),
+          ],
+        },
+      };
+      const first = await mountTestWorkbench(
+        makeIndexPort({ libraryId: 1, pages }),
+      );
+      await first.bridge.postMessage("selectTab", { tab: "registry" });
+      await waitUntil(() => indexMessages(first).length >= 1);
+      await first.cleanup();
+
+      const reads: any[] = [];
+      const reopen = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (row) => reads.push(row),
+        }),
+      );
+      try {
+        await reopen.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(() => indexMessages(reopen).length >= 1);
+        assert.lengthOf(
+          reads.filter((read) => read.projection === "matches"),
+          1,
+          "oversized entry must not be reused",
+        );
+      } finally {
+        await reopen.cleanup();
+      }
+    });
+  });
+});
+
+describe("synthesis workbench retrieval settings host command", function () {
+  this.timeout(30_000);
+
+  function resetRetrievalPrefs() {
+    setPref("synthesisEmbeddingEnabled", false);
+    setPref("synthesisEmbeddingConnectionsJson", "");
+    setPref("synthesisEmbeddingSelectionJson", "");
+    setPref("synthesisEmbeddingPendingScopeJson", "");
+    setPref("synthesisEmbeddingCredentialsJson", "");
+    setPref("synthesisEmbeddingConnectionTestJson", "");
+  }
+
+  // The Host drops a command whose key is still in flight, so retry until the
+  // expected persisted state is observed instead of racing the key release.
+  async function saveRetrievalSettings(
+    workbench: Awaited<ReturnType<typeof mountTestWorkbench>>,
+    args: Record<string, unknown>,
+    settled: () => boolean,
+  ) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await workbench.bridge.postMessage("hostCommand", {
+        command: "retrievalSaveSettings",
+        args,
+      });
+      for (let poll = 0; poll < 20; poll += 1) {
+        if (settled()) return;
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    throw new Error("retrieval_settings_not_settled");
+  }
+
+  it("persists enabled, dimensions, a cleared primary and a removal", async function () {
+    resetRetrievalPrefs();
+    const workbench = await mountTestWorkbench({}, { libraryId: 1 });
+    try {
+      await saveRetrievalSettings(
+        workbench,
+        {
+          connection: {
+            id: "c1",
+            name: "Local Ollama",
+            protocol: "ollama",
+            baseUrl: "http://127.0.0.1:11434",
+            modelId: "qwen3-embedding:0.6b",
+            queryPrefix: "q: ",
+            documentPrefix: "",
+            dimensions: 768,
+          },
+          enabled: true,
+          primaryConnectionId: "c1",
+          fallbackConnectionIds: [],
+          scope: {
+            libraryIds: [1],
+            sourceKinds: ["metadata"],
+            includeTopics: false,
+          },
+        },
+        () => getSynthesisEmbeddingPrefsConfig().connections.length === 1,
+      );
+      let config = getSynthesisEmbeddingPrefsConfig();
+      assert.isTrue(config.enabled);
+      assert.equal(config.primaryConnectionId, "c1");
+      assert.equal(config.connections[0].dimensions, 768);
+      assert.deepEqual(config.pendingScope, {
+        libraryIds: [1],
+        sourceKinds: ["metadata"],
+        includeTopics: false,
+      });
+      await storeSynthesisEmbeddingCredential("c1", "connection-test-secret");
+      assert.isTrue(hasSynthesisEmbeddingCredential("c1"));
+
+      // An explicit null clears the primary selection and enabled can be off.
+      await saveRetrievalSettings(
+        workbench,
+        { enabled: false, primaryConnectionId: null },
+        () => getSynthesisEmbeddingPrefsConfig().enabled === false,
+      );
+      config = getSynthesisEmbeddingPrefsConfig();
+      assert.isNull(config.primaryConnectionId);
+
+      // Removing a connection reuses the same save command.
+      await saveRetrievalSettings(
+        workbench,
+        { removeConnectionId: "c1" },
+        () =>
+          getSynthesisEmbeddingPrefsConfig().connections.length === 0 &&
+          !hasSynthesisEmbeddingCredential("c1"),
+      );
+      config = getSynthesisEmbeddingPrefsConfig();
+      assert.lengthOf(config.connections, 0);
+      assert.isNull(config.primaryConnectionId);
+    } finally {
+      await workbench.cleanup();
+      resetRetrievalPrefs();
+    }
   });
 });

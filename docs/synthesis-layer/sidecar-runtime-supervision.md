@@ -143,10 +143,24 @@ gets a new session directory and new tokens. Child exit races discovery so an
 early deterministic Rust failure is published immediately instead of waiting
 for discovery timeout. Unknown crashes consume the bounded retry budget and
 then publish a terminal fuse. Every deadline, retry, and child callback is
-scoped to one supervisor generation; a stopped or superseded generation cannot
-launch a delayed attempt. Explicit Workbench recovery starts one fresh,
+scoped to both the supervisor generation and its current process session; a
+stopped or superseded owner cannot launch a delayed attempt or publish health
+or readiness. Retirement revokes the ready connection before asynchronous
+teardown, and concurrent failures share that session's single teardown. A
+late-spawned process is stopped without touching its replacement. Exit and
+stderr completion from an intentionally retired session cannot consume retry
+budget or schedule another launch. Explicit Workbench recovery starts one fresh,
 non-overlapping generation. Recovery does not inspect legacy receipt,
 admission, activation, pointer, version, owner, or lease files.
+
+The production owner follows automatic replacements even when recovery finishes
+before the next client call. Leaving ready revokes the Reverse Host binding and
+its cached readiness task; replacement initialization binds the current service
+instance. Readiness checks both before and after asynchronous reconciliation
+reject a departed instance's result, including late failure and shutdown.
+Shutdown settles readiness waiters and prevents further binding. Export delivery
+resolves its transfer connection from the supervisor for each operation, just
+like ordinary client requests; reconciliation never owns a cached export port.
 
 The supervisor caches only the bounded health fields needed by Workbench:
 lifecycle/recovery state, stable reason code, observation time, service and
@@ -157,13 +171,36 @@ compute pool enters the same bounded fail/restart policy as other native health
 failures. Repository paths, canonical roots, credentials, and raw error text
 never enter this projection.
 
+Health-triggered retirement persists `controlFailureCode` beside the existing
+`sidecar_health_failed` lifecycle reason in its restart or terminal incident.
+It uses the control client's bounded stable-code normalization; unknown raw
+errors become `control_failed`. Intentional process exit does not replace the
+first cause. Business audit entries retain their existing semantic projection.
+RPC transport failures carry `transport_unavailable`; content transfer uses the
+shared client error normalization so Reverse Host preserves known causes instead
+of converting them to `internal`. Business audit projects a safe `reason` or
+`sidecarReason` into its existing `reason` field. Raw exceptions, paths, tokens,
+and prose are excluded by the observation reason filter. These diagnostics do
+not authorize replay of a failed export or change retry policy.
+
+Command progress uses the normal 500 ms cadence only while reads are eligible.
+Known non-ready sidecar states suspend service-dependent progress and accepted
+maintenance-status reads. With no readiness observation, unavailable progress
+reads and transient maintenance reads retry no faster than every five seconds.
+A transition to ready resumes observation immediately. Cached content survives
+transient read failures. Workbench retrieves accepted vector build, rebuild and
+update receipts through retrieval state, including after the view is reopened.
+Other command observers retain their original deadlines. Disposal stops the
+view's subsequent reads without canceling accepted maintenance.
+
 The public-maintenance lifecycle module owns durable admission, dispatch,
 running transition, terminalization, typed receipt projection, cancel/retry/
 continue control, and restart reconciliation. Every detached dispatch catches
 panic and attempts durable terminalization. If the first terminal write fails,
 it is retried once with a stable failure code. A post-commit spawn failure
-terminalizes that same operation. Promotion checkpoints enforce the persisted
-deadline, and receipt reads remain pure.
+terminalizes that same operation. Promotion checkpoints enforce any persisted
+work deadline. Retrieval build, rebuild and update have bounded steps and no
+overall deadline. Receipt reads remain pure.
 Layout has a 120-second public work deadline, a 90-second direct worker phase,
 and a bounded client observation deadline beyond the public limit.
 
@@ -195,9 +232,26 @@ terminalization, so a worker, reverse-Host, and RPC failure cannot create three
 incidents. For public-maintenance-operation commands, `pending` and `running`
 mean that the invocation successfully returned an accepted receipt; the
 operation query and terminal receipt own the later business outcome. Stored
-details are limited to operation, trigger, stage, outcome, duration, Host
-classification, and a declared public semantic status. HTTP status, byte
-counts, native request identity, worker code, and trace fields are excluded.
+details retain operation, trigger, stage, outcome, duration, Host classification,
+declared public semantic status, stable `errorCode`, and safe reason/sidecar codes.
+For an Index read, the audit also retains the bounded `indexProjection`
+(`matches`, `summary`, or `references`).
+Request and response protocol validation failures also retain an optional
+`schemaRef` naming a registered definition and up to sixteen `violations` with
+only `keyword` and `pointer`. Protocol-owned pointer sanitization replaces user
+map keys with wildcards and truncates unknown fields. Payload values, raw error
+messages, credentials, local paths, HTTP status, byte counts, native request
+identity, worker code, and trace fields are excluded from this business record.
+
+Failed and timed-out retrieval index maintenance also has a Runtime Log
+terminal. The native durable transition winner emits a structured stderr
+notification with the capability, public operation ID, status, and stable
+failure code. The Host supervisor persists it even with debug diagnostics
+disabled or the Workbench closed. Receipt polls and replays only read the
+existing outcome. The private Library retrieval RPC uses the same
+failure-only query audit as the production client, including validation and
+transport failures. Successful query results can carry lexical fallback
+information without creating an error incident.
 
 Startup and debug observation both use
 `synthesis-sidecar-observation.v2`. Launch-config v4 can carry the parent trace
@@ -219,9 +273,13 @@ warning counts. Payloads, titles, bodies, locators, identifier values, paths,
 credentials, and free error text are rejected.
 
 The trace store is process memory only. It holds at most 1,000 events and 128
-events per trace, pins active traces, evicts the oldest completed trace as a
-unit, and preserves a trace start, first failure, terminal, and dropped count
-when a trace overflows. The Task Dashboard reads one snapshot when its Sidecar tab
+events per trace, pins active traces, and evicts completed traces as units.
+Completed routine successes are evicted before key successes or failures.
+The store preserves a trace start, first failure, terminal, and dropped count
+when a trace overflows. The Task Dashboard defaults to key traces and exposes
+the retained routine calls through its expanded view. A transient child
+failure remains visible inside a successfully recovered trace. The Task
+Dashboard reads one snapshot when its Sidecar tab
 opens and then consumes 200 ms `added`/`updated`/`evicted` batches. Existing
 trace rows, selection, detail, and scroll remain mounted when their data does
 not change. An accepted public maintenance operation keeps its originating
@@ -259,10 +317,14 @@ header, status, length, JSON, envelope, and result failures retain their own
 stable codes.
 Reference refresh discards any preparation left by a subsequent Host-read
 failure, allowing a retry in the same process. Item-page reads and artifact
-descriptor scans use a ten-second deadline with the ordinary 1 MiB response
-limit. Artifact-read and representative-image-read capabilities use the same
-ten-second deadline with an explicit 8 MiB response limit; unlisted
-reverse-Host calls retain the 1 MiB and two-second defaults. An
+descriptor scans use the active operation's remaining deadline, capped at
+30 minutes, with the ordinary 1 MiB response limit. All `library.*` reads use
+that deadline policy; artifact, representative-image and evidence reads have
+an explicit 8 MiB response limit. Export delivery calls have a 30-second cap;
+other reverse-Host calls retain the 1 MiB and two-second defaults, also bounded
+by the active operation's remaining deadline. The broker allows up to 16 ms of
+sender clock lead at admission and caps the handler deadline at the receiver's
+capability limit. An
 oversized response exposes the applicable debug budget and stable code without
 retaining the attempted body, and the nested stable reason survives the Rust
 and plugin RPC boundaries. Retry is safe after a truncated response, timeout,

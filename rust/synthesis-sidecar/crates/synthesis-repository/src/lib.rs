@@ -19,6 +19,8 @@ mod library_snapshot_index;
 pub use library_snapshot_index::*;
 mod reference_redirect_graph;
 pub use reference_redirect_graph::*;
+mod retrieval;
+pub use retrieval::*;
 mod tag_concept_topic_graph;
 pub use tag_concept_topic_graph::*;
 mod tag_audit;
@@ -29,7 +31,8 @@ const FOUNDATION_SCHEMA_V2: &str = "synthesis-repository-foundation.v2";
 const FOUNDATION_SCHEMA_V3: &str = "synthesis-repository-foundation.v3";
 const FOUNDATION_SCHEMA_V4: &str = "synthesis-repository-foundation.v4";
 const FOUNDATION_SCHEMA_V5: &str = "synthesis-repository-foundation.v5";
-pub const SCHEMA_VERSION: &str = "synthesis-repository-foundation.v6";
+const FOUNDATION_SCHEMA_V6: &str = "synthesis-repository-foundation.v6";
+pub const SCHEMA_VERSION: &str = "synthesis-repository-foundation.v7";
 pub const BUSY_TIMEOUT_MILLIS: u64 = 250;
 pub const JS_SAFE_INTEGER_MAX: i64 = 9_007_199_254_740_991;
 const IDENTITY_SCHEMA: &str = "synthesis-rust-shadow-repository.v1";
@@ -209,8 +212,13 @@ const REGISTERED_PRODUCTION_SCHEMA_MIGRATIONS: &[RegisteredProductionSchemaMigra
     },
     RegisteredProductionSchemaMigration {
         from: FOUNDATION_SCHEMA_V5,
-        to: SCHEMA_VERSION,
+        to: FOUNDATION_SCHEMA_V6,
         migrate: migrate_repository_foundation_v5_to_v6,
+    },
+    RegisteredProductionSchemaMigration {
+        from: FOUNDATION_SCHEMA_V6,
+        to: SCHEMA_VERSION,
+        migrate: migrate_repository_foundation_v6_to_v7,
     },
 ];
 
@@ -727,6 +735,24 @@ fn migrate_repository_foundation_v5_to_v6(connection: &Connection) -> Result<(),
         .execute(
             "UPDATE synt_schema_meta SET value=?1
              WHERE key='repository_foundation_schema_version'",
+            [FOUNDATION_SCHEMA_V6],
+        )
+        .map_err(map_sqlite_error)?;
+    Ok(())
+}
+
+/// v7 adds local derived retrieval facts. The tables are created with the
+/// canonical `SCHEMA_SQL` set, so a fresh database already matches; this
+/// migration only has to bring an existing v6 database forward. Retrieval
+/// facts are derived and rebuildable, so no existing row is invalidated.
+fn migrate_repository_foundation_v6_to_v7(connection: &Connection) -> Result<(), String> {
+    connection
+        .execute_batch(SCHEMA_SQL)
+        .map_err(map_sqlite_error)?;
+    connection
+        .execute(
+            "UPDATE synt_schema_meta SET value=?1
+             WHERE key='repository_foundation_schema_version'",
             [SCHEMA_VERSION],
         )
         .map_err(map_sqlite_error)?;
@@ -801,7 +827,7 @@ fn prepare_production_schema_with_registry(
 }
 
 pub fn prepare_production_schema(database_path: &Path, backup_root: &Path) -> Result<(), String> {
-    prepare_production_schema_with_legacy_topics(database_path, backup_root, &[])
+    prepare_production_schema_with_legacy_topics(database_path, backup_root, &[], &BTreeMap::new())
 }
 
 pub use legacy_ts_migration::LegacyProductionTopicInventory;
@@ -823,8 +849,14 @@ pub fn prepare_production_schema_with_legacy_topics(
         TopicApplicationStateRecord,
         TopicApplicationProjectionRecord,
     )],
+    pending_topics: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    if legacy_ts_migration::migrate_if_known_legacy_ts(database_path, backup_root, topics)? {
+    if legacy_ts_migration::migrate_if_known_legacy_ts(
+        database_path,
+        backup_root,
+        topics,
+        pending_topics,
+    )? {
         return prepare_reference_redirect_graph_schema(database_path, backup_root);
     }
     prepare_production_schema_with_registry(
@@ -1329,6 +1361,13 @@ impl Repository {
             connection
                 .execute(
                     "INSERT OR IGNORE INTO synt_durable_sync_state(singleton_id,revision,updated_at) VALUES(1,0,'')",
+                    [],
+                )
+                .map_err(map_sqlite_error)?;
+            connection
+                .execute(
+                    "INSERT OR IGNORE INTO synt_schema_meta(key,value)
+                     VALUES('workbench_index_revision','0')",
                     [],
                 )
                 .map_err(map_sqlite_error)?;
@@ -2200,6 +2239,10 @@ impl Repository {
                SELECT 1
                FROM json_each(state.resolved_paper_set_json, '$.papers') AS paper
                WHERE json_extract(paper.value, '$.paper_ref') IN ({placeholders})
+             ) OR EXISTS (
+               SELECT 1
+               FROM json_each(projection.discovery_json, '$.source_paper_refs') AS ref
+               WHERE ref.type='text' AND ref.value IN ({placeholders})
              )"
         );
         let parameters = paper_refs
@@ -2211,6 +2254,8 @@ impl Repository {
                 &format!(
                     "SELECT COUNT(*) AS total
                      FROM synt_topic_application_state AS state
+                     LEFT JOIN synt_topic_application_projection AS projection
+                       ON projection.topic_id=state.topic_id
                      WHERE {predicate}"
                 ),
                 &parameters,
@@ -2543,6 +2588,83 @@ impl Repository {
             .map_err(map_sqlite_error)
     }
 
+    pub fn verified_backup(&self, destination: &Path) -> Result<(), String> {
+        self.backup(destination)?;
+        let backup = open_existing_database_read_only(destination)?;
+        let integrity: String = backup
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(map_sqlite_error)?;
+        if integrity != "ok" || read_schema_version(&backup)? != SCHEMA_VERSION {
+            return Err("repository_backup_invalid".into());
+        }
+        verify_required_application_schema(&backup)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(destination)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| "repository_backup_failed".to_owned())
+    }
+
+    pub fn reset_preview(&self) -> Result<BTreeMap<String, u64>, String> {
+        let inventory = self.schema_inventory()?;
+        let mut counts = BTreeMap::new();
+        for table in inventory["tables"]
+            .as_array()
+            .ok_or("repository_schema_invalid")?
+        {
+            let name = table["name"].as_str().ok_or("repository_schema_invalid")?;
+            if name == "synt_schema_meta" {
+                continue;
+            }
+            if !name.starts_with("synt_")
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err("repository_schema_invalid".into());
+            }
+            let rows = self.query(&format!("SELECT COUNT(*) AS count FROM {name}"), &[])?;
+            counts.insert(
+                name.to_owned(),
+                rows[0]["count"]
+                    .as_u64()
+                    .ok_or("repository_schema_invalid")?,
+            );
+        }
+        Ok(counts)
+    }
+
+    pub fn reset_state(
+        &mut self,
+        reset_id: &str,
+        reset_at: &str,
+    ) -> Result<BTreeMap<String, u64>, String> {
+        let counts = self.reset_preview()?;
+        self.connection()?
+            .execute_batch("PRAGMA synchronous=FULL")
+            .map_err(map_sqlite_error)?;
+        let result = self.transaction(|repository| {
+            repository.connection()?.execute_batch("PRAGMA defer_foreign_keys=ON").map_err(map_sqlite_error)?;
+            for name in counts.keys() {
+                repository.execute(&format!("DELETE FROM {name}"), &[])?;
+            }
+            repository.execute("INSERT INTO synt_durable_sync_state(singleton_id,revision,updated_at) VALUES(1,0,?1)", &[json!(reset_at)])?;
+            repository.execute("INSERT OR REPLACE INTO synt_schema_meta(key,value) VALUES('reset_transaction_id',?1)", &[json!(reset_id)])?;
+            Ok(counts.clone())
+        });
+        if result.is_err() && !self.connection()?.is_autocommit() {
+            self.connection()?
+                .execute_batch("ROLLBACK")
+                .map_err(map_sqlite_error)?;
+        }
+        let restored = self
+            .connection()?
+            .execute_batch("PRAGMA synchronous=NORMAL")
+            .map_err(map_sqlite_error);
+        match result {
+            Err(error) => Err(error),
+            Ok(counts) => restored.map(|()| counts),
+        }
+    }
+
     pub fn close(mut self) -> Result<(), String> {
         if self.transaction_depth != 0 {
             return Err("repository_sqlite_transaction_active".into());
@@ -2555,6 +2677,18 @@ impl Repository {
             .close()
             .map_err(|(_, error)| map_sqlite_error(error))
     }
+}
+
+pub fn reset_commit_id_at(database_path: &Path) -> Result<Option<String>, String> {
+    let connection = open_production_database_read_only(database_path)?;
+    connection
+        .query_row(
+            "SELECT value FROM synt_schema_meta WHERE key='reset_transaction_id'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_sqlite_error)
 }
 
 fn verify_required_application_schema(connection: &Connection) -> Result<(), String> {
@@ -3053,6 +3187,54 @@ mod tests {
     }
 
     #[test]
+    fn rejected_discovery_hint_is_not_reopened_by_an_open_outcome() {
+        let root = root("discovery-reject-preserved");
+        let mut repository = Repository::open(&root, identity()).expect("repository");
+        repository
+            .execute(
+                "INSERT INTO synt_topic_discovery_hint(hint_id,payload_json,updated_at)
+                 VALUES(?1,?2,?3)",
+                &[
+                    json!("hint:rejected"),
+                    json!("{\"hint_id\":\"hint:rejected\",\"status\":\"open\"}"),
+                    json!("1"),
+                ],
+            )
+            .expect("hint");
+        repository
+            .update_topic_discovery_hint_status("hint:rejected", "rejected", "2")
+            .expect("reject");
+        let replayed = repository
+            .update_topic_discovery_hint_outcome(
+                "hint:rejected",
+                "open",
+                "basis:one",
+                &json!({}),
+                "3",
+            )
+            .expect("replay")
+            .expect("hint");
+        assert_eq!(replayed["status"], "rejected");
+        // An explicit restore is still the only way back to `open`.
+        repository
+            .update_topic_discovery_hint_status("hint:rejected", "open", "4")
+            .expect("restore");
+        let restored = repository
+            .update_topic_discovery_hint_outcome(
+                "hint:rejected",
+                "open",
+                "basis:one",
+                &json!({}),
+                "5",
+            )
+            .expect("replay")
+            .expect("hint");
+        assert_eq!(restored["status"], "open");
+        repository.close().expect("close");
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
     fn exact_legacy_ts_schema_migrates_once_with_verified_backup() {
         let root = root("legacy-ts-migration");
         let database_path = root.join("state/synthesis.db");
@@ -3227,8 +3409,10 @@ mod tests {
         assert_eq!(pragmas["foreignKeys"], 1);
         assert_eq!(pragmas["busyTimeout"], 250);
         let inventory = repository.schema_inventory().expect("inventory");
-        assert_eq!(inventory["tables"].as_array().map(Vec::len), Some(62));
-        assert_eq!(inventory["indexes"].as_array().map(Vec::len), Some(51));
+        // foundation.v7 adds the four local derived retrieval tables and their
+        // two lookup indexes on top of the v6 inventory.
+        assert_eq!(inventory["tables"].as_array().map(Vec::len), Some(66));
+        assert_eq!(inventory["indexes"].as_array().map(Vec::len), Some(53));
         repository.close().expect("close");
         fs::remove_dir_all(root).expect("cleanup");
     }

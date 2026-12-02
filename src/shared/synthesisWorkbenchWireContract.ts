@@ -21,6 +21,12 @@
 
 import type {
   SynthesisHostItemRef,
+  SynthesisPaperSimilarityResult,
+  SynthesisPortableItemRef,
+  SynthesisPublicMaintenanceOperation,
+  SynthesisRetrievalConnection,
+  SynthesisRetrievalExplorerResult,
+  SynthesisRetrievalState,
   SynthesisTagValidationWarning,
   SynthesisWorkbenchPaperDigestResult,
   SynthesisWorkbenchSidecarStatus,
@@ -32,6 +38,7 @@ import type {
   SynthesisWorkbenchTopicUpdateIntent,
 } from "../../packages/synthesis-contracts/src/index";
 import type { SynthesisCitationGraphWindowStatus } from "./synthesisCitationGraphWindow";
+import type { CitationGraphProjectionMode } from "./citationGraphVisualRules";
 import type {
   SynthesisWorkbenchI18nEnvelope,
   SynthesisWorkbenchMessageKey,
@@ -52,6 +59,22 @@ export type {
   SynthesisWorkbenchTopicSourceMaterialsStatus,
   SynthesisWorkbenchTopicUpdateIntent,
 };
+export type {
+  SynthesisEncodingIdentity,
+  SynthesisPaperSimilarityMaterialKind,
+  SynthesisPaperSimilarityRequest,
+  SynthesisPaperSimilarityResult,
+  SynthesisPaperSimilarityResultItem,
+  SynthesisPortableItemRef,
+  SynthesisPublicMaintenanceOperation,
+  SynthesisRetrievalConnection,
+  SynthesisRetrievalMaintenanceRequest,
+  SynthesisRetrievalProgress,
+  SynthesisRetrievalProtocol,
+  SynthesisRetrievalScope,
+  SynthesisRetrievalState,
+  SynthesisRetrievalStatus,
+} from "../../packages/synthesis-contracts/src/index";
 
 // ---------------------------------------------------------------------------
 // Vocabulary
@@ -61,6 +84,7 @@ export type SynthesisWorkbenchTab =
   | "overview"
   | "artifacts"
   | "registry"
+  | "retrieval"
   | "reviews"
   | "tags"
   | "concepts"
@@ -123,6 +147,7 @@ export type SynthesisWorkbenchHostCommandName =
   | "clearStagedTagSuggestions"
   | "rebuildTagVocabularyIndex"
   | "rebuildConceptKbIndex"
+  | "auditConceptAliases"
   | "deleteConceptEntry"
   | "applyConceptReviewAction"
   | "updateConceptDisplayText"
@@ -154,7 +179,20 @@ export type SynthesisWorkbenchHostCommandName =
   | "pauseWebDavSync"
   | "resumeWebDavSync"
   | "retryWebDavSync"
-  | "resolveWebDavSyncConflict";
+  | "resolveWebDavSyncConflict"
+  | "retrievalSaveSettings"
+  | "retrievalTestConnection"
+  | "retrievalBuildIndex"
+  | "retrievalRebuildIndex"
+  | "retrievalUpdateIndex"
+  | "retrievalCancelIndex"
+  | "retrievalRetryIndex"
+  | "retrievalContinueIndex"
+  | "retrievalCleanupIndex"
+  | "retrievalRecommendSimilar"
+  | "retrievalSemanticSearch"
+  | "retrievalBrowseIndex"
+  | "retrievalReadFragments";
 
 // ---------------------------------------------------------------------------
 // page -> host
@@ -177,6 +215,7 @@ export type SynthesisWorkbenchActionName =
   | "showArtifactReader"
   | "closeArtifactReader"
   | "continueGraphWindow"
+  | "navigateIndexWindow"
   | "retryGraphWindow"
   | "expandGraphNeighborhood"
   | "openSynthesisSidecarDiagnostics"
@@ -220,6 +259,22 @@ export type SynthesisWorkbenchExpandGraphNeighborhoodPayload = {
 
 export type SynthesisWorkbenchEmptyActionPayload = Record<string, never>;
 
+export const SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE = 100;
+
+export type SynthesisWorkbenchNavigateIndexWindowPayload =
+  | { direction: "first" | "previous" | "next" | "last" }
+  | { page: number };
+
+export type SynthesisWorkbenchIndexWindow = {
+  number: number;
+  offset: number;
+  total: number | null;
+  hasPrevious: boolean;
+  hasNext: boolean;
+  status: "loading" | "ready" | "failed";
+  queryStatus: "loading" | "ready" | "failed";
+};
+
 /** Payloads carried by each action crossing the page/host boundary. */
 export type SynthesisWorkbenchActionPayloadMap = {
   ready: SynthesisWorkbenchEmptyActionPayload;
@@ -232,6 +287,7 @@ export type SynthesisWorkbenchActionPayloadMap = {
   showArtifactReader: SynthesisWorkbenchShowArtifactReaderPayload;
   closeArtifactReader: SynthesisWorkbenchEmptyActionPayload;
   continueGraphWindow: SynthesisWorkbenchEmptyActionPayload;
+  navigateIndexWindow: SynthesisWorkbenchNavigateIndexWindowPayload;
   retryGraphWindow: SynthesisWorkbenchEmptyActionPayload;
   expandGraphNeighborhood: SynthesisWorkbenchExpandGraphNeighborhoodPayload;
   openSynthesisSidecarDiagnostics: SynthesisWorkbenchEmptyActionPayload;
@@ -414,6 +470,77 @@ export type SynthesisWorkbenchPreferencesStatus = {
   stalenessScanEnabled: boolean;
   debounceMs: number;
   startupHashCheck: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Retrieval (optional semantic enhancement)
+// ---------------------------------------------------------------------------
+//
+// The retrieval DTOs are owned by packages/synthesis-contracts and re-exported
+// above. This contract only derives the workbench snapshot/payload shapes from
+// them instead of defining a second connection or encoding-identity vocabulary.
+
+/**
+ * Host snapshot retrieval section: contract state plus the nonsecret connection
+ * selection and latest public maintenance operation the Home surface needs.
+ * Credentials never appear here.
+ */
+export type SynthesisWorkbenchRetrievalSnapshot = SynthesisRetrievalState & {
+  libraryNames?: Record<string, string>;
+  stateReadFailed?: boolean;
+  queryServiceStatus?: "available" | "unavailable" | "unverified";
+  connections: SynthesisWorkbenchRetrievalConnectionSnapshot[];
+  primaryConnectionId: string | null;
+  fallbackConnectionIds: string[];
+  maintenance: SynthesisPublicMaintenanceOperation | null;
+};
+
+export type SynthesisWorkbenchRetrievalExplorerSlot = {
+  owner: string;
+  requestId: number;
+  status: "loading" | "ready" | "error";
+  result?: SynthesisRetrievalExplorerResult;
+  error?: string;
+};
+
+export type SynthesisWorkbenchRetrievalExplorer = Partial<
+  Record<
+    "search" | "browse" | "fragments",
+    SynthesisWorkbenchRetrievalExplorerSlot
+  >
+>;
+
+/** Nonsecret connection plus whether a synthetic test verified its dimensions. */
+export type SynthesisWorkbenchRetrievalConnectionSnapshot =
+  SynthesisRetrievalConnection & {
+    tested: boolean;
+    maxConcurrency?: 1 | 2;
+    performanceTestedAt?: string;
+    performanceDiagnostics?: SynthesisWorkbenchSyncDiagnostic[];
+    performance?: {
+      firstQuery: { latencyMs: number; successCount: number };
+      warmQuery: { latencyMs: number; successCount: number };
+      pairRounds: Array<{ latencyMs: number; successCount: number }>;
+      slowestPairMs: number;
+      documentBatch: { latencyMs: number; successCount: number };
+    };
+    performanceDisplay?: {
+      capacity: string;
+      measurements: string;
+      reliability: string;
+      warnings: string[];
+    };
+  };
+
+/**
+ * synthesis:retrieval-similarity payload. seedRef/requestId identify the seed
+ * request so the controller can drop results whose owner changed. Result items
+ * already carry their own portable paperRef and material kind.
+ */
+export type SynthesisWorkbenchRetrievalSimilarityPayload = {
+  requestId: number;
+  seedRef: string;
+  result: SynthesisPaperSimilarityResult;
 };
 
 // ---------------------------------------------------------------------------
@@ -803,6 +930,11 @@ export type SynthesisWorkbenchTopicGraphNode = {
   level?: "top" | "normal";
   paper_count: number;
   last_synthesis_at?: string;
+  updated_at?: string;
+  planning?: {
+    lifecycle?: "planned" | "stale" | "materialized";
+    revision?: number;
+  };
   relation_statuses: SynthesisWorkbenchTopicGraphEdgeStatus[];
 };
 
@@ -1067,6 +1199,8 @@ export type SynthesisWorkbenchSnapshot<
   storage: SynthesisWorkbenchStorageStatus;
   preferences: SynthesisWorkbenchPreferencesStatus;
   sync: SynthesisWorkbenchSyncStatus;
+  retrieval?: SynthesisWorkbenchRetrievalSnapshot;
+  retrievalExplorer?: SynthesisWorkbenchRetrievalExplorer;
   conflicts: {
     candidates: Array<{
       id: string;
@@ -1088,6 +1222,7 @@ export type SynthesisWorkbenchSnapshot<
   };
   registry: {
     filters: SynthesisWorkbenchRegistryFilters;
+    window?: SynthesisWorkbenchIndexWindow;
     rows: Array<Host["registryRow"]>;
     visibleRows: Array<Host["registryRow"]>;
     cleanupProposals: Array<Host["cleanupProposalRow"]>;
@@ -1174,6 +1309,7 @@ export type SynthesisWorkbenchSnapshot<
     visibleEdges: Array<Host["graphEdge"]>;
   };
   reader: {
+    section?: string;
     topicId: string;
     previousTab: SynthesisWorkbenchNavTab;
   };
@@ -1253,7 +1389,8 @@ export type SynthesisWorkbenchHostMessageType =
   | "synthesis:surface-error"
   | "synthesis:artifact"
   | "synthesis:topic-detail"
-  | "synthesis:digest";
+  | "synthesis:digest"
+  | "synthesis:retrieval-similarity";
 
 export type SynthesisWorkbenchHostMessage<
   Host extends SynthesisWorkbenchSnapshotHostTypes =
@@ -1290,6 +1427,10 @@ export type SynthesisWorkbenchHostMessage<
   | {
       type: "synthesis:digest";
       payload?: SynthesisWorkbenchPaperDigestResult;
+    }
+  | {
+      type: "synthesis:retrieval-similarity";
+      payload: SynthesisWorkbenchRetrievalSimilarityPayload;
     };
 
 // ---------------------------------------------------------------------------
@@ -1325,4 +1466,9 @@ export type SynthesisWorkbenchGraphExportEnvelope<
   graphLayouts?: Record<string, SynthesisWorkbenchSnapshot<Host>["graph"]>;
   scopeLabel?: string;
   focusNodeId?: string;
+  /**
+   * Visibility projection for this export; omitted keeps the Workbench
+   * overview admission. Deep-reading exports request "neighborhood".
+   */
+  projectionMode?: CitationGraphProjectionMode;
 };

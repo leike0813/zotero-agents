@@ -202,12 +202,26 @@ function inputSourceForProperty(schema: unknown) {
   return schema["x-input-source"] === "inline" ? "inline" : "file";
 }
 
+function escapeJsonPointerSegment(value: unknown) {
+  return String(value).replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
 function formatAjvErrors(
   prefix: string,
   errors: ErrorObject[] | null | undefined,
 ) {
   return (errors || []).map((entry) => {
-    const path = entry.instancePath || "/";
+    const instancePath = entry.instancePath || "";
+    const property =
+      entry.keyword === "additionalProperties"
+        ? entry.params.additionalProperty
+        : entry.keyword === "required"
+          ? entry.params.missingProperty
+          : undefined;
+    const path =
+      typeof property !== "undefined"
+        ? `${instancePath}/${escapeJsonPointerSegment(property)}`
+        : instancePath || "/";
     return `${prefix}: ${path} ${entry.message || "is invalid"}`;
   });
 }
@@ -543,7 +557,30 @@ export function validateSkillSchemaAnnotations(args: {
   return errors;
 }
 
+const compiledSkillSchemas = new Set<string>();
+
 export function compileSkillJsonSchema(args: {
+  schema: Record<string, unknown>;
+  schemaKey: AcpSkillSchemaKey;
+}) {
+  // Registry rescans parse fresh objects; content identity keeps edits visible.
+  let key: string;
+  try {
+    key = `${args.schemaKey}\n${JSON.stringify(args.schema)}`;
+  } catch {
+    return compileSkillJsonSchemaUncached(args);
+  }
+  if (compiledSkillSchemas.has(key)) return [] as string[];
+  const errors = compileSkillJsonSchemaUncached(args);
+  if (!errors.length && key.length <= 65_536) {
+    if (compiledSkillSchemas.size >= 128)
+      compiledSkillSchemas.delete(compiledSkillSchemas.keys().next().value!);
+    compiledSkillSchemas.add(key);
+  }
+  return errors;
+}
+
+function compileSkillJsonSchemaUncached(args: {
   schema: Record<string, unknown>;
   schemaKey: AcpSkillSchemaKey;
 }) {

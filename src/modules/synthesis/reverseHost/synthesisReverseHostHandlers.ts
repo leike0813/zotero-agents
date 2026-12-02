@@ -11,6 +11,7 @@ import {
   rebuildSynthesisHostWebDavSyncEnsureCollectionRequest,
   rebuildSynthesisHostWebDavSyncReadRequest,
   rebuildSynthesisHostWebDavSyncWriteRequest,
+  rebuildSynthesisEmbeddingEncodeRequest,
   toSynthesisJsonObject,
   type SynthesisHostArtifactReadRequest,
   type SynthesisHostArtifactReadinessRequest,
@@ -38,7 +39,10 @@ import {
   createSynthesisHostExportDeliveryPort,
   createSynthesisHostRunWorkspaceMaterializationPort,
 } from "../exportDeliveryAdapter";
-import { createZoteroSynthesisHostReadPort } from "../libraryAdapter";
+import {
+  createZoteroSynthesisHostReadPort,
+  type SynthesisHostReadPortWithControl,
+} from "../libraryAdapter";
 import { createZoteroSynthesisRepresentativeImageReadPort } from "../representativeImageReadAdapter";
 import { createZoteroSynthesisRelatedItemsEffectPort } from "../relatedItemsEffectAdapter";
 import {
@@ -46,6 +50,10 @@ import {
   createZoteroSynthesisTagEffectPort,
 } from "../tagEffectAdapter";
 import { createPrefsConfiguredSynthesisWebDavSyncPort } from "../webDavSyncAdapter";
+import {
+  createSynthesisEmbeddingHostPort,
+  type SynthesisHostEmbeddingPort,
+} from "../synthesisEmbeddingPrefs";
 import { resolveZoteroHostCapabilityBroker } from "../../zoteroHostCapabilityBroker";
 import type {
   SynthesisReverseHostHandler,
@@ -60,7 +68,7 @@ import { createSynthesisSidecarRpcClient } from "../sidecar/synthesisSidecarRpcC
 import { SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS } from "../production/synthesisProductionRpcPolicy";
 
 type Ports = {
-  hostReadPort: SynthesisHostReadPort;
+  hostReadPort: SynthesisHostReadPortWithControl;
   exportDeliveryPort: SynthesisHostExportDeliveryPort;
   runWorkspaceMaterializationPort: SynthesisHostRunWorkspaceMaterializationPort;
   representativeImagePort: SynthesisHostRepresentativeImageReadPort;
@@ -68,6 +76,7 @@ type Ports = {
   stagedTagBindingPort: SynthesisHostStagedTagBindingMigrationPort;
   tagEffectPort: SynthesisHostTagEffectPort;
   webDavPort: SynthesisHostWebDavSyncPort;
+  embeddingPort?: SynthesisHostEmbeddingPort;
   tagAuditStatePort?: {
     read(
       request: SynthesisHostTagAuditStateRequest,
@@ -154,6 +163,7 @@ export function createSynthesisReverseHostHandlers(
   const consumeExportEntries = async (
     capability: string,
     contentTransfer: SynthesisSidecarOutputTransferReference,
+    deadlineAtMs?: number,
   ) => {
     const source = ports.exportTransfer;
     const connection = source?.getConnection();
@@ -171,6 +181,7 @@ export function createSynthesisReverseHostHandlers(
         target: "host_export_entries",
         capability,
         cancelAfterRead: false,
+        deadlineAtMs,
       }),
       "$.hostExportTransfer",
     );
@@ -221,13 +232,17 @@ export function createSynthesisReverseHostHandlers(
           ["cursor", "limit", "paperRefs", "artifactTypes"],
         ) as SynthesisHostArtifactScanPageRequest,
       ),
-    "library.artifacts.readiness": async (payload) =>
+    "library.artifacts.readiness": async (payload, context) =>
       ports.hostReadPort.artifacts.readiness(
         exactPayload(
           payload,
           ["libraryId", "paperRefs"],
           ["artifactTypes"],
         ) as SynthesisHostArtifactReadinessRequest,
+        {
+          deadlineAtMs: context?.deadlineAtMs,
+          ...(context?.signal ? { signal: context.signal } : {}),
+        },
       ),
     "library.artifacts.read": async (payload) =>
       ports.hostReadPort.artifacts.read(
@@ -241,7 +256,7 @@ export function createSynthesisReverseHostHandlers(
         exactPayload(
           payload,
           ["scope"],
-          ["sourceKinds", "limit", "cursor"],
+          ["sourceKinds", "scanMode", "limit", "cursor"],
         ) as SynthesisHostEvidenceSourcesRequest,
       ),
     "library.evidence.read": async (payload) =>
@@ -256,13 +271,14 @@ export function createSynthesisReverseHostHandlers(
       ports.representativeImagePort.read(
         rebuildSynthesisHostRepresentativeImageReadRequest(payload),
       ),
-    "delivery.export.publish_archive": async (payload) => {
+    "delivery.export.publish_archive": async (payload, context) => {
       const request = rebuildSynthesisHostExportDeliveryTransferRequest(
         exactPayload(payload, ["capability", "displayName", "contentTransfer"]),
       );
       const entries = await consumeExportEntries(
         request.capability,
         request.contentTransfer,
+        context?.deadlineAtMs,
       );
       return ports.exportDeliveryPort.publishArchive(
         rebuildSynthesisHostExportDeliveryRequest({
@@ -272,7 +288,7 @@ export function createSynthesisReverseHostHandlers(
         }),
       );
     },
-    "delivery.export.materialize_run_workspace": async (payload) => {
+    "delivery.export.materialize_run_workspace": async (payload, context) => {
       const request =
         rebuildSynthesisHostRunWorkspaceMaterializationTransferRequest(
           exactPayload(payload, ["capability", "runRoot", "contentTransfer"]),
@@ -280,6 +296,7 @@ export function createSynthesisReverseHostHandlers(
       const entries = await consumeExportEntries(
         request.capability,
         request.contentTransfer,
+        context?.deadlineAtMs,
       );
       return ports.runWorkspaceMaterializationPort.materialize(
         rebuildSynthesisHostRunWorkspaceMaterializationRequest({
@@ -287,6 +304,9 @@ export function createSynthesisReverseHostHandlers(
           runRoot: request.runRoot,
           entries,
         }),
+        context && Number.isFinite(context.deadlineAtMs)
+          ? { deadlineAtMs: context.deadlineAtMs }
+          : undefined,
       );
     },
     "webdav.describe": async (payload) => {
@@ -317,6 +337,33 @@ export function createSynthesisReverseHostHandlers(
       ports.stagedTagBindingPort.resolve(
         rebuildSynthesisHostStagedTagBindingResolutionRequest(payload),
       ),
+    "retrieval.embedding.describe": async (payload) => {
+      exactPayload(payload, []);
+      if (!ports.embeddingPort) {
+        throw new SynthesisClientError(
+          "unavailable",
+          "The embedding Host port is unavailable",
+        );
+      }
+      return ports.embeddingPort.describe();
+    },
+    "retrieval.embedding.encode": async (payload, context) => {
+      if (!ports.embeddingPort) {
+        throw new SynthesisClientError(
+          "unavailable",
+          "The embedding Host port is unavailable",
+        );
+      }
+      const request = rebuildSynthesisEmbeddingEncodeRequest(payload);
+      return ports.embeddingPort.encode({
+        ...request,
+        deadlineAtMs: Math.min(request.deadlineAtMs, context.deadlineAtMs),
+        ...(context.recordQueueWait
+          ? { recordQueueWait: context.recordQueueWait }
+          : {}),
+        ...(context.signal ? { signal: context.signal } : {}),
+      });
+    },
   };
 }
 
@@ -365,11 +412,17 @@ export function createScopedSynthesisReverseHostHandlers(
     return { ...payload, libraryId };
   };
   const authorizeEvidenceScope = <
-    T extends { scope: { libraryIds?: number[] } },
+    T extends {
+      scope: { libraryIds?: number[]; collectionRef?: { libraryId: number } };
+    },
   >(
     payload: T,
   ): T => {
-    const requested = payload.scope.libraryIds;
+    const requested =
+      payload.scope.libraryIds ??
+      (payload.scope.collectionRef
+        ? [payload.scope.collectionRef.libraryId]
+        : undefined);
     if (requested?.some((id) => !authorizedLibraryIds.includes(id))) {
       throw new SynthesisClientError(
         "unavailable",
@@ -385,6 +438,18 @@ export function createScopedSynthesisReverseHostHandlers(
     const now = Date.now();
     for (const [token, snapshot] of snapshots) {
       if (snapshot.expiresAt <= now) snapshots.delete(token);
+    }
+  };
+  const assertSnapshotBasis = (snapshot: { libraryRevision: string }) => {
+    if (
+      snapshot.libraryRevision &&
+      readLibraryRevision?.() !== snapshot.libraryRevision
+    ) {
+      throw new SynthesisClientError(
+        "conflict",
+        "The reverse Host snapshot basis changed",
+        { reason: "basis_mismatch" },
+      );
     }
   };
   const nextSnapshot = (
@@ -427,16 +492,7 @@ export function createScopedSynthesisReverseHostHandlers(
       );
     }
     snapshots.delete(token);
-    if (
-      snapshot.libraryRevision &&
-      readLibraryRevision?.() !== snapshot.libraryRevision
-    ) {
-      throw new SynthesisClientError(
-        "conflict",
-        "The reverse Host snapshot basis changed",
-        { reason: "basis_mismatch" },
-      );
-    }
+    assertSnapshotBasis(snapshot);
     return {
       sourceCursor: snapshot.sourceCursor,
       revision: snapshot.revision,
@@ -456,6 +512,8 @@ export function createScopedSynthesisReverseHostHandlers(
       ...injectLibraryScope(payload),
       cursor: snapshot.sourceCursor,
     });
+    // The Library can mutate mid-read, publishing a mixed page under the old basis.
+    assertSnapshotBasis(snapshot);
     const resultBytes = new TextEncoder().encode(
       JSON.stringify(result),
     ).byteLength;
@@ -582,6 +640,7 @@ export function createDefaultSynthesisReverseHostHandlers(args: {
       },
     },
     webDavPort: createPrefsConfiguredSynthesisWebDavSyncPort(),
+    embeddingPort: createSynthesisEmbeddingHostPort(),
     exportTransfer: {
       rpcClient: createSynthesisSidecarRpcClient({
         transportErrors: SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,

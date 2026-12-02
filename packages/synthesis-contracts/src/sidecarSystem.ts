@@ -45,8 +45,19 @@ export const SYNTHESIS_SIDECAR_GENERAL_CAPABILITIES = [
   "workbench.chrome.read",
   "topics.canonical.inspect",
   "library.lexical.execute",
+  "library.retrieval.execute",
 ] as const;
 export const SYNTHESIS_SIDECAR_PRODUCTION_CLIENT_CAPABILITIES = [
+  "client.getRetrievalState",
+  "client.buildRetrievalIndex",
+  "client.rebuildRetrievalIndex",
+  "client.updateRetrievalIndex",
+  "client.cleanupRetrievalIndex",
+  "client.recommendSimilarPapers",
+  "client.exploreRetrievalIndex",
+  "client.searchSemanticEvidence",
+  "client.readSemanticContext",
+  "client.invalidateRetrievalSources",
   "client.searchTopics",
   "client.searchEvidence",
   "client.listTopics",
@@ -148,6 +159,7 @@ export const SYNTHESIS_SIDECAR_PRODUCTION_CLIENT_CAPABILITIES = [
   "client.updateConceptDisplayText",
   "client.applyConceptReviewAction",
   "client.deleteConceptEntries",
+  "client.auditConceptAliases",
   "client.syncWebDavNow",
   "client.pauseWebDavSync",
   "client.resumeWebDavSync",
@@ -155,8 +167,18 @@ export const SYNTHESIS_SIDECAR_PRODUCTION_CLIENT_CAPABILITIES = [
   "client.resolveWebDavSyncConflict",
 ] as const;
 export const SYNTHESIS_SIDECAR_PRODUCTION_CLIENT_CAPABILITY_FINGERPRINT =
-  "bb914f23eaf1cceef9e17bf310b1104a47f89a5f9b94f456f884dc2c2aea329f" as const;
+  "560eb6591c3c41ecee04736c723e096959136e8f38d784080321fff99bddbfc2" as const;
 export const SYNTHESIS_SIDECAR_READY_PRODUCTION_CLIENT_CAPABILITIES = [
+  "client.getRetrievalState",
+  "client.buildRetrievalIndex",
+  "client.rebuildRetrievalIndex",
+  "client.updateRetrievalIndex",
+  "client.cleanupRetrievalIndex",
+  "client.recommendSimilarPapers",
+  "client.exploreRetrievalIndex",
+  "client.searchSemanticEvidence",
+  "client.readSemanticContext",
+  "client.invalidateRetrievalSources",
   "client.searchTopics",
   "client.searchEvidence",
   "client.listTopics",
@@ -249,6 +271,7 @@ export const SYNTHESIS_SIDECAR_READY_PRODUCTION_CLIENT_CAPABILITIES = [
   "client.updateConceptDisplayText",
   "client.applyConceptReviewAction",
   "client.deleteConceptEntries",
+  "client.auditConceptAliases",
   "client.rebuildTopicGraphIndex",
   "client.acceptTopicGraphRelation",
   "client.rejectTopicGraphRelation",
@@ -339,7 +362,7 @@ type SynthesisSidecarGraphLayoutResult = {
   graphHash: string;
   algorithm: "force" | "radial" | "components";
   layoutEngine: "forceatlas2-rust" | "radial-rust" | "components-rust";
-  layoutVersion: 2;
+  layoutVersion: 3;
   params: Record<string, number | string>;
   nodes: Array<{ nodeId: string; x: number; y: number }>;
 };

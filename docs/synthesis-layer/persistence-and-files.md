@@ -12,25 +12,25 @@ state.
 
 ## Storage Classes
 
-| Class | Location | Role |
-| --- | --- | --- |
-| Synthesis runtime DB | `state/synthesis.db` | Synthesis `synt_*` artifact sidecar rows, raw/canonical references, graph cache, review/override state, user-approved reference/binding decisions |
-| Synthesis production lock | `state/synthesis.lock` | OS file-lock target held by the Rust process for its lifetime. File contents are not ownership authority. |
-| Native WebDAV runtime state | `state/native-webdav-state.json` with `.pending` and `.previous` siblings | Secret-free queue, retry, conflict, and last-run state persisted atomically by Rust; it is local runtime state rather than a durable exchange asset. |
-| Schema migration backups | `state/synthesis-migration-backups/**` | Deterministically named, schema-verified copies created by Rust immediately before a registered schema migration. Same-schema startup creates no backup. |
-| Topic artifact store | `data/synthesis/topics/<topicPathId>/current/**` | Canonical current Topic source: complete artifact, manifest, metadata, section JSON, and managed assets |
-| Legacy sidecar files | `data/synthesis/sidecar/**` | Historical global sidecar JSON/JSONL files, explicit migration input, sync transaction staging, and debug outputs. Normal Workbench/read-model/governance paths use SQLite instead of `index.json`, `topic-definitions.json`, `resolvers.json`, `resolved-paper-sets.json`, `artifact-state.json`, `deleted-topic-artifacts.json`, canonical-store JSONL logs, or projection registry JSON. |
-| Deleted topic artifact archive | `data/synthesis/deleted/<deletedPathId>/current/**` | Soft-deleted Topic current trees addressed only by the recorded tombstone ID; Workbench metadata comes from `synt_topic_deleted_artifact` |
-| WebDAV durable exchange store | Remote WebDAV collection plus `runtime/synthesis/webdav-sync/**` staging | Deterministic durable-state assets used for cross-device sync and recovery; see [WebDAV Durable Sync](./webdav-durable-sync.md) |
-| Product-owned sidecar runtime | `runtime/synthesis/service-runtime/current/**` | Verified native manifest-v3 bundle copied from the installed XPI. This is executable packaging state, not Synthesis domain state. |
-| Sidecar launch sessions | `runtime/synthesis/service-runtime/profiles/<profileId>/sessions/<supervisorInstanceId>/**` | Private config, discovery, and tokens for one process launch; removed after bounded shutdown. |
-| Zotero Library | Zotero DB/API | SSOT for item existence, metadata, tags, collections, notes, attachments, and native relations |
-| Source artifact notes | Zotero notes/items | SSOT for literature workflow artifacts consumed by Synthesis; excludes applied Topic canonical current files |
-| Legacy Zotero Topic anchor/shard items | Zotero notes/items | Inert historical data; normal runtime does not discover, read, update, delete, or recover from it |
-| Explicit exports/checkpoints | User-selected path or explicit export directory | Portable output, not UI hot path |
-| Remote Host Bridge exports | Managed `runtime/tmp/host-bridge-exports/**` owned by the Host adapter | Ephemeral ZIP materialization registered by opaque handle; never application state, a public response path, or a Synthesis rebuild source |
-| Debug dumps | Debug/runtime path | Diagnostics only |
-| Legacy `data/synthesis/state` tree | Historical cleanup residue only | Former sidecar/projection location. Current code must not create new files there; remaining files are old backups or rebuildable projection/cache artifacts. |
+| Class                                  | Location                                                                                    | Role                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Synthesis runtime DB                   | `state/synthesis.db`                                                                        | Synthesis `synt_*` artifact sidecar rows, raw/canonical references, graph cache, review/override state, user-approved reference/binding decisions                                                                                                                                                                                                                                           |
+| Synthesis production lock              | `state/synthesis.lock`                                                                      | OS file-lock target held by the Rust process for its lifetime. File contents are not ownership authority.                                                                                                                                                                                                                                                                                   |
+| Native WebDAV runtime state            | `state/native-webdav-state.json` with `.pending` and `.previous` siblings                   | Secret-free queue, retry, conflict, and last-run state persisted atomically by Rust; it is local runtime state rather than a durable exchange asset.                                                                                                                                                                                                                                        |
+| Schema migration backups               | `state/synthesis-migration-backups/**`                                                      | Deterministically named, schema-verified copies created by Rust immediately before a registered schema migration. Same-schema startup creates no backup.                                                                                                                                                                                                                                    |
+| Topic artifact store                   | `data/synthesis/topics/<topicPathId>/current/**`                                            | Canonical current Topic source: complete artifact, manifest, metadata, section JSON, and managed assets                                                                                                                                                                                                                                                                                     |
+| Legacy sidecar files                   | `data/synthesis/sidecar/**`                                                                 | Historical global sidecar JSON/JSONL files, explicit migration input, sync transaction staging, and debug outputs. Normal Workbench/read-model/governance paths use SQLite instead of `index.json`, `topic-definitions.json`, `resolvers.json`, `resolved-paper-sets.json`, `artifact-state.json`, `deleted-topic-artifacts.json`, canonical-store JSONL logs, or projection registry JSON. |
+| Deleted topic artifact archive         | `data/synthesis/deleted/<deletedPathId>/current/**`                                         | Soft-deleted Topic current trees addressed only by the recorded tombstone ID; Workbench metadata comes from `synt_topic_deleted_artifact`                                                                                                                                                                                                                                                   |
+| WebDAV durable exchange store          | Remote WebDAV collection plus `runtime/synthesis/webdav-sync/**` staging                    | Deterministic durable-state assets used for cross-device sync and recovery; see [WebDAV Durable Sync](./webdav-durable-sync.md)                                                                                                                                                                                                                                                             |
+| Product-owned sidecar runtime          | `runtime/synthesis/service-runtime/current/**`                                              | Verified native manifest-v3 bundle copied from the installed XPI. This is executable packaging state, not Synthesis domain state.                                                                                                                                                                                                                                                           |
+| Sidecar launch sessions                | `runtime/synthesis/service-runtime/profiles/<profileId>/sessions/<supervisorInstanceId>/**` | Private config, discovery, and tokens for one process launch; removed after bounded shutdown.                                                                                                                                                                                                                                                                                               |
+| Zotero Library                         | Zotero DB/API                                                                               | SSOT for item existence, metadata, tags, collections, notes, attachments, and native relations                                                                                                                                                                                                                                                                                              |
+| Source artifact notes                  | Zotero notes/items                                                                          | SSOT for literature workflow artifacts consumed by Synthesis; excludes applied Topic canonical current files                                                                                                                                                                                                                                                                                |
+| Legacy Zotero Topic anchor/shard items | Zotero notes/items                                                                          | Inert historical data; normal runtime does not discover, read, update, delete, or recover from it                                                                                                                                                                                                                                                                                           |
+| Explicit exports/checkpoints           | User-selected path or explicit export directory                                             | Portable output, not UI hot path                                                                                                                                                                                                                                                                                                                                                            |
+| Remote Host Bridge exports             | Managed `runtime/tmp/host-bridge-exports/**` owned by the Host adapter                      | Ephemeral ZIP materialization registered by opaque handle; never application state, a public response path, or a Synthesis rebuild source                                                                                                                                                                                                                                                   |
+| Debug dumps                            | Debug/runtime path                                                                          | Diagnostics only                                                                                                                                                                                                                                                                                                                                                                            |
+| Legacy `data/synthesis/state` tree     | Historical cleanup residue only                                                             | Former sidecar/projection location. Current code must not create new files there; remaining files are old backups or rebuildable projection/cache artifacts.                                                                                                                                                                                                                                |
 
 ## Runtime Root Layout
 
@@ -82,10 +82,29 @@ Repository foundation v6 rewrites active, deleted-artifact, and concept-review
 Topic path fields to this formula. While the production lock is held, canonical
 startup also discovers directories produced by the previous 80-character slug,
 16-character hash, and historical 9-character TypeScript hash formulas. It
-validates the embedded Topic identity and snapshot basis, promotes and verifies
-the snapshot under the v2 path through the canonical transaction machinery, and
-keeps the historical bytes as recovery evidence. Conflicting or invalid current
-content fails startup; normal reads use only the v2 path after startup succeeds.
+validates the embedded Topic identity and snapshot basis. A validated v2 current
+snapshot is the sole runtime authority; a retained historical snapshot may have
+a different manifest or artifact basis. Only when the v2 current snapshot is
+absent does startup promote and verify a historical snapshot under the v2 path
+through the canonical transaction machinery. A historical source can include
+unreferenced export files under its assets directory. Migration leaves these
+files in the historical tree and promotes the validated Topic content.
+
+A Topic with invalid v2 current content remains unavailable until repaired.
+Its current files and historical copies are retained. Other Topics are read,
+migrated, and recovered independently. During TypeScript adoption, the
+repository keeps a migration backup, the original graph rows, and a private
+record of Topics pending repair. Startup retries those entries against the
+retained sources. It verifies the new current basis before committing the
+application state and projection and clearing the pending record.
+Complete durable bundle publication requires all pending Topic content to be
+recovered, so a partial migration cannot publish a misleading full snapshot.
+
+Topic enumeration uses the historical directories confirmed by startup
+migration to exclude recovery copies before counting or reading search
+candidates. Topic search, retrieval indexing, and Discovery share this
+enumeration. If a live v2 snapshot later becomes unreadable, it remains an
+unavailable candidate.
 
 `runtime/synthesis/service-runtime` is owned exclusively by the XPI runtime
 installer. Native manifest v3 binds the complete Rust file inventory,
@@ -195,26 +214,26 @@ delivery remain reverse-Host authorities.
 
 Synthesis runtime DB uses typed `synt_*` tables for normal UI, Host Bridge, explicit cache refresh, and review paths. The exact migration file owns column-level DDL; this document owns table-family responsibilities.
 
-| Family | Responsibilities |
-| --- | --- |
-| `synt_schema_meta` | Schema version and migration metadata; preserved by normal reset. |
-| Artifact sidecar | One lightweight row per `source_ref` that has been seen by Synthesis; stores artifact existence, locators, hashes/fingerprints, diagnostics, and scan timing. It does not store Zotero item metadata. |
-| Raw references | Reference occurrences extracted from references artifacts, keyed by `source_ref`, `references_artifact_hash`, reference index, and raw/reference hash; old rows are marked `stale` when the artifact hash changes. |
-| Canonical references and redirects | Dedupe representatives for raw references plus redirect/merge facts. These are Synthesis sidecar reference identities, not Zotero item rows. |
-| Reference bindings | `synt_reference_binding`, `synt_reference_match_proposal`. Canonical-reference-to-Zotero binding rows with status, confidence, method, evidence, and durable user decisions (`synt_reference_binding`). Match proposals linking canonical references to Zotero items by confidence and score (`synt_reference_match_proposal`). |
-| Citation graph cache | `synt_citation_node`, `synt_citation_edge`, `synt_citation_source_ownership`, `synt_citation_incoming_group`, `synt_citation_metrics_light`, `synt_citation_metrics_complex`, `synt_citation_layout_state`, `synt_cache_basis`, `synt_related_items_sync_effect`. Nodes, edges, incoming groups, metrics, layout state, cache-basis metadata (`synt_cache_basis` tracks freshness per cache key), staging/active pointers for derived graph outputs, related-items sync effect/provenance state. Active raw references, effective canonical references, accepted bindings, and Host metadata are projected through the environment-neutral Citation Graph build engine; promotion is guarded by a recaptured durable-fact basis. |
-| Topic artifacts/discovery | `synt_topic_interest_metadata`, `synt_topic_discovery_hint`, `synt_literature_matching_metadata`. Topic definitions/artifact state, source dependency baselines, source-check diagnostics, topic interest metadata, discovery hints, per-paper literature matching metadata (key terms, methods, problems, datasets). |
-| Deleted Topic artifacts | `synt_topic_deleted_artifact`. One tombstone per Topic, containing its stable current/deleted path IDs, title, four content hashes, original update time, and ISO-8601 deletion time. Active Topic rows may coexist with a tombstone after the Topic is rebuilt. |
-| Topic graph | Topic graph nodes/edges, proposals, accepted/rejected relation facts, review rows. |
-| Concepts | Concept records, senses, aliases, relations, topic links, proposal/review state. |
-| Tags | Vocabulary entries, aliases, abbreviations, protocols, validation/import state. |
-| Review/overrides | Cross-domain current review items plus optional receipts; long-lived effects remain in domain-local tables. |
-| Operation progress | `synt_operation`. Cross-cutting runtime operation tracking — long-running background operation progress (phase, message, processed/skipped/failed/total counts). Runtime command progress has one source: `synt_operation`. |
-| Removed runtime queue/jobs and old library index | Dirty events, job progress rows, WorkItems, WorkRuns, queue meta, Registry rebuild runs, and old library-fact projection tables must not be part of active sidecar persistence. |
+| Family                                           | Responsibilities                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `synt_schema_meta`                               | Schema version and migration metadata; preserved by normal reset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Artifact sidecar                                 | One lightweight row per `source_ref` that has been seen by Synthesis; stores artifact existence, locators, hashes/fingerprints, diagnostics, and scan timing. It does not store Zotero item metadata.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Raw references                                   | Reference occurrences extracted from references artifacts, keyed by `source_ref`, `references_artifact_hash`, reference index, and raw/reference hash; old rows are marked `stale` when the artifact hash changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Canonical references and redirects               | Dedupe representatives for raw references plus redirect/merge facts. These are Synthesis sidecar reference identities, not Zotero item rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Reference bindings                               | `synt_reference_binding`, `synt_reference_match_proposal`. Canonical-reference-to-Zotero binding rows with status, confidence, method, evidence, and durable user decisions (`synt_reference_binding`). Match proposals linking canonical references to Zotero items by confidence and score (`synt_reference_match_proposal`).                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Citation graph cache                             | `synt_citation_node`, `synt_citation_edge`, `synt_citation_source_ownership`, `synt_citation_incoming_group`, `synt_citation_metrics_light`, `synt_citation_metrics_complex`, `synt_citation_layout_state`, `synt_cache_basis`, `synt_related_items_sync_effect`. Nodes, edges, incoming groups, metrics, layout state, cache-basis metadata (`synt_cache_basis` tracks freshness per cache key), staging/active pointers for derived graph outputs, related-items sync effect/provenance state. Active raw references, effective canonical references, accepted bindings, and Host metadata are projected through the environment-neutral Citation Graph build engine; promotion is guarded by a recaptured durable-fact basis. |
+| Topic artifacts/discovery                        | `synt_topic_interest_metadata`, `synt_topic_discovery_hint`, `synt_literature_matching_metadata`. Topic definitions/artifact state, source dependency baselines, source-check diagnostics, topic interest metadata, discovery hints, per-paper literature matching metadata (key terms, methods, problems, datasets).                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Deleted Topic artifacts                          | `synt_topic_deleted_artifact`. One tombstone per Topic, containing its stable current/deleted path IDs, title, four content hashes, original update time, and ISO-8601 deletion time. Active Topic rows may coexist with a tombstone after the Topic is rebuilt.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Topic graph                                      | Topic graph nodes/edges, proposals, accepted/rejected relation facts, review rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Concepts                                         | Concept records, senses, aliases, relations, topic links, proposal/review state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Tags                                             | Vocabulary entries, aliases, abbreviations, protocols, validation/import state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Review/overrides                                 | Cross-domain current review items plus optional receipts; long-lived effects remain in domain-local tables.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Operation progress                               | `synt_operation`. Cross-cutting runtime operation tracking — long-running background operation progress (phase, message, processed/skipped/failed/total counts). Runtime command progress has one source: `synt_operation`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Removed runtime queue/jobs and old library index | Dirty events, job progress rows, WorkItems, WorkRuns, queue meta, Registry rebuild runs, and old library-fact projection tables must not be part of active sidecar persistence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Graph-derived rows that replace visible state must either be scoped by run/basis until promotion or be guarded by an equivalent active pointer. Workbench hot reads must not read staged rows from an unpromoted run.
 
-Repository foundation v5 is reached only through the registered Rust v1→v2→v3→v4→v5 migration chain. The chain preserves Topic, binding, redirect, review, operation, sync, and last-good projection rows while invalidating rebuildable state when required. Its v4→v5 step adds `source_reference_id` to Source Reference rows and preserves existing rows with an empty legacy value. Production migration runs inside one immediate transaction after creating or verifying a content-addressed backup. Version metadata is updated last; failure leaves the live database at its source version, and a repeated v5 startup performs no migration write.
+The registered Rust foundation migration chain is v1→v2→v3→v4→v5→v6→v7; v7 has 66 tables and 53 indexes. It preserves Topic, binding, redirect, review, operation, sync, and last-good projection rows while invalidating rebuildable state when required. The v4→v5 step adds `source_reference_id` to Source Reference rows and preserves existing rows with an empty legacy value. Production migration runs inside one immediate transaction after creating or verifying a content-addressed backup. Version metadata is updated last; failure leaves the live database at its source version, and a repeated startup at the current version performs no migration write.
 
 Do not store SQLite-owned Synthesis sidecar facts in generic plugin task rows
 or ad hoc `data/synthesis/**` JSON. The only normal JSON writes under
@@ -312,6 +331,25 @@ Reset and recover are different operations.
 - Clean-install reset clears Synthesis DB runtime state and deletes old Synthesis JSON artifacts when explicitly requested.
 - Recover handles damaged SQLite or inconsistent sidecar state.
 
+The native database reset requires `RESET SYNTHESIS DATABASE`; it clears business
+rows while preserving `synt_schema_meta`, canonical files and checkpoints.
+Clean-install reset defaults to preview. Destructive execution requires
+`RESET SYNTHESIS CLEAN INSTALL` and also replaces the live canonical tree with
+an empty store of the same identity. Neither reset changes Zotero Library,
+plugin task storage or remote WebDAV content.
+
+Before either reset writes, the runtime acquires exclusive admission, rejects
+active background/compute/transfer work and creates an integrity-verified online
+backup under `state/synthesis-reset-backups/<reset-id>/synthesis.db`. A
+clean-install reset moves the old canonical tree into that backup directory.
+The runtime retains the SQLite connections and clears rows in one transaction;
+the same commit records `reset_transaction_id` in `synt_schema_meta`.
+`state/synthesis-reset-pending.json` owns recovery across filesystem and SQLite
+changes. Startup resolves it after acquiring the production lock and before
+publishing ready: restore staged canonical data before commit, retain the empty
+store after commit. Failed recovery prevents state access. Successful reset
+invalidates frozen search pages and cancels pending autosync.
+
 Recovery should prefer:
 
 1. stop active explicit refresh/review operations;
@@ -330,33 +368,33 @@ Review & Overrides are not an enterprise audit ledger. They consist of current r
 
 Minimum fields:
 
-| Field | Meaning |
-| --- | --- |
-| `review_item_id` | Stable review row id. |
-| `domain` | `registry`, `reference_resolution`, `topic_discovery`, `topic_graph`, `concept`, `tag`, or `sync`. |
-| `kind` | Domain review kind, e.g. `duplicate_candidate`, `confirm_reference_match`, `filter_discovery_hint`. |
-| `scope_kind` / `scope_ref` | Object under review. |
-| `status` | `open`, `deferred`, `resolved`, `rejected`, `superseded`, `blocked_by_upstream_review`. |
-| `severity` / `priority` | UI ordering. |
-| `title` / `summary` | User-readable explanation, not program evidence. |
-| `evidence_json` | Bounded evidence snapshot for explanation and action-time guard. |
-| `action_schema_json` | Available actions and required parameters. |
-| `source_version` | Source guard seen when the review was created. |
-| `created_at` / `updated_at` / `resolved_at` | Lifecycle timestamps. |
-| `superseded_by` | Optional replacement review item. |
+| Field                                       | Meaning                                                                                             |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `review_item_id`                            | Stable review row id.                                                                               |
+| `domain`                                    | `registry`, `reference_resolution`, `topic_discovery`, `topic_graph`, `concept`, `tag`, or `sync`.  |
+| `kind`                                      | Domain review kind, e.g. `duplicate_candidate`, `confirm_reference_match`, `filter_discovery_hint`. |
+| `scope_kind` / `scope_ref`                  | Object under review.                                                                                |
+| `status`                                    | `open`, `deferred`, `resolved`, `rejected`, `superseded`, `blocked_by_upstream_review`.             |
+| `severity` / `priority`                     | UI ordering.                                                                                        |
+| `title` / `summary`                         | User-readable explanation, not program evidence.                                                    |
+| `evidence_json`                             | Bounded evidence snapshot for explanation and action-time guard.                                    |
+| `action_schema_json`                        | Available actions and required parameters.                                                          |
+| `source_version`                            | Source guard seen when the review was created.                                                      |
+| `created_at` / `updated_at` / `resolved_at` | Lifecycle timestamps.                                                                               |
+| `superseded_by`                             | Optional replacement review item.                                                                   |
 
 ### Domain-Local Durable Effects
 
 Accepted user decisions become domain-local facts, for example:
 
-| Domain | Durable Effect |
-| --- | --- |
-| Reference Sidecar | canonical reference redirect, accepted/rejected binding, stale-target marker, or explicit dedupe/merge decision. |
-| Reference Resolution | accepted/ignored reference binding or dedicated override row when separate from binding state. |
-| Topic Discovery | `synt_topic_discovery_hint.status = rejected` and override metadata. |
-| Topic Graph | confirmed/rejected relation fact or proposal outcome. |
-| Concept | accepted/rejected proposal materialized fact. |
-| Tag | saved mapping or import conflict resolution. |
+| Domain               | Durable Effect                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Reference Sidecar    | canonical reference redirect, accepted/rejected binding, stale-target marker, or explicit dedupe/merge decision. |
+| Reference Resolution | accepted/ignored reference binding or dedicated override row when separate from binding state.                   |
+| Topic Discovery      | `synt_topic_discovery_hint.status = rejected` and override metadata.                                             |
+| Topic Graph          | confirmed/rejected relation fact or proposal outcome.                                                            |
+| Concept              | accepted/rejected proposal materialized fact.                                                                    |
+| Tag                  | saved mapping or import conflict resolution.                                                                     |
 
 Common fields should include effect id/domain key, `status`, `scope_kind/scope_ref`, optional `target_kind/target_ref`, `reason_code`, optional `source_review_item_id`, `created_by`, timestamps, and bounded diagnostics.
 
@@ -370,14 +408,27 @@ Receipt rows are explanatory indexes, not long-lived facts. If implemented, they
 
 The Workbench Review & Overrides view should aggregate bounded DTOs:
 
-| UI Section | Source |
-| --- | --- |
-| Open Reviews | `open`, `deferred`, and `blocked_by_upstream_review` `synt_review_item` rows. |
-| Saved Overrides | domain-local durable effects with active status. |
-| Needs Attention | domain effects in `needs_attention`, `orphaned`, or hard-conflict status. |
-| Recent Actions | bounded receipt rows or recent domain-effect updates. |
+| UI Section      | Source                                                                        |
+| --------------- | ----------------------------------------------------------------------------- |
+| Open Reviews    | `open`, `deferred`, and `blocked_by_upstream_review` `synt_review_item` rows. |
+| Saved Overrides | domain-local durable effects with active status.                              |
+| Needs Attention | domain effects in `needs_attention`, `orphaned`, or hard-conflict status.     |
+| Recent Actions  | bounded receipt rows or recent domain-effect updates.                         |
 
 ## Import and Export
+
+Paper artifact export accepts at most 100 paper refs and four artifact kinds.
+The Host delivery entry capacity is derived from that request schema: 400
+artifact files plus one manifest. Entry byte limits, aggregate byte limits,
+and path validation still apply before materialization. Local workspace
+delivery writes the manifest last and issues a successful receipt only after
+all writes finish within the remaining operation budget. Remote delivery
+returns a managed ZIP handle after complete materialization.
+
+Artifact manifests preserve per-paper groups and paper-count `total`, alongside
+the flat artifact projection used by current clients. Artifact identity includes
+available note key/title and missing-reason metadata; unreadable or absent
+artifacts do not suppress healthy neighboring papers.
 
 Export/checkpoint renders from the Rust-owned repository and canonical Topic
 store into a portable bundle. The same production durable application validates
@@ -394,3 +445,24 @@ WebDAV Sync uses this rule as a hard contract:
   its commit receipt, and marks rebuildable projections stale rather than ready;
 - startup completes or rejects any interrupted import before publishing ready
   discovery; the runtime never compensates an already committed SQLite import.
+
+## Local Derived Retrieval Facts
+
+A retrieval index is a local derived cache inside the existing Rust-owned
+repository. It never leaves the data root and never becomes a durable fact.
+
+- Original little-endian float32 vectors, source versions, original UTF-16
+  ranges, fragment identity, suspended source groups, and publication state are
+  local-only.
+- Normalized vectors, staging progress, and scoring acceleration are rebuildable
+  and carry no correctness authority.
+- Retrieval rows, staging, and local vectors are excluded from ordinary
+  Git/WebDAV durable bundles like other cache rows; a restored or incompatible
+  publication basis must be verified before queries.
+- Source rollback keeps the original canonical facts; deleting derived vectors
+  loses nothing that an explicit rebuild cannot restore.
+
+The v7 migration, vector/staging tables and retrieval application are present
+in the current source. The repository foundation has 66 tables and 53 indexes.
+Local correctness evidence and outstanding production acceptance are tracked
+by `openspec/changes/add-synthesis-vector-retrieval/`.

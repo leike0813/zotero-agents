@@ -3,14 +3,23 @@ import {
   SynthesisClientError,
   synthesisReverseHostResponseBodyLimit,
   toSynthesisJsonValue,
+  rebuildSynthesisProtocolDto,
   type SynthesisSidecarObservationEvent,
   type SynthesisSidecarTraceContext,
   type SynthesisJsonValue,
 } from "../../../../packages/synthesis-contracts/src";
-import { rebuildSynthesisSidecarTraceContext } from "../../../../packages/synthesis-contracts/src/sidecarObservability";
+import {
+  rebuildSynthesisSidecarTraceContext,
+  safeSynthesisSidecarObservationReason,
+} from "../../../../packages/synthesis-contracts/src/sidecarObservability";
 import { ZoteroHostCapabilityError } from "../../zoteroHostCapabilityBroker";
 import {
+  createCancellationController,
+  type CancellationSignal,
+} from "../../../utils/wait";
+import {
   beginHostHttpRequestRead,
+  watchHostHttpPeerClose,
   type HostHttpRequestReadOperation,
 } from "../../hostBridge/server/hostHttpRequestReader";
 import {
@@ -39,6 +48,7 @@ type BrokerDispatch = {
   dispatch(input: {
     authorizationToken: string;
     call: unknown;
+    signal?: CancellationSignal;
   }): Promise<unknown>;
 };
 
@@ -46,9 +56,27 @@ function response(status: number, body: SynthesisJsonValue) {
   return { status, body };
 }
 
+function errorResponse(status: number, error: SynthesisJsonValue) {
+  try {
+    return response(status, {
+      ok: false,
+      error: rebuildSynthesisProtocolDto({
+        schemaId:
+          "https://zotero-agents.local/synthesis/sidecar-protocol/v1/reverse-host.schema.json",
+        definition: "ReverseHostError",
+        direction: "result",
+        value: error,
+      }),
+    });
+  } catch {
+    return response(500, { ok: false, error: { code: "internal" } });
+  }
+}
+
 export async function handleSynthesisReverseHostHttpRequest(
   request: HttpRequest,
   broker: BrokerDispatch,
+  signal?: CancellationSignal,
 ) {
   if (
     request.method !== "POST" ||
@@ -71,6 +99,7 @@ export async function handleSynthesisReverseHostHttpRequest(
         await broker.dispatch({
           authorizationToken,
           call: request.body,
+          signal,
         }),
         "synthesisReverseHostHttpResult",
       ),
@@ -87,17 +116,17 @@ export async function handleSynthesisReverseHostHttpRequest(
               : error.code === "unavailable"
                 ? 503
                 : 500;
-      return response(status, {
-        ok: false,
-        error: {
-          code: error.code,
-          details: {
-            reason: error.code === "conflict" ? "basis_mismatch" : error.code,
-          },
+      return errorResponse(status, {
+        code: error.code,
+        details: {
+          reason: error.code === "conflict" ? "basis_mismatch" : error.code,
         },
       });
     }
     if (error instanceof SynthesisClientError) {
+      const reason = safeSynthesisSidecarObservationReason(
+        error.details?.sidecarReason,
+      );
       const status =
         error.code === "invalid_request"
           ? 400
@@ -106,11 +135,12 @@ export async function handleSynthesisReverseHostHttpRequest(
             : error.code === "conflict"
               ? 409
               : 503;
-      return response(status, {
-        ok: false,
-        error: {
-          code: error.code,
-          details: error.details || {},
+      return errorResponse(status, {
+        code: error.code,
+        details: {
+          ...error.details,
+          // The native Reverse Host consumer reads details.reason.
+          ...(error.details?.reason === undefined && reason ? { reason } : {}),
         },
       });
     }
@@ -263,6 +293,7 @@ export function createSynthesisReverseHostEndpoint(options: EndpointOptions) {
     let responseCompleted = false;
     let capability: string | undefined;
     let trace: SynthesisSidecarTraceContext | undefined;
+    let stopWatchingClose: (() => void) | undefined;
     const record = (
       event: Parameters<typeof recordSynthesisSidecarTraceEvent>[0],
     ) => {
@@ -270,6 +301,8 @@ export function createSynthesisReverseHostEndpoint(options: EndpointOptions) {
       if (retained) options.recordTraceEvent?.(retained);
     };
     const read = beginHostHttpRequestRead(input, {
+      // The encoder watches this stream for peer closure until the response is sent.
+      keepInputOpenOnSuccess: true,
       limits: {
         maxHeaderBytes: SYNTHESIS_REVERSE_HOST_LIMITS.requestHeaderBytes,
         maxBodyBytes: SYNTHESIS_REVERSE_HOST_LIMITS.requestBodyBytes,
@@ -304,9 +337,16 @@ export function createSynthesisReverseHostEndpoint(options: EndpointOptions) {
         ...(capability ? { identities: { capability } } : {}),
         metrics: { requestBytes: readResult.bytes.byteLength },
       });
+      const cancellation =
+        capability === "retrieval.embedding.encode"
+          ? createCancellationController()
+          : undefined;
+      if (cancellation)
+        stopWatchingClose = watchHostHttpPeerClose(input, cancellation.abort);
       const result = await handleSynthesisReverseHostHttpRequest(
         request,
         broker,
+        cancellation?.signal,
       );
       let responseStatus = result.status;
       const responseBody =
@@ -407,6 +447,7 @@ export function createSynthesisReverseHostEndpoint(options: EndpointOptions) {
         }
       }
     } finally {
+      stopWatchingClose?.();
       reads.delete(read);
       transports.delete(transport);
       input.close?.();

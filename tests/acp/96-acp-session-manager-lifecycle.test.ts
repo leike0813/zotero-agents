@@ -78,6 +78,8 @@ import {
 } from "../../src/modules/acp/diagnostics/acpRuntimeSemanticTraceRecorder";
 import { createAcpChatRuntimeReplayTarget } from "../../src/modules/acp/diagnostics/acpRuntimeReplayTargets";
 import { setDebugModeOverrideForTests } from "../../src/modules/debugMode";
+import { readAcpChatWorkspaceRegions } from "../../src/modules/acp/chat/acpChatWorkspaceSurface";
+import { createAcpChatWorkspaceOwner } from "../../src/modules/assistant/publication/assistantWorkspacePublication";
 
 describe("acp session manager", function () {
   const harness = installAcpSessionManagerTestHooks();
@@ -228,6 +230,48 @@ describe("acp session manager", function () {
     assert.equal(snapshot.sessionId, "");
     assert.equal(snapshot.remoteSessionId, "session-1");
     assert.equal(harness.lastAdapter?.closeCalls, 1);
+  });
+
+  it("admits only one Chat prompt while session preparation is still pending", async function () {
+    const first = sendAcpConversationPrompt({
+      message: "Prepare and send once",
+    });
+    const duplicate = sendAcpConversationPrompt({
+      message: "Prepare and send once",
+    });
+    const results = await Promise.allSettled([first, duplicate]);
+    assert.isAtLeast(
+      results.filter((result) => result.status === "fulfilled").length,
+      1,
+    );
+    const messages = await readActiveTranscriptItems();
+    assert.lengthOf(
+      messages.filter(
+        (item) => item.role === "user" && item.text === "Prepare and send once",
+      ),
+      1,
+    );
+  });
+
+  it("publishes startup before awaiting and shares repeated owner connections", async function () {
+    await refreshAcpConversationBackends();
+    const first = connectAcpConversation();
+    assert.equal(getAcpConversationSnapshot().status, "checking-command");
+    const second = connectAcpConversation();
+    const pending = getAcpConversationSnapshot();
+    assert.isNotEmpty(pending.conversationId);
+    const regions = await readAcpChatWorkspaceRegions({
+      owner: createAcpChatWorkspaceOwner(
+        pending.backendId,
+        pending.conversationId,
+      ),
+      kinds: ["owner-control"],
+    });
+    assert.equal(regions["owner-control"]?.connection?.status, "connecting");
+    assert.isFalse(regions["owner-control"]?.connection?.canConnect);
+    await Promise.all([first, second]);
+    assert.equal(getAcpConversationSnapshot().status, "connected");
+    assert.equal(harness.lastAdapter?.initializeCalls, 1);
   });
 
   it("appends user_message_chunk updates as Chat user transcript items", async function () {
@@ -690,12 +734,46 @@ describe("acp session manager", function () {
     assert.equal(snapshot.lastError, "");
   });
 
+  it("cancels locally when the busy prompt has not reached the backend", async function () {
+    await connectAcpConversation();
+    const adapter = harness.lastAdapter!;
+    let cancellation: Promise<void> | undefined;
+    const unsubscribe = subscribeAcpConversationSnapshots((snapshot) => {
+      if (snapshot.busy && adapter.prompts.length === 0 && !cancellation) {
+        cancellation = Promise.resolve().then(() =>
+          cancelAcpConversationPrompt(),
+        );
+      }
+    });
+    try {
+      await sendAcpConversationPrompt({ message: "Cancel before dispatch" });
+      await cancellation;
+      assert.isDefined(cancellation);
+      assert.isEmpty(adapter.prompts);
+      assert.isEmpty(adapter.cancelSessionIds);
+      assert.include(getAcpConversationSnapshot(), {
+        status: "connected",
+        busy: false,
+        lastStopReason: "cancelled",
+        promptInterruptState: "confirmed",
+      });
+      assert.include(
+        (await readActiveTranscriptItems()).map((item) => item.text),
+        "Cancel before dispatch",
+      );
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("keeps an in-flight prompt busy until cancellation is confirmed", async function () {
     await connectAcpConversation();
     const releasePrompt = harness.lastAdapter!.holdPrompt();
     harness.lastAdapter!.promptStopReason = "cancelled";
     const prompt = sendAcpConversationPrompt({ message: "Cancelable turn" });
-    await waitForAcpConversationSnapshot((snapshot) => snapshot.busy);
+    await waitForAcpConversationSnapshot(
+      () => harness.lastAdapter!.prompts.length === 1,
+    );
     await cancelAcpConversationPrompt();
     let snapshot = getAcpConversationSnapshot();
     assert.equal(snapshot.busy, true);
@@ -717,7 +795,9 @@ describe("acp session manager", function () {
     await connectAcpConversation();
     const releasePrompt = harness.lastAdapter!.holdPrompt();
     const prompt = sendAcpConversationPrompt({ message: "Cancel lost race" });
-    await waitForAcpConversationSnapshot((snapshot) => snapshot.busy);
+    await waitForAcpConversationSnapshot(
+      () => harness.lastAdapter!.prompts.length === 1,
+    );
     await cancelAcpConversationPrompt();
     releasePrompt();
     await prompt;
@@ -743,7 +823,9 @@ describe("acp session manager", function () {
       await sendAcpConversationPrompt({ message: "Completed before force" });
       harness.lastAdapter!.holdPrompt();
       void sendAcpConversationPrompt({ message: "Ignore cancellation" });
-      await waitForAcpConversationSnapshot((snapshot) => snapshot.busy);
+      await waitForAcpConversationSnapshot(
+        () => harness.lastAdapter!.prompts.length === 2,
+      );
       assert.equal(
         (await finishAcpRuntimeSemanticTraceRoot()).state,
         "stopping",
