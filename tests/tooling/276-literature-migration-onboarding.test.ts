@@ -1,8 +1,97 @@
 import { assert } from "chai";
+import { createReleaseAnnouncement } from "../../src/modules/releaseAnnouncement";
 import {
   createLiteratureMigrationOnboardingCoordinator,
   type LiteratureMigrationOnboardingMarker,
 } from "../../src/modules/literatureMigrationOnboarding";
+
+describe("release announcement at startup", function () {
+  const saved = new Set<string>();
+  beforeEach(() => saved.clear());
+
+  function launch(id: string, debug = false) {
+    let callbacks:
+      | {
+          onShown(): void;
+          onClosed(): void;
+          onMigration(): void;
+        }
+      | undefined;
+    let previews = 0;
+    let visits = 0;
+    const announcement = createReleaseAnnouncement({
+      id,
+      debug,
+      hasSeen: (value) => saved.has(value),
+      markSeen: (value) => saved.add(value),
+      openMigration: () => visits++,
+      openDialog: (events) => {
+        assert.isUndefined(callbacks, "one window per startup");
+        callbacks = events;
+        return {
+          close: events.onClosed,
+          showMigrationPreview: () => previews++,
+        };
+      },
+    });
+    announcement.start();
+    announcement.start();
+    return {
+      announcement,
+      callbacks,
+      previews: () => previews,
+      visits: () => visits,
+    };
+  }
+
+  it("shows new content once per profile, and once per startup in debug mode", function () {
+    const first = launch("0.9");
+    assert.isEmpty(saved);
+    first.callbacks!.onShown();
+    first.callbacks!.onClosed();
+    assert.isUndefined(launch("0.9").callbacks);
+    assert.exists(launch("0.9", true).callbacks);
+    assert.exists(launch("0.9", true).callbacks);
+    const next = launch("1.0");
+    next.callbacks!.onShown();
+    assert.isUndefined(launch("0.9").callbacks);
+  });
+
+  it("retries content that never reached the screen", function () {
+    launch("0.9").callbacks!.onClosed();
+    assert.exists(launch("0.9").callbacks);
+  });
+
+  it("opens the issued preview when the scan finishes while the window is loading", async function () {
+    const { announcement, callbacks, previews, visits } = launch("0.9");
+    const choices: string[] = [];
+    const reminder = announcement.offerMigration((choice) =>
+      choices.push(choice),
+    );
+    callbacks!.onShown();
+    await Promise.resolve();
+    assert.equal(previews(), 1);
+    callbacks!.onMigration();
+    callbacks!.onClosed();
+    assert.isTrue(await reminder);
+    assert.deepEqual(choices, ["open"]);
+    assert.equal(visits(), 0);
+  });
+
+  it("postpones a visible preview, and leaves later scan results to the migration dialog", async function () {
+    const { announcement, callbacks } = launch("0.9");
+    callbacks!.onShown();
+    const choices: string[] = [];
+    const reminder = announcement.offerMigration((choice) =>
+      choices.push(choice),
+    );
+    await Promise.resolve();
+    callbacks!.onClosed();
+    assert.isTrue(await reminder);
+    assert.deepEqual(choices, ["later"]);
+    assert.isFalse(await announcement.offerMigration(() => assert.fail()));
+  });
+});
 
 describe("literature migration onboarding", function () {
   it("settles scan progress before showing the blocking reminder", async function () {
@@ -21,7 +110,9 @@ describe("literature migration onboarding", function () {
         update: () => undefined,
         close: () => events.push("progress-closed"),
       }),
-      showReminder: () => events.push("reminder-shown"),
+      showReminder: () => {
+        events.push("reminder-shown");
+      },
       openMigration: () => undefined,
     });
 

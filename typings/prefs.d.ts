@@ -21,6 +21,7 @@ declare namespace _ZoteroTypes {
       "skillRunnerLocalRuntimeStateJson": string;
       "tagVocabularyStagedJson": string;
       "literatureMigrationOnboardingMarkerJson": string;
+      "seenReleaseAnnouncementsJson": string;
       "collectSkillRunFeedbackEnabled": boolean;
       "markdownReaderEnabled": boolean;
       "assistantStreamingRenderEnabled": boolean;

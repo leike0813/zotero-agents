@@ -55,6 +55,12 @@ import {
 } from "./modules/literatureArtifactMigration";
 import { resolveDashboardLiteratureMigrationService } from "./modules/dashboard/dashboardSnapshot";
 import { createLiteratureMigrationOnboardingCoordinator } from "./modules/literatureMigrationOnboarding";
+import { createReleaseAnnouncement } from "./modules/releaseAnnouncement";
+import {
+  currentReleaseAnnouncement,
+  localizeReleaseAnnouncement,
+} from "./modules/releaseAnnouncementContent";
+import { openReleaseAnnouncementDialog } from "./modules/releaseAnnouncementDialog";
 import { getDocsUrl } from "./utils/docsUrl";
 import { installWorkflowEditorHostBridge } from "./modules/workflow/ui/workflowEditorHost";
 import { installWorkflowRuntimeBridge } from "./modules/workflow/catalog/workflowRuntimeBridge";
@@ -231,6 +237,9 @@ let startupOfficialWorkflowPackageUpdateCheckStarted = false;
 let startupHostBridgeCliInstallPromptStarted = false;
 let startupRuntimePreflightPromise: Promise<void> | null = null;
 let startupAddonVersion = "";
+let releaseAnnouncement:
+  | ReturnType<typeof createReleaseAnnouncement>
+  | undefined;
 let literatureMigrationOnboarding: ReturnType<
   typeof createLiteratureMigrationOnboardingCoordinator
 > | null = null;
@@ -990,10 +999,63 @@ async function onStartup(addonVersion?: string) {
   addon.data.initialized = true;
   startAcpRuntimeDependencyPreparation();
   startAcpRuntimeDependencyWarmup();
-  scheduleLiteratureMigrationOnboarding();
   prewarmSynthesisWorkbenchAfterStartup();
-  scheduleOfficialWorkflowPackageUpdateCheck();
-  scheduleHostBridgeCliInstallPrompt();
+  scheduleStartupDialogs();
+}
+
+function seenReleaseAnnouncements(): string[] {
+  try {
+    const ids: unknown = JSON.parse(
+      String(getPref("seenReleaseAnnouncementsJson")),
+    );
+    if (Array.isArray(ids)) return ids.filter((id) => typeof id === "string");
+  } catch {
+    // A damaged marker must not hide the current announcement.
+  }
+  return [];
+}
+
+function openMigrationDashboard(runId?: string) {
+  void openZoteroSkillsWorkspaceTab({
+    window: Zotero.getMainWindow(),
+    initialView: "dashboard",
+    initialDashboardTabKey: "migrations",
+    initialDashboardLiteratureMigrationRunId: runId,
+  }).catch((error) => console.warn("[migration] open dashboard failed", error));
+}
+
+function scheduleStartupDialogs() {
+  if (!addon.data.initialized || releaseAnnouncement || !Zotero.getMainWindow())
+    return;
+  const content = currentReleaseAnnouncement;
+  const announcement = createReleaseAnnouncement({
+    id: content.id,
+    debug: isDebugModeEnabled(),
+    hasSeen: (id) => seenReleaseAnnouncements().includes(id),
+    markSeen: (id) =>
+      setPref(
+        "seenReleaseAnnouncementsJson",
+        JSON.stringify([...new Set([...seenReleaseAnnouncements(), id])]),
+      ),
+    openDialog: (events) =>
+      openReleaseAnnouncementDialog({
+        ...localizeReleaseAnnouncement(content),
+        ...events,
+      }),
+    openMigration: openMigrationDashboard,
+  });
+  releaseAnnouncement = announcement;
+  try {
+    announcement.start();
+  } catch (error) {
+    console.warn("[release-announcement] open failed", error);
+  }
+  void announcement.closed.then(() => {
+    if (announcement !== releaseAnnouncement) return;
+    scheduleOfficialWorkflowPackageUpdateCheck();
+    scheduleHostBridgeCliInstallPrompt();
+  });
+  scheduleLiteratureMigrationOnboarding();
 }
 
 function readLiteratureMigrationOnboardingMarker() {
@@ -1141,19 +1203,20 @@ function scheduleLiteratureMigrationOnboarding() {
         if (active) void service.stop({ runId: active.runId });
       },
       showProgress: createLiteratureMigrationOnboardingProgress,
-      showReminder: ({ choose }) =>
-        showLiteratureMigrationOnboardingReminder(choose),
-      openMigration: (runId) => {
-        const win = Zotero.getMainWindows?.()[0] as
-          | _ZoteroTypes.MainWindow
-          | undefined;
-        void openZoteroSkillsWorkspaceTab({
-          window: win,
-          initialView: "dashboard",
-          initialDashboardTabKey: "migrations",
-          initialDashboardLiteratureMigrationRunId: runId,
-        });
+      showReminder: async ({ choose }) => {
+        const announcement = releaseAnnouncement;
+        if (announcement) {
+          if (
+            currentReleaseAnnouncement.migration &&
+            (await announcement.offerMigration(choose))
+          )
+            return;
+          await announcement.closed;
+          if (announcement !== releaseAnnouncement) return;
+        }
+        showLiteratureMigrationOnboardingReminder(choose);
       },
+      openMigration: openMigrationDashboard,
     });
   literatureMigrationOnboarding.schedule();
 }
@@ -1247,6 +1310,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
       text: getString("startup-finish"),
     });
     progressToast?.close();
+    scheduleStartupDialogs();
   } catch (error) {
     progressToast?.update({
       progress: 100,
@@ -1399,6 +1463,10 @@ async function runShutdownStepWithTimeout(
 }
 
 async function onShutdown(): Promise<void> {
+  const announcement = releaseAnnouncement;
+  releaseAnnouncement = undefined;
+  literatureMigrationOnboarding?.shutdown();
+  announcement?.close();
   const migration = getLiteratureArtifactMigrationActiveSnapshot();
   if (migration) {
     getLiteratureArtifactMigrationService()?.stop({
@@ -1411,7 +1479,6 @@ async function onShutdown(): Promise<void> {
     shutdownNativeAcquisition,
   );
   shutdownWorkflowNoteImagePreparation();
-  literatureMigrationOnboarding?.shutdown();
   literatureMigrationOnboarding = null;
   await runShutdownStepWithTimeout(
     "acp-dependency-preparation-stop",
