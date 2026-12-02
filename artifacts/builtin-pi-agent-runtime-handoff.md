@@ -21,6 +21,8 @@
 
 Linux Zotero 10.0.1 的定向实测确认，设置窗口关闭后立即重开可以显示目录，官方目录刷新和 A/B 切换留下了七项观察。后续压缩用量用例超时，用量仍待验证。修正本地端点确认框的测试驱动后，PI-05 安全恢复在重启后以新 turn 完成。PI-06 在空凭据的隔离 profile 中经历了两次真实启动，保留了历史、工作区与已有操作回执。
 
+正式候选 `a8f2bbda1` 已在 Linux 和 Windows 的三个目标版本上验证采集授权边界。两端八轮容量测试均超过内存阈值，C20 保持开放。六宿主回执和候选身份见 [C20 验证记录](../openspec/changes/verify-builtin-pi-runtime-release/verification.md)。
+
 ## 交接目标
 
 这份文档帮助后续 change 接续已确定的产品边界和实现进度。内置 Pi Agent Runtime 最终应成为完整 Agent：支持可持久化的多轮交互、经策略中介使用 Shell、文件和网络能力，并通过稳定的插件内边界操作 Zotero 文献库。
