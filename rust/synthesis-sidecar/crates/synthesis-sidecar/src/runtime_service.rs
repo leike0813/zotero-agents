@@ -105,6 +105,46 @@ fn database_sidecars(database_path: &Path) -> [std::path::PathBuf; 2] {
     ]
 }
 
+fn repair_migrated_interests(
+    repository: &mut Repository,
+    canonical: &CanonicalStore,
+    canonical_root: &Path,
+    backup_root: &Path,
+) -> Result<(), String> {
+    let interests = repository.legacy_interest_repair_candidates(backup_root)?;
+    if interests.is_empty() {
+        return Ok(());
+    }
+    let ids = interests.keys().cloned().collect();
+    let sources = CanonicalStore::retry_legacy_production(canonical_root, &ids)?;
+    for (id, source) in sources {
+        let Ok(source) = source else { continue };
+        let (backup_hash, interest) = &interests[&id];
+        if *backup_hash != source.snapshot.basis.artifact_hash {
+            continue;
+        }
+        let Ok(CanonicalTopicState::Ready(current)) = canonical.read_topic(&id) else {
+            continue;
+        };
+        if current.basis != source.snapshot.basis
+            || current.metadata_hash != source.snapshot.metadata_hash
+        {
+            continue;
+        }
+        let Ok((state, projection)) = project_legacy_canonical_topic(&source) else {
+            continue;
+        };
+        if let Err(error) = repository.repair_legacy_interest(&state, &projection, interest) {
+            emit_startup(
+                NativeDiagnosticEvent::new("lifecycle", "legacy-interest-repair", "failed")
+                    .code(stable_startup_code(&error))
+                    .warning_count(1),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn initialize_empty_production(
     database_path: &Path,
     canonical_root: &Path,
@@ -352,6 +392,18 @@ impl RunningRuntime {
                 startup_step("legacy-topic-publish", || {
                     repository_owner.resume_legacy_topics(&resumed, &pending)
                 })?;
+            }
+            if let Err(error) = repair_migrated_interests(
+                &mut repository_owner,
+                &canonical_owner,
+                &config.canonical_root,
+                &migration_backup_root,
+            ) {
+                emit_startup(
+                    NativeDiagnosticEvent::new("lifecycle", "legacy-interest-repair", "failed")
+                        .code(stable_startup_code(&error))
+                        .warning_count(1),
+                );
             }
             let mut issues = BTreeMap::new();
             for code in canonical_owner.topic_issues() {
