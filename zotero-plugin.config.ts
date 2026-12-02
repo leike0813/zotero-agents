@@ -716,7 +716,7 @@ export default defineConfig({
         entryPoints: ["src/workers/noteImageWorker.ts"],
         bundle: true,
         target: "firefox115",
-        outfile: ".scaffold/build/addon/content/workers/note-image-worker.js",
+        outfile: distFile("addon/content/workers/note-image-worker.js"),
       },
     ],
   },
@@ -769,7 +769,7 @@ export default defineConfig({
           },
           { kind: "hook" },
         ),
-      "test:prebuild": () =>
+      "test:prebuild": (ctx) =>
         profileSpan(
           "test:prebuild",
           async () => {
@@ -777,9 +777,7 @@ export default defineConfig({
               await profileSpan(
                 "synthesis bundle stage",
                 async () =>
-                  stageDirectSynthesisBundle(
-                    path.resolve(".scaffold/build/addon"),
-                  ),
+                  stageDirectSynthesisBundle(path.resolve(ctx.dist, "addon")),
                 { kind: "prepare" },
               );
             }
