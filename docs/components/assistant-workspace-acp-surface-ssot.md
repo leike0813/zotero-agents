@@ -326,6 +326,14 @@ loop. Rebase state is idempotent per owner, page, and rejected revision.
 Transcript and prompting are independent of toolbar, banner, plan, hint, reply,
 context details, and permission regions.
 
+ACP Chat and interactive ACP Skills advertise the v1 form elicitation capability.
+The adapter validates the session or in-flight request on its own connection.
+Workspace owner control projects the oldest pending form for the selected owner.
+The form has an independent draft and returns a typed response on that connection.
+Cancellation, connection replacement and transport exit settle pending forms.
+Form requests and answers are transient and stay out of transcript persistence
+and diagnostic stdout capture. Permission requests retain their existing actions.
+
 - Transcript-only changes render only the transcript region.
 - Message-count-only changes render only message counts.
 - Every non-transcript managed region uses a signature containing only its

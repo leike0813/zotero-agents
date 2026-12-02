@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { mock } from "node:test";
+import { runInNewContext } from "node:vm";
 import {
   clearRuntimeLogs,
   listRuntimeLogs,
@@ -16,6 +17,7 @@ import {
   SYNTHESIS_PRODUCTION_CONTENT_TRANSFER_VERSION,
   SYNTHESIS_SIDECAR_PRODUCTION_CLIENT_CAPABILITIES,
   SYNTHESIS_SIDECAR_PRODUCTION_CLIENT_CAPABILITY_FINGERPRINT,
+  SYNTHESIS_TOPIC_WORKBENCH_SCHEMA_ID,
   canonicalizeSynthesisContractJsonArtifact,
   hashSynthesisContractCanonicalJson,
   type SynthesisSidecarProductionClientCapability,
@@ -124,6 +126,186 @@ const lifecycleTransferStatus = {
   createdAtMs: 1,
   lastActivityAtMs: 2,
 };
+
+describe("Synthesis foreground sidecar admission", function () {
+  it("serializes one search per service instance, lets control RPC pass, and cancels queued work", async function () {
+    const firstFetch = deferred<Response>();
+    const calls: string[] = [];
+    const requestIds: string[] = [];
+    const rpc = createSynthesisSidecarRpcClient({
+      fetch: (async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          requestId: string;
+          capability: string;
+        };
+        calls.push(body.capability);
+        requestIds.push(body.requestId);
+        if (body.capability === "library.retrieval.execute") {
+          return firstFetch.promise;
+        }
+        return new Response(JSON.stringify({
+          ok: true,
+          requestId: body.requestId,
+          serviceInstanceId: "service",
+          data: {},
+        }));
+      }) as typeof fetch,
+    });
+    const connection = {
+      baseUrl: "http://127.0.0.1:32001",
+      profileId: "profile",
+      clientToken: "token",
+      serviceInstanceId: "service",
+    };
+    const execute = (capability: "library.retrieval.execute" | "client.getRetrievalState", signal?: AbortSignal) =>
+      rpc.call({
+        connection,
+        capability,
+        payload: {},
+        signal,
+        rebuildResult: (value) => value,
+      });
+    const first = execute("library.retrieval.execute");
+    await Promise.resolve();
+    const canceled = new AbortController();
+    const queued = execute("library.retrieval.execute", canceled.signal);
+    const control = execute("client.getRetrievalState");
+    await control;
+    canceled.abort();
+    const queuedFailure = await queued.then(
+      () => assert.fail("A canceled queued search must be rejected"),
+      (error: unknown) => error,
+    );
+    assert.instanceOf(queuedFailure, SynthesisSidecarRpcError);
+    assert.equal((queuedFailure as SynthesisSidecarRpcError).code, "worker_canceled");
+    assert.deepEqual(calls, ["client.getRetrievalState", "library.retrieval.execute"]);
+    firstFetch.resolve(new Response(JSON.stringify({
+      ok: true,
+      requestId: requestIds[1],
+      serviceInstanceId: "service",
+      data: {},
+    })));
+    await first;
+  });
+
+  it("bounds the pending search queue per service instance", async function () {
+    const firstFetch = deferred<Response>();
+    const requestIds: string[] = [];
+    let fetchCount = 0;
+    const rpc = createSynthesisSidecarRpcClient({
+      fetch: (async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as { requestId: string };
+        requestIds.push(body.requestId);
+        fetchCount += 1;
+        if (fetchCount === 1) return firstFetch.promise;
+        return new Response(JSON.stringify({
+          ok: true,
+          requestId: body.requestId,
+          serviceInstanceId: "service",
+          data: {},
+        }));
+      }) as typeof fetch,
+    });
+    const args = {
+      connection: {
+        baseUrl: "http://127.0.0.1:32001",
+        profileId: "profile",
+        clientToken: "token",
+        serviceInstanceId: "service",
+      },
+      capability: "library.retrieval.execute" as const,
+      payload: {},
+      rebuildResult: (value: unknown) => value,
+    };
+    const first = rpc.call(args);
+    const waiting = Array.from({ length: 8 }, () => rpc.call(args));
+    const overflow = await rpc.call(args).then(
+      () => assert.fail("The ninth pending search must be rejected"),
+      (error: unknown) => error,
+    );
+    assert.instanceOf(overflow, SynthesisSidecarRpcError);
+    assert.equal((overflow as SynthesisSidecarRpcError).details.reason, "foreground_search_queue_full");
+    assert.equal((overflow as SynthesisSidecarRpcError).details.retryable, true);
+    firstFetch.resolve(new Response(JSON.stringify({
+      ok: true,
+      requestId: requestIds[0],
+      serviceInstanceId: "service",
+      data: {},
+    })));
+    await Promise.all([first, ...waiting]);
+    assert.equal(fetchCount, 9);
+  });
+
+  it("admits all six search routes through one instance queue and traces queue wait", async function () {
+    setDebugModeOverrideForTests(true);
+    setSynthesisSidecarDiagnosticsSourceOverrideForTests(true);
+    resetSynthesisSidecarTraceForTests();
+    const firstFetch = deferred<Response>();
+    const calls: string[] = [];
+    const requestIds: string[] = [];
+    const rpc = createSynthesisSidecarRpcClient({
+      fetch: (async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          requestId: string;
+          capability: string;
+        };
+        calls.push(body.capability);
+        requestIds.push(body.requestId);
+        if (calls.length === 1) return firstFetch.promise;
+        return new Response(JSON.stringify({
+          ok: true,
+          requestId: body.requestId,
+          serviceInstanceId: "service",
+          data: {},
+        }));
+      }) as typeof fetch,
+    });
+    const connection = {
+      baseUrl: "http://127.0.0.1:32001",
+      profileId: "profile",
+      clientToken: "token",
+      serviceInstanceId: "service",
+    };
+    const searches = [
+      ["library.retrieval.execute", {}],
+      ["client.searchEvidence", { args: [{}] }],
+      ["client.searchTopics", { args: [{}] }],
+      ["client.searchSemanticEvidence", { args: [{}] }],
+      ["client.recommendSimilarPapers", { args: [{}] }],
+      ["client.exploreRetrievalIndex", { args: [{ operation: "search" }] }],
+    ] as const;
+    const pending = searches.map(([capability, payload]) =>
+      rpc.call({
+        connection,
+        capability,
+        payload,
+        rebuildResult: (value) => value,
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.lengthOf(calls, 1);
+    firstFetch.resolve(new Response(JSON.stringify({
+      ok: true,
+      requestId: requestIds[0],
+      serviceInstanceId: "service",
+      data: {},
+    })));
+    await Promise.all(pending);
+    assert.lengthOf(calls, searches.length);
+    const events = readSynthesisSidecarTraceSnapshot().traces.flatMap(
+      (trace) => trace.events,
+    );
+    assert.equal(
+      events.filter((event) => typeof event.metrics?.queueWaitMs === "number")
+        .length,
+      searches.length,
+    );
+    resetSynthesisSidecarTraceForTests();
+    setDebugModeOverrideForTests(undefined);
+    setSynthesisSidecarDiagnosticsSourceOverrideForTests(undefined);
+  });
+});
 
 describe("private Library lexical composition", function () {
   it("invalidates an enhanced continuation when Host embedding is disabled", async function () {
@@ -1040,7 +1222,7 @@ describe("Synthesis native client composition", function () {
     }
   });
 
-  it("preserves failure reason and sidecar code from client error details", function () {
+  it("preserves safe failure reasons and sidecar codes from client error details", function () {
     beginSynthesisSidecarBusinessAudit({
       operation: "client.listTopics",
     }).failed(
@@ -1062,12 +1244,24 @@ describe("Synthesis native client composition", function () {
         },
       ),
     );
+    beginSynthesisSidecarBusinessAudit({
+      operation: "client.listTopics",
+    }).failed(
+      new SynthesisClientError(
+        "unavailable",
+        "The native Synthesis request failed",
+        {
+          reason: "C:/private/library/token",
+          sidecarCode: "private credential",
+        },
+      ),
+    );
 
     const entries = listRuntimeLogs({
       component: "synthesis-sidecar-business",
       order: "asc",
     });
-    assert.lengthOf(entries, 2);
+    assert.lengthOf(entries, 3);
     assert.deepInclude(entries[0]?.details as Record<string, unknown>, {
       classification: "unavailable",
       reason: "service_not_ready",
@@ -1079,11 +1273,17 @@ describe("Synthesis native client composition", function () {
     assert.deepInclude(entries[1]?.details as Record<string, unknown>, {
       classification: "unavailable",
       sidecarCode: "worker_unavailable",
+      reason: "repository_unavailable",
     });
     assert.notProperty(
-      entries[1]?.details as Record<string, unknown>,
+      entries[2]?.details as Record<string, unknown>,
       "reason",
     );
+    assert.notProperty(
+      entries[2]?.details as Record<string, unknown>,
+      "sidecarCode",
+    );
+    assert.notInclude(JSON.stringify(entries[2]), "C:/private/library/token");
   });
 
   it("classifies public maintenance receipts by lifecycle state for every receipt operation", function () {
@@ -1950,6 +2150,19 @@ describe("Synthesis native client composition", function () {
   });
 
   it("derives production transport deadlines from the shared operation manifest", function () {
+    for (const capability of [
+      "library.retrieval.execute",
+      "client.searchEvidence",
+      "client.searchTopics",
+      "client.exploreRetrievalIndex",
+      "client.searchSemanticEvidence",
+      "client.recommendSimilarPapers",
+    ] as const) {
+      assert.equal(
+        synthesisProductionOperationDeadlineMs(capability),
+        300_000,
+      );
+    }
     assert.equal(
       synthesisProductionOperationDeadlineMs("client.listTopics"),
       10_000,
@@ -2052,11 +2265,22 @@ describe("Synthesis native client composition", function () {
         workModel: "receipt",
         receipt: "public-maintenance-operation",
       });
-      assert.isAbove(
-        synthesisProductionOperationWorkDeadlineMs(capability),
-        synthesisProductionOperationDeadlineMs(capability),
-        capability,
-      );
+      const deadline = synthesisProductionOperationWorkDeadlineMs(capability);
+      if (
+        [
+          "client.buildRetrievalIndex",
+          "client.rebuildRetrievalIndex",
+          "client.updateRetrievalIndex",
+        ].includes(capability)
+      ) {
+        assert.isNull(deadline, capability);
+      } else {
+        assert.isAbove(
+          deadline!,
+          synthesisProductionOperationDeadlineMs(capability),
+          capability,
+        );
+      }
     }
     assert.equal(
       synthesisProductionOperationDeadlineMs(
@@ -2704,7 +2928,67 @@ describe("Synthesis native client composition", function () {
     });
   });
 
+  for (const operation of [
+    "client.getPaperArtifactManifest",
+    "client.exportFilteredPaperArtifacts",
+  ] as const) {
+    it(`audits Host request validation diagnostics for ${operation}`, async function () {
+      const composition = createNativeSynthesisClientComposition({
+        getReadyConnection: () => lifecycleConnection,
+        rpcClient: {
+          async call() {
+            assert.fail("an invalid Host request must not reach the sidecar");
+          },
+        },
+      });
+      try {
+        const request = {
+          paper_refs: ["1:TEST0001"],
+          private_field: "private-value",
+        };
+        let failure: unknown;
+        try {
+          if (operation === "client.getPaperArtifactManifest") {
+            await composition.client.artifacts.getManifest(request);
+          } else {
+            await composition.client.artifacts.exportFiltered(request);
+          }
+        } catch (error) {
+          failure = error;
+        }
+        assert.instanceOf(failure, SynthesisClientError);
+        assert.strictEqual(
+          (failure as SynthesisClientError).code,
+          "invalid_request",
+        );
+        const failures = listRuntimeLogs({
+          component: "synthesis-sidecar-business",
+          order: "asc",
+        }).filter(
+          (entry) => entry.operation === operation && entry.stage === "failed",
+        );
+        assert.lengthOf(failures, 1);
+        assert.deepInclude(failures[0].details, {
+          errorCode: "invalid_request",
+          classification: "invalid",
+          schemaRef: (failure as SynthesisClientError).details?.location,
+        });
+        assert.deepInclude((failures[0].details as any).violations[0], {
+          keyword: "additionalProperties",
+          pointer: "/args/0",
+        });
+        const serialized = JSON.stringify(failures);
+        assert.notInclude(serialized, "private_field");
+        assert.notInclude(serialized, "private-value");
+      } finally {
+        await composition.dispose();
+      }
+    });
+  }
+
   it("preserves native request validation evidence", async function () {
+    const schemaRef =
+      "https://zotero-agents.local/synthesis/sidecar-protocol/v1/client-artifact-library-debug.schema.json#/$defs/GetPaperArtifactManifestRequest";
     const composition = createNativeSynthesisClientComposition({
       getReadyConnection: () => ({
         discovery: {
@@ -2719,12 +3003,12 @@ describe("Synthesis native client composition", function () {
         async call() {
           throw new SynthesisSidecarRpcError("invalid_request", {
             reason: "protocol_request_invalid",
-            location: "schema#/$defs/ApplyTopicPlanRequest",
-            capability: "client.applyTopicPlan",
+            location: schemaRef,
+            capability: "client.getPaperArtifactManifest",
             violations: [
               {
-                keyword: "minimum",
-                instancePath: "/topic_actions/0/expected_revision",
+                keyword: "maxItems",
+                instancePath: "/args/0/paper_refs",
               },
             ],
           });
@@ -2733,21 +3017,36 @@ describe("Synthesis native client composition", function () {
     });
     let failure: unknown;
     try {
-      await composition.client.graph.getOverview({});
+      await composition.client.artifacts.getManifest({
+        paper_refs: ["1:TEST0001"],
+      });
     } catch (error) {
       failure = error;
     }
     assert.instanceOf(failure, SynthesisClientError);
     assert.equal((failure as SynthesisClientError).code, "invalid_request");
     assert.deepInclude((failure as SynthesisClientError).details!, {
-      capability: "client.applyTopicPlan",
-      location: "schema#/$defs/ApplyTopicPlanRequest",
+      capability: "client.getPaperArtifactManifest",
+      location: schemaRef,
     });
     assert.deepEqual((failure as SynthesisClientError).details?.violations, [
       {
-        keyword: "minimum",
-        instancePath: "/topic_actions/0/expected_revision",
+        keyword: "maxItems",
+        instancePath: "/args/0/paper_refs",
       },
+    ]);
+    const failures = listRuntimeLogs({
+      component: "synthesis-sidecar-business",
+    }).filter((entry) => entry.stage === "failed");
+    assert.lengthOf(failures, 1);
+    assert.deepInclude(failures[0].details, {
+      errorCode: "invalid_request",
+      sidecarCode: "invalid_request",
+      classification: "invalid",
+      schemaRef,
+    });
+    assert.deepEqual((failures[0].details as any).violations, [
+      { keyword: "maxItems", pointer: "/args/0/paper_refs" },
     ]);
   });
 
@@ -2787,6 +3086,7 @@ describe("Synthesis native client composition", function () {
   });
 
   it("carries protocol validation paths into the failed Review surface audit", async function () {
+    const schemaRef = `${SYNTHESIS_TOPIC_WORKBENCH_SCHEMA_ID}#/$defs/ReferenceReviewSurfaceProjection`;
     const composition = createNativeSynthesisClientComposition({
       getReadyConnection: () => ({
         discovery: {
@@ -2801,7 +3101,7 @@ describe("Synthesis native client composition", function () {
         async call() {
           throw new SynthesisSidecarRpcError("response_invalid", {
             reason: "protocol_result_invalid",
-            location: "schema#/$defs/WorkbenchSurfaceResult",
+            location: schemaRef,
             violations: [
               {
                 keyword: "type",
@@ -2826,7 +3126,7 @@ describe("Synthesis native client composition", function () {
     assert.deepInclude((failure as SynthesisClientError).details!, {
       sidecarCode: "response_invalid",
       sidecarReason: "protocol_result_invalid",
-      location: "schema#/$defs/WorkbenchSurfaceResult",
+      location: schemaRef,
     });
     assert.deepEqual((failure as SynthesisClientError).details?.violations, [
       {
@@ -2840,7 +3140,10 @@ describe("Synthesis native client composition", function () {
     })[0];
     assert.deepInclude(audit?.details as Record<string, unknown>, {
       surface: "review",
-      schemaRef: "schema#/$defs/WorkbenchSurfaceResult",
+      errorCode: "internal",
+      sidecarCode: "response_invalid",
+      classification: "internal",
+      schemaRef,
     });
     assert.deepEqual((audit?.details as Record<string, unknown>).violations, [
       {
@@ -2848,6 +3151,108 @@ describe("Synthesis native client composition", function () {
         pointer: "/registry/canonicalRows/0/authors",
       },
     ]);
+  });
+
+  it("identifies the failed Index read phase without retaining the query", async function () {
+    const composition = createNativeSynthesisClientComposition({
+      getReadyConnection: () => null,
+    });
+    for (const indexProjection of [
+      "matches",
+      "summary",
+      "references",
+    ] as const) {
+      try {
+        const state = createDefaultSynthesisUiState();
+        state.registry.search = "private-index-query";
+        await composition.client.workbench.readSurface({
+          surface: "index",
+          state: toSynthesisWorkbenchReadState(state, { indexProjection }),
+        });
+        assert.fail("Expected the Index read to fail");
+      } catch (error) {
+        assert.instanceOf(error, SynthesisClientError);
+      }
+    }
+    const entries = listRuntimeLogs({
+      component: "synthesis-sidecar-business",
+    });
+    assert.sameMembers(
+      entries.map((entry) => (entry.details as any).indexProjection),
+      ["matches", "summary", "references"],
+    );
+    assert.notInclude(JSON.stringify(entries), "private-index-query");
+  });
+
+  it("bounds validation audit diagnostics and hides private values and map keys", function () {
+    const schemaRef = `${SYNTHESIS_TOPIC_WORKBENCH_SCHEMA_ID}#/$defs/ReferenceReviewSurfaceProjection`;
+    const audit = beginSynthesisSidecarBusinessAudit({
+      operation: "client.getSynthesisWorkbenchSurfaceInput",
+    });
+    audit.failed(
+      new SynthesisClientError("invalid_request", "private-error-message", {
+        location: schemaRef,
+        token: "private-token",
+        payload: "private-payload",
+        violations: [
+          {
+            keyword: "type",
+            instancePath:
+              "/registry/canonicalRows/0/identifiers/private-map-key",
+            value: "private-value",
+          },
+          {
+            keyword: "type",
+            instancePath: "/registry/canonicalRows/0/private-field",
+          },
+          { keyword: "private keyword", instancePath: "/registry" },
+          ...Array.from({ length: 20 }, () => ({
+            keyword: "type",
+            instancePath: "/registry/canonicalRows/0/authors",
+          })),
+        ],
+      }),
+    );
+    audit.failed(new SynthesisClientError("internal", "late failure"));
+    const entries = listRuntimeLogs({
+      component: "synthesis-sidecar-business",
+    });
+    assert.lengthOf(entries, 1);
+    const details = entries[0].details as any;
+    assert.strictEqual(details.schemaRef, schemaRef);
+    assert.isAtMost(details.violations.length, 16);
+    assert.deepInclude(details.violations, {
+      keyword: "type",
+      pointer: "/registry/canonicalRows/0/identifiers/*",
+    });
+    assert.deepInclude(details.violations, {
+      keyword: "type",
+      pointer: "/registry/canonicalRows/0",
+    });
+    assert.notInclude(JSON.stringify(entries), "private-");
+
+    for (const location of [
+      "C:/private-schema",
+      `${SYNTHESIS_TOPIC_WORKBENCH_SCHEMA_ID}#private-fragment`,
+      `${SYNTHESIS_TOPIC_WORKBENCH_SCHEMA_ID}#/$defs/private-definition`,
+    ]) {
+      clearRuntimeLogs();
+      beginSynthesisSidecarBusinessAudit({
+        operation: "client.getPaperArtifactManifest",
+      }).failed({
+        code: "private code",
+        details: {
+          location,
+          violations: [{ keyword: "type", instancePath: "/private-key" }],
+        },
+      });
+      const filtered = listRuntimeLogs({
+        component: "synthesis-sidecar-business",
+      })[0].details as any;
+      assert.notProperty(filtered, "errorCode");
+      assert.notProperty(filtered, "schemaRef");
+      assert.notProperty(filtered, "violations");
+    }
   });
 
   it("reduces the related-item echo receipt to a consumed boolean at the native boundary", async function () {
@@ -2878,4 +3283,743 @@ describe("Synthesis native client composition", function () {
       );
     }
   });
+});
+
+describe("Synthesis retrieval port readiness", function () {
+  const readyConnection = {
+    discovery: {
+      host: "127.0.0.1" as const,
+      port: 32001,
+      profileId: "profile",
+      serviceInstanceId: "service",
+    },
+    clientToken: "token",
+  };
+
+  const retrievalStateFixture = {
+    enabled: true,
+    status: "ready",
+    activeIdentity: {
+      modelId: "fixture",
+      dimensions: 2,
+      queryPrefix: "",
+      documentPrefix: "",
+    },
+    pendingIdentity: null,
+    activeScope: {
+      libraryIds: [1],
+      sourceKinds: ["metadata"],
+      includeTopics: false,
+    },
+    pendingScope: null,
+    publication: "publication:1",
+    progress: {
+      completedGroups: 1,
+      totalGroups: 1,
+      completedFragments: 1,
+      failedGroups: 0,
+      missingGroups: 0,
+    },
+    updatedAt: null,
+    issues: [],
+  };
+
+  const maintenanceRequest = {
+    identity: {
+      modelId: "fixture",
+      dimensions: 2,
+      queryPrefix: "query: ",
+      documentPrefix: "document: ",
+      encodingOptionsKey: "fixture-options",
+    },
+    scope: {
+      libraryIds: [1],
+      sourceKinds: ["metadata" as const],
+      includeTopics: false,
+    },
+  };
+
+  for (const scenario of [
+    {
+      name: "read",
+      capability: "client.getRetrievalState",
+      result: retrievalStateFixture,
+      invoke: (port: ReturnType<typeof createNativeSynthesisRetrievalPort>) =>
+        port.getState(),
+    },
+    ...(
+      [
+        ["build", "client.buildRetrievalIndex"],
+        ["rebuild", "client.rebuildRetrievalIndex"],
+        ["update", "client.updateRetrievalIndex"],
+      ] as const
+    ).map(([name, capability]) => ({
+      name,
+      capability,
+      result: {
+        schema: "synthesis.maintenance_operation.v1",
+        operation_id: `maintenance:${capability}`,
+        operation_type: capability,
+        status: "pending",
+      },
+      invoke(port: ReturnType<typeof createNativeSynthesisRetrievalPort>) {
+        const { identity, scope } = runInNewContext(
+          `(${JSON.stringify(maintenanceRequest)})`,
+        ) as typeof maintenanceRequest;
+        return port[name]({ identity, scope });
+      },
+    })),
+  ]) {
+    it(`waits for the owner before the first ${scenario.name} RPC and dispatches it once`, async function () {
+      const ready = deferred<void>();
+      let connection: typeof readyConnection | null = null;
+      let dispatches = 0;
+      const port = createNativeSynthesisRetrievalPort({
+        getReadyConnection: () => connection,
+        recoverReadyConnection: async () => {
+          await ready.promise;
+          connection = readyConnection;
+        },
+        rpcClient: {
+          async call(args) {
+            dispatches += 1;
+            assert.equal(args.capability, scenario.capability);
+            assert.deepEqual(JSON.parse(JSON.stringify(args.payload)), {
+              args: scenario.name === "read" ? [] : [maintenanceRequest],
+            });
+            return args.rebuildResult(scenario.result);
+          },
+        },
+      });
+
+      const pending = scenario.invoke(port);
+      await Promise.resolve();
+      assert.equal(dispatches, 0);
+      ready.resolve();
+      await pending;
+      assert.equal(dispatches, 1);
+    });
+  }
+
+  it("audits invalid retrieval requests before attempting to recover the connection", async function () {
+    await clearRuntimeLogs();
+    resetSynthesisSidecarTraceForTests();
+    setDebugModeOverrideForTests(true);
+    setSynthesisSidecarDiagnosticsSourceOverrideForTests(true);
+    const capability = "client.buildRetrievalIndex";
+    const privateModel = "private-model-id";
+    let recoveries = 0;
+    let dispatches = 0;
+    const port = createNativeSynthesisRetrievalPort({
+      getReadyConnection: () => null,
+      recoverReadyConnection: async () => {
+        recoveries += 1;
+      },
+      rpcClient: {
+        async call() {
+          dispatches += 1;
+          throw new Error("unexpected_rpc");
+        },
+      },
+    });
+    try {
+      let failure: unknown;
+      try {
+        await port.build({
+          ...maintenanceRequest,
+          identity: {
+            ...maintenanceRequest.identity,
+            modelId: privateModel,
+            dimensions: 0,
+          },
+        });
+      } catch (error) {
+        failure = error;
+      }
+      assert.instanceOf(failure, SynthesisClientError);
+      assert.equal((failure as SynthesisClientError).code, "invalid_request");
+      assert.equal(recoveries, 0);
+      assert.equal(dispatches, 0);
+      const errors = listRuntimeLogs({
+        component: "synthesis-sidecar-business",
+      }).filter(
+        (entry) => entry.operation === capability && entry.level === "error",
+      );
+      assert.lengthOf(errors, 1);
+      assert.deepInclude(errors[0].details, {
+        errorCode: "invalid_request",
+        classification: "invalid",
+      });
+      const details = errors[0].details as {
+        violations: { keyword: string; pointer: string }[];
+      };
+      assert.isTrue(
+        details.violations.some((violation) => violation.keyword === "minimum"),
+      );
+      const events = readSynthesisSidecarTraceSnapshot().traces.flatMap(
+        (trace) => trace.events,
+      );
+      const failures = events.filter((event) => event.outcome === "failed");
+      assert.lengthOf(failures, 1);
+      assert.deepInclude(failures[0], {
+        source: "host",
+        boundary: "operation",
+        phase: "terminal",
+        code: "invalid_request",
+        identities: { operation: capability },
+      });
+      assert.notInclude(JSON.stringify({ errors, events }), privateModel);
+    } finally {
+      setDebugModeOverrideForTests(undefined);
+      setSynthesisSidecarDiagnosticsSourceOverrideForTests(undefined);
+      resetSynthesisSidecarTraceForTests();
+      await clearRuntimeLogs();
+    }
+  });
+
+  it("does not dispatch an RPC when the readiness wait fails", async function () {
+    let dispatches = 0;
+    const port = createNativeSynthesisRetrievalPort({
+      getReadyConnection: () => null,
+      recoverReadyConnection: async () => {
+        throw new Error("synthesis_production_owner_stopped");
+      },
+      rpcClient: {
+        async call() {
+          dispatches += 1;
+          throw new Error("unexpected_rpc");
+        },
+      },
+    });
+
+    const failure = await port.getState().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "unavailable");
+    assert.equal(dispatches, 0);
+  });
+
+  it("does not dispatch an RPC when the readiness wait exceeds the operation budget", async function () {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const ready = deferred<void>();
+      let connection: typeof readyConnection | null = null;
+      let dispatches = 0;
+      const port = createNativeSynthesisRetrievalPort({
+        getReadyConnection: () => connection,
+        recoverReadyConnection: async () => {
+          await ready.promise;
+          connection = readyConnection;
+        },
+        rpcClient: {
+          async call() {
+            dispatches += 1;
+            throw new Error("unexpected_rpc");
+          },
+        },
+      });
+
+      const pending = port.getState().then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await Promise.resolve();
+      mock.timers.tick(
+        synthesisProductionTransportDeadlineMs("client.getRetrievalState") + 1,
+      );
+      const failure = await pending;
+      assert.instanceOf(failure, SynthesisClientError);
+      assert.equal((failure as SynthesisClientError).code, "timeout");
+      assert.equal(dispatches, 0);
+      ready.resolve();
+      await ready.promise;
+      await Promise.resolve();
+      assert.equal(dispatches, 0);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("keeps unstructured transport messages out of retrieval diagnostics", async function () {
+    const port = createNativeSynthesisRetrievalPort({
+      getReadyConnection: () => readyConnection,
+      rpcClient: {
+        async call() {
+          throw new Error("private_query");
+        },
+      },
+    });
+    const failure = await port
+      .explore({ operation: "search", target: "paper", query: "private_query" })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.notInclude(
+      JSON.stringify((failure as SynthesisClientError).details),
+      "private_query",
+    );
+  });
+
+  it("does not replay a dispatched maintenance request after a transport failure", async function () {
+    let recoveries = 0;
+    let dispatches = 0;
+    const port = createNativeSynthesisRetrievalPort({
+      getReadyConnection: () => readyConnection,
+      recoverReadyConnection: async () => {
+        recoveries += 1;
+      },
+      rpcClient: {
+        async call() {
+          dispatches += 1;
+          throw new SynthesisSidecarRpcError("service_unavailable", {});
+        },
+      },
+    });
+
+    const failure = await port.build(maintenanceRequest).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "unavailable");
+    assert.equal(dispatches, 1);
+    assert.equal(recoveries, 0);
+  });
+});
+
+describe("private Library retrieval failure audit", function () {
+  const readyConnection = {
+    discovery: {
+      host: "127.0.0.1" as const,
+      port: 32001,
+      profileId: "profile",
+      serviceInstanceId: "service",
+    },
+    clientToken: "token",
+  };
+
+  const retrievalExecution = {
+    result: {
+      results: [],
+      status: "completed",
+      method: "vector",
+      coverage: {
+        kind: "library",
+        sources: {
+          metadata: { status: "complete", sourcesScanned: 0 },
+          fulltext: { status: "not_requested", sourcesScanned: 0 },
+          analysis: { status: "not_requested", sourcesScanned: 0 },
+        },
+      },
+      issues: [],
+      nextCursor: null,
+      hasMore: false,
+      total: 0,
+    },
+    scope: { libraryIds: [1] },
+    descriptors: [],
+    catalogIssues: [],
+    catalogLimited: false,
+    publication: "publication:1",
+  };
+
+  const retrieve = (promise: Promise<unknown>) =>
+    promise.then(
+      () => null,
+      (error: unknown) => error,
+    );
+  const libraryAuditEntries = () =>
+    listRuntimeLogs({
+      component: "synthesis-sidecar-business",
+      order: "asc",
+    }).filter((entry) => entry.operation === "library.retrieval.execute");
+  const firstViolation = (entry: { details?: unknown }) =>
+    ((entry.details as { violations?: Record<string, unknown>[] }).violations ??
+      [])[0];
+
+  it("audits a rejected request once before dispatch", async function () {
+    await clearRuntimeLogs();
+    const port = createNativeSynthesisLibraryRetrievalPort({
+      getReadyConnection: () => readyConnection,
+      rpcClient: {
+        async call() {
+          assert.fail("a rejected request must not reach the sidecar");
+        },
+      },
+    });
+
+    const failure = await retrieve(
+      port.execute({ query: "private-query-marker", libraryIds: [] }),
+    );
+
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "invalid_request");
+    const entries = libraryAuditEntries();
+    assert.lengthOf(entries, 1);
+    assert.equal(entries[0]?.level, "error");
+    assert.equal(entries[0]?.stage, "failed");
+    assert.deepInclude(entries[0]?.details as Record<string, unknown>, {
+      errorCode: "invalid_request",
+      classification: "invalid",
+      schemaRef: (failure as SynthesisClientError).details?.location,
+    });
+    assert.deepInclude(firstViolation(entries[0]), {
+      keyword: "minItems",
+      pointer: "/libraryIds",
+    });
+    assert.notInclude(JSON.stringify(entries), "private-query-marker");
+  });
+
+  it("audits a missing connection once without dispatching", async function () {
+    await clearRuntimeLogs();
+    const port = createNativeSynthesisLibraryRetrievalPort({
+      getReadyConnection: () => null,
+      rpcClient: {
+        async call() {
+          assert.fail("a missing owner must not reach the sidecar");
+        },
+      },
+    });
+
+    const failure = await retrieve(
+      port.execute({ query: "evidence", libraryIds: [1] }),
+    );
+
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "unavailable");
+    const entries = libraryAuditEntries();
+    assert.lengthOf(entries, 1);
+    assert.deepInclude(entries[0]?.details as Record<string, unknown>, {
+      errorCode: "unavailable",
+      classification: "unavailable",
+      reason: "service_not_ready",
+    });
+  });
+
+  it("audits an RPC failure once with its stable sidecar code", async function () {
+    await clearRuntimeLogs();
+    const port = createNativeSynthesisLibraryRetrievalPort({
+      getReadyConnection: () => readyConnection,
+      rpcClient: {
+        async call() {
+          throw new SynthesisSidecarRpcError("worker_timeout");
+        },
+      },
+    });
+
+    const failure = await retrieve(
+      port.execute({ query: "evidence", libraryIds: [1] }),
+    );
+
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "timeout");
+    const entries = libraryAuditEntries();
+    assert.lengthOf(entries, 1);
+    assert.deepInclude(entries[0]?.details as Record<string, unknown>, {
+      errorCode: "timeout",
+      classification: "timeout",
+      sidecarCode: "worker_timeout",
+    });
+  });
+
+  it("rechecks health and retries one transient read-only transport failure", async function () {
+    let connection = readyConnection;
+    let healthChecks = 0;
+    let recoveries = 0;
+    const dispatchedConnections: string[] = [];
+    const deadlines: number[] = [];
+    const port = createNativeSynthesisLibraryRetrievalPort({
+      getReadyConnection: () => connection,
+      observeHealth: async () => {
+        healthChecks += 1;
+        return { lifecycle: "unavailable", serviceInstanceId: "service" } as never;
+      },
+      recoverReadyConnection: async () => {
+        recoveries += 1;
+        connection = {
+          ...readyConnection,
+          discovery: {
+            ...readyConnection.discovery,
+            serviceInstanceId: "replacement",
+          },
+        };
+      },
+      rpcClient: {
+        async call(args) {
+          deadlines.push(args.deadlineMs!);
+          dispatchedConnections.push(args.connection.serviceInstanceId);
+          if (dispatchedConnections.length === 1) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            throw new SynthesisSidecarRpcError("worker_unavailable", {
+              reason: "transport_unavailable",
+            });
+          }
+          return args.rebuildResult(retrievalExecution);
+        },
+      },
+    });
+
+    const result = await port.execute({ query: "evidence", libraryIds: [1] });
+
+    assert.equal(result.publication, "publication:1");
+    assert.equal(healthChecks, 1);
+    assert.equal(recoveries, 1);
+    assert.deepEqual(dispatchedConnections, ["service", "replacement"]);
+    assert.isBelow(deadlines[1]!, deadlines[0]!);
+  });
+
+  for (const operation of ["searchEvidence", "readSemanticContext"] as const) {
+    it(`rechecks and retries ${operation} within its original deadline`, async function () {
+      let connection = readyConnection;
+      let healthChecks = 0;
+      let recoveries = 0;
+      const capabilities: string[] = [];
+      const deadlines: number[] = [];
+      const composition = createNativeSynthesisClientComposition({
+        getReadyConnection: () => connection,
+        observeHealth: async () => {
+          healthChecks += 1;
+          return {
+            lifecycle: "unavailable",
+            serviceInstanceId: "service",
+          } as never;
+        },
+        recoverReadyConnection: async () => {
+          recoveries += 1;
+          connection = {
+            ...readyConnection,
+            discovery: {
+              ...readyConnection.discovery,
+              serviceInstanceId: "replacement",
+            },
+          };
+        },
+        rpcClient: {
+          async call(args) {
+            capabilities.push(args.capability);
+            deadlines.push(args.deadlineMs!);
+            if (capabilities.length === 1) {
+              await new Promise((resolve) => setTimeout(resolve, 20));
+              throw new SynthesisSidecarRpcError(
+                SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS.unavailable,
+                { reason: "transport_unavailable" },
+              );
+            }
+            if (operation === "readSemanticContext") {
+              return args.rebuildResult({
+                results: [],
+                status: "unavailable",
+                method: null,
+                coverage: { vector: "limited" },
+                issues: ["basis_mismatch"],
+              });
+            }
+            return args.rebuildResult({
+              results: [],
+              status: "completed",
+              method: "lexical",
+              coverage: {
+                kind: "library",
+                sources: {
+                  metadata: { status: "complete", sourcesScanned: 0 },
+                  fulltext: { status: "complete", sourcesScanned: 0 },
+                  analysis: { status: "complete", sourcesScanned: 0 },
+                },
+              },
+              issues: [],
+              nextCursor: null,
+              hasMore: false,
+              total: 0,
+            });
+          },
+        },
+      });
+
+      const result =
+        operation === "searchEvidence"
+          ? await composition.client.searchEvidence({
+              query: "search evidence",
+              libraryIds: [1],
+            })
+          : await composition.client.readSemanticContext({
+              evidenceRef: {
+                publication: "publication:1",
+                identity: "1:ABCDEFGH",
+                fragmentId: "fragment:1",
+                sourceVersion: "source:1",
+              },
+            });
+
+      assert.equal(
+        result.status,
+        operation === "searchEvidence" ? "completed" : "unavailable",
+      );
+      assert.deepEqual(capabilities, [
+        `client.${operation}`,
+        `client.${operation}`,
+      ]);
+      assert.equal(healthChecks, 1);
+      assert.equal(recoveries, 1);
+      assert.isBelow(deadlines[1]!, deadlines[0]!);
+      await composition.dispose();
+    });
+  }
+
+  it("does not immediately retry a full foreground queue", async function () {
+    let calls = 0;
+    let healthChecks = 0;
+    const composition = createNativeSynthesisClientComposition({
+      getReadyConnection: () => readyConnection,
+      observeHealth: async () => {
+        healthChecks += 1;
+        return { lifecycle: "ready", serviceInstanceId: "service" } as never;
+      },
+      rpcClient: {
+        async call() {
+          calls += 1;
+          throw new SynthesisSidecarRpcError("worker_unavailable", {
+            reason: "foreground_search_queue_full",
+            retryable: true,
+          });
+        },
+      },
+    });
+    const failure = await composition.client
+      .searchEvidence({ query: "queue admission", libraryIds: [1] })
+      .then(
+        () => assert.fail("A full foreground queue should remain rejected"),
+        (error: unknown) => error,
+      );
+
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal(
+      (failure as SynthesisClientError).details?.retryable,
+      true,
+    );
+    assert.equal((failure as SynthesisClientError).details?.sidecarReason, "foreground_search_queue_full");
+    assert.equal(calls, 1);
+    assert.equal(healthChecks, 0);
+    await composition.dispose();
+  });
+
+  it("classifies service_not_ready after readiness wait by supervisor state", async function () {
+    for (const state of [
+      {
+        lifecycle: "unavailable",
+        recoveryState: "scheduled",
+        retryable: true,
+      },
+      { lifecycle: "incompatible", recoveryState: "manual-recovery-required", retryable: false },
+    ] as const) {
+      const composition = createNativeSynthesisClientComposition({
+        getReadyConnection: () => null,
+        recoverReadyConnection: async () => undefined,
+        observeHealth: async () => state as never,
+        rpcClient: {
+          async call() {
+            assert.fail("A missing ready connection must not dispatch RPC");
+          },
+        },
+      });
+      const failure = await composition.client
+        .searchEvidence({ query: "not ready", libraryIds: [1] })
+        .then(
+          () => assert.fail("An unavailable service must be rejected"),
+          (error: unknown) => error,
+        );
+      assert.instanceOf(failure, SynthesisClientError);
+      assert.equal((failure as SynthesisClientError).details?.reason, "service_not_ready");
+      assert.equal(
+        (failure as SynthesisClientError).details?.retryable,
+        state.retryable,
+      );
+      await composition.dispose();
+    }
+  });
+
+  it("audits a rejected result once with its schema diagnostics", async function () {
+    await clearRuntimeLogs();
+    const port = createNativeSynthesisLibraryRetrievalPort({
+      getReadyConnection: () => readyConnection,
+      rpcClient: {
+        async call(args) {
+          return args.rebuildResult({
+            ...retrievalExecution,
+            result: { ...retrievalExecution.result, method: "semantic" },
+          });
+        },
+      },
+    });
+
+    const failure = await retrieve(
+      port.execute({ query: "evidence", libraryIds: [1] }),
+    );
+
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "internal");
+    const entries = libraryAuditEntries();
+    assert.lengthOf(entries, 1);
+    assert.deepInclude(entries[0]?.details as Record<string, unknown>, {
+      errorCode: "internal",
+      classification: "internal",
+      schemaRef: (failure as SynthesisClientError).details?.location,
+    });
+    assert.deepInclude(firstViolation(entries[0]), {
+      keyword: "enum",
+      pointer: "/result/method",
+    });
+  });
+
+  for (const method of ["vector", "lexical"] as const) {
+    it(`stays silent for a ${method} execution`, async function () {
+      await clearRuntimeLogs();
+      const execution =
+        method === "lexical"
+          ? {
+              ...retrievalExecution,
+              result: {
+                ...retrievalExecution.result,
+                status: "limited",
+                method,
+                issues: [
+                  {
+                    code: "vector_unavailable",
+                    sourceKind: null,
+                    affectedCount: 1,
+                  },
+                ],
+              },
+            }
+          : {
+              ...retrievalExecution,
+              result: { ...retrievalExecution.result, method },
+            };
+      const port = createNativeSynthesisLibraryRetrievalPort({
+        getReadyConnection: () => readyConnection,
+        rpcClient: {
+          async call(args) {
+            return args.rebuildResult(execution);
+          },
+        },
+      });
+
+      const result = await port.execute({
+        query: "evidence",
+        libraryIds: [1],
+      });
+
+      assert.equal(result.result.method, method);
+      assert.equal(result.publication, "publication:1");
+      assert.isEmpty(
+        listRuntimeLogs({
+          component: "synthesis-sidecar-business",
+          order: "asc",
+        }),
+      );
+    });
+  }
 });

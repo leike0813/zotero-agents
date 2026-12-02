@@ -1,13 +1,13 @@
 {
   "schema": "synthesis-sidecar-runtime-bundle.v3",
-  "bundleId": "db69ab7e50fcead3d4f21fa59693f1709dc541602810f1fd706f70601134c2ac",
+  "bundleId": "87a5791827c724940657f73e311c9008059ba24fd7f3d03db7cafc2ca2363d60",
   "implementation": "rust-native",
   "serviceVersion": "0.1.0",
   "protocolVersion": "synthesis-sidecar.v1",
   "target": "linux-x64",
   "targetTriple": "x86_64-unknown-linux-gnu",
   "executable": "synthesis-sidecar",
-  "buildFingerprint": "726307952e0947f45e27b0940b9b491ef52f6ade26caf1888472cc6438e622e2",
+  "buildFingerprint": "799fb3194b7550997ddaa30c25ae205102edf05c1b64c22d5db5d97c49f00d5c",
   "capabilities": [
     "system.handshake",
     "system.shutdown",
@@ -21,10 +21,10 @@
     "compute.citation_graph_build",
     "compute.citation_graph_build_transfer"
   ],
-  "createdAt": "2026-10-31T02:55:21.000Z",
+  "createdAt": "2026-11-26T13:23:53.000Z",
   "expiresAt": null,
   "provenance": {
-    "sourceFingerprint": "3100fe489aa9e3a8fda7e4c07f9ce3dd55b2f12972034e3e4917292e5e5cd638",
+    "sourceFingerprint": "9c9186a648c259fc9d1f16ecf8a32e84bcb80f13cb8cd05621241a1159cf37c5",
     "toolchain": "nightly-2026-07-25",
     "cargoLockSha256": "b2f9614678d25ae66df48e7b5b05e27ac777ca8d0400bb386c264eba14d614f3",
     "licenseInventory": "licenses.json"
@@ -45,13 +45,13 @@
     {
       "path": "provenance.json",
       "bytes": 382,
-      "sha256": "6004a964454f16c5d34c46acf91a58d8f4128829c8fb0bd571f18c3ed7abde18",
+      "sha256": "5c2b839a9f6b46b07c762135946c04c0ea902ce754c2597101979ebfa9773fbd",
       "executable": false
     },
     {
       "path": "synthesis-sidecar",
-      "bytes": 10221864,
-      "sha256": "2e7bfe9f31c0be2903bd312d935922a19e28053c08b6762ac2c1570401e53fd6",
+      "bytes": 10459336,
+      "sha256": "d775cbef2a8cb8a295f6935a4d4646da38c36076f78a9441c89ae817df77ad3b",
       "executable": true
     }
   ]

@@ -1,3 +1,5 @@
+import { fullFormats } from "ajv-formats/dist/formats";
+
 export const ASSISTANT_PENDING_INTERACTION_OPTION_LIMIT = 16;
 export const ASSISTANT_PENDING_INTERACTION_FILE_LIMIT = 8;
 export const ASSISTANT_INTERACTION_FILE_MAX_BYTES = 32 * 1024 * 1024;
@@ -44,6 +46,57 @@ export type AssistantInteractionFileReply = {
   maxFileBytes: number;
   maxTotalBytes: number;
 };
+
+export type AssistantElicitationValue = string | number | boolean | string[];
+
+export type AssistantElicitationForm = {
+  id: string;
+  agent: string;
+  message: string;
+  title?: string;
+  description?: string;
+  fields: Array<{
+    id: string;
+    title: string;
+    description?: string;
+    type: "string" | "number" | "integer" | "boolean" | "array";
+    required: boolean;
+    defaultValue?: string | number | boolean | string[];
+    options?: Array<{ value: string; label: string }>;
+    minLength?: number;
+    maxLength?: number;
+    minimum?: number;
+    maximum?: number;
+    minItems?: number;
+    maxItems?: number;
+    format?: string;
+  }>;
+};
+
+export const ASSISTANT_ELICITATION_FORMATS = [
+  "email",
+  "uri",
+  "date",
+  "date-time",
+] as const;
+
+export function validateAssistantElicitationFormat(
+  format: string | undefined,
+  value: string,
+) {
+  const supported = ASSISTANT_ELICITATION_FORMATS.find(
+    (entry) => entry === format,
+  );
+  if (!supported) return true;
+  const definition = fullFormats[supported];
+  const validate =
+    typeof definition === "object" && !(definition instanceof RegExp)
+      ? definition.validate
+      : definition;
+  return validate instanceof RegExp
+    ? validate.test(value)
+    : (validate as (input: string) => boolean)(value);
+}
 
 /**
  * Optional auth-challenge suite carried alongside the pending interaction

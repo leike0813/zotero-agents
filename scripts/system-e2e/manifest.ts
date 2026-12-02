@@ -456,7 +456,11 @@ export async function startSystemE2EEventSink(
   accept: (event: unknown) => void | Promise<void>,
 ) {
   const server = createServer((request, response) => {
-    if (request.method !== "POST" || request.url !== "/events") {
+    const embeddings = request.url === "/embeddings";
+    if (
+      request.method !== "POST" ||
+      (!embeddings && request.url !== "/events")
+    ) {
       response.writeHead(404).end();
       return;
     }
@@ -469,8 +473,39 @@ export async function startSystemE2EEventSink(
     });
     request.on("end", () => {
       void Promise.resolve()
-        .then(() => accept(JSON.parse(Buffer.concat(chunks).toString("utf8"))))
-        .then(() => response.writeHead(200).end())
+        .then(async () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (!embeddings) {
+            await accept(body);
+            response.writeHead(200).end();
+            return;
+          }
+          const inputs = Array.isArray(body.input) ? body.input : [body.input];
+          if (inputs.includes("模拟服务拒绝")) {
+            response.writeHead(401).end();
+            return;
+          }
+          // Exercise the explorer past the normal 10s RPC deadline on the query alone.
+          if (inputs.includes("利用卫星影像评估土壤含水量")) {
+            await new Promise((resolve) => setTimeout(resolve, 11_500));
+          }
+          const data = inputs.map((text: string, index: number) => {
+            // Keep the three expected paper sources distinct even for one paper.
+            let embedding = [1, 1, 1];
+            if (text === "城市道路交通流量预测研究") embedding = [1, 0, 0];
+            else if (/全文：通过遥感|利用卫星影像评估土壤含水量/.test(text))
+              embedding = [0, 1, 0];
+            else if (/分析来源检索标记|^土壤湿度变化机制$/.test(text))
+              embedding = [0, 0, 1];
+            else if (text.includes("A governed native-route scale fixture"))
+              embedding = [-1, 0, 1];
+            else if (/台车/.test(text)) embedding = [1, -1, 0];
+            return { index, embedding };
+          });
+          response
+            .writeHead(200, { "content-type": "application/json" })
+            .end(JSON.stringify({ data }));
+        })
         .catch(() => response.writeHead(400).end());
     });
   });

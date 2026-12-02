@@ -2883,7 +2883,9 @@ describe("ACP SkillRunner-compatible runner", function () {
     let requestId = "";
     let cancelCount = 0;
     let closeCount = 0;
-    let releasePrompt: (() => void) | null = null;
+    const promptWait = createDeferred();
+    let execution: ReturnType<typeof executeAcpSkillRunnerJob> | null = null;
+    let teardownStarted = false;
     const fakeAdapter: AcpConnectionAdapter = {
       initialize: async () => ({
         authMethods: [],
@@ -2911,43 +2913,43 @@ describe("ACP SkillRunner-compatible runner", function () {
       loadSession: async () => ({ sessionId: "loaded" }),
       resumeSession: async () => ({ sessionId: "resumed" }),
       prompt: async ({ sessionId }) => {
-        await permissionListener?.({
-          requestId: "permission-timeout-pause",
-          sessionId,
-          toolCallId: "tool-timeout-pause",
-          toolTitle: "Run protected tool",
-          source: "acp-tool-call",
-          summary: "Run protected tool.",
-          requestedAt: "2026-06-05T00:00:00.000Z",
-          options: [
-            {
-              optionId: "approve",
-              kind: "allow_once",
-              name: "Approve",
-            },
-          ],
-          resolve: () => undefined,
-        });
-        await new Promise<void>((resolve) => {
-          releasePrompt = resolve;
-        });
+        if (!teardownStarted) {
+          await permissionListener?.({
+            requestId: "permission-timeout-pause",
+            sessionId,
+            toolCallId: "tool-timeout-pause",
+            toolTitle: "Run protected tool",
+            source: "acp-tool-call",
+            summary: "Run protected tool.",
+            requestedAt: "2026-06-05T00:00:00.000Z",
+            options: [
+              {
+                optionId: "approve",
+                kind: "allow_once",
+                name: "Approve",
+              },
+            ],
+            resolve: () => undefined,
+          });
+        }
+        await promptWait.promise;
         return { stopReason: "cancelled", cancelRequested: true };
       },
       cancel: async () => {
         cancelCount += 1;
-        releasePrompt?.();
+        promptWait.resolve();
       },
       setMode: async () => undefined,
       setModel: async () => undefined,
       authenticate: async () => undefined,
       close: async () => {
         closeCount += 1;
-        releasePrompt?.();
+        promptWait.resolve();
       },
     };
 
     try {
-      const execution = executeAcpSkillRunnerJob({
+      execution = executeAcpSkillRunnerJob({
         requestKind: ACP_SKILL_RUN_REQUEST_KIND,
         backend: createBackend(),
         request: {
@@ -3006,8 +3008,28 @@ describe("ACP SkillRunner-compatible runner", function () {
       assert.include(resumedStages, "hard-timeout-disconnect-requested");
       assert.isNull(resumedRecord?.pendingPermission || null);
     } finally {
-      releasePrompt?.();
-      await fs.rm(root, { recursive: true, force: true });
+      teardownStarted = true;
+      const pendingPermission = requestId
+        ? getAcpSkillRunRecord(requestId)?.pendingPermission
+        : null;
+      if (pendingPermission) {
+        resolveAcpSkillRunPermissionRequest({
+          runRequestId: requestId,
+          permissionRequestId: pendingPermission.requestId,
+          outcome: "cancelled",
+        });
+      }
+      promptWait.resolve();
+      await execution?.catch(() => undefined);
+      await flushAcpSkillRunRuntimeFileWritesForTests();
+      await flushAcpSkillRunAuditTrailWritesForTests();
+      await flushAcpSkillRunRuntimeFileWritesForTests();
+      await fs.rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
     }
   });
 
@@ -10551,7 +10573,7 @@ describe("ACP SkillRunner-compatible runner", function () {
   it("atomically stages flat collision-safe ACP interaction files without source-path leakage", async function () {
     const root = await mkTempRoot();
     try {
-      const workspaceDir = path.join(root, "workspace");
+      const workspaceDir = path.join(root, "w".repeat(90), "x".repeat(90));
       const firstDir = path.join(root, "source-a");
       const secondDir = path.join(root, "source-b");
       await fs.mkdir(firstDir, { recursive: true });
@@ -10566,7 +10588,11 @@ describe("ACP SkillRunner-compatible runner", function () {
         workspaceDir,
         submissionKey: "abc12345",
         selections: [
-          { slot: "primary", sourcePath: firstPath, displayName: "paper.pdf" },
+          {
+            slot: "primary",
+            sourcePath: firstPath,
+            displayName: "文献".repeat(100) + ".pdf",
+          },
           {
             slot: "secondary",
             sourcePath: secondPath,
@@ -10585,8 +10611,16 @@ describe("ACP SkillRunner-compatible runner", function () {
       );
       assert.deepEqual(
         staged.files.map((entry) => path.posix.basename(entry.relativePath)),
-        ["paper.pdf", "paper-2.pdf"],
+        ["f1.pdf", "f2.pdf"],
       );
+      assert.equal(
+        await fs.readFile(
+          path.join(workspaceDir, staged.files[0].relativePath),
+          "utf8",
+        ),
+        "first",
+      );
+      assert.equal(staged.files[0].displayName, "文献".repeat(100) + ".pdf");
       const manifest = await fs.readFile(
         path.join(staged.directoryPath, "manifest.json"),
         "utf8",
@@ -11304,11 +11338,14 @@ describe("ACP SkillRunner-compatible runner", function () {
     }
   });
 
-  it("auto-continues a detached recoverable running run after explicit connect", async function () {
+  async function exerciseLatePiResult(
+    this: Mocha.Context,
+    action: "connect" | "reconnect" | "cancel",
+  ) {
     this.timeout(10000);
     const root = await mkTempRoot();
     const { entry } = await createSkill(root, {
-      executionModes: ["interactive"],
+      executionModes: ["auto"],
       skillId: "topic-synthesis-finalize",
     });
     const workspace = await createAcpSkillRunnerWorkspace({
@@ -11351,18 +11388,15 @@ describe("ACP SkillRunner-compatible runner", function () {
         await updateListener?.({
           sessionId,
           update: {
-            sessionUpdate: "agent_message_chunk",
-            content: {
-              type: "text",
-              text: JSON.stringify({
-                __SKILL_DONE__: true,
-                kind: "auto_recovered",
-                ok: true,
-              }),
-            },
+            sessionUpdate: "session_info_update",
+            _meta: { piAcp: { running: false, queueDepth: 0 } },
           },
         });
-        return { stopReason: "end_turn" };
+        return {
+          stopReason: "end_turn",
+          piSession: true,
+          observedAcpActivity: true,
+        };
       },
       cancel: async () => undefined,
       setMode: async () => undefined,
@@ -11399,10 +11433,11 @@ describe("ACP SkillRunner-compatible runner", function () {
         resultJsonPath: workspace.resultJsonPath,
         primarySkillDir: entry.sourceDir,
         runnerJson: {
-          execution_modes: ["interactive"],
+          execution_modes: ["auto"],
+          runtime: { default_options: { hard_timeout_seconds: 60 } },
           schemas: { output: "assets/output.schema.json" },
         },
-        executionMode: "interactive",
+        executionMode: "auto",
         conversationState: "closed",
         conversationRecoveryState: "available",
         applyResultState: "pending",
@@ -11423,7 +11458,63 @@ describe("ACP SkillRunner-compatible runner", function () {
         }),
       );
 
+      const resultName = "topic-synthesis-finalize.result.json";
+      const resultFile = path.join(workspace.workspaceDir, resultName);
+      const payload = JSON.stringify({ kind: "auto_recovered", ok: true });
+      await fs.mkdir(path.join(workspace.workspaceDir, "nested"));
+      await fs.writeFile(
+        path.join(workspace.workspaceDir, "nested", resultName),
+        payload,
+      );
+      await fs.writeFile(resultFile, payload);
+      await fs.utimes(resultFile, new Date(0), new Date(0));
       await connectAcpSkillRun(workspace.requestId);
+      const waiting = await waitForAcpSkillRun(workspace.requestId, (record) =>
+        Boolean(
+          record?.events.some(
+            (event) => event.stage === "acp-prompt-no-output",
+          ),
+        ),
+      );
+      assert.equal(waiting?.status, "failed_retriable");
+      assert.equal(waiting?.repairRounds, 0);
+      const regions = await readAcpSkillRunWorkspaceRegions({
+        requestId: workspace.requestId,
+        kinds: ["owner-control", "composer"],
+      });
+      assert.isTrue(regions["owner-control"]?.connection.connected);
+      assert.isTrue(regions["owner-control"]?.connection.canConnect);
+      assert.equal(regions.composer?.reply.status, "disabled");
+      await connectAcpSkillRun(workspace.requestId);
+      assert.lengthOf(promptMessages, 1);
+      await fs.writeFile(resultFile, payload);
+      assert.equal(
+        getAcpSkillRunRecord(workspace.requestId)?.applyResultState,
+        "pending",
+      );
+      if (action === "cancel") {
+        await cancelAcpSkillRun(workspace.requestId);
+        await connectAcpSkillRun(workspace.requestId).catch(() => undefined);
+        assert.equal(
+          getAcpSkillRunRecord(workspace.requestId)?.status,
+          "canceled",
+        );
+        assert.lengthOf(promptMessages, 1);
+        const stat = await fs
+          .stat(workspace.resultJsonPath)
+          .catch((error) => error);
+        assert.propertyVal(stat, "code", "ENOENT");
+        return;
+      }
+      if (action === "reconnect") {
+        await disconnectAcpSkillRun(workspace.requestId);
+        await connectAcpSkillRun(workspace.requestId);
+      } else {
+        await Promise.all([
+          connectAcpSkillRun(workspace.requestId),
+          connectAcpSkillRun(workspace.requestId),
+        ]);
+      }
       const recovered = await waitForAcpSkillRun(
         workspace.requestId,
         (record) => record?.applyResultState === "succeeded",
@@ -11439,6 +11530,12 @@ describe("ACP SkillRunner-compatible runner", function () {
       );
       assert.include(stages, "recovered-auto-continuation-started");
       assert.include(stages, "recovered-output-validation-succeeded");
+      assert.lengthOf(
+        stages.filter(
+          (stage) => stage === "recovered-output-validation-succeeded",
+        ),
+        1,
+      );
       const recoveredTranscript = await readRunTranscriptItems(
         workspace.requestId,
       );
@@ -11457,8 +11554,21 @@ describe("ACP SkillRunner-compatible runner", function () {
         delete process.env.ZOTERO_TEST_WORKFLOW_DIR;
       }
       setAcpSkillRunRecoveryHandlerForTests(null);
+      await disconnectAcpSkillRun(workspace.requestId).catch(() => undefined);
       await fs.rm(root, { recursive: true, force: true });
     }
+  }
+
+  it("continues a recoverable Pi run from late files only on explicit connect", async function () {
+    await exerciseLatePiResult.call(this, "connect");
+  });
+
+  it("keeps a canceled Pi run closed even when its late result is available", async function () {
+    await exerciseLatePiResult.call(this, "cancel");
+  });
+
+  it("adopts a late Pi result after the previous connection was released", async function () {
+    await exerciseLatePiResult.call(this, "reconnect");
   });
 
   it("does not auto-continue a detached recoverable run with pending user interaction", async function () {

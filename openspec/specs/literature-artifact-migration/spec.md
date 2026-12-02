@@ -70,7 +70,7 @@ The converter SHALL match in this order: unique shared non-positional legacy ide
 
 ### Requirement: Migration apply SHALL use a runtime-owned plan and one verified parent-set commit
 
-The UI SHALL submit only a scan operation identity and runtime-issued candidate IDs. The runtime SHALL re-read current facts, permissions, definition version, and basis before each set. For a paired References/Citation set, the trusted writer SHALL commit both artifacts in the same Zotero transaction with one operation identity and one durable set receipt; it SHALL verify the pair and basis before any cleanup.
+The UI SHALL submit only a scan operation identity and runtime-issued candidate IDs. The runtime SHALL re-read current facts, permissions, definition version, and basis before each set. The writer SHALL commit paired References and Citation in one Zotero transaction with one operation identity and one durable set receipt. It SHALL verify the pair and basis before retiring superseded source data.
 
 #### Scenario: A candidate changed after scan
 - **WHEN** the current artifact, note revision, permission, or basis no longer matches the scan plan
@@ -80,7 +80,7 @@ The UI SHALL submit only a scan operation identity and runtime-issued candidate 
 #### Scenario: A paired set passes verification
 - **WHEN** staging, References/Citation validation, basis verification, and parent-set commit all succeed
 - **THEN** the canonical pair SHALL be visible as one committed semantic result
-- **AND** only then MAY old inline payloads be removed and old user payload attachments moved to Trash.
+- **AND** only then MAY old inline payloads be removed and superseded payload attachments moved to Trash.
 
 #### Scenario: A reused migration target temporarily contains v1 and v2 payload attachments
 - **WHEN** a canonical v2 payload has been written to a reused legacy note while its exact legacy v1 payload attachment is retained for compensation
@@ -90,14 +90,14 @@ The UI SHALL submit only a scan operation identity and runtime-issued candidate 
 
 #### Scenario: A reused migration target contains a superseded v2 payload attachment
 - **WHEN** migration replaces an attachment-backed v2 payload whose logical schema or canonical payload hash differs from the requested payload
-- **THEN** the superseded v2 attachment SHALL be removed in the same parent-set transaction as its replacement
-- **AND** it SHALL NOT be retained or ignored as legacy cleanup evidence
-- **AND** final managed-note verification SHALL observe exactly the requested canonical v2 payload.
+- **THEN** the superseded attachment and its file SHALL remain available until the pair has passed canonical verification
+- **AND** migration verification SHALL omit only the exact superseded attachment after verifying the replacement's logical hash
+- **AND** the superseded attachment SHALL be moved to Trash as part of the same parent-set operation after verification.
 
 #### Scenario: Zotero unloads a superseded attachment at commit
-- **WHEN** a superseded payload attachment is erased and its native item object becomes unreadable when the transaction commits
-- **THEN** the parent-set SHALL still settle as committed with strict-JSON deletion evidence captured before erase
-- **AND** receipt construction SHALL NOT read the erased native item after commit.
+- **WHEN** a superseded attachment is retired and its prior native item object cannot be read
+- **THEN** the parent-set receipt SHALL use its captured identity and the retirement outcome
+- **AND** an unreadable object alone SHALL NOT invalidate verified retirement evidence.
 
 #### Scenario: Zotero unloads a newly created payload attachment at commit
 - **WHEN** the replacement payload attachment has been saved but its native item object becomes unreadable when the transaction commits
@@ -116,10 +116,31 @@ The UI SHALL submit only a scan operation identity and runtime-issued candidate 
 - **AND** the set SHALL be `repair_required` and the run SHALL be `completed_with_attention`.
 
 #### Scenario: An infrastructure failure occurs before a set commits
-- **WHEN** a database or transaction failure prevents the set's commit
-- **THEN** the set and run SHALL report a typed failure
-- **AND** the runtime SHALL stop claiming later sets while preserving every earlier committed receipt
-- **AND** independently committed sets SHALL not be rolled back by a global coordinator.
+- **WHEN** the transaction for one parent set fails and the batch can still record receipts and admit independent sets
+- **THEN** migration SHALL preserve the set's failure receipt and attempt the next eligible parent set
+- **AND** independently committed sets SHALL remain intact.
+
+#### Scenario: The native host uses different spellings for a storage directory
+- **WHEN** a committed payload file was staged in a directory whose native spelling differs from the file path's parent spelling
+- **THEN** staging cleanup SHALL retain that committed file for verification.
+
+#### Scenario: The canonical replacement fails post-commit verification
+- **WHEN** a migrated parent cannot read back the newly written canonical pair
+- **THEN** the writer SHALL attempt to restore the source note content and remove the unverified replacement
+- **AND** it SHALL retain the source attachments and their files for recovery.
+
+### Requirement: Migration apply SHALL show settled outcomes while it runs
+
+The Dashboard SHALL show how many selected parent sets have migrated, failed, or need other attention as their receipts are persisted. Parent-set diagnostics SHALL preserve a stable failure stage when the writer knows it.
+
+#### Scenario: An early write fails and independent parents remain
+- **WHEN** the failed parent receipt is persisted and the run remains active
+- **THEN** the failed count SHALL advance before terminal review
+- **AND** remaining independent parents SHALL remain eligible to run.
+
+#### Scenario: The writer detects a specific failure stage
+- **WHEN** a parent set fails in an identifiable read, staging, commit, verification, or cleanup step
+- **THEN** diagnostics SHALL retain that stage using safe structured evidence without exposing native exception text or paths.
 
 ### Requirement: Migration lifecycle SHALL be durable, single-flight, and restart-safe
 
@@ -262,17 +283,13 @@ The Dashboard SHALL filter the complete process-local preview before paging and 
 
 ### Requirement: Migration guidance SHALL keep navigation and decisions accessible
 
-The review wizard SHALL show numbered steps and one fixed navigation footer
-outside the scrolling content. Shared choices SHALL precede the affected
-document list, state their whole-scan scope, and identify individual exceptions.
-Long titles and supporting text SHALL remain bounded with a way to inspect the
-available text, while data-discard and replacement consequences remain visible.
+The wizard SHALL show numbered steps and one fixed action bar directly below them, above the filters and scrolling content. Overview, problem review, and final review SHALL use the same bar for their primary and backward actions. Shared choices SHALL state their whole-scan scope and identify individual exceptions. Long titles and supporting text SHALL remain bounded and inspectable, with data-discard and replacement consequences visible.
 
 #### Scenario: A user moves between problem review and final review
 - **WHEN** the user advances through problem groups and returns from final review
-- **THEN** navigation SHALL name its destination and restore the previously reviewed group
+- **THEN** the previous-step action SHALL return to the prior problem group or overview and restore the previously reviewed group when returning from final review
 - **AND** a preview without problem groups SHALL proceed directly to final review
-- **AND** the final write command SHALL remain in the fixed footer and require the existing explicit confirmation.
+- **AND** the final write action SHALL be in the same bar as the preceding primary actions and SHALL require the existing explicit confirmation.
 
 #### Scenario: A user pages or filters documents
 - **WHEN** the user changes a page or filter
@@ -286,6 +303,25 @@ available text, while data-discard and replacement consequences remain visible.
 - **THEN** the content SHALL wrap or expose a bounded summary without horizontal page overflow
 - **AND** navigation and pagination SHALL remain reachable independently of document scrolling
 - **AND** the narrow detail view SHALL provide a return action to the document list.
+
+#### Scenario: A user keeps document details open while navigating
+- **WHEN** the narrow detail view is open
+- **THEN** the same top action bar SHALL remain available
+- **AND** moving to another wizard step or problem group SHALL close the previous detail so the new step is visible.
+
+### Requirement: Final review SHALL expose all pending migration problems
+
+Final review SHALL show whole-plan counts of selected, pending, and skipped parent sets and link each pending reason to its strategy step. The runtime SHALL issue any newly discovered blocking reason as a reviewable issue while preserving existing issue identities and choices.
+
+#### Scenario: A user reviews a filtered preview
+- **WHEN** a pending parent is on another page or excluded by the current filter
+- **THEN** the pending parent SHALL still contribute to the whole-plan counts and to each applicable pending reason
+- **AND** following a reason link SHALL reveal the affected documents and their strategy.
+
+#### Scenario: Recalculating a strategy discovers a blocking reason
+- **WHEN** the current conversion gains a blocking reason
+- **THEN** that reason SHALL be visible with runtime-issued options and prevent inclusion until resolved
+- **AND** prior choices and the currently viewed issue group SHALL be preserved.
 
 ### Requirement: Blocking migration issues SHALL require explicit runtime-owned resolutions
 
@@ -321,20 +357,24 @@ Migration SHALL read embedded legacy payloads through a private bounded recovery
 - **THEN** the candidate SHALL remain blocked without writing or cleanup
 - **AND** migration SHALL NOT offer an accept-damaged-input bypass.
 
-### Requirement: Migration batches SHALL continue only after proven candidate-local terminal failures
+### Requirement: Migration batches SHALL isolate outcomes by parent set
 
-Each failed set SHALL preserve its typed authority receipt. A failed set MAY allow later sets to run only when its authority outcome is terminal, has zero residual effects, and has a candidate-local code explicitly classified as continuation-safe. A repair-required or ambiguous outcome SHALL stop further writes. A run that continued past one or more safe failures SHALL finish `completed_with_attention`.
+Each parent-set operation SHALL confine effects to its parent and owned artifacts. Migration SHALL durably record each set outcome before attempting the next eligible independent set. A run that finishes processing with failed or repair-required sets SHALL report `completed_with_attention`.
 
 #### Scenario: Candidate-local validation failure has no residual effects
-- **WHEN** a set terminates with zero residual effects and code `resource_limited`, `invalid_artifact`, `legacy_artifact_requires_migration`, `conflict`, or `not_found`
-- **THEN** the set SHALL remain failed with its receipt
-- **AND** later approved sets SHALL continue
-- **AND** the run SHALL finish `completed_with_attention`.
+- **WHEN** a parent set fails without residual effects
+- **THEN** migration SHALL preserve the failed set's receipt
+- **AND** later eligible independent sets SHALL be attempted regardless of the failed set's error code.
+
+#### Scenario: A parent set needs repair
+- **WHEN** applying a parent set throws with unverified effects, or its uncertain or residual effects are confined to that parent
+- **THEN** migration SHALL record the set as repair-required and preserve available authority evidence
+- **AND** later eligible independent sets SHALL be attempted once the set outcome is durable.
 
 #### Scenario: Failure is unsafe to continue
-- **WHEN** a set is repair-required, canceled, unavailable, infrastructure-failed, invalid-request, missing or unknown in authority, or has residual effects
-- **THEN** migration SHALL stop scheduling new writes
-- **AND** it SHALL preserve the terminal evidence for operator attention.
+- **WHEN** the run is canceled, the host shuts down, the library is no longer writable, or required run, set, or mutation evidence cannot be persisted
+- **THEN** migration SHALL stop admitting new writes and preserve earlier receipts and any available evidence for the affected set
+- **AND** unattempted sets SHALL remain eligible for a fresh scan.
 
 ### Requirement: Migration decisions SHALL publish atomically
 

@@ -282,6 +282,27 @@ function visibleIndexKeys(panels: Array<SynthesisWorkbenchPanel | null>) {
 }
 
 describe("synthesis workbench scaffold (src/synthesis)", function () {
+  it("forwards all Index navigation variants and rejects malformed page numbers", function () {
+    const { deps, actions } = makeControllerDeps();
+    const controller = createSynthesisWorkbenchController(deps);
+    const valid = [
+      { direction: "first" },
+      { direction: "previous" },
+      { direction: "next" },
+      { direction: "last" },
+      { page: 2 },
+    ];
+    for (const payload of valid)
+      controller.dispatch("navigateIndexWindow", payload);
+    for (const page of [0, -1, 1.5, NaN, Infinity, "2"])
+      controller.dispatch("navigateIndexWindow", { page });
+    controller.dispatch("navigateIndexWindow", { direction: "invalid" });
+    assert.deepEqual(
+      actions,
+      valid.map((payload) => ({ action: "navigateIndexWindow", payload })),
+    );
+  });
+
   beforeEach(function () {
     installSidebarDomGlobals(createSidebarDomEnvironment());
   });
@@ -449,12 +470,12 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     assert.equal(controller.state.latestGraphPage?.generation, 3);
   });
 
-  it("renders the shell nav with 7 tabs and no reader entry", function () {
+  it("renders the shell nav with the retrieval tab and no reader entry", function () {
     const { root } = renderPanelIntoRoot(projectHosted(makeSnapshot()));
     const shell = root.querySelector('[data-role="synthesis-shell"]');
     assert.ok(shell, "shell container exists");
     const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
-    assert.equal(buttons.length, 7);
+    assert.equal(buttons.length, 8);
     const tabs = Array.from(buttons).map((button) =>
       button.getAttribute("data-synthesis-tab"),
     );
@@ -464,23 +485,90 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
       "concepts",
       "graph",
       "registry",
+      "retrieval",
       "tags",
       "reviews",
     ]);
     assert.notInclude(tabs, "reader");
     assert.ok(buttons[0].classList.contains("active"), "home tab is active");
+    assert.include(
+      shell!.querySelector<HTMLButtonElement>('[data-synthesis-tab="registry"]')!
+        .querySelector(".zs-icon")!.className,
+      "zs-icon-format-list-bulleted",
+    );
   });
 
-  it("renders every nav tab icon with the base zs-icon class", function () {
-    const { root } = renderPanelIntoRoot(projectHosted(makeSnapshot()));
-    const shell = root.querySelector('[data-role="synthesis-shell"]');
-    assert.ok(shell, "shell container exists");
-    const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
-    assert.lengthOf(buttons, 7);
-    buttons.forEach((button) => {
-      const tabKey = button.getAttribute("data-synthesis-tab") || "";
-      const icon = button.querySelector("span.nav-icon > span.zs-icon");
-      assert.ok(icon, `nav-icon span missing for ${tabKey}`);
+  for (const sidebarExpanded of [false, true]) {
+    it(`distinguishes nav icons when sidebarExpanded=${sidebarExpanded}`, function () {
+      const { root } = renderPanelIntoRoot(
+        projectHosted(makeSnapshot(), {
+          sidebarExpanded,
+          jobPopoverOpen: false,
+        }),
+      );
+      const shell = root.querySelector('[data-role="synthesis-shell"]');
+      assert.ok(shell, "shell container exists");
+      const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
+      assert.ok(shell!.querySelector('button[data-synthesis-tab="retrieval"]'));
+      assert.lengthOf(buttons, 8);
+      const icons = new Set<string>();
+      buttons.forEach((button) => {
+        const tabKey = button.getAttribute("data-synthesis-tab") || "";
+        const icon = button.querySelector("span.nav-icon > span.zs-icon");
+        assert.ok(icon, `nav-icon span missing for ${tabKey}`);
+        icons.add(icon!.className);
+      });
+      assert.equal(icons.size, buttons.length);
+    });
+  }
+
+  it("opens a semantic paper result and browses the published index on demand", function () {
+    const { root, dispatched } = renderPanelIntoRoot(
+      projectHosted(
+        makeSnapshot({
+          selectedTab: "retrieval",
+          retrievalExplorer: {
+            search: {
+              owner: "search",
+              requestId: 1,
+              status: "ready",
+              result: {
+                operation: "search",
+                publication: "p",
+                rows: [
+                  {
+                    identity: "1:AAAA",
+                    title: "Excavation",
+                    itemRef: { libraryId: 1, key: "AAAA" },
+                    score: 0.87,
+                    preview: "field observation",
+                  },
+                ],
+                nextCursor: null,
+                limited: false,
+                issues: [],
+              },
+            },
+          },
+        }),
+      ),
+    );
+    const region = root.querySelector(".retrieval-explorer")!;
+    assert.include(region.textContent, "field observation");
+    region.querySelector<HTMLButtonElement>("article button")!.click();
+    assert.deepInclude(dispatched, {
+      action: "hostCommand",
+      payload: {
+        command: "openZoteroItem",
+        args: { libraryId: 1, itemKey: "AAAA" },
+      },
+    });
+    region
+      .querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]
+      .click();
+    assert.deepInclude(dispatched, {
+      action: "hostCommand",
+      payload: { command: "retrievalBrowseIndex", args: { requestId: 1 } },
     });
   });
 
@@ -732,6 +820,64 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     assert.isNull(graphPanel!.surface);
   });
 
+  it("retains the Index table, expansion and scroll across tab returns", async function () {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const renderer = createSynthesisWorkbenchChromeRenderer({
+      root,
+      sendAction: () => undefined,
+      dispatchAction: (action, payload) => controller.dispatch(action, payload),
+    });
+    const controller = createSynthesisWorkbenchController({
+      sendAction: () => undefined,
+      renderPanel: renderer.renderPanel,
+    });
+    const index = makeIndexSnapshot(1, [
+      {
+        paper_ref: "1:KEPT",
+        title: "Synthetic cached paper",
+        reference_count: 1,
+        references: [
+          { reference_instance_id: "ref:kept", title: "Synthetic reference" },
+        ],
+      } as never,
+    ]);
+    index.registry.window = {
+      number: 2,
+      offset: 100,
+      total: 274,
+      hasPrevious: true,
+      hasNext: true,
+      status: "ready",
+      queryStatus: "ready",
+    };
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: index,
+    });
+    controller.handleHostMessage(surfaceMessage("index", 1, index));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const table = root.querySelector<HTMLElement>(".registry-table-wrap")!;
+    const disclosure = root.querySelector<HTMLButtonElement>(
+      ".registry-reference-disclosure",
+    )!;
+    disclosure.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+    table.scrollTop = 240;
+    disclosure.focus();
+    for (const tab of ["tags", "reviews", "overview"]) {
+      controller.dispatch("selectTab", { tab });
+      controller.dispatch("selectTab", { tab: "registry" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isTrue(root.querySelector(".registry-table-wrap") === table);
+      assert.equal(table.scrollTop, 240);
+      assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+      assert.isTrue(document.activeElement === disclosure);
+    }
+    renderer.renderPanel(null);
+  });
+
   it("renders cached Index rows while returning, loading and failing", function () {
     const { deps, panels } = makeControllerDeps();
     const controller = createSynthesisWorkbenchController(deps);
@@ -797,6 +943,54 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     if (completed?.surface !== "index")
       assert.fail("Index must remain visible");
     assert.isEmpty(completed.selection.pendingOperationKeys);
+  });
+
+  it("retries the Index read with or without retained rows", function () {
+    for (const keepRows of [false, true]) {
+      const root = document.createElement("div");
+      const actions: string[] = [];
+      const renderer = createSynthesisWorkbenchChromeRenderer({
+        root,
+        sendAction: () => undefined,
+        dispatchAction: (action, payload) =>
+          controller.dispatch(action, payload),
+      });
+      const controller = createSynthesisWorkbenchController({
+        sendAction: (action) => actions.push(action),
+        renderPanel: renderer.renderPanel,
+      });
+      controller.handleHostMessage({
+        type: "synthesis:snapshot",
+        payload: makeSnapshot(),
+      });
+      controller.dispatch("selectTab", { tab: "registry" });
+      if (keepRows) {
+        const index = makeIndexSnapshot(1, [
+          { paper_ref: "1:KEPT", title: "Accepted paper" } as never,
+        ]);
+        index.registry.window = {
+          number: 1,
+          offset: 0,
+          total: 1,
+          hasPrevious: false,
+          hasNext: false,
+          status: "failed",
+          queryStatus: "failed",
+        };
+        controller.handleHostMessage(surfaceMessage("index", 2, index));
+      }
+      controller.handleHostMessage({
+        type: "synthesis:surface-error",
+        payload: { surface: "index", requestId: 2, code: "basis_mismatch" },
+      });
+      const retry = root.querySelector<HTMLButtonElement>(
+        'button[data-synthesis-action="refresh"]',
+      );
+      assert.isNotNull(retry);
+      retry!.click();
+      assert.equal(actions.at(-1), "refresh");
+      renderer.renderPanel(null);
+    }
   });
 
   it("controller drops stale surface payloads per surface", function () {

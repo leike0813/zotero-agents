@@ -1,5 +1,12 @@
 import { assert } from "chai";
 import { h, render } from "preact";
+import { createAssistantWorkspaceAcpChildHarness } from "../helpers/assistantWorkspaceAcpChildHarness";
+import {
+  assistantWorkspaceTestOwner,
+  assistantWorkspaceTestPage,
+  assistantWorkspaceTestPublication,
+} from "../helpers/assistantWorkspacePublicationHarness";
+import type { AssistantElicitationForm } from "../../src/shared/assistantInteractionContract";
 
 import {
   createSidebarDomEnvironment,
@@ -51,6 +58,444 @@ function counterItems(container: Element) {
     container.querySelectorAll(".assistant-message-counter-item"),
   );
 }
+
+describe("ACP child pending requests", function () {
+  function workspace(source: "acp-chat" | "acp-skills") {
+    const child = createAssistantWorkspaceAcpChildHarness(source);
+    const owner = assistantWorkspaceTestOwner(source);
+    let sequence = 0;
+    function apply<
+      K extends Parameters<typeof assistantWorkspaceTestPublication>[0]["kind"],
+    >(
+      kind: K,
+      payload: Parameters<
+        typeof assistantWorkspaceTestPublication<K>
+      >[0]["payload"],
+    ) {
+      sequence += 1;
+      child.runtime.applyPublication(
+        assistantWorkspaceTestPublication({
+          owner:
+            kind === "owner-navigation" ? { source, ownerKey: null } : owner,
+          kind,
+          payload,
+          publicationId: `request-test-${sequence}`,
+          regionRevision: sequence,
+          deliverySequence: sequence,
+        }),
+      );
+    }
+    apply("owner-navigation", {
+      selectedOwner: owner,
+      selectedGroupId: null,
+      groups: [],
+      entries: [],
+      queuedEntries: [],
+      canCreateOwner: false,
+      notice: null,
+    });
+    const control = {
+      status: "prompting",
+      busy: true,
+      hint: { kind: "running", message: null },
+      interaction: null,
+      elicitation: null,
+      connection: {
+        status: "connected",
+        sessionAvailable: true,
+        connected: true,
+        canConnect: false,
+        canDisconnect: true,
+      },
+      execution: { canCancel: true, canInterrupt: false },
+      authentication: {
+        required: false,
+        canAuthenticate: false,
+        methodId: null,
+      },
+      permissionPolicy: { autoApprove: false, canSetAutoApprove: false },
+      badges: null,
+      replySubmission: null,
+    } as const;
+    function click(label: string, scope: ParentNode = child.document) {
+      const button = Array.from(scope.querySelectorAll("button")).find(
+        (entry) =>
+          entry.textContent?.trim() === label && !entry.closest("[hidden]"),
+      );
+      assert.exists(button, label);
+      button!.click();
+    }
+    return { ...child, apply, owner, control, click };
+  }
+
+  it("keeps edited fields during same-owner updates and resolves permission and form independently", function () {
+    const child = workspace("acp-skills");
+    const { document, apply, control, owner, click } = child;
+    try {
+      const elicitation: AssistantElicitationForm = {
+        id: "form-1",
+        agent: "Agent <img>",
+        title: "Review <b>",
+        message: "Configure https://example.com",
+        fields: [
+          {
+            id: "__proto__",
+            title: "Name",
+            type: "string",
+            required: true,
+            defaultValue: "old",
+          },
+          {
+            id: "count",
+            title: "Count",
+            type: "integer",
+            required: true,
+            defaultValue: 0,
+          },
+          {
+            id: "enabled",
+            title: "Enabled",
+            type: "boolean",
+            required: true,
+            defaultValue: false,
+          },
+          {
+            id: "choice",
+            title: "Choice",
+            type: "string",
+            required: false,
+            options: [{ value: "", label: "Empty" }],
+          },
+        ],
+      };
+      apply("owner-control", { ...control, elicitation });
+      click("Review form");
+      const form = document.querySelector<HTMLFormElement>(
+        ".assistant-panel-elicitation",
+      )!;
+      const name = form.querySelector<HTMLInputElement>("input[type=text]")!;
+      name.value = "edited";
+      const choice = form.querySelector("select")!;
+      choice.selectedIndex = 1;
+      for (const value of [
+        elicitation.agent,
+        elicitation.title!,
+        elicitation.message,
+      ]) {
+        assert.include(form.parentElement!.textContent, value);
+      }
+      assert.isNull(form.parentElement!.querySelector("a, img, b"));
+
+      apply("owner-control", {
+        ...control,
+        elicitation: { ...elicitation, description: "More details" },
+      });
+      apply("transcript", {
+        owner,
+        status: "ready",
+        error: null,
+        page: assistantWorkspaceTestPage(owner),
+        transcriptRevision: 1,
+      });
+      assert.strictEqual(form.querySelector("input[type=text]"), name);
+      assert.equal(name.value, "edited");
+      apply("permission", {
+        request: {
+          requestId: "permission-1",
+          approvalKind: "acp-tool",
+          title: "Permission",
+          summary: "Review the tool",
+          tool: { title: "Tool", callId: null },
+          review: { requestedAt: null, command: null, preview: null },
+          options: [{ optionId: "allow", label: "Allow", description: null }],
+        },
+      });
+      click("View permission request");
+      click(
+        "Allow",
+        document.querySelector(".assistant-panel-permission-drawer-overlay")!,
+      );
+      apply("permission", { request: null });
+      assert.strictEqual(
+        document.querySelector(".assistant-panel-elicitation input[type=text]"),
+        name,
+      );
+      assert.equal(name.value, "edited");
+      const submit = () =>
+        form.dispatchEvent(
+          new document.defaultView!.Event("submit", {
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      submit();
+      submit();
+      assert.lengthOf(
+        child.actions.filter((entry) => entry.action === "resolve-permission"),
+        1,
+      );
+      const resolved = child.actions.filter(
+        (entry) => entry.action === "resolve-elicitation",
+      );
+      assert.lengthOf(resolved, 1);
+      assert.deepEqual(resolved[0].owner, owner);
+      assert.deepEqual(resolved[0].payload, {
+        elicitationId: "form-1",
+        outcome: "accept",
+        content: {
+          ["__proto__"]: "edited",
+          count: 0,
+          enabled: false,
+          choice: "",
+        },
+      });
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("shows array and URI errors and leaves a cleared optional field out of the response", async function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click } = child;
+    try {
+      apply("owner-control", {
+        ...control,
+        elicitation: {
+          id: "form-2",
+          agent: "Agent",
+          message: "Configure",
+          fields: [
+            {
+              id: "tags",
+              title: "Tags",
+              type: "array",
+              required: true,
+              minItems: 1,
+              maxItems: 1,
+              options: [
+                { value: "a", label: "A" },
+                { value: "b", label: "B" },
+              ],
+            },
+            {
+              id: "endpoint",
+              title: "Endpoint",
+              type: "string",
+              required: true,
+              format: "uri",
+            },
+            {
+              id: "optional",
+              title: "Optional",
+              type: "string",
+              required: false,
+              minLength: 2,
+            },
+            {
+              id: "empty",
+              title: "Explicit empty",
+              type: "string",
+              required: false,
+              defaultValue: "",
+            },
+          ],
+        },
+      });
+      click("Review form");
+      const form = document.querySelector<HTMLFormElement>(
+        ".assistant-panel-elicitation",
+      )!;
+      const tags = form.querySelector<HTMLSelectElement>("select[multiple]")!;
+      const [endpoint, optional] =
+        form.querySelectorAll<HTMLInputElement>("input[type=text]");
+      const actions = () =>
+        child.actions.filter((entry) => entry.action === "resolve-elicitation");
+      const submit = async () => {
+        form.dispatchEvent(
+          new document.defaultView!.Event("submit", {
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await Promise.resolve();
+      };
+      endpoint.value = "invalid uri";
+      await submit();
+      assert.equal(tags.getAttribute("aria-invalid"), "true");
+      assert.equal(endpoint.getAttribute("aria-invalid"), "true");
+      assert.lengthOf(form.querySelectorAll('[role="alert"]'), 2);
+      tags.options[0].selected = true;
+      tags.options[1].selected = true;
+      await submit();
+      assert.equal(tags.getAttribute("aria-invalid"), "true");
+      assert.isEmpty(actions());
+      tags.options[1].selected = false;
+      endpoint.value = "urn:isbn:9780140328721";
+      optional.value = "updated";
+      optional.dispatchEvent(
+        new document.defaultView!.Event("input", { bubbles: true }),
+      );
+      optional.value = "";
+      optional.dispatchEvent(
+        new document.defaultView!.Event("input", { bubbles: true }),
+      );
+      await submit();
+      assert.lengthOf(actions(), 1);
+      assert.deepEqual(actions()[0].payload, {
+        elicitationId: "form-2",
+        outcome: "accept",
+        content: {
+          tags: ["a"],
+          endpoint: "urn:isbn:9780140328721",
+          empty: "",
+        },
+      });
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("settles decline and backdrop dismissal for separate form requests", function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click } = child;
+    try {
+      const form = {
+        id: "decline",
+        agent: "Agent",
+        message: "Continue?",
+        fields: [],
+      };
+      apply("owner-control", { ...control, elicitation: form });
+      click("Review form");
+      click("Decline");
+      apply("owner-control", {
+        ...control,
+        elicitation: { ...form, id: "cancel" },
+      });
+      click("Review form");
+      document
+        .querySelector<HTMLElement>(
+          ".assistant-panel-permission-drawer-overlay",
+        )!
+        .click();
+      assert.deepEqual(
+        child.actions
+          .filter((entry) => entry.action === "resolve-elicitation")
+          .map((entry) => entry.payload),
+        [
+          { elicitationId: "decline", outcome: "decline", content: {} },
+          { elicitationId: "cancel", outcome: "cancel", content: {} },
+        ],
+      );
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("keeps ACP permission controls actionable after a form settles during an in-flight prompt", function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click } = child;
+    try {
+      apply("composer", { reply: { status: "enabled" }, runtimeOptions: null });
+      const input = child.replyInput() as HTMLTextAreaElement;
+      input.value = "Start";
+      input.dispatchEvent(
+        new document.defaultView!.Event("input", { bubbles: true }),
+      );
+      click("Send");
+      assert.exists(
+        child.actions.find((entry) => entry.action === "send-prompt"),
+      );
+      apply("owner-control", {
+        ...control,
+        elicitation: {
+          id: "form-3",
+          agent: "Agent",
+          message: "Continue?",
+          fields: [],
+        },
+      });
+      click("Review form");
+      apply("permission", {
+        request: {
+          requestId: "permission-2",
+          approvalKind: "acp-tool",
+          title: "Permission",
+          summary: "Review the tool",
+          tool: { title: "Tool", callId: null },
+          review: { requestedAt: null, command: null, preview: null },
+          options: [{ optionId: "allow", label: "Allow", description: null }],
+        },
+      });
+      click("Cancel", document.querySelector(".assistant-panel-elicitation")!);
+      apply("owner-control", { ...control, elicitation: null });
+      click("Allow");
+      assert.deepEqual(
+        child.actions
+          .filter((entry) => entry.action === "resolve-permission")
+          .map((entry) => entry.payload),
+        [
+          {
+            permissionRequestId: "permission-2",
+            outcome: "selected",
+            optionId: "allow",
+          },
+        ],
+      );
+    } finally {
+      child.dispose();
+    }
+  });
+
+  it("selects an auth method from the Chat hint and keeps the legacy default action", function () {
+    const child = workspace("acp-chat");
+    const { document, apply, control, click, owner } = child;
+    try {
+      const authentication = {
+        required: true,
+        canAuthenticate: true,
+        methodId: "default",
+      };
+      apply("owner-control", {
+        ...control,
+        hint: { kind: "error", message: "Try another sign-in method" },
+        authentication: {
+          ...authentication,
+          methods: [
+            { id: "default", name: "Default" },
+            { id: "device", name: "Device" },
+          ],
+        },
+      });
+      const hint = document.querySelector('[data-role="interaction"]')!;
+      assert.lengthOf(hint.querySelectorAll(".assistant-panel-auth-method"), 2);
+      assert.isNull(
+        document.querySelector(".assistant-panel-action-authenticate"),
+      );
+      click("Device", hint);
+      apply("owner-control", {
+        ...control,
+        hint: { kind: "auth", message: null },
+        authentication,
+      });
+      assert.isEmpty(hint.querySelectorAll(".assistant-panel-auth-method"));
+      click("Authenticate");
+      const actions = child.actions.filter(
+        (entry) => entry.action === "authenticate",
+      );
+      assert.deepEqual(
+        actions.map((entry) => entry.owner),
+        [owner, owner],
+      );
+      assert.deepEqual(
+        actions.map((entry) => entry.payload),
+        [{ methodId: "device" }, { methodId: "default" }],
+      );
+    } finally {
+      child.dispose();
+    }
+  });
+});
 
 describe("Assistant Workspace chrome components", function () {
   let environment: ReturnType<typeof createSidebarDomEnvironment>;

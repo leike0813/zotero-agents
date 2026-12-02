@@ -12,6 +12,8 @@ import {
   createScopedSynthesisReverseHostHandlers,
   createSynthesisReverseHostHandlers,
 } from "../../src/modules/synthesis/reverseHost/synthesisReverseHostHandlers";
+import { createSynthesisSidecarRpcClient } from "../../src/modules/synthesis/sidecar/synthesisSidecarRpcClient";
+import { createCancellationController } from "../../src/utils/wait";
 
 describe("Synthesis reverse Host handlers", function () {
   it("maps every declared operation to one typed Host port method", async function () {
@@ -56,7 +58,10 @@ describe("Synthesis reverse Host handlers", function () {
           getItemsByRef: () => result("library.getItemsByRef") as never,
         },
         evidence: {
-          listSources: () => result("library.evidence.listSources") as never,
+          listSources: (request) => {
+            assert.equal(request.scanMode, "retrieval");
+            return result("library.evidence.listSources") as never;
+          },
           readSource: () => result("library.evidence.readSource") as never,
         },
         artifacts: {
@@ -140,7 +145,10 @@ describe("Synthesis reverse Host handlers", function () {
       { locator: "x", expectedHash: "y" },
       {} as never,
     );
-    await handlers["library.evidence.sources"]({ scope: {} }, {} as never);
+    await handlers["library.evidence.sources"](
+      { scope: {}, scanMode: "retrieval" },
+      {} as never,
+    );
     await handlers["library.evidence.read"](
       {
         scope: { libraryIds: [1] },
@@ -195,6 +203,45 @@ describe("Synthesis reverse Host handlers", function () {
     assert.instanceOf(expired, SynthesisClientError);
     assert.equal((expired as SynthesisClientError).code, "timeout");
     assert.deepEqual(calls, completedCalls);
+  });
+
+  it("forwards the reverse Host deadline and cancellation into the artifact readiness port", async function () {
+    const controls: Array<{
+      deadlineAtMs?: number;
+      signal?: { readonly aborted: boolean };
+    }> = [];
+    const handlers = createSynthesisReverseHostHandlers({
+      hostReadPort: {
+        artifacts: {
+          scanPage: async () => ({}) as never,
+          read: async () => ({}) as never,
+          readiness: async (
+            _request: unknown,
+            control?: { deadlineAtMs?: number; signal?: { aborted: boolean } },
+          ) => {
+            controls.push(control as never);
+            return { artifacts: [] } as never;
+          },
+        },
+      } as never,
+      exportDeliveryPort: {} as never,
+      runWorkspaceMaterializationPort: {} as never,
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+    });
+    const cancellation = createCancellationController();
+
+    await handlers["library.artifacts.readiness"](
+      { libraryId: 1, paperRefs: ["1:AAAA1111"] },
+      { deadlineAtMs: 1234, signal: cancellation.signal } as never,
+    );
+
+    assert.equal(controls.length, 1);
+    assert.equal(controls[0]?.deadlineAtMs, 1234);
+    assert.strictEqual(controls[0]?.signal, cancellation.signal);
   });
 
   it("rejects an invalid export transfer before any delivery write", async function () {
@@ -267,6 +314,68 @@ describe("Synthesis reverse Host handlers", function () {
       failure = error;
     }
     assert.exists(failure);
+    assert.equal(deliveryCalls, 0);
+  });
+
+  it("preserves an unavailable export transfer cause through the reverse Host handler", async function () {
+    let deliveryCalls = 0;
+    const handlers = createSynthesisReverseHostHandlers({
+      hostReadPort: {} as never,
+      exportDeliveryPort: {
+        async publishArchive() {
+          deliveryCalls += 1;
+          return {} as never;
+        },
+      },
+      runWorkspaceMaterializationPort: {
+        async materialize() {
+          deliveryCalls += 1;
+          return {} as never;
+        },
+      },
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {} as never,
+      exportTransfer: {
+        getConnection: () => ({
+          baseUrl: "http://127.0.0.1:1",
+          profileId: "profile",
+          clientToken: "token",
+          serviceInstanceId: "service",
+        }),
+        rpcClient: createSynthesisSidecarRpcClient({
+          fetch: async () => {
+            throw new Error("private transfer failure at C:/private/library");
+          },
+        }),
+      },
+    });
+    let failure: unknown;
+    try {
+      await handlers["delivery.export.materialize_run_workspace"](
+        {
+          capability: "paper_artifacts.export_filtered",
+          runRoot: "/runtime/acp/skill-runs/acp-skill-test",
+          contentTransfer: {
+            sessionId: "native-transfer:unavailable",
+            rootSha256: `sha256:${"d".repeat(64)}`,
+          },
+        },
+        {} as never,
+      );
+    } catch (error) {
+      failure = error;
+    }
+    assert.instanceOf(failure, SynthesisClientError);
+    assert.equal((failure as SynthesisClientError).code, "unavailable");
+    assert.deepEqual((failure as SynthesisClientError).details, {
+      sidecarCode: "worker_unavailable",
+      sidecarReason: "transport_unavailable",
+      retryable: true,
+    });
+    assert.notInclude(String(failure), "private transfer failure");
     assert.equal(deliveryCalls, 0);
   });
 
@@ -502,6 +611,7 @@ describe("Synthesis reverse Host handlers", function () {
       purpose: string;
       inputs: string[];
       deadlineAtMs: number;
+      signal?: AbortSignal;
     }> = [];
     const identity = {
       modelId: "qwen3-embedding:0.6b",
@@ -541,6 +651,7 @@ describe("Synthesis reverse Host handlers", function () {
     assert.equal(encodeRequests.length, 0);
 
     const contextDeadlineAtMs = Date.now() + 5000;
+    const cancellation = new AbortController();
     const encoded = await handlers["retrieval.embedding.encode"](
       {
         identity,
@@ -548,15 +659,20 @@ describe("Synthesis reverse Host handlers", function () {
         inputs: ["alpha", "beta"],
         deadlineAtMs: contextDeadlineAtMs + 60_000,
       },
-      { deadlineAtMs: contextDeadlineAtMs } as never,
+      {
+        deadlineAtMs: contextDeadlineAtMs,
+        signal: cancellation.signal,
+      } as never,
     );
     assert.deepEqual(Object.keys(encodeRequests[0]).sort(), [
       "deadlineAtMs",
       "identity",
       "inputs",
       "purpose",
+      "signal",
     ]);
     assert.equal(encodeRequests[0].deadlineAtMs, contextDeadlineAtMs);
+    assert.strictEqual(encodeRequests[0].signal, cancellation.signal);
     assert.deepEqual(encodeRequests[0].inputs, ["alpha", "beta"]);
     assert.lengthOf(encoded.vectors, 2);
     assert.notInclude(JSON.stringify(encoded), "apiKey");

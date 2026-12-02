@@ -2,8 +2,8 @@ import { sha256Hex } from "../../utils/sha256";
 import {
   getBaseName,
   getParentPath,
-  normalizeAttachmentFilename,
   normalizeNativeLocalPath,
+  normalizeAttachmentFilename,
 } from "../../platform/path";
 import { joinPath } from "../../utils/path";
 import type {
@@ -11,10 +11,15 @@ import type {
   WorkflowStoredAttachmentImportRequest,
 } from "../../workflows/workflowStoredAttachmentImport";
 import {
+  assertRuntimePathBudget,
   acquireRuntimeTemporaryOwnership,
   copyRuntimeFile,
-  ensureRuntimeDirectory,
+  ensureRuntimeDirectoryExclusive,
+  ensureRuntimeDirectoryStrict,
   getRuntimePersistencePaths,
+  reserveRuntimeTemporaryDirectory,
+  type RuntimeTemporaryDirectory,
+  normalizeRuntimeOutputFilename,
   readRuntimeBytes,
   removeRuntimePath,
   statRuntimePathStrict,
@@ -36,10 +41,13 @@ export class WorkflowStoredAttachmentInputError extends Error {
 
 type StoredAttachmentStagerDependencies = {
   getStagingRoot(): string;
+  reserveDirectory?(
+    relativePaths: Array<{ path: string }>,
+  ): Promise<RuntimeTemporaryDirectory>;
   validateSource?(
     path: string,
   ): Promise<{ sizeBytes: number; isSymlink?: boolean } | undefined | void>;
-  ensureDirectory(path: string): Promise<void>;
+  ensureDirectory(path: string, exclusive?: boolean): Promise<void>;
   copyFile(sourcePath: string, targetPath: string): Promise<void>;
   removePath(path: string): Promise<unknown>;
 };
@@ -95,9 +103,16 @@ export function createZoteroHostPreparedFileStager(
         "Stored attachment target filename is invalid",
       );
     }
-    const mainFilename = normalizeAttachmentFilename(
-      requested || getBaseName(mainPath),
+    let stagingDirectory = joinPath(
+      dependencies.getStagingRoot(),
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10) || "import"}`,
     );
+    let mainFilename = dependencies.reserveDirectory
+      ? normalizeAttachmentFilename(requested || getBaseName(mainPath))
+      : normalizeRuntimeOutputFilename(
+          stagingDirectory,
+          requested || getBaseName(mainPath),
+        );
     const companions = (request?.companionFiles || []).map((item) => ({
       sourcePath: normalizeNativeLocalPath(String(item?.sourcePath || "")),
       segments: companionSegments(item?.relativePath),
@@ -139,6 +154,7 @@ export function createZoteroHostPreparedFileStager(
       mainPath,
       ...companions.map((item) => item.sourcePath),
     ]) {
+      assertRuntimePathBudget(path, "file", "native");
       const stat = await dependencies.validateSource?.(path);
       if (stat?.isSymlink) {
         throw new WorkflowStoredAttachmentInputError(
@@ -153,18 +169,37 @@ export function createZoteroHostPreparedFileStager(
         );
       }
     }
-    const stagingDirectory = joinPath(
-      dependencies.getStagingRoot(),
-      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10) || "import"}`,
-    );
-    const stagedMainPath = joinPath(stagingDirectory, mainFilename);
-    const entries = companions.map((item) => ({
-      relativePath: item.segments.join("/"),
-      stagedPath: joinPath(stagingDirectory, ...item.segments),
-      sourcePath: item.sourcePath,
-    }));
+    let reservation: RuntimeTemporaryDirectory | undefined;
+    let owned = false;
     try {
-      await dependencies.ensureDirectory(getParentPath(stagedMainPath));
+      if (dependencies.reserveDirectory) {
+        reservation = await dependencies.reserveDirectory([
+          { path: mainFilename },
+          ...companions.map((item) => ({ path: item.segments.join("/") })),
+        ]);
+        stagingDirectory = reservation.path;
+        mainFilename = normalizeRuntimeOutputFilename(
+          stagingDirectory,
+          requested || getBaseName(mainPath),
+        );
+      }
+      const stagedMainPath = joinPath(stagingDirectory, mainFilename);
+      const entries = companions.map((item) => ({
+        relativePath: item.segments.join("/"),
+        stagedPath: joinPath(stagingDirectory, ...item.segments),
+        sourcePath: item.sourcePath,
+      }));
+      for (const target of [
+        stagedMainPath,
+        ...entries.map((entry) => entry.stagedPath),
+      ]) {
+        assertRuntimePathBudget(target);
+      }
+      if (!reservation) {
+        await dependencies.ensureDirectory(getParentPath(stagingDirectory));
+        await dependencies.ensureDirectory(stagingDirectory, true);
+        owned = true;
+      }
       await dependencies.copyFile(mainPath, stagedMainPath);
       for (const entry of entries) {
         await dependencies.ensureDirectory(getParentPath(entry.stagedPath));
@@ -178,11 +213,16 @@ export function createZoteroHostPreparedFileStager(
           relativePath,
           stagedPath,
         })),
-        cleanup: () => removeStagingDirectory(dependencies, stagingDirectory),
+        cleanup: () =>
+          reservation
+            ? reservation.cleanup()
+            : removeStagingDirectory(dependencies, stagingDirectory),
       };
     } catch (error) {
       try {
-        await removeStagingDirectory(dependencies, stagingDirectory);
+        if (reservation) await reservation.cleanup();
+        else if (owned)
+          await removeStagingDirectory(dependencies, stagingDirectory);
       } catch (cleanupError) {
         attachCleanupFailure(error, cleanupError);
       }
@@ -213,6 +253,11 @@ export function createRuntimeBoundZoteroHostPreparedFiles() {
   let inFlightPreparations = 0;
   const prepareWaiters = new Set<() => void>();
   const stager = createZoteroHostPreparedFileStager({
+    reserveDirectory: (relativePaths) =>
+      reserveRuntimeTemporaryDirectory({
+        category: "workflow-attachment-import",
+        relativePaths,
+      }),
     getStagingRoot: () =>
       joinPath(
         getRuntimePersistencePaths().tmpDir,
@@ -226,7 +271,10 @@ export function createRuntimeBoundZoteroHostPreparedFiles() {
         );
       return { sizeBytes: stat.size, isSymlink: stat.isSymlink };
     },
-    ensureDirectory: ensureRuntimeDirectory,
+    ensureDirectory: (path, exclusive) =>
+      exclusive
+        ? ensureRuntimeDirectoryExclusive(path)
+        : ensureRuntimeDirectoryStrict(path),
     copyFile: async (sourcePath, targetPath) => {
       await copyRuntimeFile({ sourcePath, targetPath });
     },

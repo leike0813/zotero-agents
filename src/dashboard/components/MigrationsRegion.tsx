@@ -397,7 +397,7 @@ export const MigrationsRegion = memo(
     const [wizardStep, setWizardStep] = useState<
       "overview" | "problems" | "finalreview" | "results"
     >("overview");
-    const [problemGroupIndex, setProblemGroupIndex] = useState(0);
+    const [problemGroupReasonCode, setProblemGroupReasonCode] = useState("");
     const [historyOpen, setHistoryOpen] = useState(false);
     const [openIssue, setOpenIssue] =
       useState<DashboardLiteratureMigrationIssueItemsQuery | null>(null);
@@ -431,7 +431,7 @@ export const MigrationsRegion = memo(
       setSelectedCandidateSnapshot(null);
       setOpenIssue(null);
       setWizardStep("overview");
-      setProblemGroupIndex(0);
+      setProblemGroupReasonCode("");
     }, [active?.runId]);
 
     useEffect(() => {
@@ -468,11 +468,18 @@ export const MigrationsRegion = memo(
         reasonCode: group.reasonCode,
         totalCount: group.pendingCount,
         pendingCount: group.pendingCount,
+        pendingCandidateCount: 0,
         resolvedCount: 0,
         individualCount: 0,
         selectedKind: "",
         kinds: group.kinds,
       }));
+    const problemGroupIndex = Math.max(
+      0,
+      decisionGroups.findIndex(
+        (group) => group.reasonCode === problemGroupReasonCode,
+      ),
+    );
     const activeDecisionGroup = decisionGroups[problemGroupIndex] || null;
     const guidance = selection.guidance || {};
     const issueItemsPage = view.issueItemsPage;
@@ -533,13 +540,20 @@ export const MigrationsRegion = memo(
         ...nextQuery,
       });
     };
+    const closeCandidateDetails = () => {
+      setSelectedCandidateSnapshot(null);
+      setOpenIssue(null);
+    };
     const selectProblemGroup = (index: number) => {
       const nextIndex = Math.max(0, Math.min(decisionGroups.length - 1, index));
-      if (!decisionGroups[nextIndex]) return;
-      setProblemGroupIndex(nextIndex);
-      updateQuery({ reasonCode: decisionGroups[nextIndex]!.reasonCode });
+      const group = decisionGroups[nextIndex];
+      if (!group) return;
+      if (group.reasonCode !== problemGroupReasonCode) closeCandidateDetails();
+      setProblemGroupReasonCode(group.reasonCode);
+      updateQuery({ reasonCode: group.reasonCode });
     };
     const enterStep = (step: typeof wizardStep) => {
+      if (step !== currentStep) closeCandidateDetails();
       if (step === "problems" && decisionGroups.length) {
         selectProblemGroup(currentStep === "overview" ? 0 : problemGroupIndex);
       }
@@ -569,10 +583,16 @@ export const MigrationsRegion = memo(
         selectProblemGroup(nextIndex);
       }
     };
-    const nextProblem = () => {
-      if (!decisionGroups.length) enterStep("finalreview");
-      else moveProblemGroup(1);
-    };
+    const overview = currentStep === "overview";
+    const finalReview = currentStep === "finalreview";
+    let primaryLabel = guidance.reviewChanges || "Review changes";
+    if (finalReview) {
+      primaryLabel = selection.applyLabel;
+    } else if (overview && decisionGroups.length) {
+      primaryLabel = `${guidance.startProblems || "Review problems"} (1/${decisionGroups.length})`;
+    } else if (problemGroupIndex < decisionGroups.length - 1) {
+      primaryLabel = `${guidance.nextProblem || "Next issue category"} (${problemGroupIndex + 2}/${decisionGroups.length})`;
+    }
 
     return (
       <section
@@ -583,6 +603,88 @@ export const MigrationsRegion = memo(
         aria-busy={workerActive}
       >
         <h2 class="page-title">{selection.pageTitle}</h2>
+        {active ? (
+          <nav
+            class="dashboard-migration-wizard-steps"
+            aria-label={selection.pageTitle}
+          >
+            {(["overview", "problems", "finalreview", "results"] as const).map(
+              (step, index) => (
+                <button
+                  type="button"
+                  key={step}
+                  data-role={`migration-step-${step}`}
+                  aria-current={currentStep === step ? "step" : undefined}
+                  class={currentStep === step ? "is-current" : ""}
+                  disabled={
+                    workerActive || (step === "results" && !terminalView)
+                  }
+                  onClick={() => enterStep(step)}
+                >
+                  <span
+                    class="dashboard-migration-step-number"
+                    aria-hidden="true"
+                  >
+                    {index + 1}
+                  </span>
+                  {guidance[
+                    step === "finalreview"
+                      ? "stepFinalReview"
+                      : `step${step[0]!.toUpperCase()}${step.slice(1)}`
+                  ] || step}
+                </button>
+              ),
+            )}
+          </nav>
+        ) : null}
+        {active && !terminalView ? (
+          <nav
+            class="dashboard-migration-wizard-actions"
+            aria-label={selection.pageTitle}
+          >
+            {!overview ? (
+              <button
+                type="button"
+                class="btn"
+                data-role="migration-wizard-back"
+                disabled={workerActive}
+                onClick={() =>
+                  finalReview
+                    ? enterStep(decisionGroups.length ? "problems" : "overview")
+                    : moveProblemGroup(-1)
+                }
+              >
+                {finalReview && !decisionGroups.length
+                  ? guidance.backOverview || "Back to overview"
+                  : guidance.back || "Previous"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              class={`btn primary${applying ? " is-busy" : ""}`}
+              data-role={
+                finalReview ? "migration-apply" : "migration-wizard-next"
+              }
+              disabled={workerActive || (finalReview && !canApply)}
+              aria-busy={finalReview ? applying : undefined}
+              onClick={() => {
+                if (finalReview) {
+                  onAction("literature-migration-apply", {
+                    scanOperationId: active.operationId,
+                    migrationId: active.migrationId,
+                    definitionVersion: active.definitionVersion,
+                  });
+                } else if (overview) {
+                  enterStep(decisionGroups.length ? "problems" : "finalreview");
+                } else {
+                  moveProblemGroup(1);
+                }
+              }}
+            >
+              {primaryLabel}
+            </button>
+          </nav>
+        ) : null}
         <div class="dashboard-migrations-toolbar-row">
           <div class="dashboard-migrations-actions">
             <button
@@ -742,40 +844,6 @@ export const MigrationsRegion = memo(
             </>
           ) : null}
         </div>
-        {active ? (
-          <nav
-            class="dashboard-migration-wizard-steps"
-            aria-label={selection.pageTitle}
-          >
-            {(["overview", "problems", "finalreview", "results"] as const).map(
-              (step, index) => (
-                <button
-                  type="button"
-                  key={step}
-                  data-role={`migration-step-${step}`}
-                  aria-current={currentStep === step ? "step" : undefined}
-                  class={currentStep === step ? "is-current" : ""}
-                  disabled={
-                    workerActive || (step === "results" && !terminalView)
-                  }
-                  onClick={() => enterStep(step)}
-                >
-                  <span
-                    class="dashboard-migration-step-number"
-                    aria-hidden="true"
-                  >
-                    {index + 1}
-                  </span>
-                  {guidance[
-                    step === "finalreview"
-                      ? "stepFinalReview"
-                      : `step${step[0]!.toUpperCase()}${step.slice(1)}`
-                  ] || step}
-                </button>
-              ),
-            )}
-          </nav>
-        ) : null}
         {view.availability === "unavailable" ? (
           <p class="empty">
             {view.availabilityReason || selection.unavailableText}
@@ -790,9 +858,20 @@ export const MigrationsRegion = memo(
                 {view.progress.completed}/
                 {view.progress.total === null ? "…" : view.progress.total}
               </span>
-              <span>
-                {view.progress.candidateCount} {selection.candidateLabel}
-              </span>
+              {view.progress.phase !== "applying" ? (
+                <span>
+                  {view.progress.candidateCount} {selection.candidateLabel}
+                </span>
+              ) : null}
+              {view.progress.phase === "applying" && view.progress.outcomes ? (
+                <span data-role="migration-apply-outcomes">
+                  {view.progress.outcomes.applied}{" "}
+                  {selection.outcomeLabels.applied} ·{" "}
+                  {view.progress.outcomes.failed}{" "}
+                  {selection.outcomeLabels.failed} ·{" "}
+                  {view.progress.outcomes.attention} {selection.attentionLabel}
+                </span>
+              ) : null}
             </div>
             <div
               class="dashboard-migration-progress-track"
@@ -1429,6 +1508,55 @@ export const MigrationsRegion = memo(
                         {candidatePage.summary.unfilteredTotal}{" "}
                         {selection.candidateLabel}
                       </p>
+                      <div class="dashboard-migration-review-counts">
+                        {typeof candidatePage.summary.pending === "number" ? (
+                          <span>
+                            {candidatePage.summary.pending}{" "}
+                            {guidance.pending || "pending"}
+                          </span>
+                        ) : null}
+                        {typeof candidatePage.summary.skipped === "number" ? (
+                          <span>
+                            {candidatePage.summary.skipped}{" "}
+                            {selection.dispositionLabels.skip}
+                          </span>
+                        ) : null}
+                      </div>
+                      {decisionGroups.some(
+                        (group) => (group.pendingCandidateCount || 0) > 0,
+                      ) ? (
+                        <div class="dashboard-migration-review-reasons">
+                          {decisionGroups
+                            .filter(
+                              (group) => (group.pendingCandidateCount || 0) > 0,
+                            )
+                            .map((group) => (
+                              <button
+                                type="button"
+                                class="btn"
+                                key={group.reasonCode}
+                                data-role="migration-review-pending-reason"
+                                data-reason-code={group.reasonCode}
+                                onClick={() => {
+                                  closeCandidateDetails();
+                                  updateQuery({
+                                    search: "",
+                                    classification: "",
+                                    reasonCode: group.reasonCode,
+                                    disposition: "",
+                                  });
+                                  setProblemGroupReasonCode(group.reasonCode);
+                                  setWizardStep("problems");
+                                }}
+                              >
+                                {selection.reasonLabels[group.reasonCode] ||
+                                  group.reasonCode}{" "}
+                                · {group.pendingCandidateCount}{" "}
+                                {selection.candidateLabel}
+                              </button>
+                            ))}
+                        </div>
+                      ) : null}
                       <div class="dashboard-migration-review-list">
                         {candidatePage.items.map((candidate) => {
                           const decisionCandidate = candidate;
@@ -1588,7 +1716,7 @@ export const MigrationsRegion = memo(
                   class="btn dashboard-migration-drawer-back"
                   onClick={() => setSelectedCandidateSnapshot(null)}
                 >
-                  {guidance.backProblem || "Back to candidates"}
+                  {guidance.backProblem || "Back to documents"}
                 </button>
                 <CandidateFacts
                   candidate={selectedCandidate}
@@ -1952,74 +2080,6 @@ export const MigrationsRegion = memo(
             ) : null}
           </div>
         </div>
-        {active && !terminalView ? (
-          <nav
-            class="dashboard-migration-wizard-actions"
-            aria-label={selection.pageTitle}
-          >
-            {currentStep !== "overview" ? (
-              <button
-                type="button"
-                class="btn"
-                data-role="migration-wizard-back"
-                disabled={workerActive}
-                onClick={() =>
-                  currentStep === "finalreview"
-                    ? enterStep(decisionGroups.length ? "problems" : "overview")
-                    : moveProblemGroup(-1)
-                }
-              >
-                {currentStep === "finalreview"
-                  ? decisionGroups.length
-                    ? guidance.backProblem || "Back to problems"
-                    : guidance.backOverview || "Back to overview"
-                  : problemGroupIndex
-                    ? guidance.backProblem || "Previous problem"
-                    : guidance.backOverview || "Back to overview"}
-              </button>
-            ) : null}
-            {currentStep === "finalreview" ? (
-              <button
-                type="button"
-                data-role="migration-apply"
-                disabled={!canApply || workerActive}
-                class={`btn primary${applying ? " is-busy" : ""}`}
-                aria-busy={applying}
-                onClick={() =>
-                  onAction("literature-migration-apply", {
-                    scanOperationId: active.operationId,
-                    migrationId: active.migrationId,
-                    definitionVersion: active.definitionVersion,
-                  })
-                }
-              >
-                {selection.applyLabel}
-              </button>
-            ) : (
-              <button
-                type="button"
-                class="btn primary"
-                data-role="migration-wizard-next"
-                disabled={workerActive}
-                onClick={() =>
-                  currentStep === "overview"
-                    ? decisionGroups.length
-                      ? enterStep("problems")
-                      : enterStep("finalreview")
-                    : nextProblem()
-                }
-              >
-                {currentStep === "overview"
-                  ? decisionGroups.length
-                    ? `${guidance.startProblems || guidance.nextProblem || "Review next problem"} (1/${decisionGroups.length})`
-                    : guidance.reviewChanges || "Review changes"
-                  : problemGroupIndex < decisionGroups.length - 1
-                    ? `${guidance.nextProblem || "Next problem"} (${problemGroupIndex + 2}/${decisionGroups.length})`
-                    : guidance.reviewChanges || "Review changes"}
-              </button>
-            )}
-          </nav>
-        ) : null}
       </section>
     );
   },

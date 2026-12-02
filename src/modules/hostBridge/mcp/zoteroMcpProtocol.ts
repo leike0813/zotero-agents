@@ -12,6 +12,10 @@ import type { DirectResearchBundleApplication } from "../workflow/researchBundle
 import { validateHostBridgeCapabilityInput } from "../server/hostBridgeCapabilityContract";
 import { HostBridgeCursorError } from "../server/hostBridgePagination";
 import {
+  isRetryableHostBridgeSynthesisFailure,
+  synthesisFailureReasonCode,
+} from "../server/synthesisFailurePolicy";
+import {
   ZoteroHostCapabilityError,
   type ZoteroHostCanonicalMutationControl,
   type ZoteroHostCapabilityBroker,
@@ -40,6 +44,7 @@ import type {
 } from "../../zoteroHostCapabilityBroker";
 import type { WorkflowCallControl } from "../../../workflows/types";
 import evidenceSearchSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/search.schema.json";
+import retrievalSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/retrieval.schema.json";
 import reverseHostSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/reverse-host.schema.json";
 import topicDomainSchema from "../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/topic-domain.schema.json";
 
@@ -289,6 +294,12 @@ function validateJsonRpcId(id: unknown) {
 
 const MCP_LIBRARY_LIST_LIMIT_DEFAULT = 25;
 const MCP_LIBRARY_LIST_LIMIT_MAX = 50;
+const MCP_SYNTHESIS_SEARCH_CAPABILITIES = new Set([
+  "library.search_items",
+  "synthesis.search_evidence",
+  "synthesis.search_semantic_evidence",
+  "topics.search",
+]);
 
 function summarizeCurrentView(context: CurrentViewDto) {
   const parts = [
@@ -335,6 +346,7 @@ function buildToolErrorResult(args: {
   tool: string;
   message: string;
   errorCode: string;
+  reasonCode?: string;
   retryable?: boolean;
   retryAfterMs?: number;
   details?: unknown;
@@ -345,6 +357,7 @@ function buildToolErrorResult(args: {
     isError: true,
     structuredContent: {
       error_code: args.errorCode,
+      ...(args.reasonCode ? { reasonCode: args.reasonCode } : {}),
       retryable: Boolean(args.retryable),
       retry_after_ms:
         Number.isFinite(Number(args.retryAfterMs)) &&
@@ -920,12 +933,16 @@ const ZOTERO_MCP_ADMISSION_NOTICE =
  */
 function canonicalSearchRequestDefinition(reference: unknown) {
   if (typeof reference !== "string") return undefined;
-  for (const document of [evidenceSearchSchema, topicDomainSchema]) {
+  for (const document of [
+    evidenceSearchSchema,
+    topicDomainSchema,
+    retrievalSchema,
+  ]) {
     const prefix = `${document.$id}#/$defs/`;
     if (!reference.startsWith(prefix)) continue;
     const definitions = document.$defs as Record<string, unknown>;
     const definition = definitions[reference.slice(prefix.length)];
-    if (definition) return definition;
+    if (definition) return { document, definition };
   }
   return undefined;
 }
@@ -942,6 +959,7 @@ function mcpInputSchemaForCapability(
       evidenceSearchSchema,
       topicDomainSchema,
       reverseHostSchema,
+      retrievalSchema,
     ];
     const definitions: Record<string, unknown> = {};
     function localize(
@@ -966,7 +984,15 @@ function mcpInputSchemaForCapability(
           if (!target || !fragment?.startsWith("/$defs/"))
             throw new Error("Unresolved canonical search schema reference");
           const name = fragment.slice("/$defs/".length);
-          const qualified = `${target === evidenceSearchSchema ? "" : target === topicDomainSchema ? "Topic_" : "Host_"}${name}`;
+          const prefix =
+            target === evidenceSearchSchema
+              ? ""
+              : target === topicDomainSchema
+                ? "Topic_"
+                : target === retrievalSchema
+                  ? "Retrieval_"
+                  : "Host_";
+          const qualified = `${prefix}${name}`;
           if (!(qualified in definitions)) {
             const source = (target.$defs as Record<string, unknown>)[name];
             if (!source)
@@ -979,7 +1005,10 @@ function mcpInputSchemaForCapability(
       );
     }
     return {
-      ...(localize(canonicalRequest, evidenceSearchSchema) as JsonObjectSchema),
+      ...(localize(
+        canonicalRequest.definition,
+        canonicalRequest.document,
+      ) as JsonObjectSchema),
       $schema: evidenceSearchSchema.$schema,
       $defs: definitions,
     } as JsonObjectSchema;
@@ -1583,8 +1612,7 @@ export async function handleZoteroMcpJsonRpc(
         const isInvalidLibraryCursor =
           error instanceof ZoteroLibraryCursorError;
         const searchError =
-          (toolName === "topics.search" ||
-            toolName === "synthesis.search_evidence") &&
+          MCP_SYNTHESIS_SEARCH_CAPABILITIES.has(toolName) &&
           error instanceof SynthesisClientError
             ? error
             : null;
@@ -1601,6 +1629,15 @@ export async function handleZoteroMcpJsonRpc(
             : isInvalidLibraryCursor
               ? error.code
               : (brokerError?.code ?? searchError?.code);
+        const searchFailure = MCP_SYNTHESIS_SEARCH_CAPABILITIES.has(toolName)
+          ? (brokerError ?? searchError)
+          : null;
+        const searchFailureDetails = searchFailure?.details as
+          | Record<string, unknown>
+          | undefined;
+        const searchReasonCode = searchFailure
+          ? synthesisFailureReasonCode(searchFailureDetails, searchFailure.code)
+          : undefined;
         await options.onToolCall?.({
           toolName,
           arguments: toolArguments,
@@ -1617,7 +1654,18 @@ export async function handleZoteroMcpJsonRpc(
               tool: toolName,
               message,
               errorCode: structuredCode,
-              retryable: brokerError?.retryable ?? false,
+              ...(searchFailure && typeof searchReasonCode === "string"
+                ? { reasonCode: searchReasonCode }
+                : {}),
+              retryable: searchFailure
+                ? isRetryableHostBridgeSynthesisFailure({
+                    errorCode: searchFailure.code,
+                    reasonCode: searchReasonCode,
+                    retryable: brokerError
+                      ? brokerError.retryable
+                      : searchFailureDetails?.retryable,
+                  })
+                : (brokerError?.retryable ?? false),
               details:
                 error instanceof ZoteroLibraryCursorError
                   ? error.details

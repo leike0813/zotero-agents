@@ -531,6 +531,17 @@ describe`、`workflow validate-input`、`workflow profile describe` 与
 
 confirmed planning 是执行正确性的唯一事实源；menu/preview 只应用 availability-safe 规则。即使未声明 candidate count，零候选也会以“无合法输入”结束。
 
+触发菜单仅将已识别的禁用原因映射为本地化文案。缺失或未识别的原因显示“未知错误”；读取选择或检查输入失败时显示“无法检查工作流输入”。异常细节记录在运行日志中。
+
+文献源选择只在宿主标记为可读取的 Markdown 和 PDF 中应用原有优先顺序。
+受管笔记读取报告旧版、损坏或缺失 payload 时，规划继续检查其余笔记。这些
+旧件不参与导出、摘要配图和已有工件就绪判定。工件详情仍提供类型化诊断。
+
+`generated-note-readiness` 的 payload requirements 按 JSON Pointer 读取字段；
+`const`、`enum`、`type`、数值范围与数组长度同时声明时必须全部满足。
+`enum` 只接受 JSON primitive 候选。Literature Analysis 的评分 readiness
+接受 v1/v2 两种 schema，仍要求六维及合法聚合分；未知版本不能作为已有评分。
+
 ## 运行时兼容
 
 - loader 同时支持 Zotero 与 Node。
@@ -813,6 +824,10 @@ Literature Score 使用 `literatureArtifacts` 的四个 upsert；同父条目同
 文献分析使用 Workflow 本地 `literatureArtifacts.applyAnalysis` 提交父集合。
 References 与 Citation 共用操作身份与终态证据，调用方通过
 `mutations.getOperation` 观察结果。这个组合入口不属于 Bridge/MCP 的公开操作。
+重跑时，已有有效工件的条目键继续用于更新。同类工件仅剩一个可按受管元数据
+识别的失效旧件时，事务写入新的受管笔记，验证通过后再将旧笔记移入回收站，
+原附件保留在旧笔记下。无法唯一确认的同类替换目标会在写入前报冲突。
+回收失败以 `repair_required` 结算，已验证的新件可供正常读取。
 内置 literature-analysis 会显式启用 Citation snippet 压缩：默认上限为 512 个
 Unicode code point，最终 envelope 若仍超限则由 Broker 继续收紧。返回值携带压缩
 计数与最终上限；sidecar 只接收已经落库并带 References basis 的 Citation payload。
@@ -825,6 +840,20 @@ References 使用闭合的 `source_reference_artifact.v1`：引用身份为
 内容的身份。Citation 使用 `citation_analysis_artifact.v1`，保留 meta、summary、
 timeline、items、unresolved 及 mention 证据；References basis 由运行时计算，
 报告 Markdown 是派生结果。包内不得另行 normalize、重建旧 wrapper 或反向导出。
+
+Literature Score 接收闭合的 `literature_score.v1` / `literature_score.v2`。
+v1 保留论文类型；v2 保留 producer 的学科、profile、分类置信度与理由。
+写入、导入和导出保持原版本，历史 v1 不推断 profile。评分笔记按版本渲染，
+六维表格共用评分笔记渲染器；雷达图由图片准备 scope 的单次 ChromeWorker
+直接绘制六维数据为 PNG，再由 Broker 嵌入为 note-child 图片附件。普通 apply、
+score-only 和直接 upsert 使用同一图片准备与清理逻辑；Bundle 保真导入保留其
+可见 HTML 与图片。替换只清理当前笔记拥有的旧雷达，不影响 payload 或其它
+图片。worker 不可用或绘制失败时保留评分正文、维度表与 payload；取消、超时
+和资源预算耗尽终止写入。修复前已缺图的笔记可通过显式评分 upsert 重建；
+完整有效的评分仍遵守 workflow 跳过策略，不会仅因缺图自动重跑。
+Synthesis quality 摘要保留既有状态、版本、
+rubric、聚合分、prior、hash 和诊断，仅在 v1 投影 `paper_type`；
+完整分类通过 score payload 读取。
 
 Bundle 的可见 HTML 和 note-child 图片字节由私有 transfer adapter 保真传输；
 canonical JSON/Markdown 文件是只读投影。识别到旧格式时，普通 Import 使用

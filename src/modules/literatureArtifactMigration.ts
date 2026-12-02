@@ -34,6 +34,7 @@ import {
 import {
   getLiteratureArtifactMigrationRun,
   getPrimaryLiteratureArtifactMigrationIssue,
+  getPluginMutationAuthorityEntry,
   listLiteratureArtifactMigrationRuns,
   listLiteratureArtifactMigrationSets,
   upsertLiteratureArtifactMigrationRun,
@@ -245,6 +246,17 @@ export type LiteratureArtifactMigrationScanProgress = {
   completed: number;
   total: number | null;
   candidateCount: number;
+  outcomes?: { applied: number; failed: number; attention: number };
+};
+
+type MigrationApplyResult = {
+  outcome: "applied" | "changed_since_scan" | "repair_required" | "failed";
+  reason?: string;
+  diagnostics?: string[];
+  runBlocker?:
+    | "canceled"
+    | "library_not_writable"
+    | "authority_receipt_unavailable";
 };
 
 export type LiteratureArtifactMigrationHost = {
@@ -256,18 +268,14 @@ export type LiteratureArtifactMigrationHost = {
       progress: LiteratureArtifactMigrationScanProgress,
     ) => boolean;
   }) => Promise<LegacyArtifactSetInput[]>;
+  /** Writes are confined to the candidate parent and its owned artifacts. */
   applySet: (args: {
     runId: string;
     libraryId: number;
     parentRef: MigrationPortableItemRef;
     candidate: LiteratureArtifactMigrationApplyCandidate;
     operationId: string;
-  }) => Promise<{
-    outcome: "applied" | "changed_since_scan" | "repair_required" | "failed";
-    reason?: string;
-    diagnostics?: string[];
-    continueSafe?: true;
-  }>;
+  }) => Promise<MigrationApplyResult>;
 };
 
 type LiteratureArtifactMigrationLocalControl = Pick<
@@ -428,12 +436,7 @@ function mutationResultToMigrationOutcome(
     candidateId: string;
     ordinal: number;
   },
-): {
-  outcome: "applied" | "repair_required" | "failed";
-  reason?: string;
-  diagnostics?: string[];
-  continueSafe?: true;
-} {
+): MigrationApplyResult {
   if (result.outcome === "committed" || result.outcome === "unchanged") {
     return { outcome: "applied" };
   }
@@ -455,11 +458,12 @@ function mutationResultToMigrationOutcome(
     `affected_count:${result.attempt.affectedRefs.length}`,
     `residual_count:${result.attempt.residualRefs.length}`,
   ];
+  const needsRepair =
+    result.outcome === "repair_required" ||
+    result.outcome === "unknown" ||
+    result.attempt.residualRefs.length > 0;
   appendRuntimeLog({
-    level:
-      result.outcome === "repair_required" || result.outcome === "unknown"
-        ? "warn"
-        : "error",
+    level: needsRepair ? "warn" : "error",
     scope: "state-machine",
     runId: context.runId,
     component: "literature-artifact-migration",
@@ -480,17 +484,9 @@ function mutationResultToMigrationOutcome(
     },
   });
   return {
-    outcome:
-      result.outcome === "repair_required" || result.outcome === "unknown"
-        ? "repair_required"
-        : "failed",
+    outcome: needsRepair ? "repair_required" : "failed",
     reason: result.outcome,
     diagnostics,
-    ...(result.outcome === "failed" &&
-    result.attempt.residualRefs.length === 0 &&
-    CONTINUATION_SAFE_MIGRATION_CODES.has(result.attempt.error.code)
-      ? { continueSafe: true as const }
-      : {}),
   };
 }
 
@@ -529,14 +525,6 @@ const MIGRATION_FAILURE_CODES = new Set([
   "unavailable",
   "canceled",
   "cancelled",
-]);
-
-const CONTINUATION_SAFE_MIGRATION_CODES = new Set([
-  "resource_limited",
-  "invalid_artifact",
-  "legacy_artifact_requires_migration",
-  "conflict",
-  "not_found",
 ]);
 
 function migrationFailureCode(error: unknown): string {
@@ -926,6 +914,15 @@ export function createLiteratureArtifactMigrationHostFromZoteroBroker(
       candidate,
       operationId,
     }) => {
+      const control = options.workflowControl;
+      if (control?.signal?.aborted) {
+        return { outcome: "failed", runBlocker: "canceled" };
+      }
+      if (
+        (await localControl.isLibraryWritable?.(libraryId, control)) === false
+      ) {
+        return { outcome: "failed", runBlocker: "library_not_writable" };
+      }
       const current = await readLegacyParentSet(
         library,
         localControl,
@@ -995,16 +992,35 @@ export function createLiteratureArtifactMigrationHostFromZoteroBroker(
           : {}),
         ...(migrationCleanup ? { migrationCleanup } : {}),
       };
-      const result = await localControl.applyParentSet(
-        input,
-        normalizeMigrationScope(libraryId),
-        options.workflowControl,
-      );
+      const scope = normalizeMigrationScope(libraryId);
+      const result = await localControl.applyParentSet(input, scope, control);
       const applied = mutationResultToMigrationOutcome(result, {
         runId,
         candidateId: candidate.candidateId,
         ordinal: candidate.ordinal,
       });
+      if (
+        control?.signal?.aborted ||
+        ("attempt" in result &&
+          result.attempt.error.code === "canceled" &&
+          object(result.attempt.error.details)?.reason === "host_shutdown")
+      ) {
+        return { ...applied, runBlocker: "canceled" };
+      }
+      if (result.outcome === "unknown") {
+        // An uncertain parent outcome can be contained once its receipt is durable.
+        try {
+          if (
+            getPluginMutationAuthorityEntry(scope.ownerId, operationId)
+              ?.state === "terminal"
+          ) {
+            return applied;
+          }
+        } catch {
+          // Shared authority storage could not be read.
+        }
+        return { ...applied, runBlocker: "authority_receipt_unavailable" };
+      }
       if (applied.outcome !== "applied") return applied;
       if (!hasVerifiedCanonicalParentSet(result, parentRef, entries)) {
         return {
@@ -1043,6 +1059,7 @@ type RuntimeActive = {
   runId: string;
   operationId: string;
   stopped: boolean;
+  stopReason?: "host_shutdown";
   phase: "scanning" | "converting" | "deciding" | "applying";
   progress?: LiteratureArtifactMigrationScanProgress;
 };
@@ -1209,10 +1226,11 @@ function issueOptionKinds(
   return ["skip_candidate"];
 }
 
-function issuesForConversion(
-  conversion: LiteratureArtifactMigrationConversion,
-): LiteratureArtifactMigrationIssue[] {
-  return conversion.reasonCodes.map((reasonCode, index) => ({
+function issueForReason(
+  reasonCode: LiteratureArtifactMigrationReasonCode,
+  index: number,
+): LiteratureArtifactMigrationIssue {
+  return {
     issueId: `issue-${index + 1}-${reasonCode}`,
     reasonCode,
     status: "pending",
@@ -1223,7 +1241,7 @@ function issuesForConversion(
       dataLoss: kind === "drop_unresolved" || kind === "accept_data_loss",
     })),
     selectedOptionId: "",
-  }));
+  };
 }
 
 function affectedItemsForIssue(
@@ -1312,7 +1330,13 @@ function projectResolvedConversion(
   runtimeCandidate: RuntimeCandidate,
   conversion: LiteratureArtifactMigrationConversion,
 ) {
-  for (const issue of runtimeCandidate.candidate.issues) {
+  const { issues } = runtimeCandidate.candidate;
+  for (const reasonCode of conversion.reasonCodes) {
+    if (!issues.some((issue) => issue.reasonCode === reasonCode)) {
+      issues.push(issueForReason(reasonCode, issues.length));
+    }
+  }
+  for (const issue of issues) {
     if (!issue.selectedOptionId) {
       issue.status = conversion.reasonCodes.includes(issue.reasonCode)
         ? "pending"
@@ -1439,6 +1463,7 @@ function collectDecisionGroups(plan: RuntimePlan) {
       reasonCode: string;
       totalCount: number;
       pendingCount: number;
+      pendingCandidateCount: number;
       resolvedCount: number;
       individualCount: number;
       selectedKind: string;
@@ -1453,6 +1478,7 @@ function collectDecisionGroups(plan: RuntimePlan) {
           reasonCode: issue.reasonCode,
           totalCount: 0,
           pendingCount: 0,
+          pendingCandidateCount: 0,
           resolvedCount: 0,
           individualCount: 0,
           selectedKind: plan.groupPolicies.get(issue.reasonCode) || "",
@@ -1461,8 +1487,12 @@ function collectDecisionGroups(plan: RuntimePlan) {
         groups.set(issue.reasonCode, group);
       }
       group.totalCount++;
-      if (issue.status === "pending") group.pendingCount++;
-      else group.resolvedCount++;
+      if (issue.status === "pending") {
+        group.pendingCount++;
+        if (entry.candidate.disposition === "pending") {
+          group.pendingCandidateCount++;
+        }
+      } else group.resolvedCount++;
       if (issue.decisionSource === "individual") group.individualCount++;
       for (const option of issue.options) {
         if (!group.kinds.some((entry) => entry.kind === option.kind)) {
@@ -1563,7 +1593,14 @@ function failure(
 }
 
 export function getLiteratureArtifactMigrationActiveSnapshot() {
-  return runtimeActive ? { ...runtimeActive } : null;
+  if (!runtimeActive) return null;
+  const progress = runtimeActive.progress;
+  return {
+    ...runtimeActive,
+    progress: progress?.outcomes
+      ? { ...progress, outcomes: { ...progress.outcomes } }
+      : progress,
+  };
 }
 
 export function resetLiteratureArtifactMigrationRuntimeForTests() {
@@ -1739,7 +1776,7 @@ export function createLiteratureArtifactMigrationService(
           libraryId,
           disposition:
             conversion.classification === "ready" ? "include" : "pending",
-          issues: issuesForConversion(conversion),
+          issues: conversion.reasonCodes.map(issueForReason),
           originalReasonCodes: [...conversion.reasonCodes],
           selectionSource: "automatic" as const,
           outcome: "preview" as const,
@@ -1861,10 +1898,12 @@ export function createLiteratureArtifactMigrationService(
       "literature-migration-apply",
       idFactory,
     );
+    const outcomes = { applied: 0, failed: 0, attention: 0 };
     const initialApplyProgress: LiteratureArtifactMigrationScanProgress = {
       completed: 0,
       total: requestedIds.length,
       candidateCount: requestedIds.length,
+      outcomes: { ...outcomes },
     };
     runtimeActive = {
       runId: plan.preview.runId,
@@ -1873,23 +1912,10 @@ export function createLiteratureArtifactMigrationService(
       phase: "applying",
       progress: initialApplyProgress,
     };
-    args.onProgress?.({ ...initialApplyProgress });
-    publishMigrationChange();
     const selected = requestedIds.map((candidateId) => known.get(candidateId)!);
     const excluded = plan.preview.candidates.filter(
       (candidate) => !requestedIds.includes(candidate.candidateId),
     );
-    for (const candidate of excluded) {
-      const runtimeCandidate = plan.candidates.get(candidate.candidateId)!;
-      persistCandidate(
-        plan.preview.runId,
-        applyOperationId,
-        candidate,
-        runtimeCandidate.conversion,
-        "skipped",
-        ["excluded_from_final_selection"],
-      );
-    }
     const blocked = selected.filter(
       (candidate) => candidate.classification === "blocked",
     );
@@ -1900,83 +1926,93 @@ export function createLiteratureArtifactMigrationService(
       candidate: LiteratureArtifactMigrationCandidate,
     ) =>
       newRuntimeId(`literature-migration-set-${candidate.ordinal}`, idFactory);
-    let applyProgress = 0;
-    const publishApplyProgress = () => {
-      applyProgress += 1;
-      if (runtimeActive?.runId !== plan.preview.runId) return;
-      runtimeActive.progress = {
-        completed: applyProgress,
-        total: requestedIds.length,
-        candidateCount: requestedIds.length,
-      };
-      args.onProgress?.({ ...runtimeActive.progress });
+    const reportApplyProgress = (
+      progress: LiteratureArtifactMigrationScanProgress,
+    ) => {
+      try {
+        args.onProgress?.({ ...progress, outcomes: { ...outcomes } });
+      } catch {
+        // Progress observers do not own migration settlement.
+      }
       publishMigrationChange();
     };
-    for (const candidate of blocked) {
-      const runtimeCandidate = plan.candidates.get(candidate.candidateId);
-      if (runtimeCandidate) {
-        persistCandidate(
-          plan.preview.runId,
-          receiptOperationId(candidate),
-          candidate,
-          runtimeCandidate.conversion,
-          "blocked",
-          ["blocked_candidate_requires_no_force_apply"],
-        );
-        publishApplyProgress();
-      }
-    }
-    for (const candidate of skippedReview) {
-      const runtimeCandidate = plan.candidates.get(candidate.candidateId);
-      if (runtimeCandidate) {
-        persistCandidate(
-          plan.preview.runId,
-          receiptOperationId(candidate),
-          candidate,
-          runtimeCandidate.conversion,
-          "skipped",
-          ["review_confirmation_required"],
-        );
-        publishApplyProgress();
-      }
-    }
+    const publishApplyProgress = (outcome: keyof typeof outcomes) => {
+      outcomes[outcome] += 1;
+      if (runtimeActive?.runId !== plan.preview.runId) return;
+      runtimeActive.progress = {
+        completed: outcomes.applied + outcomes.failed + outcomes.attention,
+        total: requestedIds.length,
+        candidateCount: requestedIds.length,
+        outcomes: { ...outcomes },
+      };
+      reportApplyProgress(runtimeActive.progress);
+    };
     const toApply = selected.filter(
-      (candidate) =>
-        candidate.classification !== "blocked" &&
-        !skippedReview.includes(candidate),
+      (candidate) => candidate.classification === "ready",
     );
-    upsertLiteratureArtifactMigrationRun({
-      ...entry,
-      state: "applying",
-      operationId: applyOperationId,
-      updatedAt: nowIso(),
-    });
-    let processedCount =
-      excluded.length + blocked.length + skippedReview.length;
-    let remainingCount = plan.preview.candidates.length - processedCount;
+    let processedCount = 0;
+    const setCount = plan.preview.candidates.length;
     let attention = blocked.length > 0 || skippedReview.length > 0;
     let reason = blocked.length
       ? "blocked_candidate"
       : skippedReview.length
         ? "review_required"
         : "";
-    let failed = false;
-    let stopScheduling = false;
+    let runBlocker: MigrationApplyResult["runBlocker"];
     const failureDiagnostics: string[] = [];
     try {
+      reportApplyProgress(initialApplyProgress);
+      const unselected = [
+        {
+          candidates: excluded,
+          outcome: "skipped",
+          diagnostic: "excluded_from_final_selection",
+          requested: false,
+        },
+        {
+          candidates: blocked,
+          outcome: "blocked",
+          diagnostic: "blocked_candidate_requires_no_force_apply",
+          requested: true,
+        },
+        {
+          candidates: skippedReview,
+          outcome: "skipped",
+          diagnostic: "review_confirmation_required",
+          requested: true,
+        },
+      ] as const;
+      for (const group of unselected) {
+        for (const candidate of group.candidates) {
+          persistCandidate(
+            plan.preview.runId,
+            group.requested ? receiptOperationId(candidate) : applyOperationId,
+            candidate,
+            plan.candidates.get(candidate.candidateId)!.conversion,
+            group.outcome,
+            [group.diagnostic],
+          );
+          processedCount += 1;
+          if (group.requested) publishApplyProgress("attention");
+        }
+      }
+      upsertLiteratureArtifactMigrationRun({
+        ...entry,
+        state: "applying",
+        operationId: applyOperationId,
+        updatedAt: nowIso(),
+      });
       for (const candidate of toApply) {
         if (runtimeActive?.stopped || plan.stopped) {
           attention = true;
-          reason = "user_stopped";
+          reason = runtimeActive?.stopReason || "user_stopped";
           break;
         }
         const runtimeCandidate = plan.candidates.get(candidate.candidateId);
         if (!runtimeCandidate)
           throw new Error("candidate input is no longer available");
         const setOperationId = receiptOperationId(candidate);
-        let applied: Awaited<
-          ReturnType<LiteratureArtifactMigrationHost["applySet"]>
-        >;
+        let applied: MigrationApplyResult;
         try {
           applied = await options.host.applySet({
             runId: plan.preview.runId,
@@ -1989,127 +2025,61 @@ export function createLiteratureArtifactMigrationService(
             operationId: setOperationId,
           });
         } catch (error) {
-          processedCount += 1;
-          remainingCount = Math.max(
-            0,
-            plan.preview.candidates.length - processedCount,
-          );
-          persistCandidate(
-            plan.preview.runId,
-            setOperationId,
-            candidate,
-            runtimeCandidate.conversion,
-            "failed",
-            [`apply_failed:${migrationFailureCode(error)}`],
-          );
-          publishApplyProgress();
-          throw error;
+          applied = {
+            outcome: "repair_required",
+            diagnostics: [`apply_failed:${migrationFailureCode(error)}`],
+          };
         }
-        processedCount += 1;
-        remainingCount = Math.max(
-          0,
-          plan.preview.candidates.length - processedCount,
+        const diagnostics = [
+          ...(applied.diagnostics ??
+            (applied.outcome === "applied"
+              ? []
+              : [applied.reason || applied.outcome])),
+          ...(applied.runBlocker ? [`run_blocker:${applied.runBlocker}`] : []),
+        ];
+        persistCandidate(
+          plan.preview.runId,
+          setOperationId,
+          candidate,
+          runtimeCandidate.conversion,
+          applied.outcome,
+          diagnostics,
         );
-        if (applied.outcome === "repair_required") {
-          persistCandidate(
-            plan.preview.runId,
-            setOperationId,
-            candidate,
-            runtimeCandidate.conversion,
-            "repair_required",
-            applied.diagnostics || [
-              applied.reason || "cleanup requires repair",
-            ],
-          );
+        processedCount += 1;
+        if (applied.outcome !== "applied") {
           attention = true;
-          reason = reason || "repair_required";
-          stopScheduling = true;
-        } else if (applied.outcome === "failed") {
-          const diagnostics = applied.diagnostics || [
-            applied.reason || "apply_failed",
-          ];
-          failureDiagnostics.push(...diagnostics);
-          persistCandidate(
-            plan.preview.runId,
-            setOperationId,
-            candidate,
-            runtimeCandidate.conversion,
-            "failed",
-            diagnostics,
-          );
-          if (applied.continueSafe) {
-            attention = true;
-            reason = reason || applied.reason || "apply_failed";
-          } else {
-            failed = true;
-            reason = applied.reason || "apply_failed";
+          reason ||= applied.reason || applied.outcome;
+          if (applied.outcome !== "changed_since_scan") {
+            failureDiagnostics.push(...diagnostics);
           }
-        } else if (applied.outcome === "changed_since_scan") {
-          persistCandidate(
-            plan.preview.runId,
-            setOperationId,
-            candidate,
-            runtimeCandidate.conversion,
-            "changed_since_scan",
-            applied.diagnostics || [applied.reason || "changed_since_scan"],
-          );
-          attention = true;
-          reason = reason || "changed_since_scan";
-        } else {
-          persistCandidate(
-            plan.preview.runId,
-            setOperationId,
-            candidate,
-            runtimeCandidate.conversion,
-            "applied",
-            applied.diagnostics,
-          );
         }
-        publishApplyProgress();
         const current = getLiteratureArtifactMigrationRun(plan.preview.runId);
-        if (current) {
-          upsertLiteratureArtifactMigrationRun({
-            ...current,
-            state: "applying",
-            operationId: applyOperationId,
-            processedCount,
-            remainingCount,
-            updatedAt: nowIso(),
-          });
-        }
-        if (failed || stopScheduling) break;
-      }
-    } catch (error) {
-      const current = getLiteratureArtifactMigrationRun(plan.preview.runId);
-      if (current) {
+        if (!current) throw new Error("migration run receipt is unavailable");
         upsertLiteratureArtifactMigrationRun({
           ...current,
-          state: "failed",
-          reason: "apply_failed",
+          state: "applying",
+          operationId: applyOperationId,
           processedCount,
-          remainingCount,
-          terminalAt: nowIso(),
+          remainingCount: setCount - processedCount,
           updatedAt: nowIso(),
-          diagnostics: boundLiteratureArtifactMigrationDiagnostics([
-            ...(current.diagnostics || []),
-            `apply_failed:${migrationFailureCode(error)}`,
-          ]),
         });
+        publishApplyProgress(
+          applied.outcome === "applied" || applied.outcome === "failed"
+            ? applied.outcome
+            : "attention",
+        );
+        runBlocker = applied.runBlocker;
+        if (runBlocker) break;
       }
-      runtimePlans.delete(scanOperationId);
-      runtimeActive = null;
-      publishMigrationChange();
-      return failure("stale_plan", "migration apply failed", {
-        runId: plan.preview.runId,
-      });
-    }
-    const finalState = failed
-      ? "failed"
-      : reason === "user_stopped" || attention
-        ? "completed_with_attention"
-        : "completed";
-    const current = getLiteratureArtifactMigrationRun(plan.preview.runId);
-    if (current) {
+      const current = getLiteratureArtifactMigrationRun(plan.preview.runId);
+      if (!current) throw new Error("migration run receipt is unavailable");
+      const finalState = runBlocker
+        ? "failed"
+        : attention
+          ? "completed_with_attention"
+          : "completed";
+      const remainingCount = setCount - processedCount;
+      reason = runBlocker || reason;
       upsertLiteratureArtifactMigrationRun({
         ...current,
         operationId: applyOperationId,
@@ -2124,29 +2094,57 @@ export function createLiteratureArtifactMigrationService(
           ...failureDiagnostics,
         ]),
       });
+      return {
+        ok: true,
+        runId: plan.preview.runId,
+        operationId: applyOperationId,
+        state: finalState,
+        reason,
+        processedCount,
+        remainingCount,
+        setCount,
+      };
+    } catch (error) {
+      try {
+        const current = getLiteratureArtifactMigrationRun(plan.preview.runId);
+        if (current) {
+          upsertLiteratureArtifactMigrationRun({
+            ...current,
+            state: "failed",
+            reason: "apply_failed",
+            processedCount,
+            remainingCount: setCount - processedCount,
+            terminalAt: nowIso(),
+            updatedAt: nowIso(),
+            diagnostics: boundLiteratureArtifactMigrationDiagnostics([
+              ...(current.diagnostics || []),
+              ...failureDiagnostics,
+              `apply_failed:${migrationFailureCode(error)}`,
+            ]),
+          });
+        }
+      } catch {
+        // An unavailable store can only reconcile the last durable state later.
+      }
+      return failure("stale_plan", "migration apply failed", {
+        runId: plan.preview.runId,
+      });
+    } finally {
+      runtimePlans.delete(scanOperationId);
+      runtimeActive = null;
+      publishMigrationChange();
     }
-    runtimePlans.delete(scanOperationId);
-    runtimeActive = null;
-    publishMigrationChange();
-    return {
-      ok: true,
-      runId: plan.preview.runId,
-      operationId: applyOperationId,
-      state: finalState,
-      reason,
-      processedCount,
-      remainingCount,
-      setCount: plan.preview.candidates.length,
-    };
   }
 
   function stop(args: {
     runId: string;
+    reason?: "host_shutdown";
   }): { ok: true } | LiteratureArtifactMigrationFailure {
     const runId = text(args.runId);
     if (!runtimeActive || runtimeActive.runId !== runId)
       return failure("not_found", "migration run is not active", { runId });
     runtimeActive.stopped = true;
+    if (args.reason) runtimeActive.stopReason = args.reason;
     const plan = [...runtimePlans.values()].find(
       (entry) => entry.preview.runId === runId,
     );
@@ -2882,6 +2880,12 @@ export function createLiteratureArtifactMigrationService(
       const pageCount = Math.max(1, Math.ceil(filtered.length / limit));
       const page = clampPage(pageCount);
       const slice = filtered.slice(page * limit, page * limit + limit);
+      let pending = 0;
+      let skipped = 0;
+      for (const { candidate } of plan.candidates.values()) {
+        if (candidate.disposition === "pending") pending++;
+        if (candidate.disposition === "skip") skipped++;
+      }
       const summary = {
         total: filtered.length,
         unfilteredTotal: plan.candidates.size,
@@ -2895,6 +2899,8 @@ export function createLiteratureArtifactMigrationService(
           (entry) => entry.candidate.classification === "blocked",
         ).length,
         selected: plan.selectedCandidateIds.size,
+        pending,
+        skipped,
         filteredSelected: filtered.filter(
           (entry) => entry.candidate.disposition === "include",
         ).length,

@@ -557,46 +557,64 @@
       "inputs": {},
       "resultSchema": {
         "type": "object",
+        "description": "Bare current-view DTO returned by GET /bridge/v2/context/current and published by the CLI as data.",
+        "additionalProperties": false,
         "properties": {
-          "capability": {
-            "type": "string"
+          "target": {
+            "type": "string",
+            "enum": ["library", "reader"]
           },
-          "approval": {
-            "type": "object"
-          },
-          "data": {
-            "type": "object",
-            "description": "Result data owned by context.get_current_view, GET /bridge/v2/context/current.",
-            "additionalProperties": true,
-            "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed.",
-            "properties": {
-              "target": {
-                "type": "string",
-                "enum": ["library", "reader"]
-              },
-              "libraryIds": {
-                "type": "array"
-              },
-              "selectedSources": {
-                "type": "array"
-              },
-              "libraryId": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "selectionEmpty": {
-                "type": "boolean"
-              },
-              "currentItem": {
-                "type": ["object", "null"]
-              },
-              "currentCollection": {
-                "type": ["object", "null"]
-              }
+          "libraryIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
             }
+          },
+          "selectedSources": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "libraryId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "selectionEmpty": {
+            "type": "boolean"
+          },
+          "currentItem": {
+            "type": ["object", "null"]
+          },
+          "currentCollection": {
+            "type": "object",
+            "description": "Optional current collection of the active library view; present only when exactly one collection is selected.",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "libraryId": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": ["libraryId", "key"]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["ref", "name"]
           }
         },
-        "additionalProperties": false
+        "required": ["target", "libraryIds", "selectedSources", "selectionEmpty"]
       },
       "outputBoundary": {
         "strategy": "fixed"
@@ -654,52 +672,43 @@
       "inputs": {},
       "resultSchema": {
         "type": "object",
+        "description": "Bare selection page DTO returned by GET /bridge/v2/context/selection and published by the CLI as data.",
+        "additionalProperties": false,
         "properties": {
-          "capability": {
-            "type": "string"
-          },
-          "approval": {
-            "type": "object"
-          },
-          "data": {
-            "type": "object",
-            "description": "Result data owned by context.get_selected_items, GET /bridge/v2/context/selection.",
-            "additionalProperties": true,
-            "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed.",
-            "properties": {
-              "items": {
-                "type": "array"
-              },
-              "nextCursor": {
-                "type": ["string", "null"]
-              },
-              "hasMore": {
-                "type": "boolean"
-              },
-              "returned": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "total": {
-                "type": "integer",
-                "minimum": 0
-              }
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
             }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "returned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
           }
         },
-        "additionalProperties": false
+        "required": ["items", "nextCursor", "hasMore", "returned", "total"]
       },
       "outputBoundary": {
         "strategy": "cursor",
-        "section": "data.items",
+        "section": "items",
         "defaultLimit": 25,
         "maxLimit": 100,
         "cursorInput": "cursor",
         "continuation": [
-          "data.nextCursor",
-          "data.hasMore",
-          "data.returned",
-          "data.total"
+          "nextCursor",
+          "hasMore",
+          "returned",
+          "total"
         ]
       },
       "target": {
@@ -2307,7 +2316,7 @@
               "prerequisites": [
                 "Use a non-empty query no longer than 4096 UTF-16 code units; replace example identifiers with libraries and portable item refs valid for the current Zotero profile."
               ],
-              "description": "Canonical bounded lexical-search request carried intact by --query."
+              "description": "Scoped search request. Retrieval uses the published vector index when available and reports the executed method."
             }
           ],
           "schemaSource": "target-capability"
@@ -7263,11 +7272,35 @@
       "resultSchema": {
         "type": "object",
         "properties": {
+          "schema": {
+            "const": "host-bridge.synthesis-cache-status.v1"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "available"
+          },
+          "readOnly": {
+            "const": true
+          },
+          "cacheView": {
+            "const": true
+          },
+          "supportedInvalidateScopes": {
+            "type": "array",
+            "items": {
+              "enum": ["topic", "graph", "index"]
+            },
+            "uniqueItems": true
+          },
           "capability": {
-            "type": "string"
+            "const": "synthesis.operation.get"
           },
           "approval": {
-            "type": "object"
+            "type": "string",
+            "minLength": 1
           },
           "data": {
             "type": "object",
@@ -7276,6 +7309,38 @@
             "x-openPropertiesReason": "The mapped Zotero capability owns fields inside data; the command envelope is closed."
           }
         },
+        "oneOf": [
+          {
+            "required": [
+              "schema",
+              "generatedAt",
+              "status",
+              "readOnly",
+              "cacheView",
+              "supportedInvalidateScopes"
+            ],
+            "not": {
+              "anyOf": [
+                { "required": ["capability"] },
+                { "required": ["approval"] },
+                { "required": ["data"] }
+              ]
+            }
+          },
+          {
+            "required": ["capability", "approval", "data"],
+            "not": {
+              "anyOf": [
+                { "required": ["schema"] },
+                { "required": ["generatedAt"] },
+                { "required": ["status"] },
+                { "required": ["readOnly"] },
+                { "required": ["cacheView"] },
+                { "required": ["supportedInvalidateScopes"] }
+              ]
+            }
+          }
+        ],
         "additionalProperties": false
       },
       "outputBoundary": {
@@ -8237,15 +8302,43 @@
       "resultSchema": {
         "type": "object",
         "properties": {
-          "response": {
-            "type": "object",
-            "description": "Response object returned by GET /bridge/v2/synthesis/index/status.",
-            "additionalProperties": true,
-            "x-openPropertiesReason": "The mapped local endpoint or service owns fields inside response; the command envelope is closed."
+          "schema": {
+            "const": "host-bridge.synthesis-index-status.v1"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "available"
+          },
+          "readOnly": {
+            "const": true
+          },
+          "cacheView": {
+            "const": true
+          },
+          "supportedInvalidateScopes": {
+            "type": "array",
+            "items": {
+              "enum": ["topic", "graph", "index"]
+            },
+            "uniqueItems": true
+          },
+          "indexes": {
+            "const": ["library", "reference", "topic", "graph"]
           }
         },
-        "additionalProperties": true,
-        "x-openPropertiesReason": "The local endpoint returns a command-specific object whose extension fields are preserved explicitly."
+        "required": [
+          "schema",
+          "generatedAt",
+          "status",
+          "readOnly",
+          "cacheView",
+          "supportedInvalidateScopes",
+          "indexes"
+        ],
+        "additionalProperties": false
       },
       "outputBoundary": {
         "strategy": "fixed"
@@ -9041,6 +9134,149 @@
         "synthesis",
         "evidence",
         "search",
+        "query",
+        "JSON_OR_FILE"
+      ],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "synthesis evidence semantic-search": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "query": {
+          "token": "--query",
+          "required": true,
+          "requiredWhen": [],
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "query": "semantic evidence phrase",
+                "target": "paper",
+                "limit": 8
+              },
+              "prerequisites": [
+                "Replace example values with a non-empty query and scope valid for the selected Zotero library; limit is capped at 12."
+              ],
+              "description": "JSON container for the semantic evidence search request."
+            }
+          ],
+          "schemaSource": "target-capability"
+        }
+      },
+      "outputBoundary": { "strategy": "fixed" },
+      "target": {
+        "kind": "capability",
+        "capability": "synthesis.search_semantic_evidence",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "none",
+          "stateChanged": false,
+          "description": "Searches the published vector index without changing Zotero-managed data."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "No Zotero UI approval; provider runtimes may still request their own permission."
+      },
+      "handleTransitions": [],
+      "recovery": [
+        {
+          "when": "The semantic search is limited or unavailable.",
+          "stateCheck": "none",
+          "requiresHandles": [],
+          "action": "Inspect coverage and issues; narrow the scope or retry only after the source owner is available.",
+          "nextCommand": "synthesis evidence semantic-search"
+        }
+      ],
+      "operationalAliases": [
+        "synthesis evidence semantic-search",
+        "synthesis",
+        "evidence",
+        "semantic-search",
+        "query",
+        "JSON_OR_FILE"
+      ],
+      "hiddenFromIntentSearch": false,
+      "pagination": "none",
+      "payloadSchemaSource": "target-capability"
+    },
+    "synthesis evidence context": {
+      "resultSchemaSource": "target-capability-envelope",
+      "inputs": {
+        "query": {
+          "token": "--query",
+          "required": true,
+          "requiredWhen": [],
+          "examples": [
+            {
+              "kind": "shape-only",
+              "value": {
+                "evidenceRef": {
+                  "publication": "publication-id",
+                  "identity": "source-identity",
+                  "fragmentId": "fragment-id",
+                  "sourceVersion": "source-version"
+                }
+              },
+              "prerequisites": [
+                "Use the evidence reference returned by a semantic evidence search; replace example identifiers with the current publication, identity, fragment and source version."
+              ],
+              "description": "JSON container for the semantic evidence context request."
+            }
+          ],
+          "schemaSource": "target-capability"
+        }
+      },
+      "outputBoundary": { "strategy": "fixed" },
+      "target": {
+        "kind": "capability",
+        "capability": "synthesis.read_semantic_context",
+        "method": "POST",
+        "path": "/bridge/v2/call"
+      },
+      "binding": "passthrough",
+      "approval": "none",
+      "effect": "read",
+      "category": "read",
+      "danger": "none",
+      "effects": [
+        {
+          "kind": "none",
+          "stateChanged": false,
+          "description": "Reads neighbouring fragments of one verified evidence source without changing Zotero-managed data."
+        }
+      ],
+      "approvalContract": {
+        "kind": "none",
+        "timing": "none",
+        "scope": "No Zotero UI approval; provider runtimes may still request their own permission."
+      },
+      "handleTransitions": [],
+      "recovery": [
+        {
+          "when": "The evidence reference is stale or its source is no longer available.",
+          "stateCheck": "none",
+          "requiresHandles": [],
+          "action": "Preserve the structured reason and run a fresh semantic evidence search; do not substitute another source for the rejected reference.",
+          "nextCommand": "synthesis evidence semantic-search"
+        }
+      ],
+      "operationalAliases": [
+        "synthesis evidence context",
+        "synthesis",
+        "evidence",
+        "context",
         "query",
         "JSON_OR_FILE"
       ],

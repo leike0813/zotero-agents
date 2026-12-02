@@ -29,7 +29,7 @@ Canonical mutations cover item metadata/type/tag/related changes, collections an
 `WorkflowHostApi` explicitly projects a subset of the broker for workflow packages:
 
 - `context`: small current Zotero view and exact selected-item pages as DTOs; selection preserves order and child refs, defaults to 25 and permits at most 100 entries per page. The opaque cursor binds the ordered selection ref digest and after-index; a changed basis fails with `conflict.details.reason = basis_mismatch`. Selection has no TTL, persistence, aggregate snapshot cap, promotion or deduplication.
-- `library`: bounded lexical item search, deterministic list/traversal, item
+- `library`: scoped lexical and vector item search, deterministic list/traversal, item
   detail, notes, and attachments as DTOs
 - `metadata`: controlled read-only metadata translation facade as DTOs
 - `mutations`: preview/execute command API and durable getOperation observation
@@ -218,7 +218,7 @@ Exact Reader locations reuse the captured window's built-in Reader tab or initia
 
 Broker `library.listItems`, `syncSnapshot`, and `readinessAudit` share `zoteroLibraryPageQuery.ts` as their library-selection SSOT. Listing and readiness use the optional string `filter` for literal enumeration; traversal uses the same criterion while preserving complete coverage. The service normalizes library, collection, tag, item type, and filter criteria; builds one parameterized SQLite predicate for both count and page queries; orders by `items.itemID`; selects `limit + 1` IDs; and hydrates only the returned page through array-form `Zotero.Items.getAsync(ids)`. These broker paths must not use `Zotero.Items.getAll()` as a pagination fallback.
 
-The filter matches title, creator, date, publication, abstract, tag, or item key independently under Zotero SQLite `NOCASE` semantics; a match in any one field is sufficient. `%`, `_`, and backslash are treated as literal filter characters, not as a search language. Omitted, empty, and whitespace-only filters add no text predicate. This is deterministic enumeration, not relevance-ranked content search. Host Bridge `library.search_items` and Workflow Host `library.searchItems` route to the Broker's separate bounded lexical search contract; neither adapts `query` to `filter` nor returns the legacy `{ items, truncated }` list wrapper. The structural predicate excludes deleted items, child notes, and child attachments before paging.
+The filter matches title, creator, date, publication, abstract, tag, or item key independently under Zotero SQLite `NOCASE` semantics; a match in any one field is sufficient. `%`, `_`, and backslash are treated as literal filter characters, not as a search language. Omitted, empty, and whitespace-only filters add no text predicate. This is deterministic enumeration, not relevance-ranked content search. Host Bridge `library.search_items` and Workflow Host `library.searchItems` route to the Broker's automatic lexical and vector search contract; neither adapts `query` to `filter` nor returns the legacy `{ items, truncated }` list wrapper. The structural predicate excludes deleted items, child notes, and child attachments before paging.
 
 Workflow Host v12 explicitly projects `library.searchItems` with the shared C2
 request and result DTOs plus `WorkflowCallControl`. A hit contains the regular
@@ -255,6 +255,12 @@ Collections, Saved Searches, child notes, attachments, and annotations use sourc
 Long native loops release admission after at most 100 items or 50 ms, whichever comes first. Network/file work, callbacks, detached JSON processing, and completion hashing stay outside admission. Cancellation is checked before enqueue, before entry, between bounded targets, and after awaited Host work. Snapshot sessions retain their independent 30-minute TTL, 500/1000 public batches, and fixed-basis completion evidence; multiple native slices may serve one public batch.
 
 `syncSnapshot` captures its existing fixed item set without a text filter; enumeration filters do not change snapshot membership or completion evidence. Synthesis reverse-host `listItemsPage` is a separate bounded metadata-page port whose request contains only library, cursor, and limit; it accepts no filter or search query.
+
+Snapshot annotation counts use Zotero's `isFileAttachment()` eligibility before
+calling the annotation API. Linked-URL attachments remain in `attachmentCount`
+and contribute no annotations; file attachments are not filtered by MIME type.
+A real file-attachment annotation read failure still fails the snapshot without
+completion evidence, preserving the previous usable consumer index.
 
 `totalScanned` remains the total number of items matching the current normalized criteria, while `returned` is the number of DTOs emitted by the capability. The count may therefore exceed the current page size without causing non-page Zotero items to be materialized in JavaScript.
 
@@ -336,10 +342,12 @@ This document complements `docs/components/workflow-hook-helpers.md` and defines
 
 ## Retrieval Adapter Boundary
 
-Vector retrieval adds no public Agent surface. The workbench-only native
-adapters (`retrieval.getState`, `build`, `rebuild`, `update`, `cleanup`,
-`recommend`, and bounded `invalidate`) stay private to the workbench; they are
-not `WorkflowHostApi` members, Host Bridge capabilities, or MCP tools.
+Host Bridge and MCP expose `synthesis.search_semantic_evidence` and
+`synthesis.read_semantic_context` as bounded Synthesis reads. The first returns
+source-verified excerpts from the published vector index. The second uses the
+source owner to verify adjacent text for the same evidence reference. Workbench
+semantic search shares the same ranking and verification. Workbench state,
+maintenance, recommendations and invalidation use private native adapters.
 
 - The Host alone owns embedding connections, credentials, and embedding HTTP.
   The sidecar receives bounded text, vectors, and encoding identity only.

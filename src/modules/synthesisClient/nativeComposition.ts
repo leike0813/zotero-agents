@@ -15,10 +15,9 @@ import {
   rebuildSynthesisEvidenceSearchResult,
   rebuildSynthesisProtocolDto,
   rebuildSynthesisRetrievalState,
-  rebuildSynthesisRetrievalMaintenanceRequest,
-  rebuildSynthesisPaperSimilarityRequest,
+  rebuildSynthesisRetrievalExplorerResult,
+  type SynthesisRetrievalExplorerRequest,
   rebuildSynthesisPaperSimilarityResult,
-  rebuildSynthesisRetrievalInvalidateRequest,
   type SynthesisRetrievalMaintenanceRequest,
   type SynthesisPaperSimilarityRequest,
   type SynthesisRetrievalInvalidateRequest,
@@ -46,18 +45,20 @@ import {
 } from "../../../packages/synthesis-contracts/src";
 import {
   createSynthesisSidecarRpcClient,
+  isSynthesisSidecarForegroundSearch,
+  normalizeSynthesisSidecarRpcError,
   SynthesisSidecarRpcError,
   type SynthesisSidecarRpcConnection,
 } from "../synthesis/sidecar/synthesisSidecarRpcClient";
 import {
   SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
+  synthesisProductionOperationDeadlineMs,
   synthesisProductionOperationPolicy,
   synthesisProductionTransportDeadlineMs,
 } from "../synthesis/production/synthesisProductionRpcPolicy";
 import {
   consumeSynthesisSidecarOutputJson,
   createSynthesisSidecarContentTransferClient,
-  SynthesisSidecarTransferClientError,
   type SynthesisSidecarTransferCallOptions,
 } from "../synthesis/sidecar/synthesisSidecarTransferClient";
 import { beginSynthesisSidecarBusinessAudit } from "../synthesis/sidecar/synthesisSidecarBusinessAudit";
@@ -65,7 +66,10 @@ import {
   createSynthesisSidecarTraceContext,
   recordSynthesisSidecarTraceEvent,
 } from "../synthesis/sidecar/synthesisSidecarTrace";
-import { getReadySynthesisProductionControlConnection } from "../synthesis/sidecar/synthesisSidecarRuntimeSupervisor";
+import {
+  getReadySynthesisProductionControlConnection,
+  observeSynthesisWorkbenchSidecarStatus,
+} from "../synthesis/sidecar/synthesisSidecarRuntimeSupervisor";
 import { getSynthesisEmbeddingPrefsConfig } from "../synthesis/synthesisEmbeddingPrefs";
 import {
   createSynthesisClientFromPort,
@@ -99,6 +103,18 @@ type NativeRpcClient = Pick<
   ReturnType<typeof createSynthesisSidecarRpcClient>,
   "call"
 >;
+
+function defaultSearchRecovery(options?: {
+  getReadyConnection?: () => NativeControlConnection | null;
+}) {
+  return options?.getReadyConnection
+    ? undefined
+    : async () => {
+        await (
+          await import("../synthesis/production/synthesisProductionOwner")
+        ).recoverDefaultSynthesisProductionOwnerIfEligible();
+      };
+}
 
 type NativeOperationScope = {
   deadlineAtMs: number;
@@ -282,6 +298,8 @@ export type NativeSynthesisLibraryRetrievalPort =
 
 export function createNativeSynthesisRetrievalPort(options?: {
   getReadyConnection?: () => NativeControlConnection | null;
+  recoverReadyConnection?: () => Promise<void>;
+  observeHealth?: typeof observeSynthesisWorkbenchSidecarStatus;
   rpcClient?: NativeRpcClient;
 }) {
   const getReadyConnection =
@@ -293,11 +311,6 @@ export function createNativeSynthesisRetrievalPort(options?: {
     args: unknown[],
     rebuild: (value: unknown) => T,
   ): Promise<T> {
-    const payload = rebuildSynthesisProtocolCapabilityDto<{ args: unknown[] }>({
-      capability,
-      direction: "request",
-      value: { args },
-    });
     rpcClient ??= createSynthesisSidecarRpcClient({
       transportErrors: SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
     });
@@ -306,26 +319,47 @@ export function createNativeSynthesisRetrievalPort(options?: {
     const native = createNativePort({
       owner,
       getReadyConnection,
+      recoverReadyConnection:
+        options?.recoverReadyConnection ?? defaultSearchRecovery(options),
+      observeHealth:
+        options?.observeHealth ??
+        (options?.getReadyConnection
+          ? undefined
+          : observeSynthesisWorkbenchSidecarStatus),
       rpcClient,
     }) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-    return rebuild(
-      await native[capability.slice("client.".length)]!(...payload.args),
-    );
+    return rebuild(await native[capability.slice("client.".length)]!(...args));
   }
   const operation = (value: unknown) =>
     value as SynthesisPublicMaintenanceOperation;
+  const copyWorkbenchRecord = (value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? { ...value }
+      : value;
   const maintain = (
     capability: SynthesisSidecarProductionClientCapability,
     request: SynthesisRetrievalMaintenanceRequest,
-  ) =>
-    call(
-      capability,
-      [rebuildSynthesisRetrievalMaintenanceRequest(request)],
-      operation,
-    );
+  ) => {
+    // The direct Workbench bridge passes records created in the page's realm.
+    const input =
+      request && typeof request === "object" && !Array.isArray(request)
+        ? {
+            ...request,
+            identity: copyWorkbenchRecord(request.identity),
+            scope: copyWorkbenchRecord(request.scope),
+          }
+        : request;
+    return call(capability, [input], operation);
+  };
   return {
     getState: () =>
       call("client.getRetrievalState", [], rebuildSynthesisRetrievalState),
+    explore: (request: SynthesisRetrievalExplorerRequest) =>
+      call(
+        "client.exploreRetrievalIndex",
+        [request],
+        rebuildSynthesisRetrievalExplorerResult,
+      ),
     build: (request: SynthesisRetrievalMaintenanceRequest) =>
       maintain("client.buildRetrievalIndex", request),
     rebuild: (request: SynthesisRetrievalMaintenanceRequest) =>
@@ -336,13 +370,13 @@ export function createNativeSynthesisRetrievalPort(options?: {
     recommend: (request: SynthesisPaperSimilarityRequest) =>
       call(
         "client.recommendSimilarPapers",
-        [rebuildSynthesisPaperSimilarityRequest(request)],
+        [request],
         rebuildSynthesisPaperSimilarityResult,
       ),
     invalidate: (request: SynthesisRetrievalInvalidateRequest) =>
       call(
         "client.invalidateRetrievalSources",
-        [rebuildSynthesisRetrievalInvalidateRequest(request)],
+        [request],
         (value) => value as { invalidatedGroups: number },
       ),
     getOperation: (request: SynthesisPublicMaintenanceOperationRequest) =>
@@ -355,42 +389,137 @@ export function createNativeSynthesisRetrievalPort(options?: {
 
 export function createNativeSynthesisLibraryRetrievalPort(options?: {
   getReadyConnection?: () => NativeControlConnection | null;
+  recoverReadyConnection?: () => Promise<void>;
+  observeHealth?: typeof observeSynthesisWorkbenchSidecarStatus;
   rpcClient?: NativeRpcClient;
 }): NativeSynthesisLibraryRetrievalPort {
   const getReadyConnection =
     options?.getReadyConnection ?? getReadySynthesisProductionControlConnection;
+  const recoverReadyConnection =
+    options?.recoverReadyConnection ?? defaultSearchRecovery(options);
+  const observeHealth =
+    options?.observeHealth ??
+    (options?.getReadyConnection
+      ? undefined
+      : observeSynthesisWorkbenchSidecarStatus);
   let rpcClient = options?.rpcClient;
   const retrieval = createNativeSynthesisRetrievalPort(options);
   return {
     async execute(request, control) {
-      const payload = rebuildSynthesisLibraryLexicalExecutionRequest(request);
-      const connection = getReadyConnection();
-      if (!connection) throw unavailable("service_not_ready");
-      rpcClient ??= createSynthesisSidecarRpcClient({
-        transportErrors: SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
+      const audit = beginSynthesisSidecarBusinessAudit({
+        operation: "library.retrieval.execute",
       });
       try {
-        return await rpcClient.call({
-          connection: rpcConnection(connection),
-          capability: "library.retrieval.execute",
-          payload,
-          signal: control?.signal as AbortSignal | undefined,
-          deadlineMs: 10_000,
-          rebuildResult(value) {
-            return rebuildSynthesisProtocolDto<
-              NativeSynthesisLibraryLexicalResult & {
-                publication: string | null;
-              }
-            >({
-              schemaId: SYNTHESIS_SEARCH_SCHEMA_ID,
-              definition: "LibraryRetrievalExecutionResult",
-              direction: "result",
-              value,
-            });
-          },
+        const payload = rebuildSynthesisLibraryLexicalExecutionRequest(request);
+        const deadlineAtMs =
+          Date.now() +
+          synthesisProductionOperationDeadlineMs("library.retrieval.execute");
+        let connection = getReadyConnection();
+        if (!connection && recoverReadyConnection) {
+          await waitForBoundedPromise(recoverReadyConnection(), {
+            signal: control?.signal,
+            timeoutMs: Math.max(0, deadlineAtMs - Date.now()),
+            phase: "synthesis-search-readiness",
+          });
+          connection = getReadyConnection();
+        }
+        if (!connection) {
+          const status = observeHealth
+            ? await waitForBoundedPromise(observeHealth(), {
+                signal: control?.signal,
+                timeoutMs: Math.max(0, deadlineAtMs - Date.now()),
+                phase: "synthesis-search-health-recheck",
+              })
+            : undefined;
+          throw serviceNotReadyError(status);
+        }
+        rpcClient ??= createSynthesisSidecarRpcClient({
+          transportErrors: SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
         });
+        let attempt = 0;
+        let result: NativeSynthesisLibraryLexicalResult & {
+          publication: string | null;
+        };
+        for (;;) {
+          const remainingMs = deadlineAtMs - Date.now();
+          if (remainingMs <= 0) {
+            throw new SynthesisSidecarRpcError("request_timeout");
+          }
+          try {
+            result = await rpcClient.call({
+              connection: rpcConnection(connection),
+              capability: "library.retrieval.execute",
+              payload,
+              signal: control?.signal as AbortSignal | undefined,
+              deadlineMs: Math.min(
+                remainingMs,
+                synthesisProductionTransportDeadlineMs(
+                  "library.retrieval.execute",
+                ),
+              ),
+              rebuildResult(value) {
+                return rebuildSynthesisProtocolDto<
+                  NativeSynthesisLibraryLexicalResult & {
+                    publication: string | null;
+                  }
+                >({
+                  schemaId: SYNTHESIS_SEARCH_SCHEMA_ID,
+                  definition: "LibraryRetrievalExecutionResult",
+                  direction: "result",
+                  value,
+                });
+              },
+            });
+            break;
+          } catch (error) {
+            const normalized = normalizeRpcError(error);
+            if (
+              attempt > 0 ||
+              normalized.details?.retryable !== true ||
+              normalized.details?.sidecarReason !== "transport_unavailable"
+            ) {
+              throw normalized;
+            }
+            try {
+              const status = observeHealth
+                ? await waitForBoundedPromise(observeHealth(), {
+                    signal: control?.signal,
+                    timeoutMs: Math.max(0, deadlineAtMs - Date.now()),
+                    phase: "synthesis-search-health-recheck",
+                  })
+                : undefined;
+              if (
+                status &&
+                (status.lifecycle !== "ready" ||
+                  status.serviceInstanceId !==
+                    connection.discovery.serviceInstanceId)
+              ) {
+                if (!recoverReadyConnection) throw normalized;
+                await waitForBoundedPromise(
+                  Promise.resolve(recoverReadyConnection()).then(
+                    () => undefined,
+                  ),
+                  {
+                    signal: control?.signal,
+                    timeoutMs: Math.max(0, deadlineAtMs - Date.now()),
+                    phase: "synthesis-search-recovery",
+                  },
+                );
+              }
+            } catch {
+              throw normalized;
+            }
+            const recoveredConnection = getReadyConnection();
+            if (recoveredConnection) connection = recoveredConnection;
+            attempt += 1;
+          }
+        }
+        audit.succeeded(result);
+        return result;
       } catch (error) {
-        throw normalizeRpcError(error);
+        const normalized = normalizeRpcError(error);
+        audit.failed(normalized);
+        throw normalized;
       }
     },
     async getPublication() {
@@ -668,108 +797,42 @@ function unavailable(reason: string): SynthesisClientError {
   );
 }
 
+function serviceNotReadyError(
+  status?: Awaited<ReturnType<typeof observeSynthesisWorkbenchSidecarStatus>>,
+) {
+  const retryable =
+    status?.lifecycle === "starting" ||
+    (status?.lifecycle === "unavailable" &&
+      status.recoveryState === "scheduled");
+  return new SynthesisClientError(
+    "unavailable",
+    "The native Synthesis owner is unavailable",
+    { reason: "service_not_ready", retryable },
+  );
+}
+
 function normalizeRpcError(error: unknown) {
+  if (error instanceof BoundedWaitError) {
+    return normalizeSynthesisSidecarRpcError(
+      new SynthesisSidecarRpcError(
+        error.kind === "canceled" ? "request_canceled" : "request_timeout",
+      ),
+    );
+  }
   if (error instanceof SynthesisClientError) {
     return error;
   }
-  if (error instanceof SynthesisSidecarTransferClientError) {
-    return new SynthesisClientError(
-      error.code === "invalid_request"
-        ? "invalid_request"
-        : error.code === "request_timeout" ||
-            error.code === "operation_timeout" ||
-            error.code === "worker_timeout"
-          ? "timeout"
-          : "unavailable",
-      "The native Synthesis content transfer failed",
-      { sidecarCode: error.code },
-    );
-  }
   if (error instanceof SynthesisSidecarRpcError) {
-    const detailReason = error.details.reason;
-    const hasControlCharacter =
-      typeof detailReason === "string" &&
-      [...detailReason].some((character) => {
-        const codePoint = character.codePointAt(0) ?? 0;
-        return codePoint <= 0x1f || codePoint === 0x7f;
-      });
-    const reason =
-      typeof detailReason === "string" &&
-      detailReason.length <= 160 &&
-      !hasControlCharacter
-        ? detailReason
-        : error.code;
-    const location =
-      typeof error.details.location === "string" &&
-      error.details.location.length <= 4096
-        ? error.details.location
-        : "";
-    const violations = Array.isArray(error.details.violations)
-      ? error.details.violations.slice(0, 16).flatMap((violation) => {
-          if (!violation || typeof violation !== "object") return [];
-          const row = violation as Record<string, unknown>;
-          return typeof row.keyword === "string" &&
-            row.keyword.length <= 64 &&
-            typeof row.instancePath === "string" &&
-            row.instancePath.length <= 4096
-            ? [
-                {
-                  keyword: row.keyword,
-                  instancePath: row.instancePath,
-                },
-              ]
-            : [];
-        })
-      : [];
-    return new SynthesisClientError(
-      error.code === "invalid_request"
-        ? "invalid_request"
-        : error.code === "not_found"
-          ? "not_found"
-          : error.code === "request_timeout" ||
-              error.code === "operation_timeout" ||
-              error.code === "worker_timeout"
-            ? "timeout"
-            : error.code === "internal_error" ||
-                error.code === "response_invalid" ||
-                error.code === "worker_result_invalid" ||
-                error.code === "response_body_too_large"
-              ? "internal"
-              : error.code === "basis_mismatch" ||
-                  error.code === "schema_mismatch" ||
-                  error.code === "repository_schema_incompatible"
-                ? "conflict"
-                : "unavailable",
-      "The native Synthesis request failed",
-      {
-        sidecarCode: error.code,
-        sidecarReason: reason,
-        ...(typeof error.details.capability === "string" &&
-        /^[A-Za-z][A-Za-z0-9_.]{0,159}$/.test(error.details.capability)
-          ? { capability: error.details.capability }
-          : {}),
-        ...((reason === "protocol_result_invalid" ||
-          error.code === "invalid_request") &&
-        location
-          ? { location }
-          : {}),
-        ...((reason === "protocol_result_invalid" ||
-          error.code === "invalid_request") &&
-        violations.length
-          ? { violations }
-          : {}),
-      },
-    );
+    return normalizeSynthesisSidecarRpcError(error);
   }
-  return unavailable(
-    error instanceof Error ? error.message : "native_request_failed",
-  );
+  return unavailable("native_request_failed");
 }
 
 function createNativePort(args: {
   owner: NativeOperationOwner;
   getReadyConnection: () => NativeControlConnection | null;
   recoverReadyConnection?: () => Promise<void>;
+  observeHealth?: typeof observeSynthesisWorkbenchSidecarStatus;
   rpcClient: NativeRpcClient;
 }): SynthesisClientPort {
   const capabilities = new Set<string>(
@@ -803,9 +866,22 @@ function createNativePort(args: {
           )
             ? (surfaceCandidate as SynthesisWorkbenchSurfaceName)
             : undefined;
+        const indexProjection =
+          surface === "index"
+            ? (
+                methodArgs[1] as
+                  | { registry?: { projection?: unknown } }
+                  | undefined
+              )?.registry?.projection
+            : undefined;
         const audit = beginSynthesisSidecarBusinessAudit({
           operation,
           ...(surface ? { surface } : {}),
+          ...(indexProjection === "matches" ||
+          indexProjection === "summary" ||
+          indexProjection === "references"
+            ? { indexProjection }
+            : {}),
         });
         const trace = createSynthesisSidecarTraceContext();
         recordSynthesisSidecarTraceEvent({
@@ -819,15 +895,6 @@ function createNativePort(args: {
         try {
           return await args.owner.run(operation, async (scope) => {
             scope.checkActive();
-            let connection = args.getReadyConnection();
-            if (!connection && args.recoverReadyConnection) {
-              await scope.wait(args.recoverReadyConnection());
-              scope.checkActive();
-              connection = args.getReadyConnection();
-            }
-            if (!connection) {
-              throw unavailable("service_not_ready");
-            }
             let normalizedArgs =
               property === "applyTopicSynthesisResult"
                 ? [
@@ -850,13 +917,25 @@ function createNativePort(args: {
             ) {
               normalizedArgs.pop();
             }
-            let staged: { sessionId: string } | undefined;
             let payload =
               rebuildSynthesisProtocolCapabilityDto<SynthesisJsonObject>({
                 capability: operation,
                 direction: "request",
                 value: { args: normalizedArgs },
               });
+            let connection = args.getReadyConnection();
+            if (!connection && args.recoverReadyConnection) {
+              await scope.wait(args.recoverReadyConnection());
+              scope.checkActive();
+              connection = args.getReadyConnection();
+            }
+            if (!connection) {
+              const status = args.observeHealth
+                ? await scope.wait(args.observeHealth())
+                : undefined;
+              throw serviceNotReadyError(status);
+            }
+            let staged: { sessionId: string } | undefined;
             const policy = synthesisProductionOperationPolicy(operation);
             if (property === "applyTopicSynthesisResult") {
               const request = normalizedArgs[0] as {
@@ -916,18 +995,55 @@ function createNativePort(args: {
             }
             let result: unknown;
             const deadlineAtMs = scope.deadlineAtMs;
-            const callOptions = scope.callOptions();
-            result = await scope.wait(
-              args.rpcClient.call({
-                connection: rpcConnection(connection),
-                capability: operation,
-                payload,
-                rebuildResult: (value) =>
-                  toSynthesisJsonValue(value, "$.nativeSynthesisResult"),
-                ...callOptions,
-                trace,
-              }),
-            );
+            let attempt = 0;
+            for (;;) {
+              scope.checkActive();
+              try {
+                result = await scope.wait(
+                  args.rpcClient.call({
+                    connection: rpcConnection(connection),
+                    capability: operation,
+                    payload,
+                    rebuildResult: (value) =>
+                      toSynthesisJsonValue(value, "$.nativeSynthesisResult"),
+                    ...scope.callOptions(),
+                    trace,
+                  }),
+                );
+                break;
+              } catch (error) {
+                const normalized = normalizeRpcError(error);
+                if (
+                  attempt > 0 ||
+                  normalized.details?.retryable !== true ||
+                  normalized.details?.sidecarReason !==
+                    "transport_unavailable" ||
+                  (operation !== "client.readSemanticContext" &&
+                    !isSynthesisSidecarForegroundSearch(operation, payload))
+                ) {
+                  throw normalized;
+                }
+                try {
+                  const status = args.observeHealth
+                    ? await scope.wait(args.observeHealth())
+                    : undefined;
+                  if (
+                    status &&
+                    (status.lifecycle !== "ready" ||
+                      status.serviceInstanceId !==
+                        connection.discovery.serviceInstanceId)
+                  ) {
+                    if (!args.recoverReadyConnection) throw normalized;
+                    await scope.wait(args.recoverReadyConnection());
+                  }
+                } catch {
+                  throw normalized;
+                }
+                const recoveredConnection = args.getReadyConnection();
+                if (recoveredConnection) connection = recoveredConnection;
+                attempt += 1;
+              }
+            }
             scope.checkActive();
             if (
               policy.resultPlane === "locator" &&
@@ -1011,6 +1127,7 @@ function createNativePort(args: {
 export function createNativeSynthesisClientComposition(options?: {
   getReadyConnection?: () => NativeControlConnection | null;
   recoverReadyConnection?: () => Promise<void>;
+  observeHealth?: typeof observeSynthesisWorkbenchSidecarStatus;
   rpcClient?: NativeRpcClient;
   exportDeliveryPort?: import("../../../packages/synthesis-contracts/src/index").SynthesisHostExportDeliveryPort;
 }): {
@@ -1030,7 +1147,13 @@ export function createNativeSynthesisClientComposition(options?: {
   const nativePort = createNativePort({
     owner,
     getReadyConnection,
-    recoverReadyConnection: options?.recoverReadyConnection,
+    recoverReadyConnection:
+      options?.recoverReadyConnection ?? defaultSearchRecovery(options),
+    observeHealth:
+      options?.observeHealth ??
+      (options?.getReadyConnection
+        ? undefined
+        : observeSynthesisWorkbenchSidecarStatus),
     rpcClient,
   });
   const hostAdapter = createHostTopicContextAdapter(
@@ -1057,6 +1180,7 @@ export function createNativeSynthesisClientComposition(options?: {
 export function createNativeSynthesisEvidenceRetrievalPort(options?: {
   getReadyConnection?: () => NativeControlConnection | null;
   recoverReadyConnection?: () => Promise<void>;
+  observeHealth?: typeof observeSynthesisWorkbenchSidecarStatus;
   rpcClient?: NativeRpcClient;
 }): NativeSynthesisEvidenceRetrievalPort {
   const getReadyConnection =
@@ -1070,7 +1194,13 @@ export function createNativeSynthesisEvidenceRetrievalPort(options?: {
     createNativePort({
       owner: createNativeOperationOwner(),
       getReadyConnection,
-      recoverReadyConnection: options?.recoverReadyConnection,
+      recoverReadyConnection:
+        options?.recoverReadyConnection ?? defaultSearchRecovery(options),
+      observeHealth:
+        options?.observeHealth ??
+        (options?.getReadyConnection
+          ? undefined
+          : observeSynthesisWorkbenchSidecarStatus),
       rpcClient,
     }),
   );

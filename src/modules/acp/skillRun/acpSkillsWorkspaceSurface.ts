@@ -1,4 +1,5 @@
 import { getAssistantExecutionDisplayMode } from "../../assistant/publication/assistantExecutionDisplayPolicy";
+import { getAcpWorkspaceElicitation } from "../acpWorkspaceElicitation";
 import {
   ASSISTANT_INTERACTION_FILE_MAX_BYTES,
   ASSISTANT_INTERACTION_TOTAL_MAX_BYTES,
@@ -46,7 +47,10 @@ import type { QueuedWorkflowUnitSnapshot } from "../../../jobQueue/workflowSubmi
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
 import { listBackendInstancesSync } from "../../../backends/registry";
 import { resolveBackendDisplayName } from "../../../backends/displayName";
-import { canEditAcpSkillRunModelConfiguration } from "./acpSkillRunActions";
+import {
+  canCheckAcpSkillRunWorkspaceResult,
+  canEditAcpSkillRunModelConfiguration,
+} from "./acpSkillRunActions";
 import {
   ensureAcpSkillRunWorkspaceSelection,
   getSelectedAcpSkillRunRequestId,
@@ -65,6 +69,7 @@ export const ACP_SKILL_RUN_CHANGE_PUBLICATION_MAPPING = {
     "owner-presentation",
   ],
   transcript: ["transcript"],
+  elicitation: ["owner-control"],
   plan: ["plan"],
   progress: ["message-counts"],
   "runtime-options": ["composer"],
@@ -200,6 +205,9 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
   if (!record) return {};
   const connected = isAcpSkillRunConnected(record);
   const interactionState = acpSkillRunInteractionState(record, connected);
+  const canCheckWorkspaceResult =
+    record.status === "failed_retriable" &&
+    canCheckAcpSkillRunWorkspaceResult(record.requestId);
   return readWorkspaceOwnerRegions({
     kinds: args.kinds,
     readers: {
@@ -218,6 +226,7 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           : options?.modelOptions;
         const replyAllowed =
           connected &&
+          !canCheckWorkspaceResult &&
           (interactionState.waitingForUser ||
             record.status === "failed_retriable" ||
             isEligibleForPostTerminalAcpSkillRunConversation(record));
@@ -410,6 +419,10 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
           interaction: interactionState.waitingForUser
             ? projectAcpSkillRunPendingInteraction(record)
             : null,
+          elicitation: getAcpWorkspaceElicitation({
+            source: "acp-skills",
+            ownerKey: record.requestId,
+          }),
           connection: {
             status: String(
               record.connectionActionState ||
@@ -425,7 +438,7 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
                   String(record.status || ""),
                 ) &&
                   Boolean(record.sessionId))) &&
-              !connected &&
+              (!connected || canCheckWorkspaceResult) &&
               !connectionChanging &&
               record.conversationState !== "ended" &&
               record.conversationRecoveryState !== "unavailable" &&

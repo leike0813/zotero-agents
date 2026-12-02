@@ -33,6 +33,16 @@ Every search result SHALL contain results, status, actual method, bounded covera
 - **WHEN** the owner cannot determine the exact number of matching results in the declared scope
 - **THEN** total is null and is not inferred from a page, candidate bound, or per-round maximum
 
+#### Scenario: Semantic coverage and lexical coverage differ
+
+- **WHEN** the active publication is searched across the requested scope and a lexical scan budget is exhausted
+- **THEN** the owner can report complete vector coverage alongside limited lexical work and an unknown total
+
+#### Scenario: Semantic execution is unavailable
+
+- **WHEN** an automatic search falls back to verified lexical results because the index or query service is unavailable
+- **THEN** its method is lexical and the optional `coverage.vector` reports the vector execution status and bounded reason for unavailability
+
 
 ### Requirement: Search cursors SHALL freeze the current result basis
 A continuation cursor SHALL bind the query, filters, scope, method/version, ordering, and current source basis for one bounded result round.
@@ -80,3 +90,28 @@ An enhanced search round SHALL freeze its actual method and retrieval publicatio
 
 - **WHEN** a continuation refers to a different retrieval publication than the current index
 - **THEN** it fails through the established stale-basis contract
+
+
+### Requirement: Lexical work SHALL have an independent budget
+
+Library, evidence and Topic lookup SHALL permit published-index retrieval to proceed when lexical work reaches its own deadline. Responses SHALL retain current verified hits, report the method and coverage actually used, and keep the existing source and publication basis for continuations.
+
+#### Scenario: A lexical scan runs out of time
+
+- **WHEN** lexical work exhausts its budget and the vector path verifies hits
+- **THEN** the response includes the verified vector hits and reports limited lexical coverage
+
+
+### Requirement: Foreground retrieval SHALL tolerate concurrent callers
+
+Search calls sharing a service instance SHALL wait in a bounded cancelable queue before sending an expensive retrieval RPC. Control requests, reverse Host reads and health checks SHALL stay available. Admission and recovery SHALL spend the original request budget.
+
+#### Scenario: Six callers search through a slow working encoder
+
+- **WHEN** six searches arrive together and all can finish inside their deadlines
+- **THEN** each caller receives its verified results, and the service stays ready
+
+#### Scenario: A canceled search is waiting
+
+- **WHEN** a caller cancels while waiting for admission
+- **THEN** its queued request is removed before dispatch

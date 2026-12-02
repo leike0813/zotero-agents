@@ -1,4 +1,6 @@
 import productionOperations from "../../../../packages/synthesis-contracts/contract-set/synthesis-production-client-v1/operations.json";
+import { safeSynthesisProtocolValidationDiagnostics } from "../../../../packages/synthesis-contracts/src/protocolSchema";
+import { safeSynthesisSidecarObservationReason } from "../../../../packages/synthesis-contracts/src/sidecarObservability";
 import type { SynthesisSidecarProductionClientCapability } from "../../../../packages/synthesis-contracts/src/sidecarSystem";
 import type { SynthesisWorkbenchSurfaceName } from "../../../../packages/synthesis-contracts/src/workbench";
 import { appendRuntimeLog } from "../../runtimeLogManager";
@@ -22,8 +24,12 @@ export type SynthesisSidecarBusinessOutcome =
   | "succeeded"
   | "failed";
 
+type SynthesisSidecarBusinessAuditOperation =
+  | SynthesisSidecarProductionClientCapability
+  | "library.retrieval.execute";
+
 export type SynthesisSidecarBusinessAuditDetails = {
-  operation: SynthesisSidecarProductionClientCapability;
+  operation: SynthesisSidecarBusinessAuditOperation;
   trigger: "user" | "workflow" | "startup" | "periodic" | "internal";
   stage: "start" | "terminal";
   outcome: SynthesisSidecarBusinessOutcome;
@@ -37,7 +43,9 @@ export type SynthesisSidecarBusinessAuditDetails = {
     | "internal";
   semanticStatus?: string;
   surface?: SynthesisWorkbenchSurfaceName;
+  indexProjection?: "matches" | "summary" | "references";
   reason?: string;
+  errorCode?: string;
   sidecarCode?: string;
   schemaRef?: string;
   violations?: Array<{ keyword: string; pointer: string }>;
@@ -73,9 +81,12 @@ function stableCode(error: unknown) {
 }
 
 function semanticTerminal(
-  capability: SynthesisSidecarProductionClientCapability,
+  capability: SynthesisSidecarBusinessAuditOperation,
   result: unknown,
 ) {
+  if (capability === "library.retrieval.execute") {
+    return { succeeded: true } as const;
+  }
   if (
     synthesisProductionOperationPolicy(capability).receipt ===
     "public-maintenance-operation"
@@ -139,14 +150,18 @@ function write(details: SynthesisSidecarBusinessAuditDetails) {
 }
 
 export function beginSynthesisSidecarBusinessAudit(args: {
-  operation: SynthesisSidecarProductionClientCapability;
+  operation: SynthesisSidecarBusinessAuditOperation;
   trigger?: SynthesisSidecarBusinessAuditDetails["trigger"];
   surface?: SynthesisWorkbenchSurfaceName;
+  indexProjection?: SynthesisSidecarBusinessAuditDetails["indexProjection"];
   now?: () => number;
 }) {
   const now = args.now ?? Date.now;
   const startedAt = now();
-  const access = manifest.access[args.operation];
+  const access =
+    args.operation === "library.retrieval.execute"
+      ? "read"
+      : manifest.access[args.operation];
   const trigger = args.trigger ?? "user";
   let terminal = false;
   if (access === "mutation") {
@@ -168,6 +183,9 @@ export function beginSynthesisSidecarBusinessAudit(args: {
       operation: args.operation,
       trigger,
       ...(args.surface ? { surface: args.surface } : {}),
+      ...(args.indexProjection
+        ? { indexProjection: args.indexProjection }
+        : {}),
       stage: "terminal",
       outcome,
       durationMs: Math.max(0, now() - startedAt),
@@ -192,6 +210,11 @@ export function beginSynthesisSidecarBusinessAudit(args: {
       return semantic;
     },
     failed(error: unknown) {
+      const errorCode = safeSynthesisSidecarObservationReason(
+        error && typeof error === "object" && "code" in error
+          ? error.code
+          : undefined,
+      );
       const details =
         error && typeof error === "object" && "details" in error
           ? (error as { details?: unknown }).details
@@ -200,36 +223,21 @@ export function beginSynthesisSidecarBusinessAudit(args: {
         details && typeof details === "object" && !Array.isArray(details)
           ? (details as Record<string, unknown>)
           : null;
+      const reason =
+        safeSynthesisSidecarObservationReason(record?.reason) ??
+        safeSynthesisSidecarObservationReason(record?.sidecarReason);
+      const sidecarCode = safeSynthesisSidecarObservationReason(
+        record?.sidecarCode,
+      );
       finish("failed", {
         classification: stableCode(error),
-        ...(typeof record?.reason === "string"
-          ? { reason: record.reason }
-          : {}),
-        ...(typeof record?.sidecarCode === "string"
-          ? { sidecarCode: record.sidecarCode }
-          : {}),
-        ...(record?.sidecarReason === "protocol_result_invalid" &&
-        typeof record.location === "string"
-          ? { schemaRef: record.location }
-          : {}),
-        ...(record?.sidecarReason === "protocol_result_invalid" &&
-        Array.isArray(record.violations)
-          ? {
-              violations: record.violations.flatMap((violation) => {
-                if (!violation || typeof violation !== "object") return [];
-                const row = violation as Record<string, unknown>;
-                return typeof row.keyword === "string" &&
-                  typeof row.instancePath === "string"
-                  ? [
-                      {
-                        keyword: row.keyword,
-                        pointer: row.instancePath,
-                      },
-                    ]
-                  : [];
-              }),
-            }
-          : {}),
+        ...(errorCode ? { errorCode } : {}),
+        ...(reason ? { reason } : {}),
+        ...(sidecarCode ? { sidecarCode } : {}),
+        ...safeSynthesisProtocolValidationDiagnostics(
+          record?.location,
+          record?.violations,
+        ),
       });
     },
   };

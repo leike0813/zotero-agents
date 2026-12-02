@@ -5,6 +5,7 @@ import {
 } from "./modules/workflowExecution/feedbackSeam";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { getPref, setPref } from "./utils/prefs";
+import { isSystemE2ETestRun } from "./modules/systemE2ETestRun";
 import { createZToolkit } from "./utils/ztoolkit";
 import { registerSelectionSampleMenu } from "./modules/workflow/ui/selectionSample";
 import { registerAcpBackendRefreshCacheDiagnosticMenu } from "./modules/acp/diagnostics/acpBackendRefreshCacheDiagnostic";
@@ -48,6 +49,7 @@ import { openHelpCenterTab } from "./modules/helpCenterTab";
 import {
   LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
   getLiteratureArtifactMigrationActiveSnapshot,
+  getLiteratureArtifactMigrationService,
   hasLiteratureArtifactMigrationPreview,
   subscribeLiteratureArtifactMigrationChanges,
 } from "./modules/literatureArtifactMigration";
@@ -180,6 +182,16 @@ import {
   saveWebDavSyncPrefs,
   testWebDavSyncConfiguration,
 } from "./modules/synthesis/webDavSyncPrefs";
+import {
+  clearSynthesisEmbeddingConnectionCredential,
+  getSynthesisEmbeddingPrefsStatus,
+  submitSynthesisEmbeddingSettings,
+  discoverSynthesisEmbeddingSettingsModels,
+  cancelSynthesisEmbeddingDiscovery,
+  inspectSynthesisEmbeddingSettingsModel,
+  saveSynthesisEmbeddingConnectionCredential,
+  testSynthesisEmbeddingConnection,
+} from "./modules/synthesis/synthesisEmbeddingPrefs";
 import {
   isSynthesisLibraryReadModelInvalidationEvent,
   recordSynthesisZoteroItemNotifications,
@@ -613,7 +625,10 @@ export async function promptOfficialWorkflowPackageUpdateOnStartup(args: {
 }
 
 function scheduleOfficialWorkflowPackageUpdateCheck() {
-  if (startupOfficialWorkflowPackageUpdateCheckStarted) {
+  if (
+    startupOfficialWorkflowPackageUpdateCheckStarted ||
+    isSystemE2ETestRun()
+  ) {
     return;
   }
   startupOfficialWorkflowPackageUpdateCheckStarted = true;
@@ -634,22 +649,23 @@ function scheduleOfficialWorkflowPackageUpdateCheck() {
 function hostBridgeCliStartupPromptMessage(
   state: HostBridgeCliInstallPromptState,
 ) {
-  const statusLabel =
+  const statusLabel = localizedMessage(
+    `host-bridge-cli-startup-install-status-${state.status}`,
     state.status === "missing"
-      ? localizedMessage(
-          "host-bridge-cli-startup-install-status-missing",
-          "not installed",
-        )
-      : localizedMessage(
-          "host-bridge-cli-startup-install-status-stale",
-          "outdated",
-        );
+      ? "not installed"
+      : state.status === "stale"
+        ? "outdated"
+        : state.status === "channel-mismatch"
+          ? "on a different release channel than the bundled CLI"
+          : "a different or unverified build",
+  );
   return localizedMessage(
     "host-bridge-cli-startup-install-confirm",
     [
       `The Host Bridge CLI is ${statusLabel}.`,
       "",
       `Target: ${state.targetPath}`,
+      `Installed CLI version: ${state.installedVersion || "-"}`,
       `Bundled CLI version: ${state.bundledVersion}`,
       `Bundled CLI SHA-256: ${state.bundledSha256}`,
       "",
@@ -658,6 +674,7 @@ function hostBridgeCliStartupPromptMessage(
     {
       status: statusLabel,
       targetPath: state.targetPath,
+      installedVersion: state.installedVersion || "-",
       bundledVersion: state.bundledVersion,
       bundledSha256: state.bundledSha256,
     },
@@ -724,6 +741,7 @@ function registerPrefsPane() {
   const runtimeRootURI = resolveRuntimeRootURI();
   Zotero.PreferencePanes.register({
     pluginID: addon.data.config.addonID,
+    id: `zotero-prefpane-${addon.data.config.addonRef}`,
     src: runtimeRootURI + "content/preferences.xhtml",
     label: getString("prefs-title"),
     image: `chrome://${addon.data.config.addonRef}/content/icons/favicon.png`,
@@ -1381,6 +1399,13 @@ async function runShutdownStepWithTimeout(
 }
 
 async function onShutdown(): Promise<void> {
+  const migration = getLiteratureArtifactMigrationActiveSnapshot();
+  if (migration) {
+    getLiteratureArtifactMigrationService()?.stop({
+      runId: migration.runId,
+      reason: "host_shutdown",
+    });
+  }
   await runShutdownStepWithTimeout(
     "native-acquisition-shutdown",
     shutdownNativeAcquisition,
@@ -1833,6 +1858,46 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
     }
     case "testWebDavSyncConfiguration":
       return testWebDavSyncConfiguration();
+    case "getEmbeddingPrefsStatus":
+      return getSynthesisEmbeddingPrefsStatus();
+    case "saveEmbeddingPrefs": {
+      return submitSynthesisEmbeddingSettings(data);
+    }
+    case "discoverEmbeddingModels":
+      return discoverSynthesisEmbeddingSettingsModels(
+        {
+          connection: data.connection,
+          connectionId: data.connectionId,
+          credential: data.credential,
+        },
+        data.window || addon,
+      );
+    case "inspectEmbeddingModel":
+      return inspectSynthesisEmbeddingSettingsModel(
+        {
+          connection: data.connection,
+          connectionId: data.connectionId,
+          credential: data.credential,
+        },
+        data.window || addon,
+      );
+    case "cancelEmbeddingDiscovery":
+      cancelSynthesisEmbeddingDiscovery(data.window || addon);
+      return { ok: true };
+    case "testEmbeddingConnection":
+      return testSynthesisEmbeddingConnection({
+        connectionId:
+          typeof data.connectionId === "string" ? data.connectionId : undefined,
+      });
+    case "saveEmbeddingCredential":
+      return saveSynthesisEmbeddingConnectionCredential(
+        String(data.connectionId || ""),
+        String(data.credential || ""),
+      );
+    case "clearEmbeddingCredential":
+      return clearSynthesisEmbeddingConnectionCredential(
+        String(data.connectionId || ""),
+      );
     case "openRuntimePersistenceRoot":
       try {
         openFolderInSystemFileManager(getRuntimePersistencePaths().root, {

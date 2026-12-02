@@ -14,7 +14,10 @@
 //! ties. Original vectors, source versions, UTF-16 ranges and fragment
 //! identity are durable; no normalized acceleration is stored here.
 
-use crate::evidence_search::{EvidenceSourcePort, ItemRef, SourceKind};
+use crate::evidence_search::{
+    EvidenceSourcePort, ItemRef, MAX_ANALYSIS_UTF16, MAX_LEXICAL_SOURCE_UTF16,
+    MAX_MARKDOWN_FULLTEXT_UTF16, SourceKind,
+};
 use crate::ports::{RepositoryPort, TopicCanonicalPort};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -26,6 +29,9 @@ use synthesis_canonical_store::CanonicalTopicSearchMember;
 use synthesis_repository::{
     RetrievalFragmentRecord, RetrievalGroupRecord, RetrievalPromotion, RetrievalPublicationRecord,
 };
+
+#[path = "retrieval_explorer.rs"]
+mod explorer;
 
 /// Largest accepted encoding dimension. Research model maxima are smaller;
 /// this is a transport bound, not a claimed model capacity.
@@ -44,9 +50,10 @@ const RETRIEVAL_ENCODE_BATCH: usize = 32;
 const RETRIEVAL_FRAGMENT_QUERY_BATCH: usize = 256;
 const RETRIEVAL_MAX_MODEL_ID_CHARS: usize = 512;
 const RETRIEVAL_MAX_PREFIX_CHARS: usize = 256;
-const RETRIEVAL_MAX_MODEL_BYTES: usize = 262_144;
-const RETRIEVAL_QUERY_LIFETIME_MS: u64 = 30_000;
-const RETRIEVAL_BUILD_LIFETIME_MS: u64 = 60_000;
+const RETRIEVAL_MAX_OPTIONS_KEY_CHARS: usize = 128;
+const RETRIEVAL_SOURCE_READ_PAGE_UTF16: usize = 65_536;
+const ANALYSIS_ROOT_FIELD: &str = "$";
+const RETRIEVAL_ENCODE_BATCH_DEADLINE_MS: u64 = 60_000;
 
 /// Reverse-Host embedding capability. Describe performs no network call and
 /// reports the identity only after an explicit synthetic connection test;
@@ -76,6 +83,9 @@ pub struct EncodingIdentity {
     pub dimensions: usize,
     pub query_prefix: String,
     pub document_prefix: String,
+    /// Host-produced opaque discriminator; the sidecar compares but never derives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding_options_key: Option<String>,
 }
 
 impl EncodingIdentity {
@@ -87,11 +97,17 @@ impl EncodingIdentity {
                 && value.chars().count() <= RETRIEVAL_MAX_MODEL_ID_CHARS
         };
         let prefix = |value: &str| value.chars().count() <= RETRIEVAL_MAX_PREFIX_CHARS;
+        let options_key = |value: &Option<String>| {
+            value.as_ref().is_none_or(|value| {
+                !value.is_empty() && value.chars().count() <= RETRIEVAL_MAX_OPTIONS_KEY_CHARS
+            })
+        };
         if !identifier(&self.model_id)
             || self.dimensions == 0
             || self.dimensions > RETRIEVAL_MAX_VECTOR_DIMENSIONS
             || !prefix(&self.query_prefix)
             || !prefix(&self.document_prefix)
+            || !options_key(&self.encoding_options_key)
         {
             return Err("invalid_request".into());
         }
@@ -110,6 +126,16 @@ pub struct RetrievalScope {
 }
 
 impl RetrievalScope {
+    fn matches_saved(&self, json: &str) -> bool {
+        serde_json::from_str::<Self>(json).is_ok_and(|saved| {
+            self.include_topics == saved.include_topics
+                && self.library_ids.iter().collect::<BTreeSet<_>>()
+                    == saved.library_ids.iter().collect::<BTreeSet<_>>()
+                && self.source_kinds.iter().collect::<BTreeSet<_>>()
+                    == saved.source_kinds.iter().collect::<BTreeSet<_>>()
+        })
+    }
+
     fn validate(&self) -> Result<(), String> {
         let mut libraries = BTreeSet::new();
         let mut kinds = BTreeSet::new();
@@ -119,9 +145,8 @@ impl RetrievalScope {
                 .iter()
                 .any(|id| *id == 0 || *id > 9_007_199_254_740_991)
             || !self.library_ids.iter().all(|id| libraries.insert(*id))
-            // `sourceKinds` is a closed, nonempty set: an empty array is a
-            // malformed request, never an implicit "all kinds".
-            || self.source_kinds.is_empty()
+            // An empty evidence set is valid only when Topics are selected.
+            || (self.source_kinds.is_empty() && !self.include_topics)
             || self.source_kinds.len() > 3
             || !self.source_kinds.iter().all(|kind| kinds.insert(*kind))
         {
@@ -155,6 +180,17 @@ pub struct ScoredFragment {
     pub score: f32,
 }
 
+impl ScoredFragment {
+    pub(crate) fn evidence_location(&self) -> Result<Value, String> {
+        let mut location: Value =
+            serde_json::from_str(&self.location_json).map_err(|_| "invalid_source")?;
+        if location["unit"] == "analysis_field" && location["field"] == "content" {
+            location["field"] = ANALYSIS_ROOT_FIELD.into();
+        }
+        Ok(location)
+    }
+}
+
 /// Canonical Topic section reference. Topics are not Zotero items, so query
 /// results carry typed fields instead of a fabricated portable `ItemRef`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,9 +219,77 @@ pub struct ScoredTopicFragment {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RetrievalQueryOutcome {
     pub publication: String,
+    pub(crate) target_has_sources: bool,
+    pub(crate) ready_source_kinds: BTreeSet<String>,
     pub results: Vec<ScoredFragment>,
     pub issues: Vec<Value>,
     pub limited: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum VectorCoverageStatus {
+    Complete,
+    Limited,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VectorCoverage {
+    pub status: VectorCoverageStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl VectorCoverage {
+    pub fn verification_failure(code: &str) -> Self {
+        Self {
+            status: VectorCoverageStatus::Limited,
+            reason: Some(code.to_owned()),
+        }
+    }
+
+    pub fn failure(code: &str) -> Self {
+        let reason = match code {
+            "retrieval_index_missing"
+            | "retrieval_index_paused"
+            | "embedding_disabled"
+            | "embedding_service_unavailable"
+            | "retrieval_unavailable"
+            | "operation_timeout"
+            | "query_encoding_timeout"
+            | "vector_scoring_timeout"
+            | "source_changed"
+            | "basis_mismatch"
+            | "scan_budget_exhausted"
+            | "source_unavailable" => code,
+            _ => "query_encoding_failed",
+        };
+        Self {
+            status: VectorCoverageStatus::Unavailable,
+            reason: Some(reason.to_owned()),
+        }
+    }
+
+    pub fn searched(outcome: &RetrievalQueryOutcome) -> Self {
+        let incomplete = outcome
+            .issues
+            .iter()
+            .any(|i| i["code"] != "result_budget_exhausted");
+        Self {
+            status: if incomplete {
+                VectorCoverageStatus::Limited
+            } else {
+                VectorCoverageStatus::Complete
+            },
+            reason: outcome
+                .issues
+                .iter()
+                .any(|issue| issue["code"] == "vector_scoring_timeout")
+                .then(|| "vector_scoring_timeout".to_owned()),
+        }
+    }
 }
 
 pub struct RetrievalApplication {
@@ -196,7 +300,20 @@ pub struct RetrievalApplication {
     pub(crate) clock: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
+pub(crate) fn topic_section(asset: &str) -> &str {
+    match asset {
+        "synthesis.md" => "synthesis_report",
+        section => section,
+    }
+}
+
 impl RetrievalApplication {
+    pub(crate) fn embedding_enabled(&self) -> bool {
+        self.embeddings
+            .describe()
+            .is_ok_and(|description| description["enabled"] == true)
+    }
+
     pub fn new(
         repository: Arc<RepositoryPort>,
         sources: Arc<dyn EvidenceSourcePort>,
@@ -344,16 +461,23 @@ impl RetrievalApplication {
     /// Round-continuation basis: the exact publication token a caller froze.
     /// Consumers bind their cursor to this without encoding anything.
     pub fn publication_basis(&self) -> Result<Option<String>, String> {
-        let described = self.embeddings.describe().ok();
+        self.publication_basis_for(None)
+    }
+
+    pub(crate) fn publication_basis_for(
+        &self,
+        publication: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let enabled = publication.is_some() || self.embedding_enabled();
         self.repository.with_reader(|repository| {
             let state = repository.get_retrieval_state()?.unwrap_or_default();
+            if publication.is_some_and(|expected| expected != state.active_publication_id) {
+                return Err("basis_mismatch".into());
+            }
             if !state.enabled
                 || state.status != "ready"
                 || state.active_publication_id.is_empty()
-                || described
-                    .as_ref()
-                    .and_then(|value| value["enabled"].as_bool())
-                    != Some(true)
+                || !enabled
             {
                 return Ok(None);
             }
@@ -470,7 +594,7 @@ impl RetrievalApplication {
                 self.run_full(&request, &identity_json, &scope_json, &now, checkpoint)
             }
             RetrievalBuildMode::Increment => {
-                self.run_increment(&request, &identity_json, &scope_json, &now, checkpoint)
+                self.run_increment(&request, &identity_json, checkpoint)
             }
         }
     }
@@ -520,8 +644,14 @@ impl RetrievalApplication {
             .repository
             .with_reader(|repository| repository.get_retrieval_state())?
             .unwrap_or_default();
-        if !state.enabled || state.status != "ready" || state.active_publication_id.is_empty() {
-            return Err("retrieval_unavailable".into());
+        if state.status == "paused" {
+            return Err("retrieval_index_paused".into());
+        }
+        if state.active_publication_id.is_empty() {
+            return Err("retrieval_index_missing".into());
+        }
+        if !state.enabled || state.status != "ready" {
+            return Err("embedding_disabled".into());
         }
         let Ok(identity) = serde_json::from_str::<EncodingIdentity>(&state.active_identity_json)
         else {
@@ -530,21 +660,52 @@ impl RetrievalApplication {
         // The Host describes the live embedding capability. When enhancement is
         // disabled, do not encode. Encode selects a compatible service for the
         // active identity, independently of the Host's pending target.
-        let described = self
-            .embeddings
-            .describe()
-            .map_err(|_| "retrieval_unavailable".to_owned())?;
-        if described.get("enabled").and_then(Value::as_bool) != Some(true) {
-            return Err("retrieval_unavailable".into());
-        }
-        let deadline = request
-            .deadline_at_ms
-            .unwrap_or_else(|| now_millis() + RETRIEVAL_QUERY_LIFETIME_MS);
-        checkpoint()?;
-        if now_millis() > deadline {
+        use crate::search_execution::{
+            QUERY_ENCODING_LIMIT, VECTOR_PHASE_LIMIT, is_timeout, within,
+        };
+        let phase = |limit: std::time::Duration| {
+            request.deadline_at_ms.map_or(limit, |deadline| {
+                limit.min(std::time::Duration::from_millis(
+                    deadline.saturating_sub(now_millis()),
+                ))
+            })
+        };
+        if phase(QUERY_ENCODING_LIMIT).is_zero() {
             return Err("operation_timeout".into());
         }
-        let query_vector = self.encode_query(&identity, &request.query, deadline)?;
+        let query_vector = within(phase(QUERY_ENCODING_LIMIT), || {
+            checkpoint()?;
+            let described = self.embeddings.describe().map_err(|code| {
+                if is_timeout(&code) {
+                    code
+                } else {
+                    "retrieval_unavailable".into()
+                }
+            })?;
+            if described.get("enabled").and_then(Value::as_bool) != Some(true) {
+                return Err("embedding_disabled".into());
+            }
+            let remaining = crate::search_execution::remaining().unwrap_or_default();
+            if remaining.is_zero() {
+                return Err("operation_timeout".into());
+            }
+            let vector = self.encode_query(
+                &identity,
+                &request.query,
+                now_millis().saturating_add(remaining.as_millis() as u64),
+            )?;
+            crate::search_execution::checkpoint(checkpoint)?;
+            Ok(vector)
+        })
+        .map_err(|code: String| {
+            if is_timeout(&code) {
+                "query_encoding_timeout".into()
+            } else {
+                code
+            }
+        })?;
+        let scoring = crate::search_execution::phase(phase(VECTOR_PHASE_LIMIT));
+        let score_checkpoint = || crate::search_execution::checkpoint(checkpoint);
         let publication = state.active_publication_id.clone();
 
         // Hard scope first: distinct ready evidence groups for the requested
@@ -593,9 +754,11 @@ impl RetrievalApplication {
                         .as_str()
                         .is_none_or(|id| !ids.iter().any(|wanted| wanted == id))
                 }) || request.sections.as_ref().is_some_and(|sections| {
-                    source["section"]
-                        .as_str()
-                        .is_none_or(|section| !sections.iter().any(|wanted| wanted == section))
+                    source["section"].as_str().is_none_or(|section| {
+                        !sections
+                            .iter()
+                            .any(|wanted| wanted == topic_section(section))
+                    })
                 }) {
                     continue;
                 }
@@ -631,88 +794,112 @@ impl RetrievalApplication {
             .iter()
             .filter(|group| !matches!(group.status.as_str(), "ready" | "missing"))
             .count();
-        let identities = groups
-            .iter()
-            .filter(|group| group.status == "ready")
-            .map(|group| group.item_identity.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let ready_groups = groups
-            .iter()
-            .filter(|group| group.status == "ready")
-            .map(|group| group.group_id.clone())
-            .collect::<BTreeSet<_>>();
-        let fragments = self.load_fragments(&publication, &identities)?;
-
+        let mut ready_groups_by_item = BTreeMap::<_, Vec<_>>::new();
+        for group in groups.iter().filter(|group| group.status == "ready") {
+            ready_groups_by_item
+                .entry(group.item_identity.clone())
+                .or_default()
+                .push(group.group_id.as_str());
+        }
+        let identities = ready_groups_by_item.keys().cloned().collect::<Vec<_>>();
         let mut best: BTreeMap<String, ScoredFragment> = BTreeMap::new();
-        for fragment in fragments {
-            checkpoint()?;
-            if now_millis() > deadline {
-                return Err("operation_timeout".into());
-            }
-            if !ready_groups.contains(&fragment.group_id) {
-                continue;
-            }
-            let Some(score) = cosine_from_original(&fragment.vector, &query_vector) else {
-                continue;
-            };
-            let replace = match best.get(&fragment.item_identity) {
-                None => true,
-                Some(current) => {
-                    score > current.score
-                        || (score == current.score && fragment.fragment_id < current.fragment_id)
+        let mut scoring_timed_out = false;
+        let mut complete_identities = 0;
+        'scoring: for batch in identities.chunks(RETRIEVAL_FRAGMENT_QUERY_BATCH) {
+            if let Err(code) = score_checkpoint() {
+                if !is_timeout(&code) {
+                    return Err(code);
                 }
-            };
-            if !replace {
-                continue;
+                scoring_timed_out = true;
+                break;
             }
-            let source: Value = serde_json::from_str(&fragment.source_json).unwrap_or(Value::Null);
-            let (item_ref, topic) =
-                if source_kind_of(&fragment.source_json).as_deref() == Some("topic") {
-                    (
-                        None,
-                        Some(RetrievalTopicRef {
-                            topic_id: source
-                                .get("topicId")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                            path_id: source
-                                .get("pathId")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                            section: source
-                                .get("section")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                        }),
-                    )
-                } else {
-                    match item_ref_from_identity(&fragment.item_identity) {
-                        Some(item_ref) => (Some(item_ref), None),
-                        None => continue,
+            let group_ids = batch
+                .iter()
+                .flat_map(|identity| ready_groups_by_item[identity].iter().copied())
+                .collect::<Vec<_>>();
+            let fragments = self.repository.with_reader(|repository| {
+                repository.list_scoring_fragments(&publication, batch, &group_ids)
+            })?;
+            for fragment in fragments {
+                if let Err(code) = score_checkpoint() {
+                    if !is_timeout(&code) {
+                        return Err(code);
+                    }
+                    scoring_timed_out = true;
+                    break 'scoring;
+                }
+                let Some(score) = cosine_from_original(&fragment.vector, &query_vector) else {
+                    continue;
+                };
+                let replace = match best.get(&fragment.item_identity) {
+                    None => true,
+                    Some(current) => {
+                        score > current.score
+                            || (score == current.score
+                                && fragment.fragment_id < current.fragment_id)
                     }
                 };
-            best.insert(
-                fragment.item_identity.clone(),
-                ScoredFragment {
-                    item_ref,
-                    topic,
-                    item_identity: fragment.item_identity.clone(),
-                    library_id: fragment.library_id,
-                    group_id: fragment.group_id,
-                    fragment_id: fragment.fragment_id,
-                    source_json: fragment.source_json,
-                    source_version: fragment.source_version,
-                    range_start: fragment.range_start,
-                    range_end: fragment.range_end,
-                    location_json: fragment.location_json,
-                    score,
-                },
-            );
+                if !replace {
+                    continue;
+                }
+                let source: Value =
+                    serde_json::from_str(&fragment.source_json).unwrap_or(Value::Null);
+                let (item_ref, topic) =
+                    if source_kind_of(&fragment.source_json).as_deref() == Some("topic") {
+                        (
+                            None,
+                            Some(RetrievalTopicRef {
+                                topic_id: source
+                                    .get("topicId")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                path_id: source
+                                    .get("pathId")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                section: topic_section(
+                                    source
+                                        .get("section")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default(),
+                                )
+                                .to_owned(),
+                            }),
+                        )
+                    } else {
+                        match item_ref_from_identity(&fragment.item_identity) {
+                            Some(item_ref) => (Some(item_ref), None),
+                            None => continue,
+                        }
+                    };
+                best.insert(
+                    fragment.item_identity.clone(),
+                    ScoredFragment {
+                        item_ref,
+                        topic,
+                        item_identity: fragment.item_identity.clone(),
+                        library_id: fragment.library_id,
+                        group_id: fragment.group_id,
+                        fragment_id: fragment.fragment_id,
+                        source_json: fragment.source_json,
+                        source_version: fragment.source_version,
+                        range_start: fragment.range_start,
+                        range_end: fragment.range_end,
+                        location_json: fragment.location_json,
+                        score,
+                    },
+                );
+            }
+            complete_identities += batch.len();
+        }
+        if scoring_timed_out {
+            let complete = identities[..complete_identities]
+                .iter()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>();
+            best.retain(|identity, _| complete.contains(identity.as_str()));
         }
         let mut results = best.into_values().collect::<Vec<_>>();
         results.sort_by(|left, right| {
@@ -765,11 +952,26 @@ impl RetrievalApplication {
                 "affectedCount":1}),
             );
         }
+        if scoring_timed_out {
+            if results.is_empty() {
+                return Err("vector_scoring_timeout".into());
+            }
+            issues.push(json!({"code":"vector_scoring_timeout",
+                "sourceKind":null,"affectedCount":1}));
+        }
+        drop(scoring);
+        checkpoint()?;
         Ok(RetrievalQueryOutcome {
             publication,
+            target_has_sources: !groups.is_empty(),
+            ready_source_kinds: groups
+                .iter()
+                .filter(|group| group.status == "ready")
+                .filter_map(|group| source_kind_of(&group.source_json))
+                .collect(),
             results,
             issues,
-            limited: unavailable > 0 || truncated,
+            limited: unavailable > 0 || truncated || scoring_timed_out,
         })
     }
 
@@ -805,23 +1007,6 @@ impl RetrievalApplication {
             .collect())
     }
 
-    /// Bounded, chunked fragment load for a scoped identity list. A whole
-    /// library is never materialized.
-    fn load_fragments(
-        &self,
-        publication: &str,
-        identities: &[String],
-    ) -> Result<Vec<RetrievalFragmentRecord>, String> {
-        let mut fragments = Vec::new();
-        for batch in identities.chunks(RETRIEVAL_FRAGMENT_QUERY_BATCH) {
-            let mut loaded = self.repository.with_reader(|repository| {
-                repository.list_retrieval_fragments_for_items(publication, batch)
-            })?;
-            fragments.append(&mut loaded);
-        }
-        Ok(fragments)
-    }
-
     fn run_full(
         &self,
         request: &MaintenanceRequest,
@@ -835,7 +1020,8 @@ impl RetrievalApplication {
             if let Some(publication) = existing.first() {
                 let record = repository.get_retrieval_publication(publication)?;
                 if record.as_ref().is_some_and(|record| {
-                    record.identity_json == identity_json && record.scope_json == scope_json
+                    record.identity_json == identity_json
+                        && request.scope.matches_saved(&record.scope_json)
                 }) {
                     return Ok(publication.clone());
                 }
@@ -877,8 +1063,6 @@ impl RetrievalApplication {
         &self,
         request: &MaintenanceRequest,
         identity_json: &str,
-        scope_json: &str,
-        _now: &str,
         checkpoint: &dyn Fn() -> Result<(), String>,
     ) -> Result<Value, String> {
         let state = self
@@ -891,7 +1075,7 @@ impl RetrievalApplication {
         if state.active_identity_json != identity_json {
             return Err("retrieval_identity_mismatch".into());
         }
-        if state.active_scope_json != scope_json {
+        if !request.scope.matches_saved(&state.active_scope_json) {
             return Err("retrieval_scope_mismatch".into());
         }
         let active = state.active_publication_id.clone();
@@ -953,7 +1137,7 @@ impl RetrievalApplication {
         let mut failure_code = None;
         let mut changed = false;
 
-        if !request.scope.library_ids.is_empty() {
+        if !request.scope.library_ids.is_empty() && !request.scope.source_kinds.is_empty() {
             let kinds = request.scope.evidence_kinds();
             let (descriptors, resolved_scope) = self.catalog(&request.scope, &kinds, checkpoint)?;
             let catalog_basis = hash(&json!(&descriptors));
@@ -1006,7 +1190,8 @@ impl RetrievalApplication {
                                 }))
                         })?;
                         if complete {
-                            if let Err(code) = self.read_source(&resolved_scope, &descriptor, &wire)
+                            if let Err(code) =
+                                self.read_source(&resolved_scope, &descriptor, &wire, checkpoint)
                             {
                                 self.repository.with_writer(|repository| {
                                     repository
@@ -1042,7 +1227,10 @@ impl RetrievalApplication {
                     Err(code) => {
                         if matches!(
                             code.as_str(),
-                            "operation_canceled" | "operation_cancelled" | "operation_timeout"
+                            "operation_canceled"
+                                | "operation_cancelled"
+                                | "operation_timeout"
+                                | "retrieval_encoding_batch_timeout"
                         ) {
                             return Err(code);
                         }
@@ -1067,7 +1255,10 @@ impl RetrievalApplication {
                 Err(code) => {
                     if matches!(
                         code.as_str(),
-                        "operation_canceled" | "operation_cancelled" | "operation_timeout"
+                        "operation_canceled"
+                            | "operation_cancelled"
+                            | "operation_timeout"
+                            | "retrieval_encoding_batch_timeout"
                     ) {
                         return Err(code);
                     }
@@ -1132,7 +1323,7 @@ impl RetrievalApplication {
             status: "ready".into(),
         };
         self.put_group(&group, "suspended")?;
-        let content = match self.read_source(scope, descriptor, wire) {
+        let content = match self.read_source(scope, descriptor, wire, checkpoint) {
             Ok(content) => content,
             Err(code) => {
                 self.put_group(&group, "failed")?;
@@ -1179,7 +1370,7 @@ impl RetrievalApplication {
                 });
             }
         }
-        match self.read_source(scope, descriptor, wire) {
+        match self.read_source(scope, descriptor, wire, checkpoint) {
             Ok(current) if current == content => {}
             Ok(_) => {
                 self.put_group(&group, "failed")?;
@@ -1206,7 +1397,7 @@ impl RetrievalApplication {
         let snapshot = self
             .canonical
             .search_topics(4_096, 64 * 1024 * 1024)
-            .map_err(|error| error.code().to_owned())?;
+            .map_err(|error| topic_snapshot_failure(error.code()))?;
         if !snapshot.complete {
             return Err("scan_budget_exhausted".into());
         }
@@ -1228,7 +1419,7 @@ impl RetrievalApplication {
                     view,
                     ..
                 } => (topic_id, path_id, content_hash, view),
-                CanonicalTopicSearchMember::Unavailable { path_id, .. } => {
+                CanonicalTopicSearchMember::Unavailable { path_id, code } => {
                     self.repository.with_writer(|repository| {
                         for group in existing
                             .values()
@@ -1242,11 +1433,16 @@ impl RetrievalApplication {
                         }
                         Ok(())
                     })?;
-                    return Err("source_unavailable".into());
+                    return Err(topic_snapshot_failure(&code));
                 }
             };
             let item_identity = format!("topic:{path_id}");
-            for (section, text) in &view.markdown {
+            for section in view.markdown.keys().chain(
+                view.sections
+                    .keys()
+                    .filter(|key| !view.markdown.contains_key(*key)),
+            ) {
+                let text = crate::topic_search::retrieval_section_text(&view, section)?;
                 if text.trim().is_empty() {
                     continue;
                 }
@@ -1276,7 +1472,7 @@ impl RetrievalApplication {
                 };
                 self.put_group(&group, "suspended")?;
                 let mut records = Vec::new();
-                for unit in split_fragments(text, &source) {
+                for unit in split_fragments(&text, &source) {
                     checkpoint()?;
                     let input = text[unit.byte_start..unit.byte_end].to_owned();
                     let vectors = match self.encode_documents(identity, &[input]) {
@@ -1304,7 +1500,7 @@ impl RetrievalApplication {
                 let current = self
                     .canonical
                     .search_topics(4096, 64 * 1024 * 1024)
-                    .map_err(|error| error.code().to_owned())?;
+                    .map_err(|error| topic_snapshot_failure(error.code()))?;
                 if !current.complete
                     || !current.members.iter().any(|member| {
                         matches!(member,
@@ -1324,7 +1520,7 @@ impl RetrievalApplication {
         let current = self
             .canonical
             .search_topics(4096, 64 * 1024 * 1024)
-            .map_err(|error| error.code().to_owned())?;
+            .map_err(|error| topic_snapshot_failure(error.code()))?;
         if !current.complete || current.membership_hash != membership_hash {
             return Err("source_changed".into());
         }
@@ -1344,7 +1540,11 @@ impl RetrievalApplication {
         kinds: &[SourceKind],
         checkpoint: &dyn Fn() -> Result<(), String>,
     ) -> Result<(Vec<Value>, Value), String> {
-        let mut input = json!({"scope": {"libraryIds": scope.library_ids}, "limit": 100});
+        let mut input = json!({
+            "scope": {"libraryIds": scope.library_ids},
+            "limit": 100,
+            "scanMode": "retrieval"
+        });
         if !kinds.is_empty() {
             input["sourceKinds"] = json!(kinds);
         }
@@ -1362,7 +1562,9 @@ impl RetrievalApplication {
                 self.sources
                     .list_sources(input.clone())
                     .map_err(|code| match code.as_str() {
-                        "invalid_request" | "basis_mismatch" | "conflict" => code,
+                        "invalid_request" | "basis_mismatch" | "conflict" | "operation_timeout" => {
+                            code
+                        }
                         _ => "source_unavailable".to_owned(),
                     })?;
             let current = page
@@ -1418,9 +1620,13 @@ impl RetrievalApplication {
         scope: &Value,
         descriptor: &Value,
         wire: &DescriptorWire,
+        checkpoint: &dyn Fn() -> Result<(), String>,
     ) -> Result<String, String> {
         if !wire.valid() || !valid_item_ref(&wire.item_ref) {
             return Err("invalid_source".into());
+        }
+        if wire.content_length > MAX_LEXICAL_SOURCE_UTF16 {
+            return self.read_source_pages(scope, descriptor, wire, checkpoint);
         }
         let read = self
             .sources
@@ -1462,18 +1668,174 @@ impl RetrievalApplication {
         Ok(content.to_owned())
     }
 
+    pub(crate) fn read_source_range(
+        &self,
+        scope: &Value,
+        descriptor: &Value,
+        wire: &DescriptorWire,
+        location: &Value,
+        checkpoint: &dyn Fn() -> Result<(), String>,
+    ) -> Result<String, String> {
+        if !wire.valid() || !valid_item_ref(&wire.item_ref) {
+            return Err("invalid_source".into());
+        }
+        let range = &location["range"];
+        let start = range
+            .get("start")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "invalid_source".to_owned())? as usize;
+        let end = range
+            .get("end")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "invalid_source".to_owned())? as usize;
+        if end <= start || end > wire.content_length || end - start > RETRIEVAL_MAX_FRAGMENT_UTF16 {
+            return Err("invalid_source".into());
+        }
+        checkpoint()?;
+        let read = self
+            .sources
+            .read_source(json!({"scope":scope,"descriptor":descriptor,"location":location}))
+            .map_err(|code| match code.as_str() {
+                "operation_timeout" => "operation_timeout".to_owned(),
+                _ => "source_read_failed".to_owned(),
+            })?;
+        match read.get("outcome").and_then(Value::as_str) {
+            Some("available") => {}
+            Some("source_changed") => return Err("source_changed".into()),
+            Some("source_unavailable") => return Err("source_unavailable".into()),
+            _ => return Err("source_read_failed".into()),
+        }
+        let object = read
+            .as_object()
+            .ok_or_else(|| "invalid_source".to_owned())?;
+        if object.len() != 7
+            || read["itemRef"] != descriptor["itemRef"]
+            || read["source"] != descriptor["source"]
+            || read["format"] != descriptor["format"]
+            || read["sourceVersion"] != descriptor["sourceVersion"]
+            || read["location"] != *location
+        {
+            return Err("source_changed".into());
+        }
+        let content = read
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "invalid_source".to_owned())?;
+        if content.encode_utf16().count() != end - start {
+            return Err("source_changed".into());
+        }
+        Ok(content.to_owned())
+    }
+
+    fn read_source_pages(
+        &self,
+        scope: &Value,
+        descriptor: &Value,
+        wire: &DescriptorWire,
+        checkpoint: &dyn Fn() -> Result<(), String>,
+    ) -> Result<String, String> {
+        let mut content = String::new();
+        let mut start = 0usize;
+        let mut expect_pair_at_start = false;
+        let (unit, field) = if wire.source["kind"] == "analysis" {
+            ("analysis_field", json!(ANALYSIS_ROOT_FIELD))
+        } else {
+            ("paragraph", Value::Null)
+        };
+        while start < wire.content_length {
+            checkpoint()?;
+            let requested_end = (start + RETRIEVAL_SOURCE_READ_PAGE_UTF16).min(wire.content_length);
+            let location = json!({
+                "unit":unit,"field":field,
+                "range":{"start":start,"end":requested_end}
+            });
+            let read = self
+                .sources
+                .read_source(json!({"scope":scope,"descriptor":descriptor,"location":location}))
+                .map_err(|code| match code.as_str() {
+                    "operation_timeout" => "operation_timeout".to_owned(),
+                    _ => "source_read_failed".to_owned(),
+                })?;
+            match read.get("outcome").and_then(Value::as_str) {
+                Some("available") => {}
+                Some("source_changed") => return Err("source_changed".into()),
+                Some("source_unavailable") => return Err("source_unavailable".into()),
+                _ => return Err("source_read_failed".into()),
+            }
+            let object = read
+                .as_object()
+                .ok_or_else(|| "invalid_source".to_owned())?;
+            if object.len() != 7
+                || read["itemRef"] != descriptor["itemRef"]
+                || read["source"] != descriptor["source"]
+                || read["format"] != descriptor["format"]
+                || read["sourceVersion"] != descriptor["sourceVersion"]
+                || read["location"]["unit"] != location["unit"]
+                || read["location"]["field"] != location["field"]
+            {
+                return Err("source_changed".into());
+            }
+            let range = &read["location"]["range"];
+            let actual_start = range
+                .get("start")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "invalid_source".to_owned())?
+                as usize;
+            let end = range
+                .get("end")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "invalid_source".to_owned())? as usize;
+            if actual_start != start
+                || end <= start
+                || end > requested_end
+                || requested_end - end > 1
+            {
+                return Err("source_changed".into());
+            }
+            let page = read["content"]
+                .as_str()
+                .ok_or_else(|| "invalid_source".to_owned())?;
+            if page.encode_utf16().count() != end - start {
+                return Err("source_changed".into());
+            }
+            if expect_pair_at_start
+                && page
+                    .chars()
+                    .next()
+                    .is_none_or(|character| character.len_utf16() != 2)
+            {
+                return Err("source_changed".into());
+            }
+            expect_pair_at_start = requested_end - end == 1;
+            content.push_str(page);
+            start = end;
+        }
+        if content.encode_utf16().count() != wire.content_length {
+            return Err("source_changed".into());
+        }
+        Ok(content)
+    }
+
     fn encode_documents(
         &self,
         identity: &EncodingIdentity,
         inputs: &[String],
     ) -> Result<Vec<Vec<f32>>, String> {
-        let deadline = now_millis() + RETRIEVAL_BUILD_LIFETIME_MS;
-        let response = self.embeddings.encode(json!({
-            "identity": identity,
-            "purpose": "document",
-            "inputs": inputs,
-            "deadlineAtMs": deadline,
-        }))?;
+        let deadline = now_millis() + RETRIEVAL_ENCODE_BATCH_DEADLINE_MS;
+        let response = self
+            .embeddings
+            .encode(json!({
+                "identity": identity,
+                "purpose": "document",
+                "inputs": inputs,
+                "deadlineAtMs": deadline,
+            }))
+            .map_err(|code| match code.as_str() {
+                "operation_timeout" | "request_timeout" | "timeout" => {
+                    "retrieval_encoding_batch_timeout".into()
+                }
+                _ => code,
+            })?;
         validate_vectors(response, identity, inputs.len())
     }
 
@@ -1543,7 +1905,7 @@ struct QueryRequest {
 impl QueryRequest {
     fn validate(&self) -> Result<(), String> {
         if self.query.trim().is_empty()
-            || self.query.encode_utf16().count() > 4_096
+            || self.query.chars().count() > 4_096
             || self.limit.is_some_and(|limit| limit == 0 || limit > 100)
             || self
                 .max_results
@@ -1600,9 +1962,14 @@ pub(crate) struct DescriptorWire {
 
 impl DescriptorWire {
     fn valid(&self) -> bool {
+        let max_content_length = match (self.source["kind"].as_str(), self.format.as_str()) {
+            (Some("fulltext"), Some("markdown")) => MAX_MARKDOWN_FULLTEXT_UTF16,
+            (Some("analysis"), Some("text")) => MAX_ANALYSIS_UTF16,
+            _ => MAX_LEXICAL_SOURCE_UTF16,
+        };
         !self.source_version.is_empty()
             && self.source_version.encode_utf16().count() <= 256
-            && self.content_length <= RETRIEVAL_MAX_MODEL_BYTES
+            && self.content_length <= max_content_length
             && self.source_valid()
             && matches!(self.format.as_str(), Some("text" | "markdown"))
     }
@@ -1727,6 +2094,31 @@ fn fresh_publication() -> String {
     format!("retrieval-{timestamp:x}-{serial:x}")
 }
 
+fn topic_snapshot_failure(code: &str) -> String {
+    match code {
+        "basis_mismatch"
+        | "repair_required"
+        | "canonical_store_busy"
+        | "canonical_store_unavailable"
+        | "canonical_snapshot_incomplete"
+        | "canonical_snapshot_invalid"
+        | "canonical_snapshot_too_large"
+        | "canonical_hash_mismatch"
+        | "canonical_topic_identity_invalid"
+        | "canonical_path_identity_mismatch"
+        | "canonical_identity_invalid"
+        | "canonical_path_invalid"
+        | "canonical_section_invalid"
+        | "canonical_legacy_topic_sources_mismatch"
+        | "canonical_bytes_noncanonical"
+        | "canonical_symlink_rejected"
+        | "canonical_unknown_file" => code,
+        code if code.starts_with("canonical_read_failed:") => "canonical_read_failed",
+        _ => "retrieval_topic_source_unavailable",
+    }
+    .to_owned()
+}
+
 fn push_issue(issues: &mut Vec<Value>, code: &str, source: Option<&Value>) {
     let code = match code {
         "source_unavailable"
@@ -1823,7 +2215,12 @@ pub fn split_fragments(content: &str, source: &Value) -> Vec<FragmentUnit> {
         }
         "analysis" => {
             for (start, end, _) in paragraph_ranges(content) {
-                units.push((start, end, "analysis_field", Some("content".to_owned())));
+                units.push((
+                    start,
+                    end,
+                    "analysis_field",
+                    Some(ANALYSIS_ROOT_FIELD.to_owned()),
+                ));
             }
         }
         "topic" => {
@@ -1973,6 +2370,82 @@ mod tests {
             dimensions,
             query_prefix: "q:".into(),
             document_prefix: "d:".into(),
+            encoding_options_key: None,
+        }
+    }
+
+    #[test]
+    fn legacy_encoding_identity_serialization_stays_stable() {
+        let legacy = json!({
+            "modelId": "test-model",
+            "dimensions": 4,
+            "queryPrefix": "q:",
+            "documentPrefix": "d:"
+        });
+        let identity: EncodingIdentity = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(identity.encoding_options_key, None);
+        assert_eq!(serde_json::to_value(identity).unwrap(), legacy);
+    }
+
+    #[test]
+    fn encoding_options_key_is_opaque_bounded_and_part_of_identity() {
+        let legacy = identity(4);
+        let mut first = identity(4);
+        first.encoding_options_key = Some("host:options:v1".into());
+        assert_eq!(first.validate(), Ok(()));
+        assert_eq!(
+            serde_json::to_value(&first).unwrap()["encodingOptionsKey"],
+            "host:options:v1"
+        );
+        assert_ne!(first, legacy);
+
+        let mut same = identity(4);
+        same.encoding_options_key = Some("host:options:v1".into());
+        assert_eq!(first, same);
+        same.encoding_options_key = Some("host:options:v2".into());
+        assert_ne!(first, same);
+
+        let mut maximum = identity(4);
+        maximum.encoding_options_key = Some("x".repeat(128));
+        assert_eq!(maximum.validate(), Ok(()));
+
+        for invalid in [String::new(), "x".repeat(129)] {
+            let mut value = identity(4);
+            value.encoding_options_key = Some(invalid);
+            assert_eq!(value.validate(), Err("invalid_request".into()));
+        }
+    }
+
+    #[test]
+    fn verification_bounds_descriptor_length_by_type() {
+        let descriptor = |source: Value, format: &str, content_length: usize| {
+            serde_json::from_value::<DescriptorWire>(json!({
+                "itemRef":{"libraryId":1,"key":"ITEM0001"},
+                "source":source,
+                "sourceVersion":"v1","format":format,"contentLength":content_length
+            }))
+            .unwrap()
+        };
+
+        for (source, format, limit) in [
+            (
+                json!({"kind":"fulltext","attachmentRef":{"libraryId":1,"key":"FILE0001"}}),
+                "markdown",
+                MAX_MARKDOWN_FULLTEXT_UTF16,
+            ),
+            (
+                json!({"kind":"analysis","artifactType":"citation-analysis","noteRef":{"libraryId":1,"key":"NOTE0001"}}),
+                "text",
+                MAX_ANALYSIS_UTF16,
+            ),
+            (
+                json!({"kind":"metadata","field":"title"}),
+                "text",
+                MAX_LEXICAL_SOURCE_UTF16,
+            ),
+        ] {
+            assert!(descriptor(source.clone(), format, limit).valid());
+            assert!(!descriptor(source, format, limit + 1).valid());
         }
     }
 
@@ -1986,6 +2459,96 @@ mod tests {
 
     struct FakeSources {
         rows: Vec<(Value, String)>,
+    }
+
+    struct PagedEvidenceSources {
+        content: String,
+        analysis: bool,
+        reads: std::sync::atomic::AtomicUsize,
+        ranges: Mutex<Vec<(usize, usize, usize)>>,
+        changed_read: Option<usize>,
+        malformed_second_page: Option<&'static str>,
+    }
+
+    impl EvidenceSourcePort for PagedEvidenceSources {
+        fn list_sources(&self, request: Value) -> Result<Value, String> {
+            let (source, format) = if self.analysis {
+                assert_eq!(request["scanMode"], "retrieval");
+                (
+                    json!({"kind":"analysis","artifactType":"citation-analysis","noteRef":{"libraryId":1,"key":"NOTE0001"}}),
+                    "text",
+                )
+            } else {
+                (
+                    json!({"kind":"fulltext","attachmentRef":{"libraryId":1,"key":"FILE0001"}}),
+                    "markdown",
+                )
+            };
+            Ok(json!({
+                "scope":request["scope"],
+                "descriptors":[{
+                    "itemRef":{"libraryId":1,"key":"ITEM0001"},
+                    "source":source,"sourceVersion":"version-1","format":format,
+                    "contentLength":self.content.encode_utf16().count()
+                }],
+                "issues":[],"hasMore":false,"nextCursor":null
+            }))
+        }
+
+        fn read_source(&self, request: Value) -> Result<Value, String> {
+            let read_number = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let descriptor = &request["descriptor"];
+            let units = self.content.encode_utf16().collect::<Vec<_>>();
+            let (unit, field) = if self.analysis {
+                ("analysis_field", json!("$"))
+            } else {
+                ("paragraph", Value::Null)
+            };
+            let location = if let Some(location) = request.get("location") {
+                assert_eq!(location["unit"], unit);
+                assert_eq!(location["field"], field);
+                let start = location["range"]["start"].as_u64().unwrap() as usize;
+                let requested_end = location["range"]["end"].as_u64().unwrap() as usize;
+                let mut end = requested_end;
+                if end < units.len()
+                    && (0xd800..=0xdbff).contains(&units[end - 1])
+                    && (0xdc00..=0xdfff).contains(&units[end])
+                {
+                    end -= 1;
+                }
+                let content = String::from_utf16(&units[start..end]).unwrap();
+                self.ranges
+                    .lock()
+                    .unwrap()
+                    .push((start, requested_end, end));
+                let mut page = json!({
+                    "outcome":"available","itemRef":descriptor["itemRef"],
+                    "content":content,"format":descriptor["format"],
+                    "source":descriptor["source"],
+                    "sourceVersion":if self.changed_read == Some(read_number) {"version-changed"} else {"version-1"},
+                    "location":{"unit":unit,"field":field,"range":{"start":start,"end":end}}
+                });
+                if read_number == 2 {
+                    match self.malformed_second_page {
+                        Some("range") => page["location"]["range"]["start"] = json!(start + 1),
+                        Some("field") => page["location"]["field"] = json!("/summary"),
+                        Some("note") => page["source"]["noteRef"]["key"] = json!("NOTE0002"),
+                        Some("length") => page["content"] = json!("short"),
+                        _ => {}
+                    }
+                }
+                return Ok(page);
+            } else {
+                json!({"unit":unit,"field":field,
+                    "range":{"start":0,"end":units.len()}})
+            };
+            Ok(json!({
+                "outcome":"available","itemRef":descriptor["itemRef"],
+                "content":self.content,"format":descriptor["format"],
+                "source":descriptor["source"],"sourceVersion":"version-1",
+                "location":location
+            }))
+        }
     }
 
     impl EvidenceSourcePort for FakeSources {
@@ -2013,6 +2576,20 @@ mod tests {
             else {
                 return Ok(json!({"outcome": "source_unavailable"}));
             };
+            let (content, location) = if let Some(location) = request.get("location") {
+                let start = location["range"]["start"].as_u64().unwrap() as usize;
+                let end = location["range"]["end"].as_u64().unwrap() as usize;
+                let units = content.encode_utf16().collect::<Vec<_>>();
+                (
+                    String::from_utf16(&units[start..end]).unwrap(),
+                    location.clone(),
+                )
+            } else {
+                (
+                    content.clone(),
+                    json!({"range":{"start":0,"end":content.encode_utf16().count()}}),
+                )
+            };
             Ok(json!({
                 "outcome": "available",
                 "itemRef": stored["itemRef"].clone(),
@@ -2020,7 +2597,7 @@ mod tests {
                 "format": stored["format"].clone(),
                 "source": stored["source"].clone(),
                 "sourceVersion": stored["sourceVersion"].clone(),
-                "location": {"range": {"start": 0, "end": content.encode_utf16().count()}},
+                "location": location,
             }))
         }
     }
@@ -2329,6 +2906,284 @@ mod tests {
     }
 
     #[test]
+    fn explorer_reads_verified_fragments_and_binds_pages_to_query_and_publication() {
+        let fixture = fixture(
+            "explorer",
+            vec![
+                (descriptor("AAAA", "title", "v1", 5), "alpha".into()),
+                (descriptor("BBBB", "title", "v1", 4), "beta".into()),
+            ],
+        );
+        let app = fixture.application;
+        let browse = json!({"operation":"browse","limit":1});
+        assert_eq!(
+            app.explore(browse.clone(), &checkpoint()).unwrap_err(),
+            "retrieval_index_missing"
+        );
+        app.maintain("build", maintenance(), &checkpoint()).unwrap();
+        let page = app.explore(browse.clone(), &checkpoint()).unwrap();
+        assert_eq!(page["rows"][0]["identity"], "1:AAAA");
+        let mut next = browse;
+        next["cursor"] = page["nextCursor"].clone();
+        next["publication"] = page["publication"].clone();
+        assert_eq!(
+            app.explore(next.clone(), &checkpoint()).unwrap()["rows"][0]["identity"],
+            "1:BBBB"
+        );
+        let fragments =
+            json!({"operation":"fragments","identity":"1:AAAA","publication":page["publication"]});
+        assert_eq!(
+            app.explore(fragments, &checkpoint()).unwrap()["rows"][0]["preview"],
+            "alpha"
+        );
+        let search = app
+            .explore(
+                json!({"operation":"search","target":"paper","query":"needle"}),
+                &checkpoint(),
+            )
+            .unwrap();
+        assert!(
+            search["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["score"].is_number() && row["preview"].is_string())
+        );
+        next["libraryId"] = json!(2);
+        assert_eq!(
+            app.explore(next.clone(), &checkpoint()).unwrap_err(),
+            "basis_mismatch"
+        );
+        next.as_object_mut().unwrap().remove("libraryId");
+        app.maintain("rebuild", maintenance(), &checkpoint())
+            .unwrap();
+        assert_eq!(
+            app.explore(next, &checkpoint()).unwrap_err(),
+            "basis_mismatch"
+        );
+    }
+
+    #[test]
+    fn published_paper_beyond_catalog_budget_respects_current_scope() {
+        struct Paged(FakeSources);
+        impl EvidenceSourcePort for Paged {
+            fn list_sources(&self, r: Value) -> Result<Value, String> {
+                let scope = &r["scope"];
+                let rows: Vec<_> = self
+                    .0
+                    .rows
+                    .iter()
+                    .map(|v| &v.0)
+                    .filter(|d| {
+                        scope["itemRefs"]
+                            .as_array()
+                            .is_none_or(|refs| refs.contains(&d["itemRef"]))
+                            && (d["itemRef"]["key"] != "ZZZZ"
+                                || ["tag", "itemType", "collectionRef"]
+                                    .iter()
+                                    .all(|k| scope.get(k).is_none()))
+                    })
+                    .collect();
+                let start = r["cursor"]
+                    .as_str()
+                    .unwrap_or("0")
+                    .parse::<usize>()
+                    .unwrap();
+                let end = (start + r["limit"].as_u64().unwrap() as usize).min(rows.len());
+                Ok(
+                    json!({"scope":scope,"descriptors":rows[start..end],"issues":[],"hasMore":end<rows.len(),
+                    "nextCursor":(end<rows.len()).then(||end.to_string())}),
+                )
+            }
+            fn read_source(&self, r: Value) -> Result<Value, String> {
+                let mut result = self.0.read_source(r.clone())?;
+                result["location"] = r.get("location").cloned().unwrap_or_else(
+                    || json!({"unit":"field","field":"title","range":{"start":0,"end":5}}),
+                );
+                Ok(result)
+            }
+        }
+        let last = (descriptor("ZZZZ", "title", "v1", 5), "alpha".to_owned());
+        let fixture = fixture("outside-catalog", vec![last.clone()]);
+        fixture
+            .application
+            .maintain("build", maintenance(), &checkpoint())
+            .unwrap();
+        let mut rows = (0..300)
+            .map(|i| {
+                (
+                    descriptor(&format!("K{i:04}"), "title", "v1", 5),
+                    "alpha".to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        rows.push(last);
+        let search =
+            crate::evidence_search::EvidenceSearchApplication::new(Arc::new(Paged(FakeSources {
+                rows,
+            })))
+            .with_retrieval(Arc::new(fixture.application));
+        for library in [false, true] {
+            for filter in [
+                json!({}),
+                json!({"tag":"filtered"}),
+                json!({"itemType":"book"}),
+                json!({"collectionRef":{"libraryId":1,"key":"CCCC"}}),
+                json!({"itemRefs":[{"libraryId":1,"key":"K0000"}]}),
+            ] {
+                let mut input =
+                    json!({"query":"needle","libraryIds":[1],"sourceKinds":["metadata"]});
+                input
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(filter.as_object().unwrap().clone());
+                let result = if library {
+                    search
+                        .search_library_items_with_retrieval(input, &checkpoint())
+                        .unwrap()["result"]
+                        .clone()
+                } else {
+                    search.search(input, &checkpoint()).unwrap()
+                };
+                if filter == json!({}) {
+                    assert_eq!(result["method"], "vector", "{result}");
+                    assert_eq!(result["results"][0]["itemRef"]["key"], "ZZZZ");
+                    assert_eq!(result["status"], "limited");
+                    assert_eq!(result["coverage"]["vector"]["status"], "complete");
+                } else {
+                    assert_eq!(result["results"], json!([]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn library_vector_query_starts_during_a_slow_lexical_scan() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::{self, Receiver, Sender};
+
+        struct SlowSources {
+            sources: FakeSources,
+            query_started: Mutex<Receiver<()>>,
+            lexical_finished: Arc<AtomicBool>,
+        }
+        impl EvidenceSourcePort for SlowSources {
+            fn list_sources(&self, request: Value) -> Result<Value, String> {
+                self.sources.list_sources(request)
+            }
+            fn read_source(&self, request: Value) -> Result<Value, String> {
+                if request.get("location").is_none()
+                    && !self.lexical_finished.load(Ordering::SeqCst)
+                {
+                    let _ = self
+                        .query_started
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(std::time::Duration::from_secs(1));
+                    self.lexical_finished.store(true, Ordering::SeqCst);
+                }
+                let mut read = self.sources.read_source(request.clone())?;
+                if let Some(location) = request.get("location") {
+                    read["location"] = location.clone();
+                }
+                Ok(read)
+            }
+        }
+        struct Encoder {
+            query_started: Sender<()>,
+            lexical_finished: Arc<AtomicBool>,
+        }
+        impl RetrievalEmbeddingPort for Encoder {
+            fn describe(&self) -> Result<Value, String> {
+                FakeEmbeddings.describe()
+            }
+            fn encode(&self, request: Value) -> Result<Value, String> {
+                if self.lexical_finished.load(Ordering::SeqCst) {
+                    return Err("operation_timeout".into());
+                }
+                let _ = self.query_started.send(());
+                FakeEmbeddings.encode(request)
+            }
+        }
+
+        let rows = vec![(descriptor("AAAA", "title", "v1", 5), "alpha".into())];
+        let mut fixture = fixture("independent-search-lanes", rows.clone());
+        fixture
+            .application
+            .build(maintenance(), RetrievalBuildMode::Full, &checkpoint())
+            .unwrap();
+        let lexical_finished = Arc::new(AtomicBool::new(false));
+        let (started_tx, started_rx) = mpsc::channel();
+        fixture.application.embeddings = Arc::new(Encoder {
+            query_started: started_tx,
+            lexical_finished: lexical_finished.clone(),
+        });
+        let search =
+            crate::evidence_search::EvidenceSearchApplication::new(Arc::new(SlowSources {
+                sources: FakeSources { rows },
+                query_started: Mutex::new(started_rx),
+                lexical_finished,
+            }))
+            .with_retrieval(Arc::new(fixture.application));
+        let execution = search
+            .search_library_items_with_retrieval(
+                json!({"query":"alpha","libraryIds":[1]}),
+                &checkpoint(),
+            )
+            .unwrap();
+        assert_eq!(execution["result"]["method"], "hybrid", "{execution}");
+    }
+
+    #[test]
+    fn semantic_evidence_retains_verified_hits_on_source_timeout() {
+        struct TimeoutAfterFirst {
+            sources: FakeSources,
+            reads: std::sync::atomic::AtomicUsize,
+        }
+        impl EvidenceSourcePort for TimeoutAfterFirst {
+            fn list_sources(&self, request: Value) -> Result<Value, String> {
+                self.sources.list_sources(request)
+            }
+            fn read_source(&self, request: Value) -> Result<Value, String> {
+                if self
+                    .reads
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    > 0
+                {
+                    return Err("operation_timeout".into());
+                }
+                let mut read = self.sources.read_source(request.clone())?;
+                read["location"] = request["location"].clone();
+                Ok(read)
+            }
+        }
+
+        let rows = vec![
+            (descriptor("AAAA", "title", "v1", 5), "alpha".into()),
+            (descriptor("BBBB", "title", "v1", 4), "beta".into()),
+        ];
+        let mut fixture = fixture("partial-semantic-evidence", rows.clone());
+        fixture
+            .application
+            .build(maintenance(), RetrievalBuildMode::Full, &checkpoint())
+            .unwrap();
+        fixture.application.sources = Arc::new(TimeoutAfterFirst {
+            sources: FakeSources { rows },
+            reads: Default::default(),
+        });
+        let result = fixture
+            .application
+            .search_semantic_evidence(
+                json!({"query":"alpha","libraryIds":[1],"limit":2}),
+                &checkpoint(),
+            )
+            .unwrap();
+        assert_eq!(result["coverage"]["vector"], "limited");
+        assert_eq!(result["results"].as_array().unwrap().len(), 1);
+        assert_eq!(result["issues"], json!(["source_verification_timeout"]));
+    }
+
+    #[test]
     fn enhancement_timeout_preserves_lexical_results_but_cancellation_propagates() {
         use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -2379,8 +3234,11 @@ mod tests {
                 let evidence =
                     crate::evidence_search::EvidenceSearchApplication::new(Arc::new(SearchSources))
                         .with_retrieval(Arc::new(fixture.application));
+                let vector_thread = std::thread::current().id();
                 let checkpoint = || {
-                    if stopped.load(Ordering::SeqCst) {
+                    if std::thread::current().id() == vector_thread
+                        && stopped.load(Ordering::SeqCst)
+                    {
                         Err(code.to_owned())
                     } else {
                         Ok(())
@@ -2593,6 +3451,555 @@ mod tests {
         assert_eq!(scored.results.len(), 2);
         assert_eq!(scored.results[0].item_ref.as_ref().unwrap().key, "AAAA");
         assert!(scored.results[0].score >= scored.results[1].score);
+        let explore = |request| fixture.application.explore(request, &checkpoint()).unwrap();
+        let found = explore(json!({"operation":"search","target":"paper","query":"alpha"}));
+        assert_eq!(found["rows"][0]["preview"], "alpha");
+        let first = explore(json!({"operation":"browse","limit":1}));
+        assert_eq!(first["rows"][0]["identity"], "1:AAAA");
+        let second = explore(
+            json!({"operation":"browse","limit":1,"publication":first["publication"],"cursor":first["nextCursor"]}),
+        );
+        assert_eq!(second["rows"][0]["identity"], "1:BBBB");
+        let fragments = explore(
+            json!({"operation":"fragments","identity":"1:AAAA","publication":first["publication"]}),
+        );
+        assert_eq!(fragments["rows"][0]["preview"], "alpha");
+    }
+
+    #[test]
+    fn semantic_evidence_cites_verified_content_and_rejects_old_publications() {
+        let text = "Original evidence 😀";
+        let source = descriptor("AAAA", "title", "v1", text.encode_utf16().count());
+        let fixture = fixture("semantic-evidence", vec![(source, text.to_owned())]);
+        let application = &fixture.application;
+        let request = json!({"query":"evidence","libraryIds":[1]});
+        let search = || {
+            application
+                .search_semantic_evidence(request.clone(), &checkpoint())
+                .unwrap()
+        };
+        assert_eq!(search()["status"], "unavailable");
+
+        application
+            .maintain("build", maintenance(), &checkpoint())
+            .unwrap();
+        let answer = search();
+        assert_eq!(answer["status"], "completed");
+        let hit = &answer["results"][0];
+        assert_eq!(hit["content"], text);
+        assert_eq!(hit["itemRef"]["key"], "AAAA");
+        assert_eq!(hit["location"]["range"]["end"], text.encode_utf16().count());
+        let context = || {
+            application
+                .read_semantic_context(json!({"evidenceRef":hit["evidenceRef"]}), &checkpoint())
+                .unwrap()
+        };
+        assert_eq!(context()["results"][0]["content"], text);
+
+        application
+            .maintain("rebuild", maintenance(), &checkpoint())
+            .unwrap();
+        assert_eq!(context()["status"], "unavailable");
+        assert_eq!(context()["issues"][0], "basis_mismatch");
+    }
+
+    #[test]
+    fn semantic_context_returns_adjacent_ranges_without_query_encoding() {
+        let text = format!(
+            "{}{}{}",
+            "a".repeat(2048),
+            "b".repeat(2048),
+            "c".repeat(2048)
+        );
+        let source = descriptor("AAAA", "abstract", "v1", text.len());
+        let mut fixture = fixture("semantic-neighbors", vec![(source, text)]);
+        let app = &mut fixture.application;
+        app.maintain("build", maintenance(), &checkpoint()).unwrap();
+        let hit = &app
+            .search_semantic_evidence(json!({"query":"bbbbbb","libraryIds":[1]}), &checkpoint())
+            .unwrap()["results"][0];
+        assert_eq!(hit["location"]["range"]["start"], 2048);
+        let reference = hit["evidenceRef"].clone();
+
+        struct Offline;
+        impl RetrievalEmbeddingPort for Offline {
+            fn describe(&self) -> Result<Value, String> {
+                Ok(json!({"enabled":false}))
+            }
+            fn encode(&self, _: Value) -> Result<Value, String> {
+                panic!("reading stored context must not encode")
+            }
+        }
+        app.embeddings = Arc::new(Offline);
+        let context = app
+            .read_semantic_context(json!({"evidenceRef": reference}), &checkpoint())
+            .unwrap();
+        let rows = context["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row["location"]["range"]["start"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [0, 2048, 4096]
+        );
+        assert_eq!(rows[1]["match"], true);
+        for (index, expected) in [(0, [0, 2048]), (2, [2048, 4096])] {
+            let boundary = app
+                .read_semantic_context(
+                    json!({"evidenceRef":rows[index]["evidenceRef"]}),
+                    &checkpoint(),
+                )
+                .unwrap();
+            let adjacent = boundary["results"].as_array().unwrap();
+            assert_eq!(
+                adjacent
+                    .iter()
+                    .map(|row| row["location"]["range"]["start"].as_u64().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(
+                adjacent.iter().filter(|row| row["match"] == true).count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_search_reports_stale_vector_groups_without_a_result_cap() {
+        let rows = vec![
+            (descriptor("AAAA", "title", "v1", 5), "alpha".to_owned()),
+            (descriptor("BBBB", "title", "v1", 4), "beta".to_owned()),
+        ];
+        let fixture = fixture("mixed-stale-coverage", rows.clone());
+        let app = fixture.application;
+        app.build(maintenance(), RetrievalBuildMode::Full, &checkpoint())
+            .unwrap();
+        let scored = app.query(json!({"query":"alpha"})).unwrap();
+        app.suspend_group(&scored.publication, &scored.results[0].group_id)
+            .unwrap();
+        let search =
+            crate::evidence_search::EvidenceSearchApplication::new(Arc::new(FakeSources { rows }))
+                .with_retrieval(Arc::new(app));
+        let request = json!({"query":"beta","libraryIds":[1]});
+        let passage = search.search(request.clone(), &checkpoint()).unwrap();
+        let library = search
+            .search_library_items_with_retrieval(request, &checkpoint())
+            .unwrap();
+        for result in [&passage, &library["result"]] {
+            assert_eq!(result["status"], "limited");
+            assert_eq!(result["total"], Value::Null);
+            assert_eq!(result["coverage"]["vector"]["status"], "limited");
+            let issues = result["issues"].as_array().unwrap();
+            assert!(issues.iter().any(|issue| issue["code"] == "source_changed"));
+            assert!(
+                !issues
+                    .iter()
+                    .any(|issue| issue["code"] == "result_budget_exhausted")
+            );
+        }
+    }
+
+    #[test]
+    fn explorer_fills_page_after_stale_hit_and_identifies_empty_target() {
+        let source = |key, title: &str| {
+            (
+                descriptor(key, "title", "v1", title.encode_utf16().count()),
+                title.to_owned(),
+            )
+        };
+        let valid = source("BBBB", "隧道衬砌台车设计");
+        let mut fixture = fixture(
+            "verified-search",
+            vec![source("AAAA", "隧道衬砌台车"), valid.clone()],
+        );
+        fixture
+            .application
+            .build(maintenance(), RetrievalBuildMode::Full, &checkpoint())
+            .unwrap();
+        fixture.application.sources = Arc::new(FakeSources { rows: vec![valid] });
+        let search = |target| {
+            fixture
+                .application
+                .explore(
+                    json!({"operation":"search","target":target,"query":"隧道衬砌台车","limit":1}),
+                    &checkpoint(),
+                )
+                .unwrap()
+        };
+        let paper = search("paper");
+        assert_eq!(paper["rows"][0]["identity"], "1:BBBB");
+        assert_eq!(paper["rows"][0]["preview"], "隧道衬砌台车设计");
+        assert!(
+            paper["issues"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("source_unavailable"))
+        );
+        assert_eq!(search("topic")["issues"], json!(["retrieval_target_empty"]));
+    }
+
+    #[test]
+    fn explorer_distinguishes_missing_fragments_from_empty_scope() {
+        let fixture = fixture(
+            "missing-fragments",
+            vec![(descriptor("AAAA", "title", "v1", 1), " ".into())],
+        );
+        fixture
+            .application
+            .maintain("build", maintenance(), &checkpoint())
+            .unwrap();
+        let page = fixture
+            .application
+            .explore(
+                json!({"operation":"search","target":"paper","query":"title"}),
+                &checkpoint(),
+            )
+            .unwrap();
+        assert_eq!(page["rows"], json!([]));
+        assert_eq!(page["issues"], json!(["retrieval_no_scorable_fragments"]));
+        assert_eq!(page["limited"], true);
+    }
+
+    #[test]
+    fn updating_with_equivalent_reordered_scope_reuses_publication() {
+        let fixture = fixture("scope-set", vec![]);
+        let mut request = maintenance();
+        request["scope"]["libraryIds"] = json!([1, 2]);
+        request["scope"]["sourceKinds"] = json!(["metadata", "analysis"]);
+        fixture
+            .application
+            .build(request.clone(), RetrievalBuildMode::Full, &checkpoint())
+            .unwrap();
+        request["scope"]["libraryIds"] = json!([2, 1]);
+        request["scope"]["sourceKinds"] = json!(["analysis", "metadata"]);
+        let result = fixture
+            .application
+            .update(request.clone(), &checkpoint())
+            .unwrap();
+        assert_eq!(result["status"], "unchanged");
+        request["scope"]["libraryIds"] = json!([2]);
+        assert_eq!(
+            fixture
+                .application
+                .update(request, &checkpoint())
+                .unwrap_err(),
+            "retrieval_scope_mismatch"
+        );
+    }
+
+    #[test]
+    fn topic_only_scope_can_be_published_and_reused() {
+        let fixture = fixture("topic-only-scope", vec![]);
+        let request = json!({
+            "identity":identity(4),
+            "scope":{"libraryIds":[],"sourceKinds":[],"includeTopics":true}
+        });
+
+        assert_eq!(
+            fixture
+                .application
+                .build(request.clone(), RetrievalBuildMode::Full, &checkpoint())
+                .unwrap()["status"],
+            "promoted"
+        );
+        assert_eq!(
+            fixture.application.state().unwrap()["activeScope"],
+            request["scope"]
+        );
+        assert_eq!(
+            fixture.application.update(request, &checkpoint()).unwrap()["status"],
+            "unchanged"
+        );
+    }
+
+    #[test]
+    fn topic_only_scope_with_libraries_does_not_enumerate_evidence_sources() {
+        struct ListingCounter(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl EvidenceSourcePort for ListingCounter {
+            fn list_sources(&self, request: Value) -> Result<Value, String> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({
+                    "scope":request["scope"],"descriptors":[],"issues":[],
+                    "hasMore":false,"nextCursor":null
+                }))
+            }
+
+            fn read_source(&self, _request: Value) -> Result<Value, String> {
+                unreachable!()
+            }
+        }
+
+        let mut fixture = fixture("topic-only-no-evidence", vec![]);
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        fixture.application.sources = std::sync::Arc::new(ListingCounter(calls.clone()));
+        let request = json!({
+            "identity":identity(4),
+            "scope":{"libraryIds":[1],"sourceKinds":[],"includeTopics":true}
+        });
+
+        fixture
+            .application
+            .build(request, RetrievalBuildMode::Full, &checkpoint())
+            .unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn long_markdown_is_read_in_contiguous_bounded_pages_before_publication() {
+        let content = format!("{}😀{}", "x".repeat(65_535), "x".repeat(196_609));
+        let source = std::sync::Arc::new(PagedEvidenceSources {
+            content: content.clone(),
+            analysis: false,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            ranges: Mutex::new(Vec::new()),
+            changed_read: None,
+            malformed_second_page: None,
+        });
+        let mut fixture = fixture("paged-markdown", vec![]);
+        fixture.application.sources = source.clone();
+        let request = json!({
+            "identity":identity(4),
+            "scope":{"libraryIds":[1],"sourceKinds":["fulltext"],"includeTopics":false}
+        });
+
+        assert_eq!(
+            fixture
+                .application
+                .build(request, RetrievalBuildMode::Full, &checkpoint())
+                .unwrap()["status"],
+            "promoted"
+        );
+        assert_eq!(fixture.application.state().unwrap()["status"], "ready");
+        let ranges = source.ranges.lock().unwrap();
+        assert!(ranges.len() >= 8);
+        let page_count = ranges
+            .iter()
+            .position(|(_, _, end)| *end == content.encode_utf16().count())
+            .unwrap()
+            + 1;
+        for pass in ranges.chunks(page_count) {
+            assert_eq!(pass.first().unwrap().0, 0);
+            assert_eq!(pass.last().unwrap().2, content.encode_utf16().count());
+            for (index, (start, requested_end, end)) in pass.iter().enumerate() {
+                assert!(requested_end - start <= 65_536);
+                assert!(*end > *start && *end <= *requested_end);
+                if index > 0 {
+                    assert_eq!(*start, pass[index - 1].2);
+                }
+            }
+        }
+        assert_eq!(ranges[0].1 - ranges[0].2, 1);
+        assert!(
+            ranges[0..page_count]
+                .iter()
+                .any(|(start, _, _)| *start == 65_535)
+        );
+
+        drop(ranges);
+        source.ranges.lock().unwrap().clear();
+        source.reads.store(0, std::sync::atomic::Ordering::SeqCst);
+        let publication = fixture.application.state().unwrap()["activePublicationId"].clone();
+        let preview = fixture
+            .application
+            .explore(
+                json!({"operation":"fragments","identity":"1:ITEM0001","publication":publication,"limit":1}),
+                &checkpoint(),
+            )
+            .unwrap();
+        assert_eq!(preview["rows"].as_array().unwrap().len(), 1);
+        let ranges = source.ranges.lock().unwrap();
+        assert_eq!(ranges.len(), 1);
+        assert!(ranges[0].1 - ranges[0].0 <= RETRIEVAL_MAX_FRAGMENT_UTF16);
+        assert_eq!(source.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn long_analysis_is_read_in_bounded_pages_and_verifies_high_offset_hits() {
+        let content = format!(
+            "{{\"summary\":\"{}😀{}{}\"}}",
+            "x".repeat(65_523),
+            "x".repeat(652_000),
+            "y".repeat(4_096)
+        );
+        let total = content.encode_utf16().count();
+        assert!(total >= 721_621);
+        let source = Arc::new(PagedEvidenceSources {
+            content,
+            analysis: true,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            ranges: Mutex::new(Vec::new()),
+            changed_read: None,
+            malformed_second_page: None,
+        });
+        let mut fixture = fixture("paged-analysis", vec![]);
+        fixture.application.sources = source.clone();
+        let mut request = maintenance();
+        request["scope"]["sourceKinds"] = json!(["analysis"]);
+        assert_eq!(
+            fixture
+                .application
+                .build(request, RetrievalBuildMode::Full, &checkpoint())
+                .unwrap()["status"],
+            "promoted"
+        );
+        let ranges = source.ranges.lock().unwrap();
+        let first = ranges.iter().take_while(|(_, _, end)| *end < total).count();
+        assert_eq!(ranges[0], (0, 65_536, 65_535));
+        assert_eq!(ranges[first].2, total);
+        for pair in ranges[..=first].windows(2) {
+            assert_eq!(pair[0].2, pair[1].0);
+            assert!(pair[1].1 - pair[1].0 <= 65_536);
+        }
+        drop(ranges);
+        let result = fixture
+            .application
+            .explore(
+                json!({"operation":"search","target":"paper","query":"yyyyyyyy"}),
+                &checkpoint(),
+            )
+            .unwrap();
+        let hit = &result["rows"][0];
+        assert_eq!(hit["sourceKind"], "analysis");
+        assert_eq!(hit["itemRef"], json!({"libraryId":1,"key":"ITEM0001"}));
+        assert!(hit["start"].as_u64().unwrap() > 262_144);
+        assert!(hit["preview"].as_str().unwrap().contains("yyyyyyyy"));
+    }
+
+    #[test]
+    fn unverified_analysis_pages_keep_the_previous_publication_paused() {
+        for failure in ["version", "range", "field", "note", "length"] {
+            let mut fixture = fixture(
+                failure,
+                vec![(descriptor("AAAA", "title", "v1", 5), "alpha".into())],
+            );
+            let publish_id = || {
+                fixture.application.repository.with_reader(|repo| {
+                    Ok(repo.get_retrieval_state()?.unwrap().active_publication_id)
+                })
+            };
+            fixture
+                .application
+                .build(maintenance(), RetrievalBuildMode::Full, &checkpoint())
+                .unwrap();
+            let previous = publish_id().unwrap();
+            assert!(!previous.is_empty());
+            fixture.application.sources = Arc::new(PagedEvidenceSources {
+                content: "x".repeat(262_145),
+                analysis: true,
+                reads: std::sync::atomic::AtomicUsize::new(0),
+                ranges: Mutex::new(Vec::new()),
+                changed_read: (failure == "version").then_some(2),
+                malformed_second_page: Some(failure),
+            });
+            let mut request = maintenance();
+            request["scope"]["sourceKinds"] = json!(["analysis"]);
+            assert_eq!(
+                fixture
+                    .application
+                    .build(request, RetrievalBuildMode::Full, &checkpoint())
+                    .unwrap_err(),
+                "source_changed",
+                "{failure}"
+            );
+            assert_eq!(fixture.application.state().unwrap()["status"], "paused");
+            assert_eq!(
+                fixture
+                    .application
+                    .repository
+                    .with_reader(|repo| {
+                        Ok(repo.get_retrieval_state()?.unwrap().active_publication_id)
+                    })
+                    .unwrap(),
+                previous
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_at_or_below_262144_utf16_keeps_whole_source_read() {
+        let source = std::sync::Arc::new(PagedEvidenceSources {
+            content: "x".repeat(65_537),
+            analysis: false,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            ranges: Mutex::new(Vec::new()),
+            changed_read: None,
+            malformed_second_page: None,
+        });
+        let mut fixture = fixture("markdown-whole-read-boundary", vec![]);
+        fixture.application.sources = source.clone();
+        let request = json!({
+            "identity":identity(4),
+            "scope":{"libraryIds":[1],"sourceKinds":["fulltext"],"includeTopics":false}
+        });
+
+        assert_eq!(
+            fixture
+                .application
+                .build(request, RetrievalBuildMode::Full, &checkpoint())
+                .unwrap()["status"],
+            "promoted"
+        );
+        assert_eq!(source.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(source.ranges.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn long_markdown_page_version_change_never_publishes_partial_fragments() {
+        let content = "x".repeat(262_146);
+        let source = std::sync::Arc::new(PagedEvidenceSources {
+            content,
+            analysis: false,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            ranges: Mutex::new(Vec::new()),
+            changed_read: Some(2),
+            malformed_second_page: None,
+        });
+        let mut fixture = fixture("paged-markdown-changed", vec![]);
+        fixture.application.sources = source;
+        let request = json!({
+            "identity":identity(4),
+            "scope":{"libraryIds":[1],"sourceKinds":["fulltext"],"includeTopics":false}
+        });
+
+        assert_eq!(
+            fixture
+                .application
+                .build(request, RetrievalBuildMode::Full, &checkpoint())
+                .unwrap_err(),
+            "source_changed"
+        );
+        let state = fixture.application.state().unwrap();
+        assert_eq!(state["status"], "paused");
+        assert_eq!(state["publication"], Value::Null);
+    }
+
+    #[test]
+    fn long_markdown_over_eight_million_utf16_units_is_rejected_before_reading() {
+        let source = std::sync::Arc::new(PagedEvidenceSources {
+            content: String::new(),
+            analysis: false,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            ranges: Mutex::new(Vec::new()),
+            changed_read: None,
+            malformed_second_page: None,
+        });
+        let mut fixture = fixture("paged-markdown-over-limit", vec![]);
+        fixture.application.sources = source.clone();
+        let mut request = json!({
+            "identity":identity(4),
+            "scope":{"libraryIds":[1],"sourceKinds":["fulltext"],"includeTopics":false}
+        });
+        request["scope"]["sourceKinds"] = json!(["metadata"]);
+        let mut descriptor = descriptor("ITEM0001", "title", "v1", 1);
+        descriptor["format"] = json!("markdown");
+        descriptor["source"] =
+            json!({"kind":"fulltext","attachmentRef":{"libraryId":1,"key":"FILE0001"}});
+        descriptor["contentLength"] = json!(MAX_MARKDOWN_FULLTEXT_UTF16 + 1);
+
+        // The invalid descriptor is rejected by the same admission validator used before any read.
+        assert!(!parse_request::<DescriptorWire>(descriptor).unwrap().valid());
+        assert_eq!(source.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -2604,7 +4011,7 @@ mod tests {
                 .application
                 .query(json!({"query": "alpha"}))
                 .unwrap_err(),
-            "retrieval_unavailable"
+            "retrieval_index_missing"
         );
         assert_eq!(
             fixture.application.state().unwrap()["status"],
@@ -2644,6 +4051,18 @@ mod tests {
                 .unwrap()
                 .results
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn query_length_bound_counts_unicode_code_points() {
+        let request = |query: String| {
+            parse_request::<QueryRequest>(json!({ "query": query })).expect("query request")
+        };
+        assert_eq!(request("\u{20000}".repeat(4_096)).validate(), Ok(()));
+        assert_eq!(
+            request("\u{20000}".repeat(4_097)).validate(),
+            Err("invalid_request".into())
         );
     }
 

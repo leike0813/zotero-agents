@@ -36,7 +36,10 @@ import {
 import protocolRegistry from "../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/registry.json" with { type: "json" };
 import productionOperations from "../../packages/synthesis-contracts/contract-set/synthesis-production-client-v1/operations.json" with { type: "json" };
 import reverseHostSchema from "../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/reverse-host.schema.json" with { type: "json" };
-import { synthesisProductionOperationPolicy } from "../../src/modules/synthesis/production/synthesisProductionRpcPolicy";
+import {
+  SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
+  synthesisProductionOperationPolicy,
+} from "../../src/modules/synthesis/production/synthesisProductionRpcPolicy";
 import {
   buildSynthesisCitationGraphBuildTransferManifest,
   buildSynthesisCitationGraphBuildTransferPage,
@@ -63,13 +66,21 @@ import {
   createSynthesisHostRunWorkspaceMaterializationPort,
 } from "../../src/modules/synthesis/exportDeliveryAdapter";
 import { createSyntheticSynthesisProductionRouteDataset } from "../fixtures/synthesisSyntheticDatasets";
-import { buildTestSynthesisHostItemSummary } from "../helpers/synthesisHostReadPort";
+import {
+  buildTestSynthesisHostItemSummary,
+  createTestSynthesisHostReadPort,
+} from "../helpers/synthesisHostReadPort";
+import { createSynthesisReverseHostBroker } from "../../src/modules/synthesis/reverseHost/synthesisReverseHostBroker";
+import { createScopedSynthesisReverseHostHandlers } from "../../src/modules/synthesis/reverseHost/synthesisReverseHostHandlers";
+import { createSynthesisProductionOwner } from "../../src/modules/synthesis/production/synthesisProductionOwner";
+import type { SynthesisSidecarSupervisorSnapshot } from "../../src/modules/synthesis/sidecar/synthesisSidecarRuntimeSupervisor";
 import {
   SYNTHESIS_PRODUCTION_ROUTE_CLIENT_TOKEN as CLIENT_TOKEN,
   buildTestSynthesisLibrarySnapshotPage,
   SYNTHESIS_PRODUCTION_ROUTE_EXECUTABLE as EXECUTABLE,
   callSynthesisProductionRoute as call,
   captureSynthesisProductionRouteDurableState as captureDurableState,
+  isSynthesisProductionRouteReadTimeout,
   startSynthesisProductionRouteHarness,
   startSynthesisProductionRouteSidecar as start,
   stopSynthesisProductionRouteSidecar as stop,
@@ -694,8 +705,18 @@ describe("Synthesis Rust production client route", function () {
     const seeds = new Map<string, boolean>();
     let verified = 0;
     let accepted = 0;
-    const observe = async (capability: string, value: unknown) =>
-      (await call(harness.port, capability, value)).body;
+    const observe = async (capability: string, value: unknown) => {
+      const response = await call(harness.port, capability, value);
+      // A read timeout with no request ID is issued before dispatch.
+      const observed = isSynthesisProductionRouteReadTimeout(
+        response.status,
+        response.body,
+      )
+        ? await call(harness.port, capability, value)
+        : response;
+      assert.notEqual(observed.status, 408, `${capability}: request not read`);
+      return observed.body;
+    };
     const isRejection = (capability: string, result: Record<string, any>) =>
       (result.ok === false && result.error?.code === "invalid_request") ||
       (capability === "client.resolveResolver" &&
@@ -923,6 +944,7 @@ describe("Synthesis Rust production client route", function () {
       ]);
       assert.deepEqual(expected.coverage, {
         kind: "topic",
+        vector: { status: "unavailable", reason: "embedding_disabled" },
         sections: [{ section: "comparison_matrix", status: "complete" }],
       });
       assert.isFalse(
@@ -1095,7 +1117,7 @@ describe("Synthesis Rust production client route", function () {
     assert.lengthOf(TOPIC_WORKBENCH_OPERATIONS, 21);
     assert.deepEqual(inspectSynthesisTopicWorkbenchSurfaceParity(), {
       ok: true,
-      operations: 28,
+      operations: 31,
       observables: 21,
       errors: [],
     });
@@ -1821,11 +1843,20 @@ describe("Synthesis Rust production client route", function () {
             entry.id,
           );
         } else {
-          assert.deepInclude(
-            response.body.data,
-            entry.expected.projection,
-            entry.id,
-          );
+          const projection =
+            entry.operation === "client.searchTopics"
+              ? {
+                  ...entry.expected.projection,
+                  coverage: {
+                    ...(entry.expected.projection.coverage as object),
+                    vector: {
+                      status: "unavailable",
+                      reason: "embedding_disabled",
+                    },
+                  },
+                }
+              : entry.expected.projection;
+          assert.deepInclude(response.body.data, projection, entry.id);
         }
         assert.deepEqual(captureDurableState(root), before, entry.id);
         observed.push(entry.id);
@@ -2144,6 +2175,216 @@ describe("Synthesis Rust production client route", function () {
       );
     } finally {
       await harness.stop();
+    }
+  });
+
+  it("delivers artifacts through production Reverse Host composition after instance replacement", async function () {
+    this.timeout(30_000);
+    const markdown =
+      "# Synthetic recovery export\n\nDelivered through native content transfer.";
+    let connection: ReturnType<
+      Awaited<
+        ReturnType<typeof startSynthesisProductionRouteHarness>
+      >["getReadyConnection"]
+    > | null = null;
+    let bound: string | null = null;
+    let failTransfer = false;
+    let snapshot: SynthesisSidecarSupervisorSnapshot = {
+      status: "ready",
+      recoveryState: "none",
+      restartCount: 0,
+    };
+    const subscribers = new Set<
+      (value: SynthesisSidecarSupervisorSnapshot) => void
+    >();
+    const publish = (value: SynthesisSidecarSupervisorSnapshot) => {
+      snapshot = value;
+      for (const subscriber of subscribers) subscriber(value);
+    };
+    let root = "";
+    const handlers = createScopedSynthesisReverseHostHandlers({
+      libraryId: 1,
+      hostReadPort: createTestSynthesisHostReadPort([
+        {
+          libraryId: 1,
+          itemKey: "RECOVER1",
+          title: "Synthetic recovery export",
+          year: "2026",
+          itemType: "journalArticle",
+          notes: [
+            {
+              key: "RECNOTE1",
+              title: "Digest",
+              updatedAt: "2026-01-01T00:00:00Z",
+              noteKind: "digest",
+              payload: { markdown },
+              issue: null,
+            },
+          ],
+        },
+      ]),
+      exportDeliveryPort: {} as never,
+      runWorkspaceMaterializationPort: {
+        materialize: (request) =>
+          createSynthesisHostRunWorkspaceMaterializationPort({
+            runtimeRoot: root,
+          }).materialize(request),
+      },
+      representativeImagePort: {} as never,
+      relatedItemsEffectPort: {} as never,
+      stagedTagBindingPort: {} as never,
+      tagEffectPort: {} as never,
+      webDavPort: {
+        describe: async () => SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION,
+      } as never,
+      exportTransfer: {
+        getConnection: () =>
+          connection
+            ? {
+                baseUrl: `http://127.0.0.1:${connection.discovery.port}`,
+                profileId: connection.discovery.profileId,
+                clientToken: connection.clientToken,
+                serviceInstanceId: connection.discovery.serviceInstanceId,
+              }
+            : null,
+        rpcClient: createSynthesisSidecarRpcClient({
+          transportErrors: SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
+          fetch: async (input, init) => {
+            if (failTransfer) throw new Error("private transfer failure");
+            return fetch(input, init);
+          },
+        }),
+      },
+    });
+    const broker = createSynthesisReverseHostBroker({
+      profileId: "1".repeat(64),
+      serviceInstanceId: () => bound,
+      authorizationToken: "9".repeat(64),
+      now: Date.now,
+      isHostConnected: () => true,
+      authorizeCapability: () => true,
+      allowUnboundServiceInstance: true,
+      handlers,
+    });
+    const first = await startSynthesisProductionRouteHarness({
+      id: "export-first",
+      reverseHostBroker: broker,
+    });
+    root = first.root;
+    connection = first.getReadyConnection();
+    const owner = createSynthesisProductionOwner({
+      createReverseHostEndpoint: () => ({
+        start: () => ({
+          host: "127.0.0.1",
+          port: 1,
+          authorizationToken: "9".repeat(64),
+        }),
+        bindServiceInstance: (value) => {
+          bound = value;
+        },
+        stop() {},
+      }),
+      startProductionSupervisor: () => ({
+        subscribe: (subscriber) => {
+          subscribers.add(subscriber);
+          return () => subscribers.delete(subscriber);
+        },
+        getSnapshot: () => snapshot,
+        getReadyConnection: () => connection,
+        getDiagnosticEvidence: () => ({ stdoutTail: "", stderrTail: "" }),
+        recover() {},
+      }),
+      stopProductionSupervisor: async () => {},
+      invalidateClient() {},
+    });
+    const composition = createNativeSynthesisClientComposition({
+      getReadyConnection: () => connection,
+    });
+    let second: typeof first | undefined;
+    const exportAndRead = async (suffix: string) => {
+      const runRoot = path.join(
+        root,
+        "runtime/acp/skill-runs",
+        `acp-skill-${suffix}`,
+      );
+      const result = await composition.client.artifacts.exportFiltered(
+        {
+          paper_refs: ["1:RECOVER1"],
+          artifact_types: ["digest"],
+          run_root: runRoot,
+        },
+        { mode: "local" },
+      );
+      assert.deepEqual(result.paper_refs, ["1:RECOVER1"]);
+      assert.equal(result.artifact_statuses[0]?.status, "available");
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(runRoot, result.manifest_file), "utf8"),
+      );
+      assert.deepEqual(manifest.paper_refs, ["1:RECOVER1"]);
+      const [artifact] = manifest.papers[0].artifacts;
+      const content = fs.readFileSync(
+        path.join(runRoot, artifact.content_file),
+        "utf8",
+      );
+      assert.include(content, "Delivered through native content transfer.");
+      assert.equal(
+        artifact.content_hash,
+        `sha256:${crypto.createHash("sha256").update(content).digest("hex")}`,
+      );
+    };
+    try {
+      const initial = await owner.start();
+      await exportAndRead("before-recovery");
+      await first.stopProcess();
+      connection = null;
+      publish({
+        status: "unavailable",
+        recoveryState: "scheduled",
+        restartCount: 1,
+      });
+      second = await startSynthesisProductionRouteHarness({
+        id: "export-replacement",
+        root,
+        reverseHostBroker: broker,
+      });
+      connection = second.getReadyConnection();
+      publish({ status: "ready", recoveryState: "none", restartCount: 1 });
+      assert.notEqual(
+        connection.discovery.serviceInstanceId,
+        initial.discovery.serviceInstanceId,
+      );
+      assert.equal(await owner.whenReady(), connection);
+      await exportAndRead("after-recovery");
+      failTransfer = true;
+      const failedRoot = path.join(
+        root,
+        "runtime/acp/skill-runs/acp-skill-failed-transfer",
+      );
+      const [failure] = await Promise.allSettled([
+        composition.client.artifacts.exportFiltered(
+          {
+            paper_refs: ["1:RECOVER1"],
+            artifact_types: ["digest"],
+            run_root: failedRoot,
+          },
+          { mode: "local" },
+        ),
+      ]);
+      assert.equal(failure.status, "rejected");
+      if (failure.status === "rejected") {
+        assert.instanceOf(failure.reason, SynthesisClientError);
+        assert.equal(
+          failure.reason.details.sidecarReason,
+          "transport_unavailable",
+        );
+      }
+      assert.isFalse(fs.existsSync(failedRoot));
+    } finally {
+      await owner.shutdown();
+      await composition.dispose();
+      await second?.stop();
+      await first.stop();
+      broker.dispose();
     }
   });
 
@@ -4438,6 +4679,7 @@ describe("Synthesis Rust production client route", function () {
                 itemType: "journalArticle",
                 title: "Reverse Host Reference",
                 year: "2026",
+                doi: "10.1000/xyz123",
                 metadataHash: "sha256:hostref1",
               },
               {
@@ -4578,9 +4820,8 @@ describe("Synthesis Rust production client route", function () {
                 diagnostics: [],
                 literatureQuality: {
                   status: "available",
-                  schema: "literature_score.v1",
-                  rubric_id: "default-v1",
-                  paper_type: "empirical",
+                  schema: "literature_score.v2",
+                  rubric_id: "literature-score.interpretive_historical.v1",
                   overall_score: 68,
                   confidence: 0.8,
                   confidence_adjusted_score: 64.4,
@@ -5178,6 +5419,24 @@ describe("Synthesis Rust production client route", function () {
       });
       assert.equal(overview.status, 200, JSON.stringify(overview.body));
       assert.equal(
+        overview.body.data.schema_id,
+        "synthesis.unified_citation_graph",
+      );
+      assert.equal(overview.body.data.schema_version, "1.0.0");
+      assert.isArray(overview.body.data.nodes);
+      assert.isArray(overview.body.data.edges);
+      assert.isObject(overview.body.data.summary);
+      assert.isObject(overview.body.data.pagination);
+      assert.isObject(overview.body.data.diagnostics);
+      assert.equal(
+        overview.body.data.page.returnedNodes,
+        overview.body.data.nodes.length,
+      );
+      assert.equal(
+        overview.body.data.page.returnedEdges,
+        overview.body.data.edges.length,
+      );
+      assert.equal(
         overview.body.data.graph_hash,
         graphSurface.body.data.graph.graph_hash,
       );
@@ -5240,11 +5499,107 @@ describe("Synthesis Rust production client route", function () {
       assert.equal(truncatedLayout.body.data.diagnostics.truncated, true);
       assert.isAtMost(truncatedLayout.body.data.nodes.length, 1);
 
-      const cluster = await call(port, "client.queryCitationGraphCluster", {
-        args: [{}],
+      const clusterCall = (query: Record<string, unknown>) =>
+        call(port, "client.queryCitationGraphCluster", { args: [query] });
+      const knownNodeRef = "1:HOSTREF1";
+      const knownPaperRef = "DOI:10.1000/xyz123";
+      const knownNodeCluster = await clusterCall({ paperRef: knownNodeRef });
+      assert.equal(
+        knownNodeCluster.status,
+        200,
+        JSON.stringify(knownNodeCluster.body),
+      );
+      const knownCluster = await clusterCall({
+        source_paper_refs: [knownPaperRef],
+        cluster_policy: "include_external",
       });
+      assert.equal(knownCluster.status, 200, JSON.stringify(knownCluster.body));
+      assert.equal(
+        knownCluster.body.data.graph_hash,
+        overview.body.data.graph_hash,
+      );
+      assert.equal(knownCluster.body.data.cluster.scope, "topic");
+      assert.isAbove(knownCluster.body.data.nodes.length, 0);
+      assert.isAbove(knownCluster.body.data.edges.length, 0);
+      assert.deepEqual(
+        knownCluster.body.data.diagnostics.unknown_paper_refs,
+        [],
+      );
+
+      const unknownRef = "DOI:10.1000/unknown-production-route-reference";
+      const unknownCluster = await clusterCall({ paper_ref: unknownRef });
+      assert.equal(
+        unknownCluster.status,
+        200,
+        JSON.stringify(unknownCluster.body),
+      );
+      assert.deepEqual(unknownCluster.body.data.nodes, []);
+      assert.deepEqual(
+        unknownCluster.body.data.diagnostics.unknown_paper_refs,
+        [unknownRef],
+      );
+      const mixedCluster = await clusterCall({
+        paper_refs: [knownPaperRef, unknownRef],
+        cluster_policy: "source_only",
+      });
+      assert.equal(mixedCluster.status, 200, JSON.stringify(mixedCluster.body));
+      assert.isAbove(mixedCluster.body.data.nodes.length, 0);
+      assert.deepEqual(mixedCluster.body.data.diagnostics.unknown_paper_refs, [
+        unknownRef,
+      ]);
+
+      const sourceOnly = await clusterCall({
+        paperRef: knownNodeRef,
+        clusterPolicy: "source_only",
+      });
+      const boundedExternal = await clusterCall({
+        paperRef: knownNodeRef,
+        clusterPolicy: "bounded_external",
+        maxExternalNodes: 1,
+      });
+      assert.equal(sourceOnly.body.data.cluster.policy, "source_only");
+      assert.equal(
+        boundedExternal.body.data.cluster.policy,
+        "bounded_external",
+      );
+      assert.isAtMost(boundedExternal.body.data.cluster.external_count, 1);
+
+      const clampedCluster = await clusterCall({
+        paperRef: knownNodeRef,
+        clusterPolicy: "include_external",
+        maxNodes: 1,
+        maxEdges: 0,
+      });
+      assert.equal(
+        clampedCluster.status,
+        200,
+        JSON.stringify(clampedCluster.body),
+      );
+      assert.isAtMost(clampedCluster.body.data.nodes.length, 1);
+      assert.lengthOf(clampedCluster.body.data.edges, 0);
+      assert.isTrue(clampedCluster.body.data.diagnostics.truncated);
+      assert.equal(
+        clampedCluster.body.data.summary.displayed_node_count,
+        clampedCluster.body.data.nodes.length,
+      );
+      assert.equal(
+        clampedCluster.body.data.cluster.edge_count,
+        clampedCluster.body.data.edges.length,
+      );
+
+      const cluster = await clusterCall({});
       assert.equal(cluster.status, 200, JSON.stringify(cluster.body));
       assert.equal(cluster.body.data.graph_hash, overview.body.data.graph_hash);
+      assert.equal(cluster.body.data.cluster.scope, "overview");
+      assert.equal(cluster.body.data.cluster.stale, false);
+      assert.equal(
+        cluster.body.data.cluster.edge_count,
+        cluster.body.data.edges.length,
+      );
+      assert.equal(
+        cluster.body.data.summary.displayed_node_count,
+        cluster.body.data.nodes.length,
+      );
 
       const slice = await call(port, "client.getCitationGraphSlice", {
         args: [
@@ -5634,6 +5989,43 @@ describe("Synthesis Rust production client route", function () {
       citationAnalysis: canonicalCitationAnalysisArtifact([
         "digest-reference:target",
       ]),
+      literatureScore: {
+        schema: "literature_score.v2",
+        rubric_id: "literature-score.interpretive_historical.v1",
+        literature_classification: {
+          disciplines: ["synthetic history"],
+          profile_id: "interpretive_historical",
+          confidence: "high",
+          reason: "Synthetic historical source interpretation.",
+        },
+        overall_score: 68,
+        confidence: 0.8,
+        confidence_adjusted_score: 64.4,
+        dimensions: Array.from({ length: 6 }, (_unused, index) => ({
+          dimension_key: `dimension-${index}`,
+          name: "Dimension",
+          configured_weight: 1 / 6,
+          effective_weight: 1 / 6,
+          raw_score: 1,
+          applicable_max_score: 2,
+          score: 50,
+          confidence: 0.8,
+          summary: "Evidence summary",
+          criteria: [
+            {
+              criterion_key: "criterion-1",
+              name: "Criterion",
+              status: "scored",
+              score: 1,
+              max_score: 2,
+              reason: "Evidence is sufficient",
+              evidence: [
+                { line_start: 1, line_end: 2, quote: "A source quote" },
+              ],
+            },
+          ],
+        })),
+      },
       literatureMatchingMetadata: {
         schema: "synthesis.literature_matching_metadata.v1",
         key_terms: ["Large request"],
@@ -7092,6 +7484,9 @@ describe("Synthesis Rust production client route", function () {
         [`${key}:abstractNote`, abstractNote],
       ]),
     );
+    let probeBurst = false;
+    let activeQueries = 0;
+    let maxActiveQueries = 0;
     const embeddingCalls: Array<{
       capability: string;
       payload: Record<string, any>;
@@ -7137,15 +7532,25 @@ describe("Synthesis Rust production client route", function () {
           };
         if (capability === "retrieval.embedding.encode") {
           embeddingCalls.push({ capability, payload });
-          return {
+          const encoded = {
             identity: payload.identity,
             vectors: payload.inputs.map((input: string) =>
               input.toLowerCase().includes("graph") ? [0, 1] : [1, 0],
             ),
           };
+          if (probeBurst && payload.purpose === "query") {
+            maxActiveQueries = Math.max(++activeQueries, maxActiveQueries);
+            return new Promise<typeof encoded>((resolve) =>
+              setTimeout(() => {
+                activeQueries--;
+                resolve(encoded);
+              }, 40),
+            );
+          }
+          return encoded;
         }
         if (capability === "library.evidence.sources") {
-          const scope = payload.scope;
+          const scope = { libraryIds: [1], ...payload.scope };
           const requestedRefs = Array.isArray(scope?.itemRefs)
             ? new Set(
                 scope.itemRefs.map(
@@ -7159,6 +7564,9 @@ describe("Synthesis Rust production client route", function () {
             : new Set(["metadata"]);
           const descriptors = papers.flatMap(({ key, title, abstractNote }) => {
             if (requestedRefs && !requestedRefs.has(`1:${key}`)) {
+              return [];
+            }
+            if (scope?.collectionRef?.key === "GRAPH" && key !== "RETRIEVAL2") {
               return [];
             }
             return [
@@ -7270,7 +7678,61 @@ describe("Synthesis Rust production client route", function () {
     try {
       const initial = await operation("client.getRetrievalState", { args: [] });
       assert.equal(initial.status, "missing");
+      assert.isNull(initial.maintenance);
+      const absent = await operation("client.searchSemanticEvidence", {
+        args: [{ query: "semantic search", libraryIds: [1] }],
+      });
+      assert.equal(absent.status, "unavailable");
+      assert.deepEqual(absent.issues, ["retrieval_index_missing"]);
       assert.equal(embeddingCalls.length, 0);
+
+      const incompleteTopic = path.join(
+        root,
+        "data",
+        "synthesis",
+        "topics",
+        "incomplete",
+      );
+      const incompleteCurrent = path.join(incompleteTopic, "current");
+      fs.mkdirSync(incompleteCurrent, { recursive: true });
+      const trace = {
+        schema: "synthesis-sidecar-observation.v2",
+        traceId: crypto.randomBytes(16).toString("hex"),
+        spanId: crypto.randomBytes(8).toString("hex"),
+        attempt: 0,
+      } as const;
+      const rejected = await call(
+        harness.port,
+        "client.buildRetrievalIndex",
+        {
+          args: [
+            {
+              identity,
+              scope: { ...scope, libraryIds: [], includeTopics: true },
+            },
+          ],
+        },
+        trace,
+      );
+      assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+      const failed = await waitForMaintenanceOperation(
+        harness.port,
+        rejected.body.data.operation_id,
+      );
+      assert.equal(failed.status, "failed");
+      assert.deepInclude(failed.receipt?.diagnostics, {
+        code: "canonical_snapshot_incomplete",
+        severity: "error",
+      });
+      const [terminal] = await waitForSynthesisProductionRouteEvidence({
+        read: () => harness.observations(),
+        offset: 0,
+        matches: (event) =>
+          event.traceId === trace.traceId &&
+          event.phase === "maintenance-terminal",
+      });
+      assert.equal(terminal?.code, "canonical_snapshot_incomplete");
+      assert.isEmpty(embeddingCalls);
 
       const buildRequestId = "retrieval-build-replay-fixed";
       const build = await operation(
@@ -7298,6 +7760,114 @@ describe("Synthesis Rust production client route", function () {
       const builtState = await operation("client.getRetrievalState", {
         args: [],
       });
+      assert.equal(builtState.maintenance.status, "completed");
+      fs.rmdirSync(incompleteCurrent);
+      fs.rmdirSync(incompleteTopic);
+
+      const page = await harness.retrieval.explore({
+        operation: "browse",
+        limit: 1,
+      });
+      assert.lengthOf(page.rows, 1);
+      const details = await harness.retrieval.explore({
+        operation: "fragments",
+        publication: page.publication,
+        identity: page.rows[0].identity,
+      });
+      assert.isString(details.rows[0].preview);
+      const semantic = await harness.retrieval.explore({
+        operation: "search",
+        target: "paper",
+        query: "semantic search",
+      });
+      assert.isNumber(semantic.rows[0].score);
+      const evidence = await harness.client.searchSemanticEvidence({
+        query: "semantic search",
+        libraryIds: [1],
+      });
+      assert.deepEqual(
+        evidence.results.map((row) => row.content),
+        semantic.rows.map((row) => row.preview),
+      );
+      assert.deepEqual(evidence.coverage.sourceKinds, ["metadata"]);
+      const translated = await harness.client.searchSemanticEvidence({
+        query: "查询语义检索方法",
+        limit: 1,
+      });
+      assert.deepEqual(
+        translated.results[0].evidenceRef,
+        evidence.results[0].evidenceRef,
+      );
+      const collection = await harness.client.searchSemanticEvidence({
+        query: "semantic search",
+        libraryIds: [1],
+        collectionRef: { libraryId: 1, key: "GRAPH" },
+      });
+      assert.deepEqual(
+        collection.results.map((row) =>
+          "itemRef" in row ? row.itemRef.key : row.topicId,
+        ),
+        ["RETRIEVAL2"],
+      );
+      const evidenceRef = evidence.results[0].evidenceRef;
+      probeBurst = true;
+      for (const concurrency of [3, 6]) {
+        const librarySearches = await Promise.all(
+          Array.from({ length: concurrency }, () =>
+            harness.retrieval.explore({
+              operation: "search",
+              target: "paper",
+              query: "semantic search",
+            }),
+          ),
+        );
+        for (const result of librarySearches) {
+          assert.isNotEmpty(result.rows);
+          assert.isTrue(
+            result.rows.some(
+              (row) =>
+                row.itemRef?.key === "RETRIEVAL1" && row.score !== undefined,
+            ),
+          );
+        }
+        const evidenceSearches = await Promise.all(
+          Array.from({ length: concurrency }, (_, i) =>
+            harness.client.searchSemanticEvidence({
+              query: `semantic search ${i}`,
+              libraryIds: [1],
+            }),
+          ),
+        );
+        for (const response of evidenceSearches) {
+          assert.equal(response.method, "vector");
+          assert.equal(response.coverage.vector, "complete");
+          assert.isTrue(
+            response.results.some(
+              (result) =>
+                "itemRef" in result &&
+                result.itemRef.key === "RETRIEVAL1" &&
+                result.source.kind === "metadata" &&
+                result.content.length > 0,
+            ),
+          );
+        }
+      }
+      probeBurst = false;
+      assert.equal(maxActiveQueries, 1);
+      const beforeContext = embeddingCalls.length;
+      const expired = await harness.client.readSemanticContext({
+        evidenceRef: { ...evidenceRef, fragmentId: "expired-fragment" },
+      });
+      assert.include(expired.issues, "source_changed");
+      assert.equal(expired.coverage.vector, "limited");
+      const expanded = await operation("client.readSemanticContext", {
+        args: [{ evidenceRef }],
+      });
+      assert.equal(
+        expanded.results.find((row: { match?: boolean }) => row.match)?.content,
+        evidence.results[0].content,
+      );
+      assert.equal(embeddingCalls.length, beforeContext);
 
       const recommendation = await operation("client.recommendSimilarPapers", {
         args: [{ paperRef: { libraryId: 1, key: "RETRIEVAL1" }, limit: 5 }],
@@ -7374,6 +7944,9 @@ describe("Synthesis Rust production client route", function () {
       });
       assert.equal(rebuiltState.status, "ready");
       assert.notEqual(rebuiltState.publication, builtState.publication);
+      const stale = await harness.client.readSemanticContext({ evidenceRef });
+      assert.equal(stale.status, "unavailable");
+      assert.deepEqual(stale.issues, ["basis_mismatch"]);
 
       const beforeInvalidation = embeddingCalls.length;
       const invalidated = await operation("client.invalidateRetrievalSources", {
@@ -7434,6 +8007,12 @@ describe("Synthesis Rust production client route", function () {
     });
     const rejectedRequests = [
       ["client.getRetrievalState", { args: [{}] }],
+      ["client.searchSemanticEvidence", { args: [{ query: "" }] }],
+      ["client.readSemanticContext", { args: [{ evidenceRef: {} }] }],
+      [
+        "client.exploreRetrievalIndex",
+        { args: [{ operation: "search", target: "paper", query: "" }] },
+      ],
       ["client.recommendSimilarPapers", { args: [] }],
       ["client.invalidateRetrievalSources", { args: [] }],
       ["library.retrieval.execute", { query: "" }],
@@ -7471,6 +8050,167 @@ describe("Synthesis Rust production client route", function () {
       );
     } finally {
       await harness.stop();
+    }
+  });
+
+  it("builds a Topic index beside retained history and reports failed current reads without debug", async function () {
+    this.timeout(120_000);
+    const topicId = "topic:alias";
+    const identity = {
+      modelId: "fixture-2d",
+      dimensions: 2,
+      queryPrefix: "",
+      documentPrefix: "",
+    };
+    const hostFixture = {
+      handle({
+        capability,
+        payload,
+      }: {
+        capability: string;
+        payload: Record<string, any>;
+      }) {
+        if (capability === "webdav.describe") return { configured: false };
+        if (capability === "library.items.list_page") {
+          return {
+            items: [
+              buildTestSynthesisHostItemSummary({
+                libraryId: 1,
+                itemKey: "PRODUCTION",
+                itemType: "journalArticle",
+                title: "Production Topic Source",
+                year: "2026",
+              }),
+            ],
+            cursor: payload.cursor || "",
+            nextCursor: "",
+            hasMore: false,
+            returned: 1,
+            limit: payload.limit || 100,
+            snapshotRevision: "retrieval-history",
+          };
+        }
+        if (capability === "retrieval.embedding.describe") {
+          return { enabled: true, identity };
+        }
+        if (capability === "retrieval.embedding.encode") {
+          return { identity, vectors: payload.inputs.map(() => [1, 0]) };
+        }
+        return {};
+      },
+    };
+    const owner = await startSynthesisProductionRouteHarness({
+      id: "retrieval-history-seed",
+      hostFixture,
+    });
+    let reopened:
+      | Awaited<ReturnType<typeof startSynthesisProductionRouteHarness>>
+      | undefined;
+    try {
+      const seeded = await owner.client.workflowApply.applyTopicSynthesisResult(
+        topicApplyRequest(topicId),
+      );
+      assert.equal(seeded.status, "persisted");
+      const topics = path.join(owner.root, "data", "synthesis", "topics");
+      const [pathId] = fs.readdirSync(topics);
+      assert.match(pathId, /^topic-alias-[0-9a-f]{64}$/);
+      const current = path.join(topics, pathId, "current");
+      const historical = path.join(topics, "topic-alias", "current");
+      await owner.stopProcess();
+      fs.writeFileSync(
+        path.join(current, "synthesis.md"),
+        "Canonical fixture text.\n",
+      );
+      fs.cpSync(current, historical, { recursive: true });
+      reopened = await startSynthesisProductionRouteHarness({
+        id: "retrieval-history-reopen",
+        root: owner.root,
+        diagnosticsEnabled: false,
+        hostFixture,
+      });
+      const { port } = reopened;
+      const request = {
+        args: [
+          {
+            identity,
+            scope: {
+              libraryIds: [],
+              sourceKinds: ["metadata"],
+              includeTopics: true,
+            },
+          },
+        ],
+      };
+      const build = await call(port, "client.buildRetrievalIndex", request);
+      assert.equal(build.status, 200);
+      assert.equal(
+        (await waitForMaintenanceOperation(port, build.body.data.operation_id))
+          .status,
+        "completed",
+      );
+      const builtState = await call(port, "client.getRetrievalState", {
+        args: [],
+      });
+      assert.equal(builtState.status, 200);
+      assert.isAbove(builtState.body.data.progress.completedFragments, 0);
+
+      fs.unlinkSync(path.join(current, "manifest.json"));
+      const requestId = "retrieval-history-corrupt-current";
+      const accepted = await call(
+        port,
+        "client.buildRetrievalIndex",
+        request,
+        undefined,
+        requestId,
+      );
+      assert.equal(accepted.status, 200);
+      const operationId = accepted.body.data.operation_id;
+      const failed = await waitForMaintenanceOperation(port, operationId);
+      assert.equal(failed.status, "failed");
+      assert.deepInclude(failed.receipt?.diagnostics, {
+        code: "canonical_snapshot_incomplete",
+        severity: "error",
+      });
+      const replay = await call(
+        port,
+        "client.buildRetrievalIndex",
+        request,
+        undefined,
+        requestId,
+      );
+      assert.equal(replay.body.data.operation_id, operationId);
+      await waitForMaintenanceOperation(port, operationId);
+
+      const readNotifications = () =>
+        reopened!
+          .stderr()
+          .split(/\r?\n/)
+          .slice(0, -1)
+          .flatMap((line) => (line.startsWith("{") ? [JSON.parse(line)] : []))
+          .filter((row) => row.schema === "synthesis-maintenance-failure.v1");
+      await waitForSynthesisProductionRouteEvidence({
+        read: readNotifications,
+        offset: 0,
+        matches: (row) => row.operationId === operationId,
+      });
+      assert.deepEqual(readNotifications(), [
+        {
+          schema: "synthesis-maintenance-failure.v1",
+          capability: "client.buildRetrievalIndex",
+          operationId,
+          status: "failed",
+          code: "canonical_snapshot_incomplete",
+        },
+      ]);
+      assert.isFalse(
+        reopened
+          .observations()
+          .some((event) => event.phase === "maintenance-terminal"),
+      );
+      assert.isTrue(fs.existsSync(path.join(historical, "manifest.json")));
+    } finally {
+      await reopened?.stop();
+      await owner.stop();
     }
   });
 

@@ -1,33 +1,22 @@
 import { joinPath } from "../../utils/path";
 import { ZipBundleReader } from "../../workflows/zipBundleReader";
+import { appendRuntimeLog } from "../runtimeLogManager";
 import {
   readRuntimeBytes,
   readRuntimeTextFile,
-  removeRuntimePath,
-  resolveRuntimeTemporaryDirectory,
+  removeRuntimeFile,
+  reserveRuntimeTemporaryDirectory,
   runtimePathExists,
   writeRuntimeBytes,
+  type RuntimeTemporaryDirectory,
 } from "../runtimePersistence";
 
 export type BundleReader = {
   readText: (entryPath: string) => Promise<string>;
   readBytes?: (entryPath: string) => Promise<Uint8Array>;
   getExtractedDir?: () => Promise<string>;
+  dispose?: () => Promise<void>;
 };
-
-export function buildTempBundlePath(requestId: string) {
-  const tempDir = resolveRuntimeTemporaryDirectory();
-  const stamp = Date.now().toString(36);
-  return joinPath(tempDir, `zotero-skills-${requestId}-${stamp}.zip`);
-}
-
-export async function writeBytes(filePath: string, bytes: Uint8Array) {
-  await writeRuntimeBytes(filePath, bytes, { overwrite: true });
-}
-
-export async function removeFileIfExists(filePath: string) {
-  await removeRuntimePath(filePath);
-}
 
 export function createUnavailableBundleReader(requestId: string): BundleReader {
   return {
@@ -81,17 +70,66 @@ export type RunResultBundleReaderHandle = {
   dispose: () => Promise<void>;
 };
 
+function recordBundleCleanupFailure(
+  requestId: string,
+  step: string,
+  error: unknown,
+) {
+  try {
+    appendRuntimeLog({
+      level: "warn",
+      scope: "system",
+      component: "workflow-result-bundle",
+      operation: "dispose",
+      requestId,
+      stage: "workflow-result-bundle-cleanup",
+      message: "Workflow result bundle cleanup failed",
+      details: { step },
+      error,
+    });
+  } catch {
+    /* Cleanup diagnostics must not affect workflow completion. */
+  }
+}
+
+async function cleanupStagedBundle(
+  scope: RuntimeTemporaryDirectory,
+  bundlePath: string,
+  requestId: string,
+) {
+  try {
+    await removeRuntimeFile(bundlePath);
+  } catch (error) {
+    recordBundleCleanupFailure(requestId, "bundle-file", error);
+  }
+  try {
+    await scope.cleanupEmpty();
+  } catch (error) {
+    recordBundleCleanupFailure(requestId, "staging-root", error);
+  }
+}
+
 export async function openRunResultBundleReader(args: {
   result: RunResultBundleSource;
   requestId: string;
 }): Promise<RunResultBundleReaderHandle> {
   let bundlePath = "";
+  let scope: RuntimeTemporaryDirectory | undefined;
   let bundleReader: BundleReader = createUnavailableBundleReader(
     args.requestId,
   );
   if (args.result.bundleBytes && args.result.bundleBytes.length > 0) {
-    bundlePath = buildTempBundlePath(args.requestId);
-    await writeBytes(bundlePath, args.result.bundleBytes);
+    scope = await reserveRuntimeTemporaryDirectory({
+      category: "workflow-result-bundle",
+      relativePaths: [{ path: "bundle.zip" }],
+    });
+    bundlePath = joinPath(scope.path, "bundle.zip");
+    try {
+      await writeRuntimeBytes(bundlePath, args.result.bundleBytes);
+    } catch (error) {
+      await cleanupStagedBundle(scope, bundlePath, args.requestId);
+      throw error;
+    }
     bundleReader = new ZipBundleReader(bundlePath);
   } else if (args.result.bundleDir) {
     bundleReader = createDirectoryBundleReader(args.result.bundleDir);
@@ -106,8 +144,13 @@ export async function openRunResultBundleReader(args: {
         return;
       }
       disposed = true;
-      if (bundlePath) {
-        await removeFileIfExists(bundlePath);
+      try {
+        await bundleReader.dispose?.();
+      } catch (error) {
+        recordBundleCleanupFailure(args.requestId, "bundle-reader", error);
+      }
+      if (scope) {
+        await cleanupStagedBundle(scope, bundlePath, args.requestId);
       }
     },
   };

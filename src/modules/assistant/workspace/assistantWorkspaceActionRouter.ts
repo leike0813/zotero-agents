@@ -1,4 +1,5 @@
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
+import { resolveAcpWorkspaceElicitation } from "../../acp/acpWorkspaceElicitation";
 import {
   acceptAssistantReplySubmission,
   beginAssistantReplySubmission,
@@ -241,6 +242,21 @@ async function resolvePermissionForSource(
     conversationId: String(payload.conversationId || "").trim(),
   });
   if (owner) acceptAssistantReplySubmission(owner);
+}
+
+async function resolveElicitationForOwner({
+  owner,
+  payload,
+}: AssistantWorkspaceHostActionContext) {
+  if (owner?.source === "acp-chat" || owner?.source === "acp-skills") {
+    const settled = resolveAcpWorkspaceElicitation(
+      owner,
+      payload.elicitationId,
+      payload.outcome,
+      payload.content,
+    );
+    if (!settled) throw new Error("ACP form is no longer pending");
+  }
 }
 
 async function copyDiagnosticsForSource(
@@ -576,6 +592,10 @@ const ASSISTANT_WORKSPACE_HOST_ACTION_TABLE: {
     "acp-chat": (ctx) => resolvePermissionForSource("acp-chat", ctx),
     "acp-skills": (ctx) => resolvePermissionForSource("acp-skills", ctx),
   },
+  "resolve-elicitation": {
+    "acp-chat": resolveElicitationForOwner,
+    "acp-skills": resolveElicitationForOwner,
+  },
   "copy-diagnostics": {
     "acp-chat": (ctx) => copyDiagnosticsForSource("acp-chat", ctx),
     "acp-skills": (ctx) => copyDiagnosticsForSource("acp-skills", ctx),
@@ -904,6 +924,7 @@ export async function handleAcpSkillRunAction(
   try {
     await handler(ctx);
   } catch (error) {
+    if (action === "resolve-elicitation") throw error;
     ctx.host.win.alert?.(String(error));
     if (
       [
@@ -927,6 +948,7 @@ export async function handleAcpChatAction(
   try {
     await handler(ctx);
   } catch (error) {
+    if (action === "resolve-elicitation") throw error;
     ctx.host.win.alert?.(String(error));
     if (["send-prompt", "resolve-permission"].includes(action)) throw error;
   }

@@ -26,6 +26,7 @@ import type {
   AssistantWorkspacePublicationSource,
   AssistantWorkspaceTab,
 } from "./assistantWireContract";
+import type { AssistantElicitationValue } from "./assistantInteractionContract";
 
 // ---------------------------------------------------------------------------
 // Registry action payloads (ASSISTANT_WORKSPACE_ACTION_REGISTRY mirror)
@@ -100,6 +101,11 @@ export type AssistantWorkspaceActionPayloadMap = {
     // and map anything else to "cancelled".
     outcome: "selected" | "cancelled";
     optionId: string;
+  };
+  "resolve-elicitation": {
+    elicitationId: string;
+    outcome: "accept" | "decline" | "cancel";
+    content: Record<string, AssistantElicitationValue>;
   };
   "set-mode": { modeId: string };
   "set-model": { modelId: string };
@@ -234,6 +240,7 @@ export type AcpSharedAction =
   | "set-execution-display-mode"
   | "load-transcript-page"
   | "resolve-permission"
+  | "resolve-elicitation"
   | "set-mode"
   | "set-model"
   | "set-model-favorite"

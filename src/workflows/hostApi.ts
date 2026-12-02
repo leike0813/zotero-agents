@@ -366,6 +366,7 @@ export function createWorkflowHostApi(
           {
             operationId: request.operationId,
             parentRef: request.parentRef,
+            replaceInvalidAnalysisArtifacts: true,
             entries,
             ...(request.digest?.sourceRef
               ? { sourceRef: request.digest.sourceRef }

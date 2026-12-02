@@ -121,7 +121,7 @@ dispatcher.
 | `diagnostic` | 2 | `diagnostic.get_status`, `synthesis.operation.get` |
 | `insights` | 1 | `insights.get_attention_queue` |
 | `items` | 1 | `items.export_research_bundle` |
-| `library` | 14 | `library.export_annotations`, `library.get_item_attachments`, `library.get_item_detail`, `library.get_item_notes`, `library.get_note_detail`, `library.get_note_payload`, `library.list_annotations`, `library.list_items`, `library.list_note_payloads`, `library.list_saved_searches`, `library.readiness_audit`, `library.search_items`, `library.sync_snapshot`, `synthesis.search_evidence` |
+| `library` | 16 | `library.export_annotations`, `library.get_item_attachments`, `library.get_item_detail`, `library.get_item_notes`, `library.get_note_detail`, `library.get_note_payload`, `library.list_annotations`, `library.list_items`, `library.list_note_payloads`, `library.list_saved_searches`, `library.readiness_audit`, `library.search_items`, `library.sync_snapshot`, `synthesis.read_semantic_context`, `synthesis.search_evidence`, `synthesis.search_semantic_evidence` |
 | `library_index` | 1 | `library_index.get` |
 | `mutation` | 31 | `attachments.create`, `attachments.move`, `attachments.remove`, `attachments.replaceFile`, `attachments.updateMetadata`, `collection.create`, `collection.remove`, `collection.update`, `collection.updateMembership`, `item.addRelated`, `item.changeType`, `item.create`, `item.remove`, `item.removeRelated`, `item.updateMetadata`, `item.updateTags`, `literature.ingest`, `literature_artifact.upsert_citation_analysis`, `literature_artifact.upsert_digest`, `literature_artifact.upsert_references`, `literature_artifact.upsert_score`, `managed_note.write_conversation`, `managed_note.write_custom`, `mutation.get_operation`, `notes.create`, `notes.remove`, `notes.updateContent`, `notes.upsertPayload`, `statusTags.transition`, `trash.setItemsState`, `workflow_products.remove` |
 | `paper_artifacts` | 4 | `paper_artifacts.export_filtered`, `paper_artifacts.get_manifest`, `paper_artifacts.read`, `paper_artifacts.resolve_topic_digest` |
@@ -141,7 +141,7 @@ field-independent matching under Zotero SQLite `NOCASE` semantics. Empty or
 whitespace-only values omit the predicate; wildcard characters remain literal.
 Their pages preserve stable identity ordering and opaque continuation.
 `library.search_items` keeps the existing capability name and accepts the C2
-bounded lexical search request, including portable Library scope, source kinds,
+automatic search request, including portable Library scope, source kinds,
 page bounds, and opaque continuation. Its handler calls
 `ZoteroHostCapabilityBroker.library.searchItems` directly and returns the
 shared search envelope (`results`, `status`, `method`, `coverage`, `issues`,
@@ -160,7 +160,7 @@ shared bounded Topic search request — a required `query`, optional canonical
 handler calls `SynthesisClient.topics.search`, so the Synthesis Topic
 application stays the search owner. Bridge holds no local ranking and never
 searches `topics.list` results. The result is the shared search envelope with
-`method: lexical` and `coverage: { kind: "topic", sections: [...] }`; each
+the executed `method` and section coverage. The optional `coverage.vector` describes the published index scope independently of lexical scan bounds; each
 result is one Topic with its identity, matched canonical sections, and concise
 match reasons. No relevance score, local path, or inferred freshness is
 exposed. An invalid request is rejected by the capability contract before the

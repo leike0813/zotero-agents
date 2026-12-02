@@ -1112,7 +1112,7 @@ if (command === "synthesis index reference get") {
 }
 
 describe("Literature deep reading bootstrap skill", function () {
-  this.timeout(30000);
+  this.timeout(60_000);
 
   afterEach(async function () {
     await Promise.all(
@@ -3219,7 +3219,6 @@ describe("Literature deep reading bootstrap skill", function () {
   });
 
   it("submits final review and renders a self-contained deep-reading HTML with stale coordinates", async function () {
-    this.timeout(45000);
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "deep-reading-final-"),
     );

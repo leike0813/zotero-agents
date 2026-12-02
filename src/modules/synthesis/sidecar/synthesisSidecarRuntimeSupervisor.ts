@@ -152,6 +152,7 @@ type Session = {
   teardown?: Promise<void>;
   stableFailureCode?: string;
   exitCode?: number | null;
+  healthCheck?: Promise<void>;
   stdoutTail: string;
   stderrTail: string;
   stdoutLineBuffer: string;
@@ -378,6 +379,12 @@ export function parseNativeDiagnosticEvent(
   } catch {
     return undefined;
   }
+  return narrowNativeDiagnosticEvent(value);
+}
+
+function narrowNativeDiagnosticEvent(
+  value: unknown,
+): SynthesisSidecarObservationEvent | undefined {
   try {
     const event = rebuildSynthesisSidecarObservationEvent(value);
     return event.source === "rust-sidecar" || event.source === "child-worker"
@@ -391,6 +398,45 @@ export function parseNativeDiagnosticEvent(
 export function parseNativeStableFailureCode(source: string) {
   const match = source.trim().match(/^([a-z][a-z0-9_.-]{0,127})(?::|$)/);
   return match?.[1];
+}
+
+function recordNativeRetrievalMaintenanceFailure(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return;
+  }
+  const { schema, capability, operationId, status, code } = value as Record<
+    string,
+    unknown
+  >;
+  if (
+    schema !== "synthesis-maintenance-failure.v1" ||
+    Object.keys(value).length !== 5 ||
+    typeof capability !== "string" ||
+    !/^client\.(build|rebuild|update|cleanup)RetrievalIndex$/.test(
+      capability,
+    ) ||
+    typeof operationId !== "string" ||
+    !/^maintenance:[A-Za-z]+:[0-9a-f]{24}$/.test(operationId) ||
+    (!operationId.startsWith("maintenance:retry:") &&
+      !operationId.startsWith(
+        `maintenance:${capability.slice("client.".length)}:`,
+      )) ||
+    (status !== "failed" && status !== "timed_out") ||
+    typeof code !== "string" ||
+    !/^[a-z][a-z0-9_.-]{0,127}$/.test(code)
+  ) {
+    return;
+  }
+  appendRuntimeLog({
+    level: "error",
+    scope: "system",
+    component: "synthesis-sidecar-business",
+    operation: capability,
+    phase: "maintenance-terminal",
+    stage: "failed",
+    message: `Synthesis maintenance ${status === "timed_out" ? "timed out" : "failed"} (${code})`,
+    details: { operationId, semanticStatus: status, errorCode: code },
+  });
 }
 
 function waitForPromise(promise: Promise<unknown>, timeoutMs: number) {
@@ -526,14 +572,19 @@ export function createSynthesisProductionRuntimeSupervisor(
       const lines = source.split(/\r?\n/);
       current[bufferKey] = lines.pop()?.slice(-DIAGNOSTIC_TAIL_LIMIT) || "";
       for (const line of lines) {
-        const event =
-          kind === "stderr" ? parseNativeDiagnosticEvent(line) : undefined;
+        if (kind !== "stderr") continue;
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          current.stableFailureCode ||= parseNativeStableFailureCode(line);
+          continue;
+        }
+        recordNativeRetrievalMaintenanceFailure(value);
+        const event = narrowNativeDiagnosticEvent(value);
         if (event) {
           retainSynthesisSidecarNativeTraceEvent(event);
           options.recordTraceEvent?.(event);
-        }
-        if (kind === "stderr") {
-          current.stableFailureCode ||= parseNativeStableFailureCode(line);
         }
       }
       await yieldToEventLoop();
@@ -763,39 +814,83 @@ export function createSynthesisProductionRuntimeSupervisor(
     if (healthIntervalMs <= 0 || !ownsSession(current, launchGeneration)) {
       return;
     }
-    const timer = setTimer(async () => {
+    const timer = setTimer(() => {
       if (healthTimer !== timer) return;
       if (!current.connection || !ownsSession(current, launchGeneration)) {
         return;
       }
       healthTimer = null;
-      try {
-        const health = await controlClient.health(current.connection);
+      void checkHealth(current, launchGeneration).then(() => {
+        if (ownsSession(current, launchGeneration)) scheduleHealth(current);
+      });
+    }, healthIntervalMs);
+    healthTimer = timer;
+  };
+
+  const checkHealth = (current: Session, launchGeneration: number) => {
+    if (current.healthCheck) return current.healthCheck;
+    let check!: Promise<void>;
+    check = (async () => {
+      if (!current.connection || !ownsSession(current, launchGeneration)) {
+        return;
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!ownsSession(current, launchGeneration)) return;
-        publish({
-          ...narrowSynthesisSidecarHealth(health),
-          healthObservedAt: new Date(now()).toISOString(),
-        });
-        if (health.computePool.state === "degraded") {
+        if (current.exited) {
+          await fail("sidecar_process_exited", current, launchGeneration);
+          return;
+        }
+        try {
+          const health = await controlClient.health(current.connection);
+          if (!ownsSession(current, launchGeneration)) return;
+          if (current.exited) {
+            await fail("sidecar_process_exited", current, launchGeneration);
+            return;
+          }
+          publish({
+            ...narrowSynthesisSidecarHealth(health),
+            healthObservedAt: new Date(now()).toISOString(),
+          });
+          if (health.computePool.state === "degraded") {
+            await fail(
+              "sidecar_compute_pool_degraded",
+              current,
+              launchGeneration,
+            );
+          }
+          return;
+        } catch (error) {
+          if (!ownsSession(current, launchGeneration)) return;
+          if (current.exited) {
+            await fail("sidecar_process_exited", current, launchGeneration);
+            return;
+          }
+          const code = normalizeSynthesisSidecarControlFailure(error);
+          const identityMismatch = code.includes("identity_mismatch");
+          const transient =
+            code === "sidecar_control_timeout" ||
+            error instanceof TypeError ||
+            /(?:transport|network|fetch|connection|connect|socket|timed_out|timeout)/i.test(
+              code,
+            );
+          if (attempt === 0 && transient) continue;
           await fail(
-            "sidecar_compute_pool_degraded",
+            identityMismatch
+              ? "sidecar_health_identity_mismatch"
+              : "sidecar_health_failed",
             current,
             launchGeneration,
+            undefined,
+            code,
           );
           return;
         }
-        scheduleHealth(current);
-      } catch (error) {
-        await fail(
-          "sidecar_health_failed",
-          current,
-          launchGeneration,
-          undefined,
-          normalizeSynthesisSidecarControlFailure(error),
-        );
       }
-    }, healthIntervalMs);
-    healthTimer = timer;
+    })().finally(() => {
+      if (current.healthCheck === check) current.healthCheck = undefined;
+    });
+    current.healthCheck = check;
+    return check;
   };
 
   async function launch(launchGeneration = generation) {
@@ -1139,29 +1234,7 @@ export function createSynthesisProductionRuntimeSupervisor(
       ) {
         return { ...snapshot };
       }
-      try {
-        const health = await controlClient.health(current.connection);
-        if (!ownsSession(current, launchGeneration)) return { ...snapshot };
-        publish({
-          ...narrowSynthesisSidecarHealth(health),
-          healthObservedAt: new Date(now()).toISOString(),
-        });
-        if (health.computePool.state === "degraded") {
-          await fail(
-            "sidecar_compute_pool_degraded",
-            current,
-            launchGeneration,
-          );
-        }
-      } catch (error) {
-        await fail(
-          "sidecar_health_failed",
-          current,
-          launchGeneration,
-          undefined,
-          normalizeSynthesisSidecarControlFailure(error),
-        );
-      }
+      await checkHealth(current, launchGeneration);
       return { ...snapshot };
     },
   };

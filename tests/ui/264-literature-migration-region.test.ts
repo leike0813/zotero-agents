@@ -1214,6 +1214,19 @@ describe("Dashboard literature migration region", function () {
     articles[1]!.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.exists(root.querySelector('[data-role="migration-detail-drawer"]'));
+    const drawerBack = root.querySelector<HTMLButtonElement>(
+      ".dashboard-migration-drawer-back",
+    );
+    assert.equal(drawerBack?.textContent?.trim(), "Back to documents");
+    assert.lengthOf(
+      root.querySelectorAll(".dashboard-migration-wizard-actions"),
+      1,
+    );
+    assert.exists(
+      root.querySelector(
+        '.dashboard-migration-wizard-actions [data-role="migration-wizard-next"]',
+      ),
+    );
     assert.isTrue(
       root
         .querySelectorAll(".dashboard-migration-candidate")[1]!
@@ -1221,6 +1234,8 @@ describe("Dashboard literature migration region", function () {
     );
 
     // The host re-renders with another page that lacks the selected candidate.
+    root.querySelector<HTMLElement>(".dashboard-migrations-results")!.scrollTo =
+      () => {};
     render(
       h(MigrationsRegion, {
         selection: {
@@ -1242,6 +1257,13 @@ describe("Dashboard literature migration region", function () {
     const drawer = root.querySelector('[data-role="migration-detail-drawer"]');
     assert.exists(drawer, "pagination must not close the detail drawer");
     assert.include(drawer!.textContent || "", "Review paper");
+    root
+      .querySelector<HTMLButtonElement>(
+        '.dashboard-migration-wizard-actions [data-role="migration-wizard-next"]',
+      )!
+      .click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.isNull(root.querySelector('[data-role="migration-detail-drawer"]'));
     render(null, root);
     restoreSidebarDomGlobals();
     environment.dom.window.close();
@@ -1291,6 +1313,11 @@ describe("Dashboard literature migration region", function () {
         ...base.view,
         candidatePage: {
           ...base.view.candidatePage,
+          summary: {
+            ...base.view.candidatePage.summary,
+            pending: 2,
+            skipped: 1,
+          },
           items: base.view.candidatePage.items.map((candidate) =>
             candidate.candidateId === "candidate-2"
               ? {
@@ -1317,6 +1344,7 @@ describe("Dashboard literature migration region", function () {
             reasonCode: "unresolved_linkage",
             totalCount: 41,
             pendingCount: 32,
+            pendingCandidateCount: 2,
             resolvedCount: 9,
             individualCount: 1,
             selectedKind: "keep_unresolved",
@@ -1329,6 +1357,7 @@ describe("Dashboard literature migration region", function () {
             reasonCode: "duplicate_reference",
             totalCount: 7,
             pendingCount: 7,
+            pendingCandidateCount: 1,
             resolvedCount: 0,
             individualCount: 0,
             selectedKind: "",
@@ -1355,11 +1384,17 @@ describe("Dashboard literature migration region", function () {
         ?.getAttribute("data-wizard-step"),
       "overview",
     );
-    assert.isNull(
-      root
-        .querySelector(".dashboard-migration-wizard-actions")
-        ?.closest(".dashboard-migrations-body"),
-      "wizard footer stays outside the inert two-column body",
+    const wizardActions = root.querySelector(
+      ".dashboard-migration-wizard-actions",
+    )!;
+    assert.strictEqual(
+      root.querySelector(".dashboard-migration-wizard-steps")
+        ?.nextElementSibling,
+      wizardActions,
+    );
+    assert.strictEqual(
+      wizardActions.nextElementSibling,
+      root.querySelector(".dashboard-migrations-toolbar-row"),
     );
     assert.isNull(root.querySelector('[data-role="migration-apply"]'));
     assert.include(root.textContent || "", "48");
@@ -1377,6 +1412,19 @@ describe("Dashboard literature migration region", function () {
     assert.equal(
       root.querySelectorAll(".dashboard-migration-batch-group").length,
       1,
+    );
+    assert.strictEqual(
+      root.querySelector(".dashboard-migration-wizard-actions"),
+      wizardActions,
+    );
+    assert.exists(
+      wizardActions.querySelector('[data-role="migration-wizard-next"]'),
+    );
+    assert.equal(
+      wizardActions
+        .querySelector("[data-role='migration-wizard-back']")
+        ?.textContent?.trim(),
+      "Previous",
     );
     assert.equal(
       root
@@ -1454,6 +1502,37 @@ describe("Dashboard literature migration region", function () {
       "duplicate_reference",
     );
 
+    render(
+      h(MigrationsRegion, {
+        selection: {
+          ...selection,
+          view: {
+            ...selection.view,
+            decisionGroups: [
+              {
+                ...selection.view.decisionGroups![1]!,
+                reasonCode: "new_group",
+              },
+              ...selection.view.decisionGroups!,
+            ],
+          },
+        },
+        onAction: (action, payload) =>
+          actions.push({
+            action,
+            payload: (payload || {}) as Record<string, unknown>,
+          }),
+      }),
+      root,
+    );
+    assert.equal(
+      root
+        .querySelector(".dashboard-migration-batch-group")
+        ?.getAttribute("data-reason-code"),
+      "duplicate_reference",
+      "the active group remains anchored when a group is inserted before it",
+    );
+
     root
       .querySelector<HTMLButtonElement>('[data-role="migration-wizard-back"]')!
       .click();
@@ -1483,6 +1562,29 @@ describe("Dashboard literature migration region", function () {
         ?.getAttribute("data-wizard-step"),
       "finalreview",
     );
+    const review = root.querySelector('[data-role="migration-final-review"]')!;
+    assert.include(review.textContent || "", "2 pending");
+    assert.include(review.textContent || "", "1 Skipped");
+    const problemLink = review.querySelector<HTMLButtonElement>(
+      '[data-role="migration-review-pending-reason"][data-reason-code="duplicate_reference"]',
+    );
+    assert.exists(problemLink);
+    problemLink!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(
+      root
+        .querySelector("[data-wizard-step]")
+        ?.getAttribute("data-wizard-step"),
+      "problems",
+    );
+    assert.deepEqual(actions.at(-1)?.payload, {
+      search: "",
+      classification: "",
+      reasonCode: "duplicate_reference",
+      disposition: "",
+    });
+    await showMigrationStep(root, "finalreview");
+    await new Promise((resolve) => setTimeout(resolve, 0));
     root
       .querySelector<HTMLButtonElement>('[data-role="migration-wizard-back"]')!
       .click();
@@ -1514,6 +1616,7 @@ describe("Dashboard literature migration region", function () {
       '[data-role="migration-apply"]',
     );
     assert.exists(apply);
+    assert.strictEqual(apply!.parentElement, wizardActions);
     assert.isTrue(
       apply!.disabled,
       "wait for the unfiltered candidate page before applying",
@@ -1696,6 +1799,42 @@ describe("Dashboard literature migration region", function () {
     assert.notInclude(feedback!.textContent || "", "ignored-extra");
     assert.notInclude(feedback!.textContent || "", "could not be validated");
 
+    render(null, root);
+    restoreSidebarDomGlobals();
+    environment.dom.window.close();
+  });
+
+  it("renders in-flight apply outcomes including a failure before terminal", function () {
+    const environment = createSidebarDomEnvironment();
+    installSidebarDomGlobals(environment);
+    const root = document.createElement("div");
+    const base = buildMigrationsSelection();
+    render(
+      h(MigrationsRegion, {
+        selection: {
+          ...base,
+          view: {
+            ...base.view,
+            availability: "busy",
+            progress: {
+              phase: "applying",
+              completed: 3,
+              total: 5,
+              candidateCount: 5,
+              outcomes: { applied: 2, failed: 1, attention: 0 },
+            },
+          },
+        },
+        onAction: () => {},
+      }),
+      root,
+    );
+    const outcomes = root.querySelector(
+      '[data-role="migration-apply-outcomes"]',
+    );
+    assert.exists(outcomes);
+    assert.include(outcomes!.textContent || "", "2 Applied");
+    assert.include(outcomes!.textContent || "", "1 Failed");
     render(null, root);
     restoreSidebarDomGlobals();
     environment.dom.window.close();

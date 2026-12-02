@@ -37,6 +37,7 @@ import {
   createNativeSynthesisRetrievalPort,
 } from "../../src/modules/synthesisClient/nativeComposition";
 import { createSynthesisSidecarRpcClient } from "../../src/modules/synthesis/sidecar/synthesisSidecarRpcClient";
+import { handleSynthesisReverseHostHttpRequest } from "../../src/modules/synthesis/reverseHost/synthesisReverseHostEndpoint";
 import {
   SYNTHESIS_PRODUCTION_RPC_TRANSPORT_ERRORS,
   synthesisProductionOperationPolicy,
@@ -120,6 +121,7 @@ export function synthesisProductionRouteConfig(args: {
   profileId?: string;
   runtimeRootId?: string;
   dataRootId?: string;
+  diagnosticsEnabled?: boolean;
 }) {
   const target = detectSynthesisSidecarRuntimeTarget({
     platform: process.platform,
@@ -142,7 +144,7 @@ export function synthesisProductionRouteConfig(args: {
     serviceVersion: "0.1.0",
     protocolVersion: SYNTHESIS_SIDECAR_PROTOCOL,
     schemaVersion: SYNTHESIS_REPOSITORY_FOUNDATION_SCHEMA_VERSION,
-    diagnosticsEnabled: true,
+    diagnosticsEnabled: args.diagnosticsEnabled ?? true,
     supervisorInstanceId: args.supervisorInstanceId,
     repositoryDbPath: path.join(args.root, "state", "synthesis.db"),
     canonicalRoot: path.join(args.root, "data", "synthesis"),
@@ -204,6 +206,17 @@ export async function stopSynthesisProductionRouteSidecar(
     exitCode: child.exitCode,
     elapsedMs: performance.now() - startedAt,
   };
+}
+
+export function isSynthesisProductionRouteReadTimeout(
+  status: number,
+  body: { requestId?: unknown; error?: { code?: unknown } },
+) {
+  return (
+    status === 408 &&
+    body?.requestId === "unknown" &&
+    body.error?.code === "request_timeout"
+  );
 }
 
 export async function callSynthesisProductionRoute(
@@ -525,10 +538,14 @@ export function readProcessPeakRss(pid: number | undefined) {
 export async function startSynthesisProductionRouteHarness(args: {
   id: string;
   hostFixture?: SynthesisProductionRouteHostFixture;
+  reverseHostBroker?: Parameters<
+    typeof handleSynthesisReverseHostHttpRequest
+  >[1];
   root?: string;
   profileId?: string;
   runtimeRootId?: string;
   dataRootId?: string;
+  diagnosticsEnabled?: boolean;
   onProtocolSample?: (sample: {
     capability: string;
     request: unknown;
@@ -553,6 +570,24 @@ export async function startSynthesisProductionRouteHarness(args: {
     const source = await readRequestBody(request);
     let capability = "";
     try {
+      if (args.reverseHostBroker) {
+        const result = await handleSynthesisReverseHostHttpRequest(
+          {
+            method: request.method || "",
+            path: request.url || "",
+            headers: { authorization: request.headers.authorization || "" },
+            body: JSON.parse(source.toString("utf8")),
+          },
+          args.reverseHostBroker,
+        );
+        const body = JSON.stringify(result.body);
+        response.writeHead(result.status, {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body),
+        });
+        response.end(body);
+        return;
+      }
       const call = JSON.parse(source.toString("utf8")) as {
         capability?: string;
         payload?: Record<string, unknown>;
@@ -655,6 +690,7 @@ export async function startSynthesisProductionRouteHarness(args: {
         profileId: args.profileId,
         runtimeRootId: args.runtimeRootId,
         dataRootId: args.dataRootId,
+        diagnosticsEnabled: args.diagnosticsEnabled,
       }),
     ),
   );
@@ -686,8 +722,28 @@ export async function startSynthesisProductionRouteHarness(args: {
     })();
     const requestBytes = Buffer.byteLength(String(init?.body || ""));
     const startedAt = performance.now();
-    const result = await fetch(input, init);
-    const responseText = await result.clone().text();
+    let result = await fetch(input, init);
+    let responseText = await result.clone().text();
+    if (
+      result.status === 408 &&
+      isSynthesisProductionRouteReadTimeout(
+        result.status,
+        JSON.parse(responseText),
+      )
+    ) {
+      // The sidecar did not decode or dispatch the request.
+      result = await fetch(input, init);
+      responseText = await result.clone().text();
+      if (
+        result.status === 408 &&
+        isSynthesisProductionRouteReadTimeout(
+          result.status,
+          JSON.parse(responseText),
+        )
+      ) {
+        return result;
+      }
+    }
     args.onProtocolSample?.({
       capability,
       request: JSON.parse(String(init?.body || "{}")),
@@ -884,6 +940,7 @@ export async function startSynthesisProductionRouteHarness(args: {
     port,
     pid: sidecar.child.pid,
     client: composition.client,
+    getReadyConnection,
     retrieval: createNativeSynthesisRetrievalPort({
       getReadyConnection,
       rpcClient,

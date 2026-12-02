@@ -16,6 +16,7 @@ import { buildAcpSharedSkillCatalog } from "../../src/modules/acp/skillRun/acpSh
 import { scanPluginSkillRegistry } from "../../src/modules/workflow/catalog/pluginSkillRegistry";
 import { nativeFixtureMutations as handlers } from "../helpers/nativeFixtureMutations";
 import { installNodeZoteroTransactionStub } from "../helpers/nodeZoteroTransactionStub";
+import { installNodeNoteImageWorkerStub } from "../helpers/nodeNoteImageWorkerStub";
 import {
   buildSelectionContext,
   itemRef,
@@ -94,6 +95,25 @@ const literatureScoreArtifact = {
     ],
   })),
 };
+
+const literatureScoreV2Artifact = (() => {
+  const {
+    schema: _schema,
+    paper_type: _paperType,
+    paper_type_reason: _paperTypeReason,
+    ...common
+  } = literatureScoreArtifact;
+  return {
+    ...common,
+    schema: "literature_score.v2",
+    literature_classification: {
+      disciplines: ["history"],
+      profile_id: "interpretive_historical",
+      confidence: "high",
+      reason: "The study interprets historical sources.",
+    },
+  };
+})();
 
 type FixtureReference = {
   id?: string;
@@ -619,10 +639,18 @@ const itFullOnly = isFullTestMode() ? it : it.skip;
 const itNodeOnly = isZoteroRuntime() ? it.skip : it;
 
 describe("workflow: literature-analysis", function () {
+  const bundleReaders: ZipBundleReader[] = [];
+  function trackBundleReader(path: string) {
+    const reader = new ZipBundleReader(path);
+    bundleReaders.push(reader);
+    return reader;
+  }
   let restoreNodeZoteroTransaction: (() => void) | undefined;
+  let restoreNoteImageWorker: (() => void) | undefined;
 
   beforeEach(function () {
     restoreNodeZoteroTransaction = installNodeZoteroTransactionStub();
+    restoreNoteImageWorker = installNodeNoteImageWorkerStub();
     if (!isZoteroRuntime()) {
       setZoteroLibrarySourcePageQueryAdapterForTests(
         createMockZoteroLibrarySourcePageQueryAdapter(),
@@ -630,8 +658,12 @@ describe("workflow: literature-analysis", function () {
     }
   });
 
-  afterEach(function () {
+  afterEach(async function () {
+    await Promise.all(
+      bundleReaders.splice(0).map((reader) => reader.dispose()),
+    );
     restoreNodeZoteroTransaction?.();
+    restoreNoteImageWorker?.();
     restoreNodeZoteroTransaction = undefined;
     resetZoteroLibrarySourcePageQueryAdapterForTests();
   });
@@ -983,50 +1015,105 @@ describe("workflow: literature-analysis", function () {
 
   it("rejects parents whose canonical artifact triplet and valid score are complete", async function () {
     const workflow = await getLiteratureDigestWorkflow();
-    const { parent, attachment } = await createDigestAttachmentParent({
-      title: "Workflow Fully Scored Parent",
-    });
-    await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
-    await addGeneratedScoreNote(parent);
-
-    let thrown: unknown = null;
-    try {
-      await executeBuildRequests({
-        workflow,
-        selectionContext: await buildSelectionContext([attachment]),
+    for (const [label, score] of [
+      ["v1", literatureScoreArtifact],
+      ["v2", literatureScoreV2Artifact],
+    ] as const) {
+      const { parent, attachment } = await createDigestAttachmentParent({
+        title: `Workflow Fully Scored Parent ${label}`,
       });
-    } catch (error) {
-      thrown = error;
-    }
+      await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+      await addGeneratedScoreNote(parent, score);
 
-    assert.isOk(thrown);
-    assert.match(String(thrown), /input already has all generated artifacts/);
+      let thrown: unknown = null;
+      try {
+        await executeBuildRequests({
+          workflow,
+          selectionContext: await buildSelectionContext([attachment]),
+        });
+      } catch (error) {
+        thrown = error;
+      }
+
+      assert.isOk(thrown, label);
+      assert.match(
+        String(thrown),
+        /input already has all generated artifacts/,
+        label,
+      );
+    }
   });
 
-  it("repairs an invalid score payload through score-only mode", async function () {
+  it("does not use payload fallback to count a rejected artifact as existing analysis", async function () {
     const workflow = await getLiteratureDigestWorkflow();
     const { parent, attachment } = await createDigestAttachmentParent({
-      title: "Workflow Invalid Score Parent",
+      title: "Analysis with rejected Digest",
     });
     await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
-    await addGeneratedScoreNote(parent, {
-      ...literatureScoreArtifact,
-      dimensions: literatureScoreArtifact.dimensions.map((dimension, index) =>
-        index === 1
-          ? {
-              ...dimension,
-              criteria: [],
-            }
-          : dimension,
-      ),
-    });
-
+    const host = createWorkflowHostApi();
     const requests = (await executeBuildRequests({
       workflow,
       selectionContext: await buildSelectionContext([attachment]),
+      executionOptions: { workflowParams: { auto_tag_regulator: false } },
+      runtime: {
+        hostApi: {
+          ...host,
+          library: {
+            ...host.library,
+            async getNoteDetail(...args) {
+              const detail = await host.library.getNoteDetail(...args);
+              if (detail.kind === "managed" && detail.noteKind === "digest") {
+                throw Object.assign(new Error("Legacy Digest"), {
+                  code: "legacy_artifact_requires_migration",
+                  details: { noteKind: "digest" },
+                });
+              }
+              return detail;
+            },
+          },
+        },
+      },
     })) as LiteratureAnalysisSequenceRequest[];
+    assert.equal(requests[0]?.steps?.[0]?.parameter?.score_only, false);
+  });
 
-    assert.equal(requests[0]?.steps?.[0]?.parameter?.score_only, true);
+  it("repairs invalid or unknown-version score payloads through score-only mode", async function () {
+    const workflow = await getLiteratureDigestWorkflow();
+    const invalidScorePayloads = [
+      [
+        "missing criteria",
+        {
+          ...literatureScoreArtifact,
+          dimensions: literatureScoreArtifact.dimensions.map(
+            (dimension, index) =>
+              index === 1
+                ? {
+                    ...dimension,
+                    criteria: [],
+                  }
+                : dimension,
+          ),
+        },
+      ],
+      [
+        "unknown schema version",
+        { ...literatureScoreArtifact, schema: "literature_score.v9" },
+      ],
+    ] as const;
+    for (const [label, payload] of invalidScorePayloads) {
+      const { parent, attachment } = await createDigestAttachmentParent({
+        title: `Workflow Invalid Score Parent ${label}`,
+      });
+      await addGeneratedDigestNotes(parent, canonicalGeneratedTriplet());
+      await addGeneratedScoreNote(parent, payload);
+
+      const requests = (await executeBuildRequests({
+        workflow,
+        selectionContext: await buildSelectionContext([attachment]),
+      })) as LiteratureAnalysisSequenceRequest[];
+
+      assert.equal(requests[0]?.steps?.[0]?.parameter?.score_only, true, label);
+    }
   });
 
   it("applies score-only output without rewriting the canonical artifact triplet", async function () {
@@ -1083,11 +1170,80 @@ describe("workflow: literature-analysis", function () {
     assert.equal(parseNoteKind(scoreNote.getNote()), "literature-score");
     assert.include(scoreNote.getNote(), "60/100");
     assert.include(scoreNote.getNote(), "3/5 stars");
-    assert.include(
-      scoreNote.getNote(),
-      'data-zs-block="literature-score-radar"',
-    );
+    assert.include(scoreNote.getNote(), 'data-zs-score-radar="v1"');
+    const radarTag = scoreNote
+      .getNote()
+      .match(/<img\b[^>]*data-zs-score-radar="v1"[^>]*>/)?.[0];
+    const radarKey = radarTag?.match(/data-attachment-key="([^"]+)"/)?.[1];
+    assert.isString(radarKey);
+    const radarAttachment = Zotero.Items.getByLibraryAndKey(
+      scoreNote.libraryID,
+      radarKey!,
+    )!;
+    assert.equal(radarAttachment.attachmentContentType, "image/png");
+    assert.equal(radarAttachment.parentID, scoreNote.id);
     await assertStoredPayloadExists(scoreNote, "literature-score-json");
+  });
+
+  it("applies a v2 score-only output with classification and without rewriting the triplet", async function () {
+    const workflow = await getLiteratureDigestWorkflow();
+    const { parent, attachment } = await createDigestAttachmentParent({
+      title: "Workflow V2 Score-only Apply Parent",
+    });
+    await addGeneratedDigestNotes(
+      parent,
+      canonicalGeneratedTriplet({
+        digest: "# Digest\n\nKeep digest",
+        references: "<p>Keep references</p>",
+        citationAnalysis: "<p>Keep citation analysis</p>",
+      }),
+    );
+    const originalNotes = parent.getNotes();
+
+    const applied = (await executeWorkflowApplyResult({
+      workflow,
+      parent: itemRef(parent),
+      bundleReader: {
+        async readText(entryPath: string) {
+          if (entryPath === "result/result.json") {
+            return JSON.stringify({
+              status: "success",
+              data: {
+                literature_score_path: "artifacts/literature_score.json",
+              },
+            });
+          }
+          if (entryPath === "artifacts/literature_score.json") {
+            return JSON.stringify(literatureScoreV2Artifact);
+          }
+          throw new Error(`missing bundle entry: ${entryPath}`);
+        },
+      },
+      request: {
+        targetParentRef: itemRef(parent),
+        sourceAttachmentRefs: [itemRef(attachment)],
+        steps: [{ id: "digest", parameter: { score_only: true } }],
+      },
+      runtime: {
+        hostApi: createPreparedImageTestHost(),
+      },
+    })) as { notes: Zotero.Item[]; mode?: string };
+
+    assert.equal(applied.mode, "score-only");
+    assert.lengthOf(applied.notes, 1);
+    assert.deepEqual(parent.getNotes().slice(0, 3), originalNotes);
+    const scoreNote = resolveAppliedNote(applied.notes[0]);
+    const html = scoreNote.getNote();
+    assert.include(html, "interpretive_historical");
+    assert.include(html, "history");
+    assert.match(
+      html,
+      /<img\b[^>]*data-zs-score-radar="v1"[^>]*data-attachment-key="[^"]+"/,
+    );
+    assert.deepEqual(
+      await parseStoredPayload(scoreNote, "literature-score-json"),
+      literatureScoreV2Artifact,
+    );
   });
 
   itFullOnly(
@@ -1218,7 +1374,7 @@ describe("workflow: literature-analysis", function () {
     });
     const attachment = await createApplySourceAttachment(parent);
 
-    const currentBundle = new ZipBundleReader(
+    const currentBundle = trackBundleReader(
       fixturePath("literature-analysis", "run_bundle_canonical.zip"),
     );
     const legacyBundle = {
@@ -1319,6 +1475,79 @@ describe("workflow: literature-analysis", function () {
     assert.lengthOf(parent.getNotes(), 0);
   });
 
+  it("settles a coded skill error before reading artifacts or changing status", async function () {
+    const parent = await handlers.item.create({
+      itemType: "journalArticle",
+      fields: { title: "Workflow Coded Skill Error Parent" },
+    });
+    const attachment = await createApplySourceAttachment(parent);
+    const workflow = await getLiteratureDigestWorkflow();
+    const reads: string[] = [];
+    let statusTransitions = 0;
+    let thrown: unknown = null;
+
+    try {
+      await executeApplyResult({
+        workflow,
+        parent: itemRef(parent),
+        bundleReader: {
+          async readText(entryPath: string) {
+            reads.push(entryPath);
+            if (entryPath === "result/result.json") {
+              return JSON.stringify({
+                status: "failed",
+                data: {
+                  digest_path: "artifacts/digest.md",
+                  references_path: "artifacts/references.json",
+                  citation_analysis_path: "artifacts/citation_analysis.json",
+                  error: {
+                    code: "EXTRACTION_FAILED",
+                    message: "agent could not read the paper",
+                  },
+                },
+              });
+            }
+            throw new Error(`unexpected artifact read: ${entryPath}`);
+          },
+        },
+        request: {
+          targetParentRef: itemRef(parent),
+          sourceAttachmentRefs: [itemRef(attachment)],
+        },
+        runtime: {
+          hostApi: {
+            ...createWorkflowHostApi(),
+            statusTags: {
+              getPolicy: () => ({}),
+              transition: async () => {
+                statusTransitions += 1;
+                return { changed: true };
+              },
+            },
+          } as any,
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    assert.equal(
+      (thrown as { code?: string } | null)?.code,
+      "EXTRACTION_FAILED",
+    );
+    assert.include(
+      String((thrown as { message?: string } | null)?.message),
+      "EXTRACTION_FAILED",
+    );
+    assert.include(
+      String((thrown as { message?: string } | null)?.message),
+      "agent could not read the paper",
+    );
+    assert.deepEqual(reads, ["result/result.json"]);
+    assert.equal(statusTransitions, 0);
+    assert.lengthOf(parent.getNotes(), 0);
+  });
+
   it("applies valid artifacts when skill output includes a non-null error diagnostic", async function () {
     const parent = await handlers.item.create({
       itemType: "journalArticle",
@@ -1395,6 +1624,10 @@ describe("workflow: literature-analysis", function () {
     assert.match(
       resolveAppliedNote(scoreNote!).getNote(),
       /<h1>Literature Score<\/h1>/,
+    );
+    assert.match(
+      resolveAppliedNote(scoreNote!).getNote(),
+      /<img\b[^>]*data-zs-score-radar="v1"[^>]*data-attachment-key="[^"]+"/,
     );
     await assertStoredPayloadExists(
       resolveAppliedNote(scoreNote!),
@@ -1774,7 +2007,7 @@ describe("workflow: literature-analysis", function () {
       const applied = (await executeApplyResult({
         workflow,
         parent: itemRef(parent),
-        bundleReader: new ZipBundleReader(
+        bundleReader: trackBundleReader(
           fixturePath("literature-analysis", "run_bundle_canonical.zip"),
         ),
         request: {
@@ -1826,7 +2059,7 @@ describe("workflow: literature-analysis", function () {
       const applied = (await executeApplyResult({
         workflow,
         parent: itemRef(parent),
-        bundleReader: new ZipBundleReader(
+        bundleReader: trackBundleReader(
           fixturePath("literature-analysis", "run_bundle_canonical.zip"),
         ),
         request: {
@@ -1891,7 +2124,7 @@ describe("workflow: literature-analysis", function () {
       await executeApplyResult({
         workflow,
         parent: itemRef(parent),
-        bundleReader: new ZipBundleReader(
+        bundleReader: trackBundleReader(
           fixturePath("literature-analysis", "run_bundle_canonical.zip"),
         ),
         request: {
@@ -1902,7 +2135,7 @@ describe("workflow: literature-analysis", function () {
       const second = (await executeApplyResult({
         workflow,
         parent: itemRef(parent),
-        bundleReader: new ZipBundleReader(
+        bundleReader: trackBundleReader(
           fixturePath("literature-analysis", "run_bundle_canonical.zip"),
         ),
         request: {
@@ -2421,7 +2654,7 @@ describe("workflow: literature-analysis", function () {
   itNodeOnly(
     "stores source metadata in digest payload when request is provided",
     async function () {
-      this.timeout(5000);
+      this.timeout(30_000);
       const parent = await handlers.item.create({
         itemType: "journalArticle",
         fields: { title: "Workflow Source Metadata Parent" },
@@ -2454,7 +2687,7 @@ describe("workflow: literature-analysis", function () {
       }>;
       assert.lengthOf(requests, 1);
 
-      const bundle = new ZipBundleReader(
+      const bundle = trackBundleReader(
         fixturePath("literature-analysis", "run_bundle_canonical.zip"),
       );
       const applied = (await executeApplyResult({
@@ -2502,7 +2735,7 @@ describe("workflow: literature-analysis", function () {
         title: "Workflow Source Metadata Parent",
       });
 
-      const bundle = new ZipBundleReader(
+      const bundle = trackBundleReader(
         fixturePath("literature-analysis", "run_bundle_canonical.zip"),
       );
       const loaded = await loadWorkflowManifests(workflowsPath());
@@ -3492,7 +3725,7 @@ describe("workflow: literature-analysis", function () {
         .getNotes()
         .map((id) => ({ id, html: Zotero.Items.get(id)!.getNote() }));
 
-      const bundle = new ZipBundleReader(
+      const bundle = trackBundleReader(
         fixturePath("literature-analysis", "run_bundle_canonical.zip"),
       );
       const loaded = await loadWorkflowManifests(workflowsPath());

@@ -2338,6 +2338,20 @@ describe("Synthesis topic workflow producers", function () {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "zs-hook-planner-"));
     const alphaId = "topic:producer-alpha";
     const betaId = "topic:producer-beta";
+    const relationProposal: SynthesisTopicRelationProposalDto = {
+      source_topic_id: alphaId,
+      target_topic_id: betaId,
+      relation: "related_to",
+      confidence: 0.5,
+      provenance: [
+        "producer fixture",
+        { producer: "topic-planner", reason: "Shared synthetic evidence." },
+      ],
+      evidence_refs: [
+        SOURCE_PAPER_REF,
+        { hash: `sha256:${"a".repeat(64)}`, path: "coverage/fixture.json" },
+      ],
+    };
     let harness = await startSynthesisProductionRouteHarness({
       id: "producer-planner",
       root,
@@ -2394,30 +2408,43 @@ describe("Synthesis topic workflow producers", function () {
         planRequest({
           ...(await planningBasis(harness)),
           topicActions: [],
-          relationProposals: [
-            {
-              source_topic_id: alphaId,
-              target_topic_id: betaId,
-              relation: "related_to",
-              confidence: 0.5,
-              provenance: ["producer fixture"],
-              evidence_refs: [SOURCE_PAPER_REF],
-            },
-          ],
+          relationProposals: [relationProposal],
         }),
       );
       assert.equal(related.status, "persisted");
-      const edges = (await harness.client.topics.getPlanningContext())
-        .topic_graph.edges as Array<Record<string, any>>;
-      const edge = edges.find(
+      const state = workbenchState();
+      const topics = await harness.client.workbench.readSurface({
+        surface: "topics",
+        state,
+      });
+      const edge = topics.topicGraph.edges.find(
         (entry) =>
           entry.relation === "related_to" &&
           entry.source_topic_id === alphaId &&
           entry.target_topic_id === betaId,
       );
-      assert.isDefined(edge, "the planned relation is persisted");
-      assert.equal(edge?.status, "suggested");
-      assert.equal(edge?.confidence, 0.5);
+      assert.deepInclude(edge ?? {}, {
+        ...relationProposal,
+        status: "suggested",
+      });
+
+      const review = await harness.client.workbench.readSurface({
+        surface: "review",
+        state: {
+          ...state,
+          reviews: {
+            ...state.reviews,
+            activeTab: "topic_graph",
+            status: "open",
+          },
+        },
+      });
+      assert.deepInclude(
+        review.topicGraph.edges.find(
+          (entry) => entry.edge_id === edge?.edge_id,
+        ) ?? {},
+        relationProposal,
+      );
 
       const updated = await runPlannerHook(
         harness,
@@ -2520,14 +2547,14 @@ describe("Synthesis topic workflow producers", function () {
       assert.equal(reopenedBeta?.planning.lifecycle, "planned");
       const reopenedEdges = (await harness.client.topics.getPlanningContext())
         .topic_graph.edges as Array<Record<string, any>>;
-      assert.isDefined(
+      assert.deepInclude(
         reopenedEdges.find(
           (entry) =>
             entry.relation === "related_to" &&
             entry.source_topic_id === alphaId &&
             entry.target_topic_id === betaId,
-        ),
-        "the planned relation survives reopen",
+        ) ?? {},
+        relationProposal,
       );
     } finally {
       await harness.stop();

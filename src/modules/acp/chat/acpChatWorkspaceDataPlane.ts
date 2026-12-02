@@ -54,6 +54,7 @@ export type AcpChatWorkspaceChangeKind =
   | "active-scope"
   | "status"
   | "permission"
+  | "elicitation"
   | "session-list"
   | "transcript-boundary"
   | "transcript-append"
