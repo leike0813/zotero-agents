@@ -517,7 +517,7 @@ export type AssistantWorkspacePublicationCause =
 
 export type AssistantWorkspaceServiceStatus = {
   items: Array<{
-    serviceId: "acp-connection" | "host-bridge";
+    serviceId: "acp-connection" | "host-bridge" | "pi-runtime-capacity";
     label: string;
     status: string;
     available: boolean;
@@ -1862,7 +1862,11 @@ function assertPublicationPayloadInvariant(
         ["serviceId", "label", "status", "available", "message"],
         "assistant-workspace-service-status-item",
       );
-      if (!["acp-connection", "host-bridge"].includes(item.serviceId)) {
+      if (
+        !["acp-connection", "host-bridge", "pi-runtime-capacity"].includes(
+          item.serviceId,
+        )
+      ) {
         throw new Error("assistant-workspace-service-status-id");
       }
     }

@@ -24,6 +24,7 @@ import {
   type AssistantWorkspacePublication,
   type AssistantWorkspaceOwner,
 } from "../../src/modules/assistant/publication/assistantWorkspacePublication";
+import { readAssistantWorkspaceServiceStatus } from "../../src/modules/assistant/workspace/assistantWorkspacePublicationHost";
 import { AssistantWorkspacePublicationCoordinator } from "../../src/modules/assistant/publication/assistantWorkspacePublicationCoordinator";
 import { AssistantWorkspacePublicationRuntime } from "../../src/modules/assistant/publication/assistantWorkspacePublicationRuntime";
 import { parseAssistantWorkspaceTranscriptPageRequest } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication";
@@ -90,7 +91,7 @@ const MODEL: PiModelSelectionSnapshot = {
 
 function publicationError(
   owner: AssistantWorkspaceOwner,
-  kind: (typeof REGION_KINDS)[number] | "owner-navigation",
+  kind: (typeof REGION_KINDS)[number] | "owner-navigation" | "service-status",
   payload: unknown,
 ): string | null {
   try {
@@ -229,6 +230,46 @@ describe("Pi Conversation workspace publication", function () {
     assert.include(regions["owner-details"]!.actions, "export-diagnostics");
 
     await coordinator.dispose();
+  });
+
+  it("publishes Pi capacity warnings only above the validated threshold", function () {
+    const owner = createPiConversationWorkspaceOwner("capacity-publication");
+    const warning = readAssistantWorkspaceServiceStatus({
+      activeCount: 7,
+      capacity: 12,
+      warning: true,
+    });
+    assert.deepEqual(warning.items.at(-1), {
+      serviceId: "pi-runtime-capacity",
+      label: "Pi concurrency",
+      status: "warning",
+      available: false,
+      message: "7 / 12 active",
+    });
+    assert.equal(
+      publicationError(owner, "service-status", { items: [] }),
+      null,
+    );
+    assert.equal(
+      publicationError(owner, "service-status", {
+        items: warning.items,
+      }),
+      null,
+    );
+    const cleared = readAssistantWorkspaceServiceStatus({
+      activeCount: 6,
+      capacity: 12,
+      warning: false,
+    });
+    assert.notInclude(
+      cleared.items.map((entry) => entry.serviceId),
+      "pi-runtime-capacity",
+    );
+    const defaultStatus = readAssistantWorkspaceServiceStatus();
+    assert.notInclude(
+      defaultStatus.items.map((entry) => entry.serviceId),
+      "pi-runtime-capacity",
+    );
   });
 
   it("offers an evidence check in the existing details region for a held owner", async function () {

@@ -25,6 +25,7 @@ import {
   replaceRuntimeTextFileAtomically,
 } from "./runtimePersistence";
 import { piModelCatalogSeed } from "../config/piModelCatalogSeed";
+import { clonePiModelFacts } from "../shared/piModelMetadata";
 import { PI_RUNTIME_VERSION } from "../config/piRuntimeBuild";
 import {
   normalizePiOfficialCatalog,
@@ -146,15 +147,23 @@ function cachePath(root?: string) {
 function modelKey(model: PiCatalogModel) {
   return [model.provider, model.id, model.api, model.baseUrl].join("\n");
 }
-function seeded() {
-  return normalizePiOfficialCatalog(piModelCatalogSeed, { source: "bundled" })
-    .models;
-}
-function publicModels(snapshot: PublicSnapshot) {
-  return normalizePiOfficialCatalog(snapshot.raw, {
-    revision: snapshot.revision,
-    minimumPiVersion: snapshot.minimumPiVersion,
-  }).models;
+const normalizedModels = new WeakMap<
+  PublicSnapshot | typeof piModelCatalogSeed,
+  PiCatalogModel[]
+>();
+
+function publicModels(snapshot?: PublicSnapshot) {
+  const key = snapshot ?? piModelCatalogSeed;
+  const cached = normalizedModels.get(key);
+  if (cached) return cached;
+  const { models } = snapshot
+    ? normalizePiOfficialCatalog(snapshot.raw, {
+        revision: snapshot.revision,
+        minimumPiVersion: snapshot.minimumPiVersion,
+      })
+    : normalizePiOfficialCatalog(piModelCatalogSeed, { source: "bundled" });
+  normalizedModels.set(key, models);
+  return models;
 }
 async function boundedLocalRead(path: string, max: number) {
   const stat = await statRuntimePath(path);
@@ -261,9 +270,7 @@ function currentChatGPTModels(
   return result;
 }
 function effective(owner: Owner): PiCatalog {
-  const base = owner.cache.current
-    ? publicModels(owner.cache.current)
-    : seeded();
+  const base = publicModels(owner.cache.current);
   const overlay = owner.cache.overlay
     ? normalizePiModelOverlay(owner.cache.overlay, base)
     : [];
@@ -295,7 +302,7 @@ function effective(owner: Owner): PiCatalog {
       owner.cache.epoch,
       accountIdentity,
     ].join("|"),
-    models,
+    models: clonePiModelFacts(models),
     overlayStatus: overlay.length
       ? owner.overlayStatus === "refreshed"
         ? "refreshed"
@@ -329,7 +336,8 @@ function publish(owner: Owner) {
   }
 }
 function cloneCache(owner: Owner): Cache {
-  return JSON.parse(JSON.stringify(owner.cache));
+  // Public snapshots are replaced as units and retain their normalized models.
+  return { ...owner.cache, accounts: { ...owner.cache.accounts } };
 }
 function serial<T>(owner: Owner, operation: () => Promise<T>): Promise<T> {
   const next = owner.serial.then(operation, operation);
@@ -461,7 +469,7 @@ function getOwner(root?: string): Owner {
           new TextEncoder().encode(parsed.overlay).byteLength <= OVERLAY_LIMIT
         ) {
           try {
-            const base = cache.current ? publicModels(cache.current) : seeded();
+            const base = publicModels(cache.current);
             mergePiModelOverlay(
               base,
               normalizePiModelOverlay(parsed.overlay, base).filter(
@@ -547,7 +555,7 @@ export function defaultPiModelsOverlayPath(): string {
 }
 export function normalizePiModelOverlay(
   source: string,
-  base: readonly PiCatalogModel[] = seeded(),
+  base: readonly PiCatalogModel[] = publicModels(),
 ): PiCatalogModel[] {
   if (new TextEncoder().encode(source).byteLength > OVERLAY_LIMIT)
     throw new Error("models.yml exceeds size limit");
@@ -761,9 +769,7 @@ export async function refreshPiModelCatalog(
             !controller.signal.aborted &&
             generation === scopeGeneration(owner, "overlay");
           if (!guard()) throw new CatalogFailure("canceled");
-          const base = owner.cache.current
-            ? publicModels(owner.cache.current)
-            : seeded();
+          const base = publicModels(owner.cache.current);
           mergePiModelOverlay(
             base,
             normalizePiModelOverlay(raw, base).filter(
@@ -1038,6 +1044,7 @@ export async function refreshPiPublicModelCatalog(
             next.epoch++;
           } else
             next.current = { ...candidate, updatedAt: next.current.updatedAt };
+          normalizedModels.set(next.current, snapshot.models);
           next.retired = [
             ...new Set([
               ...next.retired,

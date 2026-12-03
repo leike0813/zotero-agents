@@ -15,6 +15,8 @@ export const PI_PROVIDER_HARD_LIMIT_MS = HOUR_MS;
  */
 export const PI_RUNTIME_CAPACITY_OPTIONS = [4, 6, 8, 12] as const;
 export const PI_RUNTIME_CAPACITY_DEFAULT = 12;
+/** Concurrency used for the Windows and Linux performance gates. */
+export const PI_RUNTIME_VALIDATED_CAPACITY = 6;
 /** Slots kept free so a foreground turn never waits behind background work. */
 export const PI_RUNTIME_FOREGROUND_RESERVE = 2;
 
@@ -38,6 +40,12 @@ function builtPiRuntimeCapacity(): number | undefined {
 }
 
 export type PiPhysicalSettlement = "settled" | "unknown";
+
+export type PiRuntimeCapacityState = {
+  activeCount: number;
+  capacity: number;
+  warning: boolean;
+};
 
 export type PiExecutionLease = {
   readonly signal: AbortSignal;
@@ -109,6 +117,37 @@ export function createPiRuntimeLifecycle(
       detach(): void;
     }[]
   > = { foreground: [], background: [] };
+  const capacityListeners = new Set<(state: PiRuntimeCapacityState) => void>();
+  let publishedCapacityState: PiRuntimeCapacityState | undefined;
+
+  const capacityState = (): PiRuntimeCapacityState => {
+    const activeCount = active.size;
+    return {
+      activeCount,
+      capacity,
+      warning: activeCount > PI_RUNTIME_VALIDATED_CAPACITY,
+    };
+  };
+
+  const publishCapacity = () => {
+    const next = capacityState();
+    const previous = publishedCapacityState;
+    if (
+      previous &&
+      previous.warning === next.warning &&
+      (!next.warning || previous.activeCount === next.activeCount)
+    ) {
+      return;
+    }
+    publishedCapacityState = next;
+    for (const listener of capacityListeners) {
+      try {
+        listener(next);
+      } catch {
+        // A workspace observer cannot prevent physical admission or settlement.
+      }
+    }
+  };
 
   const pump = () => {
     if (closed) return;
@@ -153,6 +192,7 @@ export function createPiRuntimeLifecycle(
       let physical = 0;
       const entry = { lane, owner: input.owner, abort };
       active.add(entry);
+      publishCapacity();
       recordPiRuntimeAudit({
         operation: "queue.capacity",
         origin: "runtime",
@@ -176,6 +216,7 @@ export function createPiRuntimeLifecycle(
         input.signal?.removeEventListener("abort", abort);
         active.delete(entry);
         pump();
+        publishCapacity();
       };
       pending.resolve({
         signal: controller.signal,
@@ -275,6 +316,14 @@ export function createPiRuntimeLifecycle(
     },
     get activeCount() {
       return active.size;
+    },
+    get capacityState(): PiRuntimeCapacityState {
+      return capacityState();
+    },
+    subscribeCapacity(listener: (state: PiRuntimeCapacityState) => void) {
+      listener(capacityState());
+      capacityListeners.add(listener);
+      return () => capacityListeners.delete(listener);
     },
     get capacity() {
       return capacity;

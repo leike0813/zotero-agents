@@ -42,6 +42,7 @@ import {
 import type { AcpSidebarTarget } from "../../acpTypes";
 import type { AssistantWorkspacePublicationAdapter } from "../publication/assistantWorkspacePublicationRuntime";
 import type { createPiConversationCoordinator } from "../../piConversation";
+import type { PiRuntimeCapacityState } from "../../piRuntimeLifecycle";
 import type { createPiSkillRunCoordinator } from "../../piSkillRun";
 import {
   listAcpSkillRunSummaries,
@@ -134,6 +135,7 @@ import {
   postAssistantWorkspacePublicationConfiguration,
   preloadAcpChatBackendsForWorkspaceInit,
   publishAssistantWorkspaceStatePulse,
+  readAssistantWorkspaceServiceStatus,
   recordWorkspacePublicationAck,
   registerWorkspacePublication,
   scheduleAcpChatPublications,
@@ -201,6 +203,8 @@ export type AssistantWorkspaceHostRuntime = {
   removeAcpSkillRunSubscription?: () => void;
   removePiSkillRunSubscription?: () => void;
   removePiConversationSubscription?: () => void;
+  removePiRuntimeCapacitySubscription?: () => void;
+  readPiRuntimeCapacity?: () => PiRuntimeCapacityState;
   removeAcpModelFavoritesSubscription?: () => void;
   removeSkillRunnerWorkspaceSubscription?: () => void;
   removeTaskSubscription?: () => void;
@@ -340,6 +344,10 @@ type PiAssistantWorkspaceBindings = {
   skillRunCoordinator: () => PiSkillRunCoordinator;
   listSkillRuns: PiSkillRunCoordinator["list"];
   subscribeSkillRuns: PiSkillRunCoordinator["subscribe"];
+  readPiRuntimeCapacity: () => PiRuntimeCapacityState;
+  subscribePiRuntimeCapacity: (
+    listener: (state: PiRuntimeCapacityState) => void,
+  ) => () => void;
   selectSkillRun: (requestId: string) => Promise<void> | void;
   setSkillRunActionNotice: (requestId: string, code: string | null) => void;
 };
@@ -2056,6 +2064,23 @@ export function installAssistantWorkspaceSidebarShell(
       },
     },
   });
+  const piBindings = piAssistantWorkspaceBindings;
+  if (piBindings) {
+    host.readPiRuntimeCapacity = piBindings.readPiRuntimeCapacity;
+    host.removePiRuntimeCapacitySubscription =
+      piBindings.subscribePiRuntimeCapacity((capacity) => {
+        const tab = host.activeTab;
+        if (
+          !host.activeTarget ||
+          (tab !== "pi-conversations" && tab !== "pi-skill-runs")
+        )
+          return;
+        host.publicationRuntime?.publishServiceStatus(
+          tab,
+          readAssistantWorkspaceServiceStatus(capacity),
+        );
+      });
+  }
   mountLibraryPane(host);
   mountReaderPane(host);
   host.removeAcpChatPanelSubscription = subscribeAcpChatWorkspaceChanges(
@@ -2267,6 +2292,7 @@ export function removeAssistantWorkspaceSidebarShell(
   host.removeAcpSkillRunSubscription?.();
   host.removePiSkillRunSubscription?.();
   host.removePiConversationSubscription?.();
+  host.removePiRuntimeCapacitySubscription?.();
   host.removeAcpModelFavoritesSubscription?.();
   host.removeSkillRunnerWorkspaceSubscription?.();
   host.removeTaskSubscription?.();

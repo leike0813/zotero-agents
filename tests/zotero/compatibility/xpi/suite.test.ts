@@ -1,4 +1,6 @@
 import { assert } from "chai";
+import { setDebugModeOverrideForTests } from "../../../../src/modules/debugMode";
+import { installContentPackageFromFeed } from "../../../../src/modules/workflow/catalog/contentPackageSubscription";
 import { loadBackendsRegistry } from "../../../../src/backends/registry";
 import { runInstalledPiChains } from "../../../helpers/piInstalledPluginDriver";
 import {
@@ -154,6 +156,28 @@ describe("formal XPI compatibility smoke", function () {
       }
       assert.isFalse(Boolean(installedAddon.appDisabled));
       assert.isTrue(Boolean(installedAddon.isActive));
+      const channel = readDiagnosticsEnv("ZOTERO_TEST_CONTENT_CHANNEL");
+      if (channel) {
+        if (channel !== "stable" && channel !== "beta" && channel !== "dev")
+          throw new Error("invalid test content channel");
+        const version = readDiagnosticsEnv("ZOTERO_TEST_CONTENT_VERSION");
+        assert.isNotEmpty(version, "expected content version required");
+        if (channel === "dev") setDebugModeOverrideForTests(true);
+        try {
+          const installed = await installContentPackageFromFeed({ channel });
+          if (!installed.ok)
+            throw new Error(`content_install:${installed.code}`);
+          assert.equal(installed.installed.package.channel, channel);
+          assert.equal(installed.installed.package.version, version);
+          window.debug?.({
+            kind: "zotero-compatibility-content-installed",
+            channel,
+            version,
+          });
+        } finally {
+          if (channel === "dev") setDebugModeOverrideForTests();
+        }
+      }
       window.debug?.({
         kind: "zotero-compatibility-host-facts",
         version: String(Zotero.version || "").trim(),

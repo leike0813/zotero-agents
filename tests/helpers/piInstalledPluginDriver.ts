@@ -571,10 +571,19 @@ export function confirmInstalledWorkflowSettings() {
 /** Execute the fixture by the installed Zotero Workflow menu Auto route. */
 let autoAdmissionTail: Promise<void> = Promise.resolve();
 
+/** Scan the fixture workflows before a batch that already owns its settings. */
+export async function prepareInstalledPiWorkflowMenu(
+  fixture: Awaited<ReturnType<typeof createPiCapacityFixture>>,
+) {
+  await plugin().hooks.onPrefsEvent("scanWorkflows", {
+    workflowsDir: fixture.workflowDir,
+  });
+}
+
 export async function runInstalledPiWorkflowAuto(
   fixture: Awaited<ReturnType<typeof createPiCapacityFixture>>,
-  options?: { settingsOwnedByCaller?: boolean },
-) {
+  options?: { settingsOwnedByCaller?: boolean; menuPrepared?: boolean },
+): Promise<string> {
   const previousAdmission = autoAdmissionTail;
   let releaseAdmission!: () => void;
   autoAdmissionTail = new Promise<void>((resolve) => {
@@ -595,9 +604,9 @@ export async function runInstalledPiWorkflowAuto(
     );
   }
   try {
-    await plugin().hooks.onPrefsEvent("scanWorkflows", {
-      workflowsDir: fixture.workflowDir,
-    });
+    if (!options?.menuPrepared) {
+      await prepareInstalledPiWorkflowMenu(fixture);
+    }
     const before = new Set(
       listPiSkillRunRegistry().map((entry) => entry.requestId),
     );
@@ -1031,11 +1040,21 @@ export async function runInstalledPiChains(options?: {
 
     if (catalogObservation) {
       await ui.action("compact-conversation", {}, owner);
-      await until(
-        () =>
-          ui.observation(observationKey)?.status === "idle" ? true : undefined,
-        "pi_xpi_compaction_timeout",
-      );
+      await until(async () => {
+        const status = ui.observation(observationKey)?.status;
+        if (status === "failed" || status === "recovery_required")
+          throw new Error("pi_xpi_compaction_failed");
+        if (status !== "idle") return undefined;
+        const history = await inspectPiOwner({
+          kind: "conversation",
+          ownerId: owner.conversationId,
+        });
+        return history.entries
+          .slice(conversation.entries.length)
+          .some((entry) => entry.kind === "compaction")
+          ? true
+          : undefined;
+      }, "pi_xpi_compaction_timeout");
       await ui.action("request-owner-details", {}, owner);
       const usage = await until(
         () => ui.observation(observationKey)?.usageDetails,

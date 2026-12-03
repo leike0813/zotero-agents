@@ -1,8 +1,14 @@
 import { assert } from "chai";
+import { normalizeContext, Type } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { createPiProviderSource } from "../../src/modules/piProviderExecution";
+import type { PiCompactionSummary } from "../../src/modules/piTurnPreparation";
+import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
 import {
   literatureDigestBundlePath,
   startMockSkillRunnerServer,
 } from "../mock-skillrunner/server";
+import type { MockSkillRunnerServer } from "../mock-skillrunner/server";
 
 const bundlePath = literatureDigestBundlePath(process.cwd());
 
@@ -10,16 +16,88 @@ function readStreamText(stream: ReadableStream<Uint8Array>) {
   return new Response(stream).text();
 }
 
+function fixtureUser(content: string | Array<{ type: "text"; text: string }>) {
+  return { role: "user" as const, content, timestamp: 0 };
+}
+
+function completionBodies(server: MockSkillRunnerServer) {
+  return server.getTraffic().flatMap((record) => {
+    if (
+      record.method !== "POST" ||
+      record.url.split("?")[0] !== "/v1/chat/completions" ||
+      record.body.kind !== "json"
+    )
+      return [];
+    const body = record.body.value;
+    return body && typeof body === "object" && !Array.isArray(body)
+      ? [body as Record<string, unknown>]
+      : [];
+  });
+}
+
+async function complete(
+  provider: ReturnType<typeof createPiProviderSource>,
+  context: Parameters<typeof normalizeContext>[0],
+  invocation: number,
+  stopReason: "stop" | "toolUse" = "stop",
+) {
+  const stream = await provider.source({
+    sessionId: "c20-fixture-session",
+    turnId: "c20-fixture-turn",
+    invocationId: `c20-fixture-turn:invocation:${invocation}`,
+    model: provider.model,
+    context: normalizeContext(context),
+    signal: new AbortController().signal,
+  });
+  const result = await stream.result();
+  assert.equal(result.stopReason, stopReason, result.errorMessage);
+  assert.isTrue(provider.usageKnown(result));
+  assert.equal(provider.usageCompleteness(result), "complete");
+  assert.deepInclude(result.usage, { input: 12, output: 4, totalTokens: 16 });
+  return result;
+}
+
+function textPart(part: AssistantMessage["content"][number]) {
+  return part.type === "text" ? part.text : "";
+}
+
 describe("Deterministic local OpenAI-compatible Pi fixture", function () {
   this.timeout(10_000);
 
-  async function withServer<T>(run: (baseUrl: string) => Promise<T>) {
+  async function withServer<T>(
+    run: (baseUrl: string, server: MockSkillRunnerServer) => Promise<T>,
+  ) {
     const server = await startMockSkillRunnerServer({ bundlePath });
     try {
-      return await run(server.baseUrl);
+      return await run(server.baseUrl, server);
     } finally {
       await server.close();
     }
+  }
+
+  function fixtureProvider(baseUrl: string) {
+    const selection: PiModelSelectionSnapshot = {
+      connectionId: "system-e2e",
+      connectionLabel: "System E2E",
+      configurationId: "system-e2e-local",
+      provider: "fixture-provider",
+      modelId: "system-e2e-local",
+      authVariant: "none",
+      api: "openai-completions",
+      baseUrl: `${baseUrl}/v1`,
+      reasoning: "off",
+      catalogRevision: "fixture",
+      adapterVersion: "1.0.0",
+      runtimeVersion: "1.0.0",
+      requiresLocalNetwork: false,
+      policy: {
+        contextWindow: 8192,
+        maxTokens: 512,
+        input: ["text"],
+        supportsTools: true,
+      },
+    };
+    return createPiProviderSource(selection, { fetch: globalThis.fetch });
   }
 
   it("streams an OpenAI completion chunk sequence end to end", async function () {
@@ -42,6 +120,123 @@ describe("Deterministic local OpenAI-compatible Pi fixture", function () {
       assert.include(text, "chat.completion.chunk");
       assert.include(text, "streaming reply");
       assert.include(text, "data: [DONE]");
+      assert.notInclude(text, '"usage"');
+    });
+  });
+
+  it("streams installed Pi requests for main, title, tools, and compaction", async function () {
+    await withServer(async (baseUrl, server) => {
+      const provider = fixtureProvider(baseUrl);
+      const titleInput = JSON.stringify({
+        text: "Summarize the retained fixture result.",
+        resources: [],
+      });
+      const ledger = {
+        schemaVersion: 1,
+        inputDigest: "sha256:covered-transcript",
+        coveredEntryIds: ["entry-user"],
+        retainedEntryIds: [],
+        messages: [
+          {
+            role: "user",
+            text: "Keep the cited result.",
+            entryIds: ["entry-user"],
+          },
+        ],
+      };
+      let invocation = 0;
+      const invoke = (
+        context: Parameters<typeof normalizeContext>[0],
+        stopReason: "stop" | "toolUse" = "stop",
+      ) => complete(provider, context, invocation++, stopReason);
+
+      const main = await invoke({
+        systemPrompt: "Reply briefly.",
+        messages: [fixtureUser("main string")],
+      });
+      assert.include(main.content.map(textPart).join(""), "streaming reply");
+
+      const title = await invoke({
+        systemPrompt: "Return a title.",
+        messages: [fixtureUser([{ type: "text", text: titleInput }])],
+      });
+      assert.isNotEmpty(title.content.map(textPart).join("").trim());
+
+      const tool = {
+        name: "submit_skill_result",
+        description: "Submit the synthetic result.",
+        parameters: Type.Object({ protocolVersion: Type.Number() }),
+      };
+      const toolContext = {
+        messages: [fixtureUser("[system-e2e:tool:submit_skill_result]")],
+        tools: [tool],
+      };
+      const initial = await invoke(toolContext, "toolUse");
+      const call = initial.content.find((part) => part.type === "toolCall");
+      if (call?.type !== "toolCall") assert.fail("missing fixture tool call");
+      assert.equal(call.name, tool.name);
+      const continuation = await invoke({
+        ...toolContext,
+        messages: [
+          ...toolContext.messages,
+          initial,
+          {
+            role: "toolResult",
+            toolCallId: call.id,
+            toolName: tool.name,
+            content: [{ type: "text", text: "ok" }],
+            isError: false,
+            timestamp: 2,
+          },
+        ],
+      });
+      assert.include(
+        continuation.content.map(textPart).join(""),
+        "acknowledged",
+      );
+
+      const compaction = await invoke({
+        systemPrompt: "Summarize the covered conversation as schema v1 JSON.",
+        messages: [fixtureUser(JSON.stringify(ledger))],
+      });
+      const summary = JSON.parse(
+        compaction.content.map(textPart).join(""),
+      ) as PiCompactionSummary;
+      assert.deepEqual(summary, {
+        schemaVersion: ledger.schemaVersion,
+        inputDigest: ledger.inputDigest,
+        coveredEntryIds: ledger.coveredEntryIds,
+        retainedEntryIds: ledger.retainedEntryIds,
+        goals: ["Keep the cited result."],
+        decisions: [],
+        constraints: [],
+        unfinishedWork: [],
+        artifactRefs: [],
+        effectReceiptRefs: [],
+        unresolved: [],
+        facts: [
+          {
+            text: "Covered 1 transcript entries.",
+            sourceRefs: ledger.coveredEntryIds,
+          },
+        ],
+      });
+
+      const bodies = completionBodies(server);
+      assert.lengthOf(bodies, 5);
+      for (const body of bodies) {
+        assert.equal(body.stream, true);
+        assert.deepEqual(body.stream_options, { include_usage: true });
+      }
+      const messagesAt = (index: number) => {
+        const messages = bodies[index]?.messages;
+        assert.isArray(messages);
+        return messages as Array<Record<string, unknown>>;
+      };
+      assert.equal(messagesAt(0).at(-1)?.content, "main string");
+      assert.deepEqual(messagesAt(1).at(-1)?.content, [
+        { type: "text", text: titleInput },
+      ]);
     });
   });
 

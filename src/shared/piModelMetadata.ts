@@ -6,6 +6,20 @@ import type {
   PiModelMetadata,
   PiReasoningLevel,
 } from "./piProviderContract";
+
+/** Detach plain model data before exposing it to a mutable caller. */
+export function clonePiModelFacts<T>(value: T): T {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(clonePiModelFacts) as T;
+  const copy = { ...value };
+  for (const key of Object.keys(copy) as (keyof T)[]) {
+    const nested = copy[key];
+    if (nested && typeof nested === "object")
+      copy[key] = clonePiModelFacts(nested);
+  }
+  return copy;
+}
+
 export const PI_MODEL_REASONING_LEVELS: readonly PiReasoningLevel[] = [
   "off",
   "minimal",

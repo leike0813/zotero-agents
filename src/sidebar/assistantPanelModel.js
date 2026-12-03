@@ -630,11 +630,20 @@ function exactWorkspaceIndicator(entry, labelSource) {
       ? labelFrom(labelSource, "fields.hostBridge", "Host Bridge")
       : serviceId === "acp-connection"
         ? labelFrom(labelSource, "fields.connection", "Connection")
-        : safeText(source.label || serviceId);
+        : serviceId === "pi-runtime-capacity"
+          ? labelFrom(labelSource, "fields.piConcurrency", "Pi concurrency")
+          : safeText(source.label || serviceId);
+  const piCapacity = serviceId === "pi-runtime-capacity";
   return {
     id: serviceId,
     label: serviceLabel,
-    value: safeText(source.value || status),
+    value: piCapacity
+      ? labelFrom(
+          labelSource,
+          "status.piConcurrencyHigh",
+          "Zotero may respond more slowly",
+        )
+      : safeText(source.value || status),
     title: safeText(source.message),
     tone:
       source.available === true ||
@@ -642,12 +651,14 @@ function exactWorkspaceIndicator(entry, labelSource) {
       status === "connected" ||
       status === "ready"
         ? "success"
-        : status === "failed" || status === "error"
-          ? "error"
-          : status === "starting" || status === "recovering"
-            ? "warning"
-            : "muted",
-    valueVisible: false,
+        : piCapacity && status === "warning"
+          ? "warning"
+          : status === "failed" || status === "error"
+            ? "error"
+            : status === "starting" || status === "recovering"
+              ? "warning"
+              : "muted",
+    valueVisible: piCapacity,
   };
 }
 

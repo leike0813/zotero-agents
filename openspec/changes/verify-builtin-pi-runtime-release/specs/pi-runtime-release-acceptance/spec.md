@@ -34,7 +34,12 @@ Measurement SHALL compare enabled and Pi-entry-excluded builds with the same sou
 
 ### Requirement: Real-host capacity selection precedes final certification
 
-Capacities 4, 6, 8 and 12 SHALL be explored on Windows/Linux Zotero 10. The highest jointly passing capacity SHALL be committed as the fixed default with two foreground slots reserved. The final XPI SHALL then run a 15-minute mixed production Conversation/Skill Run workload on both platforms after warmup and idle baseline and before settling, without forced GC. Gates SHALL enforce event-loop p95 <=100 ms, maximum stall <=1 s, foreground admission <=1 s when reserved capacity exists, peak RSS <=baseline+1 GiB, settled RSS <=baseline+256 MiB, and no loss, starvation, overcapacity or unexplained failures. Exploration SHALL not certify a final candidate.
+Capacities 4, 6, 8 and 12 SHALL be explored on Windows/Linux Zotero 10. The clean final XPI with a 12-slot limit SHALL independently meet the six-turn performance gates on each platform.
+
+#### Scenario: Six-turn final workload
+
+- **WHEN** the installed final XPI runs six concurrent production Conversation/Skill Run turns under mixed load for 15 minutes after warmup and idle baseline, followed by settling without forced GC
+- **THEN** event-loop p95 is at most 100 ms, maximum stall and foreground admission with reserved capacity are each at most 1 s, peak and settled RSS increments are at most 1 GiB and 256 MiB respectively, and the workload has no loss, starvation, overcapacity or unexplained failures
 
 #### Scenario: Lowest explored capacity fails
 

@@ -920,6 +920,9 @@ async function main() {
         persistRunManifest(manifestPath, collector.snapshot()),
       );
       await persistence;
+      // Windows may still be enumerating bridge processes when the event is persisted.
+      // Acknowledge an owner restart only after observing the requested exit.
+      if (requestedRestart) await restartBoundary;
     });
     systemE2ERun = {
       env: {

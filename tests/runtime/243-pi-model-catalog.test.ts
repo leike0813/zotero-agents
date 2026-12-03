@@ -411,11 +411,21 @@ describe("Pi model catalog", function () {
       });
       assert.equal(conditional.revision, a.revision);
       assert.equal(conditional.state?.updatedAt, a.state?.updatedAt);
+      a.models[0].cost!.input = 99;
+      assert.equal(
+        (await loadPiModelCatalog({ root })).models[0].cost?.input,
+        2,
+      );
+      const amended = await refreshPiPublicModelCatalog({
+        root,
+        fetch: async () => response("a", [{ ...model, name: "Amended" }]),
+      });
+      assert.equal(amended.models[0].name, "Amended");
       const bad = await refreshPiPublicModelCatalog({
         root,
         fetch: async () => response("bad", [{ ...model, maxTokens: -1 }]),
       });
-      assert.equal(bad.revision, a.revision);
+      assert.equal(bad.revision, amended.revision);
       assert.equal(bad.state?.error, "invalid");
       const b = await refreshPiPublicModelCatalog({
         root,
@@ -424,6 +434,7 @@ describe("Pi model catalog", function () {
       assert.notEqual(b.revision, a.revision);
       const restored = await restorePiPreviousModelCatalog({ root });
       assert.equal(restored.state?.revision, "a");
+      assert.equal(restored.models[0].name, "Amended");
       assert.isFalse(restored.state?.autoUpdate);
       assert.equal(
         restored.models.find((m) => m.id === "m")?.availability,

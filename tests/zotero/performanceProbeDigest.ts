@@ -4,7 +4,9 @@ import {
 } from "../../src/modules/testPerformanceProbeBridge";
 import {
   PI_RUNTIME_CAPACITY_OPTIONS,
+  PI_RUNTIME_CAPACITY_DEFAULT,
   PI_RUNTIME_FOREGROUND_RESERVE,
+  PI_RUNTIME_VALIDATED_CAPACITY,
 } from "../../src/modules/piRuntimeLifecycle";
 import {
   enableAcpRuntimePerformanceProfiler,
@@ -689,6 +691,8 @@ export type PiCapacityMeasurements = {
   };
 };
 
+export type PiCapacityBinding = { total: number; background: number };
+
 /** One candidate-bound capacity measurement consumed by the acceptance summary. */
 export type PiCapacityPerformanceRecord = {
   kind: "performance";
@@ -697,12 +701,17 @@ export type PiCapacityPerformanceRecord = {
   stage: "exploration" | "final";
   target: { platform: PiCapacityPlatform; zoteroMajor: number };
   candidate: { commit: string; xpiSha256: string };
-  capacity: { total: number; background: number };
+  /** The built hard limit, which stays independent from the workload below. */
+  capacity: PiCapacityBinding;
   workload: {
+    /** The concurrency this run actually scheduled and observed. */
+    capacity: PiCapacityBinding;
     /** True only when the run issued a forced GC; the gate requires false. */
     forcedGc: boolean;
     mixedForeground: number;
     mixedBackground: number;
+    /** Highest physical occupancy observed while the mixed phase held. */
+    maxActive: number;
   };
   phases: Array<{ phase: PiCapacityPhase; durationMs: number }>;
   measurements: PiCapacityMeasurements;
@@ -715,11 +724,14 @@ type PiCapacityProbeState = {
   stage: PiCapacityPerformanceRecord["stage"];
   capacity: number;
   backgroundCapacity: number;
+  workloadCapacity: number;
+  workloadBackgroundCapacity: number;
   target: PiCapacityPerformanceRecord["target"];
   candidate: PiCapacityPerformanceRecord["candidate"];
   forcedGc: boolean;
   mixedForeground: number;
   mixedBackground: number;
+  maxActive: number;
   sampleIntervalMs: number;
   residentBytesReader: () => number | null;
   timer?: ReturnType<typeof setInterval>;
@@ -740,6 +752,47 @@ type PiCapacityProbeState = {
   overCapacityAdmissions: number;
   record?: PiCapacityPerformanceRecord;
 };
+
+/**
+ * Keeps legacy exploration scheduling unless an explicit measured workload is requested.
+ */
+export function resolvePiCapacityProbeWorkload(args: {
+  stage: PiCapacityPerformanceRecord["stage"];
+  buildCapacity: number;
+  requestedCapacity?: number;
+}): PiCapacityBinding {
+  if (
+    !(PI_RUNTIME_CAPACITY_OPTIONS as readonly number[]).includes(
+      args.buildCapacity,
+    )
+  )
+    throw new Error("pi_capacity_build_invalid");
+  if (
+    args.stage === "final" &&
+    args.buildCapacity !== PI_RUNTIME_CAPACITY_DEFAULT
+  )
+    throw new Error("pi_capacity_final_build_invalid");
+  const total =
+    args.stage === "final"
+      ? PI_RUNTIME_VALIDATED_CAPACITY
+      : (args.requestedCapacity ?? args.buildCapacity - 1);
+  if (
+    (args.stage === "final" &&
+      args.requestedCapacity !== undefined &&
+      args.requestedCapacity !== PI_RUNTIME_VALIDATED_CAPACITY) ||
+    (args.stage === "exploration" &&
+      args.requestedCapacity !== undefined &&
+      (!(PI_RUNTIME_CAPACITY_OPTIONS as readonly number[]).includes(total) ||
+        total > args.buildCapacity))
+  )
+    throw new Error("pi_capacity_workload_invalid");
+  return args.stage === "final"
+    ? { total, background: total - 1 }
+    : {
+        total,
+        background: args.requestedCapacity ? total - 1 : args.buildCapacity - 2,
+      };
+}
 
 function getCapacityState() {
   return getRuntime()[CAPACITY_STATE_KEY];
@@ -881,6 +934,7 @@ export function beginPiCapacityProbe(args: {
   stage?: PiCapacityPerformanceRecord["stage"];
   capacity: number;
   backgroundCapacity: number;
+  workloadCapacity?: number;
   target: PiCapacityPerformanceRecord["target"];
   candidate: PiCapacityPerformanceRecord["candidate"];
   /** The run declares whether it issued a forced GC; the gate requires false. */
@@ -894,16 +948,25 @@ export function beginPiCapacityProbe(args: {
     250,
     Math.min(args.sampleIntervalMs ?? 1_000, 5_000),
   );
+  const stage = args.stage === "final" ? "final" : "exploration";
+  const workload = resolvePiCapacityProbeWorkload({
+    stage,
+    buildCapacity: args.capacity,
+    requestedCapacity: args.workloadCapacity,
+  });
   const state: PiCapacityProbeState = {
     running: true,
-    stage: args.stage === "final" ? "final" : "exploration",
+    stage,
     capacity: args.capacity,
     backgroundCapacity: args.backgroundCapacity,
+    workloadCapacity: workload.total,
+    workloadBackgroundCapacity: workload.background,
     target: args.target,
     candidate: args.candidate,
     forcedGc: args.forcedGc === true,
     mixedForeground: 0,
     mixedBackground: 0,
+    maxActive: 0,
     sampleIntervalMs,
     residentBytesReader: args.residentBytesReader ?? defaultResidentBytesReader,
     expectedAt: Date.now() + sampleIntervalMs,
@@ -988,6 +1051,8 @@ export function notePiCapacityAdmission(args: {
   if (!state?.running) return;
   if (args.foregroundWaitMs !== undefined)
     state.foregroundWaitsMs.push(Math.max(0, args.foregroundWaitMs));
+  if (state.currentPhase === "mixed")
+    state.maxActive = Math.max(state.maxActive, args.activeCount);
   if (args.activeCount > state.capacity) state.overCapacityAdmissions += 1;
 }
 
@@ -1023,9 +1088,14 @@ export function stopPiCapacityProbe(): PiCapacityPerformanceRecord | undefined {
     candidate: state.candidate,
     capacity: { total: state.capacity, background: state.backgroundCapacity },
     workload: {
+      capacity: {
+        total: state.workloadCapacity,
+        background: state.workloadBackgroundCapacity,
+      },
       forcedGc: state.forcedGc,
       mixedForeground: state.mixedForeground,
       mixedBackground: state.mixedBackground,
+      maxActive: state.maxActive,
     },
     phases: state.phases,
     measurements,
@@ -1160,13 +1230,21 @@ function isPiCapacityCapacity(binding: Record<string, unknown>) {
 }
 
 function isPiCapacityWorkload(workload: unknown) {
+  const capacity = isPlainRecord(workload) ? workload.capacity : undefined;
   return (
     isPlainRecord(workload) &&
+    isPlainRecord(capacity) &&
+    isCount(capacity.total) &&
+    capacity.total > 1 &&
+    isCount(capacity.background) &&
+    capacity.background > 0 &&
+    capacity.background < capacity.total &&
     workload.forcedGc === false &&
     isFiniteNumber(workload.mixedForeground) &&
     workload.mixedForeground > 0 &&
     isFiniteNumber(workload.mixedBackground) &&
-    workload.mixedBackground > 0
+    workload.mixedBackground > 0 &&
+    isCount(workload.maxActive)
   );
 }
 
@@ -1219,6 +1297,36 @@ export function validatePiCapacityPerformanceRecord(
   }
   if (!isPiCapacityWorkload(value.workload)) {
     return { valid: false, reason: "workload_invalid" };
+  }
+  const buildCapacity = (value.capacity as PiCapacityBinding).total;
+  if (value.stage === "final" && buildCapacity !== PI_RUNTIME_CAPACITY_DEFAULT)
+    return { valid: false, reason: "workload_capacity_mismatch" };
+  const workload = value.workload as PiCapacityPerformanceRecord["workload"];
+  const expectedWorkload =
+    value.stage === "final"
+      ? {
+          total: PI_RUNTIME_VALIDATED_CAPACITY,
+          background: PI_RUNTIME_VALIDATED_CAPACITY - 1,
+        }
+      : workload.capacity.total === buildCapacity - 1
+        ? { total: buildCapacity - 1, background: buildCapacity - 2 }
+        : (PI_RUNTIME_CAPACITY_OPTIONS as readonly number[]).includes(
+              workload.capacity.total,
+            ) && workload.capacity.total <= buildCapacity
+          ? {
+              total: workload.capacity.total,
+              background: workload.capacity.total - 1,
+            }
+          : undefined;
+  if (
+    !expectedWorkload ||
+    (value.capacity as PiCapacityBinding).background !==
+      buildCapacity - PI_RUNTIME_FOREGROUND_RESERVE ||
+    workload.capacity.total !== expectedWorkload.total ||
+    workload.capacity.background !== expectedWorkload.background ||
+    workload.maxActive !== expectedWorkload.total
+  ) {
+    return { valid: false, reason: "workload_capacity_mismatch" };
   }
   if (!isPiCapacityPhases(value.phases)) {
     return { valid: false, reason: "phases_incomplete" };

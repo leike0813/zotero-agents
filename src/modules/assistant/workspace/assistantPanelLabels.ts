@@ -172,6 +172,10 @@ export function buildAssistantPanelLabels() {
       skill: l("assistant-panel-field-skill", "Skill"),
       connection: l("assistant-panel-field-connection", "Connection"),
       hostBridge: l("assistant-panel-field-host-bridge", "Host Bridge"),
+      piConcurrency: l(
+        "assistant-panel-field-pi-concurrency",
+        "Pi concurrency",
+      ),
       mcp: l("assistant-panel-field-mcp", "MCP"),
       autoReply: l("assistant-panel-field-auto-reply", "Auto reply"),
       mode: l("assistant-panel-field-mode", "Mode"),
@@ -673,6 +677,10 @@ export function buildAssistantPanelLabels() {
       apply: l("assistant-panel-status-apply", "Apply"),
       running: l("assistant-panel-status-running", "Running"),
       ready: l("assistant-panel-status-ready", "Ready"),
+      piConcurrencyHigh: l(
+        "assistant-panel-status-pi-concurrency-high",
+        "Zotero may respond more slowly",
+      ),
       starting: l("assistant-panel-status-starting", "Starting"),
       fallback: l("assistant-panel-status-fallback", "Fallback"),
       recovering: l("assistant-panel-status-recovering", "Recovering"),

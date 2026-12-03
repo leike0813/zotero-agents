@@ -880,6 +880,21 @@ export class AssistantWorkspacePublicationRuntime {
     return publicationIds;
   }
 
+  publishServiceStatus(
+    source: AssistantWorkspaceOwner["source"],
+    serviceStatus: AssistantWorkspaceServiceStatus,
+  ) {
+    if (this.options.activity(source) !== "matching-target") {
+      return undefined;
+    }
+    return this.options.coordinator.publishDomainChange({
+      owner: createAssistantWorkspaceUnownedScope(source),
+      kind: "service-status",
+      cause: "steady-state",
+      payload: serviceStatus,
+    });
+  }
+
   acknowledge(
     ack: Parameters<AssistantWorkspacePublicationCoordinator["acknowledge"]>[0],
   ) {

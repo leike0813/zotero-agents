@@ -15,6 +15,11 @@ import {
   type PiAcceptanceEvidence,
 } from "../../scripts/check-pi-runtime-acceptance";
 import {
+  PI_CAPACITY_PHASE_MIN_MS,
+  validatePiCapacityPerformanceRecord,
+  type PiCapacityPerformanceRecord,
+} from "../../tests/zotero/performanceProbeDigest";
+import {
   createCompatibilityReceipt,
   loadCompatibilityManifest,
 } from "../../scripts/zotero-compatibility-fixture";
@@ -30,6 +35,90 @@ const loadManifest = () =>
   loadCompatibilityManifest("tests/zotero/compatibility-matrix.json");
 
 describe("Pi runtime acceptance", () => {
+  const finalPerformanceRecord = (
+    overrides: Partial<PiCapacityPerformanceRecord> = {},
+  ): PiCapacityPerformanceRecord => {
+    const { capacity: capacityOverride, workload, ...rest } = overrides;
+    return {
+      kind: "performance",
+      probe: "pi-runtime-capacity",
+      stage: "final",
+      target: { platform: "linux", zoteroMajor: 10 },
+      candidate: {
+        commit: candidate.sourceCommit,
+        xpiSha256: candidate.xpiSha256,
+      },
+      capacity: { total: candidate.capacity, background: 10 },
+      workload: {
+        capacity: { total: 6, background: 5 },
+        forcedGc: false,
+        mixedForeground: 9,
+        mixedBackground: 36,
+        maxActive: 6,
+      },
+      phases: [
+        { phase: "warmup", durationMs: PI_CAPACITY_PHASE_MIN_MS.warmup },
+        { phase: "idle", durationMs: PI_CAPACITY_PHASE_MIN_MS.idle },
+        { phase: "mixed", durationMs: PI_CAPACITY_PHASE_MIN_MS.mixed },
+        { phase: "settle", durationMs: PI_CAPACITY_PHASE_MIN_MS.settle },
+      ],
+      measurements: {
+        lag: { sampleCount: 120, p95Ms: 20, maxMs: 50 },
+        rss: {
+          supported: true,
+          baselineBytes: 100_000_000,
+          peakBytes: 120_000_000,
+          settledBytes: 110_000_000,
+          peakDeltaBytes: 20_000_000,
+          settledDeltaBytes: 10_000_000,
+        },
+        load: { dispatched: 120, completed: 120, unexplainedFailures: 0 },
+        admission: {
+          sampleCount: 30,
+          foregroundMaxMs: 250,
+          overCapacityAdmissions: 0,
+        },
+        completeness: {
+          expected: 120,
+          observed: 120,
+          missing: 0,
+          starved: false,
+        },
+      },
+      violations: [],
+      passed: true,
+      ...rest,
+      ...(capacityOverride ? { capacity: capacityOverride } : {}),
+      ...(workload ? { workload } : {}),
+    };
+  };
+
+  it("requires the 12-slot final XPI to prove six simultaneous workload slots", () => {
+    const record = finalPerformanceRecord();
+    assert.isTrue(validatePiCapacityPerformanceRecord(record).valid);
+    assert.isFalse(
+      validatePiCapacityPerformanceRecord({
+        ...record,
+        workload: { ...record.workload, maxActive: 5 },
+      }).valid,
+    );
+    assert.isFalse(
+      validatePiCapacityPerformanceRecord({
+        ...record,
+        workload: {
+          ...record.workload,
+          capacity: { total: 8, background: 6 },
+        },
+      }).valid,
+    );
+    assert.isFalse(
+      validatePiCapacityPerformanceRecord({
+        ...record,
+        capacity: { total: 8, background: 6 },
+      }).valid,
+    );
+  });
+
   it("requires installed catalog and development cleanup on every behavior host", async () => {
     const manifest = await loadManifest();
     const report = buildPiAcceptanceReport(candidate, manifest, []);
@@ -350,7 +439,13 @@ describe("Pi runtime acceptance", () => {
           xpiSha256: candidate.xpiSha256,
         },
         capacity: { total: 12, background: 10 },
-        workload: { forcedGc: false, mixedForeground: 8, mixedBackground: 40 },
+        workload: {
+          capacity: { total: 6, background: 5 },
+          forcedGc: false,
+          mixedForeground: 8,
+          mixedBackground: 40,
+          maxActive: 6,
+        },
         phases: [
           { phase: "warmup", durationMs: 60000 },
           { phase: "idle", durationMs: 60000 },
@@ -392,6 +487,9 @@ describe("Pi runtime acceptance", () => {
         assert.equal(evidence.id, `performance:${id}`);
         assert.equal(evidence.candidate.xpiSha256, record.candidate.xpiSha256);
         assert.equal(evidence.performance?.eventLoopP95Ms, 20);
+        assert.equal(evidence.performance?.builtCapacity, 12);
+        assert.equal(evidence.performance?.workloadCapacity, 6);
+        assert.equal(evidence.performance?.maxActive, 6);
       }
     }
   });
@@ -607,7 +705,7 @@ describe("Pi runtime acceptance", () => {
 
   it("requires one exploration result for every platform and capacity", async () => {
     const manifest = await loadManifest();
-    const selected = { ...candidate, capacity: 4 };
+    const selected = { ...candidate, capacity: 12 };
     const evidence: PiAcceptanceEvidence = {
       id: "capacity-selection",
       candidate: selected,
@@ -616,13 +714,13 @@ describe("Pi runtime acceptance", () => {
       environment: "controlled",
       artifact: "receipts/capacity.json",
       capacitySelection: {
-        selected: 4,
-        committedDefault: 4,
+        selected: 6,
+        committedDefault: 12,
         exploration: [4, 6, 8, 12].flatMap((capacity) =>
           (["linux-x64", "windows-x64"] as const).map((platform) => ({
             platform,
             capacity,
-            passed: capacity === 4,
+            passed: capacity <= 6,
             artifact: `receipts/${platform}-${capacity}.json`,
           })),
         ),
@@ -633,6 +731,9 @@ describe("Pi runtime acceptance", () => {
         (x) => x.id === evidence.id,
       )!.status;
     assert.equal(status(), "passed");
+    evidence.capacitySelection!.committedDefault = 6;
+    assert.equal(status(), "failed");
+    evidence.capacitySelection!.committedDefault = 12;
     evidence.capacitySelection!.exploration[7] =
       evidence.capacitySelection!.exploration[5];
     assert.equal(status(), "failed");
@@ -650,6 +751,9 @@ describe("Pi runtime acceptance", () => {
         artifact: "receipts/perf.json",
         performance: {
           finalCandidate: true,
+          builtCapacity: 12,
+          workloadCapacity: 6,
+          maxActive: 6,
           warmupMs: 60000,
           idleMs: 60000,
           loadMs: 900000,
@@ -690,6 +794,13 @@ describe("Pi runtime acceptance", () => {
     );
     assert.equal(
       roundTrip.items.find((x) => x.id === evidence[1].id)!.status,
+      "failed",
+    );
+    evidence[0].performance!.maxActive = 5;
+    assert.equal(
+      buildPiAcceptanceReport(candidate, manifest, evidence).items.find(
+        (x) => x.id === evidence[0].id,
+      )!.status,
       "failed",
     );
     delete (

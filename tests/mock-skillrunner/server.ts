@@ -83,6 +83,49 @@ function normalizeStringArray(value: unknown) {
   return normalized;
 }
 
+function messageText(message: Record<string, unknown>) {
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (isObject(part) ? String(part.text || "") : ""))
+    .join("");
+}
+
+function parseCompactionRequest(messages: Array<Record<string, unknown>>) {
+  const message = messages.find((item) => item.role === "user");
+  if (!message) return undefined;
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(messageText(message));
+  } catch {
+    return undefined;
+  }
+  if (
+    !isObject(envelope) ||
+    envelope.schemaVersion !== 1 ||
+    typeof envelope.inputDigest !== "string" ||
+    !envelope.inputDigest ||
+    !Array.isArray(envelope.messages) ||
+    !Array.isArray(envelope.coveredEntryIds) ||
+    !envelope.coveredEntryIds.length ||
+    !envelope.coveredEntryIds.every(
+      (entryId) => typeof entryId === "string" && entryId.length > 0,
+    ) ||
+    !Array.isArray(envelope.retainedEntryIds) ||
+    !envelope.retainedEntryIds.every(
+      (entryId) => typeof entryId === "string" && entryId.length > 0,
+    )
+  )
+    return undefined;
+  return {
+    inputDigest: envelope.inputDigest,
+    coveredEntryIds: envelope.coveredEntryIds as string[],
+    retainedEntryIds: envelope.retainedEntryIds as string[],
+    messages: envelope.messages,
+  };
+}
+
 export type MockSkillRunnerServer = {
   baseUrl: string;
   close: () => Promise<void>;
@@ -319,17 +362,7 @@ export async function startMockSkillRunnerServer(args: {
         const messages = Array.isArray(payload.messages)
           ? (payload.messages as Array<Record<string, unknown>>)
           : [];
-        const textOf = (message: Record<string, unknown>) => {
-          const content = message?.content;
-          if (typeof content === "string") return content;
-          if (Array.isArray(content)) {
-            return content
-              .map((part) => (isObject(part) ? String(part.text || "") : ""))
-              .join("");
-          }
-          return "";
-        };
-        const joined = messages.map(textOf).join("\n");
+        const joined = messages.map(messageText).join("\n");
         const pi04Sequence = joined.includes("[system-e2e:pi04-sequence:v1");
         const pi04Parent = joined.match(
           /\[system-e2e:pi04-sequence:v1:(\d+):([A-Za-z0-9]+)\]/,
@@ -391,7 +424,7 @@ export async function startMockSkillRunnerServer(args: {
           .map((message) => {
             let result: Record<string, unknown> = {};
             try {
-              const parsed = JSON.parse(textOf(message));
+              const parsed = JSON.parse(messageText(message));
               if (isObject(parsed)) result = parsed;
             } catch {
               // A failed tool result still advances to the explicit failed seal.
@@ -426,6 +459,9 @@ export async function startMockSkillRunnerServer(args: {
         res.setHeader("connection", "keep-alive");
         const completionId = `chatcmpl-${instanceId}-${nextId++}`;
         const created = Math.floor(Date.now() / 1000);
+        const includeUsage =
+          isObject(payload.stream_options) &&
+          payload.stream_options.include_usage === true;
         const emit = (
           delta: Record<string, unknown>,
           finish: string | null = null,
@@ -437,13 +473,56 @@ export async function startMockSkillRunnerServer(args: {
               created,
               model,
               choices: [{ index: 0, delta, finish_reason: finish }],
+              ...((finish === "stop" || finish === "tool_calls") && includeUsage
+                ? {
+                    usage: {
+                      prompt_tokens: 12,
+                      completion_tokens: 4,
+                      total_tokens: 16,
+                    },
+                  }
+                : {}),
             })}\n\n`,
           );
         if (capacityDelay) {
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
         emit({ role: "assistant", content: "" });
-        if (piAcquisitionSequence) {
+        const compaction = parseCompactionRequest(messages);
+        if (compaction) {
+          const firstGoal = compaction.messages.find(
+            (message) =>
+              isObject(message) &&
+              message.role === "user" &&
+              typeof message.text === "string" &&
+              message.text.trim(),
+          );
+          const summary = {
+            schemaVersion: 1,
+            inputDigest: compaction.inputDigest,
+            coveredEntryIds: compaction.coveredEntryIds,
+            retainedEntryIds: compaction.retainedEntryIds,
+            goals: [
+              isObject(firstGoal)
+                ? firstGoal.text.trim().slice(0, 240)
+                : "Continue the covered conversation.",
+            ],
+            decisions: [],
+            constraints: [],
+            unfinishedWork: [],
+            artifactRefs: [],
+            effectReceiptRefs: [],
+            unresolved: [],
+            facts: [
+              {
+                text: `Covered ${compaction.coveredEntryIds.length} transcript entries.`,
+                sourceRefs: compaction.coveredEntryIds,
+              },
+            ],
+          };
+          emit({ content: JSON.stringify(summary) });
+          emit({}, "stop");
+        } else if (piAcquisitionSequence) {
           const token = piAcquisitionSequence[1]!;
           const ingest = piResult("zotero_literature_ingest");
           const open = piValue("zotero_acquisition_open");
@@ -591,7 +670,7 @@ export async function startMockSkillRunnerServer(args: {
           messages.some(
             (message) =>
               message.role === "user" &&
-              textOf(message).includes("Continue PI-04"),
+              messageText(message).includes("Continue PI-04"),
           )
         ) {
           emit({

@@ -10,6 +10,7 @@ import {
   setPiAssistantWorkspaceBindings,
 } from "./assistant/workspace/assistantWorkspaceSidebar";
 import { setPiPublicationAdapters } from "./assistant/workspace/assistantWorkspacePublicationHost";
+import { getPiRuntimeLifecycle } from "./piRuntimeLifecycle";
 import { buildPiLocalNetworkAuthorizer } from "./assistant/workspace/assistantWorkspaceActionRouter";
 
 /**
@@ -29,6 +30,9 @@ export function registerPiAssistantWorkspaceSurfaces() {
     listSkillRuns: () => getPiSkillRunCoordinator().list(),
     subscribeSkillRuns: (listener) =>
       getPiSkillRunCoordinator().subscribe(listener),
+    readPiRuntimeCapacity: () => getPiRuntimeLifecycle().capacityState,
+    subscribePiRuntimeCapacity: (listener) =>
+      getPiRuntimeLifecycle().subscribeCapacity(listener),
     selectSkillRun: (requestId) => getPiSkillRunCoordinator().select(requestId),
     setSkillRunActionNotice: (requestId, code) =>
       setPiSkillRunActionNotice(requestId, code),
