@@ -175,10 +175,13 @@ function installZotero9SandboxFileRuntime(tempRoot: string) {
         }),
       },
       scriptloader: {
-        loadSubScript: (scriptPath: string, scope: Record<string, unknown>) => {
+        loadSubScriptWithOptions: (
+          scriptPath: string,
+          { target }: { target: object },
+        ) => {
           const scriptText = readFileSync(scriptPath, "utf8");
           const runner = new Function(scriptText) as () => void;
-          runner.call(scope);
+          runner.call(target);
         },
       },
     },

@@ -517,6 +517,10 @@ export default defineConfig({
   }`,
   xpiDownloadLink: `https://github.com/${RELEASE_REPO}/releases/download/v{{version}}/{{xpiName}}.xpi`,
 
+  server: {
+    devtools: process.env.ZOTERO_PI_CAPACITY_PROBE !== "1",
+  },
+
   release: {
     bumpp: {
       execute: "npm run check:synthesis-sidecar-runtime-xpi",

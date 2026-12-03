@@ -11,6 +11,7 @@ import {
   approvePiFixtureEndpoint,
   openInstalledPiUi,
   observeInstalledPiAdmissions,
+  prepareInstalledPiWorkflowMenu,
   runInstalledPiWorkflowAuto,
 } from "../../../helpers/piInstalledPluginDriver";
 import { inspectPiOwner } from "../../../../src/modules/piOwnerPersistence";
@@ -32,6 +33,7 @@ import {
   notePiCapacityDispatch,
   notePiCapacityLane,
   notePiCapacityAdmission,
+  resolvePiCapacityProbeWorkload,
   stopPiCapacityProbe,
   validatePiCapacityPerformanceRecord,
   type PiCapacityPlatform,
@@ -84,7 +86,21 @@ describe("Pi installed XPI capacity workload", function () {
       JSON.parse(identityText as string),
     );
     const capacity = identity.capacity;
+    const stage =
+      readDiagnosticsEnv("ZOTERO_PI_CAPACITY_STAGE") === "final"
+        ? "final"
+        : "exploration";
+    const requestedWorkload = readDiagnosticsEnv(
+      "ZOTERO_PI_CAPACITY_WORKLOAD",
+    );
+    const workload = resolvePiCapacityProbeWorkload({
+      stage,
+      buildCapacity: capacity,
+      ...(requestedWorkload ? { requestedCapacity: Number(requestedWorkload) } : {}),
+    });
     assert.isFalse(identity.debug, "production build required");
+    if (stage === "final")
+      assert.isTrue(identity.source.clean, "clean candidate build required");
     assert.equal(identity.source.commit, commit);
     const xpiPath = Services.prefs.getStringPref(
       "extensions.zotero.zotero-skills.compatibilityTestXpiPath",
@@ -229,11 +245,13 @@ describe("Pi installed XPI capacity workload", function () {
     };
     const drive = async (untilMs: number) => {
       while (Date.now() < untilMs) {
-        if (foregroundInflight < 1) track(runForeground(), "foreground");
-        if (backgroundInflight < capacity - 2)
+        if (foregroundInflight < workload.total - workload.background)
+          track(runForeground(), "foreground");
+        if (backgroundInflight < workload.background)
           track(
             runInstalledPiWorkflowAuto(fixture, {
               settingsOwnedByCaller: true,
+              menuPrepared: true,
             }),
             "background",
           );
@@ -243,12 +261,12 @@ describe("Pi installed XPI capacity workload", function () {
 
     installZoteroPerformanceProbeDigest();
     beginPiCapacityProbe({
-      stage:
-        readDiagnosticsEnv("ZOTERO_PI_CAPACITY_STAGE") === "final"
-          ? "final"
-          : "exploration",
+      stage,
       capacity,
       backgroundCapacity: capacity - 2,
+      ...(requestedWorkload
+        ? { workloadCapacity: Number(requestedWorkload) }
+        : {}),
       target: { platform: platform!, zoteroMajor: zoteroMajor! },
       candidate: { commit, xpiSha256 },
       forcedGc: false,
@@ -263,6 +281,7 @@ describe("Pi installed XPI capacity workload", function () {
           workflows: { [fixture.workflowId]: { backendId: "builtin-pi" } },
         }),
       );
+      await prepareInstalledPiWorkflowMenu(fixture);
       markPiCapacityPhase("warmup");
       await drive(Date.now() + PI_CAPACITY_PHASE_MIN_MS.warmup);
       await Promise.allSettled([...inflight]);

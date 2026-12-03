@@ -2122,6 +2122,7 @@ synthesis-enum-status-stale = Obsolète
 # Assistant panel parity fallback
 assistant-panel-field-connection = Connection
 assistant-panel-field-host-bridge = Host Bridge
+assistant-panel-field-pi-concurrency = Concurrence Pi
 assistant-panel-field-mcp = MCP
 assistant-panel-field-auto-reply = Auto reply
 assistant-panel-field-control = Interaction
@@ -2130,6 +2131,7 @@ assistant-panel-status-overall = Général
 assistant-panel-status-backend = Backend
 assistant-panel-status-apply = Application
 assistant-panel-status-ready = Prêt
+assistant-panel-status-pi-concurrency-high = Zotero peut répondre plus lentement
 assistant-panel-status-starting = Démarrage
 assistant-panel-status-fallback = Port de secours
 assistant-panel-status-recovering = Récupération

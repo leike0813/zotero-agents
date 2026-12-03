@@ -5,6 +5,7 @@ import {
 } from "../config/piRuntimeBuild";
 import { classifyPiEndpoint } from "../utils/endpoint";
 import { scanPiCredentialReferences } from "../shared/piCredentialReferenceScan";
+import { clonePiModelFacts as clone } from "../shared/piModelMetadata";
 import {
   PI_API_AUTH_VARIANTS,
   PI_PROVIDER_EXECUTION_APIS,
@@ -123,15 +124,6 @@ function isReasoning(value: unknown): value is PiReasoningLevel {
 }
 
 type CatalogLike = Pick<PiCatalog, "models">;
-
-function clone<T>(value: T): T {
-  if (!value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((item) => clone(item)) as T;
-  const result: Record<string, unknown> = {};
-  for (const [key, nested] of Object.entries(value))
-    result[key] = clone(nested);
-  return result as T;
-}
 
 function deepFreeze<T>(value: T): T {
   if (!value || typeof value !== "object") return value;

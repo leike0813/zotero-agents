@@ -174,6 +174,7 @@ async function makeWorkflowPackage(args: {
 async function withSimulatedZoteroRuntime<T>(
   run: (counters: {
     getLoadSubScriptCalls: () => number;
+    getCachedScriptCount: () => number;
     getImportESModuleCalls: () => number;
   }) => Promise<T>,
   options?: {
@@ -203,6 +204,14 @@ async function withSimulatedZoteroRuntime<T>(
     });
   };
   let loadSubScriptCalls = 0;
+  const scriptCache = new Map<string, string>();
+  function loadScript(url: string, target: object = {}, ignoreCache = false) {
+    loadSubScriptCalls++;
+    const cached = ignoreCache ? undefined : scriptCache.get(url);
+    const source = cached ?? readFileSync(fileURLToPath(url), "utf8");
+    if (!ignoreCache) scriptCache.set(url, source);
+    new Function(source).call(target);
+  }
   let importESModuleCalls = 0;
   const resourceSubstitutions = new Map<string, string>();
   const tempDir = await mkTempDir("zotero-runtime-loader");
@@ -288,11 +297,11 @@ async function withSimulatedZoteroRuntime<T>(
       }),
     },
     scriptloader: {
-      loadSubScript: (url: string, scope?: Record<string, unknown>) => {
-        loadSubScriptCalls += 1;
-        const script = readFileSync(fileURLToPath(url), "utf8");
-        new Function(script).call(scope || {});
-      },
+      loadSubScript: loadScript,
+      loadSubScriptWithOptions: (
+        url: string,
+        options: { target: object; ignoreCache?: boolean },
+      ) => loadScript(url, options.target, options.ignoreCache),
     },
   });
   const previousZotero = (runtime.Zotero || {}) as Record<string, any>;
@@ -347,6 +356,7 @@ async function withSimulatedZoteroRuntime<T>(
   try {
     return await run({
       getLoadSubScriptCalls: () => loadSubScriptCalls,
+      getCachedScriptCount: () => scriptCache.size,
       getImportESModuleCalls: () => importESModuleCalls,
     });
   } finally {
@@ -654,6 +664,24 @@ describe("workflow loader validation", function () {
       const stages = listRuntimeLogs().map((entry) => entry.stage);
       assert.include(stages, "workflow-package-precompile-start");
       assert.include(stages, "workflow-package-precompile-succeeded");
+      await writeUtf8(
+        joinPath(tmpRoot, "bundle-runtime-success", "shared", "helper.mjs"),
+        "export function sharedLabel(){ return 'updated'; }",
+      );
+      const rescanned = await loadWorkflowManifests(tmpRoot, {
+        workflowSourceKind: "official",
+      });
+      const updated = rescanned.workflows[0];
+      const updatedResult = await updated.hooks.applyResult({
+        parent: 1,
+        bundleReader: { readText: async () => "" },
+        manifest: updated.manifest,
+        runtime: {} as any,
+      });
+      assert.deepInclude(updatedResult as Record<string, unknown>, {
+        label: "updated",
+      });
+      assert.equal(counters.getCachedScriptCount(), 0);
     });
   });
 
@@ -910,6 +938,7 @@ describe("workflow loader validation", function () {
           ok: true,
           mode: "legacy-runtime",
         });
+        assert.equal(counters.getCachedScriptCount(), 0);
         assert.equal(counters.getImportESModuleCalls(), 0);
         assert.isAtLeast(counters.getLoadSubScriptCalls(), 1);
       },

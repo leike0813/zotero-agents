@@ -23,6 +23,7 @@ import {
   notePiCapacityLane,
   noteZoteroPerformanceProbeTestStart,
   resetPiCapacityProbeForTests,
+  resolvePiCapacityProbeWorkload,
   resetZoteroPerformanceProbeDigestForTests,
   stopPiCapacityProbe,
   validatePiCapacityPerformanceRecord,
@@ -455,7 +456,13 @@ const validPiCapacityRecord = (): PiCapacityPerformanceRecord => ({
   target: { platform: "linux", zoteroMajor: 10 },
   candidate: { commit: "a".repeat(40), xpiSha256: "b".repeat(64) },
   capacity: { total: 12, background: 10 },
-  workload: { forcedGc: false, mixedForeground: 8, mixedBackground: 40 },
+  workload: {
+    capacity: { total: 6, background: 5 },
+    forcedGc: false,
+    mixedForeground: 8,
+    mixedBackground: 40,
+    maxActive: 6,
+  },
   phases: [
     { phase: "warmup", durationMs: 60_000 },
     { phase: "idle", durationMs: 60_000 },
@@ -470,6 +477,37 @@ const validPiCapacityRecord = (): PiCapacityPerformanceRecord => ({
 describe("Pi capacity performance probe", function () {
   afterEach(function () {
     resetPiCapacityProbeForTests();
+  });
+
+  it("preserves legacy exploration while allowing an explicit six-slot run", function () {
+    assert.deepEqual(
+      resolvePiCapacityProbeWorkload({
+        stage: "exploration",
+        buildCapacity: 12,
+      }),
+      { total: 11, background: 10 },
+    );
+    assert.deepEqual(
+      resolvePiCapacityProbeWorkload({
+        stage: "exploration",
+        buildCapacity: 12,
+        requestedCapacity: 6,
+      }),
+      { total: 6, background: 5 },
+    );
+    assert.deepEqual(
+      resolvePiCapacityProbeWorkload({ stage: "final", buildCapacity: 12 }),
+      { total: 6, background: 5 },
+    );
+    assert.throws(
+      () =>
+        resolvePiCapacityProbeWorkload({
+          stage: "final",
+          buildCapacity: 12,
+          requestedCapacity: 8,
+        }),
+      /pi_capacity_workload_invalid/,
+    );
   });
 
   it("samples Zotero resident bytes without a Node process", function () {
@@ -810,7 +848,7 @@ describe("Pi capacity performance probe", function () {
     notePiCapacityCompletion({ completed: 1 });
     notePiCapacityCompletion({ completed: 1 });
     notePiCapacityCompleteness({ expected: 2, observed: 2 });
-    notePiCapacityAdmission({ foregroundWaitMs: 20, activeCount: 4 });
+    notePiCapacityAdmission({ foregroundWaitMs: 20, activeCount: 3 });
     notePiCapacityLane("foreground");
     notePiCapacityLane("background");
     await new Promise((resolve) => setTimeout(resolve, 600));
@@ -822,9 +860,11 @@ describe("Pi capacity performance probe", function () {
     assert.equal(record?.capacity.background, 2);
     assert.isTrue(record?.measurements.rss.supported);
     assert.deepEqual(record?.workload, {
+      capacity: { total: 3, background: 2 },
       forcedGc: false,
       mixedForeground: 1,
       mixedBackground: 1,
+      maxActive: 3,
     });
     assert.deepEqual(
       record?.phases.map((phase) => phase.phase),

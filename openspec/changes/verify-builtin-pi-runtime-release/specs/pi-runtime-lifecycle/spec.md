@@ -9,6 +9,16 @@ The process SHALL admit at most twelve active turns with at most ten background 
 - **WHEN** ten background turns are active
 - **THEN** two foreground turns can enter and additional background work waits
 
+#### Scenario: Physical occupancy crosses the performance warning threshold
+
+- **WHEN** seven through twelve physical slots are occupied
+- **THEN** the user sees a performance warning until physical occupancy returns to six or fewer
+
+#### Scenario: All twelve physical slots are occupied
+
+- **WHEN** another turn requests admission
+- **THEN** it stays queued until a physically released slot is available to its lane, or its queued request is cancelled
+
 #### Scenario: Auto work waits without consuming foreground reserve
 
 - **WHEN** background capacity is full and a new Auto Skill Run is submitted

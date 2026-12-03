@@ -2122,6 +2122,7 @@ synthesis-enum-status-stale = 期限切れ
 # Assistant panel parity fallback
 assistant-panel-field-connection = Connection
 assistant-panel-field-host-bridge = Host Bridge
+assistant-panel-field-pi-concurrency = Pi の同時実行
 assistant-panel-field-mcp = MCP
 assistant-panel-field-auto-reply = Auto reply
 assistant-panel-field-control = Interaction
@@ -2130,6 +2131,7 @@ assistant-panel-status-overall = 全体
 assistant-panel-status-backend = バックエンド
 assistant-panel-status-apply = 適用
 assistant-panel-status-ready = 準備完了
+assistant-panel-status-pi-concurrency-high = Zotero の応答が遅くなる場合があります
 assistant-panel-status-starting = 起動中
 assistant-panel-status-fallback = 代替ポート
 assistant-panel-status-recovering = 復旧中

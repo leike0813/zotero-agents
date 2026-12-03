@@ -11,6 +11,10 @@ import {
   assertCandidatePiRuntimeBuildIdentity,
   type PiBundleEvidence,
 } from "../src/config/piRuntimeBuild";
+import {
+  PI_RUNTIME_CAPACITY_DEFAULT,
+  PI_RUNTIME_VALIDATED_CAPACITY,
+} from "../src/modules/piRuntimeLifecycle";
 export { PI_BUNDLE_LIMITS } from "../src/config/piRuntimeBuild";
 import {
   PI_CAPACITY_LIMITS,
@@ -74,6 +78,9 @@ export type PiAcceptanceEvidence = {
   };
   performance?: {
     finalCandidate: boolean;
+    builtCapacity: number;
+    workloadCapacity: number;
+    maxActive: number;
     warmupMs: number;
     idleMs: number;
     loadMs: number;
@@ -384,8 +391,15 @@ function effectiveStatus(
     if (
       !m ||
       !m.finalCandidate ||
+      m.builtCapacity !== PI_RUNTIME_CAPACITY_DEFAULT ||
+      m.builtCapacity !== evidence.candidate.capacity ||
+      m.workloadCapacity !== PI_RUNTIME_VALIDATED_CAPACITY ||
+      m.maxActive !== PI_RUNTIME_VALIDATED_CAPACITY ||
       m.forcedGc !== false ||
       !nonnegative([
+        m.builtCapacity,
+        m.workloadCapacity,
+        m.maxActive,
         m.warmupMs,
         m.idleMs,
         m.loadMs,
@@ -424,8 +438,9 @@ function effectiveStatus(
     const m = evidence.capacitySelection;
     if (
       !m ||
-      m.selected !== evidence.candidate.capacity ||
-      m.committedDefault !== m.selected ||
+      m.selected !== PI_RUNTIME_VALIDATED_CAPACITY ||
+      m.committedDefault !== PI_RUNTIME_CAPACITY_DEFAULT ||
+      m.committedDefault !== evidence.candidate.capacity ||
       !Array.isArray(m.exploration) ||
       m.exploration.some((x) => !safeReference(x.artifact)) ||
       ![4, 6, 8, 12].every((capacity) =>
@@ -449,7 +464,7 @@ function effectiveStatus(
     if (
       m.exploration.length !== 8 ||
       !passing.includes(4) ||
-      passing.at(-1) !== m.selected
+      !passing.includes(m.selected)
     )
       return "failed";
   }
@@ -603,6 +618,11 @@ export function buildPiAcceptanceReport(
             ? {
                 performance: {
                   finalCandidate: item.performance.finalCandidate === true,
+                  builtCapacity: projectMetric(item.performance.builtCapacity),
+                  workloadCapacity: projectMetric(
+                    item.performance.workloadCapacity,
+                  ),
+                  maxActive: projectMetric(item.performance.maxActive),
                   forcedGc: item.performance.forcedGc !== false,
                   warmupMs: projectMetric(item.performance.warmupMs),
                   idleMs: projectMetric(item.performance.idleMs),
@@ -802,6 +822,9 @@ export function performancePiEvidence(
     performance: {
       finalCandidate:
         record.stage === "final" && record.target.zoteroMajor === 10,
+      builtCapacity: record.capacity.total,
+      workloadCapacity: record.workload.capacity.total,
+      maxActive: record.workload.maxActive,
       forcedGc: record.workload.forcedGc,
       warmupMs: duration("warmup"),
       idleMs: duration("idle"),

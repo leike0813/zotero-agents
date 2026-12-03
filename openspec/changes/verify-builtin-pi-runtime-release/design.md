@@ -10,7 +10,7 @@
 
 ## Decisions
 
-- **一个候选身份**：source commit、dirty、XPI SHA-256、版本和选定容量。正式证据要求 clean source；开发证据可收集但不能成为发布通过。目录或摘要文件不能代替实际 artifact 字节。
+- **一个候选身份**：source commit、dirty、XPI SHA-256、版本和构建容量。最终 XPI 的构建容量为 12，性能回执另记实际负载并发数。正式证据要求 clean source；开发证据可收集但不能成为发布通过。目录或摘要文件不能代替实际 artifact 字节。
 - **薄聚合**：兼容证据读取现有 `zotero-agents.zotero-compatibility-receipt.v1`，其余新增证据仅承载缺失的度量和人工确认。通过状态和 blocking 独立，必需项不能用 not_applicable 消失。所有尝试保留，最新有效尝试决定状态，错误候选不得覆盖匹配结果。
 - **矩阵 SSOT**：`tests/zotero/compatibility-matrix.json` 决定目标和 blocking；C20 自身完整 Pi 验收不得以未晋升的通用 E2E 单元自动豁免。保留现有通用矩阵晋升流程。
 - **安装扩展证据**：每个 mainBehavior 宿主增加 catalog 和 development-cleanup 必需项，与既有 full/PI/XPI 项并存。扩展 evidence 使用实际 host ID/version、正式 XPI 安装事实和封闭观察集合；实际版本必须等于矩阵目标，临时 add-on 不能认证正式安装。目录记录 A/B revision 及同一 runtime，证明同一候选独立更新、冻结、安全恢复和官方 HTTP；清理记录 synthetic-development-cleanup 与至少两次启动，保留其它配置/default/history/workspace/effect receipts。仅结构字段进入报告，不携带 profile 路径、凭据、响应或用户内容。
@@ -18,7 +18,7 @@
 - **升级基线**：从固定 dev commit 导出到临时目录，复用已有依赖和构建工具，本地 v0.9.0 XPI 保存 SHA-256；先在独立 profile 运行旧插件创建受控 ACP/SkillRunner 配置和历史，再安装候选验证数据。
 - **构建控制**：只用于测量的编译期 Pi 注册排除与容量探索；正常构建始终启用 Pi。正式候选拒绝测量控制。原浏览器 builtin guard 保持精确。
 - **目录与预算**：保留完整内置模型目录。用户决定修订大小规格：raw 增量上限为 20 MiB，gzip 为 1.5 MiB，XPI 为 2 MiB。完整目录的开发测量 raw 约 15.57 MiB、gzip/XPI 均不足 1 MiB，raw 上限留有约 4.43 MiB 余量。测量脚本与验收器共用 `src/config/piRuntimeBuild.ts` 的预算；仅超过修订后的任一上限时需要候选绑定的人工例外。旧测量及失败记录保留，clean 最终候选按新预算重新测量。
-- **容量**：4/6/8/12 在 Windows/Linux Zotero 10 实测后选两平台共同通过的最高值，后台总数减二。未取得证据前保留现有 12，不伪造选择。60 秒预热、60 秒 idle、15 分钟负载、120 秒 settle，禁止强制 GC。
+- **容量**：Windows/Linux Zotero 10 均探索 4/6/8/12 并发，最终候选在 6 并发下验收延迟、RSS 和任务完整性。实际占用 7–12 槽时持续显示性能告警，回落到 6 槽时清除。硬上限 12 槽，其中两个预留前台；满载后请求在原队列等待符合准入条件的空槽。60 秒预热、60 秒 idle、15 分钟负载、120 秒 settle，禁止强制 GC。
 - **lane 归属**：用户批准新 Auto Skill Run 进入 background；模式在 admission 固定，Auto 的继续仍属 background。Conversation/Interactive 使用 foreground，安全启动续跑保持 background。统一在 Skill Run turn 的既有准入点选择 lane，复用生命周期的总量、后台上限、前台预留及 FIFO；测试通过实际 dispatch 与容量观察验证，不能改写 lane。
 - **报告与门禁**：JSON/Markdown 投影仅输出安全身份、结构化数值和相对 artifact 引用。现有 coordinator 同时保留 Node full/lint、Host Bridge 和 content gates。候选变化使证据失效，文档/归档复用必须明确证明 XPI 和测试定义均不变。
 

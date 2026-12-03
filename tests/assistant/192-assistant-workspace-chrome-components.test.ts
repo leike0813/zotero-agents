@@ -3436,6 +3436,78 @@ describe("Pi Conversation managed chrome identity", function () {
     }
   });
 
+  it("projects a visible Pi concurrency warning that transcript updates preserve", async function () {
+    const { projectAssistantWorkspacePanel } =
+      await import("../../src/sidebar/assistantPanelModel.js");
+    const state = {
+      source: "pi-conversations",
+      navigation: navigationPayload(),
+      services: {
+        items: [
+          {
+            serviceId: "pi-runtime-capacity",
+            label: "Pi concurrency",
+            status: "warning",
+            available: false,
+            message: "7 / 12 active",
+          },
+        ],
+      },
+      selection: {
+        owner: piOwner,
+        control: ownerControlPayload(),
+        composer: composerPayload(),
+        presentation: presentationPayload(),
+      },
+    };
+    const panel = projectAssistantWorkspacePanel(
+      state,
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    const indicator = panel.context.indicators.find(
+      (entry: any) => entry.id === "pi-runtime-capacity",
+    );
+    assert.deepInclude(indicator, {
+      tone: "warning",
+      valueVisible: true,
+      title: "7 / 12 active",
+    });
+
+    const updated = projectAssistantWorkspacePanel(
+      {
+        ...state,
+        selection: {
+          ...state.selection,
+          transcript: {
+            owner: piOwner,
+            status: "ready",
+            transcriptRevision: 2,
+            page: assistantWorkspaceTestPage(piOwner),
+          },
+        },
+      },
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    assert.deepInclude(
+      updated.context.indicators.find(
+        (entry: any) => entry.id === "pi-runtime-capacity",
+      ),
+      { tone: "warning", valueVisible: true },
+    );
+    const cleared = projectAssistantWorkspacePanel(
+      { ...state, services: { items: [] } },
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    assert.isFalse(
+      cleared.context.indicators.some(
+        (entry: any) => entry.id === "pi-runtime-capacity",
+      ),
+    );
+  });
+
   function composerPayload() {
     return {
       reply: { status: "enabled" },

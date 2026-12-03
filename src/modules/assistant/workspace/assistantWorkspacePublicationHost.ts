@@ -51,6 +51,7 @@ function requirePiPublicationAdapters(): PiPublicationAdapters {
   return piPublicationAdapters;
 }
 import type { AssistantWorkspaceServiceStatus } from "../publication/assistantWorkspacePublication";
+import type { PiRuntimeCapacityState } from "../../piRuntimeLifecycle";
 import { getHostBridgeServerStatus } from "../../hostBridge/server/hostBridgeServer";
 import { buildAssistantWorkspacePublicationLabels } from "../publication/assistantWorkspacePublicationLabels";
 import {
@@ -131,19 +132,29 @@ export type AssistantWorkspacePublicationShellHost = {
 
 const MAX_WORKSPACE_PUBLICATION_LIFECYCLES = 256;
 
-export function readAssistantWorkspaceServiceStatus(): AssistantWorkspaceServiceStatus {
+export function readAssistantWorkspaceServiceStatus(
+  piCapacity?: PiRuntimeCapacityState,
+): AssistantWorkspaceServiceStatus {
   const hostBridge = getHostBridgeServerStatus();
-  return {
-    items: [
-      {
-        serviceId: "host-bridge",
-        label: "Host Bridge",
-        status: hostBridge.status,
-        available: hostBridge.status === "running",
-        message: hostBridge.lastError || null,
-      },
-    ],
-  };
+  const items: AssistantWorkspaceServiceStatus["items"] = [
+    {
+      serviceId: "host-bridge",
+      label: "Host Bridge",
+      status: hostBridge.status,
+      available: hostBridge.status === "running",
+      message: hostBridge.lastError || null,
+    },
+  ];
+  if (piCapacity?.warning) {
+    items.push({
+      serviceId: "pi-runtime-capacity",
+      label: "Pi concurrency",
+      status: "warning",
+      available: false,
+      message: `${piCapacity.activeCount} / ${piCapacity.capacity} active`,
+    });
+  }
+  return { items };
 }
 
 export function configureAssistantWorkspacePublicationShellHost(
@@ -468,7 +479,9 @@ async function initializePiConversationsWorkspaceSurface(
     adapter: requirePiPublicationAdapters().conversations,
     context: {},
     cause,
-    serviceStatus: readAssistantWorkspaceServiceStatus(),
+    serviceStatus: readAssistantWorkspaceServiceStatus(
+      host.readPiRuntimeCapacity?.(),
+    ),
   });
   return publicationIds?.at(-1);
 }
@@ -481,7 +494,9 @@ async function initializePiSkillRunsWorkspaceSurface(
     adapter: requirePiPublicationAdapters().skillRuns,
     context: undefined,
     cause,
-    serviceStatus: readAssistantWorkspaceServiceStatus(),
+    serviceStatus: readAssistantWorkspaceServiceStatus(
+      host.readPiRuntimeCapacity?.(),
+    ),
   });
   return publicationIds?.at(-1);
 }

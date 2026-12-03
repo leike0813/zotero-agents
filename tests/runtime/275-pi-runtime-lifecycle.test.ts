@@ -7,6 +7,7 @@ import {
   createPiRuntimeLifecycle,
   getPiRuntimeLifecycle,
   PI_RUNTIME_CAPACITY_DEFAULT,
+  PI_RUNTIME_VALIDATED_CAPACITY,
   resolvePiRuntimeCapacity,
   resetPiRuntimeLifecycleForTests,
   startPiRuntimeLifecycle,
@@ -54,10 +55,87 @@ describe("Pi Runtime lifecycle", function () {
   it("ships twelve active turns with two reserved foreground slots", function () {
     const lifecycle = createPiRuntimeLifecycle();
     assert.equal(lifecycle.capacity, PI_RUNTIME_CAPACITY_DEFAULT);
+    assert.equal(PI_RUNTIME_VALIDATED_CAPACITY, 6);
     assert.equal(lifecycle.backgroundCapacity, 10);
     assert.equal(resolvePiRuntimeCapacity(8), 8);
     assert.equal(resolvePiRuntimeCapacity(5), PI_RUNTIME_CAPACITY_DEFAULT);
     lifecycle.closeAdmission();
+  });
+
+  it("warns above validated concurrency and clears at six", async function () {
+    const lifecycle = createPiRuntimeLifecycle();
+    const states: Array<{ activeCount: number; warning: boolean }> = [];
+    const removeBrokenObserver = lifecycle.subscribeCapacity((state) => {
+      if (state.warning) throw new Error("capacity view unavailable");
+    });
+    const unsubscribe = lifecycle.subscribeCapacity((state) => {
+      states.push({
+        activeCount: state.activeCount,
+        warning: state.warning,
+      });
+    });
+    const leases = [];
+    try {
+      for (let index = 0; index < PI_RUNTIME_VALIDATED_CAPACITY + 1; index++)
+        leases.push(
+          await lifecycle.acquire(request(`warn-${index}`, "foreground")),
+        );
+      assert.deepEqual(lifecycle.capacityState, {
+        activeCount: 7,
+        capacity: 12,
+        warning: true,
+      });
+      assert.deepEqual(states.at(-1), { activeCount: 7, warning: true });
+
+      leases.pop()!.release();
+      assert.deepEqual(lifecycle.capacityState, {
+        activeCount: 6,
+        capacity: 12,
+        warning: false,
+      });
+      assert.deepEqual(states.at(-1), { activeCount: 6, warning: false });
+    } finally {
+      unsubscribe();
+      removeBrokenObserver();
+      leases.forEach((lease) => lease.release());
+      lifecycle.closeAdmission();
+    }
+  });
+
+  it("holds the thirteenth turn until the released slot settles physically", async function () {
+    const lifecycle = createPiRuntimeLifecycle();
+    const held = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        lifecycle.acquire(request(`physical-${index}`, "foreground")),
+      ),
+    );
+    let admitted = false;
+    const queued = lifecycle
+      .acquire(request("physical-thirteen", "foreground"))
+      .then((lease) => {
+        admitted = true;
+        return lease;
+      });
+    try {
+      let settle!: () => void;
+      held[0].trackPhysical(
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+      );
+      held[0].release();
+      await Promise.resolve();
+      assert.isFalse(admitted);
+      assert.equal(lifecycle.activeCount, 12);
+      settle();
+      const thirteenth = await queued;
+      assert.isTrue(admitted);
+      assert.isAtMost(lifecycle.activeCount, 12);
+      thirteenth.release();
+    } finally {
+      held.forEach((lease) => lease.release());
+      lifecycle.closeAdmission();
+    }
   });
 
   it("reports physical occupancy and actual queued admission delay", async function () {

@@ -23,8 +23,8 @@ Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证�
 1. 运行 `npm run test:node`、`npm run lint:check` 和 `npm run build`。运行已有 Workspace identity、安全、持久化、未知效果和 Windows stdio canary 用例，记录对应结果。
 2. 运行 `npm run test:zotero:compatibility:plan -- --gate=release --json` 检查当前矩阵。formal XPI 和完整行为使用现有 matrix/worker；Pi 行为位于 `tests/zotero/e2e/full`，只通过 `npm run test:zotero:e2e` 执行。保持 profile、进程、清理和 suite health 证据。
 3. 同一 source/lock/settings 进行 Pi 开启和测量排除控制构建。控制只排除 Pi 入口/注册，保留 Broker/shared。记录实际 raw/gzip/XPI 差值和浏览器导入检查。大小预算为 raw 20 MiB、gzip 1.5 MiB、XPI 2 MiB；超过任一上限须提供候选绑定的维护者批准。预算统一读取 `src/config/piRuntimeBuild.ts`。
-4. 用构建期容量 4、6、8、12 分别在 Windows/Linux Zotero 10 运行混合负载。固定 60 秒预热、60 秒 idle baseline、900 秒混合负载、120 秒 settle；不使用真实服务延迟或强制 GC。选两平台共同通过的最高容量，后台上限总量减二，候选默认值需与选择一致。
-5. 用固定默认容量构建 clean 最终 XPI，重新运行 mandatory automated 验收并在两平台执行 final workload。exploration 只能支撑容量选择，不能认证最终候选。
+4. 用构建期容量 4、6、8、12 分别在 Windows/Linux Zotero 10 运行混合负载并保留全部测量。固定 60 秒预热、60 秒 idle baseline、900 秒混合负载、120 秒 settle，不使用真实服务延迟或强制 GC。
+5. 用 12 槽硬上限构建 clean 最终 XPI，在两平台对同一候选运行 6 并发混合负载，按原门槛验收。另核验实际占用 7–12 槽时告警可见，降回 6 槽后清除，满载后的请求在队列等待。生产队列为前台保留两个槽。
 6. 逐项采集人工 receipt，聚合 JSON/Markdown；任何 required missing/failed/not_applicable 都阻止验收。发布是独立授权步骤。
 
 matrix worker 复用 `build-root` 中已构建的插件。修改生产模块后先运行生产 `npm run build`，再运行 `npm run test:zotero:compatibility:prepare -- --gate=main --build-root=.scaffold/build`，使本地行为测试加载新插件与当前源码的本机 sidecar。正式 XPI 按下方安装候选命令准备。
@@ -60,7 +60,7 @@ npm run test:zotero:compatibility:run -- \
 
 Windows wrapper 只终止待重启的 Zotero owner，并观察其退出；sidecar 自行处理父输入关闭。重启快照保留数据库和宿主 profile，排除 Mozilla 进程锁与独立的 `chrome_debugger_profile`。包体对照构建须与会加载构建配置的 Node/宿主测试串行，避免生成类型变化使 `sameInputs` 失效。根 TypeScript 配置默认 `noEmit`，检查命令不得生成与 TS 并存的 JS。
 
-容量探索每轮约 19 分钟。逐轮将 `PI_RUNTIME_CAPACITY` 设为 4、6、8、12，构建后读取该 XPI 的 SHA-256。安装候选中的 Synthesis bundle 必须与当前源码及已暂存 bundle 匹配；所有七平台 manifest 的身份也须一致。当前开发 E2E 使用本地编译 sidecar，正式 XPI smoke 使用候选自带资产，两类证据不能混用。容量 probe 不会安装 XPI，必须由现有 compatibility worker 先执行安装链。
+容量探索每轮约 19 分钟。`ZOTERO_PI_CAPACITY_PROBE=1` 会关闭 Browser Toolbox，避免调试器影响 GC 耗时和 RSS；scaffold 仍通过调试连接安装测试插件。逐轮将 `PI_RUNTIME_CAPACITY` 设为 4、6、8、12，构建后读取该 XPI 的 SHA-256。安装候选中的 Synthesis bundle 必须与当前源码及已暂存 bundle 匹配；所有七平台 manifest 的身份也须一致。当前开发 E2E 使用本地编译 sidecar，正式 XPI smoke 使用候选自带资产，两类证据不能混用。容量 probe 不会安装 XPI，必须由现有 compatibility worker 先执行安装链。
 
 ```shell
 PI_RUNTIME_CAPACITY=4 ZOTERO_BUILD_DEBUG=0 npm run build
@@ -68,6 +68,7 @@ ZOTERO_COMPAT_LANE=acceptance npm run test:zotero:compatibility:prepare -- \
   --build-root="$PWD/.scaffold/build" --install-candidate-xpi
 
 ZOTERO_PI_CAPACITY_PROBE=1 ZOTERO_PI_CAPACITY_STAGE=exploration \
+ZOTERO_TEST_CONTENT_CHANNEL=dev ZOTERO_TEST_CONTENT_VERSION="$published_dev_version" \
 ZOTERO_TEST_PERF_PROBE=1 \
 ZOTERO_TEST_PERF_PROBE_OUT="$PWD/.scaffold/pi-acceptance/capacity-4-performance.json" \
 ZOTERO_PI_CAPACITY_COMMIT=<source-commit> \
@@ -80,9 +81,9 @@ npm run test:zotero:compatibility:run -- \
 
 每个容量值都须重新构建、prepare/install，使用同一容量 XPI。此 grep 仅收集安装链和容量记录；matrix 会因未运行 Pi 行为组而返回 `pi_behavior_missing`，须分别检查容量记录和安装链，不能把这个定向 receipt 当作完整矩阵通过。完整 Pi 行为及完整 E2E family 验收仍须另跑。
 
-Conversation 和 Interactive Skill Run 使用 foreground lane；Auto Skill Run（含显式继续）及启动时的安全 Skill Run 续跑使用 background lane。两槽前台预留由生产生命周期执行，容量驱动通过实际 `queue.capacity` 观察验证 lane、物理占用与准入等待，不能用测试标签代替准入证据。4/6/8/12 探索与共同容量选择以实际记录为准。
+Conversation 和 Interactive Skill Run 使用 foreground lane；Auto Skill Run（含显式继续）及启动时的安全 Skill Run 续跑使用 background lane。两槽前台预留由生产生命周期执行。表述测量结果时分别列出 XPI 槽位上限、驱动负载和负载阶段由 `queue.capacity` 观测的实际占槽峰值。在 12 槽 XPI 上设置 `ZOTERO_PI_CAPACITY_STAGE=exploration ZOTERO_PI_CAPACITY_WORKLOAD=6` 可补测一个前台、五个后台的混合负载。
 
-最终容量确定且源码已提交后才设置 `ZOTERO_PI_CAPACITY_STAGE=final`。开发工作树中的探索记录始终保留开发状态。
+将 `published_dev_version` 设为当前 dev feed 中的版本。最终 12 槽候选的源码提交后，才使用 `ZOTERO_PI_CAPACITY_STAGE=final` 在同一 XPI 上测量 6 并发；开发工作树中的探索记录始终保留开发状态。
 
 LLM Provider 账号与 Zotero 文献金例是不同输入；文献金例本身不保证存在可用 Provider 授权。ChatGPT smoke 使用隔离 profile 中已经完成浏览器授权及欢迎确认的注册，执行官方模型发现，再按该注册的可执行模型调用生产 Conversation 模块。来源 profile 只能只读复制；旧 Codex 凭据不满足 ChatGPT 注册合同，fixture 和以前的 smoke 记录不能替代候选的真实账号观察、正式安装 XPI 或人工 receipt：
 

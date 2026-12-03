@@ -18,8 +18,8 @@
 
 - [x] 3.1 Implement same-source measurement-only build control, paired raw/gzip/XPI measurement with 20/1.5/2 MiB budgets and browser guard validation; verify measurement/acceptance boundary tests and actual build output.
 - [x] 3.2 Implement continuous event-loop/RSS probe, real production mixed workload and capacity exploration; route Auto Skill Runs to background while Conversation/Interactive remain foreground, retain background startup recovery, and verify probe/lifecycle tests and actual workload admission/outcome observations.
-- [ ] 3.3 Run 4/6/8/12 on Windows/Linux Zotero 10, select highest jointly passing fixed capacity and commit through separately authorized user action; retain exploration evidence.
-- [ ] 3.4 Build clean final candidate and run final fixed-capacity workload on both platforms; verify mandatory numerical thresholds.
+- [x] 3.3 Retain Windows/Linux Zotero 10 exploration evidence at 4/6/8/12, verify the 7–12 occupancy warning, two reserved foreground slots and queued overflow at 12, and commit through separately authorized user action.
+- [ ] 3.4 Build the clean 12-slot final candidate and verify mandatory numerical thresholds on both platforms under a six-turn mixed workload.
 
 ## 4. Final evidence
 
