@@ -33,9 +33,9 @@ export type RegionCollapseLabels = {
 // after the height climbs past it, so the band between enter and exit is the
 // hysteresis zone that prevents flapping.
 export const COLLAPSE_STAGE_RULES = [
-  { stage: 1, enter: 620, exit: 680 },
-  { stage: 2, enter: 540, exit: 600 },
-  { stage: 3, enter: 440, exit: 500 },
+  { stage: 1, enter: 480, exit: 540 },
+  { stage: 2, enter: 400, exit: 460 },
+  { stage: 3, enter: 340, exit: 400 },
 ] as const;
 
 // The stage at which each region starts auto-collapsing: banner first, then
@@ -220,9 +220,41 @@ export function createRegionCollapseController(
   }
 
   let observer: ResizeObserver | null = null;
+  let pendingResizeRaf: number | null = null;
+  let pendingResizeUsesTimeout = false;
+
+  const cancelPendingResize = () => {
+    if (pendingResizeRaf === null) return;
+    if (pendingResizeUsesTimeout) {
+      clearTimeout(pendingResizeRaf);
+    } else if (
+      typeof window !== "undefined" &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
+      window.cancelAnimationFrame(pendingResizeRaf);
+    }
+    pendingResizeRaf = null;
+  };
+
   if (options.observe !== false && typeof ResizeObserver === "function") {
     observer = new ResizeObserver(() => {
-      setViewportHeight(root.getBoundingClientRect().height);
+      if (pendingResizeRaf !== null) return;
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        pendingResizeUsesTimeout = false;
+        pendingResizeRaf = window.requestAnimationFrame(() => {
+          pendingResizeRaf = null;
+          setViewportHeight(root.getBoundingClientRect().height);
+        });
+      } else {
+        pendingResizeUsesTimeout = true;
+        pendingResizeRaf = setTimeout(() => {
+          pendingResizeRaf = null;
+          setViewportHeight(root.getBoundingClientRect().height);
+        }, 0) as unknown as number;
+      }
     });
     observer.observe(root);
   }
@@ -237,6 +269,7 @@ export function createRegionCollapseController(
     getStage: () => stage,
     getOverride: (region: CollapseRegionName) => overrides[region],
     dispose() {
+      cancelPendingResize();
       if (observer) {
         observer.disconnect();
         observer = null;

@@ -20,18 +20,41 @@ import {
   shouldHandleReplyHistoryKey,
 } from "./replyHistory";
 
-// Preact port of the imperative renderAssistantReply region
-// (src/sidebar/assistantPanelRenderer.js), including the two-tier
-// structure/live split: the textarea element is never part of the diffed
-// value channel, so focus, caret, and in-progress drafts survive live
-// updates; a structure change mirrors the old rebuild and re-syncs the
-// value (owner switch).
+// Unified modern Composer (`ReplyRegion`).
+//
+// Preserves the two-tier structure/live memoization split: the textarea element
+// stays uncontrolled so focus, caret, IME composition, and in-progress drafts
+// survive live updates. Auto-grow runs only on user input and explicit value
+// sync (never during unrelated transcript streaming) and is capped at
+// `min(136px, 28vh)`.
 
 const INTERRUPT_ACTIONS = new Set([
   "cancel",
   "cancel-run",
   "interrupt-run-turn",
 ]);
+
+function syncComposerTextareaHeight(input: HTMLTextAreaElement | null): void {
+  if (!input) return;
+  if (!input.value) {
+    input.style.height = "";
+    return;
+  }
+  const scrollHeight = Number(input.scrollHeight) || 0;
+  if (scrollHeight <= 0) return;
+  input.style.height = "auto";
+  const measured = Number(input.scrollHeight) || 0;
+  if (measured <= 0) {
+    input.style.height = "";
+    return;
+  }
+  const viewportCap =
+    typeof window !== "undefined" && Number(window.innerHeight) > 0
+      ? Math.max(72, Math.floor(window.innerHeight * 0.28))
+      : 136;
+  const maxPx = Math.min(136, viewportCap);
+  input.style.height = `${Math.min(measured, maxPx)}px`;
+}
 
 function formatTokenCount(value: unknown): string {
   const numeric = Number(value || 0);
@@ -118,6 +141,11 @@ export const ReplyRegion = memo(
       panel.reply && typeof panel.reply === "object"
         ? (panel.reply as Record<string, unknown>)
         : {};
+    const context =
+      panel.context && typeof panel.context === "object"
+        ? (panel.context as Record<string, unknown>)
+        : {};
+    const ownerKey = safeText(context.id);
     const lifecycle =
       panel.lifecycle && typeof panel.lifecycle === "object"
         ? (panel.lifecycle as Record<string, unknown>)
@@ -165,6 +193,7 @@ export const ReplyRegion = memo(
         const selectionStart = focused ? input.selectionStart : null;
         const selectionEnd = focused ? input.selectionEnd : null;
         input.value = String(reply.value == null ? "" : reply.value);
+        syncComposerTextareaHeight(input);
         if (focused && !input.disabled) {
           input.focus();
           if (
@@ -177,6 +206,7 @@ export const ReplyRegion = memo(
         }
       } else if (document.activeElement !== input) {
         input.value = String(reply.value == null ? "" : reply.value);
+        syncComposerTextareaHeight(input);
       }
     }, [signature, structureSignature, hasValue]);
 
@@ -195,14 +225,24 @@ export const ReplyRegion = memo(
         ),
       );
       resetReplyHistoryNavigation(historyKey);
-      if (reply.clearOnSend !== false && !interruptAction) input.value = "";
+      if (reply.clearOnSend !== false && !interruptAction) {
+        input.value = "";
+        syncComposerTextareaHeight(input);
+      }
     };
 
+    const submitLabel =
+      safeText(reply.submitLabel) || labelOf("actions.send", "Send");
+
     return (
-      <>
+      <div
+        class="assistant-panel-composer-box"
+        data-assistant-composer-disabled={inputDisabled ? "true" : null}
+      >
         <textarea
           ref={inputRef}
           class="assistant-panel-reply-input"
+          rows={1}
           placeholder={safeText(reply.placeholder)}
           disabled={inputDisabled}
           onKeyDown={(event) => {
@@ -223,6 +263,7 @@ export const ReplyRegion = memo(
             ) {
               if (navigateReplyHistory(historyKey, input, -1)) {
                 event.preventDefault();
+                syncComposerTextareaHeight(input);
               }
               return;
             }
@@ -235,33 +276,26 @@ export const ReplyRegion = memo(
             ) {
               if (navigateReplyHistory(historyKey, input, 1)) {
                 event.preventDefault();
+                syncComposerTextareaHeight(input);
               }
             }
           }}
-          onInput={() => resetReplyHistoryNavigation(historyKey)}
+          onInput={(event) => {
+            resetReplyHistoryNavigation(historyKey);
+            syncComposerTextareaHeight(
+              event.currentTarget as HTMLTextAreaElement,
+            );
+          }}
         />
         <div class="assistant-panel-reply-footer">
-          <div class="assistant-panel-reply-primary">
-            <button
-              type="button"
-              class="asst-button assistant-panel-reply-submit"
-              data-assistant-button-tone={safeText(reply.tone) || "primary"}
-              disabled={submitDisabled}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                submit();
-              }}
-            >
-              {safeText(reply.submitLabel) || labelOf("actions.send", "Send")}
-            </button>
-          </div>
           {controls.length > 0 ? (
             <div class="assistant-panel-reply-controls">
               {controls.map((control, index) => (
                 <SelectControl
                   selector={control}
                   onAction={onAction}
+                  variant="composer"
+                  ownerKey={ownerKey}
                   key={safeText(control.id) || index}
                 />
               ))}
@@ -275,8 +309,25 @@ export const ReplyRegion = memo(
               <UsageGauge usage={panel.usage} labelOf={labelOf} />
             ) : null}
           </div>
+          <div class="assistant-panel-reply-primary">
+            <button
+              type="button"
+              class="asst-button assistant-panel-reply-submit"
+              data-assistant-button-tone={safeText(reply.tone) || "primary"}
+              aria-label={submitLabel}
+              title={submitLabel}
+              disabled={submitDisabled}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                submit();
+              }}
+            >
+              {submitLabel}
+            </button>
+          </div>
         </div>
-      </>
+      </div>
     );
   },
   (prev, next) =>

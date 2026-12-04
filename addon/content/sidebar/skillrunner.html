@@ -22,7 +22,14 @@
       class="assistant-workspace-acp-shell asst-panel-shell"
       data-role="root"
     >
-      <header class="asst-shell-toolbar" data-role="toolbar"></header>
+      <header class="asst-shell-toolbar" data-role="toolbar">
+        <div
+          class="asst-toolbar-view-mode"
+          data-role="view-mode"
+          role="group"
+          aria-label=""
+        ></div>
+      </header>
       <section class="asst-banner" data-role="banner"></section>
       <section
         class="assistant-message-counter-region hidden"
@@ -40,38 +47,17 @@
             aria-live="polite"
           ></section>
           <section class="plain-mode" data-role="transcript"></section>
-          <div
-            class="asst-conversation-overlay-menu"
-            role="group"
+          <button
+            type="button"
+            class="asst-scroll-to-bottom hidden"
+            data-role="scroll-to-bottom"
             aria-label=""
           >
-            <button
-              class="asst-button-compact"
-              type="button"
-              data-assistant-view-mode="plain"
-              aria-label=""
-              aria-pressed="true"
-            >
-              <span
-                class="zs-icon zs-icon-sm asst-view-mode-icon zs-icon-subject"
-                aria-hidden="true"
-              ></span>
-              <span class="asst-view-mode-label"></span>
-            </button>
-            <button
-              class="asst-button-compact"
-              type="button"
-              data-assistant-view-mode="bubble"
-              aria-label=""
-              aria-pressed="false"
-            >
-              <span
-                class="zs-icon zs-icon-sm asst-view-mode-icon zs-icon-forum"
-                aria-hidden="true"
-              ></span>
-              <span class="asst-view-mode-label"></span>
-            </button>
-          </div>
+            <span
+              class="zs-icon zs-icon-sm zs-icon-arrow-down"
+              aria-hidden="true"
+            ></span>
+          </button>
         </section>
         <section class="asst-plan-surface hidden" data-role="plan"></section>
         <section

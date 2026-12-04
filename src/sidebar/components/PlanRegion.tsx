@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
 import { memo } from "preact/compat";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import {
   equalBySignature,
@@ -9,11 +9,14 @@ import {
   stableRegionSignature,
 } from "./regionEquality";
 
-// Preact port of the imperative renderAssistantPlan region
-// (src/sidebar/assistantPanelRenderer.js). The equality boundary is exactly
-// the legacy plan signature { plan, interactionKind }; planTitle is rendered
-// but intentionally outside the boundary, matching the old guard. Like the
-// original, a hidden plan keeps its last visible DOM untouched.
+// Collapsible single-row Plan dock (`PlanRegion`).
+//
+// Defaults to a single compact progress row directly above the composer
+// (`expanded = false` in region-local state outside panel DTOs/signatures).
+// Activating the bar reveals the scrollable `.assistant-panel-plan-list`
+// bounded by `min(22vh, 180px)`.
+//
+// The equality boundary remains strictly `{ plan, interactionKind }`.
 
 type PlanSnapshot = {
   plan: Record<string, unknown> | null;
@@ -36,7 +39,23 @@ function planVisible(plan: Record<string, unknown>): boolean {
   return active.length > 0 || (plan.active === true && entries.length > 0);
 }
 
+function planEntryText(entry: Record<string, unknown> | undefined): string {
+  if (!entry) return "";
+  return safeText(entry.title || entry.text || entry.label || entry.content);
+}
+
+function activeStepSummary(rows: Array<Record<string, unknown>>): string {
+  const running = rows.find(
+    (entry) => safeText(entry?.toneClass) === "is-running",
+  );
+  if (running) return planEntryText(running);
+  const nonTerminal = rows.find((entry) => entry && entry.terminal !== true);
+  if (nonTerminal) return planEntryText(nonTerminal);
+  return planEntryText(rows[0]);
+}
+
 function PlanContent(props: PlanSnapshot) {
+  const [expanded, setExpanded] = useState(false);
   const plan = props.plan || {};
   const { entries, active } = planEntries(plan);
   const totalCount =
@@ -46,37 +65,67 @@ function PlanContent(props: PlanSnapshot) {
       ? Math.max(0, Math.min(totalCount, Math.floor(plan.completedCount)))
       : Math.max(0, entries.filter((entry) => entry && entry.terminal).length);
   const rows = active.length > 0 ? active : entries;
+  const activeStep = activeStepSummary(rows);
+
   return (
-    <>
-      <div class="assistant-panel-plan-header">
-        <strong>{props.planTitle}</strong>
-        <span class="assistant-panel-plan-summary">
-          {totalCount > 0 ? `${completedCount}/${totalCount}` : "0/0"}
+    <div
+      class={
+        "assistant-panel-plan-dock" +
+        (expanded ? " is-expanded" : " is-compact")
+      }
+      data-assistant-plan-expanded={expanded ? "true" : "false"}
+    >
+      <button
+        type="button"
+        class="assistant-panel-plan-header assistant-panel-plan-toggle"
+        aria-expanded={expanded ? "true" : "false"}
+        onClick={() => setExpanded((current) => !current)}
+      >
+        <span class="assistant-panel-plan-header-main">
+          {props.planWorking ? (
+            <span
+              class="asst-spinner assistant-panel-plan-spinner"
+              aria-hidden="true"
+            />
+          ) : (
+            <span class="assistant-panel-plan-dot" aria-hidden="true" />
+          )}
+          <strong>{props.planTitle}</strong>
+          <span class="assistant-panel-plan-summary">
+            {totalCount > 0 ? `${completedCount}/${totalCount}` : "0/0"}
+          </span>
+          {activeStep ? (
+            <span class="assistant-panel-plan-active-step">{activeStep}</span>
+          ) : null}
         </span>
-      </div>
-      <div class="assistant-panel-plan-list">
-        {rows.map((entry, index) => {
-          const toneClass = safeText(entry.toneClass) || "is-pending";
-          const iconText = safeText(entry.icon);
-          return (
-            <div class={"assistant-panel-plan-entry " + toneClass} key={index}>
-              <span class={"assistant-panel-plan-icon " + toneClass}>
-                {toneClass === "is-running" && props.planWorking ? (
-                  <span class="asst-spinner assistant-panel-plan-spinner" />
-                ) : (
-                  iconText || (toneClass === "is-completed" ? "✓" : "•")
-                )}
-              </span>
-              <span>
-                {safeText(
-                  entry.title || entry.text || entry.label || entry.content,
-                ) || "-"}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </>
+        <span class="assistant-panel-plan-chevron" aria-hidden="true">
+          {expanded ? "▴" : "▾"}
+        </span>
+      </button>
+      {expanded ? (
+        <div class="assistant-panel-plan-list">
+          {rows.map((entry, index) => {
+            const toneClass = safeText(entry.toneClass) || "is-pending";
+            const iconText = safeText(entry.icon);
+            return (
+              <div
+                class={"assistant-panel-plan-entry " + toneClass}
+                key={index}
+              >
+                <span class={"assistant-panel-plan-icon " + toneClass}>
+                  {toneClass === "is-running" && props.planWorking ? (
+                    <span class="asst-spinner assistant-panel-plan-spinner" />
+                  ) : (
+                    iconText || (toneClass === "is-completed" ? "✓" : "•")
+                  )}
+                </span>
+                <span>{planEntryText(entry) || "-"}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

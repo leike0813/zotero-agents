@@ -1193,18 +1193,27 @@ describe("Assistant Workspace ACP UI v1", function () {
       const { document } = domEnv;
       const renderer = await loadPanelRenderer(domEnv);
       const { root, regions } = createPanelManagedRegions(document);
+      document.body.appendChild(root);
       chromePanelRenderer(renderer)(panel, {
         managed: true,
         root,
         regions,
         onAction() {},
       });
+      const contextTrigger = regions.banner.querySelector<HTMLButtonElement>(
+        '[data-assistant-banner-popover="context"]',
+      );
+      assert.isOk(contextTrigger);
+      contextTrigger!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       assert.deepEqual(
         Array.from(
-          regions.banner.querySelectorAll(".assistant-panel-meta-pill"),
+          document.body.querySelectorAll(".assistant-panel-meta-pill"),
         ).map((entry) => entry.children[1].textContent),
         panel.context.metadata.map(() => "-"),
       );
+      contextTrigger!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
   // ---------------------------------------------------------------------
@@ -1371,17 +1380,25 @@ describe("Assistant Workspace ACP UI v1", function () {
         )?.textContent,
         "No task",
       );
-      const emptyIndicator = childWindow.regions.banner.querySelector(
+      const emptyStatusTrigger =
+        childWindow.regions.banner.querySelector<HTMLButtonElement>(
+          '[data-assistant-banner-popover="status"]',
+        );
+      assert.isOk(emptyStatusTrigger, "empty chrome exposes status popover");
+      emptyStatusTrigger!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const emptyIndicator = domEnv.document.body.querySelector(
         '[data-assistant-indicator-id="skillrunner-control"]',
       );
       assert.isOk(emptyIndicator, "empty chrome shows the control badge");
       assert.equal(emptyIndicator?.getAttribute("title"), "Unavailable");
       assert.isNull(
-        childWindow.regions.banner.querySelector(
+        domEnv.document.body.querySelector(
           '[data-assistant-indicator-id="acp-connection"]',
         ),
         "SkillRunner banner has no Connection LED",
       );
+      emptyStatusTrigger!.click();
       const replySubmit = childWindow.regions.reply.querySelector(
         ".assistant-panel-reply-submit",
       ) as HTMLButtonElement | null;
@@ -1430,7 +1447,14 @@ describe("Assistant Workspace ACP UI v1", function () {
           ?.getAttribute("data-assistant-banner-status"),
         "queued",
       );
-      const preparingIndicator = childWindow.regions.banner.querySelector(
+      const preparingStatusTrigger =
+        childWindow.regions.banner.querySelector<HTMLButtonElement>(
+          '[data-assistant-banner-popover="status"]',
+        );
+      assert.isOk(preparingStatusTrigger);
+      preparingStatusTrigger!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const preparingIndicator = domEnv.document.body.querySelector(
         '[data-assistant-indicator-id="skillrunner-control"]',
       );
       assert.isOk(
@@ -1439,11 +1463,12 @@ describe("Assistant Workspace ACP UI v1", function () {
       );
       assert.equal(preparingIndicator?.getAttribute("title"), "Preparing");
       assert.isNull(
-        childWindow.regions.banner.querySelector(
+        domEnv.document.body.querySelector(
           '[data-assistant-indicator-id="acp-connection"]',
         ),
         "SkillRunner banner has no Connection LED",
       );
+      preparingStatusTrigger!.click();
       assert.isNull(
         childWindow.regions.reply.querySelector(".assistant-panel-usage-gauge"),
         "SkillRunner composer has no usage gauge",
@@ -2202,14 +2227,13 @@ describe("Assistant Workspace ACP UI v1", function () {
       );
       assert.deepEqual(
         Array.from(
-          regions.reply.querySelectorAll<HTMLSelectElement>(
-            "select.assistant-panel-select",
+          regions.reply.querySelectorAll<HTMLButtonElement>(
+            ".assistant-composer-picker-trigger",
           ),
         ).map(
-          (select) =>
-            Array.from(select.children).find(
-              (option) => (option as HTMLOptionElement).selected,
-            )?.textContent,
+          (trigger) =>
+            trigger.querySelector(".assistant-composer-control-value")
+              ?.textContent,
         ),
         ["Code", "High"],
       );
@@ -2261,8 +2285,14 @@ describe("Assistant Workspace ACP UI v1", function () {
 
     render();
     const regionSubtrees = captureRegionSubtrees(regions);
+    const statusTrigger = regions.banner.querySelector<HTMLButtonElement>(
+      '[data-assistant-banner-popover="status"]',
+    )!;
+    assert.isOk(statusTrigger);
+    statusTrigger.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(
-      regions.banner
+      document.body
         .querySelector(".assistant-panel-switch-action")
         ?.getAttribute("data-assistant-switch-state"),
       "off",
@@ -2272,11 +2302,12 @@ describe("Assistant Workspace ACP UI v1", function () {
     render();
 
     assert.equal(
-      regions.banner
+      document.body
         .querySelector(".assistant-panel-switch-action")
         ?.getAttribute("data-assistant-switch-state"),
       "on",
     );
+    statusTrigger.click();
     const nonBannerRegions = Object.fromEntries(
       Object.entries(regions).filter(([key]) => key !== "banner"),
     );

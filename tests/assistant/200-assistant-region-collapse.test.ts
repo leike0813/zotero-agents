@@ -40,32 +40,32 @@ describe("Assistant Workspace region collapse", function () {
   describe("resolveAutoStage", function () {
     it("classifies heights into stages from scratch", function () {
       assert.equal(resolveAutoStage(800, 0), 0);
-      assert.equal(resolveAutoStage(681, 0), 0);
-      assert.equal(resolveAutoStage(620, 0), 1);
-      assert.equal(resolveAutoStage(540, 0), 2);
-      assert.equal(resolveAutoStage(500, 0), 2);
-      assert.equal(resolveAutoStage(440, 0), 3);
-      assert.equal(resolveAutoStage(300, 0), 3);
+      assert.equal(resolveAutoStage(541, 0), 0);
+      assert.equal(resolveAutoStage(480, 0), 1);
+      assert.equal(resolveAutoStage(400, 0), 2);
+      assert.equal(resolveAutoStage(360, 0), 2);
+      assert.equal(resolveAutoStage(340, 0), 3);
+      assert.equal(resolveAutoStage(260, 0), 3);
     });
 
     it("deepens immediately when an enter threshold is crossed", function () {
-      assert.equal(resolveAutoStage(500, 0), 2);
-      assert.equal(resolveAutoStage(430, 1), 3);
+      assert.equal(resolveAutoStage(390, 0), 2);
+      assert.equal(resolveAutoStage(330, 1), 3);
     });
 
     it("holds the previous stage inside the hysteresis band", function () {
       // Above the enter threshold but below the exit threshold: no change.
-      assert.equal(resolveAutoStage(650, 1), 1);
-      assert.equal(resolveAutoStage(560, 2), 2);
-      assert.equal(resolveAutoStage(470, 3), 3);
+      assert.equal(resolveAutoStage(510, 1), 1);
+      assert.equal(resolveAutoStage(430, 2), 2);
+      assert.equal(resolveAutoStage(370, 3), 3);
     });
 
     it("recovers only after crossing the exit threshold", function () {
-      assert.equal(resolveAutoStage(681, 1), 0);
-      assert.equal(resolveAutoStage(601, 2), 1);
-      assert.equal(resolveAutoStage(501, 3), 2);
+      assert.equal(resolveAutoStage(541, 1), 0);
+      assert.equal(resolveAutoStage(461, 2), 1);
+      assert.equal(resolveAutoStage(401, 3), 2);
       // Recovery cascades through multiple stages in one step.
-      assert.equal(resolveAutoStage(720, 3), 0);
+      assert.equal(resolveAutoStage(600, 3), 0);
     });
   });
 
@@ -185,7 +185,7 @@ describe("Assistant Workspace region collapse", function () {
 
     it("collapses regions by stage and keeps manual overrides sticky", function () {
       const { root, regions, controller } = setup();
-      controller.setViewportHeight(500);
+      controller.setViewportHeight(380);
       assert.equal(controller.getStage(), 2);
       assert.equal(root.getAttribute("data-collapse-stage"), "2");
       assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
@@ -205,7 +205,7 @@ describe("Assistant Workspace region collapse", function () {
       assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
 
       // Auto recovery still respects the override.
-      controller.setViewportHeight(720);
+      controller.setViewportHeight(600);
       assert.equal(controller.getStage(), 0);
       assert.isFalse(
         regions.toolbar!.classList.contains("is-region-collapsed"),
