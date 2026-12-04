@@ -1007,33 +1007,23 @@ describeZotero("managed note transaction in Zotero", function () {
   it("commits the private parent set and its payload attachment in one native transaction", async function () {
     this.timeout(120000);
     const parent = await createParent("Managed note transaction success");
-    const db = Zotero.DB as any;
-    const attachmentsApi = Zotero.Attachments as any;
-    const originalStorageDirectory =
-      attachmentsApi.getStorageDirectoryByLibraryAndKey;
-    const preparedStoragePaths = new Set<string>();
-    attachmentsApi.getStorageDirectoryByLibraryAndKey = function (
-      ...args: any[]
-    ) {
-      const file = originalStorageDirectory.apply(this, args);
-      const path = String(file?.path || "").trim();
-      if (path) preparedStoragePaths.add(path);
-      return file;
+    const db = Zotero.DB;
+    const itemPrototype = Zotero.Item.prototype as Zotero.Item & {
+      _saveData(...args: unknown[]): Promise<unknown>;
     };
-    const originalExecuteTransaction = db.executeTransaction;
-    let depth = 0;
-    let maxDepth = 0;
-    db.executeTransaction = async function (
-      run: () => Promise<unknown>,
-      options?: unknown,
-    ) {
-      depth += 1;
-      maxDepth = Math.max(maxDepth, depth);
-      try {
-        return await originalExecuteTransaction.call(this, run, options);
-      } finally {
-        depth -= 1;
+    const originalSaveData = itemPrototype._saveData;
+    const writes = new Map<string, Set<string | undefined>>();
+    let transactionId: string | undefined;
+    const beginCallback = db.addCallback("begin", (id) => {
+      transactionId = id;
+    });
+    itemPrototype._saveData = function (this: Zotero.Item, ...args: unknown[]) {
+      if (this.libraryID === parent.libraryID) {
+        const itemTransactions = writes.get(this.key) ?? new Set();
+        itemTransactions.add(db.inTransaction() ? transactionId : undefined);
+        writes.set(this.key, itemTransactions);
       }
+      return originalSaveData.apply(this, args);
     };
     try {
       const broker = createZoteroHostCapabilityBroker();
@@ -1058,11 +1048,14 @@ describeZotero("managed note transaction in Zotero", function () {
       const attachment = Zotero.Items.get(attachmentIds[0]);
       assert.isOk(attachment);
       assert.isTrue(await runtimePathExists(String(attachment!.getFilePath())));
-      assert.strictEqual(maxDepth, 1);
+      const noteTransactions = [...(writes.get(note.key) ?? [])];
+      const attachmentTransactions = [...(writes.get(attachment!.key) ?? [])];
+      assert.lengthOf(noteTransactions, 1);
+      assert.isString(noteTransactions[0]);
+      assert.deepEqual(attachmentTransactions, noteTransactions);
     } finally {
-      attachmentsApi.getStorageDirectoryByLibraryAndKey =
-        originalStorageDirectory;
-      db.executeTransaction = originalExecuteTransaction;
+      itemPrototype._saveData = originalSaveData;
+      db.removeCallback("begin", beginCallback);
       await Zotero.Items.trashTx([parent.id]);
     }
   });
