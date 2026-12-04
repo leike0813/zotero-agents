@@ -218,3 +218,8 @@
   -webkit-mask-image: url("../icons/material-symbols/table_chart.svg");
   mask-image: url("../icons/material-symbols/table_chart.svg");
 }
+
+.zs-icon-content-copy {
+  -webkit-mask-image: url("../icons/material-symbols/content_copy.svg");
+  mask-image: url("../icons/material-symbols/content_copy.svg");
+}

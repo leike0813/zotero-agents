@@ -73,10 +73,11 @@ Preact managed mount), labelled through shared localized labels.
 
 The trigger model is manual-first with an automatic fallback:
 
-- A viewport-height observer derives an auto stage with hysteresis. Stage 1
-  (height at or below 620px, recovering above 680px) collapses the banner;
-  stage 2 (at or below 540px, recovering above 600px) additionally compacts
-  the reply zone; stage 3 (at or below 440px, recovering above 500px)
+- A viewport-height observer (coalesced via a single `requestAnimationFrame`)
+  derives an auto stage with hysteresis calibrated to the slimmer default
+  chrome. Stage 1 (height at or below 480px, recovering above 540px) collapses
+  the banner; stage 2 (at or below 400px, recovering above 460px) additionally
+  compacts the reply zone; stage 3 (at or below 340px, recovering above 400px)
   additionally collapses the shell toolbar.
 - Clicking a region toggle pins a manual override for that region; toggling
   back to the auto-suggested value clears the override and returns the region
@@ -84,16 +85,17 @@ The trigger model is manual-first with an automatic fallback:
 
 The collapsed forms are:
 
-- `shell toolbar`: action groups are hidden; only a slim strip with the
-  expand toggle remains.
-- `banner`: only the title row remains; subtitle, metadata pills, status row,
-  indicators, selectors, and context actions are hidden, except that
-  warning/danger notices and the new-conversation `+` action stay visible.
-- `reply zone`: the textarea compacts to a single line and the footer becomes
-  a single row holding the runtime selectors (Mode/Model/Reasoning on ACP
-  panels) and the Send button; the hint text and usage gauge are hidden. The
-  textarea element itself is restyled, never replaced, so draft, focus, and
-  caret survive collapse transitions.
+- `shell toolbar`: action groups and view-mode toggle are hidden; only a slim
+  strip with the expand toggle remains.
+- `banner`: only the primary context title row remains; subtitle, active
+  selection summary, status popover trigger, and non-critical notices are
+  hidden, except that warning/danger notices and the new-conversation `+`
+  action stay visible.
+- `reply zone`: the textarea compacts to a single line and the footer stays a
+  single compact row holding the icon runtime selectors (Mode/Model/Reasoning on
+  ACP panels), compact usage gauge, and Send/Stop button; secondary hint text is
+  hidden. The textarea element itself is restyled, never replaced, so draft,
+  focus, and caret survive collapse transitions.
 
 ### Empty-State Chrome
 
@@ -249,9 +251,21 @@ expressed through `data-assistant-panel-kind`, `data-assistant-item-kind`, and
 `data-assistant-role`, not through page-private transcript classes.
 
 Conversation rendering preferences, such as ACP Chat `Plain transcript` versus
-`Bubble view`, belong to the conversation window. They SHALL be presented as a
-compact overlay menu in the conversation window's top-right corner, not as a
-dedicated row and not in the shell toolbar or banner.
+`Bubble view`, belong to compact panel chrome (`[data-role="view-mode"]` in the
+slim top toolbar) rather than floating over transcript content or consuming a
+dedicated full-width top row.
+
+The shared transcript renderer SHALL avoid redundant nested rounded-card chrome
+around rows while strictly preserving the functional divergence between `plain`
+mode (ungrouped single-line borderless tool rows, hidden tool/workspace role
+headers, expanded-by-default thoughts) and `bubble` mode (automatic folding of
+consecutive 2+ `tool-call` items into collapsible `tool-activity-group` items,
+explicit role headers, collapsed-by-default thoughts, directional user/assistant
+bubbles). User and assistant messages expose a keyboard-focusable per-message
+copy handle wired through one container-level delegated click listener reusing
+`copyTextToClipboard`, and scrolling away from the tail reveals a static sibling
+`[data-role="scroll-to-bottom"]` jump button driven directly from existing
+transcript stickiness bookkeeping.
 
 The main grid and conversation region remain mounted when no owner is selected,
 during loading, and while an owner-first switch is in progress. Empty selection
@@ -266,10 +280,11 @@ show an ACP plan widget unless a future backend exposes compatible plan data.
 Plan behavior:
 
 - hide when no non-terminal plan entries exist
-- use compact font size and line height
-- use status icons instead of redundant status words
-- constrain max height to `min(22vh, 180px)`
-- scroll internally when entries exceed max height
+- default to a single-row collapsible progress bar (`title`, `completed/total`,
+  active step summary with spinner when running, expand/collapse toggle) using
+  region-local state excluded from panel DTOs and sibling signatures
+- expand on demand to show compact status-icon step rows constrained to
+  `min(22vh, 180px)` with internal vertical scroll
 - never reduce the conversation window below a usable height
 
 ### Hint Widget
@@ -365,27 +380,31 @@ The reply zone contains the user input and send controls.
 
 Common rules:
 
-- render the managed reply zone as an input textarea followed by one footer row
-- split the footer into `primary`, `controls`, and `secondary` groups
-- keep the send/cancel action in the leftmost `primary` group
+- render the managed reply zone as one unified `.assistant-panel-composer-box`
+  container holding a bounded IME-safe auto-sizing textarea (preserving
+  `Ctrl/Cmd+Enter` submit, 50-entry Up/Down history, and the exact textarea DOM
+  node across live updates) followed by one compact single-row footer
+- split the footer into `controls` (left), `secondary` (right-aligned hint and
+  compact circular usage gauge), and `primary` (right-aligned Send/Stop button)
+- present runtime option selectors (`Mode`, `Model`, `Reasoning`) as compact
+  icon-and-popover triggers that show current-value labels when width allows
+  and collapse cleanly to icons under narrow widths (`@container (max-width:
+  340px)`) without wrapping the footer or obscuring Send/Stop
 - disable input while the agent is generating or when the panel is not in a
   reply-capable state
 - keep send/reply action visually stable
-- show keyboard shortcut hints near the action controls
 - do not let transient hints or status messages resize the reply controls
 - keep dynamic action payloads outside structural and visible-live signatures
   so the existing textarea and send control survive token-only publications
-- do not wrap the whole reply zone in an extra framed surface; the textarea and
-  footer SHALL align horizontally with the conversation window
 
 ACP Chat additionally owns mode, model, reasoning effort, and usage gauge
 controls in the reply zone.
 
 ACP Chat reply footer layout:
 
-- `primary`: Send or Cancel
-- `controls`: mode, model, and reasoning effort selectors
-- `secondary`: status or shortcut hint and a usage gauge
+- `controls` (left): mode, model, and reasoning effort icon+popover selectors
+- `secondary` (right): status or shortcut hint and a compact usage gauge
+- `primary` (right): Send or Cancel
 
 ACP Chat runtime option selectors SHALL be rendered by the managed reply
 controls. They SHALL use the same runtime option data as the ACP session manager
@@ -426,14 +445,40 @@ enable a usage gauge.
 ACP Skills SHALL keep a plain-text reply action envelope but SHALL also display
 the managed usage gauge in the reply footer. ACP Skills reply footer layout:
 
-- `primary`: Send
-- `controls`: empty
-- `secondary`: shortcut/status hint and usage gauge
+- `controls` (left): active reply-adjacent selectors when advertised
+- `secondary` (right): shortcut/status hint and compact usage gauge
+- `primary` (right): Send or Interrupt
 
-SkillRunner SHALL keep a simpler reply zone with reply action on the left and
-shortcut/status text on the right. SkillRunner SHALL NOT be forced to show a
-usage gauge unless a future SkillRunner snapshot exposes compatible usage data
-and explicitly enables it.
+SkillRunner SHALL keep a simpler unified reply box with shortcut/status text
+(`secondary`) and the right-aligned Send/Interrupt action (`primary`).
+SkillRunner SHALL NOT be forced to show a usage gauge unless a future
+SkillRunner snapshot exposes compatible usage data and explicitly enables it.
+
+### Gecko 115/140 Compatibility and Single-Threaded Performance Guardrails
+
+All Assistant sidebar child pages, Preact chrome regions, portal popovers
+(`src/sidebar/components/PopoverMenu.tsx`), transcript enhancements, and shared
+stylesheets SHALL target Firefox 115 ESR (Zotero 7) and Firefox 140 ESR
+(Zotero 9/10) inside Zotero's single-threaded host UI event loop:
+
+- **Portal Popovers**: Mount into `document.body` via `createPortal` only while
+  open (zero hidden portal DOM and zero global listeners while closed), use
+  `position: fixed` viewport clamping, coalesce resize/scroll repositioning
+  into one `requestAnimationFrame`, coordinate mutually exclusive dismissal,
+  and detach all listeners on close, disablement, owner switch, or unmount.
+- **Strict CSS Baseline**: Consume `--zs-*` / `--asst-*` native light/dark
+  tokens only; avoid post-Gecko-115 web platform features (`:has()`, HTML
+  Popover API, CSS Anchor Positioning, `@starting-style`, `light-dark()`,
+  `field-sizing`) and avoid main-thread/compositor drag (`backdrop-filter`,
+  `transition: all`, layout-property animations); honor
+  `prefers-reduced-motion`.
+- **Single-Threaded Event-Loop Discipline**: Keep `MessageCountsRegion`
+  isolated in its own managed mount styled as a slim borderless single-line
+  strip; use one container-level delegated click handler for transcript message
+  copy and thought toggles; drive scroll-to-bottom visibility from existing
+  stickiness bookkeeping without adding scroll listeners; cap textarea
+  auto-grow (`min(136px, 28vh)`) and run it only on user input or explicit
+  value sync.
 
 ## Panel Mapping
 

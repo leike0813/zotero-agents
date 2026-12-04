@@ -1192,7 +1192,10 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
     interaction: document.querySelector('[data-role="interaction"]'),
     composer: document.querySelector('[data-role="composer"]'),
     details: document.querySelector('[data-role="details-drawer"]'),
-    viewMode: document.querySelector(".asst-conversation-overlay-menu"),
+    viewMode:
+      document.querySelector('[data-role="view-mode"]') ||
+      document.querySelector(".asst-conversation-overlay-menu"),
+    scrollToBottom: document.querySelector('[data-role="scroll-to-bottom"]'),
   };
   if (
     !elements.root ||

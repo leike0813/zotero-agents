@@ -143,6 +143,7 @@ function resetTranscriptScrollState(container) {
   container.removeAttribute("data-assistant-transcript-programmatic-scroll");
   container.setAttribute("data-assistant-transcript-stick", "true");
   container.setAttribute("data-assistant-transcript-last-scroll-top", "0");
+  syncScrollToBottomButton(container);
 }
 
 function resetVirtualTranscriptState(state, ownerKey) {
@@ -1258,6 +1259,149 @@ function installVirtualTranscriptScrollHandler(container, state) {
   });
 }
 
+function setMessageCopyButtonState(button, state, labels) {
+  if (!button) return;
+  const copyLabels =
+    labels && typeof labels === "object"
+      ? labels
+      : button.__assistantTranscriptLabels || {};
+  const normalized =
+    state === "copied" ? "copied" : state === "failed" ? "failed" : "idle";
+  if (button.__assistantMessageCopyResetTimer) {
+    clearTimeout(button.__assistantMessageCopyResetTimer);
+    button.__assistantMessageCopyResetTimer = null;
+  }
+  button.setAttribute("data-assistant-copy-state", normalized);
+  const labelNode = button.querySelector(".assistant-message-copy-label");
+  if (normalized === "copied") {
+    const copiedText = transcriptText(copyLabels, "copied");
+    if (labelNode) labelNode.textContent = copiedText;
+    button.title = copiedText;
+  } else if (normalized === "failed") {
+    const failedText = transcriptText(copyLabels, "copyFailed");
+    if (labelNode) labelNode.textContent = failedText;
+    button.title = failedText;
+  } else {
+    const idleText = transcriptText(copyLabels, "copy");
+    if (labelNode) labelNode.textContent = idleText;
+    button.title = transcriptText(copyLabels, "copyMessage");
+  }
+  if (normalized !== "idle") {
+    button.__assistantMessageCopyResetTimer = setTimeout(function () {
+      setMessageCopyButtonState(button, "idle", copyLabels);
+    }, 1400);
+  }
+}
+
+function extractCleanMessageText(row) {
+  if (!row) return "";
+  if (typeof row.__assistantMessageCopyText === "string") {
+    return row.__assistantMessageCopyText;
+  }
+  const body = row.querySelector("[data-assistant-transcript-body]");
+  if (!body) return "";
+  if (typeof body.cloneNode === "function") {
+    const clone = body.cloneNode(true);
+    if (typeof clone.querySelectorAll === "function") {
+      const uiButtons = clone.querySelectorAll(".assistant-code-copy-button");
+      for (let index = 0; index < uiButtons.length; index += 1) {
+        const node = uiButtons[index];
+        if (node && node.parentNode) node.parentNode.removeChild(node);
+      }
+    }
+    return String(clone.textContent || "");
+  }
+  return String(body.textContent || "");
+}
+
+function installDelegatedTranscriptHandlers(container) {
+  if (
+    !container ||
+    container.getAttribute("data-assistant-transcript-delegated") === "true"
+  ) {
+    return;
+  }
+  container.setAttribute("data-assistant-transcript-delegated", "true");
+  container.addEventListener("click", function (event) {
+    const target = event && event.target;
+    if (!target || typeof target.closest !== "function") return;
+    const copyButton = target.closest('[data-assistant-copy-message="true"]');
+    if (copyButton && container.contains(copyButton)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const row = copyButton.closest(".assistant-transcript-row");
+      const labels = container.__assistantTranscriptLabels || {};
+      copyTextToClipboard(extractCleanMessageText(row)).then(
+        function () {
+          setMessageCopyButtonState(copyButton, "copied", labels);
+        },
+        function () {
+          setMessageCopyButtonState(copyButton, "failed", labels);
+        },
+      );
+      return;
+    }
+    const thoughtToggle = target.closest(
+      '[data-assistant-thought-toggle="true"]',
+    );
+    if (thoughtToggle && container.contains(thoughtToggle)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const toggleKey = thoughtToggle.getAttribute(
+        "data-assistant-thought-toggle-key",
+      );
+      if (
+        toggleKey &&
+        typeof container.__assistantOnToggleExpanded === "function"
+      ) {
+        container.__assistantOnToggleExpanded(toggleKey);
+        return;
+      }
+      const row = thoughtToggle.closest(".assistant-transcript-row");
+      if (row) {
+        const nextCollapsed = !row.classList.contains("is-thought-collapsed");
+        row.classList.toggle("is-thought-collapsed", nextCollapsed);
+        thoughtToggle.setAttribute(
+          "aria-expanded",
+          nextCollapsed ? "false" : "true",
+        );
+      }
+    }
+  });
+}
+
+function syncScrollToBottomButton(container) {
+  if (!container) return;
+  const parent = container.parentElement || container.parentNode;
+  if (!parent || typeof parent.querySelector !== "function") return;
+  const button = parent.querySelector('[data-role="scroll-to-bottom"]');
+  if (!button) return;
+  const labels = container.__assistantTranscriptLabels || {};
+  const labelText = transcriptText(labels, "scrollToBottom");
+  if (labelText) {
+    button.setAttribute("aria-label", labelText);
+    button.title = labelText;
+  }
+  if (button.getAttribute("data-assistant-scroll-bottom-bound") !== "true") {
+    button.setAttribute("data-assistant-scroll-bottom-bound", "true");
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      container.setAttribute("data-assistant-transcript-stick", "true");
+      stickAssistantTranscriptToBottom(container);
+      button.classList.add("hidden");
+    });
+  }
+  const stuck =
+    container.getAttribute("data-assistant-transcript-stick") === "true";
+  const overflow =
+    finiteNumber(container.scrollHeight, 0) -
+    finiteNumber(container.clientHeight, 0) -
+    finiteNumber(container.scrollTop, 0);
+  const visible = !stuck && overflow > 48;
+  button.classList.toggle("hidden", !visible);
+}
+
 function setCodeCopyButtonState(button, state, labels) {
   if (!button) return;
   const copyLabels =
@@ -1290,12 +1434,11 @@ function setCodeCopyButtonState(button, state, labels) {
 
 function copyTextToClipboard(text) {
   const value = String(text || "");
-  if (
-    typeof navigator !== "undefined" &&
-    navigator.clipboard &&
-    typeof navigator.clipboard.writeText === "function"
-  ) {
-    return navigator.clipboard.writeText(value);
+  const nav =
+    (typeof window !== "undefined" && window.navigator) ||
+    (typeof navigator !== "undefined" ? navigator : null);
+  if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+    return nav.clipboard.writeText(value);
   }
   return new Promise(function (resolve, reject) {
     if (
@@ -1417,6 +1560,7 @@ function installAssistantTranscriptStickiness(container, threshold) {
           String(currentScrollTop),
         );
         container.setAttribute("data-assistant-transcript-stick", "false");
+        syncScrollToBottomButton(container);
       }
       return;
     }
@@ -1426,12 +1570,14 @@ function installAssistantTranscriptStickiness(container, threshold) {
     );
     if (currentScrollTop < previousScrollTop) {
       container.setAttribute("data-assistant-transcript-stick", "false");
+      syncScrollToBottomButton(container);
       return;
     }
     container.setAttribute(
       "data-assistant-transcript-stick",
       isAssistantTranscriptNearBottom(container, threshold) ? "true" : "false",
     );
+    syncScrollToBottomButton(container);
   });
 }
 
@@ -1478,6 +1624,7 @@ function finishAssistantTranscriptBottomStick(container) {
     "data-assistant-transcript-last-scroll-top",
     String(finiteNumber(container.scrollTop, 0)),
   );
+  syncScrollToBottomButton(container);
 }
 
 function cancelAssistantTranscriptBottomStick(container) {
@@ -1576,8 +1723,21 @@ function transcriptLabel(options, key, fallback) {
   return String((labels && labels[key]) || fallback || "");
 }
 
+const DEFAULT_TRANSCRIPT_TEXT = Object.freeze({
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Copy failed",
+  copyCode: "Copy code",
+  copyCodeBlock: "Copy code block",
+  copyMessage: "Copy message",
+  scrollToBottom: "Scroll to bottom",
+  thinking: "Thought",
+  collapse: "Collapse",
+  expand: "Expand",
+});
+
 function transcriptText(labels, key) {
-  return String((labels && labels[key]) || key);
+  return String((labels && labels[key]) || DEFAULT_TRANSCRIPT_TEXT[key] || key);
 }
 
 function compactAssistantToolSummary(tool) {
@@ -1695,8 +1855,27 @@ function createToolActivityGroup(run, expandedIds, fallbackIndex) {
   };
 }
 
+function withThoughtExpansion(item, mode, expandedIds) {
+  if (!item || item.rowKind !== "thought") return item;
+  const hasSet = expandedIds && typeof expandedIds.has === "function";
+  if (mode === "bubble") {
+    const toggleKey = "thought-expand:" + String(item.rowKey || "");
+    return Object.assign({}, item, {
+      expanded: hasSet ? expandedIds.has(toggleKey) : false,
+      thoughtToggleKey: toggleKey,
+    });
+  }
+  const toggleKey = "thought-collapse:" + String(item.rowKey || "");
+  return Object.assign({}, item, {
+    expanded: hasSet ? !expandedIds.has(toggleKey) : true,
+    thoughtToggleKey: toggleKey,
+  });
+}
+
 function buildTranscriptRenderItems(items, mode, expandedIds) {
-  const presentationRows = buildPresentationItemRows(items);
+  const presentationRows = buildPresentationItemRows(items).map(function (row) {
+    return withThoughtExpansion(row, mode, expandedIds);
+  });
   if (mode !== "bubble") return presentationRows;
   const entries = [];
   let toolRun = [];
@@ -1790,6 +1969,11 @@ function updateTranscriptClasses(row, item, options) {
     row.classList.add("is-tool-activity-group");
     row.classList.toggle("is-expanded", item.expanded === true);
     row.classList.toggle("is-collapsed", item.expanded !== true);
+  }
+  if (item.rowKind === "thought") {
+    const collapsed = item.expanded === false;
+    row.classList.toggle("is-thought-collapsed", collapsed);
+    row.classList.toggle("is-thought-expanded", !collapsed);
   }
 }
 
@@ -1896,21 +2080,40 @@ function renderPresentationRow(row, item, options) {
   row.onclick = null;
   row.onkeydown = null;
   if (item.rowKind === "message") {
+    const role = String(item.role || "assistant");
+    row.__assistantMessageCopyText = String(item.text || "");
     meta.appendChild(
       el(
         "span",
         "assistant-transcript-role",
-        transcriptLabel(
-          options,
-          String(item.role || "assistant"),
-          String(item.role || "assistant"),
-        ),
+        transcriptLabel(options, role, role),
       ),
     );
     renderRevisionBadge(meta, item.revision, undefined, options);
     meta.appendChild(
       el("span", "assistant-transcript-time", formattedTime(item.createdAt)),
     );
+    if (role === "user" || role === "assistant") {
+      const labels = transcriptLabels(options);
+      const copyBtn = el("button", "assistant-message-copy-button");
+      copyBtn.type = "button";
+      copyBtn.__assistantTranscriptLabels = labels;
+      copyBtn.setAttribute("data-assistant-copy-message", "true");
+      copyBtn.setAttribute("data-assistant-copy-state", "idle");
+      copyBtn.setAttribute("aria-label", transcriptText(labels, "copyMessage"));
+      copyBtn.title = transcriptText(labels, "copyMessage");
+      const icon = el("span", "zs-icon zs-icon-sm zs-icon-content-copy");
+      icon.setAttribute("aria-hidden", "true");
+      copyBtn.appendChild(icon);
+      copyBtn.appendChild(
+        el(
+          "span",
+          "assistant-message-copy-label",
+          transcriptText(labels, "copy"),
+        ),
+      );
+      meta.appendChild(copyBtn);
+    }
     if (String(item.status || "").trim() === "streaming") {
       body.textContent = String(item.text || "");
       return;
@@ -1920,9 +2123,34 @@ function renderPresentationRow(row, item, options) {
     return;
   }
   if (item.rowKind === "thought") {
-    meta.textContent = String(
-      item.label || transcriptLabel(options, "thinking"),
+    const labels = transcriptLabels(options);
+    const expanded = item.expanded !== false;
+    const thoughtLabel = String(
+      item.label ||
+        transcriptLabel(options, "thinking") ||
+        transcriptText(labels, "thinking"),
     );
+    const toggle = el("button", "assistant-transcript-thought-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("data-assistant-thought-toggle", "true");
+    if (item.thoughtToggleKey) {
+      toggle.setAttribute(
+        "data-assistant-thought-toggle-key",
+        String(item.thoughtToggleKey),
+      );
+    }
+    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    const chevron = el(
+      "span",
+      "assistant-transcript-thought-chevron",
+      expanded ? "▾" : "▸",
+    );
+    chevron.setAttribute("aria-hidden", "true");
+    toggle.appendChild(chevron);
+    toggle.appendChild(
+      el("span", "assistant-transcript-thought-label", thoughtLabel),
+    );
+    meta.appendChild(toggle);
     if (String(item.status || "").trim() === "streaming") {
       body.textContent = String(item.text || "");
       return;
@@ -2125,9 +2353,15 @@ function createRow(item, options) {
 function transcriptItemSignature(item, options) {
   const source = item || {};
   const expanded =
-    source.rowKind === "tool-activity-group" && source.expanded === true
-      ? "expanded"
-      : "collapsed";
+    source.rowKind === "tool-activity-group"
+      ? source.expanded === true
+        ? "expanded"
+        : "collapsed"
+      : source.rowKind === "thought"
+        ? source.expanded === false
+          ? "collapsed"
+          : "expanded"
+        : "collapsed";
   return [
     options && options.variant,
     options && options.mode,
@@ -2195,6 +2429,9 @@ function renderAssistantTranscriptItemIfChanged(row, item, options) {
       body.textContent = nextText;
     }
     updateTranscriptClasses(row, item, options || {});
+    if (kind === "message") {
+      row.__assistantMessageCopyText = nextText;
+    }
     row.setAttribute("data-assistant-stream-text", nextText);
     row.setAttribute("data-assistant-render-signature", signature);
     return true;
@@ -2478,6 +2715,9 @@ function applyAssistantTranscriptEffectsExact(options) {
       "data-assistant-transcript-last-scroll-top",
       String(finiteNumber(opts.container.scrollTop, 0)),
     );
+    opts.container.__assistantTranscriptLabels = transcriptLabels(opts);
+    installDelegatedTranscriptHandlers(opts.container);
+    syncScrollToBottomButton(opts.container);
     return { ok: true, renderPath: "incremental", failure: null };
   } catch (_error) {
     return {
@@ -2515,6 +2755,11 @@ function renderAssistantTranscript(options) {
     previousVirtual = virtualState.lastVirtual;
   }
   installAssistantTranscriptStickiness(container, opts.stickThreshold);
+  container.__assistantTranscriptLabels = transcriptLabels(opts);
+  if (typeof opts.onToggleExpanded === "function") {
+    container.__assistantOnToggleExpanded = opts.onToggleExpanded;
+  }
+  installDelegatedTranscriptHandlers(container);
   const shouldStick = shouldStickAssistantTranscript(
     container,
     opts.stickThreshold,
@@ -2577,6 +2822,7 @@ function renderAssistantTranscript(options) {
         opts.emptyText || transcriptLabel(opts, "empty"),
       ),
     );
+    syncScrollToBottomButton(container);
     return;
   }
   const itemOrderKey = items
@@ -2694,6 +2940,7 @@ function renderAssistantTranscript(options) {
   }
   container.setAttribute("data-assistant-transcript-order-key", orderKey);
   container.setAttribute("data-assistant-transcript-mode-key", mode);
+  syncScrollToBottomButton(container);
 }
 
 export {
