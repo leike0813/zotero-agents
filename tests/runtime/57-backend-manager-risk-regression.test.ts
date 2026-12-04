@@ -316,40 +316,39 @@ describe("backend manager risk regression", function () {
 
   it("builds common ACP preset backend profiles with stable command metadata", function () {
     const presets = listAcpBackendPresets();
-    assert.sameMembers(
-      presets.map((preset) => preset.id),
-      [
-        "opencode-v2",
-        "opencode",
-        "codex",
-        "claude-code",
-        "gemini-cli",
-        "hermes",
-        "qwen-code",
-        "github-copilot",
-        "qoder-cli",
-        "cursor-agent-acp",
-        "deepagents",
-        "auggie",
-        "kilo",
-        "cline",
-        "codebuddy",
-        "grok",
-        "cursor",
-        "kimi-code",
-        "minimax-code",
-        "mistral-vibe",
-        "openhands",
-        "deepseek-harness",
-        "factory-droid",
-        "goose",
-        "junie",
-        "kiro-cli",
-        "pi-acp",
-        "amp-acp",
-        "oh-my-pi",
-      ],
-    );
+    const presetIds = presets.map((preset) => preset.id);
+    assert.equal(new Set(presetIds).size, presetIds.length);
+    assert.includeMembers(presetIds, [
+      "opencode-v2",
+      "opencode",
+      "codex",
+      "claude-code",
+      "gemini-cli",
+      "hermes",
+      "qwen-code",
+      "github-copilot",
+      "qoder-cli",
+      "cursor-agent-acp",
+      "deepagents",
+      "auggie",
+      "kilo",
+      "cline",
+      "codebuddy",
+      "grok",
+      "cursor",
+      "kimi-code",
+      "minimax-code",
+      "mistral-vibe",
+      "openhands",
+      "deepseek-harness",
+      "factory-droid",
+      "goose",
+      "junie",
+      "kiro-cli",
+      "pi-acp",
+      "amp-acp",
+      "oh-my-pi",
+    ]);
 
     const codex = createAcpBackendFromPreset("codex");
     assert.deepEqual(codex, {

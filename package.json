@@ -66,6 +66,16 @@
     "维护者 / 06 依赖维护": {
       "update-deps": "执行 npm update --save，在 package.json 声明的版本范围内更新依赖；会修改依赖声明、锁文件和本地安装结果，更新后需审阅 diff 并运行相关验证。"
     },
+    "维护者 / 07 UI 批注页": {
+      "annotation:ui:generate": "从插件源码与已录制夹具生成可交互的 UI 批注页到 .scaffold/ui-annotation；需要 Playwright Chromium 导出批注身份与源码映射，单界面失败只跳过该页。",
+      "annotation:ui:refresh": "重新生成批注页并在已链接的 Open Design 项目中重新准备批注身份；Open Design 未运行时直接报错，不代为启动。",
+      "annotation:ui:import": "把输出目录注册为 Open Design 项目并记录项目链接；需要 Open Design 桌面端已在运行，被拒绝时报错退出，不退化为复制。",
+      "annotation:ui:link": "为已存在的 Open Design 项目/会话登记链接，供 refresh 与 pull 使用。",
+      "annotation:ui:pull": "只读拉取 Open Design 批注并映射到源码位置，在输出目录写入工作清单；不修改批注状态。",
+      "annotation:ui:status": "显示批注页工作区状态与 Open Design 链接及守护进程可达性。",
+      "annotation:ui:check": "离线校验已生成批注页与状态的一致性（身份唯一、源码映射齐备、页面大小与脚本标记）。",
+      "annotation:ui:capture": "用 Playwright 录制只读 UI Harness 的宿主流量并生成夹具；默认去标识化后写入 tests/fixtures/ui-annotation，加 -- --from-local-db 时原样写入 .scaffold。"
+    },
     "Agent / 01 通用构建与治理": {
       "build:help-docs": "从站点文档生成插件内嵌帮助资源。",
       "check:help-docs": "检查内嵌帮助资源是否与来源一致。",
@@ -239,6 +249,14 @@
     "clear:acp-skills": "tsx scripts/clear-acp-skills-records.ts",
     "clear:skillrunner": "tsx scripts/clear-skillrunner-records.ts",
     "update-deps": "npm update --save",
+    "annotation:ui:generate": "tsx scripts/ui-annotation/cli.ts generate",
+    "annotation:ui:refresh": "tsx scripts/ui-annotation/cli.ts refresh",
+    "annotation:ui:import": "tsx scripts/ui-annotation/cli.ts import",
+    "annotation:ui:link": "tsx scripts/ui-annotation/cli.ts link",
+    "annotation:ui:pull": "tsx scripts/ui-annotation/cli.ts pull",
+    "annotation:ui:status": "tsx scripts/ui-annotation/cli.ts status",
+    "annotation:ui:check": "tsx scripts/ui-annotation/cli.ts check",
+    "annotation:ui:capture": "tsx scripts/ui-annotation/cli.ts capture",
     "build:help-docs": "tsx scripts/build-help-docs.ts",
     "check:help-docs": "tsx scripts/build-help-docs.ts --check",
     "check:localization-governance": "tsx scripts/check-localization-governance.ts",
