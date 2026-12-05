@@ -142,7 +142,7 @@ describe("Dashboard Products scroll stability", function () {
       makeProductSnapshot({ products, selectedProduct: products[0] }),
     );
     const productScrollTop = await page
-      .locator(".product-list")
+      .locator(".product-list-scroll")
       .evaluate((node) => {
         node.scrollTop = 240;
         return node.scrollTop;
@@ -154,13 +154,15 @@ describe("Dashboard Products scroll stability", function () {
       makeProductSnapshot({ products, selectedProduct: products[1] }),
     );
     assert.equal(
-      await page.locator(".product-list").evaluate((node) => node.scrollTop),
+      await page
+        .locator(".product-list-scroll")
+        .evaluate((node) => node.scrollTop),
       productScrollTop,
     );
 
     await postSnapshot(page, makeFeedbackSnapshot(0));
     const feedbackScrollTop = await page
-      .locator(".product-list")
+      .locator(".product-list-scroll")
       .evaluate((node) => {
         node.scrollTop = 220;
         return node.scrollTop;
@@ -169,7 +171,9 @@ describe("Dashboard Products scroll stability", function () {
 
     await postSnapshot(page, makeFeedbackSnapshot(1));
     assert.equal(
-      await page.locator(".product-list").evaluate((node) => node.scrollTop),
+      await page
+        .locator(".product-list-scroll")
+        .evaluate((node) => node.scrollTop),
       feedbackScrollTop,
     );
   });

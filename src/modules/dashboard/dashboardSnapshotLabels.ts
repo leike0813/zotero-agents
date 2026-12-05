@@ -1357,5 +1357,174 @@ export function buildDashboardSnapshotLabels(
       "task-dashboard-backend-unavailable-tag",
       "Unavailable",
     ),
+    sidebarCollapse: localize(
+      "task-dashboard-sidebar-collapse",
+      "Collapse sidebar",
+    ),
+    sidebarExpand: localize("task-dashboard-sidebar-expand", "Expand sidebar"),
+    sidebarSearchBackends: localize(
+      "task-dashboard-sidebar-search-backends",
+      "Filter backends...",
+    ),
+    sidebarDebugGroup: localize(
+      "task-dashboard-sidebar-debug-group",
+      "Debug Diagnostics",
+    ),
+    sidebarBackendGroupAcp: localize(
+      "task-dashboard-sidebar-backend-group-acp",
+      "ACP",
+    ),
+    sidebarBackendGroupSkillrunner: localize(
+      "task-dashboard-sidebar-backend-group-skillrunner",
+      "SkillRunner",
+    ),
+    sidebarBackendGroupGeneric: localize(
+      "task-dashboard-sidebar-backend-group-generic",
+      "Generic HTTP",
+    ),
+    sidebarNoMatchingBackends: localize(
+      "task-dashboard-sidebar-no-matching-backends",
+      "No matching backends.",
+    ),
+    homeFilterTasks: localize(
+      "task-dashboard-home-filter-tasks",
+      "Search active tasks...",
+    ),
+    homeFilterReset: localize(
+      "task-dashboard-home-filter-reset",
+      "Reset filters",
+    ),
+    homeFilterEmpty: localize(
+      "task-dashboard-home-filter-empty",
+      "No tasks match the current filter.",
+    ),
+    workflowSearchPlaceholder: localize(
+      "task-dashboard-workflow-search-placeholder",
+      "Search workflows...",
+    ),
+    workflowSearchEmpty: localize(
+      "task-dashboard-workflow-search-empty",
+      "No matching workflows.",
+    ),
+    skillRunnerConnectionAuditFilterBackend: localize(
+      "task-dashboard-skillrunner-audit-filter-backend",
+      "All backends",
+    ),
+    skillRunnerConnectionAuditFilterEvent: localize(
+      "task-dashboard-skillrunner-audit-filter-event",
+      "All events",
+    ),
+    skillRunnerConnectionAuditFilterSearch: localize(
+      "task-dashboard-skillrunner-audit-filter-search",
+      "Filter by request, operation, reason...",
+    ),
+    skillRunnerConnectionAuditFilterReset: localize(
+      "task-dashboard-skillrunner-audit-filter-reset",
+      "Reset",
+    ),
+    skillRunnerConnectionAuditFilterEmpty: localize(
+      "task-dashboard-skillrunner-audit-filter-empty",
+      "No matching events.",
+    ),
+    skillRunnerConnectionAuditDetailTitle: localize(
+      "task-dashboard-skillrunner-audit-detail-title",
+      "Event Metadata",
+    ),
+    skillRunnerConnectionAuditDetailCopy: localize(
+      "task-dashboard-skillrunner-audit-detail-copy",
+      "Copy Event JSON",
+    ),
+    synthesisSidecarFacts: localize(
+      "task-dashboard-synthesis-sidecar-facts",
+      "Facts",
+    ),
+    acpTraceCopy: localize("task-dashboard-acp-trace-copy", "Copy"),
+    acpTraceCopied: localize("task-dashboard-acp-trace-copied", "Copied"),
+    acpTraceBindingLabel: localize(
+      "task-dashboard-acp-trace-binding-label",
+      "Binding",
+    ),
+    acpTraceSavedPathLabel: localize(
+      "task-dashboard-acp-trace-saved-path-label",
+      "Trace path",
+    ),
+    acpTraceTelemetryState: localize(
+      "task-dashboard-acp-trace-telemetry-state",
+      "State",
+    ),
+    acpTraceTelemetryEvents: localize(
+      "task-dashboard-acp-trace-telemetry-events",
+      "Events",
+    ),
+    acpTraceTelemetryBytes: localize(
+      "task-dashboard-acp-trace-telemetry-bytes",
+      "Bytes",
+    ),
+    acpTraceTelemetryTurns: localize(
+      "task-dashboard-acp-trace-telemetry-turns",
+      "Active turns",
+    ),
+    acpTraceTelemetryRequests: localize(
+      "task-dashboard-acp-trace-telemetry-requests",
+      "Active requests",
+    ),
+    acpTraceTelemetryCompletion: localize(
+      "task-dashboard-acp-trace-telemetry-completion",
+      "Completion",
+    ),
+    homeWorkflowCollapse: localize(
+      "task-dashboard-home-workflows-collapse",
+      "Collapse",
+    ),
+    homeWorkflowExpand: localize(
+      "task-dashboard-home-workflows-expand",
+      "Expand",
+    ),
+    homeFilterAllStatus: localize(
+      "task-dashboard-home-filter-all-status",
+      "All",
+    ),
+    homeFilterWaiting: localize("task-dashboard-home-filter-waiting", "Waiting"),
+    homeFilterAllBackends: localize(
+      "task-dashboard-home-filter-all-backends",
+      "All backends",
+    ),
+    runtimeLogsActionsMenu: localize(
+      "task-dashboard-runtime-logs-actions-menu",
+      "Export & Actions",
+    ),
+    runtimeLogsSearchPlaceholder: localize(
+      "task-dashboard-runtime-logs-search",
+      "Search messages / Request ID...",
+    ),
+    backendSearchRunsPlaceholder: localize(
+      "task-dashboard-backend-search-runs",
+      "Filter runs / Request ID...",
+    ),
+    backendRunDetailsTitle: localize(
+      "task-dashboard-backend-run-details",
+      "Run Details",
+    ),
+    backendCopyRequestId: localize(
+      "task-dashboard-backend-copy-request-id",
+      "Copy Request ID",
+    ),
+    backendTabRuns: localize("task-dashboard-backend-runs-tab", "Runs"),
+    backendTabManagement: localize(
+      "task-dashboard-backend-management-tab",
+      "Management",
+    ),
+    migrationsColStatus: localize(
+      "task-dashboard-migrations-col-status",
+      "Status / Issue",
+    ),
+    migrationsColCitations: localize(
+      "task-dashboard-migrations-col-citations",
+      "Citations (V/U/R/D)",
+    ),
+    migrationsColPolicy: localize(
+      "task-dashboard-migrations-col-policy",
+      "Policy",
+    ),
   };
 }

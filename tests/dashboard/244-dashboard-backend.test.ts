@@ -162,11 +162,12 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
     const { container, actions } = renderRegion(selection);
 
     assert.equal(
-      container.querySelector(".toolbar .page-title")!.textContent,
+      container.querySelector(".dash-view-header .page-title")!.textContent,
       "Backend One",
     );
-    const diagnostics =
-      container.querySelector<HTMLButtonElement>(".toolbar > .btn")!;
+    const diagnostics = container.querySelector<HTMLButtonElement>(
+      ".dash-view-actions > .btn",
+    )!;
     assert.isFalse(diagnostics.disabled);
 
     const wrap = container.querySelector(".backend-task-table-wrap")!;
@@ -178,14 +179,16 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
     assert.ok(rows[0].querySelector(".status.running.is-accent"));
 
     // Bound-log section.
-    const bound = container.querySelectorAll(".bound-task-item");
+    const bound = container.querySelectorAll(
+      ".http-pane:nth-of-type(2) .dash-pane-head .dash-badge",
+    );
     assert.equal(bound.length, 3);
     assert.equal(bound[0].textContent, "Task: task-1");
     const logRow = container.querySelector(".logs-table tbody tr")!;
     assert.ok(logRow.classList.contains("selected"));
     assert.ok(logRow.querySelector(".log-level-badge--error"));
     assert.equal(
-      container.querySelector(".log-detail pre")!.textContent,
+      container.querySelector(".logs-detail-pane pre")!.textContent,
       '{\n  "error": "boom"\n}',
     );
 
@@ -209,13 +212,14 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
 
   it("disables generic diagnostics without a selected log task", function () {
     const { container, actions } = renderRegion(makeSelection());
-    const diagnostics =
-      container.querySelector<HTMLButtonElement>(".toolbar > .btn")!;
+    const diagnostics = container.querySelector<HTMLButtonElement>(
+      ".dash-view-actions > .btn",
+    )!;
     assert.isTrue(diagnostics.disabled);
     diagnostics.click();
     assert.equal(actions.length, 0);
     assert.equal(
-      container.querySelector(".panel .empty")!.textContent,
+      container.querySelector(".http-pane .empty")!.textContent,
       "No tasks",
     );
   });
@@ -294,7 +298,7 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
     assert.ok(panel, "skillrunner table panel class");
     const rows = panel.querySelectorAll("tbody tr");
     assert.ok(rows[0].classList.contains("host-queued-workflow-row"));
-    assert.isNotOk(rows[0].classList.contains("clickable"));
+    assert.ok(rows[0].classList.contains("clickable"));
     assert.equal(rows[0].querySelectorAll("td")[2].textContent, "hermes");
     // Engine falls back to "-" for the skillrunner variant.
     assert.equal(rows[1].querySelectorAll("td")[2].textContent, "-");
@@ -328,13 +332,15 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
     // A row with no queueId/runKey/requestId renders the empty marker.
     assert.equal(rows[2].querySelector(".actions-wrap")!.textContent, "-");
 
-    // Toolbar actions.
-    const toolbarButtons = container.querySelectorAll<HTMLButtonElement>(
-      ".toolbar .toolbar-actions .btn",
-    );
-    assert.equal(toolbarButtons.length, 2);
-    toolbarButtons[0].click();
-    toolbarButtons[1].click();
+    // Toolbar actions: Runs/Management segmented toggle + Refresh Model Cache.
+    const refreshBtn = container.querySelector<HTMLButtonElement>(
+      ".dash-view-actions > .btn",
+    )!;
+    const managementTab = container.querySelectorAll<HTMLButtonElement>(
+      ".dash-view-actions .dash-seg-btn",
+    )[1];
+    refreshBtn.click();
+    managementTab.click();
     assert.deepEqual(actions[3], {
       action: "refresh-model-cache",
       payload: { backendId: "b1" },
@@ -383,11 +389,14 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
       },
     ]);
 
-    const toolbarButtons = container.querySelectorAll<HTMLButtonElement>(
-      ".toolbar .toolbar-actions .btn",
-    );
-    toolbarButtons[0].click();
-    toolbarButtons[1].click();
+    const runsTab = container.querySelectorAll<HTMLButtonElement>(
+      ".dash-view-actions .dash-seg-btn",
+    )[0];
+    const openExternal = container.querySelector<HTMLButtonElement>(
+      ".dash-view-actions > .btn",
+    )!;
+    runsTab.click();
+    openExternal.click();
     assert.deepEqual(actions[1], {
       action: "show-runs",
       payload: { backendId: "b1" },
@@ -443,8 +452,9 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
     const row = container.querySelector(".backend-task-table-wrap tbody tr")!;
     assert.equal(row.querySelectorAll("td")[2].textContent, "ACP");
 
-    const openRuns =
-      container.querySelector<HTMLButtonElement>(".toolbar > .btn")!;
+    const openRuns = container.querySelector<HTMLButtonElement>(
+      ".dash-view-actions > .btn",
+    )!;
     openRuns.click();
     assert.deepEqual(actions[0], {
       action: "open-acp-skill-runs",

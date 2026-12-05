@@ -2,7 +2,7 @@
 /** @jsxImportSource preact */
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { equalBySignature } from "../../shared/regionEquality";
 import type {
@@ -10,39 +10,10 @@ import type {
   DashboardHostActionName,
 } from "../../shared/dashboardWireContract";
 
-// Backend surface of the dashboard page: the three legacy per-backend-type
-// renderers (renderGenericBackend / renderSkillRunnerBackend /
-// renderAcpSkillRunnerBackend in addon/content/dashboard/app.js) merged into
-// one parameterized region. The shared task-table shell below replaces the
-// legacy renderTaskTable helper; the bound-log section replaces
-// renderLogTable (generic backends only).
-//
-// Action names and payload shapes mirror the legacy implementation exactly:
-//   open-log-diagnostics        { backendId, taskId }
-//   select-log-task             { backendId, taskId }
-//   select-log-entry            { backendId, logEntryId }
-//   open-run                    { backendId, requestId } | { backendId, runKey }
-//   cancel-run                  { backendId, requestId }
-//   cancel-queued-workflow-unit { queueId }
-//   show-runs                   { backendId }
-//   open-management             { backendId }
-//   open-management-external    { backendId }
-//   refresh-model-cache         { backendId }
-//   mount-management-host       { backendId, managementUiUrl }
-//   open-acp-skill-runs         {}
-//
-// All user-visible strings arrive pre-resolved in the selection: the panel
-// model consumes host labels via labelText() (components may not import
-// ../dashboardLabels per the dashboard import boundary). Label keys used by
-// this surface, matching the legacy implementation:
-//   noHistory, backendNoTasks, logsOpenDiagnostics, logsViewTask, openRun,
-//   cancelRun, cancelQueuedWorkflowUnit (fallback "Cancel queued workflow
-//   unit"), closeManagement, openManagementExternal, refreshModelCache,
-//   openManagement, managementLoadFailed, managementLoading, logsTitle,
-//   logsBoundTask, logsBoundRequestId, logsBoundJobId, logsEmpty,
-//   logsDetailTitle, colTask, colWorkflow, colEngine, colStatus, colRequestId,
-//   colUpdatedAt, colActions, colTime, colLevel, colStage, colScope,
-//   colMessage, colJobId.
+// Backend surface of the dashboard page: full-bleed view header with health
+// status dot, type badge, endpoint, and Runs/Management segmented toggle;
+// full-height Generic HTTP split view (tasks + bound logs + payload inspector);
+// and searchable ACP/SkillRunner runs workspace with on-demand run detail pane.
 
 export type DashboardBackendKind = "generic" | "skillrunner" | "acp";
 
@@ -50,8 +21,6 @@ export type DashboardBackendTaskRow = {
   id: string;
   taskName: string;
   workflowLabel: string;
-  // Raw engine value; the skillrunner variant renders "-" and the acp
-  // variant renders "ACP" when empty (generic tables have no engine column).
   engine: string;
   statusText: string;
   statusClass: string;
@@ -59,7 +28,6 @@ export type DashboardBackendTaskRow = {
   runKey: string;
   queueId: string;
   requestKind: string;
-  // isDashboardTaskTerminal(state, stateSemantics): disables cancel-run.
   terminal: boolean;
   updatedAtText: string;
 };
@@ -77,12 +45,9 @@ export type DashboardBackendLogRow = {
 };
 
 export type DashboardBackendTaskTableSelection = {
-  // Extra class on the table panel: "skillrunner-task-panel" for the
-  // skillrunner/acp variants, "" for generic.
   panelClassName: string;
   columns: string[];
   emptyText: string;
-  // Generic variant binds the table to the log viewer: selectedLogTaskId.
   selectedId: string;
   rows: DashboardBackendTaskRow[];
 };
@@ -97,23 +62,21 @@ export type DashboardBackendLogsSelection = {
   rows: DashboardBackendLogRow[];
   selectedLogEntryId: string;
   detailTitle: string;
-  // JSON.stringify(selectedLogEntryPayload, null, 2) or the empty label.
   detailText: string;
 };
 
 export type DashboardBackendSelection = {
-  // False when the snapshot has no backendView: renders the empty state.
   present: boolean;
   emptyText: string;
   kind: DashboardBackendKind;
   backendId: string;
   backendType: string;
+  endpoint?: string;
+  health?: "online" | "degraded" | "offline";
+  activeCount?: number;
   title: string;
   subview: "runs" | "management";
   managementUiUrl: string;
-  // Legacy renderTaskTable scrollKey: the selected tab key. The task table
-  // wrap reports scroll positions under this key and restores the last one
-  // when the key changes (i.e. on tab switches).
   scrollKey: string;
   labels: {
     openDiagnostics: string;
@@ -127,12 +90,16 @@ export type DashboardBackendSelection = {
     openManagement: string;
     managementLoadFailed: string;
     managementLoading: string;
+    searchRunsPlaceholder?: string;
+    runDetailsTitle?: string;
+    copyRequestId?: string;
+    copied?: string;
+    close?: string;
+    runsTab?: string;
+    managementTab?: string;
   };
-  // Generic toolbar: disabled when no log task is selected; also the taskId
-  // payload of open-log-diagnostics.
   selectedLogTaskId: string;
   taskTable: DashboardBackendTaskTableSelection;
-  // Bound-log section; only the generic variant renders one.
   logs: DashboardBackendLogsSelection | null;
 };
 
@@ -155,18 +122,10 @@ export type DashboardBackendAction = Extract<
 export type BackendRegionProps = {
   selection: DashboardBackendSelection;
   onAction: DashboardActionHandler<DashboardBackendAction>;
-  // Scroll persistence seam (legacy state.backendTaskScrollTopByTabKey):
-  // the region reports task-table scroll positions and restores
-  // taskScrollTop when scrollKey changes. Deliberately outside the memo
-  // signature so scroll bookkeeping never rebuilds the region.
   onTaskTableScroll?: (scrollKey: string, scrollTop: number) => void;
   taskScrollTop?: number;
 };
 
-// Ported from isTerminalStatus (addon/content/dashboard/app.js:496-510):
-// an explicit semantics.terminal wins; otherwise fall back to the three
-// terminal status tokens. Exported so the panel model can project
-// DashboardBackendTaskRow.terminal.
 export function isDashboardTaskTerminal(
   state: unknown,
   semantics: { terminal?: boolean } | null | undefined,
@@ -184,9 +143,28 @@ export function isDashboardTaskTerminal(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Shared task-table shell (legacy renderTaskTable)
-// ---------------------------------------------------------------------------
+function copyTextFallback(text: string): Promise<void> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    return navigator.clipboard.writeText(text);
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "true");
+  textarea.style.position = "fixed";
+  textarea.style.left = "-9999px";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand("copy");
+    return Promise.resolve();
+  } finally {
+    textarea.remove();
+  }
+}
 
 type TaskTableRowBase = { id: string };
 
@@ -194,6 +172,7 @@ type TaskTableProps<Row extends TaskTableRowBase> = {
   panelClassName?: string;
   tableWrapClassName?: string;
   tableClassName?: string;
+  flush?: boolean;
   scrollKey?: string;
   initialScrollTop?: number;
   columns: string[];
@@ -219,13 +198,16 @@ function TaskTable<Row extends TaskTableRowBase>(props: TaskTableProps<Row>) {
     }
   }, [scrollKey]);
 
-  const panelClass = ["panel", props.panelClassName || ""]
+  const panelClass = [
+    props.flush ? "backend-task-panel" : "panel backend-task-panel",
+    props.panelClassName || "",
+  ]
     .filter(Boolean)
     .join(" ");
   if (props.rows.length === 0) {
     return (
       <div class={panelClass}>
-        <div class="empty">{props.emptyText}</div>
+        <div class="empty dash-empty-state">{props.emptyText}</div>
       </div>
     );
   }
@@ -298,19 +280,19 @@ function CancelQueuedButton(props: {
   const { label, queueId, onAction } = props;
   return (
     <button
-      class="btn icon-btn"
+      type="button"
+      class="btn xs danger icon-btn"
       title={label}
       aria-label={label}
-      onClick={() => onAction("cancel-queued-workflow-unit", { queueId })}
+      onClick={(event) => {
+        event.stopPropagation();
+        onAction("cancel-queued-workflow-unit", { queueId });
+      }}
     >
       <span class="zs-icon zs-icon-sm zs-icon-close" aria-hidden="true" />
     </button>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Per-variant task row cells
-// ---------------------------------------------------------------------------
 
 function GenericTaskRowCells(props: {
   selection: DashboardBackendSelection;
@@ -325,24 +307,29 @@ function GenericTaskRowCells(props: {
     !!row.requestId;
   return (
     <>
-      <td>{row.taskName}</td>
-      <td>{row.workflowLabel}</td>
+      <td class="cell-truncate" title={row.taskName || undefined}>
+        <div class="cell-primary">{row.taskName}</div>
+        {row.requestId ? (
+          <div class="cell-sub mono">{row.requestId}</div>
+        ) : null}
+      </td>
+      <td class="cell-truncate" title={row.workflowLabel || undefined}>
+        {row.workflowLabel}
+      </td>
       <td class="center-cell">
         <StatusBadge
           statusClass={row.statusClass}
           statusText={row.statusText}
         />
       </td>
-      <td class="mono">{row.requestId || "-"}</td>
-      <td class="center-cell">{row.updatedAtText}</td>
+      <td class="mono cell-nowrap">{row.requestId || "-"}</td>
+      <td class="center-cell cell-nowrap mono">{row.updatedAtText}</td>
       <td class="actions-cell">
         <div class="actions-wrap">
           <button
-            class="btn"
+            type="button"
+            class="btn ghost xs"
             onClick={(event) => {
-              // The legacy page let this click bubble to the row handler,
-              // emitting select-log-task twice with the same payload; stop
-              // that here so each click is one action.
               event.stopPropagation();
               onAction("select-log-task", { backendId, taskId: row.id });
             }}
@@ -352,7 +339,8 @@ function GenericTaskRowCells(props: {
           {showRunActions ? (
             <>
               <button
-                class="btn"
+                type="button"
+                class="btn ghost xs"
                 onClick={(event) => {
                   event.stopPropagation();
                   onAction("open-run", { backendId, requestId: row.requestId });
@@ -361,7 +349,8 @@ function GenericTaskRowCells(props: {
                 {selection.labels.openRun}
               </button>
               <button
-                class="btn"
+                type="button"
+                class="btn xs danger"
                 disabled={row.terminal}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -391,17 +380,24 @@ function SkillRunnerTaskRowCells(props: {
   const hasActions = !!(row.queueId || row.runKey || row.requestId);
   return (
     <>
-      <td>{row.taskName}</td>
-      <td>{row.workflowLabel}</td>
-      <td>{row.engine || "-"}</td>
+      <td class="cell-truncate" title={row.taskName || undefined}>
+        <div class="cell-primary">{row.taskName}</div>
+        {row.requestId ? (
+          <div class="cell-sub mono">{row.requestId}</div>
+        ) : null}
+      </td>
+      <td class="cell-truncate" title={row.workflowLabel || undefined}>
+        {row.workflowLabel}
+      </td>
+      <td class="mono cell-nowrap">{row.engine || "-"}</td>
       <td class="center-cell">
         <StatusBadge
           statusClass={row.statusClass}
           statusText={row.statusText}
         />
       </td>
-      <td class="mono">{row.requestId || "-"}</td>
-      <td class="center-cell">{row.updatedAtText}</td>
+      <td class="mono cell-nowrap">{row.requestId || "-"}</td>
+      <td class="center-cell cell-nowrap mono">{row.updatedAtText}</td>
       <td class="actions-cell">
         <div class="actions-wrap">
           {row.queueId ? (
@@ -412,21 +408,25 @@ function SkillRunnerTaskRowCells(props: {
             />
           ) : row.runKey ? (
             <button
-              class="btn"
-              onClick={() =>
-                onAction("open-run", { backendId, runKey: row.runKey })
-              }
+              type="button"
+              class="btn ghost xs"
+              onClick={(event) => {
+                event.stopPropagation();
+                onAction("open-run", { backendId, runKey: row.runKey });
+              }}
             >
               {selection.labels.openRun}
             </button>
           ) : null}
           {row.requestId ? (
             <button
-              class="btn"
+              type="button"
+              class="btn xs danger"
               disabled={row.terminal}
-              onClick={() =>
-                onAction("cancel-run", { backendId, requestId: row.requestId })
-              }
+              onClick={(event) => {
+                event.stopPropagation();
+                onAction("cancel-run", { backendId, requestId: row.requestId });
+              }}
             >
               {selection.labels.cancelRun}
             </button>
@@ -447,17 +447,24 @@ function AcpTaskRowCells(props: {
   const backendId = selection.backendId;
   return (
     <>
-      <td>{row.taskName}</td>
-      <td>{row.workflowLabel}</td>
-      <td>{row.engine || "ACP"}</td>
+      <td class="cell-truncate" title={row.taskName || undefined}>
+        <div class="cell-primary">{row.taskName}</div>
+        {row.requestId ? (
+          <div class="cell-sub mono">{row.requestId}</div>
+        ) : null}
+      </td>
+      <td class="cell-truncate" title={row.workflowLabel || undefined}>
+        {row.workflowLabel}
+      </td>
+      <td class="mono cell-nowrap">{row.engine || "ACP"}</td>
       <td class="center-cell">
         <StatusBadge
           statusClass={row.statusClass}
           statusText={row.statusText}
         />
       </td>
-      <td class="mono">{row.requestId || "-"}</td>
-      <td class="center-cell">{row.updatedAtText}</td>
+      <td class="mono cell-nowrap">{row.requestId || "-"}</td>
+      <td class="center-cell cell-nowrap mono">{row.updatedAtText}</td>
       <td class="actions-cell">
         <div class="actions-wrap">
           {row.queueId ? (
@@ -469,22 +476,26 @@ function AcpTaskRowCells(props: {
           ) : row.requestId ? (
             <>
               <button
-                class="btn"
-                onClick={() =>
-                  onAction("open-run", { backendId, requestId: row.requestId })
-                }
+                type="button"
+                class="btn ghost xs"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAction("open-run", { backendId, requestId: row.requestId });
+                }}
               >
                 {selection.labels.openRun}
               </button>
               <button
-                class="btn"
+                type="button"
+                class="btn xs danger"
                 disabled={row.terminal}
-                onClick={() =>
+                onClick={(event) => {
+                  event.stopPropagation();
                   onAction("cancel-run", {
                     backendId,
                     requestId: row.requestId,
-                  })
-                }
+                  });
+                }}
               >
                 {selection.labels.cancelRun}
               </button>
@@ -498,64 +509,71 @@ function AcpTaskRowCells(props: {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Bound-log section (legacy renderLogTable; generic variant only)
-// ---------------------------------------------------------------------------
-
 function LogRowCells(props: { row: DashboardBackendLogRow }) {
   const { row } = props;
   return (
     <>
-      <td>{row.timeText}</td>
-      <td>
+      <td class="cell-nowrap mono">{row.timeText}</td>
+      <td class="cell-nowrap">
         <span class={row.levelBadgeClass}>{row.levelText}</span>
       </td>
-      <td>{row.stage || "-"}</td>
-      <td>{row.scope || "-"}</td>
-      <td>{row.message || "-"}</td>
-      <td class="mono">{row.requestId || "-"}</td>
-      <td class="mono">{row.jobId || "-"}</td>
+      <td class="cell-nowrap mono">{row.stage || "-"}</td>
+      <td class="cell-nowrap">{row.scope || "-"}</td>
+      <td class="cell-truncate" title={row.message || undefined}>
+        {row.message || "-"}
+      </td>
+      <td class="mono cell-nowrap">{row.requestId || "-"}</td>
+      <td class="mono cell-nowrap">{row.jobId || "-"}</td>
     </>
   );
 }
 
-function BackendLogsSection(props: {
+function BackendGenericLogsPane(props: {
   selection: DashboardBackendSelection;
   logs: DashboardBackendLogsSelection;
   onAction: BackendRegionProps["onAction"];
 }) {
   const { selection, logs, onAction } = props;
   const backendId = selection.backendId;
+  const hasDetail = Boolean(logs.selectedLogEntryId || logs.rows.length > 0);
   return (
-    <section class="section">
-      <h3 class="section-title">{logs.title}</h3>
-      <div class="bound-task">
-        <div class="bound-task-item mono">{logs.boundTaskText}</div>
-        <div class="bound-task-item mono">{logs.boundRequestIdText}</div>
-        <div class="bound-task-item mono">{logs.boundJobIdText}</div>
+    <section class="http-pane">
+      <div class="dash-pane-head is-surface">
+        <div class="dash-toolbar-group">
+          <span>{logs.title}</span>
+          <span class="dash-badge mono">{logs.boundTaskText}</span>
+          <span class="dash-badge mono">{logs.boundRequestIdText}</span>
+          <span class="dash-badge mono">{logs.boundJobIdText}</span>
+        </div>
+        <span class="mono">{String(logs.rows.length)}</span>
       </div>
-      <TaskTable
-        tableClassName="logs-table"
-        columns={logs.columns}
-        rows={logs.rows}
-        emptyText={logs.emptyText}
-        selectedId={logs.selectedLogEntryId}
-        onRowClick={(row) =>
-          onAction("select-log-entry", { backendId, logEntryId: row.id })
-        }
-        renderRowCells={(row) => <LogRowCells row={row} />}
-      />
-      <div class="log-detail">
-        <h4 class="section-title">{logs.detailTitle}</h4>
-        <pre class="log-view mono">{logs.detailText}</pre>
+      <div class={`http-logs-workspace${hasDetail ? " has-detail" : ""}`}>
+        <TaskTable
+          flush
+          tableClassName="logs-table"
+          columns={logs.columns}
+          rows={logs.rows}
+          emptyText={logs.emptyText}
+          selectedId={logs.selectedLogEntryId}
+          onRowClick={(row) =>
+            onAction("select-log-entry", { backendId, logEntryId: row.id })
+          }
+          renderRowCells={(row) => <LogRowCells row={row} />}
+        />
+        {hasDetail ? (
+          <aside class="logs-detail-pane visible">
+            <div class="logs-detail-header">
+              <h3>{logs.detailTitle}</h3>
+            </div>
+            <div class="logs-detail-content">
+              <pre class="log-view mono">{logs.detailText}</pre>
+            </div>
+          </aside>
+        ) : null}
       </div>
     </section>
   );
 }
-
-// ---------------------------------------------------------------------------
-// SkillRunner management subview host (legacy renderSkillRunnerManagementSubview)
-// ---------------------------------------------------------------------------
 
 function SkillRunnerManagementSubview(props: {
   selection: DashboardBackendSelection;
@@ -566,8 +584,6 @@ function SkillRunnerManagementSubview(props: {
   const managementUiUrl = selection.managementUiUrl;
   useEffect(() => {
     if (!managementUiUrl) return;
-    // Legacy defers the mount request with setTimeout(0) so the mount node
-    // exists before the host injects the management UI into it.
     const timer = setTimeout(() => {
       onAction("mount-management-host", { backendId, managementUiUrl });
     }, 0);
@@ -593,122 +609,166 @@ function SkillRunnerManagementSubview(props: {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Toolbar (per variant + subview)
-// ---------------------------------------------------------------------------
-
 function BackendToolbar(props: {
   selection: DashboardBackendSelection;
   onAction: BackendRegionProps["onAction"];
 }) {
   const { selection, onAction } = props;
   const backendId = selection.backendId;
-  const title = <h2 class="page-title">{selection.title}</h2>;
-  if (selection.kind === "skillrunner") {
-    return (
-      <div class="toolbar">
-        {title}
-        <div class="toolbar-actions">
-          {selection.subview === "management" ? (
-            <>
+  const health = selection.health || "online";
+  return (
+    <header class="dash-view-header">
+      <div class="dash-view-title-group">
+        <span class={`status-dot ${health}`} aria-hidden="true" />
+        <h2 class="page-title">{selection.title}</h2>
+        {selection.backendType ? (
+          <span class="dash-badge mono">{selection.backendType}</span>
+        ) : null}
+        {selection.endpoint ? (
+          <span class="dash-view-sub mono" title={selection.endpoint}>
+            {selection.endpoint}
+          </span>
+        ) : null}
+      </div>
+      <div class="dash-view-actions">
+        {selection.kind === "skillrunner" ? (
+          <>
+            <div class="dash-seg-control" role="tablist">
               <button
-                class="btn"
+                type="button"
+                class={`dash-seg-btn${selection.subview === "runs" ? " active" : ""}`}
+                role="tab"
+                aria-selected={selection.subview === "runs" ? "true" : "false"}
                 onClick={() => onAction("show-runs", { backendId })}
               >
-                {selection.labels.closeManagement}
+                {selection.labels.runsTab || selection.labels.closeManagement}
               </button>
               <button
-                class="btn"
+                type="button"
+                class={`dash-seg-btn${selection.subview === "management" ? " active" : ""}`}
+                role="tab"
+                aria-selected={
+                  selection.subview === "management" ? "true" : "false"
+                }
+                onClick={() => onAction("open-management", { backendId })}
+              >
+                {selection.labels.managementTab ||
+                  selection.labels.openManagement}
+              </button>
+            </div>
+            {selection.subview === "management" ? (
+              <button
+                type="button"
+                class="btn primary sm"
                 onClick={() =>
                   onAction("open-management-external", { backendId })
                 }
               >
                 {selection.labels.openManagementExternal}
               </button>
-            </>
-          ) : (
-            <>
+            ) : (
               <button
-                class="btn"
+                type="button"
+                class="btn sm"
                 onClick={() => onAction("refresh-model-cache", { backendId })}
               >
                 {selection.labels.refreshModelCache}
               </button>
-              <button
-                class="btn"
-                onClick={() => onAction("open-management", { backendId })}
-              >
-                {selection.labels.openManagement}
-              </button>
-            </>
-          )}
-        </div>
+            )}
+          </>
+        ) : selection.kind === "acp" ? (
+          <button
+            type="button"
+            class="btn primary sm"
+            onClick={() => onAction("open-acp-skill-runs", {})}
+          >
+            {selection.labels.openRun}
+          </button>
+        ) : (
+          <button
+            type="button"
+            class="btn primary sm"
+            disabled={!selection.selectedLogTaskId}
+            onClick={() =>
+              onAction("open-log-diagnostics", {
+                backendId,
+                taskId: selection.selectedLogTaskId || "",
+              })
+            }
+          >
+            {selection.labels.openDiagnostics}
+          </button>
+        )}
       </div>
-    );
-  }
-  if (selection.kind === "acp") {
-    return (
-      <div class="toolbar">
-        {title}
-        <button class="btn" onClick={() => onAction("open-acp-skill-runs", {})}>
-          {selection.labels.openRun}
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div class="toolbar">
-      {title}
-      <button
-        class="btn"
-        disabled={!selection.selectedLogTaskId}
-        onClick={() =>
-          onAction("open-log-diagnostics", {
-            backendId,
-            taskId: selection.selectedLogTaskId || "",
-          })
-        }
-      >
-        {selection.labels.openDiagnostics}
-      </button>
-    </div>
+    </header>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Region
-// ---------------------------------------------------------------------------
 
 export const BackendRegion = memo(
   function BackendRegion(props: BackendRegionProps) {
     const { selection, onAction, onTaskTableScroll, taskScrollTop } = props;
+    const [runSearch, setRunSearch] = useState("");
+    const [selectedRunId, setSelectedRunId] = useState("");
+    const [copiedRequestId, setCopiedRequestId] = useState(false);
+
+    useEffect(() => {
+      setSelectedRunId("");
+      setRunSearch("");
+    }, [selection.backendId]);
+
     if (!selection.present) {
       return (
         <div class="dashboard-backend" data-region-content="dashboard-backend">
-          <div class="empty">{selection.emptyText}</div>
+          <div class="zs-scroll-region dash-panel-scroll">
+            <div class="empty dash-empty-state">{selection.emptyText}</div>
+          </div>
         </div>
       );
     }
+
     const backendId = selection.backendId;
     const showManagement =
       selection.kind === "skillrunner" && selection.subview === "management";
+
+    const needle = runSearch.trim().toLowerCase();
+    const visibleRows = needle
+      ? selection.taskTable.rows.filter(
+          (row) =>
+            row.taskName.toLowerCase().includes(needle) ||
+            row.workflowLabel.toLowerCase().includes(needle) ||
+            row.requestId.toLowerCase().includes(needle) ||
+            row.engine.toLowerCase().includes(needle),
+        )
+      : selection.taskTable.rows;
+
+    const selectedRun =
+      selection.kind !== "generic" && selectedRunId
+        ? visibleRows.find((row) => row.id === selectedRunId) || null
+        : null;
+
+    const searchPlaceholder = selection.labels.searchRunsPlaceholder ?? "";
+
     const taskTable = (
       <TaskTable
+        flush={selection.kind === "generic"}
         panelClassName={selection.taskTable.panelClassName || undefined}
         tableWrapClassName="backend-task-table-wrap"
         scrollKey={selection.scrollKey}
         initialScrollTop={taskScrollTop}
         columns={selection.taskTable.columns}
-        rows={selection.taskTable.rows}
+        rows={visibleRows}
         emptyText={selection.taskTable.emptyText}
         selectedId={
-          selection.kind === "generic" ? selection.taskTable.selectedId : ""
+          selection.kind === "generic"
+            ? selection.taskTable.selectedId
+            : selectedRun?.id || ""
         }
         onRowClick={
           selection.kind === "generic"
             ? (row) =>
                 onAction("select-log-task", { backendId, taskId: row.id })
-            : undefined
+            : (row) =>
+                setSelectedRunId((prev) => (prev === row.id ? "" : row.id))
         }
         rowClassName={
           selection.kind === "generic"
@@ -739,6 +799,7 @@ export const BackendRegion = memo(
         onScroll={onTaskTableScroll}
       />
     );
+
     return (
       <div class="dashboard-backend" data-region-content="dashboard-backend">
         <BackendToolbar selection={selection} onAction={onAction} />
@@ -748,10 +809,31 @@ export const BackendRegion = memo(
             onAction={onAction}
           />
         ) : selection.kind === "generic" ? (
-          <div class="zs-scroll-region">
-            {taskTable}
+          <div class="http-split">
+            <section class="http-pane">
+              <div class="dash-pane-head is-surface">
+                <div class="dash-toolbar-group">
+                  <span>{selection.title}</span>
+                  <span class="count-pill">{String(visibleRows.length)}</span>
+                </div>
+                <input
+                  type="search"
+                  class="dash-input dash-input-sm"
+                  data-role="backend-run-search"
+                  value={runSearch}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  onInput={(event) =>
+                    setRunSearch(
+                      (event.currentTarget as HTMLInputElement).value,
+                    )
+                  }
+                />
+              </div>
+              {taskTable}
+            </section>
             {selection.logs ? (
-              <BackendLogsSection
+              <BackendGenericLogsPane
                 selection={selection}
                 logs={selection.logs}
                 onAction={onAction}
@@ -759,7 +841,133 @@ export const BackendRegion = memo(
             ) : null}
           </div>
         ) : (
-          taskTable
+          <div class={`backend-workspace${selectedRun ? " has-detail" : ""}`}>
+            <div class="backend-runs-pane">
+              <div class="dash-toolbar-row">
+                <div class="dash-toolbar-group">
+                  <span class="dash-badge mono">
+                    {String(visibleRows.length)}
+                  </span>
+                  {typeof selection.activeCount === "number" &&
+                  selection.activeCount > 0 ? (
+                    <span class="dash-badge accent mono">
+                      {`active ${selection.activeCount}`}
+                    </span>
+                  ) : null}
+                </div>
+                <input
+                  type="search"
+                  class="dash-input dash-input-sm"
+                  data-role="backend-run-search"
+                  value={runSearch}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  onInput={(event) =>
+                    setRunSearch(
+                      (event.currentTarget as HTMLInputElement).value,
+                    )
+                  }
+                />
+              </div>
+              {taskTable}
+            </div>
+            {selectedRun ? (
+              <aside
+                class="logs-detail-pane visible"
+                data-role="backend-run-detail"
+              >
+                <div class="logs-detail-header">
+                  <h3>{selection.labels.runDetailsTitle ?? ""}</h3>
+                  <button
+                    type="button"
+                    class="dash-icon-btn"
+                    aria-label={selection.labels.close ?? ""}
+                    onClick={() => setSelectedRunId("")}
+                  >
+                    <span
+                      class="zs-icon zs-icon-sm zs-icon-close"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+                <div class="logs-detail-content">
+                  <strong style={{ fontSize: "14px" }}>
+                    {selectedRun.taskName}
+                  </strong>
+                  <div class="dash-kv-grid">
+                    <span class="dash-kv-k">Status</span>
+                    <span class="dash-kv-v">
+                      <StatusBadge
+                        statusClass={selectedRun.statusClass}
+                        statusText={selectedRun.statusText}
+                      />
+                    </span>
+                    <span class="dash-kv-k">Workflow</span>
+                    <span class="dash-kv-v">{selectedRun.workflowLabel}</span>
+                    <span class="dash-kv-k">Engine</span>
+                    <span class="dash-kv-v mono">
+                      {selectedRun.engine ||
+                        (selection.kind === "acp" ? "ACP" : "-")}
+                    </span>
+                    <span class="dash-kv-k">Request ID</span>
+                    <span class="dash-kv-v mono">
+                      {selectedRun.requestId || "-"}
+                    </span>
+                    <span class="dash-kv-k">Updated</span>
+                    <span class="dash-kv-v mono">
+                      {selectedRun.updatedAtText}
+                    </span>
+                  </div>
+                  <div class="dash-toolbar-group">
+                    {selectedRun.requestId ? (
+                      <button
+                        type="button"
+                        class="btn sm"
+                        onClick={() => {
+                          copyTextFallback(selectedRun.requestId).then(() => {
+                            setCopiedRequestId(true);
+                            setTimeout(() => setCopiedRequestId(false), 1200);
+                          });
+                        }}
+                      >
+                        {copiedRequestId
+                          ? (selection.labels.copied ?? "")
+                          : (selection.labels.copyRequestId ?? "")}
+                      </button>
+                    ) : null}
+                    {selection.kind === "acp" && selectedRun.requestId ? (
+                      <button
+                        type="button"
+                        class="btn primary sm"
+                        onClick={() =>
+                          onAction("open-run", {
+                            backendId,
+                            requestId: selectedRun.requestId,
+                          })
+                        }
+                      >
+                        {selection.labels.openRun}
+                      </button>
+                    ) : selection.kind === "skillrunner" &&
+                      selectedRun.runKey ? (
+                      <button
+                        type="button"
+                        class="btn primary sm"
+                        onClick={() =>
+                          onAction("open-run", {
+                            backendId,
+                            runKey: selectedRun.runKey,
+                          })
+                        }
+                      >
+                        {selection.labels.openRun}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </aside>
+            ) : null}
+          </div>
         )}
       </div>
     );
@@ -767,7 +975,5 @@ export const BackendRegion = memo(
   (prev, next) =>
     prev.onAction === next.onAction &&
     prev.onTaskTableScroll === next.onTaskTableScroll &&
-    // taskScrollTop is excluded on purpose: scroll position lives in the DOM
-    // between renders and is only re-applied when scrollKey changes.
     equalBySignature(prev.selection, next.selection),
 );

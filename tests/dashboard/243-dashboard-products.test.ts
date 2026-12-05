@@ -190,20 +190,20 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       "Products",
     );
     const tabs = container.querySelectorAll<HTMLButtonElement>(
-      ".product-section-tabs .btn",
+      ".product-section-tabs .dash-seg-btn",
     );
     assert.equal(tabs.length, 2);
     assert.ok(tabs[0].classList.contains("active"));
     assert.isNotOk(tabs[1].classList.contains("active"));
 
-    // Contextual toolbar: open folder + open run + remove.
+    // Contextual detail bar: open folder + open run + remove.
     const toolbarButtons = container.querySelectorAll(
-      ".toolbar > .toolbar-actions:not(.product-section-tabs) .btn",
+      ".product-detail-bar .dash-view-actions .btn",
     );
     assert.equal(toolbarButtons.length, 3);
 
     const cards = container.querySelectorAll<HTMLButtonElement>(
-      ".product-list > .product-card",
+      ".product-list-scroll > .product-card",
     );
     assert.equal(cards.length, 2);
     assert.ok(cards[0].classList.contains("active"));
@@ -212,7 +212,8 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       "2",
     );
     assert.equal(
-      container.querySelector(".product-detail .panel-title")?.textContent,
+      container.querySelector(".product-detail .product-detail-title")
+        ?.textContent,
       "Report bundle",
     );
     const tree = container.querySelector(".product-file-tree");
@@ -244,15 +245,15 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
   it("emits legacy actions with frozen payload shapes", function () {
     const { container, actions } = renderRegion(makeProductsSelection());
     const tabs = container.querySelectorAll<HTMLButtonElement>(
-      ".product-section-tabs .btn",
+      ".product-section-tabs .dash-seg-btn",
     );
     tabs[1].click();
     const cards = container.querySelectorAll<HTMLButtonElement>(
-      ".product-list > .product-card",
+      ".product-list-scroll > .product-card",
     );
     cards[1].click();
     const toolbarButtons = container.querySelectorAll<HTMLButtonElement>(
-      ".toolbar > .toolbar-actions:not(.product-section-tabs) .btn",
+      ".product-detail-bar .dash-view-actions .btn",
     );
     toolbarButtons[0].click();
     toolbarButtons[1].click();
@@ -332,7 +333,7 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       makeProductsSelection({ isExporting: true }),
     );
     const openFolder = container.querySelector<HTMLButtonElement>(
-      ".toolbar > .toolbar-actions:not(.product-section-tabs) .btn",
+      ".product-detail-bar .dash-view-actions .btn",
     )!;
     assert.isTrue(openFolder.disabled);
     assert.equal(openFolder.getAttribute("aria-busy"), "true");
@@ -368,15 +369,19 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
     assert.equal(rows.length, 2);
     assert.ok(rows[0].classList.contains("active"));
 
-    // Toolbar buttons enabled with a non-empty selection.
-    const toolbarButtons = container.querySelectorAll<HTMLButtonElement>(
-      ".toolbar > .toolbar-actions:not(.product-section-tabs) .btn",
+    // Header + sticky subbar actions enabled with a non-empty selection.
+    const headerButtons = container.querySelectorAll<HTMLButtonElement>(
+      ".dash-view-header .dash-view-actions .btn",
     );
-    assert.equal(toolbarButtons.length, 3);
-    assert.isFalse(toolbarButtons[0].disabled);
-    toolbarButtons[0].click();
-    toolbarButtons[1].click();
-    toolbarButtons[2].click();
+    const deleteSelectedBtn = container.querySelector<HTMLButtonElement>(
+      ".dash-sticky-subbar .btn.danger",
+    )!;
+    assert.equal(headerButtons.length, 2);
+    assert.isFalse(headerButtons[0].disabled);
+    assert.isFalse(deleteSelectedBtn.disabled);
+    headerButtons[0].click();
+    deleteSelectedBtn.click();
+    headerButtons[1].click();
     assert.deepEqual(actions.slice(1), [
       { action: "export-selected-feedback", payload: {} },
       { action: "delete-selected-feedback", payload: {} },
@@ -400,7 +405,8 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
     ]);
 
     assert.equal(
-      container.querySelector(".product-detail .panel-title")?.textContent,
+      container.querySelector(".product-detail .product-detail-title")
+        ?.textContent,
       "Feedback one",
     );
     // No preview selected: the select-a-file empty hint renders.
@@ -430,12 +436,15 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
 
   it("disables feedback export/delete actions without a selection", function () {
     const { container } = renderRegion(makeFeedbackSelection());
-    const toolbarButtons = container.querySelectorAll<HTMLButtonElement>(
-      ".toolbar > .toolbar-actions:not(.product-section-tabs) .btn",
+    const headerButtons = container.querySelectorAll<HTMLButtonElement>(
+      ".dash-view-header .dash-view-actions .btn",
     );
-    assert.isTrue(toolbarButtons[0].disabled, "export disabled");
-    assert.isTrue(toolbarButtons[1].disabled, "delete-selected disabled");
-    assert.isFalse(toolbarButtons[2].disabled, "delete-all stays enabled");
+    const deleteSelectedBtn = container.querySelector<HTMLButtonElement>(
+      ".dash-sticky-subbar .btn.danger",
+    )!;
+    assert.isTrue(headerButtons[0].disabled, "export disabled");
+    assert.isTrue(deleteSelectedBtn.disabled, "delete-selected disabled");
+    assert.isFalse(headerButtons[1].disabled, "delete-all stays enabled");
   });
 
   it("renders the empty states of both sections", function () {
@@ -457,8 +466,8 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       "No feedback yet",
     );
     const deleteAll = feedbackContainer.querySelectorAll<HTMLButtonElement>(
-      ".toolbar > .toolbar-actions:not(.product-section-tabs) .btn",
-    )[2];
+      ".dash-view-header .dash-view-actions .btn",
+    )[1];
     assert.isTrue(deleteAll.disabled, "delete-all disabled when empty");
   });
 
@@ -539,7 +548,7 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
     changed.products!.items[1].title = "Renamed export";
     render(h(ProductsRegion, { selection: changed, onAction }), container);
     const cards = container.querySelectorAll(
-      ".product-list > .product-card strong",
+      ".product-list-scroll > .product-card .product-card-title",
     );
     assert.equal(cards[1].textContent, "Renamed export");
   });
@@ -579,7 +588,9 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
     const feedbackSelection = makeFeedbackSelection();
     const { container, onAction } = renderRegion(productsSelection);
 
-    const productsList = container.querySelector<HTMLElement>(".product-list")!;
+    const productsList = container.querySelector<HTMLElement>(
+      ".product-list-scroll",
+    )!;
     productsList.scrollTop = 47;
     render(
       h(ProductsRegion, {
@@ -593,7 +604,9 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       }),
       container,
     );
-    const feedbackList = container.querySelector<HTMLElement>(".product-list")!;
+    const feedbackList = container.querySelector<HTMLElement>(
+      ".product-list-scroll",
+    )!;
     feedbackList.scrollTop = 29;
 
     render(
@@ -601,7 +614,7 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       container,
     );
     assert.equal(
-      container.querySelector<HTMLElement>(".product-list")!.scrollTop,
+      container.querySelector<HTMLElement>(".product-list-scroll")!.scrollTop,
       47,
     );
 
@@ -618,7 +631,7 @@ describe("dashboard products region (src/dashboard/components/ProductsRegion)", 
       container,
     );
     assert.equal(
-      container.querySelector<HTMLElement>(".product-list")!.scrollTop,
+      container.querySelector<HTMLElement>(".product-list-scroll")!.scrollTop,
       29,
     );
   });

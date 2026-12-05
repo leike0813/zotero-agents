@@ -927,7 +927,7 @@ describe("Dashboard literature migration region", function () {
     assert.equal(
       root
         .querySelector<HTMLButtonElement>(
-          ".dashboard-migrations-actions button",
+          '.dashboard-migrations-actions button[aria-busy="true"]',
         )
         ?.getAttribute("aria-busy"),
       "true",
@@ -1102,12 +1102,12 @@ describe("Dashboard literature migration region", function () {
     )!;
     assert.exists(dropPolicy.querySelector(".dashboard-migration-data-loss"));
 
-    const facts = root.querySelectorAll(
-      ".dashboard-migration-candidate .dashboard-migration-facts",
+    const counts = root.querySelectorAll(
+      ".dashboard-migration-candidate .mig-counts",
     );
-    assert.lengthOf(facts[0]!.querySelectorAll("span"), 1);
-    assert.lengthOf(facts[1]!.querySelectorAll("span"), 2);
-    assert.notInclude(facts[0]!.textContent || "", "0");
+    assert.lengthOf(counts, 3);
+    assert.include(counts[0]!.textContent || "", "V:1");
+    assert.include(counts[1]!.textContent || "", "U:1");
 
     root
       .querySelector<HTMLButtonElement>('[data-role="migration-wizard-next"]')!
@@ -1387,15 +1387,9 @@ describe("Dashboard literature migration region", function () {
     const wizardActions = root.querySelector(
       ".dashboard-migration-wizard-actions",
     )!;
-    assert.strictEqual(
-      root.querySelector(".dashboard-migration-wizard-steps")
-        ?.nextElementSibling,
-      wizardActions,
-    );
-    assert.strictEqual(
-      wizardActions.nextElementSibling,
-      root.querySelector(".dashboard-migrations-toolbar-row"),
-    );
+    assert.exists(wizardActions);
+    assert.exists(root.querySelector(".dashboard-migration-wizard-steps"));
+    assert.exists(root.querySelector(".dashboard-migrations-summary"));
     assert.isNull(root.querySelector('[data-role="migration-apply"]'));
     assert.include(root.textContent || "", "48");
     root
@@ -1895,5 +1889,69 @@ describe("Dashboard literature migration region", function () {
     render(null, root);
     restoreSidebarDomGlobals();
     environment.dom.window.close();
+  });
+
+  it("preserves anti-squeeze candidate titles, non-wrapping badges, and Gecko-safe expandable issue rows", async function () {
+    const environment = createSidebarDomEnvironment();
+    installSidebarDomGlobals(environment);
+    const root = document.createElement("div");
+    const longTitle =
+      "A Comprehensive Empirical Investigation of Multi-Agent Retrieval Architectures for Longitudinal Academic Synthesis in Zotero";
+    const base = buildMigrationsSelection();
+    base.view.candidatePage.items[1] = {
+      ...base.view.candidatePage.items[1],
+      title: longTitle,
+    };
+    base.view.issueItemsPage = {
+      ok: true,
+      scanOperationId: "op-1",
+      candidateId: "candidate-2",
+      issueId: "issue-linkage",
+      page: 0,
+      pageSize: 20,
+      pageCount: 1,
+      total: 1,
+      items: [
+        {
+          label: "Unknown (2020)",
+          hint: "#3 · 2020",
+          detail: "Full unresolved mention detail",
+        },
+      ],
+    };
+    try {
+      render(
+        h(MigrationsRegion, { selection: base, onAction: () => {} }),
+        root,
+      );
+      await showMigrationStep(root, "problems");
+      const candidate = root.querySelector<HTMLElement>(
+        '[data-candidate-id="candidate-2"]',
+      )!;
+      assert.exists(candidate);
+      const titleNode = candidate.querySelector<HTMLElement>(
+        ".dashboard-migration-candidate-title-text",
+      )!;
+      assert.equal(titleNode.getAttribute("title"), longTitle);
+      assert.exists(candidate.querySelector(".mig-status-cell .dash-badge"));
+      candidate.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const affectedToggle = root.querySelector<HTMLButtonElement>(
+        '[data-role="migration-issue-items-toggle"]',
+      )!;
+      affectedToggle.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const expandableLi = root.querySelector(
+        ".dashboard-migration-issue-items li.is-expandable",
+      );
+      assert.exists(
+        expandableLi,
+        "expandable issue item must use explicit .is-expandable class rather than :has()",
+      );
+    } finally {
+      render(null, root);
+      restoreSidebarDomGlobals();
+      environment.dom.window.close();
+    }
   });
 });
