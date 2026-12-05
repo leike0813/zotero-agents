@@ -1,4 +1,5 @@
 import { selectAcpToolCallDisplay } from "../shared/acpToolCallDisplay.js";
+import { copyTextToClipboard } from "./components/clipboard";
 
 const transcriptNodeMaps = new WeakMap();
 
@@ -71,6 +72,8 @@ function transcriptAnimationFrame(callback) {
 function getVirtualTranscriptState(container) {
   let state = virtualTranscriptStates.get(container);
   if (!state) {
+    const plainHeights = new Map();
+    const bubbleHeights = new Map();
     state = {
       ownerKey: "",
       pages: new Map(),
@@ -78,10 +81,20 @@ function getVirtualTranscriptState(container) {
       renderScheduled: false,
       renderToken: 0,
       scrollInstalled: false,
+      resizeObserverInstalled: false,
+      resizeRaf: null,
+      resizeRafUsesTimeout: false,
+      lastMeasuredWidth: 0,
+      anchorScrollActive: false,
+      anchorScrollTarget: null,
       latestOptions: null,
       lastVirtual: null,
       lastAnchor: null,
-      rowHeights: new Map(),
+      rowHeightsByMode: {
+        plain: plainHeights,
+        bubble: bubbleHeights,
+      },
+      rowHeights: plainHeights,
       itemLocations: new Map(),
       virtualSourceMode: "page",
       totalVisibleItemCount: 0,
@@ -90,6 +103,33 @@ function getVirtualTranscriptState(container) {
     virtualTranscriptStates.set(container, state);
   }
   return state;
+}
+
+function virtualRowHeightsForMode(state, mode) {
+  if (!state) return null;
+  const normalized = mode === "bubble" ? "bubble" : "plain";
+  if (!state.rowHeightsByMode) {
+    const existing =
+      state.rowHeights instanceof Map ? state.rowHeights : new Map();
+    state.rowHeightsByMode = {
+      plain: normalized === "plain" ? existing : new Map(),
+      bubble: normalized === "bubble" ? existing : new Map(),
+    };
+  }
+  const bucket = state.rowHeightsByMode[normalized];
+  state.rowHeights = bucket;
+  return bucket;
+}
+
+function clearVirtualTranscriptRowHeights(state) {
+  if (!state) return;
+  if (state.rowHeightsByMode) {
+    state.rowHeightsByMode.plain.clear();
+    state.rowHeightsByMode.bubble.clear();
+  }
+  if (state.rowHeights && typeof state.rowHeights.clear === "function") {
+    state.rowHeights.clear();
+  }
 }
 
 function cloneVirtualTranscriptState(source) {
@@ -109,14 +149,33 @@ function cloneVirtualTranscriptState(source) {
       if (itemId) itemLocations.set(itemId, { page, index });
     });
   });
+  const plainHeights = new Map(
+    source.rowHeightsByMode && source.rowHeightsByMode.plain
+      ? source.rowHeightsByMode.plain
+      : source.rowHeights,
+  );
+  const bubbleHeights = new Map(
+    source.rowHeightsByMode && source.rowHeightsByMode.bubble
+      ? source.rowHeightsByMode.bubble
+      : [],
+  );
+  const activeIsBubble =
+    source.rowHeightsByMode &&
+    source.rowHeights === source.rowHeightsByMode.bubble;
   return {
     ownerKey: source.ownerKey,
     pages,
     loadingCursors: new Set(source.loadingCursors),
     scrollInstalled: source.scrollInstalled,
+    resizeObserverInstalled: source.resizeObserverInstalled,
+    lastMeasuredWidth: source.lastMeasuredWidth || 0,
     lastVirtual: source.lastVirtual,
     lastAnchor: source.lastAnchor,
-    rowHeights: new Map(source.rowHeights),
+    rowHeightsByMode: {
+      plain: plainHeights,
+      bubble: bubbleHeights,
+    },
+    rowHeights: activeIsBubble ? bubbleHeights : plainHeights,
     itemLocations,
     virtualSourceMode: source.virtualSourceMode,
     totalVisibleItemCount: source.totalVisibleItemCount,
@@ -130,6 +189,7 @@ function commitVirtualTranscriptState(target, source) {
   target.loadingCursors = source.loadingCursors;
   target.lastVirtual = source.lastVirtual;
   target.lastAnchor = source.lastAnchor;
+  target.rowHeightsByMode = source.rowHeightsByMode;
   target.rowHeights = source.rowHeights;
   target.itemLocations = source.itemLocations;
   target.virtualSourceMode = source.virtualSourceMode;
@@ -141,21 +201,30 @@ function resetTranscriptScrollState(container) {
   if (!container) return;
   cancelAssistantTranscriptBottomStick(container);
   container.removeAttribute("data-assistant-transcript-programmatic-scroll");
+  container.removeAttribute("data-assistant-transcript-anchor-scroll");
   container.setAttribute("data-assistant-transcript-stick", "true");
   container.setAttribute("data-assistant-transcript-last-scroll-top", "0");
   syncScrollToBottomButton(container);
 }
 
 function resetVirtualTranscriptState(state, ownerKey) {
+  const plainHeights = new Map();
+  const bubbleHeights = new Map();
   state.ownerKey = ownerKey || "";
   state.pages = new Map();
   state.loadingCursors = new Set();
   state.renderScheduled = false;
   state.renderToken += 1;
+  state.anchorScrollActive = false;
+  state.anchorScrollTarget = null;
   state.latestOptions = null;
   state.lastVirtual = null;
   state.lastAnchor = null;
-  state.rowHeights = new Map();
+  state.rowHeightsByMode = {
+    plain: plainHeights,
+    bubble: bubbleHeights,
+  };
+  state.rowHeights = plainHeights;
   state.itemLocations = new Map();
   state.virtualSourceMode = "page";
   state.totalVisibleItemCount = 0;
@@ -392,16 +461,48 @@ function virtualTranscriptEntryKey(entry) {
   ].join(":");
 }
 
-function virtualTranscriptRenderedRowKey(item, index, virtual) {
-  const source = item || {};
-  if (
-    virtual &&
+function virtualTranscriptRowPositions(item, index, virtual) {
+  if (!virtual || !Array.isArray(virtual.positions)) return [];
+  const itemIds = Array.isArray(item && item.itemIds)
+    ? item.itemIds.map(String).filter(Boolean)
+    : [];
+  if (itemIds.length > 0) {
+    const idSet = new Set(itemIds);
+    const matched = virtual.positions.filter(function (position) {
+      const itemId = String(
+        position && position.entry && position.entry.item
+          ? position.entry.item.itemId || ""
+          : "",
+      );
+      return itemId && idSet.has(itemId);
+    });
+    if (matched.length > 0) return matched;
+  }
+  const fallbackKey =
     Array.isArray(virtual.rowKeys) &&
     Array.isArray(virtual.items) &&
     virtual.rowKeys.length === virtual.items.length &&
     index < virtual.rowKeys.length
-  ) {
-    return virtual.rowKeys[index];
+      ? virtual.rowKeys[index]
+      : "";
+  if (fallbackKey) {
+    const fallback = virtual.positions.find(function (position) {
+      return position.key === fallbackKey;
+    });
+    if (fallback) return [fallback];
+  }
+  return [];
+}
+
+function virtualTranscriptRenderedRowKey(item, index, virtual) {
+  const source = item || {};
+  const matched = virtualTranscriptRowPositions(source, index, virtual);
+  if (matched.length > 0) {
+    return matched[0].key;
+  }
+  if (Array.isArray(source.itemIds) && source.itemIds.length > 0) {
+    const firstId = String(source.itemIds[0] || "").trim();
+    if (firstId) return "item:" + firstId;
   }
   const rowKey = String(source.rowKey || "").trim();
   if (rowKey) return rowKey;
@@ -415,33 +516,65 @@ function virtualTranscriptRenderedRowKey(item, index, virtual) {
 
 function applyVirtualTranscriptRowMetadata(row, item, index, virtual) {
   if (!row || !virtual) return;
-  const rowKey = virtualTranscriptRenderedRowKey(item, index, virtual);
-  const position = virtualTranscriptPresentationPosition(item, index, virtual);
+  const matched = virtualTranscriptRowPositions(item, index, virtual);
+  const rowKey =
+    matched.length > 0
+      ? matched[0].key
+      : virtualTranscriptRenderedRowKey(item, index, virtual);
+  const memberKeys =
+    matched.length > 0
+      ? matched.map(function (position) {
+          return position.key;
+        })
+      : Array.isArray(item && item.itemIds) && item.itemIds.length > 0
+        ? item.itemIds
+            .map(function (id) {
+              const normalized = String(id || "").trim();
+              return normalized ? "item:" + normalized : "";
+            })
+            .filter(Boolean)
+        : rowKey
+          ? [rowKey]
+          : [];
   row.setAttribute("data-assistant-virtual-row-key", rowKey);
+  row.setAttribute(
+    "data-assistant-virtual-member-keys",
+    memberKeys.join("\u001f"),
+  );
   row.setAttribute(
     "data-assistant-virtual-row-index",
     String(
-      position
-        ? position.index
+      matched.length > 0
+        ? matched[0].index
         : nonNegativeInteger(virtual.startIndex, 0) + index,
     ),
   );
 }
 
 function pruneVirtualTranscriptRowHeights(state) {
-  if (
-    !state ||
-    !state.rowHeights ||
-    typeof state.rowHeights.forEach !== "function"
+  if (!state) return;
+  const buckets = [];
+  if (state.rowHeightsByMode) {
+    if (state.rowHeightsByMode.plain)
+      buckets.push(state.rowHeightsByMode.plain);
+    if (state.rowHeightsByMode.bubble) {
+      buckets.push(state.rowHeightsByMode.bubble);
+    }
+  } else if (
+    state.rowHeights &&
+    typeof state.rowHeights.forEach === "function"
   ) {
-    return;
+    buckets.push(state.rowHeights);
   }
+  if (buckets.length === 0) return;
   const keep = new Set();
   virtualTranscriptCacheEntries(state).entries.forEach(function (entry) {
     keep.add(virtualTranscriptEntryKey(entry));
   });
-  Array.from(state.rowHeights.keys()).forEach(function (key) {
-    if (!keep.has(key)) state.rowHeights.delete(key);
+  buckets.forEach(function (bucket) {
+    Array.from(bucket.keys()).forEach(function (key) {
+      if (!keep.has(key)) bucket.delete(key);
+    });
   });
 }
 
@@ -472,10 +605,21 @@ function estimatedVirtualRowHeight(entry, estimatedHeight) {
   return Math.max(estimatedHeight, Math.min(4096, 44 + estimatedLines * 22));
 }
 
-function measuredVirtualRowHeight(state, entry, key, estimatedHeight) {
-  if (state && state.rowHeights && state.rowHeights.has(key)) {
-    return positiveInteger(state.rowHeights.get(key), estimatedHeight);
+function measuredVirtualRowHeight(
+  state,
+  entry,
+  key,
+  estimatedHeight,
+  mode,
+  isFoldedToolMember,
+) {
+  const heights = virtualRowHeightsForMode(state, mode);
+  if (heights && heights.has(key)) {
+    const stored = Number(heights.get(key));
+    if (Number.isFinite(stored) && stored === 0) return 0;
+    return positiveInteger(stored, estimatedHeight);
   }
+  if (isFoldedToolMember) return 0;
   return estimatedVirtualRowHeight(entry, estimatedHeight);
 }
 
@@ -484,16 +628,35 @@ function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
+  const mode = options && options.mode === "bubble" ? "bubble" : "plain";
   const positions = [];
   let currentIndex = 0;
   let currentTop = 0;
-  entries.forEach(function (entry) {
+  entries.forEach(function (entry, entryIdx) {
     const index = nonNegativeInteger(entry.index, 0);
     if (index > currentIndex) {
       currentTop += (index - currentIndex) * estimatedHeight;
     }
+    const previousEntry = entryIdx > 0 ? entries[entryIdx - 1] : null;
+    const isFoldedToolMember =
+      mode === "bubble" &&
+      Boolean(
+        previousEntry &&
+        previousEntry.index === index - 1 &&
+        entry.item &&
+        entry.item.itemKind === "tool-call" &&
+        previousEntry.item &&
+        previousEntry.item.itemKind === "tool-call",
+      );
     const key = virtualTranscriptEntryKey(entry);
-    const height = measuredVirtualRowHeight(state, entry, key, estimatedHeight);
+    const height = measuredVirtualRowHeight(
+      state,
+      entry,
+      key,
+      estimatedHeight,
+      mode,
+      isFoldedToolMember,
+    );
     positions.push({
       entry,
       key,
@@ -661,14 +824,171 @@ function isVirtualSpacerAnchor(anchor) {
   return anchor && anchor.type === "spacer";
 }
 
-function restoreVirtualScrollAnchor(container, virtual, anchor) {
+function setVirtualScrollTop(container, state, nextScrollTop) {
+  if (!container) return;
+  const target = Math.max(0, Math.floor(finiteNumber(nextScrollTop, 0)));
+  const current = finiteNumber(container.scrollTop, 0);
+  if (Math.abs(current - target) < 1) {
+    container.setAttribute(
+      "data-assistant-transcript-last-scroll-top",
+      String(current),
+    );
+    return;
+  }
+  if (state) {
+    state.anchorScrollActive = true;
+    state.anchorScrollTarget = target;
+  }
+  container.setAttribute("data-assistant-transcript-anchor-scroll", "true");
+  container.scrollTop = target;
+  container.setAttribute(
+    "data-assistant-transcript-last-scroll-top",
+    String(finiteNumber(container.scrollTop, 0)),
+  );
+  Promise.resolve().then(function () {
+    if (
+      state &&
+      state.anchorScrollActive &&
+      state.anchorScrollTarget === target
+    ) {
+      state.anchorScrollActive = false;
+      state.anchorScrollTarget = null;
+    }
+    container.removeAttribute("data-assistant-transcript-anchor-scroll");
+  });
+}
+
+function isProgrammaticAnchorScroll(container, state) {
+  if (!container) return false;
+  if (
+    container.getAttribute("data-assistant-transcript-anchor-scroll") !==
+      "true" &&
+    !(state && state.anchorScrollActive)
+  ) {
+    return false;
+  }
+  const current = finiteNumber(container.scrollTop, 0);
+  const target =
+    state && typeof state.anchorScrollTarget === "number"
+      ? state.anchorScrollTarget
+      : current;
+  if (Math.abs(current - target) <= 2) {
+    return true;
+  }
+  if (state) {
+    state.anchorScrollActive = false;
+    state.anchorScrollTarget = null;
+  }
+  container.removeAttribute("data-assistant-transcript-anchor-scroll");
+  return false;
+}
+
+function captureDomScrollAnchor(container, virtual) {
+  if (!container) return null;
+  if (
+    typeof container.getBoundingClientRect === "function" &&
+    typeof container.querySelectorAll === "function"
+  ) {
+    const containerRect = container.getBoundingClientRect();
+    const containerHeight = containerRect
+      ? finiteNumber(containerRect.height, 0)
+      : 0;
+    if (containerHeight > 0) {
+      const containerTop = finiteNumber(containerRect.top, 0);
+      const rows = Array.from(
+        container.querySelectorAll(":scope > .assistant-transcript-row") || [],
+      );
+      for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index];
+        if (!row || typeof row.getBoundingClientRect !== "function") continue;
+        const rect = row.getBoundingClientRect();
+        const height = rect ? finiteNumber(rect.height, 0) : 0;
+        if (height <= 0) continue;
+        if (finiteNumber(rect.bottom, 0) > containerTop) {
+          const rowKey = String(
+            row.getAttribute("data-assistant-row-key") || "",
+          ).trim();
+          const key = String(
+            row.getAttribute("data-assistant-virtual-row-key") || "",
+          ).trim();
+          return {
+            type: "dom-row",
+            rowKey,
+            key,
+            index: nonNegativeInteger(
+              row.getAttribute("data-assistant-virtual-row-index"),
+              0,
+            ),
+            viewportDelta: finiteNumber(rect.top, 0) - containerTop,
+            scrollTop: finiteNumber(container.scrollTop, 0),
+          };
+        }
+      }
+    }
+  }
+  return captureVirtualScrollAnchor(container, virtual);
+}
+
+function restoreVirtualScrollAnchor(
+  container,
+  virtual,
+  anchor,
+  state,
+  nodeMap,
+) {
   if (!container || !virtual || !anchor || !Array.isArray(virtual.positions)) {
     return false;
   }
+  if (anchor.type === "dom-row") {
+    const row =
+      nodeMap && anchor.rowKey && typeof nodeMap.get === "function"
+        ? nodeMap.get(anchor.rowKey)
+        : null;
+    if (
+      row &&
+      row.parentNode === container &&
+      typeof container.getBoundingClientRect === "function" &&
+      typeof row.getBoundingClientRect === "function"
+    ) {
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      if (
+        finiteNumber(containerRect && containerRect.height, 0) > 0 &&
+        finiteNumber(rowRect && rowRect.height, 0) > 0
+      ) {
+        const currentDelta =
+          finiteNumber(rowRect.top, 0) - finiteNumber(containerRect.top, 0);
+        const shift = currentDelta - finiteNumber(anchor.viewportDelta, 0);
+        if (Math.abs(shift) >= 1) {
+          setVirtualScrollTop(
+            container,
+            state,
+            finiteNumber(container.scrollTop, 0) + shift,
+          );
+        }
+        return true;
+      }
+    }
+    const fallbackPosition =
+      virtual.positions.find(function (entry) {
+        return entry.key === anchor.key;
+      }) ||
+      virtual.positions.find(function (entry) {
+        return entry.index === anchor.index;
+      });
+    if (!fallbackPosition) return false;
+    setVirtualScrollTop(
+      container,
+      state,
+      fallbackPosition.top - finiteNumber(anchor.viewportDelta, 0),
+    );
+    return true;
+  }
   if (isVirtualSpacerAnchor(anchor)) {
-    container.scrollTop = Math.max(
-      0,
-      Math.floor(finiteNumber(anchor.scrollTop, container.scrollTop || 0)),
+    setVirtualScrollTop(
+      container,
+      state,
+      finiteNumber(anchor.scrollTop, container.scrollTop || 0),
     );
     return true;
   }
@@ -680,11 +1000,13 @@ function restoreVirtualScrollAnchor(container, virtual, anchor) {
       return entry.index === anchor.index;
     });
   if (!position) return false;
-  const offset = Math.max(
-    0,
-    Math.min(finiteNumber(anchor.offset, 0), Math.max(0, position.height - 1)),
-  );
-  container.scrollTop = Math.max(0, Math.floor(position.top + offset));
+  const offset = Math.max(0, finiteNumber(anchor.offset, 0));
+  const targetTop = position.top + offset;
+  const maxTop =
+    finiteNumber(virtual.totalHeight, 0) > 0
+      ? Math.max(0, virtual.totalHeight)
+      : targetTop;
+  setVirtualScrollTop(container, state, Math.min(targetTop, maxTop));
   return true;
 }
 
@@ -822,6 +1144,42 @@ function buildVirtualTranscriptWindow(container, state, options) {
       0,
       Math.min(layout.positions.length, renderLimit),
     );
+  }
+  if (
+    options &&
+    options.mode === "bubble" &&
+    windowPositions.length > 0 &&
+    layout.positions.length > windowPositions.length
+  ) {
+    let startPosIdx = layout.positions.indexOf(windowPositions[0]);
+    let endPosIdx = layout.positions.indexOf(
+      windowPositions[windowPositions.length - 1],
+    );
+    if (startPosIdx >= 0 && endPosIdx >= startPosIdx) {
+      while (
+        startPosIdx > 0 &&
+        layout.positions[startPosIdx].entry.item &&
+        layout.positions[startPosIdx].entry.item.itemKind === "tool-call" &&
+        layout.positions[startPosIdx - 1].entry.item &&
+        layout.positions[startPosIdx - 1].entry.item.itemKind === "tool-call" &&
+        layout.positions[startPosIdx - 1].index ===
+          layout.positions[startPosIdx].index - 1
+      ) {
+        startPosIdx -= 1;
+      }
+      while (
+        endPosIdx + 1 < layout.positions.length &&
+        layout.positions[endPosIdx].entry.item &&
+        layout.positions[endPosIdx].entry.item.itemKind === "tool-call" &&
+        layout.positions[endPosIdx + 1].entry.item &&
+        layout.positions[endPosIdx + 1].entry.item.itemKind === "tool-call" &&
+        layout.positions[endPosIdx + 1].index ===
+          layout.positions[endPosIdx].index + 1
+      ) {
+        endPosIdx += 1;
+      }
+      windowPositions = layout.positions.slice(startPosIdx, endPosIdx + 1);
+    }
   }
   const firstPosition = windowPositions[0];
   const lastPosition = windowPositions[windowPositions.length - 1];
@@ -1172,19 +1530,38 @@ function reconcileVirtualTranscriptChildren(
 }
 
 function measuredElementHeight(node, fallback) {
+  let height = 0;
   if (node && typeof node.getBoundingClientRect === "function") {
     const rect = node.getBoundingClientRect();
-    const height = rect && finiteNumber(rect.height, 0);
-    if (height > 0) return height;
+    height = rect && finiteNumber(rect.height, 0);
   }
-  if (node && finiteNumber(node.offsetHeight, 0) > 0) {
-    return finiteNumber(node.offsetHeight, fallback);
+  if (height <= 0 && node && finiteNumber(node.offsetHeight, 0) > 0) {
+    height = finiteNumber(node.offsetHeight, 0);
   }
-  return fallback;
+  if (height <= 0) return fallback;
+  if (
+    typeof window !== "undefined" &&
+    typeof window.getComputedStyle === "function"
+  ) {
+    try {
+      const style = window.getComputedStyle(node);
+      const marginTop = parseFloat(style && style.marginTop) || 0;
+      const marginBottom = parseFloat(style && style.marginBottom) || 0;
+      if (Number.isFinite(marginTop) && marginTop > 0) height += marginTop;
+      if (Number.isFinite(marginBottom) && marginBottom > 0) {
+        height += marginBottom;
+      }
+    } catch (_error) {
+      // Ignore computed-style errors on detached/mock nodes.
+    }
+  }
+  return height;
 }
 
 function measureVirtualTranscriptRows(container, state, options, dirtyRowKeys) {
-  if (!container || !state || !state.rowHeights) return false;
+  if (!container || !state) return false;
+  const heights = virtualRowHeightsForMode(state, options && options.mode);
+  if (!heights) return false;
   const estimatedHeight = positiveInteger(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
@@ -1195,26 +1572,96 @@ function measureVirtualTranscriptRows(container, state, options, dirtyRowKeys) {
       : [];
   let changed = false;
   Array.from(rows || []).forEach(function (row) {
-    const key = String(
-      row && typeof row.getAttribute === "function"
-        ? row.getAttribute("data-assistant-virtual-row-key") || ""
-        : "",
+    if (!row || typeof row.getAttribute !== "function") return;
+    const primaryKey = String(
+      row.getAttribute("data-assistant-virtual-row-key") || "",
     ).trim();
-    if (!key) return;
-    if (dirtyRowKeys && !dirtyRowKeys.has(key)) return;
+    const rowKey = String(
+      row.getAttribute("data-assistant-row-key") || "",
+    ).trim();
+    if (!primaryKey) return;
+    if (
+      dirtyRowKeys &&
+      !dirtyRowKeys.has(rowKey) &&
+      !dirtyRowKeys.has(primaryKey)
+    ) {
+      return;
+    }
+    const memberKeysRaw = String(
+      row.getAttribute("data-assistant-virtual-member-keys") || "",
+    ).trim();
+    const memberKeys = memberKeysRaw
+      ? memberKeysRaw.split("\u001f").filter(Boolean)
+      : [primaryKey];
     const height = positiveInteger(
       measuredElementHeight(row, estimatedHeight),
       estimatedHeight,
     );
-    const previous = state.rowHeights.has(key)
-      ? positiveInteger(state.rowHeights.get(key), estimatedHeight)
+    const hasPrevious = heights.has(primaryKey);
+    const previous = hasPrevious
+      ? nonNegativeInteger(heights.get(primaryKey), estimatedHeight)
       : 0;
-    if (Math.abs(previous - height) > VIRTUAL_ROW_HEIGHT_CHANGE_THRESHOLD) {
-      state.rowHeights.set(key, height);
+    if (
+      !hasPrevious ||
+      Math.abs(previous - height) > VIRTUAL_ROW_HEIGHT_CHANGE_THRESHOLD
+    ) {
+      heights.set(primaryKey, height);
       changed = true;
+    }
+    for (let index = 1; index < memberKeys.length; index += 1) {
+      const foldedKey = memberKeys[index];
+      if (!heights.has(foldedKey) || heights.get(foldedKey) !== 0) {
+        heights.set(foldedKey, 0);
+        changed = true;
+      }
     }
   });
   return changed;
+}
+
+function syncVirtualTranscriptWidthInvalidation(container, state) {
+  if (!container || !state) return false;
+  const nextWidth = Math.round(finiteNumber(container.clientWidth, 0));
+  if (nextWidth <= 0) return false;
+  const previousWidth = finiteNumber(state.lastMeasuredWidth, 0);
+  state.lastMeasuredWidth = nextWidth;
+  if (previousWidth > 0 && Math.abs(nextWidth - previousWidth) > 1) {
+    clearVirtualTranscriptRowHeights(state);
+    state.lastAnchor = null;
+    return true;
+  }
+  return false;
+}
+
+function installVirtualTranscriptResizeObserver(container, state) {
+  if (!container || !state || state.resizeObserverInstalled) return;
+  state.resizeObserverInstalled = true;
+  state.lastMeasuredWidth = Math.round(finiteNumber(container.clientWidth, 0));
+  if (typeof ResizeObserver !== "function") return;
+  try {
+    const observer = new ResizeObserver(function () {
+      if (state.resizeRaf !== null) return;
+      const run = function () {
+        state.resizeRaf = null;
+        if (syncVirtualTranscriptWidthInvalidation(container, state)) {
+          scheduleVirtualTranscriptRender(container, state);
+        }
+      };
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        state.resizeRafUsesTimeout = false;
+        state.resizeRaf = window.requestAnimationFrame(run);
+      } else {
+        state.resizeRafUsesTimeout = true;
+        state.resizeRaf = setTimeout(run, 0);
+      }
+    });
+    observer.observe(container);
+  } catch (_error) {
+    // Ignore unsupported ResizeObserver environments.
+  }
 }
 
 function scheduleVirtualTranscriptRender(container, state) {
@@ -1243,10 +1690,12 @@ function installVirtualTranscriptScrollHandler(container, state) {
     if (
       container.getAttribute(
         "data-assistant-transcript-programmatic-scroll",
-      ) === "true"
+      ) === "true" ||
+      isProgrammaticAnchorScroll(container, state)
     ) {
       return;
     }
+    state.lastAnchor = null;
     if (state.lastVirtual && state.latestOptions) {
       maybeRequestVirtualTranscriptPages(
         container,
@@ -1361,10 +1810,15 @@ function installDelegatedTranscriptHandlers(container) {
       if (row) {
         const nextCollapsed = !row.classList.contains("is-thought-collapsed");
         row.classList.toggle("is-thought-collapsed", nextCollapsed);
+        row.classList.toggle("is-thought-expanded", !nextCollapsed);
         thoughtToggle.setAttribute(
           "aria-expanded",
           nextCollapsed ? "false" : "true",
         );
+        const chevron = thoughtToggle.querySelector(
+          ".assistant-transcript-thought-chevron",
+        );
+        if (chevron) chevron.textContent = nextCollapsed ? "▸" : "▾";
       }
     }
   });
@@ -1430,43 +1884,6 @@ function setCodeCopyButtonState(button, state, labels) {
       setCodeCopyButtonState(button, "idle", copyLabels);
     }, 1400);
   }
-}
-
-function copyTextToClipboard(text) {
-  const value = String(text || "");
-  const nav =
-    (typeof window !== "undefined" && window.navigator) ||
-    (typeof navigator !== "undefined" ? navigator : null);
-  if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
-    return nav.clipboard.writeText(value);
-  }
-  return new Promise(function (resolve, reject) {
-    if (
-      typeof document === "undefined" ||
-      !document.body ||
-      typeof document.execCommand !== "function"
-    ) {
-      reject(new Error("Clipboard API unavailable"));
-      return;
-    }
-    const textarea = document.createElement("textarea");
-    textarea.value = value;
-    textarea.setAttribute("readonly", "true");
-    textarea.style.position = "fixed";
-    textarea.style.left = "-9999px";
-    textarea.style.top = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      const copied = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      if (copied) resolve();
-      else reject(new Error("Copy command rejected"));
-    } catch (error) {
-      document.body.removeChild(textarea);
-      reject(error);
-    }
-  });
 }
 
 function decorateMarkdownCodeBlocks(body, options) {
@@ -1545,6 +1962,19 @@ function installAssistantTranscriptStickiness(container, threshold) {
       finiteNumber(container.scrollTop, 0),
     );
     const currentScrollTop = finiteNumber(container.scrollTop, 0);
+    if (
+      container.getAttribute("data-assistant-transcript-anchor-scroll") ===
+      "true"
+    ) {
+      const state = virtualTranscriptStates.get(container);
+      if (isProgrammaticAnchorScroll(container, state)) {
+        container.setAttribute(
+          "data-assistant-transcript-last-scroll-top",
+          String(currentScrollTop),
+        );
+        return;
+      }
+    }
     if (
       container.getAttribute(
         "data-assistant-transcript-programmatic-scroll",
@@ -1855,19 +2285,23 @@ function createToolActivityGroup(run, expandedIds, fallbackIndex) {
   };
 }
 
-function withThoughtExpansion(item, mode, expandedIds) {
+const THOUGHT_PREVIEW_MAX_CHARS = 240;
+
+function formatThoughtTailPreview(text) {
+  const normalized = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return "";
+  if (normalized.length <= THOUGHT_PREVIEW_MAX_CHARS) return normalized;
+  return "…" + normalized.slice(-THOUGHT_PREVIEW_MAX_CHARS);
+}
+
+function withThoughtExpansion(item, _mode, expandedIds) {
   if (!item || item.rowKind !== "thought") return item;
   const hasSet = expandedIds && typeof expandedIds.has === "function";
-  if (mode === "bubble") {
-    const toggleKey = "thought-expand:" + String(item.rowKey || "");
-    return Object.assign({}, item, {
-      expanded: hasSet ? expandedIds.has(toggleKey) : false,
-      thoughtToggleKey: toggleKey,
-    });
-  }
-  const toggleKey = "thought-collapse:" + String(item.rowKey || "");
+  const toggleKey = "thought-expand:" + String(item.rowKey || "");
   return Object.assign({}, item, {
-    expanded: hasSet ? !expandedIds.has(toggleKey) : true,
+    expanded: hasSet ? expandedIds.has(toggleKey) : false,
     thoughtToggleKey: toggleKey,
   });
 }
@@ -2150,6 +2584,16 @@ function renderPresentationRow(row, item, options) {
     toggle.appendChild(
       el("span", "assistant-transcript-thought-label", thoughtLabel),
     );
+    const preview = el("span", "assistant-transcript-thought-preview");
+    preview.setAttribute("aria-hidden", "true");
+    preview.appendChild(
+      el(
+        "span",
+        "assistant-transcript-thought-preview-track",
+        formatThoughtTailPreview(item.text),
+      ),
+    );
+    toggle.appendChild(preview);
     meta.appendChild(toggle);
     if (String(item.status || "").trim() === "streaming") {
       body.textContent = String(item.text || "");
@@ -2431,6 +2875,13 @@ function renderAssistantTranscriptItemIfChanged(row, item, options) {
     updateTranscriptClasses(row, item, options || {});
     if (kind === "message") {
       row.__assistantMessageCopyText = nextText;
+    } else if (kind === "thought") {
+      const previewTrack = row.querySelector(
+        ".assistant-transcript-thought-preview-track",
+      );
+      if (previewTrack) {
+        previewTrack.textContent = formatThoughtTailPreview(nextText);
+      }
     }
     row.setAttribute("data-assistant-stream-text", nextText);
     row.setAttribute("data-assistant-render-signature", signature);
@@ -2659,7 +3110,7 @@ function applyAssistantTranscriptEffectsExact(options) {
   const preservedScrollTop = finiteNumber(opts.container.scrollTop, 0);
   const scrollAnchor =
     liveVirtualState && !shouldStick
-      ? captureVirtualScrollAnchor(opts.container, liveVirtualState.lastVirtual)
+      ? captureDomScrollAnchor(opts.container, liveVirtualState.lastVirtual)
       : null;
   try {
     const rendered = applyAssistantTranscriptEffectsUnsafe(
@@ -2692,12 +3143,6 @@ function applyAssistantTranscriptEffectsExact(options) {
       });
       delete latestOptions.virtualState;
       liveVirtualState.latestOptions = latestOptions;
-      if (rendered.measuredChanged) {
-        liveVirtualState.lastAnchor = scrollAnchor;
-        scheduleVirtualTranscriptRender(opts.container, liveVirtualState);
-      } else {
-        liveVirtualState.lastAnchor = null;
-      }
     }
     if (shouldStick) {
       stickAssistantTranscriptToBottom(opts.container);
@@ -2707,9 +3152,22 @@ function applyAssistantTranscriptEffectsExact(options) {
         opts.container,
         rendered.virtual,
         scrollAnchor,
+        liveVirtualState,
+        liveNodeMap,
       )
     ) {
-      opts.container.scrollTop = preservedScrollTop;
+      setVirtualScrollTop(opts.container, liveVirtualState, preservedScrollTop);
+    }
+    if (liveVirtualState && stagedVirtualState) {
+      if (rendered.measuredChanged) {
+        liveVirtualState.lastAnchor = shouldStick
+          ? null
+          : captureDomScrollAnchor(opts.container, rendered.virtual) ||
+            scrollAnchor;
+        scheduleVirtualTranscriptRender(opts.container, liveVirtualState);
+      } else {
+        liveVirtualState.lastAnchor = null;
+      }
     }
     opts.container.setAttribute(
       "data-assistant-transcript-last-scroll-top",
@@ -2768,12 +3226,13 @@ function renderAssistantTranscript(options) {
   const scrollAnchor =
     virtualized && virtualState && !shouldStick
       ? virtualState.lastAnchor ||
-        captureVirtualScrollAnchor(container, previousVirtual)
+        captureDomScrollAnchor(container, previousVirtual)
       : null;
   if (shouldStick && virtualState) {
     virtualState.lastAnchor = null;
   }
   if (virtualized) {
+    syncVirtualTranscriptWidthInvalidation(container, virtualState);
     const hasIncomingPage =
       opts.page &&
       typeof opts.page === "object" &&
@@ -2798,6 +3257,7 @@ function renderAssistantTranscript(options) {
       delete latestOptions._virtualScrollRender;
       virtualState.latestOptions = latestOptions;
       installVirtualTranscriptScrollHandler(container, virtualState);
+      installVirtualTranscriptResizeObserver(container, virtualState);
       virtual = buildVirtualTranscriptWindow(
         container,
         virtualState,
@@ -2911,11 +3371,23 @@ function renderAssistantTranscript(options) {
   else if (virtualized) {
     const hasSpacerScrollAnchor = isVirtualSpacerAnchor(scrollAnchor);
     if (
-      !restoreVirtualScrollAnchor(container, virtual, scrollAnchor) &&
+      !restoreVirtualScrollAnchor(
+        container,
+        virtual,
+        scrollAnchor,
+        virtualState,
+        nodeMap,
+      ) &&
       !hasSpacerScrollAnchor &&
-      !restoreVirtualScrollAnchor(container, virtual, virtualState.lastAnchor)
+      !restoreVirtualScrollAnchor(
+        container,
+        virtual,
+        virtualState.lastAnchor,
+        virtualState,
+        nodeMap,
+      )
     ) {
-      container.scrollTop = preservedScrollTop;
+      setVirtualScrollTop(container, virtualState, preservedScrollTop);
     }
     container.setAttribute(
       "data-assistant-transcript-last-scroll-top",
@@ -2925,22 +3397,23 @@ function renderAssistantTranscript(options) {
   if (virtualized && virtualState && virtual) {
     virtualState.lastVirtual = virtual;
     if (measuredChanged) {
-      virtualState.lastAnchor =
-        scrollAnchor || captureVirtualScrollAnchor(container, virtual);
-      scheduleVirtualTranscriptRender(container, virtualState);
+      virtualState.lastAnchor = shouldStick
+        ? null
+        : captureDomScrollAnchor(container, virtual) || scrollAnchor;
     } else {
       virtualState.lastAnchor = null;
     }
-  }
-  if (virtualized && virtualState && virtual) {
     maybeRequestVirtualTranscriptPages(container, virtualState, virtual, opts);
-  }
-  if (typeof opts.onRendered === "function") {
-    opts.onRendered({ orderKey, modeKey: mode, items, virtual });
   }
   container.setAttribute("data-assistant-transcript-order-key", orderKey);
   container.setAttribute("data-assistant-transcript-mode-key", mode);
   syncScrollToBottomButton(container);
+  if (typeof opts.onRendered === "function") {
+    opts.onRendered({ orderKey, modeKey: mode, items, virtual });
+  }
+  if (virtualized && virtualState && virtual && measuredChanged) {
+    scheduleVirtualTranscriptRender(container, virtualState);
+  }
 }
 
 export {

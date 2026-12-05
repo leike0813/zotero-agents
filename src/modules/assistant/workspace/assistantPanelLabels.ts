@@ -48,6 +48,9 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-action-execution-display-silent",
         "Silent",
       ),
+      viewMode: l("task-dashboard-acp-view", "Conversation view"),
+      viewPlain: l("task-dashboard-acp-view-plain", "Plain"),
+      viewBubble: l("task-dashboard-acp-view-bubble", "Bubble"),
       autoApproveAcpPermissions: l(
         "assistant-panel-action-auto-approve-acp-permissions",
         "Auto-approve",

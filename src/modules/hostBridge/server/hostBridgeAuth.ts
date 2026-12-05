@@ -139,7 +139,7 @@ function getOrCreateMasterKeyMaterial() {
 }
 
 async function deriveMasterTokenKey(
-  salt: Uint8Array,
+  salt: Uint8Array<ArrayBuffer>,
   keyMaterial = getOrCreateMasterKeyMaterial(),
 ) {
   const crypto = cryptoLike();

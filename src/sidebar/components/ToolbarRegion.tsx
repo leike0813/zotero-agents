@@ -12,10 +12,11 @@ import { PopoverMenu } from "./PopoverMenu";
 
 // Compact Preact toolbar region.
 //
-// Keeps primary navigation/inspection buttons (`Sessions`/`Runs`, `Details`,
-// plus any generic start/end actions) inline in a single slim strip while
-// grouping secondary display-mode (`Live`/`By message`/`Silent` radiogroup)
-// and `Manage Backends` controls inside an on-demand pure-DOM portal popover.
+// Keeps primary navigation/inspection buttons (`Sessions`/`Runs` at the far
+// left, followed by `Details` and any generic start/end actions) inline in a
+// single slim strip while grouping secondary display preferences (conversation
+// view `Plain`/`Bubble` and execution display `Live`/`By message`/`Silent`)
+// inside an on-demand pure-DOM portal popover on the right.
 //
 // The equality boundary stays strictly the toolbar action list only.
 
@@ -27,13 +28,15 @@ const TOOLBAR_ACTION_ICONS: Record<string, string> = {
 
 function isDisplayMenuAction(action: PanelActionRecord): boolean {
   const kind = safeText(action && action.kind);
-  const name = safeText(action && action.action);
-  return kind === "display-mode" || name === "open-backend-manager";
+  return kind === "display-mode" || kind === "view-mode";
 }
 
-function activeDisplayModeLabel(action: PanelActionRecord | null): string {
+function activeOptionLabel(
+  action: PanelActionRecord | null,
+  fallbackValue: string,
+): string {
   if (!action) return "";
-  const selected = safeText(action.value) || "live";
+  const selected = safeText(action.value) || fallbackValue;
   const options = Array.isArray(action.options)
     ? (action.options as Array<Record<string, unknown>>)
     : [];
@@ -89,18 +92,15 @@ export const ToolbarRegion = memo(
       Array.isArray(props.actions) ? props.actions : []
     ) as PanelActionRecord[];
 
+    const viewModeAction =
+      actions.find(
+        (action) => safeText(action && action.kind) === "view-mode",
+      ) || null;
     const displayModeAction =
       actions.find(
         (action) => safeText(action && action.kind) === "display-mode",
       ) || null;
-    const backendManagerAction =
-      actions.find(
-        (action) =>
-          safeText(action && action.action) === "open-backend-manager",
-      ) || null;
-    const hasDisplayPopover = Boolean(
-      displayModeAction || backendManagerAction,
-    );
+    const hasDisplayPopover = Boolean(viewModeAction || displayModeAction);
 
     const inlineActions = actions.filter(
       (action) => !isDisplayMenuAction(action),
@@ -114,9 +114,13 @@ export const ToolbarRegion = memo(
 
     const displayTriggerLabel =
       safeText(displayModeAction?.label) ||
-      safeText(backendManagerAction?.label) ||
+      safeText(viewModeAction?.label) ||
       "Display mode";
-    const displayCurrentValue = activeDisplayModeLabel(displayModeAction);
+    const viewCurrentValue = activeOptionLabel(viewModeAction, "plain");
+    const executionCurrentValue = activeOptionLabel(displayModeAction, "live");
+    const displayCurrentValue = [viewCurrentValue, executionCurrentValue]
+      .filter(Boolean)
+      .join(" · ");
 
     return (
       <>
@@ -174,10 +178,22 @@ export const ToolbarRegion = memo(
                 role="dialog"
                 preferredPlacement="below"
                 align="end"
-                maxWidth={280}
+                maxWidth={296}
               >
-                {({ close }) => (
+                {() => (
                   <div class="assistant-popover-section-stack">
+                    {viewModeAction ? (
+                      <div class="assistant-popover-section">
+                        <div class="assistant-popover-section-title">
+                          {safeText(viewModeAction.label) ||
+                            "Conversation view"}
+                        </div>
+                        <PanelAction
+                          action={viewModeAction}
+                          onAction={props.onAction}
+                        />
+                      </div>
+                    ) : null}
                     {displayModeAction ? (
                       <div class="assistant-popover-section">
                         <div class="assistant-popover-section-title">
@@ -186,17 +202,6 @@ export const ToolbarRegion = memo(
                         <PanelAction
                           action={displayModeAction}
                           onAction={props.onAction}
-                        />
-                      </div>
-                    ) : null}
-                    {backendManagerAction ? (
-                      <div class="assistant-popover-section assistant-popover-section-actions">
-                        <PanelAction
-                          action={backendManagerAction}
-                          onAction={(act, payload) => {
-                            props.onAction(act, payload);
-                            close(false);
-                          }}
                         />
                       </div>
                     ) : null}

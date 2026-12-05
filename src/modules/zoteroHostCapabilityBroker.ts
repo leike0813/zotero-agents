@@ -3759,7 +3759,7 @@ function base64ToBytes(value: string) {
   return bytes;
 }
 
-function blobFromBytes(bytes: Uint8Array, mimeType: string) {
+function blobFromBytes(bytes: Uint8Array<ArrayBuffer>, mimeType: string) {
   const BlobCtor = (globalThis as { Blob?: typeof Blob }).Blob;
   if (!BlobCtor) {
     throw new Error("Blob constructor is unavailable");
@@ -3769,7 +3769,7 @@ function blobFromBytes(bytes: Uint8Array, mimeType: string) {
 
 function buildWorkbenchPayloadImageBytes(envelope: Record<string, unknown>) {
   const imageBytes = base64ToBytes(PAYLOAD_IMAGE_BASE64);
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = buildWorkbenchPayloadPngBytes(imageBytes, envelope);
   } catch (error) {

@@ -175,11 +175,95 @@ function ExecutionDisplayModeAction(props: {
   );
 }
 
+const VIEW_MODE_VALUES = ["plain", "bubble"];
+const VIEW_MODE_ICONS: Record<string, string> = {
+  plain: "zs-icon-subject",
+  bubble: "zs-icon-forum",
+};
+
+function ChatViewModeAction(props: {
+  action: PanelActionRecord;
+  onAction: PanelActionHandler;
+}) {
+  const { action, onAction } = props;
+  const values = (Array.isArray(action.options) ? action.options : []).filter(
+    (entry) =>
+      entry &&
+      VIEW_MODE_VALUES.includes(
+        safeText((entry as Record<string, unknown>).value),
+      ),
+  ) as Array<Record<string, unknown>>;
+  const selected = safeText(action.value) === "bubble" ? "bubble" : "plain";
+  const select = (value: unknown) => {
+    if (value && value !== selected) {
+      onAction(action.action || "set-chat-display-mode", { mode: value });
+    }
+  };
+  return (
+    <div
+      class="assistant-panel-display-mode assistant-panel-view-mode assistant-panel-action"
+      role="radiogroup"
+      aria-label={safeText(action.label) || "Conversation view"}
+      data-assistant-action-align={
+        safeText(action.align) === "end" ? "end" : null
+      }
+    >
+      {values.map((entry, index) => {
+        const value = safeText(entry.value);
+        const label = safeText(entry.label) || value;
+        const iconClass = VIEW_MODE_ICONS[value] || "zs-icon-subject";
+        return (
+          <button
+            key={value || index}
+            type="button"
+            class="assistant-panel-display-mode-option assistant-panel-view-mode-option"
+            role="radio"
+            data-assistant-view-mode={value}
+            aria-checked={value === selected ? "true" : "false"}
+            aria-label={label}
+            title={label}
+            tabIndex={value === selected ? 0 : -1}
+            onClick={() => select(value)}
+            onKeyDown={(event) => {
+              const key = safeText(event.key);
+              let nextIndex = index;
+              if (["ArrowRight", "ArrowDown"].includes(key)) {
+                nextIndex = (index + 1) % values.length;
+              } else if (["ArrowLeft", "ArrowUp"].includes(key)) {
+                nextIndex = (index + values.length - 1) % values.length;
+              } else if (key === "Home") {
+                nextIndex = 0;
+              } else if (key === "End") {
+                nextIndex = values.length - 1;
+              } else {
+                return;
+              }
+              event.preventDefault();
+              select(safeText(values[nextIndex] && values[nextIndex].value));
+            }}
+          >
+            <span
+              class={"zs-icon zs-icon-sm " + iconClass}
+              aria-hidden="true"
+            />
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function PanelAction(props: {
   action: PanelActionRecord;
   onAction: PanelActionHandler;
 }) {
   const kind = safeText(props.action && props.action.kind);
+  if (kind === "view-mode") {
+    return (
+      <ChatViewModeAction action={props.action} onAction={props.onAction} />
+    );
+  }
   if (kind === "display-mode") {
     return (
       <ExecutionDisplayModeAction

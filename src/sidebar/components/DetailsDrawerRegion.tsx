@@ -4,41 +4,214 @@ import { memo } from "preact/compat";
 import { useLayoutEffect } from "preact/hooks";
 
 import { equalBySignature, safeText } from "./regionEquality";
-import { PanelAction, type PanelActionHandler } from "./ActionControls";
+import {
+  PanelAction,
+  type PanelActionHandler,
+  type PanelActionRecord,
+} from "./ActionControls";
 import type { LabelOfFn } from "./HintRegion";
+import { copyTextToClipboard } from "./clipboard";
 
-// Preact port of the imperative renderDetailsDrawer region
-// (src/sidebar/assistantPanelRenderer.js), including renderDetailsSection and
-// renderDetailsEntry. Renders into the region's managed mount; the overlay
-// dismiss handler is installed on the container once and survives re-renders
-// exactly like installOverlayDismiss did.
+// Redesigned Details drawer region.
+//
+// Organizes inspection metadata into three calm tiers inside a single
+// scrollable body (eliminating nested per-section scroll boxes):
+// 1. Minimal title header (title + optional monospace subtitle + icon close)
+// 2. Dedicated quick-action strip (Copy ID, Copy Diagnostics, Open Workspace,
+//    Manage Backends)
+// 3. Single scrollable body with collapsible `<details>` cards (respecting
+//    `collapsed`, `defaultCollapsed`, and `collapsible`) and format-aware
+//    field layouts (`text` compact 2-col scalar / stacked long, `path` mono
+//    row with copy, `code`/`json` bounded scrollable block with copy).
+//
+// Field copy buttons use one delegated click handler on the drawer container
+// so zero per-row closures are allocated across renders.
 
 export type DetailsDrawerSelection = {
   title: string;
+  subtitle?: string;
   details: unknown[];
   loading: boolean;
   actions: Array<Record<string, unknown>>;
-  labels: { close: string; empty: string; noEntries: string; title: string };
+  labels: {
+    close: string;
+    empty: string;
+    noEntries: string;
+    title: string;
+    copy?: string;
+    copied?: string;
+    copyFailed?: string;
+  };
 };
 
-function DetailsEntry(props: { entry: Record<string, unknown> }) {
-  const entry = props.entry;
-  const value = safeText(entry.value || entry.text || entry.message);
+const DETAILS_ACTION_ICONS: Record<string, string> = {
+  "copy-request-id": "zs-icon-content-copy",
+  "copy-diagnostics": "zs-icon-content-copy",
+  "open-workspace": "zs-icon-product-folder-open",
+  "open-backend-manager": "zs-icon-settings",
+};
+
+type CopyButtonElement = HTMLButtonElement & {
+  __assistantDetailsCopyTimer?: ReturnType<typeof setTimeout> | null;
+};
+
+type DetailsContainerElement = HTMLElement & {
+  __assistantDetailsCopyLabels?: {
+    copy: string;
+    copied: string;
+    copyFailed: string;
+  };
+};
+
+function setDetailsCopyButtonState(
+  button: CopyButtonElement,
+  state: "idle" | "copied" | "failed",
+  labels: { copy: string; copied: string; copyFailed: string },
+) {
+  if (button.__assistantDetailsCopyTimer) {
+    clearTimeout(button.__assistantDetailsCopyTimer);
+    button.__assistantDetailsCopyTimer = null;
+  }
+  button.setAttribute("data-assistant-copy-state", state);
+  const labelNode = button.querySelector(".assistant-details-copy-label");
+  if (state === "copied") {
+    if (labelNode) labelNode.textContent = labels.copied;
+    button.title = labels.copied;
+    button.setAttribute("aria-label", labels.copied);
+  } else if (state === "failed") {
+    if (labelNode) labelNode.textContent = labels.copyFailed;
+    button.title = labels.copyFailed;
+    button.setAttribute("aria-label", labels.copyFailed);
+  } else {
+    if (labelNode) labelNode.textContent = labels.copy;
+    button.title = labels.copy;
+    button.setAttribute("aria-label", labels.copy);
+  }
+  if (state !== "idle") {
+    button.__assistantDetailsCopyTimer = setTimeout(() => {
+      setDetailsCopyButtonState(button, "idle", labels);
+    }, 1400);
+  }
+}
+
+function DetailsActionButton(props: {
+  action: PanelActionRecord;
+  onAction: PanelActionHandler;
+}) {
+  const { action, onAction } = props;
+  const name = safeText(action.action || "unknown");
+  const iconClass = DETAILS_ACTION_ICONS[name];
+  if (!iconClass || safeText(action.kind)) {
+    return <PanelAction action={action} onAction={onAction} />;
+  }
+  const busy = action.busy === true;
+  const label = safeText(action.label || action.action || "Action");
   return (
-    <div
-      class="assistant-panel-details-row"
-      data-assistant-details-entry-kind={safeText(entry.kind || "text")}
+    <button
+      type="button"
+      class={
+        "asst-button-compact assistant-panel-action assistant-details-quick-action assistant-panel-action-" +
+        name
+      }
+      disabled={busy || action.enabled === false || action.disabled === true}
+      aria-busy={busy ? "true" : undefined}
+      data-assistant-action-tone={action.tone ? safeText(action.tone) : null}
+      onClick={() => onAction(action.action, action.payload || {})}
     >
-      <div class="assistant-panel-details-label">
-        {safeText(entry.label || entry.key || "Detail")}
+      {busy ? (
+        <span class="assistant-panel-action-spinner" aria-hidden="true" />
+      ) : (
+        <span class={"zs-icon zs-icon-sm " + iconClass} aria-hidden="true" />
+      )}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function DetailsEntry(props: {
+  entry: Record<string, unknown>;
+  copyLabel: string;
+}) {
+  const { entry, copyLabel } = props;
+  const kind = safeText(entry.kind || "text") || "text";
+  const label = safeText(entry.label || entry.key || "Detail");
+  const value = safeText(entry.value || entry.text || entry.message);
+  const isCodeLike = kind === "code" || kind === "json";
+  const isPath = kind === "path";
+  const isMultilineOrLong =
+    !isCodeLike && !isPath && (value.includes("\n") || value.length > 72);
+  const rowClass =
+    "assistant-panel-details-row" +
+    (isCodeLike
+      ? " is-code-block"
+      : isPath
+        ? " is-path"
+        : isMultilineOrLong
+          ? " is-stacked"
+          : " is-scalar");
+
+  if (isCodeLike) {
+    return (
+      <div class={rowClass} data-assistant-details-entry-kind={kind}>
+        <div class="assistant-panel-details-row-header">
+          <div class="assistant-panel-details-label">{label}</div>
+          {value ? (
+            <button
+              type="button"
+              class="assistant-details-copy-button"
+              data-assistant-details-copy="true"
+              data-assistant-copy-state="idle"
+              aria-label={copyLabel}
+              title={copyLabel}
+            >
+              <span
+                class="zs-icon zs-icon-sm zs-icon-content-copy"
+                aria-hidden="true"
+              />
+              <span class="assistant-details-copy-label">{copyLabel}</span>
+            </button>
+          ) : null}
+        </div>
+        <pre class="asst-code-surface assistant-panel-details-value">
+          {value || "-"}
+        </pre>
       </div>
-      {entry.kind === "code" ? (
-        <div class="asst-code-surface assistant-panel-details-value">
+    );
+  }
+
+  if (isPath) {
+    return (
+      <div class={rowClass} data-assistant-details-entry-kind="path">
+        <div class="assistant-panel-details-row-header">
+          <div class="assistant-panel-details-label">{label}</div>
+          {value ? (
+            <button
+              type="button"
+              class="assistant-details-copy-button"
+              data-assistant-details-copy="true"
+              data-assistant-copy-state="idle"
+              aria-label={copyLabel}
+              title={copyLabel}
+            >
+              <span
+                class="zs-icon zs-icon-sm zs-icon-content-copy"
+                aria-hidden="true"
+              />
+              <span class="assistant-details-copy-label">{copyLabel}</span>
+            </button>
+          ) : null}
+        </div>
+        <div class="assistant-panel-details-value assistant-panel-details-path">
           {value || "-"}
         </div>
-      ) : (
-        <div class="assistant-panel-details-value">{value || "-"}</div>
-      )}
+      </div>
+    );
+  }
+
+  return (
+    <div class={rowClass} data-assistant-details-entry-kind={kind}>
+      <div class="assistant-panel-details-label">{label}</div>
+      <div class="assistant-panel-details-value">{value || "-"}</div>
     </div>
   );
 }
@@ -48,22 +221,27 @@ function DetailsSection(props: {
   labels: DetailsDrawerSelection["labels"];
 }) {
   const { section, labels } = props;
-  const collapsible =
-    section.collapsible === true || section.defaultCollapsed === true;
+  const collapsed =
+    section.defaultCollapsed === true || section.collapsed === true;
+  const collapsible = section.collapsible === true || collapsed;
   const entries = Array.isArray(section.entries)
     ? (section.entries as Array<Record<string, unknown>>)
     : [];
+  const copyLabel = safeText(labels.copy) || "Copy";
+  const subtitle = safeText(section.summary);
   const header = (
-    <>
+    <div class="assistant-panel-details-section-heading">
       <span class="assistant-panel-details-section-title">
         {safeText(section.title) || "Details"}
       </span>
-      {safeText(section.summary) ? (
-        <span class="assistant-panel-details-section-subtitle">
-          {safeText(section.summary)}
+      {subtitle ? (
+        <span class="assistant-panel-details-section-subtitle">{subtitle}</span>
+      ) : collapsible && entries.length > 0 ? (
+        <span class="assistant-panel-details-section-count">
+          {entries.length}
         </span>
       ) : null}
-    </>
+    </div>
   );
   const body = (
     <div class="assistant-panel-details-section-body">
@@ -71,7 +249,11 @@ function DetailsSection(props: {
         <div class="assistant-panel-details-empty">{labels.noEntries}</div>
       ) : (
         entries.map((entry, index) => (
-          <DetailsEntry entry={entry || {}} key={index} />
+          <DetailsEntry
+            entry={entry || {}}
+            copyLabel={copyLabel}
+            key={safeText(entry?.id) || index}
+          />
         ))
       )}
     </div>
@@ -84,7 +266,7 @@ function DetailsSection(props: {
         data-assistant-details-tone={
           section.tone ? safeText(section.tone) : null
         }
-        open={section.defaultCollapsed !== true}
+        open={!collapsed}
       >
         <summary class="assistant-panel-details-section-summary">
           {header}
@@ -113,10 +295,47 @@ export const DetailsDrawerRegion = memo(
     labelOf: LabelOfFn;
   }) {
     const { container, selection, onAction, labelOf } = props;
+    const copyLabels = {
+      copy: safeText(selection.labels?.copy) || "Copy",
+      copied: safeText(selection.labels?.copied) || "Copied",
+      copyFailed: safeText(selection.labels?.copyFailed) || "Copy failed",
+    };
+    (container as DetailsContainerElement).__assistantDetailsCopyLabels =
+      copyLabels;
+
     useLayoutEffect(() => {
       container.onclick = (event) => {
         const panel = container.querySelector(":scope > .asst-drawer-panel");
-        const target = event && (event.target as Node | null);
+        const target = event && (event.target as Element | null);
+        if (target && typeof target.closest === "function") {
+          const copyButton = target.closest<CopyButtonElement>(
+            '[data-assistant-details-copy="true"]',
+          );
+          if (copyButton && container.contains(copyButton)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const row = copyButton.closest(".assistant-panel-details-row");
+            const valueNode = row?.querySelector(
+              ".assistant-panel-details-value",
+            );
+            const rawText = String(valueNode?.textContent || "");
+            const currentLabels = (container as DetailsContainerElement)
+              .__assistantDetailsCopyLabels || {
+              copy: "Copy",
+              copied: "Copied",
+              copyFailed: "Copy failed",
+            };
+            copyTextToClipboard(rawText).then(
+              () => {
+                setDetailsCopyButtonState(copyButton, "copied", currentLabels);
+              },
+              () => {
+                setDetailsCopyButtonState(copyButton, "failed", currentLabels);
+              },
+            );
+            return;
+          }
+        }
         if (panel && target && panel.contains(target)) {
           if (typeof event.stopPropagation === "function") {
             event.stopPropagation();
@@ -126,37 +345,50 @@ export const DetailsDrawerRegion = memo(
         onAction("close-details-drawer", {});
       };
     }, [container]);
+
     const actions = Array.isArray(selection.actions) ? selection.actions : [];
     const details = Array.isArray(selection.details) ? selection.details : [];
+    const closeLabel = labelOf("actions.close", "Close");
+    const subtitle = safeText(selection.subtitle);
+
     return (
       <>
         <div class="assistant-panel-details-header">
-          <strong>
-            {selection.title || labelOf("details.title", "Details")}
-          </strong>
-          {actions.length > 0 ? (
-            <div class="assistant-panel-details-actions">
-              {actions.map((action, index) => (
-                <PanelAction
-                  action={action}
-                  onAction={onAction}
-                  key={safeText(action.action) || index}
-                />
-              ))}
-            </div>
-          ) : null}
+          <div class="assistant-panel-details-heading">
+            <strong>
+              {selection.title || labelOf("details.title", "Details")}
+            </strong>
+            {subtitle ? (
+              <div class="assistant-panel-details-subtitle" title={subtitle}>
+                {subtitle}
+              </div>
+            ) : null}
+          </div>
           <button
             type="button"
-            class="asst-button-compact"
+            class="asst-button-compact assistant-drawer-close-button"
+            aria-label={closeLabel}
+            title={closeLabel}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
               onAction("close-details-drawer", {});
             }}
           >
-            {labelOf("actions.close", "Close")}
+            <span class="zs-icon zs-icon-sm zs-icon-close" aria-hidden="true" />
           </button>
         </div>
+        {actions.length > 0 ? (
+          <div class="assistant-panel-details-actions">
+            {actions.map((action, index) => (
+              <DetailsActionButton
+                action={action}
+                onAction={onAction}
+                key={safeText(action.action) || index}
+              />
+            ))}
+          </div>
+        ) : null}
         <div class="assistant-panel-details-list">
           {details.length === 0 ? (
             <div class="assistant-panel-details-empty">
@@ -181,7 +413,7 @@ export const DetailsDrawerRegion = memo(
               <DetailsSection
                 section={section as Record<string, unknown>}
                 labels={selection.labels}
-                key={index}
+                key={safeText((section as Record<string, unknown>).id) || index}
               />
             );
           })}
