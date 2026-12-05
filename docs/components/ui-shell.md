@@ -24,6 +24,17 @@
   - 失败则菜单项禁用并附带原因
 - Debug-only workflow（`manifest.debug_only: true`）仅在调试模式下显示
 
+## 统一工作台壳层（Workspace Shell）
+
+- 承载方式：
+  - host 入口：`src/modules/workspaceTab.ts`
+  - web 入口：`src/workspaceApp.ts` + `addon/content/workspace/index.html` + `addon/content/workspace/styles.css`
+  - host/web 桥接消息：`workspace:init` / `workspace:snapshot` / `workspace:attention` / `workspace:action`
+- 视觉与布局约束：
+  - 基于共享 `--zs-*`（`addon/content/shared/theme.css`）通过 Gecko 115 兼容 `color-mix(in srgb, ...)` 在浅/深色下派生 `--ws-canvas` / `--ws-header-bg` / `--ws-track-bg` / `--ws-surface-elev` / `--ws-border*`，不再使用旧版蓝底默认按钮（`--workspace-control-bg`）。
+  - 顶部 `.workspace-header` 固定为紧凑单行 44px 桌面壳层栏：左侧 `Zotero Agents` 品牌标识（副标题保留 `data-workspace-label="brandSubtitle"` 供无障碍与宿主本地化同步），居中为滑动式 `Dashboard / Synthesis` 分段切换器（`.workspace-view-switch` + `.segmented-thumb`），右侧提供扁平幽灵态「帮助」「在线文档」「跟随系统 / 浅色 / 深色」三态主题切换器、「刷新」及带红色待处理角标（`.sidebar-toggle[data-attention="true"]::after`）的右侧助手侧栏开关（仍委派 Zotero 宿主侧栏桥接）。
+  - `.workspace-main` 设为 `padding: 0`，`.dashboard-mount` 与 `.synthesis-mount` 去除外层边框与圆角，实现嵌入式 Dashboard 与 Synthesis 边到边全出血呈现，同时保持 `visibility: hidden` / `.is-active` 切换以保活 Sigma/WebGL 与滚动状态。
+
 ## Dashboard（当前实现）
 
 - 使用 `openTaskDashboard` 打开 browser-hosted 的 `Task Dashboard`。

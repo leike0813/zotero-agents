@@ -92,7 +92,9 @@ export const ChromeRegion = memo(
             determinate={selection.progressDeterminate}
             percent={selection.progressPercent}
           />
-        ) : null}
+        ) : (
+          <span class="action-statusbar-dot" aria-hidden="true" />
+        )}
         <span class="action-statusbar-state">{selection.stateLabel}</span>
         {selection.message ? (
           <span class="action-statusbar-message">{selection.message}</span>
@@ -139,7 +141,7 @@ export const ChromeRegion = memo(
                     aria-label={selection.closeLabel}
                     onClick={onToggleJobPopover}
                   >
-                    {"x"}
+                    {"×"}
                   </button>
                 </div>
                 {selection.jobs.length === 0 ? (
@@ -225,11 +227,11 @@ export const SidecarIndicatorRegion = memo(
           <span class="sidecar-runtime-label">{selection.label}</span>
         </summary>
         <div class="sidecar-runtime-popover">
-          <strong>{selection.statusTitle}</strong>
+          <strong class="sidecar-runtime-title">{selection.statusTitle}</strong>
           {selection.rows.map((row) => (
             <div class="sidecar-runtime-row" key={row.label}>
-              <span class="muted">{row.label}</span>
-              <span>{row.value}</span>
+              <span class="muted sidecar-runtime-key">{row.label}</span>
+              <span class="sidecar-runtime-value">{row.value}</span>
             </div>
           ))}
           {selection.showDiagnostics ? (

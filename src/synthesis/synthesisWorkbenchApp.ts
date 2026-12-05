@@ -38,6 +38,7 @@ import {
   listSynthesisWorkbenchBackgroundJobs,
   nextStatusbarExpiryDelayMs,
   projectSynthesisWorkbenchPanel,
+  readSnapshotOpenReviewCount,
   synthesisWorkbenchChromeSignatureInput,
   synthesisWorkbenchSurfaceForTab,
 } from "./synthesisWorkbenchPanelModel";
@@ -404,6 +405,11 @@ export function createSynthesisWorkbenchController(
     resolvedKeys: [],
     manualTargetPicker: null,
   };
+  let surfaceSnapshotOrder = 0;
+  const surfaceSnapshotSequence = new WeakMap<
+    SynthesisWorkbenchPageSnapshot,
+    number
+  >();
 
   function t(key: SynthesisWorkbenchMessageKey): string {
     return (
@@ -483,6 +489,9 @@ export function createSynthesisWorkbenchController(
   ): void {
     const key = surfaceRuntimeKey(surface, snapshot || state.snapshot);
     const previous = surfaceRuntime(surface, snapshot || state.snapshot);
+    if (snapshot) {
+      surfaceSnapshotSequence.set(snapshot, ++surfaceSnapshotOrder);
+    }
     state.surfaces[key] = {
       status,
       revision: (previous?.revision || 0) + 1,
@@ -786,6 +795,29 @@ export function createSynthesisWorkbenchController(
     );
   }
 
+  function cachedOpenReviewCount(): number | undefined {
+    const libraryId = state.snapshot?.libraryId;
+    const reviewRuntime = surfaceRuntime("review");
+    const homeRuntime = surfaceRuntime("home");
+    const candidates = [reviewRuntime, homeRuntime]
+      .filter(
+        (entry): entry is SynthesisWorkbenchSurfaceRuntime =>
+          Boolean(entry?.snapshot) &&
+          (libraryId === undefined || entry?.snapshot?.libraryId === libraryId),
+      )
+      .sort(
+        (left, right) =>
+          (surfaceSnapshotSequence.get(right.snapshot!) || 0) -
+            (surfaceSnapshotSequence.get(left.snapshot!) || 0) ||
+          right.revision - left.revision,
+      );
+    for (const candidate of candidates) {
+      const count = readSnapshotOpenReviewCount(candidate.snapshot);
+      if (count !== undefined) return count;
+    }
+    return readSnapshotOpenReviewCount(state.snapshot);
+  }
+
   function renderCurrentPanel(chromeOnly = false): void {
     pruneStatusbarExpirations(state.snapshot);
     const surface = visibleSurface();
@@ -810,6 +842,7 @@ export function createSynthesisWorkbenchController(
         handlers: referenceReviewHandlers,
       },
       retainedBusiness: chromeOnly ? lastPanel?.business : undefined,
+      cachedOpenReviewCount: cachedOpenReviewCount(),
     });
     lastPanel = panel;
     deps.renderPanel(panel);

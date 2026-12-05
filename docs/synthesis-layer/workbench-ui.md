@@ -222,6 +222,28 @@ surface and status chrome. Each region compares its own visible selection;
 surface payloads and graph pages do not invalidate unrelated chrome. Business
 surface projections select the corresponding component under `src/synthesis`.
 
+The hosted outer chrome uses a five-tier `--zs-*`-derived
+`color-mix(in srgb, ...)` surface hierarchy (Gecko 115/140 ESR compatible)
+shared with offline export shapes:
+
+- `ShellRegion` (`[data-role="synthesis-shell"]`) renders flat borderless
+  navigation rows with an active left accent bar across `232px` expanded and
+  `56px` collapsed icon-rail states, organizing the eight tabs in their
+  preserved order into two localized groups (**Knowledge Synthesis**: Home,
+  Topics, Concepts, Citation Graph; **Retrieval & Governance**: Index, Vector
+  Search, Tags, Review). When already-loaded cached `home` or `review` surface
+  snapshots for the active library report a positive open-review count, the
+  Review item shows a read-only scalar count badge (`99+` cap) without issuing
+  any additional host reads or widening `ShellRegion`'s equality signature with
+  surface payloads.
+- `TopbarRegion` (`[data-role="synthesis-topbar"]`) renders a `48px` header
+  holding only the active view title and `.topbar-controls` (the native
+  `<details>` `SidecarIndicatorRegion`). View-level primary actions and Reader
+  `.zs-back-link` stay inside each business surface's own fixed panel header.
+- `ChromeRegion` (`[data-role="synthesis-chrome"]`) renders a fixed `32px`
+  bottom action statusbar with semantic state indicators, determinate or
+  indeterminate progress, and an elevated background jobs popover.
+
 Surface refresh failures retain the last successfully loaded content for the
 matching owner and report the failure through chrome. A current shell snapshot
 is not proof that the selected surface has loaded; only that surface's accepted

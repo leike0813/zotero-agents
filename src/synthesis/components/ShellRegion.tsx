@@ -12,12 +12,16 @@ import type {
 // are resolved by the panel model from the i18n envelope; this component only
 // renders the selection and reports intents through callbacks.
 
+export type SynthesisWorkbenchNavGroup = "knowledge" | "governance";
+
 export type SynthesisWorkbenchNavTabView = {
   tab: SynthesisWorkbenchNavTab;
+  group: SynthesisWorkbenchNavGroup;
   label: string;
   iconName: string;
   iconClass: string;
   active: boolean;
+  badgeCount?: number;
 };
 
 export type SynthesisWorkbenchShellSelection = {
@@ -26,8 +30,18 @@ export type SynthesisWorkbenchShellSelection = {
   expanded: boolean;
   collapseLabel: string;
   expandLabel: string;
+  groups: Record<SynthesisWorkbenchNavGroup, string>;
   tabs: SynthesisWorkbenchNavTabView[];
 };
+
+const NAV_GROUP_ORDER: readonly SynthesisWorkbenchNavGroup[] = [
+  "knowledge",
+  "governance",
+];
+
+function formatNavBadgeCount(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
 
 type ShellRegionProps = {
   selection: SynthesisWorkbenchShellSelection;
@@ -69,24 +83,49 @@ export const ShellRegion = memo(
           </button>
         </div>
         <div class="muted sidebar-library">{selection.libraryLabel}</div>
-        <div class="nav">
-          {selection.tabs.map((tab) => (
-            <button
-              key={tab.tab}
-              type="button"
-              class={tab.active ? "active" : ""}
-              data-synthesis-tab={tab.tab}
-              title={tab.label}
-              aria-label={tab.label}
-              onClick={() => onSelectTab(tab.tab)}
-            >
-              <span class={`nav-icon nav-icon-${tab.iconName}`}>
-                <span class={`zs-icon ${tab.iconClass}`} aria-hidden="true" />
-              </span>
-              <span class="nav-label">{tab.label}</span>
-            </button>
-          ))}
-        </div>
+        <nav class="nav" aria-label={selection.brandAlt}>
+          {NAV_GROUP_ORDER.map((groupKey) => {
+            const groupTabs = selection.tabs.filter(
+              (tab) => tab.group === groupKey,
+            );
+            if (!groupTabs.length) return null;
+            return (
+              <div key={groupKey} class="nav-group" data-nav-group={groupKey}>
+                <div class="nav-group-label">{selection.groups[groupKey]}</div>
+                {groupTabs.map((tab) => (
+                  <button
+                    key={tab.tab}
+                    type="button"
+                    class={tab.active ? "active" : ""}
+                    data-synthesis-tab={tab.tab}
+                    title={tab.label}
+                    aria-label={tab.label}
+                    aria-current={tab.active ? "page" : undefined}
+                    onClick={() => onSelectTab(tab.tab)}
+                  >
+                    <span class={`nav-icon nav-icon-${tab.iconName}`}>
+                      <span
+                        class={`zs-icon ${tab.iconClass}`}
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span class="nav-label">{tab.label}</span>
+                    {typeof tab.badgeCount === "number" &&
+                    tab.badgeCount > 0 ? (
+                      <span
+                        class="nav-badge"
+                        data-nav-badge={tab.tab}
+                        aria-hidden="true"
+                      >
+                        {formatNavBadgeCount(tab.badgeCount)}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
       </div>
     );
   },
