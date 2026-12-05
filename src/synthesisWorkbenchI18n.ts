@@ -62,6 +62,8 @@ export const SYNTHESIS_WORKBENCH_DEFAULT_MESSAGES = {
   "synthesis-brand-alt": "Zotero Agents",
   "synthesis-nav-collapse": "Collapse navigation",
   "synthesis-nav-expand": "Expand navigation",
+  "synthesis-nav-group-knowledge": "Knowledge Synthesis",
+  "synthesis-nav-group-governance": "Retrieval & Governance",
   "synthesis-library-label": "Library %libraryId%",
   "synthesis-tab-home": "Home",
   "synthesis-tab-topics": "Topics",
@@ -103,11 +105,15 @@ export const SYNTHESIS_WORKBENCH_DEFAULT_MESSAGES = {
   "synthesis-explorer-score": "Similarity",
   "synthesis-explorer-target-empty": "No indexed content for this target",
   "synthesis-explorer-no-scorable": "Indexed sources have no usable vectors",
-  "synthesis-explorer-source-changed": "Some indexed sources changed or could not be verified",
-  "synthesis-explorer-service-error": "The query service could not complete the search",
-  "synthesis-explorer-encoding-error": "Query encoding failed. Check the embedding connection and model",
+  "synthesis-explorer-source-changed":
+    "Some indexed sources changed or could not be verified",
+  "synthesis-explorer-service-error":
+    "The query service could not complete the search",
+  "synthesis-explorer-encoding-error":
+    "Query encoding failed. Check the embedding connection and model",
   "synthesis-explorer-timeout": "The search timed out. Try again",
-  "synthesis-explorer-invalid-response": "The retrieval request or response failed validation",
+  "synthesis-explorer-invalid-response":
+    "The retrieval request or response failed validation",
   "synthesis-explorer-retry": "Retry",
   "synthesis-explorer-view-index": "View index contents",
   "synthesis-explorer-clear-threshold": "Clear similarity filter",

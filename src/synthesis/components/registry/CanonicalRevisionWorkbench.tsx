@@ -1602,7 +1602,11 @@ export function CanonicalRevisionWorkbench(props: {
           onClearPending={clearPendingMerges}
         />
       </div>
-      <div class="canonical-revision-layout">
+      <div
+        class={`canonical-revision-layout${
+          selectedRow && detailCollapsed ? " is-drawer-collapsed" : ""
+        }`}
+      >
         <CanonicalRevisionTable
           active={props.active}
           selection={selection}

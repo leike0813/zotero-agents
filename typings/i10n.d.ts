@@ -1473,6 +1473,8 @@ export type FluentMessageId =
   | 'synthesis-mode-unplaced'
   | 'synthesis-nav-collapse'
   | 'synthesis-nav-expand'
+  | 'synthesis-nav-group-governance'
+  | 'synthesis-nav-group-knowledge'
   | 'synthesis-operation-acceptTopicGraphRelation'
   | 'synthesis-operation-applyCanonicalRevisionMergeRequests'
   | 'synthesis-operation-applyCanonicalRevisionReviewAction'
