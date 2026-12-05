@@ -518,7 +518,7 @@ function resolveSynthesisPageUrl() {
   if (!addonRef) {
     return "about:blank";
   }
-  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261205-synthesis-chrome-v1`;
+  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261206-synthesis-core-v1`;
 }
 
 function resolveWorkflowHostWindow(argsWindow?: _ZoteroTypes.MainWindow) {

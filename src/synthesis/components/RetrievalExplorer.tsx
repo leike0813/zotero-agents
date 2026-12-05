@@ -304,93 +304,102 @@ export function RetrievalExplorer({
   }
   return (
     <section class="surface-panel retrieval-explorer zs-fill-col">
-      <header class="retrieval-header">
-        <div>
-          <h2>{t("synthesis-tab-retrieval")}</h2>
-          <div class="retrieval-health">
-            <span
-              class={`zs-badge zs-badge--${status === "ready" ? "success" : "warning"}`}
-            >
-              {t("synthesis-retrieval-active-index")} ·{" "}
-              {t(`synthesis-retrieval-status-${status}`)}
-            </span>
-            <span
-              class={`zs-badge zs-badge--${service === "available" ? "success" : "muted"}`}
-            >
-              {t("synthesis-explorer-service")} ·{" "}
-              {t(`synthesis-explorer-${service}`)}
-            </span>
-            {retrieval?.stateReadFailed && (
-              <span role="status">{t("synthesis-explorer-stale")}</span>
-            )}
+      <header class="zs-panel-header retrieval-header">
+        <div class="zs-panel-header-main retrieval-header-main">
+          <div class="retrieval-title-row">
+            <h2 class="zs-panel-header-title">
+              {t("synthesis-tab-retrieval")}
+            </h2>
+            <div class="retrieval-health">
+              <span
+                class={`zs-badge zs-badge--${status === "ready" ? "success" : "warning"}`}
+              >
+                {t("synthesis-retrieval-active-index")} ·{" "}
+                {t(`synthesis-retrieval-status-${status}`)}
+              </span>
+              <span
+                class={`zs-badge zs-badge--${service === "available" ? "success" : "muted"}`}
+              >
+                {t("synthesis-explorer-service")} ·{" "}
+                {t(`synthesis-explorer-${service}`)}
+              </span>
+              {retrieval?.stateReadFailed && (
+                <span class="zs-badge zs-badge--warning" role="status">
+                  {t("synthesis-explorer-stale")}
+                </span>
+              )}
+            </div>
           </div>
         </div>
-        <button
-          type="button"
-          class="secondary zs-icon-btn retrieval-preferences"
-          aria-label={t("synthesis-home-settings")}
-          title={t("synthesis-home-settings")}
-          onClick={() =>
-            onAction("hostCommand", { command: "openPreferences" })
-          }
-        >
-          <span
-            class="zs-icon zs-icon-settings-applications"
-            aria-hidden="true"
-          />
-        </button>
-        <details
-          class="retrieval-settings"
-          ref={settings}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && settings.current) {
-              settings.current.open = false;
-              settings.current.querySelector("summary")?.focus();
-            }
-          }}
-        >
-          <summary>{t("synthesis-explorer-details")}</summary>
-          <div class="retrieval-settings-body">
-            <RetrievalMaintenance {...{ retrieval, pending, t, onAction }} />
-          </div>
-        </details>
-      </header>
-      <nav
-        class="retrieval-tabs"
-        role="tablist"
-        aria-label={t("synthesis-tab-retrieval")}
-      >
-        {variants.map((name) => (
-          <button
-            key={name}
-            id={`retrieval-${name}-tab`}
-            role="tab"
-            aria-selected={mode === name}
-            aria-controls={`retrieval-${name}-panel`}
-            tabIndex={mode === name ? 0 : -1}
-            onClick={() => select(name)}
+        <div class="zs-panel-header-actions retrieval-header-actions">
+          <nav
+            class="retrieval-tabs syn-seg-control"
+            role="tablist"
+            aria-label={t("synthesis-tab-retrieval")}
+          >
+            {variants.map((name) => (
+              <button
+                key={name}
+                type="button"
+                id={`retrieval-${name}-tab`}
+                role="tab"
+                aria-selected={mode === name}
+                aria-controls={`retrieval-${name}-panel`}
+                tabIndex={mode === name ? 0 : -1}
+                onClick={() => select(name)}
+                onKeyDown={(e) => {
+                  let next: Mode;
+                  if (e.key === "Home") next = "search";
+                  else if (e.key === "End") next = "browse";
+                  else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
+                    next = name === "search" ? "browse" : "search";
+                  else return;
+                  e.preventDefault();
+                  select(next);
+                  e.currentTarget.ownerDocument
+                    .getElementById(`retrieval-${next}-tab`)
+                    ?.focus();
+                }}
+              >
+                {t(
+                  name === "search"
+                    ? "synthesis-explorer-semantic"
+                    : "synthesis-explorer-contents",
+                )}
+              </button>
+            ))}
+          </nav>
+          <details
+            class="retrieval-settings"
+            ref={settings}
             onKeyDown={(e) => {
-              let next: Mode;
-              if (e.key === "Home") next = "search";
-              else if (e.key === "End") next = "browse";
-              else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-                next = name === "search" ? "browse" : "search";
-              else return;
-              e.preventDefault();
-              select(next);
-              e.currentTarget.ownerDocument
-                .getElementById(`retrieval-${next}-tab`)
-                ?.focus();
+              if (e.key === "Escape" && settings.current) {
+                settings.current.open = false;
+                settings.current.querySelector("summary")?.focus();
+              }
             }}
           >
-            {t(
-              name === "search"
-                ? "synthesis-explorer-semantic"
-                : "synthesis-explorer-contents",
-            )}
+            <summary>{t("synthesis-explorer-details")}</summary>
+            <div class="retrieval-settings-body">
+              <RetrievalMaintenance {...{ retrieval, pending, t, onAction }} />
+            </div>
+          </details>
+          <button
+            type="button"
+            class="secondary zs-icon-btn retrieval-preferences"
+            aria-label={t("synthesis-home-settings")}
+            title={t("synthesis-home-settings")}
+            onClick={() =>
+              onAction("hostCommand", { command: "openPreferences" })
+            }
+          >
+            <span
+              class="zs-icon zs-icon-settings-applications"
+              aria-hidden="true"
+            />
           </button>
-        ))}
-      </nav>
+        </div>
+      </header>
       <section
         class="retrieval-pane"
         id="retrieval-search-panel"
@@ -469,7 +478,7 @@ export function RetrievalExplorer({
             <article key={row.identity} class="retrieval-result-row">
               <div class="retrieval-result-head">
                 {title(row)}
-                <span class="retrieval-score">
+                <span class="retrieval-score zs-badge zs-badge--accent">
                   {t("synthesis-explorer-score")} {row.score?.toFixed(3)}
                 </span>
               </div>
@@ -523,7 +532,7 @@ export function RetrievalExplorer({
             !indexed?.rows.length &&
             empty(t("synthesis-explorer-none"))}
           {!!indexed?.rows.length && (
-            <table class="retrieval-table">
+            <table class="retrieval-table syn-table">
               <thead>
                 <tr>
                   {(
@@ -547,7 +556,8 @@ export function RetrievalExplorer({
                       <td>
                         <div class="retrieval-item">
                           <button
-                            class="retrieval-expand"
+                            type="button"
+                            class="retrieval-expand zs-icon-btn"
                             aria-expanded={expanded === row.identity}
                             aria-label={`${t("synthesis-explorer-expand")} · ${row.title}`}
                             onClick={() =>
@@ -561,7 +571,7 @@ export function RetrievalExplorer({
                           {title(row)}
                         </div>
                       </td>
-                      <td>
+                      <td class="syn-cell-meta">
                         {row.status && (
                           <span
                             class={`zs-badge zs-badge--${row.status === "ready" ? "success" : "warning"}`}
@@ -570,8 +580,8 @@ export function RetrievalExplorer({
                           </span>
                         )}
                       </td>
-                      <td>{row.sourceCount}</td>
-                      <td>{row.fragmentCount}</td>
+                      <td class="syn-cell-meta">{row.sourceCount}</td>
+                      <td class="syn-cell-meta">{row.fragmentCount}</td>
                     </tr>
                     {expanded === row.identity && (
                       <tr class="retrieval-fragments">

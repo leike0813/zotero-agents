@@ -90,35 +90,45 @@ export function TopicGraphPanel(props: GraphProps) {
   return (
     <div class="topic-graph-layout">
       <section class="topic-graph-board">
-        <div class="filters topic-graph-controls">
-          {GRAPH_MODES.map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              class={graph.mode === mode ? "active" : ""}
-              onClick={() => onAction("setTopicGraphView", { mode })}
+        <div class="topic-graph-bar">
+          <div class="filters topic-graph-controls">
+            <div
+              class="syn-seg-control topic-graph-mode-switcher"
+              role="group"
+              aria-label={t("synthesis-view-graph")}
             >
-              {t(GRAPH_MODE_LABEL_KEYS[mode])}
-            </button>
-          ))}
-          <input
-            placeholder={t("synthesis-search-topics")}
-            value={graph.search}
-            onInput={(event) =>
-              onAction("setTopicGraphView", {
-                search: (event.target as HTMLInputElement).value,
-              })
-            }
-          />
-        </div>
-        <div class="topic-graph-summary">
-          <span class="badge ok">
-            {t("synthesis-topic-count", { count: graph.nodes.length })}
-          </span>
-          <span class="badge warn">
-            {t("synthesis-relation-count", { count: graph.edges.length })}
-          </span>
-          <span class="badge">{t(GRAPH_MODE_LABEL_KEYS[graph.mode])}</span>
+              {GRAPH_MODES.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  class={graph.mode === mode ? "active" : ""}
+                  aria-pressed={graph.mode === mode ? "true" : "false"}
+                  onClick={() => onAction("setTopicGraphView", { mode })}
+                >
+                  {t(GRAPH_MODE_LABEL_KEYS[mode])}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              placeholder={t("synthesis-search-topics")}
+              value={graph.search}
+              onInput={(event) =>
+                onAction("setTopicGraphView", {
+                  search: (event.target as HTMLInputElement).value,
+                })
+              }
+            />
+          </div>
+          <div class="topic-graph-summary">
+            <span class="badge ok">
+              {t("synthesis-topic-count", { count: graph.nodes.length })}
+            </span>
+            <span class="badge warn">
+              {t("synthesis-relation-count", { count: graph.edges.length })}
+            </span>
+            <span class="badge">{t(GRAPH_MODE_LABEL_KEYS[graph.mode])}</span>
+          </div>
         </div>
         {graph.nodes.length === 0 ? (
           <div class="topic-graph-canvas is-empty">
@@ -278,6 +288,7 @@ function TopicInspector(props: GraphProps) {
                 label={t("synthesis-action-open-details")}
                 command="openTopicArtifact"
                 args={{ topicId: topic.topicId }}
+                variant="primary"
                 pendingOperationKeys={props.pendingOperationKeys}
                 t={t}
                 onAction={onAction}
@@ -500,6 +511,7 @@ function TopicRelationReviewPanel(props: {
                   label={t("synthesis-action-accept")}
                   command="acceptTopicGraphRelation"
                   args={{ edgeId: selected.edgeId }}
+                  variant="primary"
                   pendingOperationKeys={props.pendingOperationKeys}
                   t={t}
                   onAction={onAction}
@@ -508,6 +520,7 @@ function TopicRelationReviewPanel(props: {
                   label={t("synthesis-action-reject")}
                   command="rejectTopicGraphRelation"
                   args={{ edgeId: selected.edgeId }}
+                  variant="danger"
                   pendingOperationKeys={props.pendingOperationKeys}
                   t={t}
                   onAction={onAction}
@@ -522,6 +535,7 @@ function TopicRelationReviewPanel(props: {
                     reviewId: selected.reviewId,
                     action: "approve_suggested",
                   }}
+                  variant="primary"
                   pendingOperationKeys={props.pendingOperationKeys}
                   t={t}
                   onAction={onAction}
@@ -530,6 +544,7 @@ function TopicRelationReviewPanel(props: {
                   label={t("synthesis-action-reject")}
                   command="applyTopicGraphReviewAction"
                   args={{ reviewId: selected.reviewId, action: "reject" }}
+                  variant="danger"
                   pendingOperationKeys={props.pendingOperationKeys}
                   t={t}
                   onAction={onAction}

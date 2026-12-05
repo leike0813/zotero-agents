@@ -25,11 +25,15 @@ page nor trace context, process tails, trace stores, subscriptions, or patches.
 
 Synthesis Home is a bounded runtime overview. Its content order is the
 four-metric Library Overview, the Sync and Semantic Retrieval panels, then
-Focused Topics. The four metrics are registered papers, generated synthesis
-topics, graph size (nodes and edges), and open review items. The service panels
-sit side by side on wide viewports and stack when space is constrained. Focused
-Topics retains its paper-count, update-time, title ordering and eight-topic
-bound.
+Focused Topics. The four Library Overview metrics (registered papers,
+generated synthesis topics, citation graph nodes/edges, and open review items)
+render as a responsive zero-gap semantic KPI strip (4 columns on wide panes,
+collapsing to 2×2 and 1 column on narrow widths) with tabular monospace figures
+and direct navigation to their owning tabs (`registry`, `artifacts`, `graph`,
+and `reviews`). The service panels sit side by side on wide viewports and stack
+when space is constrained. Focused Topics retains its paper-count, update-time,
+title ordering and eight-topic bound, presenting low-noise cards with freshness
+badges, source-material progress indicators, and discovery candidate counts.
 
 Home has one always-visible Preferences entry shared by both service panels.
 Connection, endpoint, model, scope, retry-policy, and credential editing belong
@@ -243,6 +247,25 @@ shared with offline export shapes:
 - `ChromeRegion` (`[data-role="synthesis-chrome"]`) renders a fixed `32px`
   bottom action statusbar with semantic state indicators, determinate or
   indeterminate progress, and an elevated background jobs popover.
+- Core discovery surfaces (**Topics** + **Topic Graph**, **Vector Search**, and
+  **Concepts**) mount their titles, segmented mode switchers, filter toolbars,
+  and view-level actions inside each surface's fixed `.zs-panel-header` under
+  L0–L4 single-scroll ownership:
+  - **Topics** keeps search/sort filters alongside its segmented
+    `Graph` / `List` / `Grid` switcher, primary `Create Topic`, and
+    `Purge Deleted` controls, applying anti-squeeze horizontal scroll fallback to
+    its windowed List table and low-noise cards to its windowed Grid while
+    preserving `useWindowedRows` / `useWindowedGridRows`, `planned` / `stale`
+    lifecycle actions, and stable `Update` labels. **Topic Graph** pairs a
+    segmented `hierarchy` / `neighborhood` / `unplaced` mode bar and search input
+    with a low-noise canvas, four-type relation legend, right inspector pane, and
+    bounded open-only inline relation review queue.
+  - **Concepts** keeps search, type/status filters, the concept-overlay toggle,
+    alias-audit action, cache-status strip, and bulk-selection delete bar fixed
+    above `.concept-table-wrap` as its single primary scroll region with
+    anti-squeeze columns and bounded alias chips (at most three visible plus a
+    single `+N` overflow chip), paired with a bounded (`max-height: 42%`)
+    collapsible inline concept review panel.
 
 Surface refresh failures retain the last successfully loaded content for the
 matching owner and report the failure through chrome. A current shell snapshot
@@ -327,23 +350,26 @@ Zotero Library item notifications are UI read-model invalidations, not sidecar s
 
 ### Vector search
 
-The Vector search tab follows Index and opens on Semantic search. Its page header
-has an independent Preferences button; Index details and maintenance remain in
-their own disclosure. Submit a paper or Topic query to read ranked, verified
-excerpts. The minimum similarity filter applies locally. When a ranked source
-has changed, the verifier can use up to
-25 further candidates to fill the page. The view reports incomplete verification,
-an empty index scope, service failures and results hidden by the filter separately.
-When a request fails, the notice includes a selectable diagnostic code.
-The explorer allows up to five minutes including queue time. Query encoding
-has up to 90 seconds, with 30 seconds each for exact scoring and excerpt verification. The view keeps
-already verified excerpts when verification reaches its deadline.
+The Vector search tab follows Index and opens on Semantic search. Its fixed
+`.zs-panel-header` hosts the title, active-index and service status badges, a
+segmented `Semantic search` / `Index contents` switcher, an independent
+Preferences button, and the collapsible Index details/maintenance disclosure.
+Submit a paper or Topic query to read ranked, verified excerpts with tabular
+relevance badges. The minimum similarity filter applies locally. When a ranked
+source has changed, the verifier can use up to 25 further candidates to fill the
+page. The view reports incomplete verification, an empty index scope, service
+failures and results hidden by the filter separately. When a request fails, the
+notice includes a selectable diagnostic code. The explorer allows up to five
+minutes including queue time. Query encoding has up to 90 seconds, with 30
+seconds each for exact scoring and excerpt verification. The view keeps already
+verified excerpts when verification reaches its deadline.
 
-Index contents displays a paginated table. Library, source and status filters
-apply before pagination. Expand a row to read a bounded page of verified previews
-and fragment ranges. Browsing requires no query embedding. Switching between
-the two views retains their controls and reading positions. Publication changes
-invalidate previous page cursors.
+Index contents displays a paginated, anti-squeeze table inside a single scroll
+region with non-wrapping metadata cells and inline expandable fragment slices.
+Library, source and status filters apply before pagination. Expand a row to read
+a bounded page of verified previews and fragment ranges. Browsing requires no
+query embedding. Switching between the two views retains their controls and
+reading positions. Publication changes invalidate previous page cursors.
 
 Index maintenance uses the same operations as Home. The first build uses the
 planned scope. After publication the panel shows the indexed scope and identifies
