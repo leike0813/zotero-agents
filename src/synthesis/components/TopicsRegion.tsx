@@ -113,6 +113,7 @@ function topicsEmptyStateProps(
 }
 
 function CreateTopicButton(props: {
+  primary?: boolean;
   pendingOperationKeys: string[];
   t: SynthesisWorkbenchTopicsText;
   onAction: SynthesisWorkbenchTopicsActionSender;
@@ -121,6 +122,7 @@ function CreateTopicButton(props: {
     <HostCommandButton
       label={props.t("synthesis-action-create-topic")}
       command="runSynthesizeTopic"
+      variant={props.primary ? "primary" : undefined}
       pendingOperationKeys={props.pendingOperationKeys}
       t={props.t}
       onAction={props.onAction}
@@ -162,8 +164,9 @@ function TopicCard(props: {
 }) {
   const { row, t, onAction } = props;
   const definition = row.definition.trim();
+  const title = row.title || row.id || t("synthesis-topic-untitled");
   return (
-    <article class="topic-card">
+    <article class="topic-card syn-card">
       <button
         type="button"
         class="topic-card-body"
@@ -177,9 +180,7 @@ function TopicCard(props: {
         }
       >
         <div class="topic-card-head">
-          <strong>
-            {row.title || row.id || t("synthesis-topic-untitled")}
-          </strong>
+          <strong title={title}>{title}</strong>
           {!row.lifecycle ? (
             <TopicsBadge
               value={row.freshness}
@@ -197,7 +198,7 @@ function TopicCard(props: {
             </span>
           ) : null}
         </div>
-        <p class="topic-card-summary">
+        <p class="topic-card-summary" title={definition || undefined}>
           {definition || t("synthesis-topic-no-definition")}
         </p>
         {!row.lifecycle ? (
@@ -330,7 +331,10 @@ const LIST_HEADERS: ReadonlyArray<{
     labelKey: "synthesis-column-updated",
     className: "topics-list-center-cell",
   },
-  { labelKey: "synthesis-column-action", className: "" },
+  {
+    labelKey: "synthesis-column-action",
+    className: "topics-list-actions-cell",
+  },
 ];
 
 function TopicsTable(props: RegionBodyProps) {
@@ -348,6 +352,7 @@ function TopicsTable(props: RegionBodyProps) {
         {...topicsEmptyStateProps(hasAnyTopics, t)}
         action={
           <CreateTopicButton
+            primary
             pendingOperationKeys={props.pendingOperationKeys}
             t={t}
             onAction={onAction}
@@ -358,12 +363,12 @@ function TopicsTable(props: RegionBodyProps) {
   }
   return (
     <div
-      class="table-wrap"
+      class="table-wrap topics-table-wrap zs-scroll-region"
       ref={windowed.scrollRef}
       onScroll={(event) => windowed.onScroll(event)}
       onFocusIn={(event) => windowed.onFocusIn(event)}
     >
-      <table>
+      <table class="syn-table topics-list-table">
         <thead>
           <tr>
             {LIST_HEADERS.map((header) => (
@@ -386,19 +391,25 @@ function TopicsTable(props: RegionBodyProps) {
                 ref={(node) => windowed.measureRow(key, node)}
               >
                 <td class="topics-list-title-cell">
-                  <span class="topics-list-title-text">
+                  <span
+                    class="topics-list-title-text"
+                    title={row.title || row.id || undefined}
+                  >
                     {row.title || row.id || "-"}
                   </span>
                 </td>
                 <td class="topics-list-definition-column">
-                  <span class="topics-list-definition-cell">
+                  <span
+                    class="topics-list-definition-cell"
+                    title={row.definition || undefined}
+                  >
                     {row.definition || "-"}
                   </span>
                 </td>
-                <td class="topics-list-center-cell">
+                <td class="topics-list-center-cell syn-cell-meta">
                   {row.lifecycle ? "—" : row.paperCount}
                 </td>
-                <td class="topics-list-center-cell">
+                <td class="topics-list-center-cell syn-cell-meta">
                   {row.lifecycle ? (
                     "—"
                   ) : (
@@ -407,7 +418,7 @@ function TopicsTable(props: RegionBodyProps) {
                     </span>
                   )}
                 </td>
-                <td class="topics-list-center-cell">
+                <td class="topics-list-center-cell syn-cell-meta">
                   {row.lifecycle ? (
                     <span class="badge warn">
                       {t(
@@ -424,15 +435,17 @@ function TopicsTable(props: RegionBodyProps) {
                     />
                   )}
                 </td>
-                <td class="topics-list-center-cell">
+                <td class="topics-list-center-cell syn-cell-meta">
                   {row.lifecycle ? (
                     "—"
                   ) : (
                     <TopicDiscoveryBadge count={row.candidateCount} t={t} />
                   )}
                 </td>
-                <td class="topics-list-center-cell">{row.updatedAt || "-"}</td>
-                <td>
+                <td class="topics-list-center-cell syn-cell-meta">
+                  {row.updatedAt || "-"}
+                </td>
+                <td class="topics-list-actions-cell syn-cell-actions">
                   <TopicsActionGroup>
                     {!row.lifecycle ? (
                       <HostCommandButton
@@ -458,6 +471,7 @@ function TopicsTable(props: RegionBodyProps) {
                         label={t("synthesis-action-delete")}
                         command="deleteTopicArtifact"
                         args={{ topicId: row.id }}
+                        variant="danger"
                         pendingOperationKeys={props.pendingOperationKeys}
                         t={t}
                         onAction={onAction}
@@ -496,10 +510,14 @@ export const TopicsRegion = memo(
       onAction,
     };
     return (
-      <div class="panel" data-region-content="synthesis-topics">
-        <div class="panel-header panel-toolbar">
-          <div class="filters">
+      <div
+        class="panel topics-panel zs-fill-col"
+        data-region-content="synthesis-topics"
+      >
+        <div class="panel-header panel-toolbar zs-panel-header topics-panel-header">
+          <div class="filters topics-filter-bar">
             <input
+              type="search"
               data-synthesis-control-key="registry.search"
               placeholder={t("synthesis-search")}
               value={selection.search}
@@ -527,21 +545,33 @@ export const TopicsRegion = memo(
                 </option>
               ))}
             </select>
-            {VIEW_MODES.map((view) => (
-              <button
-                key={view.mode}
-                type="button"
-                class={selection.viewMode === view.mode ? "active" : ""}
-                onClick={() =>
-                  onAction("setFilters", {
-                    artifacts: { viewMode: view.mode },
-                  })
-                }
-              >
-                {t(view.labelKey)}
-              </button>
-            ))}
+          </div>
+          <div class="zs-panel-header-actions topics-header-actions">
+            <div
+              class="syn-seg-control topics-view-switcher"
+              role="group"
+              aria-label={t("synthesis-tab-topics")}
+            >
+              {VIEW_MODES.map((view) => (
+                <button
+                  key={view.mode}
+                  type="button"
+                  class={selection.viewMode === view.mode ? "active" : ""}
+                  aria-pressed={
+                    selection.viewMode === view.mode ? "true" : "false"
+                  }
+                  onClick={() =>
+                    onAction("setFilters", {
+                      artifacts: { viewMode: view.mode },
+                    })
+                  }
+                >
+                  {t(view.labelKey)}
+                </button>
+              ))}
+            </div>
             <CreateTopicButton
+              primary
               pendingOperationKeys={selection.pendingOperationKeys}
               t={t}
               onAction={onAction}
@@ -568,7 +598,7 @@ export const TopicsRegion = memo(
           <TopicsTable {...bodyProps} />
         )}
         {selection.deletedCount > 0 ? (
-          <p class="muted">
+          <p class="muted topics-deleted-notice">
             {t("synthesis-deleted-artifacts-waiting", {
               count: selection.deletedCount,
             })}

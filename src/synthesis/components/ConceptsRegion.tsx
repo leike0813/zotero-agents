@@ -454,6 +454,7 @@ function HostCommandButton(props: {
   command: string;
   args?: Record<string, unknown>;
   active?: boolean;
+  variant?: "primary" | "danger" | "ghost";
   disabled?: boolean;
   pendingKeys: string[];
   t: SynthesisWorkbenchConceptsTranslate;
@@ -468,10 +469,17 @@ function HostCommandButton(props: {
     operationKey in SYNTHESIS_WORKBENCH_DEFAULT_MESSAGES
       ? props.t(operationKey)
       : props.command;
+  const className = [
+    props.variant || "",
+    props.active ? "active" : "",
+    pending ? "is-busy" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <button
       type="button"
-      class={`${props.active ? "active" : ""}${pending ? " is-busy" : ""}`.trim()}
+      class={className}
       disabled={props.disabled || pending}
       aria-busy={pending ? "true" : undefined}
       title={
@@ -567,9 +575,10 @@ export const ConceptsRegion = memo(function ConceptsRegion(
   };
 
   const renderFilters = () => (
-    <div class="panel-header panel-toolbar">
-      <div class="filters">
+    <div class="panel-header panel-toolbar zs-panel-header concepts-panel-header">
+      <div class="filters concepts-filters">
         <input
+          type="search"
           data-synthesis-control-key="concepts.search"
           placeholder={t("synthesis-search-concepts")}
           value={selection.search}
@@ -615,7 +624,8 @@ export const ConceptsRegion = memo(function ConceptsRegion(
         </select>
         <button
           type="button"
-          class={selection.overlayEnabled ? "active" : ""}
+          class={`syn-filter-pill concepts-overlay-toggle${selection.overlayEnabled ? " active" : ""}`}
+          aria-pressed={selection.overlayEnabled ? "true" : "false"}
           onClick={() =>
             onAction("setConceptOverlay", {
               enabled: !selection.overlayEnabled,
@@ -640,7 +650,9 @@ export const ConceptsRegion = memo(function ConceptsRegion(
   );
 
   const renderStatusLine = () => (
-    <div class="details">
+    <div
+      class={`details concepts-status-strip${selection.projectionStale ? " is-stale" : ""}`}
+    >
       <span class={`badge ${selection.projectionStale ? "warn" : "ok"}`}>
         {t(
           selection.projectionStale
@@ -658,7 +670,9 @@ export const ConceptsRegion = memo(function ConceptsRegion(
     if (!visibleIds.length) return null;
     const selectedCount = selectedVisibleIds.length;
     return (
-      <div class="concept-bulk-bar">
+      <div
+        class={`concept-bulk-bar${selectedCount > 0 ? " has-selection" : ""}`}
+      >
         <input
           type="checkbox"
           checked={selectedCount > 0 && selectedCount === visibleIds.length}
@@ -674,6 +688,7 @@ export const ConceptsRegion = memo(function ConceptsRegion(
         </span>
         <button
           type="button"
+          class={selectedCount > 0 ? "danger" : undefined}
           disabled={selectedCount === 0}
           onClick={() => confirmDelete(selectedVisibleIds)}
         >
@@ -708,8 +723,8 @@ export const ConceptsRegion = memo(function ConceptsRegion(
       );
     }
     return (
-      <div class="table-wrap concept-table-wrap">
-        <table class="concept-table">
+      <div class="table-wrap concept-table-wrap zs-scroll-region">
+        <table class="concept-table syn-table">
           <thead>
             <tr>
               <th></th>
@@ -744,13 +759,22 @@ export const ConceptsRegion = memo(function ConceptsRegion(
                   />
                 </td>
                 <td>
-                  <strong class="concept-row-label">{row.label}</strong>
+                  <strong class="concept-row-label" title={row.label}>
+                    {row.label}
+                  </strong>
                 </td>
-                <td class="concept-definition-cell">{row.definition || "-"}</td>
-                <td class="concept-cell-center">
+                <td
+                  class="concept-definition-cell"
+                  title={row.definition || undefined}
+                >
+                  {row.definition || "-"}
+                </td>
+                <td class="concept-cell-center syn-cell-meta">
                   {enumLabel(t, "concept-type", row.conceptType, "-")}
                 </td>
-                <td class="concept-cell-center">{row.domain || "-"}</td>
+                <td class="concept-cell-center syn-cell-meta">
+                  {row.domain || "-"}
+                </td>
                 <td class="concept-alias-cell">
                   <PillList
                     items={row.aliases}
@@ -759,15 +783,16 @@ export const ConceptsRegion = memo(function ConceptsRegion(
                     t={t}
                   />
                 </td>
-                <td class="concept-cell-center">
+                <td class="concept-cell-center syn-cell-meta">
                   <span class={`badge ${toneFor(row.status)}`}>
                     {maybeLocalizedValue(t, row.status) || "-"}
                   </span>
                 </td>
-                <td class="concept-action-cell">
+                <td class="concept-action-cell syn-cell-actions">
                   <div class="action-group">
                     <button
                       type="button"
+                      class="danger"
                       onClick={() => confirmDelete([row.conceptId])}
                     >
                       {t("synthesis-action-delete")}
@@ -802,6 +827,7 @@ export const ConceptsRegion = memo(function ConceptsRegion(
       action: string,
       targetConceptId?: string,
       disabled = false,
+      variant?: "primary" | "danger",
     ) => {
       const spec = reviewAction(action, targetConceptId);
       return (
@@ -810,6 +836,7 @@ export const ConceptsRegion = memo(function ConceptsRegion(
           command={spec.command}
           args={spec.args}
           disabled={disabled}
+          variant={variant}
           pendingKeys={selection.pendingOperationKeys}
           t={t}
           onAction={onAction}
@@ -818,11 +845,29 @@ export const ConceptsRegion = memo(function ConceptsRegion(
     };
     const actions = aliasAudit
       ? [
-          reviewButton(t("synthesis-action-keep-alias"), "keep_alias"),
-          reviewButton(t("synthesis-action-remove-alias"), "remove_alias"),
+          reviewButton(
+            t("synthesis-action-keep-alias"),
+            "keep_alias",
+            undefined,
+            false,
+            "primary",
+          ),
+          reviewButton(
+            t("synthesis-action-remove-alias"),
+            "remove_alias",
+            undefined,
+            false,
+            "danger",
+          ),
         ]
       : [
-          reviewButton(t("synthesis-action-approve-as-new"), "approve_create"),
+          reviewButton(
+            t("synthesis-action-approve-as-new"),
+            "approve_create",
+            undefined,
+            false,
+            "primary",
+          ),
           ...(item.candidates.length
             ? [
                 reviewButton(
@@ -833,7 +878,13 @@ export const ConceptsRegion = memo(function ConceptsRegion(
                 ),
               ]
             : []),
-          reviewButton(t("synthesis-action-reject"), "reject"),
+          reviewButton(
+            t("synthesis-action-reject"),
+            "reject",
+            undefined,
+            false,
+            "danger",
+          ),
         ];
     const detailFields: Array<[string, unknown]> = [
       [t("synthesis-column-confidence"), item.confidence],
@@ -983,7 +1034,10 @@ export const ConceptsRegion = memo(function ConceptsRegion(
   };
 
   return (
-    <div class="panel concepts-panel" data-region-content="synthesis-concepts">
+    <div
+      class="panel concepts-panel zs-fill-col"
+      data-region-content="synthesis-concepts"
+    >
       {renderFilters()}
       {renderStatusLine()}
       {renderBulkBar()}

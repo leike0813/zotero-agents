@@ -108,7 +108,11 @@ export function RetrievalPanel(props: {
 
   return (
     <section
-      class="home-service-card retrieval-panel"
+      class={
+        props.children
+          ? "home-service-card retrieval-panel retrieval-panel-embedded"
+          : "home-service-card syn-card retrieval-panel"
+      }
       aria-labelledby={props.children ? undefined : "home-retrieval-title"}
       aria-label={props.children ? t("synthesis-explorer-details") : undefined}
     >
