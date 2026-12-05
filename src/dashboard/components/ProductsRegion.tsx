@@ -222,6 +222,8 @@ export type DashboardProductsSelection = {
   pageTitle: string;
   section: "products" | "feedback";
   isExporting: boolean;
+  productsCount?: number;
+  feedbackCount?: number;
   text: DashboardProductsText;
   products: DashboardProductsSectionSelection | null;
   feedback: DashboardFeedbackSelection | null;
@@ -928,10 +930,10 @@ function ProductsToolbarActions(props: {
 }) {
   const { selected, isExporting, text, onAction } = props;
   return (
-    <div class="toolbar-actions">
+    <div class="dash-view-actions">
       <button
         type="button"
-        class={isExporting ? "btn is-busy" : "btn"}
+        class={isExporting ? "btn xs is-busy" : "btn xs"}
         disabled={isExporting}
         aria-busy={isExporting ? "true" : "false"}
         onClick={() => {
@@ -947,7 +949,7 @@ function ProductsToolbarActions(props: {
       {selected.canOpenRun ? (
         <button
           type="button"
-          class="btn"
+          class="btn xs"
           onClick={() =>
             onAction("open-run", {
               backendId: selected.backendId,
@@ -961,7 +963,7 @@ function ProductsToolbarActions(props: {
       ) : null}
       <button
         type="button"
-        class="btn danger"
+        class="btn xs danger"
         onClick={() =>
           onAction("remove-product", { productId: selected.productId })
         }
@@ -972,34 +974,17 @@ function ProductsToolbarActions(props: {
   );
 }
 
-function FeedbackToolbarActions(props: {
+function FeedbackHeaderActions(props: {
   feedback: DashboardFeedbackSelection;
   text: DashboardProductsText;
   onAction: DashboardProductsActionHandler;
 }) {
   const { feedback, text, onAction } = props;
   return (
-    <div class="toolbar-actions">
-      <select
-        class="input feedback-skill-filter"
-        aria-label={text.filterSkillAria}
-        value={feedback.skillFilter}
-        onChange={(event) =>
-          onAction("select-feedback-skill-filter", {
-            skillId: event.currentTarget.value,
-          })
-        }
-      >
-        <option value="">{text.filterAllSkills}</option>
-        {feedback.skillOptions.map((skillId) => (
-          <option key={skillId} value={skillId}>
-            {skillId}
-          </option>
-        ))}
-      </select>
+    <div class="dash-view-actions">
       <button
         type="button"
-        class="btn"
+        class="btn sm"
         disabled={!feedback.hasSelection}
         onClick={() => onAction("export-selected-feedback")}
       >
@@ -1007,15 +992,7 @@ function FeedbackToolbarActions(props: {
       </button>
       <button
         type="button"
-        class="btn danger"
-        disabled={!feedback.hasSelection}
-        onClick={() => onAction("delete-selected-feedback")}
-      >
-        {text.deleteSelected}
-      </button>
-      <button
-        type="button"
-        class="btn danger"
+        class="btn sm danger"
         disabled={feedback.items.length === 0}
         onClick={() => onAction("delete-all-feedback")}
       >
@@ -1102,25 +1079,27 @@ function FeedbackSection(props: {
     },
     [],
   );
-  if (feedback.items.length === 0) {
-    return <div class="empty">{text.feedbackEmpty}</div>;
-  }
   return (
-    <div class="products-layout">
-      <div
-        class="product-list"
-        ref={listRef}
-        onScroll={(event) =>
-          onListScroll((event.currentTarget as HTMLDivElement).scrollTop)
-        }
-      >
-        <div class="product-list-header">
-          <div class="product-list-title">
-            {text.feedbackSection}
-            <span class="product-list-count">
-              {String(feedback.items.length)}
-            </span>
-          </div>
+    <>
+      <div class="dash-sticky-subbar">
+        <div class="dash-toolbar-group">
+          <select
+            class="dash-select dash-select-sm feedback-skill-filter"
+            aria-label={text.filterSkillAria}
+            value={feedback.skillFilter}
+            onChange={(event) =>
+              onAction("select-feedback-skill-filter", {
+                skillId: event.currentTarget.value,
+              })
+            }
+          >
+            <option value="">{text.filterAllSkills}</option>
+            {feedback.skillOptions.map((skillId) => (
+              <option key={skillId} value={skillId}>
+                {skillId}
+              </option>
+            ))}
+          </select>
           <label class="feedback-select-all">
             <input
               class="feedback-select-all-checkbox"
@@ -1141,29 +1120,77 @@ function FeedbackSection(props: {
             <span>{text.selectAll}</span>
           </label>
         </div>
-        {feedback.items.map((item) => (
-          <FeedbackProductRow
-            key={item.productId}
-            item={item}
-            onAction={onAction}
-          />
-        ))}
+        <div class="dash-toolbar-group">
+          <button
+            type="button"
+            class="btn xs danger"
+            disabled={!feedback.hasSelection}
+            onClick={() => onAction("delete-selected-feedback")}
+          >
+            {text.deleteSelected}
+          </button>
+        </div>
       </div>
-      <div class="product-detail">
-        {feedback.selected ? (
-          <>
-            <h3 class="panel-title">{feedback.selected.title}</h3>
-            <div class="product-meta">{feedback.selected.metaText}</div>
-            <ProductPreview preview={feedback.selected.preview} text={text} />
-          </>
-        ) : null}
-      </div>
-    </div>
+      {feedback.items.length === 0 ? (
+        <div class="zs-scroll-region dash-panel-scroll">
+          <div class="empty dash-empty-state">{text.feedbackEmpty}</div>
+        </div>
+      ) : (
+        <div class="products-layout">
+          <div class="product-list">
+            <div class="product-list-header">
+              <div class="product-list-title">
+                <span>{text.feedbackSection}</span>
+                <span class="product-list-count">
+                  {String(feedback.items.length)}
+                </span>
+              </div>
+            </div>
+            <div
+              class="product-list-scroll"
+              ref={listRef}
+              onScroll={(event) =>
+                onListScroll((event.currentTarget as HTMLDivElement).scrollTop)
+              }
+            >
+              {feedback.items.map((item) => (
+                <FeedbackProductRow
+                  key={item.productId}
+                  item={item}
+                  onAction={onAction}
+                />
+              ))}
+            </div>
+          </div>
+          <div class="product-detail">
+            {feedback.selected ? (
+              <>
+                <div class="product-detail-bar">
+                  <div class="product-detail-title-wrap">
+                    <h3 class="product-detail-title">
+                      {feedback.selected.title}
+                    </h3>
+                    <span class="product-meta">
+                      {feedback.selected.metaText}
+                    </span>
+                  </div>
+                </div>
+                <ProductPreview
+                  preview={feedback.selected.preview}
+                  text={text}
+                />
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
 function ProductsSection(props: {
   products: DashboardProductsSectionSelection;
+  isExporting: boolean;
   text: DashboardProductsText;
   listCollapsed: boolean;
   expandedPaths: ReadonlySet<string>;
@@ -1177,6 +1204,7 @@ function ProductsSection(props: {
 }) {
   const {
     products,
+    isExporting,
     text,
     listCollapsed,
     expandedPaths,
@@ -1207,7 +1235,11 @@ function ProductsSection(props: {
     [],
   );
   if (products.items.length === 0) {
-    return <div class="empty">{text.productsEmpty}</div>;
+    return (
+      <div class="zs-scroll-region dash-panel-scroll">
+        <div class="empty dash-empty-state">{text.productsEmpty}</div>
+      </div>
+    );
   }
   const selected = products.selected;
   const toggleTitle = listCollapsed ? text.listExpand : text.listCollapse;
@@ -1219,16 +1251,10 @@ function ProductsSection(props: {
           : "products-layout"
       }
     >
-      <div
-        class="product-list"
-        ref={listRef}
-        onScroll={(event) =>
-          onListScroll((event.currentTarget as HTMLDivElement).scrollTop)
-        }
-      >
+      <div class="product-list">
         <div class="product-list-header">
           <div class="product-list-title">
-            {text.listTitle}
+            <span>{text.listTitle}</span>
             <span class="product-list-count">
               {String(products.items.length)}
             </span>
@@ -1261,38 +1287,62 @@ function ProductsSection(props: {
             ) : null}
           </div>
         ) : (
-          products.items.map((item) => (
-            <button
-              key={item.productId}
-              type="button"
-              class={item.active ? "product-card active" : "product-card"}
-              onClick={() =>
-                onAction("select-product", { productId: item.productId })
-              }
-            >
-              <strong>{item.title}</strong>
-              <span class="product-card-meta">{item.metaText}</span>
-            </button>
-          ))
+          <div
+            class="product-list-scroll"
+            ref={listRef}
+            onScroll={(event) =>
+              onListScroll((event.currentTarget as HTMLDivElement).scrollTop)
+            }
+          >
+            {products.items.map((item) => (
+              <button
+                key={item.productId}
+                type="button"
+                class={item.active ? "product-card active" : "product-card"}
+                onClick={() =>
+                  onAction("select-product", { productId: item.productId })
+                }
+              >
+                <span class="product-card-title">{item.title}</span>
+                <span class="product-card-meta">{item.metaText}</span>
+              </button>
+            ))}
+          </div>
         )}
       </div>
       <div class="product-detail">
         {selected ? (
           <>
-            <h3 class="panel-title">{selected.title}</h3>
-            <div class="product-meta">{selected.metaText}</div>
-            <div class="product-detail-body">
-              <ProductFileTree
-                productId={selected.productId}
-                assets={selected.assets}
-                selectedAssetId={selected.selectedAssetId}
-                expandedPaths={expandedPaths}
-                emptyText={text.noFiles}
-                onToggleTreePath={onToggleTreePath}
+            <div class="product-detail-bar">
+              <div class="product-detail-title-wrap">
+                <h3 class="product-detail-title">{selected.title}</h3>
+                <span class="product-meta">{selected.metaText}</span>
+              </div>
+              <ProductsToolbarActions
+                selected={selected}
+                isExporting={isExporting}
+                text={text}
                 onAction={onAction}
-                onTreeScroll={onTreeScroll}
-                treeRef={treeRef}
               />
+            </div>
+            <div class="product-detail-body">
+              <div class="product-file-tree-pane">
+                <div class="dash-pane-head">
+                  <span>{text.listTitle}</span>
+                  <span class="mono">{String(selected.assets.length)}</span>
+                </div>
+                <ProductFileTree
+                  productId={selected.productId}
+                  assets={selected.assets}
+                  selectedAssetId={selected.selectedAssetId}
+                  expandedPaths={expandedPaths}
+                  emptyText={text.noFiles}
+                  onToggleTreePath={onToggleTreePath}
+                  onAction={onAction}
+                  onTreeScroll={onTreeScroll}
+                  treeRef={treeRef}
+                />
+              </div>
               <ProductPreview preview={selected.preview} text={text} />
             </div>
           </>
@@ -1364,46 +1414,59 @@ export const ProductsRegion = memo(function ProductsRegion(
   const sectionEntries: Array<{
     key: "products" | "feedback";
     label: string;
+    count?: number;
   }> = [
-    { key: "products", label: text.productsSection },
-    { key: "feedback", label: text.feedbackSection },
+    {
+      key: "products",
+      label: text.productsSection,
+      count: selection.productsCount,
+    },
+    {
+      key: "feedback",
+      label: text.feedbackSection,
+      count: selection.feedbackCount,
+    },
   ];
   return (
     <div class="dashboard-products" data-region-content="dashboard-products">
-      <div class="toolbar">
-        <h2 class="page-title">{selection.pageTitle}</h2>
-        <div class="toolbar-actions product-section-tabs">
-          {sectionEntries.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              class={selection.section === entry.key ? "btn active" : "btn"}
-              onClick={() =>
-                onAction("select-product-section", { section: entry.key })
-              }
-            >
-              {entry.label}
-            </button>
-          ))}
+      <header class="dash-view-header">
+        <div class="dash-view-title-group">
+          <h2 class="page-title">{selection.pageTitle}</h2>
+          <div
+            class="dash-seg-control product-section-tabs"
+            role="group"
+            aria-label={selection.pageTitle}
+          >
+            {sectionEntries.map((entry) => (
+              <button
+                key={entry.key}
+                type="button"
+                class={
+                  selection.section === entry.key
+                    ? "dash-seg-btn active"
+                    : "dash-seg-btn"
+                }
+                aria-pressed={selection.section === entry.key ? "true" : "false"}
+                onClick={() =>
+                  onAction("select-product-section", { section: entry.key })
+                }
+              >
+                <span>{entry.label}</span>
+                {typeof entry.count === "number" ? (
+                  <span class="mono">({String(entry.count)})</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
         </div>
-        {selection.section === "products" &&
-        selection.products &&
-        selection.products.selected ? (
-          <ProductsToolbarActions
-            selected={selection.products.selected}
-            isExporting={selection.isExporting}
-            text={text}
-            onAction={onAction}
-          />
-        ) : null}
         {selection.section === "feedback" && selection.feedback ? (
-          <FeedbackToolbarActions
+          <FeedbackHeaderActions
             feedback={selection.feedback}
             text={text}
             onAction={onAction}
           />
         ) : null}
-      </div>
+      </header>
       {selection.section === "feedback" ? (
         selection.feedback ? (
           <FeedbackSection
@@ -1421,6 +1484,7 @@ export const ProductsRegion = memo(function ProductsRegion(
       ) : selection.products ? (
         <ProductsSection
           products={selection.products}
+          isExporting={selection.isExporting}
           text={text}
           listCollapsed={listCollapsed}
           expandedPaths={expandedPaths}

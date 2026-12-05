@@ -133,6 +133,8 @@ export type WorkflowFieldTexts = {
 export type DashboardWorkflowOptionsTexts = WorkflowFieldTexts & {
   refreshCatalogText?: string;
   catalogLoadingText?: string;
+  workflowSearchPlaceholder?: string;
+  workflowSearchEmptyText?: string;
   pageTitle: string;
   noConfigurableText: string;
   workflowLabelText: string;
@@ -148,6 +150,7 @@ export type DashboardWorkflowOptionsTexts = WorkflowFieldTexts & {
 export type DashboardWorkflowOptionsWorkflowTab = {
   workflowId: string;
   label: string;
+  providerId?: string;
   active: boolean;
 };
 
@@ -580,6 +583,9 @@ export type WorkflowFieldRowPresentation = {
   // When set (dialog), rows carry data-workflow-settings-field-section and
   // controls carry data-workflow-settings-control-key anchors.
   controlKeyPrefix?: string;
+  // Dashboard prototype two-column aligned form row & toggle switch style.
+  splitMetaColumn?: boolean;
+  switchBoolean?: boolean;
 };
 
 type ResolvedFieldRowPresentation = {
@@ -602,6 +608,8 @@ type ResolvedFieldRowPresentation = {
   comboClassName: string;
   comboNumericClass: boolean;
   controlKeyPrefix: string;
+  splitMetaColumn: boolean;
+  switchBoolean: boolean;
 };
 
 function resolveFieldRowPresentation(
@@ -645,6 +653,8 @@ function resolveFieldRowPresentation(
         : "workflow-settings-field-combo",
     comboNumericClass: presentation?.comboNumericClass === true,
     controlKeyPrefix: String(presentation?.controlKeyPrefix || "").trim(),
+    splitMetaColumn: presentation?.splitMetaColumn === true,
+    switchBoolean: presentation?.switchBoolean === true,
   };
 }
 
@@ -878,6 +888,20 @@ export function WorkflowFieldRow(props: WorkflowFieldRowProps) {
     control: ComponentChildren,
     errorNode: ComponentChildren,
   ) => {
+    if (presentation.splitMetaColumn) {
+      return (
+        <div {...rowProps}>
+          <div class="workflow-settings-field-meta">
+            {labelNode}
+            {descriptionNode}
+          </div>
+          <div class="workflow-settings-field-input-wrap">
+            {control}
+            {errorNode}
+          </div>
+        </div>
+      );
+    }
     const content = presentation.wrapControl ? (
       <div class={presentation.controlWrapClassName}>
         {control}
@@ -918,6 +942,14 @@ export function WorkflowFieldRow(props: WorkflowFieldRowProps) {
     return assemble(
       presentation.booleanBare ? (
         checkbox
+      ) : presentation.switchBoolean ? (
+        <label class="dash-switch">
+          {checkbox}
+          <span class="dash-switch-track" aria-hidden="true" />
+          <span class={warning ? presentation.labelWarningClassName : ""}>
+            {entry.title || key}
+          </span>
+        </label>
       ) : (
         <label class={presentation.checkboxLineClassName}>
           {checkbox}
@@ -1139,6 +1171,7 @@ function fixedProfileLabel(descriptor: WorkflowSettingsDescriptorView): string {
 export const WorkflowOptionsRegion = memo(
   function WorkflowOptionsRegion(props: DashboardWorkflowOptionsRegionProps) {
     const { selection, onAction } = props;
+    const [workflowQuery, setWorkflowQuery] = useState("");
     const descriptor = selection.descriptor;
     const resetKey = workflowOptionsDraftResetKey(selection);
     const draftRef = useRef<{
@@ -1165,145 +1198,243 @@ export const WorkflowOptionsRegion = memo(
       });
     };
 
+    const needle = workflowQuery.trim().toLowerCase();
+    const visibleWorkflows = needle
+      ? selection.workflows.filter(
+          (workflow) =>
+            workflow.label.toLowerCase().includes(needle) ||
+            workflow.workflowId.toLowerCase().includes(needle),
+        )
+      : selection.workflows;
+    const searchPlaceholder =
+      selection.texts.workflowSearchPlaceholder || "Search workflows...";
+    const searchEmptyText =
+      selection.texts.workflowSearchEmptyText || "No matching workflows.";
+
+    const dashboardFieldPresentation: WorkflowFieldRowPresentation = {
+      splitMetaColumn: true,
+      switchBoolean: true,
+    };
+
     return (
       <div
         class="dashboard-workflow-options"
         data-region-content="dashboard-workflow-options"
       >
-        <h2 class="page-title">{selection.texts.pageTitle}</h2>
-        {selection.workflows.length === 0 ? (
-          <div class="empty">{selection.texts.noConfigurableText}</div>
-        ) : (
-          <>
-            <div class="workflow-subtabs">
-              {selection.workflows.map((workflow) => (
-                <button
-                  key={workflow.workflowId}
-                  class={
-                    workflow.active
-                      ? "workflow-subtab-btn active"
-                      : "workflow-subtab-btn"
-                  }
-                  onClick={() =>
-                    onAction("select-workflow-settings-workflow", {
-                      workflowId: workflow.workflowId,
-                    })
-                  }
-                >
-                  {workflow.label}
-                </button>
-              ))}
+        <header class="dash-view-header">
+          <div class="dash-view-title-group">
+            <h2 class="page-title">{selection.texts.pageTitle}</h2>
+            {selection.workflows.length > 0 ? (
+              <span class="count-pill">
+                {String(selection.workflows.length)}
+              </span>
+            ) : null}
+          </div>
+          {descriptor && descriptor.providerId === "acp" ? (
+            <div class="dash-view-actions">
+              <button
+                type="button"
+                class={`btn sm${descriptor.runtimeCatalogState === "loading" ? " is-busy" : ""}`}
+                disabled={descriptor.runtimeCatalogState === "loading"}
+                aria-busy={
+                  descriptor.runtimeCatalogState === "loading"
+                    ? "true"
+                    : "false"
+                }
+                onClick={() =>
+                  onAction("workflow-settings-refresh-catalog", {
+                    workflowId: selection.selectedWorkflowId,
+                  })
+                }
+              >
+                <span
+                  class="zs-icon zs-icon-sm zs-icon-refresh"
+                  aria-hidden="true"
+                />
+                <span>{selection.texts.refreshCatalogText || "Refresh"}</span>
+              </button>
             </div>
+          ) : null}
+        </header>
+        {selection.workflows.length === 0 ? (
+          <div class="zs-scroll-region dash-panel-scroll">
+            <div class="empty dash-empty-state">
+              {selection.texts.noConfigurableText}
+            </div>
+          </div>
+        ) : (
+          <div class="workflow-options-split">
+            <aside class="workflow-options-rail">
+              <div class="workflow-options-rail-head">
+                <input
+                  type="search"
+                  class="workflow-options-search"
+                  data-role="workflow-options-search"
+                  value={workflowQuery}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  onInput={(event) =>
+                    setWorkflowQuery(
+                      (event.currentTarget as HTMLInputElement).value,
+                    )
+                  }
+                />
+              </div>
+              <div class="workflow-subtabs">
+                {visibleWorkflows.length === 0 ? (
+                  <div class="empty">{searchEmptyText}</div>
+                ) : (
+                  visibleWorkflows.map((workflow) => (
+                    <button
+                      type="button"
+                      key={workflow.workflowId}
+                      title={workflow.label}
+                      class={
+                        workflow.active
+                          ? "workflow-subtab-btn active"
+                          : "workflow-subtab-btn"
+                      }
+                      aria-current={workflow.active ? "true" : undefined}
+                      onClick={() =>
+                        onAction("select-workflow-settings-workflow", {
+                          workflowId: workflow.workflowId,
+                        })
+                      }
+                    >
+                      <span class="workflow-subtab-top">
+                        <span class="workflow-subtab-name">
+                          {workflow.label}
+                        </span>
+                        {workflow.providerId ? (
+                          <span class="dash-badge mono">
+                            {workflow.providerId}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span class="workflow-subtab-id mono">
+                        {workflow.workflowId}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </aside>
             {descriptor ? (
-              <div class="zs-scroll-region">
+              <div class="workflow-options-detail zs-fill-col">
                 <div class="workflow-settings-shell" key={resetKey}>
                   <div class="workflow-settings-banner">
-                    {descriptor.requiresBackendProfile === true ? (
-                      <div class="workflow-settings-banner-profile">
-                        <div class="workflow-settings-banner-profile-label">
-                          {selection.texts.profileLabelText}
-                        </div>
-                        {descriptor.profileEditable === true ? (
-                          <CustomSelectIsland
-                            options={(Array.isArray(descriptor.profiles)
-                              ? descriptor.profiles
-                              : []
-                            ).map((entry) => ({
-                              value: String((entry && entry.id) || ""),
-                              label: String((entry && entry.label) || ""),
-                            }))}
-                            value={draft.backendId}
-                            controlClassName="workflow-settings-banner-profile-select"
-                            onValueChange={(value) => {
-                              draft.backendId = String(value || "").trim();
-                              emitDraft({
-                                changedSection: "backend",
-                                changedKey: "backendId",
-                              });
-                            }}
-                          />
-                        ) : descriptor.profileMissing === true ? (
-                          <div class="workflow-settings-error">
-                            {selection.texts.blockedNoProfileText}
-                          </div>
-                        ) : (
-                          <div class="workflow-settings-empty">
-                            {fixedProfileLabel(descriptor)}
-                          </div>
-                        )}
+                    <div class="workflow-settings-banner-left">
+                      <strong class="workflow-settings-banner-title">
+                        {descriptor.workflowLabel ||
+                          selection.selectedWorkflowId}
+                      </strong>
+                      <div class="workflow-settings-meta">
+                        <span class="dash-badge mono">
+                          {`${selection.texts.providerLabelText}: ${descriptor.providerId || ""}`}
+                        </span>
                       </div>
-                    ) : null}
-                    <div class="workflow-settings-meta">
-                      <div>{`${selection.texts.workflowLabelText}: ${descriptor.workflowLabel || ""}`}</div>
-                      <div>{`${selection.texts.providerLabelText}: ${descriptor.providerId || ""}`}</div>
+                      {descriptor.requiresBackendProfile === true ? (
+                        <div class="workflow-settings-banner-profile">
+                          <div class="workflow-settings-banner-profile-label">
+                            {selection.texts.profileLabelText}
+                          </div>
+                          {descriptor.profileEditable === true ? (
+                            <CustomSelectIsland
+                              options={(Array.isArray(descriptor.profiles)
+                                ? descriptor.profiles
+                                : []
+                              ).map((entry) => ({
+                                value: String((entry && entry.id) || ""),
+                                label: String((entry && entry.label) || ""),
+                              }))}
+                              value={draft.backendId}
+                              controlClassName="workflow-settings-banner-profile-select"
+                              onValueChange={(value) => {
+                                draft.backendId = String(value || "").trim();
+                                emitDraft({
+                                  changedSection: "backend",
+                                  changedKey: "backendId",
+                                });
+                              }}
+                            />
+                          ) : descriptor.profileMissing === true ? (
+                            <div class="workflow-settings-error">
+                              {selection.texts.blockedNoProfileText}
+                            </div>
+                          ) : (
+                            <div class="workflow-settings-empty">
+                              {fixedProfileLabel(descriptor)}
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
-                  <div class="workflow-settings-sections-grid">
-                    {descriptor.runtimeCatalogState === "loading" ? (
-                      <div role="status">
-                        {selection.texts.catalogLoadingText}
-                      </div>
-                    ) : null}
-                    {descriptor.runtimeCatalogCacheNotice ? (
-                      <div
-                        class="workflow-settings-cache-notice"
-                        data-cache-state={descriptor.runtimeCatalogCacheState}
-                        role={
-                          descriptor.runtimeCatalogCacheState === "missing"
-                            ? "alert"
-                            : "status"
+                  {descriptor.runtimeCatalogState === "loading" ||
+                  descriptor.runtimeCatalogCacheNotice ||
+                  descriptor.runtimeCatalogError ? (
+                    <div class="workflow-settings-status-strip">
+                      {descriptor.runtimeCatalogState === "loading" ? (
+                        <div role="status">
+                          {selection.texts.catalogLoadingText}
+                        </div>
+                      ) : null}
+                      {descriptor.runtimeCatalogCacheNotice ? (
+                        <div
+                          class="workflow-settings-cache-notice"
+                          data-cache-state={descriptor.runtimeCatalogCacheState}
+                          role={
+                            descriptor.runtimeCatalogCacheState === "missing"
+                              ? "alert"
+                              : "status"
+                          }
+                        >
+                          {descriptor.runtimeCatalogCacheNotice}
+                        </div>
+                      ) : null}
+                      {descriptor.runtimeCatalogError ? (
+                        <div class="workflow-settings-error" role="alert">
+                          {descriptor.runtimeCatalogError}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div class="zs-scroll-region dash-panel-scroll">
+                    <div class="workflow-settings-sections-grid">
+                      <WorkflowSettingsSection
+                        title={selection.texts.workflowParamsTitleText}
+                        emptyText={selection.texts.noWorkflowParamsText}
+                        entries={
+                          Array.isArray(descriptor.workflowSchemaEntries)
+                            ? descriptor.workflowSchemaEntries
+                            : []
                         }
-                      >
-                        {descriptor.runtimeCatalogCacheNotice}
-                      </div>
-                    ) : null}
-                    {descriptor.runtimeCatalogError ? (
-                      <div role="alert">{descriptor.runtimeCatalogError}</div>
-                    ) : null}
-                    {descriptor.providerId === "acp" ? (
-                      <button
-                        type="button"
-                        disabled={descriptor.runtimeCatalogState === "loading"}
-                        onClick={() =>
-                          onAction("workflow-settings-refresh-catalog", {
-                            workflowId: selection.selectedWorkflowId,
-                          })
+                        values={draft.workflowParams}
+                        texts={selection.texts}
+                        changedSection="workflowParams"
+                        fieldPresentation={dashboardFieldPresentation}
+                        onChange={emitDraft}
+                      />
+                      <WorkflowSettingsSection
+                        title={selection.texts.providerOptionsTitleText}
+                        emptyText={selection.texts.noProviderOptionsText}
+                        entries={
+                          Array.isArray(descriptor.providerSchemaEntries)
+                            ? descriptor.providerSchemaEntries
+                            : []
                         }
-                      >
-                        {selection.texts.refreshCatalogText || "Refresh"}
-                      </button>
-                    ) : null}
-                    <WorkflowSettingsSection
-                      title={selection.texts.workflowParamsTitleText}
-                      emptyText={selection.texts.noWorkflowParamsText}
-                      entries={
-                        Array.isArray(descriptor.workflowSchemaEntries)
-                          ? descriptor.workflowSchemaEntries
-                          : []
-                      }
-                      values={draft.workflowParams}
-                      texts={selection.texts}
-                      changedSection="workflowParams"
-                      onChange={emitDraft}
-                    />
-                    <WorkflowSettingsSection
-                      title={selection.texts.providerOptionsTitleText}
-                      emptyText={selection.texts.noProviderOptionsText}
-                      entries={
-                        Array.isArray(descriptor.providerSchemaEntries)
-                          ? descriptor.providerSchemaEntries
-                          : []
-                      }
-                      values={draft.providerOptions}
-                      texts={selection.texts}
-                      changedSection="providerOptions"
-                      onChange={emitDraft}
-                    />
+                        values={draft.providerOptions}
+                        texts={selection.texts}
+                        changedSection="providerOptions"
+                        fieldPresentation={dashboardFieldPresentation}
+                        onChange={emitDraft}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
             ) : null}
-          </>
+          </div>
         )}
       </div>
     );

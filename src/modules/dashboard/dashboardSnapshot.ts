@@ -20,6 +20,7 @@ import { canWorkflowRunWithoutSelection } from "../../workflows/triggerPolicy";
 import {
   compareWorkflowDisplayOrder,
   isCoreWorkflow,
+  localizeWorkflowDisplayText,
   localizeWorkflowLabel,
 } from "../../workflows/localization";
 import { mapAcpSkillRunSummaryToWorkflowTask } from "../acp/skillRun/acpSkillRunTaskProjection";
@@ -576,6 +577,42 @@ export function isAcpBackend(backend: BackendInstance) {
   return String(backend.type || "").trim() === "acp";
 }
 
+function resolveDashboardBackendHealth(
+  backend: BackendInstance,
+  disabled: boolean,
+): "online" | "degraded" | "offline" {
+  if (disabled || backend.enabled === false) {
+    return "offline";
+  }
+  if (isSkillRunnerBackend(backend)) {
+    return isSkillRunnerBackendAvailable(backend.id) ? "online" : "offline";
+  }
+  if (isAcpBackend(backend)) {
+    const status = String(backend.acp?.connectionTest?.status || "").trim();
+    if (status === "failed") {
+      return "degraded";
+    }
+    return "online";
+  }
+  return "online";
+}
+
+function resolveDashboardBackendEndpoint(backend: BackendInstance): string {
+  if (isAcpBackend(backend)) {
+    const command = String(backend.command || "").trim();
+    const args = Array.isArray(backend.args)
+      ? backend.args
+          .map((arg) => String(arg || "").trim())
+          .filter(Boolean)
+          .join(" ")
+      : "";
+    if (command) {
+      return args ? `${command} ${args}` : command;
+    }
+  }
+  return String(backend.baseUrl || "").trim();
+}
+
 export function isAcpSkillRunnerTask(row: {
   backendType?: string;
   requestKind?: string;
@@ -862,9 +899,16 @@ export async function buildHomeWorkflowSummaries(args: {
         candidateBackends,
         resolveDynamicOptions: false,
       });
+      const localizedDescription = localizeWorkflowDisplayText({
+        workflow,
+        key: "description",
+        rawFallback: workflow.manifest.description || "",
+        keyFallback: "",
+      });
       return {
         workflowId: workflow.manifest.id,
         workflowLabel: localizeWorkflowLabel(workflow),
+        ...(localizedDescription ? { description: localizedDescription } : {}),
         providerId: descriptor.providerId,
         configurable: descriptor.hasConfigurableSettings,
         official:
@@ -1374,11 +1418,21 @@ export async function buildDashboardSnapshot(args: {
     getWorkflowProductMigrationStatus().state === "failed",
   );
 
+  const activeCountByBackendId = new Map<string, number>();
+  for (const row of runningRows) {
+    const key = String(row.backendId || "").trim();
+    if (!key) continue;
+    activeCountByBackendId.set(key, (activeCountByBackendId.get(key) || 0) + 1);
+  }
+
   const tabs = [
     {
       key: "home",
       label: labels.home,
       group: "system" as const,
+      ...(runningRows.length > 0
+        ? { badgeCount: runningRows.length, badgeTone: "accent" as const }
+        : {}),
     },
     {
       key: "workflow-options",
@@ -1438,12 +1492,17 @@ export async function buildDashboardSnapshot(args: {
         backendId,
         backendType,
       });
+      const activeCount = activeCountByBackendId.get(backendId) || 0;
+      const health = resolveDashboardBackendHealth(backend, disabled);
       return {
         key: toBackendTabKey(backend.id),
         label: `${backendDisplayName} (${backend.type})`,
+        displayName: backendDisplayName,
         group: "backend" as const,
         backendId: backend.id,
         backendType: backend.type,
+        health,
+        activeCount,
         disabled,
         disabledReason: disabled
           ? resolveBackendUnavailableMessageForDialog({
@@ -1723,10 +1782,21 @@ export async function buildDashboardSnapshot(args: {
     }),
   );
 
+  const selectedBackendDisabled = isBackendReconcileFlagged({
+    backendId: String(selectedBackend.id || "").trim(),
+    backendType: String(selectedBackend.type || "").trim(),
+  });
   const backendView: DashboardSnapshot["backendView"] = {
     backendId: selectedBackend.id,
     backendType: selectedBackend.type,
     backendBaseUrl: selectedBackend.baseUrl,
+    backendEndpoint: resolveDashboardBackendEndpoint(selectedBackend),
+    backendHealth: resolveDashboardBackendHealth(
+      selectedBackend,
+      selectedBackendDisabled,
+    ),
+    activeCount:
+      activeCountByBackendId.get(String(selectedBackend.id || "").trim()) || 0,
     selectedSubview: isSkillRunnerBackend(selectedBackend)
       ? args.state.selectedBackendSubviewById.get(selectedBackend.id) || "runs"
       : undefined,
