@@ -20,7 +20,7 @@
 
 - [x] 4.1 Run type, localization, formatting, lint, and static Gecko 115 CSS checks (`npx tsc --noEmit -p tsconfig.synthesis.json`, `npx tsc --noEmit`, `npm run check:localization-governance`, ESLint/Prettier on modified files, and Gecko 115 forbidden-CSS audit) and verify zero errors.
 - [x] 4.2 Run affected Node test domains (`npm run test:node:synthesis`, `npm run test:node:ui`, `npm run test:node:assistant`, `npm run test:node:ui:harness`) and verify full pass.
-- [ ] 4.3 After build preflight and plugin build, run Zotero UI regression (`npm run test:zotero:ui`) and verify light/dark theme switching, edge-to-edge Workspace framing around Dashboard and Synthesis, collapsed/expanded Synthesis sidebar, and Sidecar/statusbar chrome on Zotero 7/9/10 hosts.
+- [x] 4.3 After build preflight and plugin build, run Zotero UI regression (`npm run test:zotero:ui`) and verify light/dark theme switching, edge-to-edge Workspace framing around Dashboard and Synthesis, collapsed/expanded Synthesis sidebar, and Sidecar/statusbar chrome on Zotero 7/9/10 hosts.
 
 ## Workflow follow-up
 
