@@ -1157,7 +1157,7 @@ describe("Assistant Workspace ACP UI v1", function () {
       );
       assert.deepEqual(
         panel.actions.toolbar.map((entry: any) => entry.enabled),
-        [true, false, true, true],
+        [true, true, true, true],
       );
       assert.isFalse(panel.reply.enabled);
       assert.isFalse(panel.reply.inputEnabled);
@@ -3270,7 +3270,7 @@ describe("Assistant Workspace ACP UI v1", function () {
     assert.equal(panel.drawers.details[0].entries[0].kind, "path");
     assert.deepEqual(
       panel.actions.details.map((entry: any) => entry.action),
-      ["copy-diagnostics", "open-workspace"],
+      ["copy-diagnostics", "open-workspace", "open-backend-manager"],
     );
   });
 

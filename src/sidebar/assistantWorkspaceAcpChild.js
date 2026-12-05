@@ -1765,6 +1765,7 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
     }
     if (action === "set-chat-display-mode") {
       ui.chatDisplayMode = payload.mode === "bubble" ? "bubble" : "plain";
+      renderPanel();
       renderTranscript();
       return;
     }

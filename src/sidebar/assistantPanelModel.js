@@ -717,6 +717,7 @@ function exactWorkspaceDetails(section, labelSource) {
       const fieldId = safeText(entry && entry.fieldId);
       const fieldDefinition = workspaceDetailsFieldLabels[fieldId];
       return {
+        id: fieldId,
         label: fieldDefinition
           ? labelFrom(labelSource, fieldDefinition[0], fieldDefinition[1])
           : fieldId,
@@ -724,13 +725,18 @@ function exactWorkspaceDetails(section, labelSource) {
         kind: safeText(entry.format) || "text",
       };
     });
+  const collapsed = Boolean(section && section.collapsed === true);
   return rows.length
     ? {
+        id: sectionId,
+        kind: sectionId || "metadata",
         title: definition
           ? labelFrom(labelSource, definition[0], definition[1])
           : sectionId,
         entries: rows,
-        collapsed: section && section.collapsed === true,
+        collapsible: collapsed,
+        defaultCollapsed: collapsed,
+        collapsed,
       }
     : null;
 }
@@ -1995,13 +2001,15 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       detailsTitle:
         safeText(detailsState && detailsState.title) ||
         labelFrom(labelSource, "details.title", "Details"),
+      detailsSubtitle: safeText(detailsState && detailsState.subtitle),
       contexts: [],
       sections: drawerSections,
       selectedTaskKey: safeText(owner && owner.ownerKey),
       notice: safeText(navigation && navigation.notice),
       labels: assistantDrawerLabels(labelSource),
       details,
-      detailsLoading: local.detailsDrawerOpen === true && !detailsState,
+      detailsLoading:
+        local.detailsDrawerOpen === true && Boolean(owner) && !detailsState,
       permissionRequest: request
         ? {
             approvalKind: safeText(request.approvalKind),
@@ -2037,15 +2045,31 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
         {
           action: "open-details-drawer",
           label: labelFrom(labelSource, "actions.details", "Details"),
-          enabled: Boolean(owner),
+          enabled: true,
         },
         {
-          action: "open-backend-manager",
-          label: labelFrom(
-            labelSource,
-            "actions.manageBackends",
-            "Manage Backends",
-          ),
+          kind: "view-mode",
+          action: "set-chat-display-mode",
+          label:
+            safeText(sourceLabels.view) ||
+            labelFrom(labelSource, "actions.viewMode", "Conversation view"),
+          value:
+            safeText(local.chatDisplayMode) === "bubble" ? "bubble" : "plain",
+          align: "end",
+          options: [
+            {
+              value: "plain",
+              label:
+                safeText(sourceLabels.plain) ||
+                labelFrom(labelSource, "actions.viewPlain", "Plain"),
+            },
+            {
+              value: "bubble",
+              label:
+                safeText(sourceLabels.bubble) ||
+                labelFrom(labelSource, "actions.viewBubble", "Bubble"),
+            },
+          ],
           enabled: true,
         },
         {
@@ -2091,26 +2115,39 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       details: (detailsState && Array.isArray(detailsState.actions)
         ? detailsState.actions
         : []
-      ).map(function (actionId) {
-        const action =
-          actionId === "copy-id"
-            ? "copy-request-id"
-            : actionId === "open-workspace"
-              ? "open-workspace"
-              : "copy-diagnostics";
-        const labelPath =
-          actionId === "copy-id"
-            ? "actions.copyId"
-            : actionId === "open-workspace"
-              ? "actions.openWorkspace"
-              : "actions.copyDiagnostics";
-        return {
-          action,
-          label: labelFrom(labelSource, labelPath, actionId),
-          enabled: Boolean(owner),
-          payload: {},
-        };
-      }),
+      )
+        .map(function (actionId) {
+          const action =
+            actionId === "copy-id"
+              ? "copy-request-id"
+              : actionId === "open-workspace"
+                ? "open-workspace"
+                : "copy-diagnostics";
+          const labelPath =
+            actionId === "copy-id"
+              ? "actions.copyId"
+              : actionId === "open-workspace"
+                ? "actions.openWorkspace"
+                : "actions.copyDiagnostics";
+          return {
+            action,
+            label: labelFrom(labelSource, labelPath, actionId),
+            enabled: Boolean(owner),
+            payload: {},
+          };
+        })
+        .concat([
+          {
+            action: "open-backend-manager",
+            label: labelFrom(
+              labelSource,
+              "actions.manageBackends",
+              "Manage Backends",
+            ),
+            enabled: true,
+            payload: {},
+          },
+        ]),
     },
   };
 }

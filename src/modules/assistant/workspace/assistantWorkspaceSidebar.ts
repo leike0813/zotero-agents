@@ -1370,7 +1370,7 @@ async function dockAssistantWorkspaceShell(
     );
     return false;
   }
-  if (frame.parentElement !== dock.container) {
+  if (frame.parentNode !== dock.container) {
     dock.container.appendChild(frame);
   }
   const frameWindow = await waitForShellFrameWindow(host);

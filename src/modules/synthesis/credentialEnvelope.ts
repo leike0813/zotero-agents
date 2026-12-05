@@ -67,7 +67,7 @@ function base64ToBytes(input: string) {
   throw new Error("base64 decoder unavailable");
 }
 
-async function deriveKey(salt: Uint8Array) {
+async function deriveKey(salt: Uint8Array<ArrayBuffer>) {
   const crypto = cryptoLike();
   if (!crypto?.subtle || !crypto.getRandomValues) {
     throw new Error("WebCrypto AES-GCM is unavailable");

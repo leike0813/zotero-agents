@@ -29,6 +29,7 @@ import { EmptyStateRegion } from "../../src/sidebar/components/EmptyStateRegion"
 import { AcpModelPicker } from "../../src/sidebar/components/AcpModelPicker";
 import { PopoverMenu } from "../../src/sidebar/components/PopoverMenu";
 import { renderAssistantTranscript } from "../../src/sidebar/assistantTranscriptRenderer.js";
+import { projectAssistantWorkspacePanel } from "../../src/sidebar/assistantPanelModel.js";
 import {
   PanelAction,
   SelectControl,
@@ -829,6 +830,91 @@ describe("Assistant Workspace chrome components", function () {
         mount.querySelector(".assistant-panel-toolbar-group-start"),
       );
       assert.isNull(mount.querySelector(".assistant-panel-toolbar-group-end"));
+    });
+
+    it("groups conversation view-mode with execution display-mode on the right and moves Manage Backends to details", async function () {
+      const projected = projectAssistantWorkspacePanel(
+        {
+          source: "acp-chat",
+          navigation: {
+            selectedOwner: null,
+            selectedGroupId: null,
+            groups: [],
+            entries: [],
+            canCreateOwner: false,
+          },
+          services: { items: [] },
+          selection: {},
+        },
+        {
+          chatDisplayMode: "plain",
+          executionDisplayMode: "live",
+        },
+        {
+          view: "对话视图",
+          plain: "文档流",
+          bubble: "气泡流",
+          assistantPanel: {
+            actions: {
+              sessions: "会话",
+              details: "详情",
+              manageBackends: "管理后端",
+              executionDisplayMode: "执行显示",
+              executionDisplayLive: "实时",
+              executionDisplayBoundary: "按消息",
+              executionDisplaySilent: "静默",
+            },
+          },
+        },
+      );
+      assert.equal(projected.actions.toolbar[0].action, "open-context-drawer");
+      assert.equal(projected.actions.toolbar[1].action, "open-details-drawer");
+      assert.isTrue(
+        projected.actions.toolbar[1].enabled,
+        "details button remains enabled even without a selected owner",
+      );
+      assert.isFalse(
+        projected.actions.toolbar.some(
+          (entry: Record<string, unknown>) =>
+            entry.action === "open-backend-manager",
+        ),
+        "Manage Backends is no longer placed in toolbar actions",
+      );
+      assert.isTrue(
+        projected.actions.details.some(
+          (entry: Record<string, unknown>) =>
+            entry.action === "open-backend-manager" && entry.enabled === true,
+        ),
+        "Manage Backends lives in details drawer actions and stays enabled",
+      );
+
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      renderToolbarRegion(
+        mount,
+        projected.actions.toolbar,
+        (action, payload) => {
+          emitted.push({ action, payload });
+        },
+      );
+      const trigger = mount.querySelector<HTMLButtonElement>(
+        '[data-assistant-toolbar-popover="display"]',
+      )!;
+      assert.isOk(trigger);
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const bubbleRadio =
+        environment.document.body.querySelector<HTMLButtonElement>(
+          '[data-assistant-view-mode="bubble"]',
+        )!;
+      assert.isOk(bubbleRadio);
+      assert.equal(bubbleRadio.getAttribute("role"), "radio");
+      assert.include(bubbleRadio.textContent || "", "气泡流");
+      bubbleRadio.click();
+      assert.deepEqual(emitted, [
+        { action: "set-chat-display-mode", payload: { mode: "bubble" } },
+      ]);
+      render(null, mount as never);
     });
   });
 
@@ -2208,6 +2294,88 @@ describe("Assistant Workspace chrome components", function () {
         assert.strictEqual(node, before[index], `node #${index} rebuilt`);
       });
     });
+
+    it("honors collapsed: true sections and copies path/json fields via delegated handler", async function () {
+      const copied: string[] = [];
+      const origClipboard = Object.getOwnPropertyDescriptor(
+        environment.window.navigator,
+        "clipboard",
+      );
+      Object.defineProperty(environment.window.navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            copied.push(text);
+          },
+        },
+      });
+      try {
+        const mount = environment.document.createElement("div");
+        environment.document.body.appendChild(mount);
+        renderDetailsDrawerRegion(
+          mount,
+          detailsSelection({
+            subtitle: "req-42",
+            details: [
+              {
+                id: "paths",
+                title: "Paths",
+                collapsed: false,
+                entries: [
+                  {
+                    id: "workspace",
+                    label: "Workspace",
+                    value: "/tmp/zotero-run-42",
+                    kind: "path",
+                  },
+                ],
+              },
+              {
+                id: "result-json",
+                title: "Result JSON",
+                collapsed: true,
+                entries: [
+                  {
+                    id: "result-json",
+                    label: "Result JSON",
+                    value: '{"ok":true}',
+                    kind: "json",
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        const collapsedDetails = mount.querySelector<HTMLDetailsElement>(
+          'details[data-assistant-details-kind="metadata"]',
+        );
+        assert.isOk(collapsedDetails);
+        assert.isFalse(collapsedDetails!.open);
+        const copyButtons = mount.querySelectorAll<HTMLButtonElement>(
+          '[data-assistant-details-copy="true"]',
+        );
+        assert.lengthOf(copyButtons, 2);
+        copyButtons[0].click();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.deepEqual(copied, ["/tmp/zotero-run-42"]);
+        assert.equal(
+          copyButtons[0].getAttribute("data-assistant-copy-state"),
+          "copied",
+        );
+      } finally {
+        if (origClipboard) {
+          Object.defineProperty(
+            environment.window.navigator,
+            "clipboard",
+            origClipboard,
+          );
+        } else {
+          delete (
+            environment.window.navigator as unknown as Record<string, unknown>
+          ).clipboard;
+        }
+      }
+    });
   });
 
   describe("ContextDrawerRegion", function () {
@@ -3534,7 +3702,16 @@ describe("Assistant Workspace chrome components", function () {
       const plainThought = container.querySelector(
         '[data-assistant-item-kind="thought"]',
       )!;
-      assert.isFalse(plainThought.classList.contains("is-thought-collapsed"));
+      assert.isTrue(
+        plainThought.classList.contains("is-thought-collapsed"),
+        "plain mode collapses thoughts by default with a single-line tail preview",
+      );
+      assert.include(
+        plainThought.querySelector(
+          ".assistant-transcript-thought-preview-track",
+        )!.textContent || "",
+        "Inspecting citation graph and abstract first.",
+      );
 
       renderMode("bubble");
       assert.lengthOf(
@@ -3560,6 +3737,200 @@ describe("Assistant Workspace chrome components", function () {
         container
           .querySelector('[data-assistant-item-kind="thought"]')!
           .classList.contains("is-thought-collapsed"),
+      );
+    });
+
+    it("keeps collapsed streaming thought preview updated and truncates to the tail window", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      const longPrefix = "A".repeat(320);
+      const streamingThought = {
+        itemId: "thought-stream",
+        itemKind: "thought",
+        status: "streaming",
+        text: `${longPrefix} first tail segment`,
+        createdAt: "2026-07-16T00:00:00.000Z",
+      };
+      renderAssistantTranscript({
+        container,
+        items: [streamingThought],
+        mode: "plain",
+        labels: { thinking: "Thought" },
+      });
+      const row = container.querySelector(
+        '[data-assistant-item-id="thought-stream"]',
+      )!;
+      assert.isTrue(row.classList.contains("is-thought-collapsed"));
+      assert.isTrue(row.classList.contains("is-streaming"));
+      const previewBefore =
+        row.querySelector(".assistant-transcript-thought-preview-track")!
+          .textContent || "";
+      assert.isTrue(previewBefore.startsWith("…"));
+      assert.isTrue(previewBefore.endsWith("first tail segment"));
+
+      renderAssistantTranscript({
+        container,
+        items: [
+          {
+            ...streamingThought,
+            text: `${longPrefix} first tail segment -> newest chunk`,
+          },
+        ],
+        mode: "plain",
+        labels: { thinking: "Thought" },
+      });
+      const previewAfter =
+        row.querySelector(".assistant-transcript-thought-preview-track")!
+          .textContent || "";
+      assert.isTrue(previewAfter.endsWith("newest chunk"));
+    });
+
+    it("measures folded bubble tool groups without misattributing tall message heights", async function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        value: 400,
+      });
+      Object.defineProperty(container, "scrollHeight", {
+        configurable: true,
+        value: 8000,
+      });
+      const bubbleItems = [
+        {
+          itemId: "u-1",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Analyze paper",
+          createdAt: "2026-07-16T00:00:00.000Z",
+        },
+        {
+          itemId: "t-1",
+          itemKind: "tool-call",
+          status: "completed",
+          toolName: "read_file",
+          inputSummary: "a.md",
+          createdAt: "2026-07-16T00:00:01.000Z",
+        },
+        {
+          itemId: "t-2",
+          itemKind: "tool-call",
+          status: "completed",
+          toolName: "read_file",
+          inputSummary: "b.md",
+          createdAt: "2026-07-16T00:00:02.000Z",
+        },
+        {
+          itemId: "t-3",
+          itemKind: "tool-call",
+          status: "completed",
+          toolName: "read_file",
+          inputSummary: "c.md",
+          createdAt: "2026-07-16T00:00:03.000Z",
+        },
+        {
+          itemId: "m-long",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Long detailed synthesis response",
+          createdAt: "2026-07-16T00:00:04.000Z",
+        },
+      ];
+      const page = {
+        ownerKey: "bubble-scroll-owner",
+        pageKey: "bubble-scroll-owner\ntail:80",
+        startCursor: 0,
+        limit: 80,
+        totalVisibleItemCount: bubbleItems.length,
+        previousCursor: null,
+        nextCursor: null,
+        sourceEventSeq: 1,
+        transcriptRevision: 1,
+        items: bubbleItems,
+      };
+      let lastVirtual: {
+        totalHeight: number;
+        positions: Array<{ key: string; height: number; top: number }>;
+      } | null = null;
+      renderAssistantTranscript({
+        container,
+        virtualized: true,
+        ownerKey: page.ownerKey,
+        page,
+        mode: "bubble",
+        variant: "acp-chat",
+        renderMarkdown: (value: string) => value,
+        onRendered: ({ virtual }: { virtual: typeof lastVirtual }) => {
+          lastVirtual = virtual;
+        },
+      });
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          ":scope > .assistant-transcript-row",
+        ),
+      );
+      assert.lengthOf(rows, 3);
+      assert.equal(
+        rows[1].getAttribute("data-assistant-virtual-row-key"),
+        "item:t-1",
+      );
+      assert.equal(
+        rows[2].getAttribute("data-assistant-virtual-row-key"),
+        "item:m-long",
+        "long message keeps its own virtual row key after a folded tool group",
+      );
+      const heightByKey: Record<string, number> = {
+        "item:u-1": 60,
+        "item:t-1": 40,
+        "item:m-long": 6000,
+      };
+      rows.forEach((row) => {
+        const key = row.getAttribute("data-assistant-virtual-row-key") || "";
+        Object.defineProperty(row, "getBoundingClientRect", {
+          configurable: true,
+          value: () => ({ height: heightByKey[key] || 88 }),
+        });
+      });
+      await new Promise<void>((resolve) => {
+        environment.window.requestAnimationFrame(() => {
+          environment.window.requestAnimationFrame(() => resolve());
+        });
+      });
+      container.setAttribute("data-assistant-transcript-stick", "false");
+      container.scrollTop = 2500;
+      renderAssistantTranscript({
+        container,
+        virtualized: true,
+        ownerKey: page.ownerKey,
+        page,
+        mode: "bubble",
+        variant: "acp-chat",
+        renderMarkdown: (value: string) => value,
+        onRendered: ({ virtual }: { virtual: typeof lastVirtual }) => {
+          lastVirtual = virtual;
+        },
+      });
+      await new Promise<void>((resolve) => {
+        environment.window.requestAnimationFrame(() => {
+          environment.window.requestAnimationFrame(() => resolve());
+        });
+      });
+      assert.isOk(lastVirtual);
+      const posByKey = new Map(
+        lastVirtual!.positions.map((pos) => [pos.key, pos]),
+      );
+      assert.equal(posByKey.get("item:u-1")?.height, 60);
+      assert.equal(posByKey.get("item:t-1")?.height, 40);
+      assert.equal(posByKey.get("item:t-2")?.height, 0);
+      assert.equal(posByKey.get("item:t-3")?.height, 0);
+      assert.equal(posByKey.get("item:m-long")?.height, 6000);
+      assert.equal(lastVirtual!.totalHeight, 6100);
+      assert.equal(
+        container.scrollTop,
+        2500,
+        "scrolling partway down a long message is not clamped back up",
       );
     });
 

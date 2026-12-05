@@ -164,8 +164,10 @@ export function permissionDrawerEqualityInput(panel: PanelLike): unknown {
 export function detailsDrawerEqualityInput(panel: PanelLike): unknown {
   const drawers = asRecord(panel?.drawers) || {};
   const actions = asRecord(panel?.actions) || {};
+  const transcriptLabels = panelTranscriptLabels(panel);
   return {
     title: safeText(drawers.detailsTitle),
+    subtitle: safeText(drawers.detailsSubtitle),
     details: Array.isArray(drawers.details) ? drawers.details : [],
     loading: drawers.detailsLoading === true,
     actions: Array.isArray(actions.details) ? actions.details : [],
@@ -174,6 +176,9 @@ export function detailsDrawerEqualityInput(panel: PanelLike): unknown {
       empty: labelOf(panel, "details.empty", "No details."),
       noEntries: labelOf(panel, "details.noEntries", "No entries."),
       title: labelOf(panel, "details.title", "Details"),
+      copy: safeText(transcriptLabels.copy) || "Copy",
+      copied: safeText(transcriptLabels.copied) || "Copied",
+      copyFailed: safeText(transcriptLabels.copyFailed) || "Copy failed",
     },
   };
 }
