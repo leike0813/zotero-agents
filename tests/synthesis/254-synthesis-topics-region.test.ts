@@ -25,6 +25,7 @@ import {
 import type { SynthesisWorkbenchTopicGraphSelection } from "../../src/synthesis/components/TopicGraphPanel";
 import {
   buildTopicRelationReviewQueue,
+  computeTopicGraphScene,
   narrowTopicArtifactRows,
   narrowTopicGraphInspector,
   type SynthesisWorkbenchTopicsText,
@@ -763,7 +764,7 @@ describe("synthesis topics region (src/synthesis/components/TopicsRegion)", func
     assert.equal(legend.length, 4);
   });
 
-  it("dispatches setTopicGraphView for mode, search, and node clicks", async function () {
+  it("dispatches setTopicGraphView for mode, search, and node clicks while staying in hierarchy mode", async function () {
     const { root, dispatched } = renderRegion(
       makeSelection({ viewMode: "graph", graph: makeGraph() }),
     );
@@ -778,15 +779,85 @@ describe("synthesis topics region (src/synthesis/components/TopicsRegion)", func
       (node) => node.querySelector(".topic-node-title")!.textContent === "Beta",
     )!;
     betaNode.click();
+    betaNode.dispatchEvent(
+      new window.MouseEvent("dblclick", { bubbles: true }),
+    );
     await flush();
     assert.deepEqual(dispatched, [
       { action: "setTopicGraphView", payload: { mode: "neighborhood" } },
       { action: "setTopicGraphView", payload: { search: "beta" } },
       {
         action: "setTopicGraphView",
-        payload: { selectedTopicId: "t-b", mode: "neighborhood" },
+        payload: { selectedTopicId: "t-b", mode: "hierarchy" },
+      },
+      {
+        action: "hostCommand",
+        payload: { command: "openTopicArtifact", args: { topicId: "t-b" } },
       },
     ]);
+  });
+
+  it("computes collision-free pixel-space layouts and handles cycles in hierarchy mode", function () {
+    const nodes = Array.from({ length: 8 }, (_, idx) => ({
+      topicId: `t-${idx}`,
+      title: `Topic ${idx}`,
+      paperCount: idx + 1,
+      nodeType: "materialized",
+      isTop: idx === 0,
+      relationStatuses: [],
+    }));
+    const edges = [
+      {
+        sourceTopicId: "t-0",
+        targetTopicId: "t-1",
+        relation: "broader_than",
+        status: "confirmed",
+      },
+      {
+        sourceTopicId: "t-0",
+        targetTopicId: "t-2",
+        relation: "broader_than",
+        status: "confirmed",
+      },
+      {
+        sourceTopicId: "t-1",
+        targetTopicId: "t-3",
+        relation: "broader_than",
+        status: "confirmed",
+      },
+      {
+        sourceTopicId: "t-3",
+        targetTopicId: "t-1",
+        relation: "broader_than",
+        status: "suggested",
+      },
+      {
+        sourceTopicId: "t-1",
+        targetTopicId: "t-2",
+        relation: "related_to",
+        status: "confirmed",
+      },
+    ];
+    const scene = computeTopicGraphScene({
+      mode: "hierarchy",
+      nodes,
+      edges,
+      inspector: null,
+    });
+    assert.equal(scene.entries.length, 8);
+    assert.equal(scene.edges.length, 5);
+    for (let i = 0; i < scene.entries.length; i += 1) {
+      for (let j = i + 1; j < scene.entries.length; j += 1) {
+        const a = scene.entries[i];
+        const b = scene.entries[j];
+        const overlapX = Math.abs(a.x - b.x) < (a.width + b.width) / 2;
+        const overlapY = Math.abs(a.y - b.y) < (a.height + b.height) / 2;
+        assert.isFalse(
+          overlapX && overlapY,
+          `nodes ${a.node.topicId} and ${b.node.topicId} must not overlap`,
+        );
+      }
+    }
   });
 
   it("keeps the unplaced mode when clicking a node in unplaced view", async function () {

@@ -84,10 +84,23 @@ const SORT_OPTIONS: ReadonlyArray<SynthesisWorkbenchTopicsSelection["sort"]> = [
 const VIEW_MODES: ReadonlyArray<{
   mode: SynthesisWorkbenchTopicsSelection["viewMode"];
   labelKey: SynthesisWorkbenchMessageKey;
+  iconClass: string;
 }> = [
-  { mode: "graph", labelKey: "synthesis-view-graph" },
-  { mode: "list", labelKey: "synthesis-view-list" },
-  { mode: "grid", labelKey: "synthesis-view-grid" },
+  {
+    mode: "graph",
+    labelKey: "synthesis-view-graph",
+    iconClass: "zs-icon-hub",
+  },
+  {
+    mode: "list",
+    labelKey: "synthesis-view-list",
+    iconClass: "zs-icon-format-list-bulleted",
+  },
+  {
+    mode: "grid",
+    labelKey: "synthesis-view-grid",
+    iconClass: "zs-icon-dashboard",
+  },
 ];
 
 type RegionBodyProps = {
@@ -202,8 +215,11 @@ function TopicCard(props: {
           {definition || t("synthesis-topic-no-definition")}
         </p>
         {!row.lifecycle ? (
-          <div class="topic-meter">
-            <span style={{ width: `${row.sourceMaterialsPercent}%` }} />
+          <div class="topic-meter-row">
+            <div class="topic-meter">
+              <span style={{ width: `${row.sourceMaterialsPercent}%` }} />
+            </div>
+            <span class="topic-meter-pct">{`${row.sourceMaterialsPercent}%`}</span>
           </div>
         ) : null}
         <div class="topic-card-meta">
@@ -363,7 +379,7 @@ function TopicsTable(props: RegionBodyProps) {
   }
   return (
     <div
-      class="table-wrap topics-table-wrap zs-scroll-region"
+      class="table-wrap topics-table-wrap syn-table-frame zs-scroll-region"
       ref={windowed.scrollRef}
       onScroll={(event) => windowed.onScroll(event)}
       onFocusIn={(event) => windowed.onFocusIn(event)}
@@ -566,6 +582,10 @@ export const TopicsRegion = memo(
                     })
                   }
                 >
+                  <span
+                    class={`zs-icon zs-icon-sm ${view.iconClass}`}
+                    aria-hidden="true"
+                  />
                   {t(view.labelKey)}
                 </button>
               ))}

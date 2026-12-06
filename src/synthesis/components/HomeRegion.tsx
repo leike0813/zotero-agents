@@ -592,7 +592,7 @@ function InsightCard(props: {
   value: number;
   detail: string;
   targetTab: "registry" | "artifacts" | "graph" | "reviews";
-  tone?: "warn";
+  tone?: "accent" | "warn" | "ok";
   onAction: SynthesisWorkbenchHomeAction;
 }) {
   return (
@@ -608,7 +608,13 @@ function InsightCard(props: {
       data-target-tab={props.targetTab}
       onClick={() => props.onAction("selectTab", { tab: props.targetTab })}
     >
-      <span class="insight-label">{props.label}</span>
+      <span class="insight-label">
+        <span>{props.label}</span>
+        <span
+          class="zs-icon zs-icon-sm zs-icon-chevron-right insight-chevron"
+          aria-hidden="true"
+        />
+      </span>
       <strong class="insight-value">{String(props.value)}</strong>
       <span class="insight-detail">{props.detail}</span>
     </button>
@@ -685,18 +691,26 @@ function SyncConflictPanel(props: {
       onAction={props.onAction}
     />
   );
-  const details: Array<[string, string, boolean]> = [
-    [t("synthesis-field-reason"), asset.reason || "both_changed", false],
-    ["base", asset.baseHash || "-", true],
-    ["local", asset.localHash || "-", true],
-    ["remote", asset.remoteHash || "-", true],
-    [t("synthesis-field-queue-state"), sync.queueState, false],
+  const details: Array<
+    [string, string, boolean, "accent" | "warn" | undefined]
+  > = [
+    [
+      t("synthesis-field-reason"),
+      asset.reason || "both_changed",
+      false,
+      undefined,
+    ],
+    ["base", asset.baseHash || "-", true, undefined],
+    ["local", asset.localHash || "-", true, "accent"],
+    ["remote", asset.remoteHash || "-", true, "warn"],
+    [t("synthesis-field-queue-state"), sync.queueState, false, undefined],
     [
       t("synthesis-field-remote"),
       sync.baseUrl || t("synthesis-field-not-configured"),
       true,
+      undefined,
     ],
-    [t("synthesis-field-remote-path"), sync.remotePath || "-", true],
+    [t("synthesis-field-remote-path"), sync.remotePath || "-", true, undefined],
   ];
   return (
     <section class="review-panel review-panel-enter sync-review-panel">
@@ -720,11 +734,15 @@ function SyncConflictPanel(props: {
           {t("synthesis-sync-conflict-body-webdav")}
         </p>
         <div class="review-card-details review-card-metadata">
-          {details.map(([label, value, mono]) => (
+          {details.map(([label, value, mono, tone]) => (
             <div class="detail-row" key={label}>
               <span class="muted">{label}</span>
               <strong
-                class={mono ? "detail-value-mono" : undefined}
+                class={
+                  [mono ? "detail-value-mono" : "", tone ? `tone-${tone}` : ""]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 title={mono ? value : undefined}
               >
                 {value}
@@ -867,6 +885,7 @@ function SyncPanel(props: RegionProps) {
           {conflicted ? (
             <button
               type="button"
+              class="danger"
               ref={triggerRef}
               onClick={() => setReviewOpen(true)}
             >
@@ -894,7 +913,17 @@ function SyncPanel(props: RegionProps) {
               <h2 id="home-conflict-title">
                 {t("synthesis-sync-conflict-title")}
               </h2>
-              <button type="button" onClick={closeReview} autoFocus>
+              <button
+                type="button"
+                class="ghost"
+                aria-label={t("synthesis-action-close")}
+                onClick={closeReview}
+                autoFocus
+              >
+                <span
+                  class="zs-icon zs-icon-sm zs-icon-close"
+                  aria-hidden="true"
+                />
                 {t("synthesis-action-close")}
               </button>
             </div>
@@ -953,8 +982,11 @@ function TopicCard(props: {
       <p class="topic-card-summary" title={definition || undefined}>
         {definition || t("synthesis-topic-no-definition")}
       </p>
-      <div class="topic-meter">
-        <span style={{ width: `${row.sourceMaterialsPercent}%` }} />
+      <div class="topic-meter-row">
+        <div class="topic-meter">
+          <span style={{ width: `${row.sourceMaterialsPercent}%` }} />
+        </div>
+        <span class="topic-meter-pct">{`${row.sourceMaterialsPercent}%`}</span>
       </div>
       <div class="topic-card-meta">
         <span>
@@ -993,6 +1025,7 @@ export const HomeRegion = memo(
                 value={insights.topicCount}
                 detail={t("synthesis-home-generated-artifacts")}
                 targetTab="artifacts"
+                tone="accent"
                 onAction={onAction}
               />
               <InsightCard
@@ -1014,7 +1047,7 @@ export const HomeRegion = memo(
                   topicGraph: insights.reviewTopicGraphCount,
                 })}
                 targetTab="reviews"
-                tone={insights.reviewOpenCount > 0 ? "warn" : undefined}
+                tone={insights.reviewOpenCount > 0 ? "warn" : "ok"}
                 onAction={onAction}
               />
             </div>
@@ -1048,7 +1081,7 @@ export const HomeRegion = memo(
               <h2>{t("synthesis-home-top-topics")}</h2>
               <button
                 type="button"
-                class=""
+                class="ghost"
                 onClick={() => onAction("selectTab", { tab: "artifacts" })}
               >
                 {t("synthesis-action-view-all")}

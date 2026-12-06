@@ -574,6 +574,23 @@ export const ConceptsRegion = memo(function ConceptsRegion(
     setSelectedIds(checked ? new Set(visibleIds) : new Set());
   };
 
+  const renderStatusLine = () => (
+    <div
+      class={`details concepts-status-strip${selection.projectionStale ? " is-stale" : ""}`}
+    >
+      <span class={`badge ${selection.projectionStale ? "warn" : "ok"}`}>
+        {t(
+          selection.projectionStale
+            ? "synthesis-concepts-cache-stale"
+            : "synthesis-concepts-cache-ready",
+        )}
+      </span>
+      <span class="muted">
+        {t("synthesis-concepts-count", { count: selection.rowCount })}
+      </span>
+    </div>
+  );
+
   const renderFilters = () => (
     <div class="panel-header panel-toolbar zs-panel-header concepts-panel-header">
       <div class="filters concepts-filters">
@@ -624,7 +641,9 @@ export const ConceptsRegion = memo(function ConceptsRegion(
         </select>
         <button
           type="button"
-          class={`syn-filter-pill concepts-overlay-toggle${selection.overlayEnabled ? " active" : ""}`}
+          role="switch"
+          class={`syn-switch concepts-overlay-toggle${selection.overlayEnabled ? " active" : ""}`}
+          aria-checked={selection.overlayEnabled ? "true" : "false"}
           aria-pressed={selection.overlayEnabled ? "true" : "false"}
           onClick={() =>
             onAction("setConceptOverlay", {
@@ -632,12 +651,16 @@ export const ConceptsRegion = memo(function ConceptsRegion(
             })
           }
         >
-          {t(
-            selection.overlayEnabled
-              ? "synthesis-concepts-overlay-on"
-              : "synthesis-concepts-overlay-off",
-          )}
+          <span class="syn-switch-track" aria-hidden="true" />
+          <span>
+            {t(
+              selection.overlayEnabled
+                ? "synthesis-concepts-overlay-on"
+                : "synthesis-concepts-overlay-off",
+            )}
+          </span>
         </button>
+        {renderStatusLine()}
         <HostCommandButton
           label={t("synthesis-action-audit-concept-aliases")}
           pendingKeys={selection.pendingOperationKeys}
@@ -646,23 +669,6 @@ export const ConceptsRegion = memo(function ConceptsRegion(
           command="auditConceptAliases"
         />
       </div>
-    </div>
-  );
-
-  const renderStatusLine = () => (
-    <div
-      class={`details concepts-status-strip${selection.projectionStale ? " is-stale" : ""}`}
-    >
-      <span class={`badge ${selection.projectionStale ? "warn" : "ok"}`}>
-        {t(
-          selection.projectionStale
-            ? "synthesis-concepts-cache-stale"
-            : "synthesis-concepts-cache-ready",
-        )}
-      </span>
-      <span class="muted">
-        {t("synthesis-concepts-count", { count: selection.rowCount })}
-      </span>
     </div>
   );
 
@@ -723,7 +729,7 @@ export const ConceptsRegion = memo(function ConceptsRegion(
       );
     }
     return (
-      <div class="table-wrap concept-table-wrap zs-scroll-region">
+      <div class="table-wrap concept-table-wrap syn-table-frame zs-scroll-region">
         <table class="concept-table syn-table">
           <thead>
             <tr>
@@ -1039,7 +1045,6 @@ export const ConceptsRegion = memo(function ConceptsRegion(
       data-region-content="synthesis-concepts"
     >
       {renderFilters()}
-      {renderStatusLine()}
       {renderBulkBar()}
       {renderTable()}
       {renderReviewPanel()}
