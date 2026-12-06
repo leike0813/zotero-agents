@@ -474,6 +474,16 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     const { root } = renderPanelIntoRoot(projectHosted(makeSnapshot()));
     const shell = root.querySelector('[data-role="synthesis-shell"]');
     assert.ok(shell, "shell container exists");
+    const brandIcon = shell!.querySelector<HTMLImageElement>(
+      ".zs-sidebar-header .zs-sidebar-brand-icon",
+    );
+    assert.ok(brandIcon, "synthesis sidebar renders the plugin brand icon");
+    assert.equal(brandIcon!.getAttribute("src"), "../icons/favicon.png");
+    const brandTitle = shell!.querySelector(
+      ".zs-sidebar-header .zs-sidebar-brand-title",
+    )?.textContent;
+    assert.equal(brandTitle, "Synthesis Workbench");
+    assert.notInclude(brandTitle || "", "Library");
     const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
     assert.equal(buttons.length, 8);
     const tabs = Array.from(buttons).map((button) =>

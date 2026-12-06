@@ -518,7 +518,7 @@ function resolveSynthesisPageUrl() {
   if (!addonRef) {
     return "about:blank";
   }
-  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261206-synthesis-graph-v3`;
+  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261206-sidebar-brand-v1`;
 }
 
 function resolveWorkflowHostWindow(argsWindow?: _ZoteroTypes.MainWindow) {

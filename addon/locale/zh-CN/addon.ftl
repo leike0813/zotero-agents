@@ -82,7 +82,7 @@ workspace-shell-open-sidebar = 打开侧边栏
 workspace-shell-close-sidebar = 关闭侧边栏
 menu-workflow-no-selection = 未选择条目
 menu-workflow-no-valid-input = 无合法输入
-task-dashboard-title = 任务 Dashboard
+task-dashboard-title = 任务看板
 task-dashboard-close = 关闭
 task-dashboard-column-task = 任务名称
 task-dashboard-column-workflow = Workflow
@@ -911,7 +911,7 @@ assistant-panel-usage-no-data = 暂无用量数据
 assistant-panel-usage-tokens = tokens
 
 # Synthesis Workbench
-synthesis-page-title = Synthesis 工作台
+synthesis-page-title = 综合工作台
 synthesis-loading-title = 正在加载 Synthesis 工作台
 synthesis-loading-subtitle = 正在准备 Zotero 桥接与文库状态...
 synthesis-surface-loading-title = 正在加载 %surface%

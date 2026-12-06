@@ -529,6 +529,16 @@ describe("dashboard chrome scaffold (src/dashboard)", function () {
       projectDashboardPanel(snapshot, idleUi()),
     );
     const tabbar = root.querySelector('[data-role="dashboard-tabbar"]')!;
+    const brandIcon = tabbar.querySelector<HTMLImageElement>(
+      ".zs-sidebar-header .zs-sidebar-brand-icon",
+    );
+    assert.ok(brandIcon, "sidebar renders the plugin brand icon");
+    assert.equal(brandIcon!.getAttribute("src"), "../icons/favicon.png");
+    assert.equal(
+      tabbar.querySelector(".zs-sidebar-header .zs-sidebar-brand-title")
+        ?.textContent,
+      snapshot.title,
+    );
     assert.equal(
       tabbar.querySelectorAll('[data-tab-group="system"] .tab-btn').length,
       2,

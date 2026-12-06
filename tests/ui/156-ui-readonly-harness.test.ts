@@ -1627,7 +1627,7 @@ describe("UI readonly harness", function () {
 
     const zh = buildHarnessSynthesisI18nEnvelope("zh-CN");
     assert.equal(zh.locale, "zh-CN");
-    assert.equal(zh.messages["synthesis-page-title"], "Synthesis 工作台");
+    assert.equal(zh.messages["synthesis-page-title"], "综合工作台");
     assert.equal(zh.messages["synthesis-action-clear"], "清除");
 
     const es = buildHarnessSynthesisI18nEnvelope("es-ES");
