@@ -3284,6 +3284,7 @@ body.retrieval-workbench-open {
 .topic-graph-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(290px, 348px);
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
   flex: 1 1 auto;
   min-height: 0;
@@ -3734,15 +3735,14 @@ body.retrieval-workbench-open {
 }
 
 .review-panel.topic-review-panel {
-  flex: 0 1 auto;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 0;
   padding: 10px;
-  border: 1px solid var(--syn-border-soft);
+  border: 1px solid var(--syn-accent-border);
   border-radius: var(--zs-radius-md);
-  background: var(--syn-surface-warm);
+  background: var(--syn-canvas);
 }
 
 .review-panel.topic-review-panel .inline-review-header {
@@ -3768,11 +3768,7 @@ body.retrieval-workbench-open {
 }
 
 .topic-review-panel .topic-relation-review-card {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: 300px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  flex: none;
   border: 1px solid var(--syn-border-soft);
   border-radius: var(--zs-radius-sm);
   background: var(--syn-surface);

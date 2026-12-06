@@ -1004,7 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_promotes_shared_external_node_without_a_year() {
+    fn layout_promotes_cached_nodes_with_unnormalized_metadata() {
         let root = root();
         let apps = applications(&root, Arc::new(FakeHost::new(Vec::new())));
         let graph_hash = format!("sha256:{}", "a".repeat(64));
@@ -1044,9 +1044,14 @@ mod tests {
                             ..CitationGraphApplicationStateRecord::default()
                         },
                         nodes: vec![
-                            node("1:AAAA1111", true, "Paper A", "2024"),
-                            node("1:BBBB2222", true, "Paper B", "2025"),
-                            node("external:shared", false, " Shared external ", ""),
+                            node("1:AAAA1111", true, "Paper A\r\nSubtitle", "2024"),
+                            node(
+                                "1:BBBB2222",
+                                true,
+                                &format!("{} continuation", "x".repeat(499)),
+                                &format!("2025 {}", "x".repeat(64)),
+                            ),
+                            node("external:shared", false, "\t\u{7f}", "\u{0}\n"),
                         ],
                         edges: vec![
                             edge("edge:a-shared", "1:AAAA1111"),
