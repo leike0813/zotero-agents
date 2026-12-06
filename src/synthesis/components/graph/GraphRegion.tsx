@@ -538,7 +538,7 @@ function GraphWindowProgress(props: {
 }) {
   const { view, t, onAction } = props;
   const windowState = view.window;
-  if (!windowState) return null;
+  if (!windowState || windowState.status === "complete") return null;
   return (
     <div class="graph-window-progress" data-status={windowState.status}>
       <p class="muted graph-window-progress-label">
@@ -938,7 +938,7 @@ function GraphSelectionDrawer(props: {
   if (!selection.view.selectedElement) return null;
   return (
     <aside
-      class={`panel details graph-selection-drawer${
+      class={`panel graph-selection-drawer${
         selection.standaloneGraphOnly ? " graph-selection-drawer-compact" : ""
       }`}
       tabIndex={0}
@@ -1225,7 +1225,7 @@ export const GraphRegion = memo(
       onAction("setFilters", { graph: { search: "" } });
     };
 
-    const [controlsExpanded, setControlsExpanded] = useState(true);
+    const [controlsExpanded, setControlsExpanded] = useState(false);
 
     const hasCoords = hasUsableGraphCoordinates(view);
     const drawable = Boolean(
@@ -1242,132 +1242,151 @@ export const GraphRegion = memo(
           ? t("synthesis-graph-scope-topic", { topic: view.selectedTopicTitle })
           : t("synthesis-graph-scope-all");
 
-    const hasSelection = Boolean(view.selectedElement);
+    const showBackToTopic = Boolean(
+      !selection.standaloneExport &&
+      selection.returnTopicId &&
+      view.filters.topicId === selection.returnTopicId,
+    );
 
     return (
       <div
         class={`graph-shell${
           selection.standaloneGraphOnly ? " graph-shell-standalone-only" : ""
-        }${hasSelection ? " has-selection" : ""}`}
+        }`}
         data-region-content="synthesis-graph"
       >
-        {!selection.standaloneGraphOnly ? (
-          <aside
-            class={`graph-control-bar graph-control-drawer${
-              controlsExpanded ? " is-expanded" : " is-compact"
-            }`}
-            aria-label={t("synthesis-graph-controls")}
-          >
-            <div class="graph-control-bar-head">
-              {!selection.standaloneExport &&
-              selection.returnTopicId &&
-              view.filters.topicId === selection.returnTopicId ? (
-                <button
-                  type="button"
-                  class="zs-back-link graph-back-link"
-                  onClick={() =>
-                    onAction("backToTopicDetail", {
-                      topicId: selection.returnTopicId,
-                    })
-                  }
-                >
-                  <span
-                    class="zs-icon zs-icon-sm zs-icon-arrow-back"
-                    aria-hidden="true"
-                  />
-                  <span>{t("synthesis-action-back-to-topic-details")}</span>
-                </button>
-              ) : null}
-              <div class="graph-control-bar-meta">
-                <p class="muted graph-shown-count">
-                  {t("synthesis-graph-shown-count", {
-                    nodes: view.visibleNodes.length,
-                    edges: view.visibleEdges.length,
-                  })}
-                </p>
-                <p class="muted graph-node-counts">
-                  {t("synthesis-graph-node-counts", {
-                    library: view.diagnostics.libraryNodeCount,
-                    shared: view.diagnostics.sharedExternalCount,
-                    singleSourceHidden:
-                      view.diagnostics.hoverOnlyExternalCount ||
-                      view.hoverOnlyNodes.length ||
-                      0,
-                  })}
-                </p>
-              </div>
-              <button
-                type="button"
-                class="ghost graph-control-toggle"
-                aria-expanded={controlsExpanded ? "true" : "false"}
-                onClick={() => setControlsExpanded((prev) => !prev)}
-              >
-                <span
-                  class="zs-icon zs-icon-sm zs-icon-tune"
-                  aria-hidden="true"
-                />
-                <span class="graph-control-title">
-                  {t("synthesis-graph-controls")}
-                </span>
-              </button>
-            </div>
-            <div
-              class={`graph-control-bar-body details${
-                controlsExpanded ? "" : " is-collapsed"
-              }`}
-              data-synthesis-scroll-key="graph.controls"
-            >
-              {selection.standaloneExport ? (
-                <StandaloneGraphControls
-                  view={view}
-                  t={t}
-                  onAction={onAction}
-                />
-              ) : (
-                <HostedGraphControls
-                  view={view}
-                  t={t}
-                  onAction={onAction}
-                  searchDraft={searchDraft}
-                  onSearchDraftChange={setSearchDraft}
-                  onSearchSubmit={submitSearch}
-                  onSearchClear={clearSearch}
-                />
-              )}
-              <GraphWindowProgress view={view} t={t} onAction={onAction} />
-            </div>
-          </aside>
-        ) : null}
         {selection.standaloneGraphOnly ? (
           <GraphLegend t={t} horizontal showCurrentPaper />
         ) : null}
-        <div class="graph-workspace-body">
-          <div class="graph-stage">
-            <GraphSigmaStage
-              view={view}
-              drawable={drawable}
-              active={active}
-              searchQuery={committedQuery}
-              focusNodeId={selection.focusNodeId}
-              scopeLabel={scopeLabel}
-              zoomAriaLabel={t("synthesis-graph-zoom")}
-              vendors={props.vendors}
-              t={t}
-              onAction={onAction}
-            />
-            <GraphStageOverlays
-              selection={selection}
-              t={t}
-              onAction={onAction}
-              drawable={drawable}
-            />
-          </div>
-          <GraphSelectionDrawer
-            selection={selection}
+        <div class="graph-stage">
+          <GraphSigmaStage
+            view={view}
+            drawable={drawable}
+            active={active}
+            searchQuery={committedQuery}
+            focusNodeId={selection.focusNodeId}
+            scopeLabel={scopeLabel}
+            zoomAriaLabel={t("synthesis-graph-zoom")}
+            vendors={props.vendors}
             t={t}
             onAction={onAction}
           />
+          <GraphStageOverlays
+            selection={selection}
+            t={t}
+            onAction={onAction}
+            drawable={drawable}
+          />
+          {!selection.standaloneGraphOnly ? (
+            <GraphWindowProgress view={view} t={t} onAction={onAction} />
+          ) : null}
         </div>
+        {!selection.standaloneGraphOnly ? (
+          <div class="graph-top-left-overlay">
+            {showBackToTopic ? (
+              <button
+                type="button"
+                class="zs-back-link graph-back-link"
+                onClick={() =>
+                  onAction("backToTopicDetail", {
+                    topicId: selection.returnTopicId,
+                  })
+                }
+              >
+                <span
+                  class="zs-icon zs-icon-sm zs-icon-arrow-back"
+                  aria-hidden="true"
+                />
+                <span>{t("synthesis-action-back-to-topic-details")}</span>
+              </button>
+            ) : null}
+            <aside
+              class={`panel graph-control-drawer${
+                controlsExpanded ? " is-expanded" : " is-compact"
+              }`}
+              aria-label={t("synthesis-graph-controls")}
+              onKeyDown={(event) => {
+                if (
+                  controlsExpanded &&
+                  (event as KeyboardEvent).key === "Escape"
+                ) {
+                  event.preventDefault();
+                  setControlsExpanded(false);
+                }
+              }}
+            >
+              <div class="panel-header graph-control-header">
+                <button
+                  type="button"
+                  class="ghost graph-control-toggle"
+                  aria-expanded={controlsExpanded ? "true" : "false"}
+                  onClick={() => setControlsExpanded((prev) => !prev)}
+                >
+                  <span class="graph-control-icon" aria-hidden="true">
+                    <span class="zs-icon zs-icon-sm zs-icon-tune" />
+                  </span>
+                  <span class="graph-control-title">
+                    {t("synthesis-graph-controls")}
+                  </span>
+                </button>
+                {controlsExpanded ? (
+                  <button
+                    type="button"
+                    class="ghost zs-icon-btn graph-control-close"
+                    aria-label={t("synthesis-action-close")}
+                    title={t("synthesis-action-close")}
+                    onClick={() => setControlsExpanded(false)}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ) : null}
+              </div>
+              <div
+                class={`details graph-control-body${
+                  controlsExpanded ? "" : " is-collapsed"
+                }`}
+                data-synthesis-scroll-key="graph.controls"
+              >
+                {selection.standaloneExport ? (
+                  <StandaloneGraphControls
+                    view={view}
+                    t={t}
+                    onAction={onAction}
+                  />
+                ) : (
+                  <HostedGraphControls
+                    view={view}
+                    t={t}
+                    onAction={onAction}
+                    searchDraft={searchDraft}
+                    onSearchDraftChange={setSearchDraft}
+                    onSearchSubmit={submitSearch}
+                    onSearchClear={clearSearch}
+                  />
+                )}
+                <div class="graph-control-summary">
+                  <p class="muted graph-shown-count">
+                    {t("synthesis-graph-shown-count", {
+                      nodes: view.visibleNodes.length,
+                      edges: view.visibleEdges.length,
+                    })}
+                  </p>
+                  <p class="muted graph-node-counts">
+                    {t("synthesis-graph-node-counts", {
+                      library: view.diagnostics.libraryNodeCount,
+                      shared: view.diagnostics.sharedExternalCount,
+                      singleSourceHidden:
+                        view.diagnostics.hoverOnlyExternalCount ||
+                        view.hoverOnlyNodes.length ||
+                        0,
+                    })}
+                  </p>
+                </div>
+              </div>
+            </aside>
+          </div>
+        ) : null}
+        <GraphSelectionDrawer selection={selection} t={t} onAction={onAction} />
       </div>
     );
   },

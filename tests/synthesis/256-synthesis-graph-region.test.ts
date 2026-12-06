@@ -414,7 +414,7 @@ describe("synthesis graph region (src/synthesis/components/graph)", function () 
     return { container, actions };
   }
 
-  it("renders the graph shell: stage, sigma island, zoom overlay, legend, control drawer", function () {
+  it("renders the graph shell: stage, sigma island, zoom overlay, legend, control drawer", async function () {
     const { container } = renderRegion(makeSelection());
     assert.ok(container.querySelector(".graph-shell"), "graph shell exists");
     assert.ok(container.querySelector(".graph-stage"), "graph stage exists");
@@ -441,6 +441,18 @@ describe("synthesis graph region (src/synthesis/components/graph)", function () 
     );
     const drawer = container.querySelector(".graph-control-drawer");
     assert.ok(drawer, "control drawer exists");
+    assert.isTrue(
+      drawer!.classList.contains("is-compact"),
+      "control drawer starts collapsed over the stage",
+    );
+    const toggle = drawer!.querySelector<HTMLButtonElement>(
+      ".graph-control-toggle",
+    );
+    assert.equal(toggle?.getAttribute("aria-expanded"), "false");
+    toggle!.click();
+    await flushPreact();
+    assert.isTrue(drawer!.classList.contains("is-expanded"));
+    assert.equal(toggle?.getAttribute("aria-expanded"), "true");
     assert.ok(
       drawer!.querySelector('input[data-synthesis-control-key="graph.search"]'),
       "search input carries the control key",
@@ -449,6 +461,10 @@ describe("synthesis graph region (src/synthesis/components/graph)", function () 
     assert.equal(
       shown?.textContent,
       t("synthesis-graph-shown-count", { nodes: 2, edges: 1 }),
+    );
+    assert.isNull(
+      container.querySelector(".graph-window-progress"),
+      "completed window does not duplicate shown node/edge counts",
     );
     assert.isNull(
       container.querySelector(".graph-selection-drawer"),

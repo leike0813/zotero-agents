@@ -5640,32 +5640,16 @@ table.syn-table tbody tr:hover {
 
 .graph-shell {
   position: relative;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
+  display: block;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
 .graph-shell.graph-shell-standalone-only {
-  gap: 0;
-}
-
-.graph-workspace-body {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-
-.graph-shell.has-selection:not(.graph-shell-standalone-only)
-  .graph-workspace-body {
-  grid-template-columns: minmax(0, 1fr) minmax(290px, 348px);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0;
 }
 
 .graph-stage {
@@ -5869,7 +5853,7 @@ table.syn-table tbody tr:hover {
 
 .graph-layout-banner {
   position: absolute;
-  inset-block-start: 12px;
+  inset-block-start: 56px;
   inset-inline-start: 12px;
   z-index: 2;
   display: flex;
@@ -5944,28 +5928,30 @@ table.syn-table tbody tr:hover {
 }
 
 .graph-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px 14px;
+  display: grid;
+  gap: 10px;
   min-width: 0;
 }
 
 .graph-control-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  gap: 6px;
   min-width: 0;
-  padding: 0;
-  border: 0;
+  padding-block-end: 10px;
+  border-bottom: 1px solid var(--syn-border-soft);
+}
+
+.graph-control-group:last-child {
+  padding-block-end: 0;
+  border-bottom: 0;
 }
 
 .graph-control-group-label {
   color: var(--zs-muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  line-height: 1.2;
+  line-height: 1.25;
   text-transform: uppercase;
 }
 
@@ -5978,36 +5964,43 @@ table.syn-table tbody tr:hover {
 }
 
 .graph-layout-segmented {
-  width: auto;
+  width: 100%;
 }
 
 .graph-layout-segmented button {
-  flex: 0 0 auto;
+  flex: 1 1 0;
   min-width: 0;
-  min-height: 24px;
-  padding: 0 9px;
+  min-height: 26px;
+  padding: 0 8px;
 }
 
 .graph-window-progress {
+  position: absolute;
+  inset-block-end: 14px;
+  inset-inline-start: 50%;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px 10px;
-  margin-top: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--syn-border-soft);
-  border-radius: var(--zs-radius-sm);
-  background: var(--syn-surface-warm);
+  max-width: min(480px, calc(100% - 240px));
+  padding: 6px 12px;
+  border: 1px solid var(--syn-border);
+  border-radius: var(--syn-radius-card);
+  background: var(--syn-surface-elev);
+  box-shadow: var(--zs-shadow-subtle);
+  transform: translateX(-50%);
 }
 
 .graph-window-progress[data-status="failed"] {
   border-color: var(--syn-danger-border);
-  background: var(--syn-danger-soft);
+  background: var(--syn-surface-elev);
 }
 
 .graph-window-progress[data-status="paused"] {
   border-color: var(--syn-warning-border);
-  background: var(--syn-warning-soft);
+  background: var(--syn-surface-elev);
 }
 
 .graph-window-progress-label {
@@ -6017,13 +6010,21 @@ table.syn-table tbody tr:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.graph-control-summary {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--syn-border-soft);
+}
+
 .graph-shown-count,
 .graph-node-counts {
   margin: 0;
   font-family: var(--zs-font-mono);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.4;
 }
 
 .graph-neighborhood-actions {
@@ -6042,103 +6043,149 @@ table.syn-table tbody tr:hover {
 .graph-control-row input[type="text"],
 .graph-control-row input:not([type]),
 .graph-control-row select {
-  flex: 0 1 168px;
-  min-width: 120px;
+  flex: 1 1 130px;
+  min-width: 0;
   min-height: 28px;
   font-size: 12px;
 }
 
-/* Persistent compact top control bar replacing legacy hover-expanding box */
-.graph-control-bar,
-.graph-control-drawer {
-  position: static;
-  z-index: 2;
+/* Click-to-toggle floating control drawer over the top-left of the graph canvas */
+.graph-top-left-overlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  bottom: 12px;
+  z-index: 4;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  height: auto;
-  max-width: none;
-  max-height: none;
-  overflow: visible;
-  padding: 8px 12px;
-  border: 1px solid var(--syn-border-soft);
-  border-radius: var(--syn-radius-card);
-  background: var(--syn-surface);
-  box-shadow: none;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
 }
 
-.graph-control-bar-head {
+.graph-top-left-overlay > * {
+  pointer-events: auto;
+}
+
+.graph-back-link {
+  padding: 5px 10px;
+  border: 1px solid var(--syn-border);
+  border-radius: var(--syn-radius-card);
+  background: var(--syn-surface-elev);
+  box-shadow: var(--zs-shadow-subtle);
+}
+
+.graph-control-drawer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  max-height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--syn-border);
+  border-radius: var(--syn-radius-card);
+  background: var(--syn-surface-elev);
+  box-shadow: var(--zs-shadow-subtle);
+}
+
+.graph-control-drawer.is-compact {
+  display: block;
+  width: auto;
+  height: auto;
+}
+
+.graph-control-drawer.is-expanded {
+  width: min(332px, calc(100% - 24px));
+  box-shadow: var(--zs-shadow-soft);
+}
+
+.graph-control-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
 }
 
-.graph-control-bar-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  min-width: 0;
+.graph-control-drawer.is-expanded .graph-control-header {
+  padding: 4px 6px 4px 4px;
+  border-bottom: 1px solid var(--syn-border-soft);
+  background: var(--syn-sidebar);
 }
 
 .graph-control-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 0 8px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: calc(var(--syn-radius-card) - 1px);
+  color: var(--zs-text);
   font-size: 12px;
-  margin-inline-start: auto;
+  font-weight: 550;
+}
+
+.graph-control-drawer.is-expanded .graph-control-toggle {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-height: 30px;
+  padding: 0 8px;
+}
+
+.graph-control-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--zs-muted);
 }
 
 .graph-control-title {
   display: inline;
-  font-weight: 550;
+  white-space: nowrap;
 }
 
-.graph-control-bar-body {
-  display: block;
+.graph-control-close {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.graph-control-body {
   min-height: 0;
-  margin-top: 8px;
-  padding: 8px 0 0;
-  border-top: 1px solid var(--syn-border-soft);
-  overflow: visible;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
 }
 
-.graph-control-bar-body.is-collapsed {
+.graph-control-body.is-collapsed {
   display: none;
 }
 
 .graph-selection-drawer {
-  position: static;
-  z-index: 3;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--syn-border-soft);
-  border-radius: var(--syn-radius-card);
-  background: var(--syn-surface);
-  box-shadow: none;
-}
-
-.graph-shell-standalone-only .graph-selection-drawer {
   position: absolute;
   top: 12px;
   right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(352px, calc(100% - 24px));
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--syn-border);
+  border-radius: var(--syn-radius-card);
+  background: var(--syn-surface-elev);
+  box-shadow: var(--zs-shadow-soft);
+}
+
+.graph-shell-standalone-only .graph-selection-drawer {
   bottom: auto;
   width: min(248px, calc(100% - 24px));
   height: auto;
   max-height: min(260px, calc(100% - 24px));
-  border-color: var(--syn-border);
-  background: var(--syn-surface-elev);
-  box-shadow: var(--zs-shadow-soft);
 }
 
 .graph-selection-drawer .panel-header {
@@ -7743,11 +7790,9 @@ table.syn-table tbody tr:hover {
     max-height: min(420px, 55vh);
   }
 
-  .graph-control-drawer:hover,
-  .graph-control-drawer:focus,
-  .graph-control-drawer:focus-within {
-    width: min(330px, calc(100% - 24px));
-    height: min(460px, calc(100% - 24px));
+  .graph-control-drawer.is-expanded {
+    width: min(320px, calc(100% - 24px));
+    max-height: min(460px, 65vh);
   }
 
   .reader-header,
