@@ -1,0 +1,22 @@
+{
+  "schema": "synthesis-sidecar-runtime-symbol-manifest.v1",
+  "sourceCommit": "03268985a27486c8e0f70a2918a95dcdd1d58899",
+  "sourceFingerprint": "b5c1882da31c94d42adb7333dc20af238e892eaf4a26cf54659dbe8fda04a552",
+  "buildFingerprint": "9bb070b672b14e5ae91230cc1718eb09f2000b401c9fddef652990e91ba56daf",
+  "target": "win32-x64",
+  "targetTriple": "x86_64-pc-windows-msvc",
+  "executable": {
+    "sha256": "dd90203c80466173fd068b708341ee1b9ec26fb4de28ec2f3db0329369e6f745",
+    "bytes": 8932864
+  },
+  "pdb": {
+    "sha256": "2ca6ebeeb1d3da4fd80da4fa3941e5c6366aa4e9dd4906e109cfa595dab0670d",
+    "bytes": 24678400
+  },
+  "archive": {
+    "file": "synthesis-sidecar.pdb.gz",
+    "compression": "gzip",
+    "sha256": "cf1b2e5d4af2f53bddf736c667cc321c3b496a3bd975882d6c9e0dd5a6820a80",
+    "bytes": 6696317
+  }
+}
