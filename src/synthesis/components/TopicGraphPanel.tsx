@@ -1,11 +1,17 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
-import { useState } from "preact/hooks";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 
 import type { SynthesisWorkbenchMessageKey } from "../../shared/synthesisWorkbenchWireContract";
 import {
   compactReviewValue,
-  computeTopicGraphLayout,
+  computeTopicGraphScene,
   hasStructuredContent,
   localizedEnumText,
   topicToneFor,
@@ -160,89 +166,339 @@ export function TopicGraphPanel(props: GraphProps) {
   );
 }
 
+const MIN_GRAPH_ZOOM = 0.35;
+const MAX_GRAPH_ZOOM = 1.8;
+
+function clampZoom(scale: number): number {
+  return Math.max(MIN_GRAPH_ZOOM, Math.min(MAX_GRAPH_ZOOM, scale));
+}
+
+function fitTransform(
+  viewportW: number,
+  viewportH: number,
+  worldW: number,
+  worldH: number,
+): { x: number; y: number; scale: number } {
+  const vw = viewportW > 80 ? viewportW : 960;
+  const vh = viewportH > 80 ? viewportH : 520;
+  const usableW = Math.max(120, vw - 32);
+  const usableH = Math.max(120, vh - 56);
+  const scale = clampZoom(Math.min(usableW / worldW, usableH / worldH, 1.0));
+  const x = Math.round((vw - worldW * scale) / 2);
+  const y = Math.round((vh - worldH * scale) / 2 - 12);
+  return { x, y, scale };
+}
+
 function TopicGraphCanvas(props: {
   graph: SynthesisWorkbenchTopicGraphSelection;
   t: SynthesisWorkbenchTopicsText;
   onAction: SynthesisWorkbenchTopicsActionSender;
 }) {
   const { graph, t, onAction } = props;
-  const layout = computeTopicGraphLayout({
-    mode: graph.mode,
-    nodes: graph.nodes,
-    edges: graph.edges,
-    inspector: graph.inspector,
-  });
-  const positions = new Map(layout.map((entry) => [entry.node.topicId, entry]));
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ width: 960, height: 520 });
+  const [hoveredTopicId, setHoveredTopicId] = useState<string | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
+  const panOriginRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
+  const scene = useMemo(
+    () =>
+      computeTopicGraphScene({
+        mode: graph.mode,
+        nodes: graph.nodes,
+        edges: graph.edges,
+        inspector: graph.inspector,
+      }),
+    [graph.mode, graph.nodes, graph.edges, graph.inspector],
+  );
+
+  const [transform, setTransform] = useState(() =>
+    fitTransform(960, 520, scene.width, scene.height),
+  );
+
+  const sceneIdentity = useMemo(
+    () =>
+      `${graph.mode}|${scene.width}x${scene.height}|${graph.nodes.map((n) => n.topicId).join(",")}`,
+    [graph.mode, scene.width, scene.height, graph.nodes],
+  );
+
+  const resetToFit = useCallback(() => {
+    const el = canvasRef.current;
+    const vw = el && el.clientWidth > 80 ? el.clientWidth : viewport.width;
+    const vh = el && el.clientHeight > 80 ? el.clientHeight : viewport.height;
+    setTransform(fitTransform(vw, vh, scene.width, scene.height));
+  }, [scene.width, scene.height, viewport.width, viewport.height]);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 80 && el.clientHeight > 80) {
+        setViewport({ width: el.clientWidth, height: el.clientHeight });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    resetToFit();
+  }, [sceneIdentity, resetToFit]);
+
+  const adjacentToHovered = useMemo(() => {
+    if (!hoveredTopicId) return null;
+    const set = new Set<string>([hoveredTopicId]);
+    for (const edge of graph.edges) {
+      if (edge.sourceTopicId === hoveredTopicId) set.add(edge.targetTopicId);
+      if (edge.targetTopicId === hoveredTopicId) set.add(edge.sourceTopicId);
+    }
+    return set;
+  }, [hoveredTopicId, graph.edges]);
+
+  const zoomAt = useCallback(
+    (nextScaleRaw: number, anchorX?: number, anchorY?: number) => {
+      setTransform((prev) => {
+        const nextScale = clampZoom(nextScaleRaw);
+        const ax = anchorX ?? viewport.width / 2;
+        const ay = anchorY ?? viewport.height / 2;
+        const ratio = nextScale / prev.scale;
+        return {
+          scale: nextScale,
+          x: ax - (ax - prev.x) * ratio,
+          y: ay - (ay - prev.y) * ratio,
+        };
+      });
+    },
+    [viewport.width, viewport.height],
+  );
+
   const selectedTopicId = graph.inspector?.topic?.topicId;
+  const zoomPercent = Math.round(transform.scale * 100);
+
   return (
-    <div class={`topic-graph-canvas mode-${graph.mode}`}>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <marker
-            id="topic-graph-arrow"
-            markerWidth="10"
-            markerHeight="10"
-            refX="9"
-            refY="5"
-            orient="auto"
-          >
-            <path d="M0,0 L10,5 L0,10 Z" />
-          </marker>
-        </defs>
-        {graph.edges.map((edge, index) => {
-          const source = positions.get(edge.sourceTopicId);
-          const target = positions.get(edge.targetTopicId);
-          if (!source || !target) return null;
-          const midY = (source.y + target.y) / 2;
-          return (
-            <path
-              key={index}
-              d={`M${source.x},${source.y} C${source.x},${midY} ${target.x},${midY} ${target.x},${target.y}`}
-              class={`topic-graph-link relation-${edge.relation} status-${edge.status}`}
-              {...(edge.relation === "broader_than"
-                ? { "marker-end": "url(#topic-graph-arrow)" }
-                : {})}
+    <div
+      ref={canvasRef}
+      class={`topic-graph-canvas mode-${graph.mode}${isPanning ? " is-panning" : ""}`}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        const target = event.target as HTMLElement | null;
+        if (
+          target?.closest(
+            "button, .topic-graph-zoom-controls, .topic-graph-legend",
+          )
+        ) {
+          return;
+        }
+        panOriginRef.current = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originX: transform.x,
+          originY: transform.y,
+        };
+        setIsPanning(true);
+        try {
+          (event.currentTarget as HTMLElement).setPointerCapture(
+            event.pointerId,
+          );
+        } catch {
+          // Ignore environments without pointer capture (e.g. happy-dom).
+        }
+      }}
+      onPointerMove={(event) => {
+        const origin = panOriginRef.current;
+        if (!origin || origin.pointerId !== event.pointerId) return;
+        const dx = event.clientX - origin.startX;
+        const dy = event.clientY - origin.startY;
+        setTransform((prev) => ({
+          ...prev,
+          x: origin.originX + dx,
+          y: origin.originY + dy,
+        }));
+      }}
+      onPointerUp={(event) => {
+        if (panOriginRef.current?.pointerId === event.pointerId) {
+          panOriginRef.current = null;
+          setIsPanning(false);
+        }
+      }}
+      onPointerCancel={() => {
+        panOriginRef.current = null;
+        setIsPanning(false);
+      }}
+      onWheel={(event) => {
+        event.preventDefault();
+        const rect = canvasRef.current?.getBoundingClientRect();
+        const ax = rect ? event.clientX - rect.left : viewport.width / 2;
+        const ay = rect ? event.clientY - rect.top : viewport.height / 2;
+        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+        zoomAt(transform.scale * factor, ax, ay);
+      }}
+    >
+      <div
+        class="topic-graph-stage"
+        style={{
+          width: `${scene.width}px`,
+          height: `${scene.height}px`,
+          transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
+        }}
+      >
+        <svg
+          width={scene.width}
+          height={scene.height}
+          viewBox={`0 0 ${scene.width} ${scene.height}`}
+          aria-hidden="true"
+        >
+          <defs>
+            <marker
+              id="topic-graph-arrow"
+              markerWidth="10"
+              markerHeight="8"
+              refX="8.5"
+              refY="4"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
             >
-              <title>{`${edge.relation}: ${edge.sourceTopicId} -> ${edge.targetTopicId} (${edge.status})`}</title>
-            </path>
+              <path d="M0,0.5 L9.5,4 L0,7.5 L2,4 Z" />
+            </marker>
+          </defs>
+          {scene.edges.map((routed, index) => {
+            const { edge } = routed;
+            const isIncident =
+              hoveredTopicId !== null &&
+              (edge.sourceTopicId === hoveredTopicId ||
+                edge.targetTopicId === hoveredTopicId);
+            const highlightSuffix =
+              hoveredTopicId === null
+                ? ""
+                : isIncident
+                  ? " is-highlighted"
+                  : " is-dimmed";
+            return (
+              <path
+                key={`${edge.sourceTopicId}->${edge.targetTopicId}:${edge.relation}:${index}`}
+                d={routed.path}
+                class={`topic-graph-link relation-${edge.relation} status-${edge.status}${highlightSuffix}`}
+                {...(edge.relation === "broader_than"
+                  ? { "marker-end": "url(#topic-graph-arrow)" }
+                  : {})}
+              >
+                <title>{`${edge.relation}: ${edge.sourceTopicId} -> ${edge.targetTopicId} (${edge.status})`}</title>
+              </path>
+            );
+          })}
+        </svg>
+        {scene.entries.map((entry, index) => {
+          const node = entry.node;
+          const selected =
+            !!selectedTopicId && node.topicId === selectedTopicId;
+          const isRelated =
+            adjacentToHovered !== null && adjacentToHovered.has(node.topicId);
+          const isDimmed =
+            adjacentToHovered !== null && !adjacentToHovered.has(node.topicId);
+          return (
+            <button
+              key={node.topicId || index}
+              type="button"
+              class={[
+                "topic-graph-node",
+                selected ? "active" : "",
+                `role-${entry.role}`,
+                isRelated ? "is-related" : "",
+                isDimmed ? "is-dimmed" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              style={{
+                left: `${entry.x}px`,
+                top: `${entry.y}px`,
+                width: `${entry.width}px`,
+                minHeight: `${entry.height}px`,
+              }}
+              onMouseEnter={() => setHoveredTopicId(node.topicId)}
+              onMouseLeave={() =>
+                setHoveredTopicId((prev) =>
+                  prev === node.topicId ? null : prev,
+                )
+              }
+              onFocus={() => setHoveredTopicId(node.topicId)}
+              onBlur={() =>
+                setHoveredTopicId((prev) =>
+                  prev === node.topicId ? null : prev,
+                )
+              }
+              onClick={() =>
+                onAction("setTopicGraphView", {
+                  selectedTopicId: node.topicId,
+                  mode: graph.mode,
+                })
+              }
+              onDblClick={() => {
+                if (node.nodeType === "materialized") {
+                  onAction("hostCommand", {
+                    command: "openTopicArtifact",
+                    args: { topicId: node.topicId },
+                  });
+                }
+              }}
+            >
+              <span class="topic-node-title">{node.title}</span>
+              <span class="topic-node-meta">
+                {t("synthesis-topic-paper-count", { count: node.paperCount })}
+              </span>
+              <span class="tag-row">
+                <TopicsBadge value={node.nodeType} t={t} />
+                {node.isTop ? (
+                  <TopicsBadge value="top" tone="ok" t={t} />
+                ) : null}
+                {node.relationStatuses.map((status) => (
+                  <TopicsBadge
+                    key={status}
+                    value={status}
+                    tone={topicToneFor(status)}
+                    t={t}
+                  />
+                ))}
+              </span>
+            </button>
           );
         })}
-      </svg>
-      {layout.map((entry, index) => {
-        const node = entry.node;
-        const selected = !!selectedTopicId && node.topicId === selectedTopicId;
-        return (
-          <button
-            key={node.topicId || index}
-            type="button"
-            class={`topic-graph-node${selected ? " active" : ""} role-${entry.role}`}
-            style={{ left: `${entry.x}%`, top: `${entry.y}%` }}
-            onClick={() =>
-              onAction("setTopicGraphView", {
-                selectedTopicId: node.topicId,
-                mode: graph.mode === "unplaced" ? "unplaced" : "neighborhood",
-              })
-            }
-          >
-            <span class="topic-node-title">{node.title}</span>
-            <span class="topic-node-meta">
-              {t("synthesis-topic-paper-count", { count: node.paperCount })}
-            </span>
-            <span class="tag-row">
-              <TopicsBadge value={node.nodeType} t={t} />
-              {node.isTop ? <TopicsBadge value="top" tone="ok" t={t} /> : null}
-              {node.relationStatuses.map((status) => (
-                <TopicsBadge
-                  key={status}
-                  value={status}
-                  tone={topicToneFor(status)}
-                  t={t}
-                />
-              ))}
-            </span>
-          </button>
-        );
-      })}
+      </div>
+      <div class="topic-graph-zoom-controls" role="group" aria-label="Zoom">
+        <button
+          type="button"
+          class="topic-graph-zoom-btn"
+          aria-label="Zoom out"
+          onClick={() => zoomAt(transform.scale / 1.2)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          class="topic-graph-zoom-readout"
+          aria-label="Reset zoom"
+          onClick={resetToFit}
+        >
+          {`${zoomPercent}%`}
+        </button>
+        <button
+          type="button"
+          class="topic-graph-zoom-btn"
+          aria-label="Zoom in"
+          onClick={() => zoomAt(transform.scale * 1.2)}
+        >
+          +
+        </button>
+      </div>
       <div class="topic-graph-legend">
         {GRAPH_LEGEND.map(([relation, labelKey]) => (
           <span
@@ -294,6 +550,19 @@ function TopicInspector(props: GraphProps) {
                 onAction={onAction}
               />
             ) : null}
+            {graph.mode !== "neighborhood" ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onAction("setTopicGraphView", {
+                    selectedTopicId: topic.topicId,
+                    mode: "neighborhood",
+                  })
+                }
+              >
+                {t("synthesis-mode-neighborhood")}
+              </button>
+            ) : null}
             <TopicWorkflowButton
               topicId={topic.topicId}
               lifecycle={
@@ -339,7 +608,17 @@ function TopicInspector(props: GraphProps) {
               <p class="muted">{"-"}</p>
             ) : (
               inspector.related.map((entry, index) => (
-                <div class="relation-row" key={index}>
+                <button
+                  type="button"
+                  class="relation-row relation-row-interactive"
+                  key={entry.node.topicId || index}
+                  onClick={() =>
+                    onAction("setTopicGraphView", {
+                      selectedTopicId: entry.node.topicId,
+                      mode: graph.mode,
+                    })
+                  }
+                >
                   <TopicsBadge
                     value={entry.relation}
                     className={`relation-${entry.relation}`}
@@ -351,7 +630,7 @@ function TopicInspector(props: GraphProps) {
                     tone={topicToneFor(entry.status)}
                     t={t}
                   />
-                </div>
+                </button>
               ))
             )}
           </div>

@@ -471,24 +471,42 @@ export function wrapReviewIndex(index: number, total: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Topic graph layout (legacy computeTopicGraphLayout, operating on views)
+// Topic graph layout (pixel-space, collision-free, border-anchored routing)
 // ---------------------------------------------------------------------------
+
+export const TOPIC_GRAPH_NODE_WIDTH = 188;
+export const TOPIC_GRAPH_NODE_HEIGHT = 82;
+const TOPIC_GRAPH_GAP_X = 48;
+const TOPIC_GRAPH_GAP_Y = 76;
+const TOPIC_GRAPH_UNPLACED_GAP_Y = 44;
+const TOPIC_GRAPH_WING_GAP_Y = 28;
+const TOPIC_GRAPH_PAD_X = 64;
+const TOPIC_GRAPH_PAD_Y = 56;
+const TOPIC_GRAPH_COL_STEP = TOPIC_GRAPH_NODE_WIDTH + TOPIC_GRAPH_GAP_X;
+const TOPIC_GRAPH_ROW_STEP = TOPIC_GRAPH_NODE_HEIGHT + TOPIC_GRAPH_GAP_Y;
 
 export type TopicGraphLayoutEntry = {
   node: TopicGraphNodeView;
   x: number;
   y: number;
+  width: number;
+  height: number;
   role: string;
 };
 
-function distribute(index: number, count: number, min = 14, max = 86): number {
-  if (count <= 1) return 50;
-  return min + ((max - min) * index) / (count - 1);
-}
+export type TopicGraphRoutedEdge = {
+  edge: TopicGraphEdgeView;
+  path: string;
+  labelX: number;
+  labelY: number;
+};
 
-function clampPosition(value: number): number {
-  return Math.max(8, Math.min(92, value));
-}
+export type TopicGraphSceneLayout = {
+  entries: TopicGraphLayoutEntry[];
+  edges: TopicGraphRoutedEdge[];
+  width: number;
+  height: number;
+};
 
 function topicGraphNodeRole(
   node: TopicGraphNodeView,
@@ -500,15 +518,157 @@ function topicGraphNodeRole(
   return fallback;
 }
 
-export function computeTopicGraphLayout(args: {
+function splitRows<T>(items: T[], maxPerRow: number): T[][] {
+  if (items.length === 0) return [];
+  const cap = Math.max(1, maxPerRow);
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += cap) {
+    rows.push(items.slice(i, i + cap));
+  }
+  return rows;
+}
+
+function normalizeSceneEntries(
+  rawEntries: Array<{
+    node: TopicGraphNodeView;
+    x: number;
+    y: number;
+    role: string;
+  }>,
+): { entries: TopicGraphLayoutEntry[]; width: number; height: number } {
+  if (rawEntries.length === 0) {
+    return { entries: [], width: 640, height: 360 };
+  }
+  const halfW = TOPIC_GRAPH_NODE_WIDTH / 2;
+  const halfH = TOPIC_GRAPH_NODE_HEIGHT / 2;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const entry of rawEntries) {
+    minX = Math.min(minX, entry.x - halfW);
+    maxX = Math.max(maxX, entry.x + halfW);
+    minY = Math.min(minY, entry.y - halfH);
+    maxY = Math.max(maxY, entry.y + halfH);
+  }
+  const contentW = maxX - minX;
+  const contentH = maxY - minY;
+  const width = Math.max(640, Math.ceil(contentW + TOPIC_GRAPH_PAD_X * 2));
+  const height = Math.max(360, Math.ceil(contentH + TOPIC_GRAPH_PAD_Y * 2));
+  const offsetX = (width - contentW) / 2 - minX;
+  const offsetY = (height - contentH) / 2 - minY;
+  return {
+    width,
+    height,
+    entries: rawEntries.map((entry) => ({
+      node: entry.node,
+      x: Math.round((entry.x + offsetX) * 10) / 10,
+      y: Math.round((entry.y + offsetY) * 10) / 10,
+      width: TOPIC_GRAPH_NODE_WIDTH,
+      height: TOPIC_GRAPH_NODE_HEIGHT,
+      role: entry.role,
+    })),
+  };
+}
+
+function routeTopicGraphEdge(
+  edge: TopicGraphEdgeView,
+  source: TopicGraphLayoutEntry,
+  target: TopicGraphLayoutEntry,
+): TopicGraphRoutedEdge {
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const halfW = source.width / 2;
+  const halfH = source.height / 2;
+  const arrowGap = edge.relation === "broader_than" ? 6 : 2;
+
+  if (Math.abs(dy) >= Math.abs(dx) * 0.45) {
+    const dirY = dy >= 0 ? 1 : -1;
+    const x1 = source.x;
+    const y1 = source.y + dirY * (halfH + 2);
+    const x2 = target.x;
+    const y2 = target.y - dirY * (halfH + arrowGap);
+    const span = Math.max(32, Math.abs(y2 - y1) * 0.48);
+    const c1y = y1 + dirY * span;
+    const c2y = y2 - dirY * span;
+    return {
+      edge,
+      path: `M${x1},${y1} C${x1},${c1y} ${x2},${c2y} ${x2},${y2}`,
+      labelX: (x1 + x2) / 2,
+      labelY: (y1 + y2) / 2,
+    };
+  }
+
+  const sameRow = Math.abs(dy) < 12;
+  const farHorizontal = Math.abs(dx) > TOPIC_GRAPH_COL_STEP * 1.15;
+  if (sameRow && farHorizontal) {
+    const x1 = source.x;
+    const y1 = source.y - halfH - 2;
+    const x2 = target.x;
+    const y2 = target.y - halfH - arrowGap;
+    const arcLift = Math.min(34, 18 + Math.abs(dx) * 0.03);
+    const ctrlY = Math.min(y1, y2) - arcLift;
+    return {
+      edge,
+      path: `M${x1},${y1} C${x1},${ctrlY} ${x2},${ctrlY} ${x2},${y2}`,
+      labelX: (x1 + x2) / 2,
+      labelY: ctrlY + 12,
+    };
+  }
+
+  const dirX = dx >= 0 ? 1 : -1;
+  const x1 = source.x + dirX * (halfW + 2);
+  const y1 = source.y;
+  const x2 = target.x - dirX * (halfW + arrowGap);
+  const y2 = target.y;
+  const span = Math.max(28, Math.abs(x2 - x1) * 0.45);
+  const c1x = x1 + dirX * span;
+  const c2x = x2 - dirX * span;
+  return {
+    edge,
+    path: `M${x1},${y1} C${c1x},${y1} ${c2x},${y2} ${x2},${y2}`,
+    labelX: (x1 + x2) / 2,
+    labelY: (y1 + y2) / 2,
+  };
+}
+
+function layoutGridRows(
+  rows: TopicGraphNodeView[][],
+  startY: number,
+  rowStep: number,
+  roleFor: (node: TopicGraphNodeView, rowIndex: number) => string,
+  place: (
+    node: TopicGraphNodeView | undefined | null,
+    x: number,
+    y: number,
+    role: string,
+  ) => void,
+): number {
+  let lastY = startY;
+  rows.forEach((row, rowIndex) => {
+    const y = startY + rowIndex * rowStep;
+    lastY = y;
+    const totalW = (row.length - 1) * TOPIC_GRAPH_COL_STEP;
+    row.forEach((node, colIndex) => {
+      const x = -totalW / 2 + colIndex * TOPIC_GRAPH_COL_STEP;
+      place(node, x, y, roleFor(node, rowIndex));
+    });
+  });
+  return lastY;
+}
+
+export function computeTopicGraphScene(args: {
   mode: TopicGraphMode;
   nodes: TopicGraphNodeView[];
   edges: TopicGraphEdgeView[];
   inspector: TopicGraphInspectorView | null;
-}): TopicGraphLayoutEntry[] {
+}): TopicGraphSceneLayout {
   const { nodes } = args;
   const byId = new Map(nodes.map((node) => [node.topicId, node]));
-  const placed = new Map<string, TopicGraphLayoutEntry>();
+  const placed = new Map<
+    string,
+    { node: TopicGraphNodeView; x: number; y: number; role: string }
+  >();
   const place = (
     node: TopicGraphNodeView | undefined | null,
     x: number,
@@ -520,104 +680,305 @@ export function computeTopicGraphLayout(args: {
     if (!id || placed.has(id)) return;
     placed.set(id, {
       node,
-      x: clampPosition(x),
-      y: clampPosition(y),
+      x,
+      y,
       role: topicGraphNodeRole(node, role),
     });
   };
 
+  const finalize = (): TopicGraphSceneLayout => {
+    const normalized = normalizeSceneEntries([...placed.values()]);
+    const positions = new Map(
+      normalized.entries.map((entry) => [entry.node.topicId, entry]),
+    );
+    const routedEdges: TopicGraphRoutedEdge[] = [];
+    for (const edge of args.edges) {
+      const source = positions.get(edge.sourceTopicId);
+      const target = positions.get(edge.targetTopicId);
+      if (!source || !target || source === target) continue;
+      routedEdges.push(routeTopicGraphEdge(edge, source, target));
+    }
+    return {
+      entries: normalized.entries,
+      edges: routedEdges,
+      width: normalized.width,
+      height: normalized.height,
+    };
+  };
+
   const inspector = args.inspector;
   if (args.mode === "neighborhood" && inspector?.topic) {
-    place(byId.get(inspector.topic.topicId), 50, 50, "selected");
-    inspector.parents.forEach((node, index, group) =>
-      place(
-        byId.get(node.topicId),
-        distribute(index, group.length),
-        18,
-        "parent",
-      ),
+    const centerNode = byId.get(inspector.topic.topicId);
+    const parents = inspector.parents
+      .map((node) => byId.get(node.topicId))
+      .filter((node): node is TopicGraphNodeView => Boolean(node))
+      .filter((node) => node.topicId !== centerNode?.topicId);
+    const children = inspector.children
+      .map((node) => byId.get(node.topicId))
+      .filter((node): node is TopicGraphNodeView => Boolean(node))
+      .filter((node) => node.topicId !== centerNode?.topicId);
+    const reserved = new Set<string>([
+      ...(centerNode ? [centerNode.topicId] : []),
+      ...parents.map((n) => n.topicId),
+      ...children.map((n) => n.topicId),
+    ]);
+    const related: TopicGraphNodeView[] = [];
+    for (const entry of inspector.related) {
+      const node = byId.get(entry.node.topicId);
+      if (!node || reserved.has(node.topicId)) continue;
+      reserved.add(node.topicId);
+      related.push(node);
+    }
+
+    const wingStepY = TOPIC_GRAPH_NODE_HEIGHT + TOPIC_GRAPH_WING_GAP_Y;
+    const leftWing = related.filter((_, idx) => idx % 2 === 0);
+    const rightWing = related.filter((_, idx) => idx % 2 === 1);
+    const maxWingRows = Math.max(leftWing.length, rightWing.length, 1);
+    const wingHalfSpan = ((maxWingRows - 1) * wingStepY) / 2;
+    const bandOffsetY = Math.max(
+      TOPIC_GRAPH_ROW_STEP,
+      wingHalfSpan + TOPIC_GRAPH_NODE_HEIGHT + TOPIC_GRAPH_GAP_Y * 0.75,
     );
-    inspector.children.forEach((node, index, group) =>
-      place(
-        byId.get(node.topicId),
-        distribute(index, group.length),
-        82,
-        "child",
-      ),
-    );
-    inspector.related.forEach((entry, index, group) => {
-      const side = index % 2 === 0 ? 20 : 80;
-      const row = Math.floor(index / 2);
-      const rows = Math.ceil(group.length / 2);
-      place(
-        byId.get(entry.node.topicId),
-        side,
-        distribute(row, rows, 34, 66),
-        "related",
-      );
+
+    place(centerNode, 0, 0, "selected");
+
+    const wingX = TOPIC_GRAPH_NODE_WIDTH + TOPIC_GRAPH_GAP_X * 1.45;
+    const placeWing = (wing: TopicGraphNodeView[], side: -1 | 1) => {
+      const span = (wing.length - 1) * wingStepY;
+      wing.forEach((node, idx) => {
+        place(node, side * wingX, -span / 2 + idx * wingStepY, "related");
+      });
+    };
+    placeWing(leftWing, -1);
+    placeWing(rightWing, 1);
+
+    const parentRows = splitRows(parents, 5);
+    parentRows.forEach((row, rIdx) => {
+      const y =
+        -bandOffsetY - (parentRows.length - 1 - rIdx) * TOPIC_GRAPH_ROW_STEP;
+      const totalW = (row.length - 1) * TOPIC_GRAPH_COL_STEP;
+      row.forEach((node, cIdx) => {
+        place(node, -totalW / 2 + cIdx * TOPIC_GRAPH_COL_STEP, y, "parent");
+      });
     });
+
+    const childRows = splitRows(children, 5);
+    let lowestY = bandOffsetY;
+    if (childRows.length > 0) {
+      lowestY = layoutGridRows(
+        childRows,
+        bandOffsetY,
+        TOPIC_GRAPH_ROW_STEP,
+        () => "child",
+        place,
+      );
+    } else {
+      lowestY = Math.max(0, wingHalfSpan);
+    }
+
     const leftovers = nodes.filter((node) => !placed.has(node.topicId));
-    leftovers.forEach((node, index) =>
-      place(node, distribute(index, leftovers.length, 20, 80), 66, "related"),
-    );
-    return [...placed.values()];
+    if (leftovers.length > 0) {
+      const leftoverRows = splitRows(leftovers, 5);
+      layoutGridRows(
+        leftoverRows,
+        lowestY + TOPIC_GRAPH_ROW_STEP,
+        TOPIC_GRAPH_NODE_HEIGHT + TOPIC_GRAPH_UNPLACED_GAP_Y,
+        () => "related",
+        place,
+      );
+    }
+    return finalize();
   }
 
   if (args.mode === "unplaced") {
-    const columns = Math.max(1, Math.ceil(Math.sqrt(nodes.length)));
-    const rows = Math.max(1, Math.ceil(nodes.length / columns));
-    nodes.forEach((node, index) => {
-      const column = index % columns;
-      const row = Math.floor(index / columns);
-      place(
-        node,
-        distribute(column, columns, 18, 82),
-        distribute(row, rows, 24, 76),
-        "unplaced",
-      );
-    });
-    return [...placed.values()];
+    const sorted = [...nodes].sort((a, b) => a.title.localeCompare(b.title));
+    const maxCols =
+      sorted.length > 16
+        ? 5
+        : Math.min(4, Math.max(1, Math.ceil(Math.sqrt(sorted.length))));
+    const rows = splitRows(sorted, maxCols);
+    layoutGridRows(
+      rows,
+      0,
+      TOPIC_GRAPH_NODE_HEIGHT + TOPIC_GRAPH_UNPLACED_GAP_Y,
+      () => "unplaced",
+      place,
+    );
+    return finalize();
   }
 
-  const depths = new Map(nodes.map((node) => [node.topicId, 0]));
+  // Hierarchy mode: cycle-safe topological layering + barycenter ordering
   const broaderEdges = args.edges.filter(
     (edge) =>
       edge.relation === "broader_than" &&
+      edge.sourceTopicId !== edge.targetTopicId &&
       byId.has(edge.sourceTopicId) &&
       byId.has(edge.targetTopicId),
   );
-  for (let pass = 0; pass < nodes.length; pass += 1) {
-    broaderEdges.forEach((edge) => {
-      depths.set(
-        edge.targetTopicId,
-        Math.max(
-          depths.get(edge.targetTopicId) || 0,
-          (depths.get(edge.sourceTopicId) || 0) + 1,
-        ),
-      );
-    });
+
+  if (broaderEdges.length === 0) {
+    const sorted = [...nodes].sort((a, b) => a.title.localeCompare(b.title));
+    const maxCols =
+      sorted.length > 16
+        ? 5
+        : Math.min(4, Math.max(1, Math.ceil(Math.sqrt(sorted.length))));
+    const rows = splitRows(sorted, maxCols);
+    layoutGridRows(rows, 0, TOPIC_GRAPH_ROW_STEP, () => "root", place);
+    return finalize();
   }
-  const maxDepth = Math.max(0, ...Array.from(depths.values()));
-  const groups = new Map<number, TopicGraphNodeView[]>();
-  nodes.forEach((node) => {
-    const depth = depths.get(node.topicId) || 0;
-    groups.set(depth, [...(groups.get(depth) || []), node]);
-  });
-  Array.from(groups.entries())
-    .sort(([left], [right]) => left - right)
-    .forEach(([depth, group]) => {
-      group
-        .sort((left, right) => left.title.localeCompare(right.title))
-        .forEach((node, index) =>
-          place(
-            node,
-            distribute(index, group.length, 16, 84),
-            maxDepth ? distribute(depth, maxDepth + 1, 18, 82) : 50,
-            depth === 0 ? "root" : "child",
-          ),
+
+  const childrenOf = new Map<string, string[]>();
+  const parentsOf = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+  const hierarchicalIds = new Set<string>();
+  for (const edge of broaderEdges) {
+    hierarchicalIds.add(edge.sourceTopicId);
+    hierarchicalIds.add(edge.targetTopicId);
+    childrenOf.set(edge.sourceTopicId, [
+      ...(childrenOf.get(edge.sourceTopicId) || []),
+      edge.targetTopicId,
+    ]);
+    parentsOf.set(edge.targetTopicId, [
+      ...(parentsOf.get(edge.targetTopicId) || []),
+      edge.sourceTopicId,
+    ]);
+  }
+  for (const id of hierarchicalIds) {
+    inDegree.set(id, (parentsOf.get(id) || []).length);
+  }
+
+  // Cycle-safe topological depth assignment
+  const depths = new Map<string, number>();
+  const visited = new Set<string>();
+  const ready = [...hierarchicalIds]
+    .filter((id) => (inDegree.get(id) || 0) === 0)
+    .sort((a, b) =>
+      (byId.get(a)?.title || "").localeCompare(byId.get(b)?.title || ""),
+    );
+  for (const id of ready) depths.set(id, 0);
+
+  while (visited.size < hierarchicalIds.size) {
+    if (ready.length === 0) {
+      // Break cycle deterministically: pick unvisited node with smallest title
+      const remaining = [...hierarchicalIds]
+        .filter((id) => !visited.has(id))
+        .sort((a, b) =>
+          (byId.get(a)?.title || "").localeCompare(byId.get(b)?.title || ""),
         );
+      const next = remaining[0];
+      if (!next) break;
+      const parentDepths = (parentsOf.get(next) || [])
+        .filter((pid) => visited.has(pid))
+        .map((pid) => (depths.get(pid) ?? 0) + 1);
+      depths.set(next, parentDepths.length ? Math.max(...parentDepths) : 0);
+      ready.push(next);
+    }
+    const current = ready.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const currentDepth = depths.get(current) ?? 0;
+    for (const childId of childrenOf.get(current) || []) {
+      if (visited.has(childId)) continue;
+      depths.set(childId, Math.max(depths.get(childId) ?? 0, currentDepth + 1));
+      const nextDeg = (inDegree.get(childId) || 1) - 1;
+      inDegree.set(childId, nextDeg);
+      if (nextDeg <= 0) {
+        ready.push(childId);
+      }
+    }
+  }
+
+  const maxDepth = Math.max(0, ...Array.from(depths.values()));
+  const layers: TopicGraphNodeView[][] = Array.from(
+    { length: maxDepth + 1 },
+    () => [],
+  );
+  for (const id of hierarchicalIds) {
+    const node = byId.get(id);
+    if (!node) continue;
+    layers[depths.get(id) ?? 0].push(node);
+  }
+
+  // Initial sort for root layer: most children first, then title
+  layers[0].sort((a, b) => {
+    const degDiff =
+      (childrenOf.get(b.topicId)?.length || 0) -
+      (childrenOf.get(a.topicId)?.length || 0);
+    return degDiff !== 0 ? degDiff : a.title.localeCompare(b.title);
+  });
+
+  // Top-down barycenter pass
+  const orderIndex = new Map<string, number>();
+  const recordOrder = (layer: TopicGraphNodeView[]) => {
+    layer.forEach((node, idx) => orderIndex.set(node.topicId, idx));
+  };
+  recordOrder(layers[0]);
+  for (let d = 1; d < layers.length; d += 1) {
+    layers[d].sort((a, b) => {
+      const avg = (id: string) => {
+        const ps = (parentsOf.get(id) || []).filter((p) => orderIndex.has(p));
+        if (ps.length === 0) return Number.MAX_SAFE_INTEGER;
+        return (
+          ps.reduce((sum, p) => sum + (orderIndex.get(p) || 0), 0) / ps.length
+        );
+      };
+      const diff = avg(a.topicId) - avg(b.topicId);
+      return Math.abs(diff) > 0.001 ? diff : a.title.localeCompare(b.title);
     });
-  return [...placed.values()];
+    recordOrder(layers[d]);
+  }
+
+  // Bottom-up barycenter refinement pass
+  for (let d = layers.length - 2; d >= 0; d -= 1) {
+    layers[d].sort((a, b) => {
+      const avg = (id: string) => {
+        const cs = (childrenOf.get(id) || []).filter((c) => orderIndex.has(c));
+        if (cs.length === 0)
+          return orderIndex.get(id) ?? Number.MAX_SAFE_INTEGER;
+        return (
+          cs.reduce((sum, c) => sum + (orderIndex.get(c) || 0), 0) / cs.length
+        );
+      };
+      const diff = avg(a.topicId) - avg(b.topicId);
+      return Math.abs(diff) > 0.001 ? diff : a.title.localeCompare(b.title);
+    });
+    recordOrder(layers[d]);
+  }
+
+  const lastTreeY = layoutGridRows(
+    layers,
+    0,
+    TOPIC_GRAPH_ROW_STEP,
+    (_node, depth) => (depth === 0 ? "root" : "child"),
+    place,
+  );
+
+  // Isolated topics (no broader_than edges) placed neatly below the hierarchy
+  const isolated = nodes
+    .filter((node) => !placed.has(node.topicId))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  if (isolated.length > 0) {
+    const widestLayer = Math.max(3, ...layers.map((layer) => layer.length));
+    const isolatedRows = splitRows(isolated, Math.min(5, widestLayer));
+    layoutGridRows(
+      isolatedRows,
+      lastTreeY + TOPIC_GRAPH_ROW_STEP * 1.15,
+      TOPIC_GRAPH_NODE_HEIGHT + TOPIC_GRAPH_UNPLACED_GAP_Y,
+      () => "unplaced",
+      place,
+    );
+  }
+
+  return finalize();
+}
+
+export function computeTopicGraphLayout(args: {
+  mode: TopicGraphMode;
+  nodes: TopicGraphNodeView[];
+  edges: TopicGraphEdgeView[];
+  inspector: TopicGraphInspectorView | null;
+}): TopicGraphLayoutEntry[] {
+  return computeTopicGraphScene(args).entries;
 }
 
 // ---------------------------------------------------------------------------

@@ -306,32 +306,6 @@ export function RetrievalExplorer({
     <section class="surface-panel retrieval-explorer zs-fill-col">
       <header class="zs-panel-header retrieval-header">
         <div class="zs-panel-header-main retrieval-header-main">
-          <div class="retrieval-title-row">
-            <h2 class="zs-panel-header-title">
-              {t("synthesis-tab-retrieval")}
-            </h2>
-            <div class="retrieval-health">
-              <span
-                class={`zs-badge zs-badge--${status === "ready" ? "success" : "warning"}`}
-              >
-                {t("synthesis-retrieval-active-index")} ·{" "}
-                {t(`synthesis-retrieval-status-${status}`)}
-              </span>
-              <span
-                class={`zs-badge zs-badge--${service === "available" ? "success" : "muted"}`}
-              >
-                {t("synthesis-explorer-service")} ·{" "}
-                {t(`synthesis-explorer-${service}`)}
-              </span>
-              {retrieval?.stateReadFailed && (
-                <span class="zs-badge zs-badge--warning" role="status">
-                  {t("synthesis-explorer-stale")}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-        <div class="zs-panel-header-actions retrieval-header-actions">
           <nav
             class="retrieval-tabs syn-seg-control"
             role="tablist"
@@ -369,24 +343,30 @@ export function RetrievalExplorer({
               </button>
             ))}
           </nav>
-          <details
-            class="retrieval-settings"
-            ref={settings}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && settings.current) {
-                settings.current.open = false;
-                settings.current.querySelector("summary")?.focus();
-              }
-            }}
-          >
-            <summary>{t("synthesis-explorer-details")}</summary>
-            <div class="retrieval-settings-body">
-              <RetrievalMaintenance {...{ retrieval, pending, t, onAction }} />
-            </div>
-          </details>
+        </div>
+        <div class="zs-panel-header-actions retrieval-header-actions">
+          <div class="retrieval-health">
+            <span
+              class={`zs-badge zs-badge--${status === "ready" ? "success" : "warning"}`}
+            >
+              {t("synthesis-retrieval-active-index")} ·{" "}
+              {t(`synthesis-retrieval-status-${status}`)}
+            </span>
+            <span
+              class={`zs-badge zs-badge--${service === "available" ? "success" : "muted"}`}
+            >
+              {t("synthesis-explorer-service")} ·{" "}
+              {t(`synthesis-explorer-${service}`)}
+            </span>
+            {retrieval?.stateReadFailed && (
+              <span class="zs-badge zs-badge--warning" role="status">
+                {t("synthesis-explorer-stale")}
+              </span>
+            )}
+          </div>
           <button
             type="button"
-            class="secondary zs-icon-btn retrieval-preferences"
+            class="secondary retrieval-preferences"
             aria-label={t("synthesis-home-settings")}
             title={t("synthesis-home-settings")}
             onClick={() =>
@@ -394,12 +374,37 @@ export function RetrievalExplorer({
             }
           >
             <span
-              class="zs-icon zs-icon-settings-applications"
+              class="zs-icon zs-icon-sm zs-icon-settings-applications"
               aria-hidden="true"
             />
+            <span>{t("synthesis-home-settings")}</span>
           </button>
         </div>
       </header>
+      <details
+        class="retrieval-settings syn-disclosure-box"
+        ref={settings}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && settings.current) {
+            settings.current.open = false;
+            settings.current.querySelector("summary")?.focus();
+          }
+        }}
+      >
+        <summary>
+          <span class="syn-disclosure-title">
+            {t("synthesis-explorer-details")}
+          </span>
+          <span
+            class={`zs-badge zs-badge--${status === "ready" ? "success" : "warning"}`}
+          >
+            {t(`synthesis-retrieval-status-${status}`)}
+          </span>
+        </summary>
+        <div class="retrieval-settings-body">
+          <RetrievalMaintenance {...{ retrieval, pending, t, onAction }} />
+        </div>
+      </details>
       <section
         class="retrieval-pane"
         id="retrieval-search-panel"
@@ -475,14 +480,23 @@ export function RetrievalExplorer({
             !found?.rows.length &&
             empty(t("synthesis-explorer-empty"))}
           {rows.map((row) => (
-            <article key={row.identity} class="retrieval-result-row">
+            <article
+              key={row.identity}
+              class="retrieval-result-row syn-search-result-card"
+            >
               <div class="retrieval-result-head">
-                {title(row)}
-                <span class="retrieval-score zs-badge zs-badge--accent">
+                <div class="retrieval-result-title-group">
+                  {source(row) ? (
+                    <span class="badge blue retrieval-source-badge">
+                      {source(row)}
+                    </span>
+                  ) : null}
+                  {title(row)}
+                </div>
+                <span class="retrieval-score zs-badge zs-badge--success">
                   {t("synthesis-explorer-score")} {row.score?.toFixed(3)}
                 </span>
               </div>
-              <div class="retrieval-source">{source(row)}</div>
               <p class="retrieval-excerpt">{row.preview}</p>
             </article>
           ))}
@@ -524,7 +538,7 @@ export function RetrievalExplorer({
         </div>
         {feedback(browse, () => firstPage())}
         <div
-          class="retrieval-directory-scroll zs-scroll-region"
+          class="retrieval-directory-scroll syn-table-frame zs-scroll-region"
           data-populated={!!indexed?.rows.length}
           ref={browseList}
         >
