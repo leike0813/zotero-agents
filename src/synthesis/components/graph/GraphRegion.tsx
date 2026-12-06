@@ -477,22 +477,29 @@ function LayoutControls(props: {
   view: SynthesisGraphSurfaceView;
   t: SynthesisGraphText;
   onAction: SynthesisGraphRegionActionSender;
+  showRecompute?: boolean;
 }) {
-  const { view, t, onAction } = props;
+  const { view, t, onAction, showRecompute } = props;
   return (
     <ControlGroup label={t("synthesis-graph-control-layout")}>
-      {GRAPH_LAYOUT_CHOICES.map((algorithm) => (
-        <button
-          key={algorithm}
-          type="button"
-          class={view.layoutAlgorithm === algorithm ? "active" : ""}
-          onClick={() =>
-            onAction("setGraphView", { layoutAlgorithm: algorithm })
-          }
-        >
-          {graphEnumLabel(t, "graph-layout", algorithm)}
-        </button>
-      ))}
+      <div class="syn-seg-control graph-layout-segmented">
+        {GRAPH_LAYOUT_CHOICES.map((algorithm) => (
+          <button
+            key={algorithm}
+            type="button"
+            class={view.layoutAlgorithm === algorithm ? "active" : ""}
+            aria-pressed={view.layoutAlgorithm === algorithm ? "true" : "false"}
+            onClick={() =>
+              onAction("setGraphView", { layoutAlgorithm: algorithm })
+            }
+          >
+            {graphEnumLabel(t, "graph-layout", algorithm)}
+          </button>
+        ))}
+      </div>
+      {showRecompute ? (
+        <LayoutRecomputeButton view={view} t={t} onAction={onAction} />
+      ) : null}
     </ControlGroup>
   );
 }
@@ -656,11 +663,16 @@ function HostedGraphControls(props: {
         />
         <button
           type="button"
+          class="primary"
           onClick={() => props.onSearchSubmit(props.searchDraft)}
         >
           {t("synthesis-action-search")}
         </button>
-        <button type="button" onClick={() => props.onSearchClear()}>
+        <button
+          type="button"
+          class="ghost"
+          onClick={() => props.onSearchClear()}
+        >
           {t("synthesis-action-clear")}
         </button>
       </ControlGroup>
@@ -697,10 +709,9 @@ function HostedGraphControls(props: {
         >
           {t("synthesis-action-rebuild-graph-cache")}
         </button>
-        <LayoutRecomputeButton view={view} t={t} onAction={onAction} />
       </ControlGroup>
       <NodeKindControls view={view} t={t} onAction={onAction} />
-      <LayoutControls view={view} t={t} onAction={onAction} />
+      <LayoutControls view={view} t={t} onAction={onAction} showRecompute />
     </div>
   );
 }
@@ -873,6 +884,7 @@ function SelectedDetail(props: {
         {node?.kind === "library_paper" && !selection.standaloneExport ? (
           <button
             type="button"
+            class="primary"
             onClick={() =>
               onAction("hostCommand", {
                 command: "openZoteroItem",
@@ -934,6 +946,15 @@ function GraphSelectionDrawer(props: {
     >
       <div class="panel-header">
         <strong>{t("synthesis-graph-selection")}</strong>
+        <button
+          type="button"
+          class="ghost zs-icon-btn graph-selection-close"
+          aria-label={t("synthesis-action-close")}
+          title={t("synthesis-action-close")}
+          onClick={() => onAction("setGraphView", { selectedElement: null })}
+        >
+          <span aria-hidden="true">×</span>
+        </button>
       </div>
       <div
         class="graph-selection-content"

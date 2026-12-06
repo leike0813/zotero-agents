@@ -22,6 +22,13 @@ export function mountStandaloneTopic(
   envelope: SynthesisWorkbenchTopicExportEnvelope,
 ) {
   if (!envelope.snapshot) return () => {};
+  const addedBodyClass =
+    typeof document !== "undefined" &&
+    document.body &&
+    !document.body.classList.contains("synthesis-standalone-export");
+  if (addedBodyClass) {
+    document.body.classList.add("synthesis-standalone-export");
+  }
   root.classList.add("standalone-topic-export-root");
   let snapshot = {
     ...envelope.snapshot,
@@ -99,6 +106,9 @@ export function mountStandaloneTopic(
     if (graphMount) render(null, graphMount);
     render(null, root);
     root.classList.remove("standalone-topic-export-root");
+    if (addedBodyClass && typeof document !== "undefined") {
+      document.body?.classList.remove("synthesis-standalone-export");
+    }
     window.removeEventListener("pagehide", dispose);
   };
   window.addEventListener("pagehide", dispose);

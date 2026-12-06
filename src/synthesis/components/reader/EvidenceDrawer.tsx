@@ -1,5 +1,6 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
+import { useEffect, useRef, useState } from "preact/hooks";
 import type {
   ReaderEvidenceRow,
   ReaderSimilarityResultView,
@@ -254,6 +255,14 @@ export function EvidenceExplorer(props: {
   );
 }
 
+const EXPLORER_DEFAULT_WIDTH = 360;
+const EXPLORER_MIN_WIDTH = 300;
+const EXPLORER_MAX_WIDTH = 560;
+
+function clampExplorerWidth(width: number): number {
+  return Math.max(EXPLORER_MIN_WIDTH, Math.min(EXPLORER_MAX_WIDTH, width));
+}
+
 export function EvidenceDrawer(props: {
   t: ReaderText;
   detail: TopicDetailProjection;
@@ -266,9 +275,57 @@ export function EvidenceDrawer(props: {
   onOpenDigest: (row: ReaderEvidenceRow) => void;
 }) {
   const { t, detail, open } = props;
+  const [drawerWidth, setDrawerWidth] = useState(EXPLORER_DEFAULT_WIDTH);
+  const [resizing, setResizing] = useState(false);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+      cleanupDragRef.current = null;
+    },
+    [],
+  );
+
+  const startResize = (event: MouseEvent) => {
+    if (event.button !== 0 || typeof window === "undefined") return;
+    event.preventDefault();
+    cleanupDragRef.current?.();
+    const startX = event.clientX;
+    const startWidth = drawerWidth;
+    setResizing(true);
+    const onMove = (moveEvent: MouseEvent) => {
+      const next = clampExplorerWidth(
+        startWidth + (startX - moveEvent.clientX),
+      );
+      setDrawerWidth(next);
+    };
+    const onUp = () => {
+      cleanupDragRef.current?.();
+      cleanupDragRef.current = null;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    cleanupDragRef.current = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setResizing(false);
+    };
+  };
+
+  const onResizeKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setDrawerWidth((width) => clampExplorerWidth(width + 24));
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setDrawerWidth((width) => clampExplorerWidth(width - 24));
+    }
+  };
+
   return (
     <div
-      class={`evidence-drawer${open ? " open" : ""}`}
+      class={`evidence-drawer${open ? " open" : ""}${resizing ? " is-resizing" : ""}`}
       aria-hidden={open ? "false" : "true"}
       onClick={(event) => {
         if (event.target === event.currentTarget) props.onClose();
@@ -278,7 +335,24 @@ export function EvidenceDrawer(props: {
         class="evidence-drawer-panel"
         role="complementary"
         aria-label={t("synthesis-evidence-explorer")}
+        style={
+          {
+            "--topic-explorer-width": `${drawerWidth}px`,
+          } as Record<string, string>
+        }
       >
+        <div
+          class="evidence-drawer-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("synthesis-evidence-explorer")}
+          aria-valuemin={EXPLORER_MIN_WIDTH}
+          aria-valuemax={EXPLORER_MAX_WIDTH}
+          aria-valuenow={drawerWidth}
+          tabIndex={0}
+          onMouseDown={startResize}
+          onKeyDown={onResizeKeyDown}
+        />
         <EvidenceExplorer
           t={t}
           detail={detail}

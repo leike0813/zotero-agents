@@ -103,6 +103,7 @@ function ReferenceProposalPendingControls(props: {
     <div class="reference-review-pending-controls">
       <RegistryActionButton
         t={t}
+        className={pendingCount ? "primary" : ""}
         label={
           submitting
             ? t("synthesis-action-applying-pending")
@@ -127,6 +128,7 @@ function ReferenceProposalPendingControls(props: {
       {pendingCount ? (
         <RegistryActionButton
           t={t}
+          className="ghost"
           label={t("synthesis-action-clear-pending")}
           onClick={() => handlers.onClearPendingReferenceDecisions()}
         />
