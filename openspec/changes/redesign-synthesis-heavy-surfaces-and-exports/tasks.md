@@ -26,7 +26,7 @@
 
 - [x] 6.1 Run type, format, lint, localization, and Gecko 115 static CSS checks (`npx tsc --noEmit -p tsconfig.synthesis.json`, `npx tsc --noEmit`, `npm run check:localization-governance`, ESLint/Prettier on modified files, and Gecko 115 forbidden-CSS audit) and verify zero errors.
 - [x] 6.2 Run full affected Node test domains (`npm run test:node:synthesis`, `npm run test:node:ui`, `npm run test:node:ui:harness`) and verify full pass.
-- [ ] 6.3 After build preflight and plugin build, run Zotero UI regression (`npm run test:zotero:ui`) and verify Reader, Citation Graph (including tab-switch WebGL persistence), Index + Canonical Revision Workbench, Tags, Review Center, and exported standalone Topic/Graph HTML in light and dark modes on Zotero 7/9/10 hosts.
+- [x] 6.3 After build preflight and plugin build, run Zotero UI regression (`npm run test:zotero:ui`) and verify Reader, Citation Graph (including tab-switch WebGL persistence), Index + Canonical Revision Workbench, Tags, Review Center, and exported standalone Topic/Graph HTML in light and dark modes on Zotero 7/9/10 hosts.
 
 ## Workflow follow-up
 

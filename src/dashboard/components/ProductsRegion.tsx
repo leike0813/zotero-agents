@@ -1269,8 +1269,8 @@ function ProductsSection(props: {
             <span
               class={`zs-icon zs-icon-sm ${
                 listCollapsed
-                  ? "zs-icon-right-panel-open"
-                  : "zs-icon-right-panel-close"
+                  ? "zs-icon-right-panel-close"
+                  : "zs-icon-right-panel-open"
               }`}
               aria-hidden="true"
             />
@@ -1446,7 +1446,9 @@ export const ProductsRegion = memo(function ProductsRegion(
                     ? "dash-seg-btn active"
                     : "dash-seg-btn"
                 }
-                aria-pressed={selection.section === entry.key ? "true" : "false"}
+                aria-pressed={
+                  selection.section === entry.key ? "true" : "false"
+                }
                 onClick={() =>
                   onAction("select-product-section", { section: entry.key })
                 }

@@ -97,6 +97,15 @@ export type DashboardBackendSelection = {
     close?: string;
     runsTab?: string;
     managementTab?: string;
+    colStatus?: string;
+    colWorkflow?: string;
+    colEngine?: string;
+    colRequestId?: string;
+    colUpdatedAt?: string;
+    summaryTotal?: string;
+    summaryRunning?: string;
+    summarySucceeded?: string;
+    summaryFailed?: string;
   };
   selectedLogTaskId: string;
   taskTable: DashboardBackendTaskTableSelection;
@@ -711,9 +720,13 @@ export const BackendRegion = memo(
     const [selectedRunId, setSelectedRunId] = useState("");
     const [copiedRequestId, setCopiedRequestId] = useState(false);
 
+    const prevBackendIdRef = useRef(selection.backendId);
     useEffect(() => {
-      setSelectedRunId("");
-      setRunSearch("");
+      if (prevBackendIdRef.current !== selection.backendId) {
+        prevBackendIdRef.current = selection.backendId;
+        setSelectedRunId("");
+        setRunSearch("");
+      }
     }, [selection.backendId]);
 
     if (!selection.present) {
@@ -843,6 +856,58 @@ export const BackendRegion = memo(
         ) : (
           <div class={`backend-workspace${selectedRun ? " has-detail" : ""}`}>
             <div class="backend-runs-pane">
+              {(() => {
+                const allRows = selection.taskTable.rows;
+                const activeRowsCount =
+                  typeof selection.activeCount === "number"
+                    ? selection.activeCount
+                    : allRows.filter((row) => !row.terminal).length;
+                const succeededCount = allRows.filter((row) =>
+                  row.statusClass.includes("succeeded"),
+                ).length;
+                const failedCount = allRows.filter((row) =>
+                  row.statusClass.includes("failed"),
+                ).length;
+                return (
+                  <div class="backend-kpi-strip" data-role="backend-kpi-strip">
+                    <div class="backend-kpi-cell">
+                      <span class="backend-kpi-label">
+                        {selection.labels.summaryTotal ?? ""}
+                      </span>
+                      <span class="backend-kpi-value mono">
+                        {String(allRows.length)}
+                      </span>
+                    </div>
+                    <div class="backend-kpi-cell tone-running">
+                      <span class="backend-kpi-label">
+                        <span class="status-dot running" aria-hidden="true" />
+                        <span>{selection.labels.summaryRunning ?? ""}</span>
+                      </span>
+                      <span class="backend-kpi-value mono">
+                        {String(activeRowsCount)}
+                      </span>
+                    </div>
+                    <div class="backend-kpi-cell tone-succeeded">
+                      <span class="backend-kpi-label">
+                        <span class="status-dot succeeded" aria-hidden="true" />
+                        <span>{selection.labels.summarySucceeded ?? ""}</span>
+                      </span>
+                      <span class="backend-kpi-value mono">
+                        {String(succeededCount)}
+                      </span>
+                    </div>
+                    <div class="backend-kpi-cell tone-failed">
+                      <span class="backend-kpi-label">
+                        <span class="status-dot failed" aria-hidden="true" />
+                        <span>{selection.labels.summaryFailed ?? ""}</span>
+                      </span>
+                      <span class="backend-kpi-value mono">
+                        {String(failedCount)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
               <div class="dash-toolbar-row">
                 <div class="dash-toolbar-group">
                   <span class="dash-badge mono">
@@ -851,7 +916,12 @@ export const BackendRegion = memo(
                   {typeof selection.activeCount === "number" &&
                   selection.activeCount > 0 ? (
                     <span class="dash-badge accent mono">
-                      {`active ${selection.activeCount}`}
+                      {[
+                        selection.labels.summaryRunning ?? "",
+                        String(selection.activeCount),
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     </span>
                   ) : null}
                 </div>
@@ -891,29 +961,39 @@ export const BackendRegion = memo(
                   </button>
                 </div>
                 <div class="logs-detail-content">
-                  <strong style={{ fontSize: "14px" }}>
+                  <strong class="backend-detail-title">
                     {selectedRun.taskName}
                   </strong>
                   <div class="dash-kv-grid">
-                    <span class="dash-kv-k">Status</span>
+                    <span class="dash-kv-k">
+                      {selection.labels.colStatus ?? ""}
+                    </span>
                     <span class="dash-kv-v">
                       <StatusBadge
                         statusClass={selectedRun.statusClass}
                         statusText={selectedRun.statusText}
                       />
                     </span>
-                    <span class="dash-kv-k">Workflow</span>
+                    <span class="dash-kv-k">
+                      {selection.labels.colWorkflow ?? ""}
+                    </span>
                     <span class="dash-kv-v">{selectedRun.workflowLabel}</span>
-                    <span class="dash-kv-k">Engine</span>
+                    <span class="dash-kv-k">
+                      {selection.labels.colEngine ?? ""}
+                    </span>
                     <span class="dash-kv-v mono">
                       {selectedRun.engine ||
                         (selection.kind === "acp" ? "ACP" : "-")}
                     </span>
-                    <span class="dash-kv-k">Request ID</span>
+                    <span class="dash-kv-k">
+                      {selection.labels.colRequestId ?? ""}
+                    </span>
                     <span class="dash-kv-v mono">
                       {selectedRun.requestId || "-"}
                     </span>
-                    <span class="dash-kv-k">Updated</span>
+                    <span class="dash-kv-k">
+                      {selection.labels.colUpdatedAt ?? ""}
+                    </span>
                     <span class="dash-kv-v mono">
                       {selectedRun.updatedAtText}
                     </span>
@@ -933,6 +1013,20 @@ export const BackendRegion = memo(
                         {copiedRequestId
                           ? (selection.labels.copied ?? "")
                           : (selection.labels.copyRequestId ?? "")}
+                      </button>
+                    ) : null}
+                    {selectedRun.id ? (
+                      <button
+                        type="button"
+                        class="btn sm"
+                        onClick={() =>
+                          onAction("open-log-diagnostics", {
+                            backendId,
+                            taskId: selectedRun.id,
+                          })
+                        }
+                      >
+                        {selection.labels.openDiagnostics}
                       </button>
                     ) : null}
                     {selection.kind === "acp" && selectedRun.requestId ? (

@@ -8,27 +8,47 @@
 :root {
   color-scheme: light dark;
 
-  /* 5-tier surface elevation hierarchy derived from host --zs-bg / --zs-text */
-  --dash-canvas: color-mix(in srgb, var(--zs-bg) 95%, var(--zs-text) 5%);
-  --dash-sidebar: color-mix(in srgb, var(--zs-bg) 97.5%, var(--zs-text) 2.5%);
-  --dash-surface: color-mix(in srgb, var(--zs-bg) 35%, #ffffff 65%);
-  --dash-surface-elev: #ffffff;
-  --dash-surface-warm: color-mix(in srgb, var(--zs-bg) 90%, var(--zs-text) 10%);
+  /* 5-tier surface elevation hierarchy bound to shared page-chrome.css tokens */
+  --dash-canvas: var(
+    --zs-canvas,
+    color-mix(in srgb, var(--zs-bg) 95%, var(--zs-text) 5%)
+  );
+  --dash-sidebar: var(
+    --zs-sidebar,
+    color-mix(in srgb, var(--zs-bg) 97.5%, var(--zs-text) 2.5%)
+  );
+  --dash-surface: var(
+    --zs-surface,
+    color-mix(in srgb, var(--zs-bg) 35%, #ffffff 65%)
+  );
+  --dash-surface-elev: var(--zs-surface-elev, #ffffff);
+  --dash-surface-warm: var(
+    --zs-surface-warm,
+    color-mix(in srgb, var(--zs-bg) 90%, var(--zs-text) 10%)
+  );
   --dash-surface-hover: color-mix(
     in srgb,
     var(--zs-accent) 7%,
     var(--dash-surface)
   );
-  --dash-surface-active: color-mix(
-    in srgb,
-    var(--zs-accent) 11%,
-    var(--dash-surface)
+  --dash-surface-active: var(
+    --zs-surface-active,
+    color-mix(in srgb, var(--zs-accent) 11%, var(--dash-surface))
   );
-  --dash-surface-code: color-mix(in srgb, var(--zs-bg) 93%, var(--zs-text) 7%);
+  --dash-surface-code: var(
+    --zs-surface-code,
+    color-mix(in srgb, var(--zs-bg) 93%, var(--zs-text) 7%)
+  );
   --dash-input-bg: var(--dash-surface-elev);
 
-  --dash-border: color-mix(in srgb, var(--zs-text) 16%, transparent);
-  --dash-border-soft: color-mix(in srgb, var(--zs-text) 10%, transparent);
+  --dash-border: var(
+    --zs-border-mid,
+    color-mix(in srgb, var(--zs-text) 16%, transparent)
+  );
+  --dash-border-soft: var(
+    --zs-border-soft,
+    color-mix(in srgb, var(--zs-text) 10%, transparent)
+  );
 
   /* Text & semantic mappings */
   --bg: var(--dash-canvas);
@@ -40,7 +60,7 @@
   --line-strong: var(--dash-border);
   --accent: var(--zs-accent);
   --accent-strong: var(--zs-accent-strong);
-  --accent-on: #ffffff;
+  --accent-on: var(--zs-accent-on, #ffffff);
   --accent-soft: color-mix(in srgb, var(--zs-accent) 11%, transparent);
   --accent-border: color-mix(in srgb, var(--zs-accent) 34%, transparent);
   --success: var(--zs-success);
@@ -54,11 +74,11 @@
   --danger-border: color-mix(in srgb, var(--zs-danger) 32%, transparent);
   --muted-soft: color-mix(in srgb, var(--zs-muted) 12%, transparent);
 
-  --dash-focus-ring: 0 0 0 3px var(--zs-focus-ring);
+  --dash-focus-ring: var(--zs-focus-shadow, 0 0 0 3px var(--zs-focus-ring));
   --dash-elev-raised: var(--zs-shadow-soft);
-  --dash-motion-fast: 130ms;
-  --dash-motion-base: 200ms;
-  --dash-ease: cubic-bezier(0.2, 0, 0, 1);
+  --dash-motion-fast: var(--zs-motion-fast, 130ms);
+  --dash-motion-base: var(--zs-motion-base, 200ms);
+  --dash-ease: var(--zs-ease-standard, cubic-bezier(0.2, 0, 0, 1));
 
   --log-level-debug-bg: var(--muted-soft);
   --log-level-debug-border: var(--dash-border);
@@ -241,7 +261,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 48px;
+  height: 44px;
   padding: 0 12px;
   border-bottom: 1px solid var(--dash-border-soft);
   flex: none;
@@ -692,14 +712,14 @@ button {
   flex: none;
 }
 
-/* Unified full-bleed sticky view header */
+/* Unified full-bleed sticky view header (44px aligned with Workspace & Synthesis) */
 .dash-view-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 50px;
-  padding: 9px 20px;
+  min-height: 44px;
+  padding: 6px 18px;
   background: var(--dash-surface);
   border-bottom: 1px solid var(--dash-border-soft);
   flex: none;
@@ -3918,8 +3938,68 @@ th.right-cell {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 16px 20px;
+  padding: 14px 18px;
   gap: 10px;
+}
+
+.backend-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--dash-border-soft);
+  border-radius: var(--zs-radius-md);
+  background: var(--dash-surface);
+  overflow: hidden;
+  flex: none;
+}
+
+.backend-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-right: 1px solid var(--dash-border-soft);
+  min-width: 0;
+}
+
+.backend-kpi-cell:last-child {
+  border-right: 0;
+}
+
+.backend-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.backend-kpi-value {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.backend-kpi-cell.tone-running .backend-kpi-value {
+  color: var(--accent-strong);
+}
+
+.backend-kpi-cell.tone-succeeded .backend-kpi-value {
+  color: var(--success);
+}
+
+.backend-kpi-cell.tone-failed .backend-kpi-value {
+  color: var(--danger);
+}
+
+.backend-detail-title {
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text);
 }
 
 .backend-task-panel {
@@ -4677,7 +4757,8 @@ th.right-cell {
   }
 
   .dashboard-migrations-workspace.has-drawer .dashboard-migrations-results,
-  .dashboard-migrations-workspace.has-drawer > .dashboard-migrations-pagination {
+  .dashboard-migrations-workspace.has-drawer
+    > .dashboard-migrations-pagination {
     display: none;
   }
 

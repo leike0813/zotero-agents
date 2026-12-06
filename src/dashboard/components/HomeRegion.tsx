@@ -90,6 +90,7 @@ export type DashboardHomeSelection = {
   runningColumns: string[];
   runningRows: DashboardHomeRunningRow[];
   openRunLabel: string;
+  openLogsLabel?: string;
   filterAllStatusLabel: string;
   filterWaitingLabel: string;
   filterAllBackendsLabel: string;
@@ -105,6 +106,7 @@ type DashboardHomeAction = Extract<
   | "open-home-workflow-doc"
   | "open-home-workflow-settings"
   | "open-running-task"
+  | "open-log-diagnostics"
   | "close-home-workflow-doc"
 >;
 
@@ -142,10 +144,7 @@ const WAITING_STATES = new Set([
   "auth-required",
 ]);
 
-type HomeStatusFilterValue =
-  | ""
-  | DashboardHomeSummaryCardKey
-  | "waiting";
+type HomeStatusFilterValue = "" | DashboardHomeSummaryCardKey | "waiting";
 
 function matchesHomeStatusFilter(
   row: DashboardHomeRunningRow,
@@ -303,11 +302,7 @@ function RunningTaskTable(props: {
       <div class="panel dash-table-frame">
         <div class="empty dash-empty-state">
           <div class="dash-empty-title">{selection.filterEmptyText}</div>
-          <button
-            type="button"
-            class="btn sm"
-            onClick={onResetFilters}
-          >
+          <button type="button" class="btn sm" onClick={onResetFilters}>
             {selection.filterResetLabel}
           </button>
         </div>
@@ -385,6 +380,22 @@ function RunningTaskTable(props: {
                     >
                       {selection.openRunLabel}
                     </button>
+                    {selection.openLogsLabel && row.backendId && row.taskId ? (
+                      <button
+                        type="button"
+                        class="btn ghost xs"
+                        data-role="home-task-open-logs"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onAction("open-log-diagnostics", {
+                            backendId: row.backendId,
+                            taskId: row.taskId,
+                          });
+                        }}
+                      >
+                        {selection.openLogsLabel}
+                      </button>
+                    ) : null}
                   </div>
                 </td>
               </tr>
@@ -507,8 +518,7 @@ export const HomeRegion = memo(
     const [workflowQuery, setWorkflowQuery] = useState("");
     const [workflowsCollapsed, setWorkflowsCollapsed] = useState(false);
     const [taskQuery, setTaskQuery] = useState("");
-    const [statusFilter, setStatusFilter] =
-      useState<HomeStatusFilterValue>("");
+    const [statusFilter, setStatusFilter] = useState<HomeStatusFilterValue>("");
     const [backendFilter, setBackendFilter] = useState("");
 
     if (selection.kind === "doc" && selection.doc) {
@@ -636,10 +646,7 @@ export const HomeRegion = memo(
                   >
                     <span class="card-label dash-kpi-label">
                       {dot ? (
-                        <span
-                          class={`status-dot ${dot}`}
-                          aria-hidden="true"
-                        />
+                        <span class={`status-dot ${dot}`} aria-hidden="true" />
                       ) : null}
                       <span>{card.label}</span>
                     </span>

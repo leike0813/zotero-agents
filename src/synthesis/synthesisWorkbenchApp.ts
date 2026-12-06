@@ -39,6 +39,8 @@ import {
   nextStatusbarExpiryDelayMs,
   projectSynthesisWorkbenchPanel,
   readSnapshotOpenReviewCount,
+  readSnapshotStagedTagCount,
+  readSnapshotTopicCount,
   synthesisWorkbenchChromeSignatureInput,
   synthesisWorkbenchSurfaceForTab,
 } from "./synthesisWorkbenchPanelModel";
@@ -795,11 +797,15 @@ export function createSynthesisWorkbenchController(
     );
   }
 
-  function cachedOpenReviewCount(): number | undefined {
+  function cachedSurfaceCount(
+    surfaces: readonly SynthesisWorkbenchSurfaceName[],
+    reader: (
+      snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+    ) => number | undefined,
+  ): number | undefined {
     const libraryId = state.snapshot?.libraryId;
-    const reviewRuntime = surfaceRuntime("review");
-    const homeRuntime = surfaceRuntime("home");
-    const candidates = [reviewRuntime, homeRuntime]
+    const candidates = surfaces
+      .map((name) => surfaceRuntime(name))
       .filter(
         (entry): entry is SynthesisWorkbenchSurfaceRuntime =>
           Boolean(entry?.snapshot) &&
@@ -812,10 +818,22 @@ export function createSynthesisWorkbenchController(
           right.revision - left.revision,
       );
     for (const candidate of candidates) {
-      const count = readSnapshotOpenReviewCount(candidate.snapshot);
+      const count = reader(candidate.snapshot);
       if (count !== undefined) return count;
     }
-    return readSnapshotOpenReviewCount(state.snapshot);
+    return reader(state.snapshot);
+  }
+
+  function cachedOpenReviewCount(): number | undefined {
+    return cachedSurfaceCount(["review", "home"], readSnapshotOpenReviewCount);
+  }
+
+  function cachedTopicCount(): number | undefined {
+    return cachedSurfaceCount(["topics", "home"], readSnapshotTopicCount);
+  }
+
+  function cachedStagedTagCount(): number | undefined {
+    return cachedSurfaceCount(["tags"], readSnapshotStagedTagCount);
   }
 
   function renderCurrentPanel(chromeOnly = false): void {
@@ -843,6 +861,8 @@ export function createSynthesisWorkbenchController(
       },
       retainedBusiness: chromeOnly ? lastPanel?.business : undefined,
       cachedOpenReviewCount: cachedOpenReviewCount(),
+      cachedTopicCount: cachedTopicCount(),
+      cachedStagedTagCount: cachedStagedTagCount(),
     });
     lastPanel = panel;
     deps.renderPanel(panel);

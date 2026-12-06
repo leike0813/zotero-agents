@@ -22,6 +22,7 @@ export type SynthesisWorkbenchNavTabView = {
   iconClass: string;
   active: boolean;
   badgeCount?: number;
+  badgeTone?: "warn" | "neutral";
 };
 
 export type SynthesisWorkbenchShellSelection = {
@@ -54,8 +55,17 @@ export const ShellRegion = memo(
     const { selection, onSelectTab, onToggleSidebar } = props;
     return (
       <div class="synthesis-shell" data-region-content="synthesis-shell">
-        <div class="brand brand-icon-only">
-          <img src="../icons/favicon.png" alt={selection.brandAlt} />
+        <div class="brand sidebar-header-bar">
+          <div
+            class="sidebar-lib-context"
+            title={selection.libraryLabel || selection.brandAlt}
+          >
+            <span
+              class="zs-icon zs-icon-sm zs-icon-inventory-2 sidebar-lib-icon"
+              aria-hidden="true"
+            />
+            <span class="sidebar-library">{selection.libraryLabel}</span>
+          </div>
           <button
             type="button"
             class="sidebar-collapse-toggle icon-only"
@@ -82,7 +92,6 @@ export const ShellRegion = memo(
             />
           </button>
         </div>
-        <div class="muted sidebar-library">{selection.libraryLabel}</div>
         <nav class="nav" aria-label={selection.brandAlt}>
           {NAV_GROUP_ORDER.map((groupKey) => {
             const groupTabs = selection.tabs.filter(
@@ -113,7 +122,11 @@ export const ShellRegion = memo(
                     {typeof tab.badgeCount === "number" &&
                     tab.badgeCount > 0 ? (
                       <span
-                        class="nav-badge"
+                        class={`nav-badge${
+                          tab.badgeTone === "neutral"
+                            ? " nav-badge--neutral"
+                            : ""
+                        }`}
                         data-nav-badge={tab.tab}
                         aria-hidden="true"
                       >

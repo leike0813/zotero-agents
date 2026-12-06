@@ -212,8 +212,8 @@ export const TabBarRegion = memo(
             <span
               class={`zs-icon zs-icon-sm ${
                 sidebarCollapsed
-                  ? "zs-icon-right-panel-open"
-                  : "zs-icon-right-panel-close"
+                  ? "zs-icon-right-panel-close"
+                  : "zs-icon-right-panel-open"
               }`}
               aria-hidden="true"
             />
