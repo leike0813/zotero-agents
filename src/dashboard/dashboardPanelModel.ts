@@ -200,7 +200,7 @@ function projectTabBar(
 ): DashboardTabBarSelection {
   const tabs = Array.isArray(snapshot.tabs) ? snapshot.tabs : [];
   return {
-    brandTitle: snapshot.title || "Zotero Agents",
+    brandTitle: snapshot.title || "Task Dashboard",
     systemTitle: labelText(labels, "tabHome"),
     backendTitle: labelText(labels, "tabBackends"),
     debugTitle: labelText(labels, "sidebarDebugGroup", "Debug Diagnostics"),

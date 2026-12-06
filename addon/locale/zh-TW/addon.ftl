@@ -82,7 +82,7 @@ workspace-shell-open-sidebar = 開啟側邊欄
 workspace-shell-close-sidebar = 關閉側邊欄
 menu-workflow-no-selection = 未選取
 menu-workflow-no-valid-input = 無有效輸入
-task-dashboard-title = 任務 Dashboard
+task-dashboard-title = 任務看板
 task-dashboard-close = 關閉
 task-dashboard-column-task = 任務
 task-dashboard-column-workflow = 工作流程
@@ -864,7 +864,7 @@ assistant-panel-indicator-skillrunner-auto-reply-active = 自動回覆觀察器�
 assistant-panel-indicator-skillrunner-auto-reply-inactive = 自動回覆已啟用；觀察器未作用。
 
 # Synthesis 工作台
-synthesis-page-title = Synthesis 工作台
+synthesis-page-title = 綜合工作台
 synthesis-loading-title = 正在載入 Synthesis 工作台
 synthesis-loading-subtitle = 正在準備 Zotero 橋接與文獻庫狀態...
 synthesis-surface-loading-title = 正在載入 %surface%

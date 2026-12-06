@@ -27,7 +27,7 @@ export type SynthesisWorkbenchNavTabView = {
 
 export type SynthesisWorkbenchShellSelection = {
   brandAlt: string;
-  libraryLabel: string;
+  brandTitle: string;
   expanded: boolean;
   collapseLabel: string;
   expandLabel: string;
@@ -53,37 +53,33 @@ type ShellRegionProps = {
 export const ShellRegion = memo(
   function ShellRegion(props: ShellRegionProps) {
     const { selection, onSelectTab, onToggleSidebar } = props;
+    const brandTitle = selection.brandTitle || selection.brandAlt;
+    const toggleLabel = selection.expanded
+      ? selection.collapseLabel
+      : selection.expandLabel;
     return (
       <div class="synthesis-shell" data-region-content="synthesis-shell">
-        <div class="brand sidebar-header-bar">
-          <div
-            class="sidebar-lib-context"
-            title={selection.libraryLabel || selection.brandAlt}
-          >
-            <span
-              class="zs-icon zs-icon-sm zs-icon-inventory-2 sidebar-lib-icon"
+        <div class="zs-sidebar-header">
+          <div class="zs-sidebar-brand" title={brandTitle}>
+            <img
+              class="zs-sidebar-brand-icon"
+              src="../icons/favicon.png"
+              alt=""
               aria-hidden="true"
             />
-            <span class="sidebar-library">{selection.libraryLabel}</span>
+            <span class="zs-sidebar-brand-title">{brandTitle}</span>
           </div>
           <button
             type="button"
-            class="sidebar-collapse-toggle icon-only"
-            title={
-              selection.expanded
-                ? selection.collapseLabel
-                : selection.expandLabel
-            }
-            aria-label={
-              selection.expanded
-                ? selection.collapseLabel
-                : selection.expandLabel
-            }
+            class="zs-sidebar-collapse-btn sidebar-collapse-toggle"
+            data-role="sidebar-collapse-toggle"
+            title={toggleLabel}
+            aria-label={toggleLabel}
             aria-expanded={selection.expanded ? "true" : "false"}
             onClick={onToggleSidebar}
           >
             <span
-              class={`zs-icon ${
+              class={`zs-icon zs-icon-sm ${
                 selection.expanded
                   ? "zs-icon-right-panel-open"
                   : "zs-icon-right-panel-close"

@@ -303,9 +303,7 @@ function projectShell(
   }));
   return {
     brandAlt: t("synthesis-brand-alt"),
-    libraryLabel: t("synthesis-library-label", {
-      libraryId: snapshot.libraryId,
-    }),
+    brandTitle: t("synthesis-page-title"),
     expanded: ui.sidebarExpanded,
     collapseLabel: t("synthesis-nav-collapse"),
     expandLabel: t("synthesis-nav-expand"),

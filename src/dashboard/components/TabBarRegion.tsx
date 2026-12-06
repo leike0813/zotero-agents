@@ -189,20 +189,23 @@ export const TabBarRegion = memo(
       ? selection.expandSidebarLabel
       : selection.collapseSidebarLabel;
 
+    const brandTitle = selection.brandTitle || "Task Dashboard";
+
     return (
       <div class="dashboard-tabbar" data-region-content="dashboard-tabbar">
-        <div class="sidebar-header">
-          <div class="sidebar-brand-lockup">
-            <span class="sidebar-brand-mark" aria-hidden="true">
-              Z
-            </span>
-            <span class="sidebar-brand-name">
-              {selection.brandTitle || "Zotero Agents"}
-            </span>
+        <div class="zs-sidebar-header">
+          <div class="zs-sidebar-brand" title={brandTitle}>
+            <img
+              class="zs-sidebar-brand-icon"
+              src="../icons/favicon.png"
+              alt=""
+              aria-hidden="true"
+            />
+            <span class="zs-sidebar-brand-title">{brandTitle}</span>
           </div>
           <button
             type="button"
-            class="sidebar-collapse-btn"
+            class="zs-sidebar-collapse-btn"
             data-role="sidebar-collapse-toggle"
             title={collapseLabel}
             aria-label={collapseLabel}
