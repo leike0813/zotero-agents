@@ -84,8 +84,9 @@ function CanonicalMergeBar(props: {
   onClearPending: () => void;
 }) {
   const { t, selection } = props;
+  const hasPending = props.pendingMerges.length > 0;
   return (
-    <div class="canonical-merge-bar">
+    <div class={`canonical-merge-bar${hasPending ? " has-pending" : ""}`}>
       <RegistryActionButton
         t={t}
         label={t("synthesis-action-merge-selected")}
@@ -108,6 +109,7 @@ function CanonicalMergeBar(props: {
       {props.mergeSourceRowIds.size ? (
         <RegistryActionButton
           t={t}
+          className="ghost"
           label={t("synthesis-action-cancel-target-picking")}
           onClick={() => props.onCancelTargetPicking()}
         />
@@ -134,6 +136,7 @@ function CanonicalMergeBar(props: {
       {props.pendingMerges.length ? (
         <RegistryActionButton
           t={t}
+          className="primary"
           label={t("synthesis-action-apply-pending")}
           disabled={props.applying}
           onClick={() => props.onApplyPending()}
@@ -142,6 +145,7 @@ function CanonicalMergeBar(props: {
       {props.pendingMerges.length ? (
         <RegistryActionButton
           t={t}
+          className="ghost"
           label={t("synthesis-action-clear-pending")}
           disabled={props.applying}
           onClick={() => props.onClearPending()}
@@ -344,13 +348,13 @@ function CanonicalRevisionTable(props: {
         ))}
       </div>
       <div
-        class="table-wrap registry-table-wrap canonical-table-wrap"
+        class="table-wrap registry-table-wrap canonical-table-wrap syn-table-frame"
         data-synthesis-scroll-key="registry.canonical.table"
         ref={windowed.scrollRef}
         onScroll={(event) => windowed.onScroll(event)}
         onFocusIn={(event) => windowed.onFocusIn(event)}
       >
-        <table class="registry-table canonical-table">
+        <table class="registry-table canonical-table syn-table">
           <colgroup>
             {[
               "canonical-select",
@@ -952,7 +956,7 @@ function CanonicalEditDrawer(props: {
             {row.title || t("synthesis-canonical-untitled")}
           </span>
         </div>
-        <div class="canonical-detail-tabs segmented-control">
+        <div class="canonical-detail-tabs segmented-control syn-seg-control">
           <span class="canonical-edit-mode-label">
             {t("synthesis-canonical-metadata-editor")}
           </span>
@@ -988,12 +992,14 @@ function CanonicalEditDrawer(props: {
               <div class="canonical-edit-actions">
                 <RegistryActionButton
                   t={t}
+                  className="primary"
                   label={t("synthesis-action-save")}
                   disabled={!dirty}
                   onClick={() => props.onSave()}
                 />
                 <RegistryActionButton
                   t={t}
+                  className="ghost"
                   label={t("synthesis-action-revert")}
                   onClick={() => props.onRevert()}
                 />
@@ -1091,7 +1097,7 @@ function CanonicalDetailDrawer(props: {
             {[row.year, row.authors.join(",")].filter(Boolean).join(" · ")}
           </span>
         </div>
-        <div class="canonical-detail-tabs segmented-control">
+        <div class="canonical-detail-tabs segmented-control syn-seg-control">
           {(
             [
               ["overview", t("synthesis-topic-tab-overview")],

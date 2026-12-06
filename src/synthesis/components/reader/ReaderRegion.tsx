@@ -61,7 +61,7 @@ function TopicDetailToolbar(props: {
       operation: operationLabel(t, command),
     });
   return (
-    <div class="toolbar topic-detail-toolbar">
+    <div class="toolbar topic-detail-toolbar zs-panel-header">
       {!selection.standalone ? (
         <button
           type="button"
