@@ -196,9 +196,11 @@ export type SynthesisWorkbenchProjectionContext = {
   registryReview?: SynthesisRegistryReviewState;
   referenceReview?: SynthesisReviewCenterReferenceReviewControl;
   retainedBusiness?: SynthesisBusinessSurface;
-  // Read-only scalar open review count derived strictly from already-loaded
-  // cached Home/Review surface snapshots (zero extra host reads).
+  // Read-only scalar counts derived strictly from already-loaded cached
+  // surface snapshots (zero extra host reads).
   cachedOpenReviewCount?: number;
+  cachedTopicCount?: number;
+  cachedStagedTagCount?: number;
 };
 
 function nonNegativeReviewCount(value: unknown): number {
@@ -217,6 +219,31 @@ export function readSnapshotOpenReviewCount(
       nonNegativeReviewCount(summary.conceptCount) +
       nonNegativeReviewCount(summary.topicGraphCount),
   );
+}
+
+export function readSnapshotTopicCount(
+  snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+): number | undefined {
+  const rows = snapshot?.artifacts?.rows;
+  if (!Array.isArray(rows)) return undefined;
+  return rows.length;
+}
+
+export function readSnapshotStagedTagCount(
+  snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+): number | undefined {
+  const tags = snapshot?.tags;
+  if (!tags) return undefined;
+  if (
+    typeof tags.stagedCount === "number" &&
+    Number.isFinite(tags.stagedCount)
+  ) {
+    return nonNegativeReviewCount(tags.stagedCount);
+  }
+  if (Array.isArray(tags.stagedRows)) {
+    return tags.stagedRows.length;
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -243,6 +270,22 @@ function projectShell(
     resolvedOpenReviews !== undefined && resolvedOpenReviews > 0
       ? resolvedOpenReviews
       : undefined;
+  const resolvedTopics =
+    context.cachedTopicCount !== undefined
+      ? nonNegativeReviewCount(context.cachedTopicCount)
+      : readSnapshotTopicCount(snapshot);
+  const topicBadgeCount =
+    resolvedTopics !== undefined && resolvedTopics > 0
+      ? resolvedTopics
+      : undefined;
+  const resolvedStagedTags =
+    context.cachedStagedTagCount !== undefined
+      ? nonNegativeReviewCount(context.cachedStagedTagCount)
+      : readSnapshotStagedTagCount(snapshot);
+  const stagedTagBadgeCount =
+    resolvedStagedTags !== undefined && resolvedStagedTags > 0
+      ? resolvedStagedTags
+      : undefined;
   const tabs: SynthesisWorkbenchNavTabView[] = NAV_TABS.map((entry) => ({
     tab: entry.tab,
     group: entry.group,
@@ -251,8 +294,12 @@ function projectShell(
     iconClass: entry.iconClass,
     active: activeTab === entry.tab,
     ...(entry.tab === "reviews" && reviewBadgeCount !== undefined
-      ? { badgeCount: reviewBadgeCount }
-      : {}),
+      ? { badgeCount: reviewBadgeCount, badgeTone: "warn" as const }
+      : entry.tab === "artifacts" && topicBadgeCount !== undefined
+        ? { badgeCount: topicBadgeCount, badgeTone: "neutral" as const }
+        : entry.tab === "tags" && stagedTagBadgeCount !== undefined
+          ? { badgeCount: stagedTagBadgeCount, badgeTone: "neutral" as const }
+          : {}),
   }));
   return {
     brandAlt: t("synthesis-brand-alt"),

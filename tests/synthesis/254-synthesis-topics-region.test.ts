@@ -1171,4 +1171,29 @@ describe("synthesis topics region (src/synthesis/components/TopicsRegion)", func
     assert.equal(inspector!.suggestedCount, 4);
     assert.equal(inspector!.related.length, 0);
   });
+
+  it("filters topics locally by freshness pills without emitting host actions", async function () {
+    const { root, dispatched } = renderRegion(
+      makeSelection({
+        viewMode: "list",
+        rows: [
+          makeRow({ id: "t-fresh", title: "Fresh Topic", freshness: "fresh" }),
+          makeRow({ id: "t-stale", title: "Stale Topic", freshness: "stale" }),
+        ],
+      }),
+    );
+    assert.equal(root.querySelectorAll("tbody tr").length, 2);
+
+    const stalePill = root.querySelector<HTMLButtonElement>(
+      '[data-topic-freshness="stale"]',
+    );
+    assert.ok(stalePill, "stale freshness pill renders");
+    stalePill!.click();
+    await flush();
+
+    assert.equal(root.querySelectorAll("tbody tr").length, 1);
+    assert.include(root.textContent, "Stale Topic");
+    assert.notInclude(root.textContent, "Fresh Topic");
+    assert.isEmpty(dispatched);
+  });
 });

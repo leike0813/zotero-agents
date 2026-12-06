@@ -364,6 +364,7 @@ function projectHome(
     ],
     runningRows: runningRows.map(projectHomeRunningRow),
     openRunLabel: labelText(labels, "openRun", "Open Run"),
+    openLogsLabel: labelText(labels, "tabRuntimeLogs", "Logs"),
     filterAllStatusLabel: labelText(labels, "homeFilterAllStatus", "All"),
     filterWaitingLabel: labelText(labels, "homeFilterWaiting", "Waiting"),
     filterAllBackendsLabel: labelText(
@@ -1387,6 +1388,15 @@ function projectBackend(
       close: labelText(labels, "logsDetailClose", "Close"),
       runsTab: labelText(labels, "backendTabRuns", "Runs"),
       managementTab: labelText(labels, "backendTabManagement", "Management"),
+      colStatus: labelText(labels, "colStatus", "Status"),
+      colWorkflow: labelText(labels, "colWorkflow", "Workflow"),
+      colEngine: labelText(labels, "colEngine", "Engine"),
+      colRequestId: labelText(labels, "colRequestId", "Request ID"),
+      colUpdatedAt: labelText(labels, "colUpdatedAt", "Updated"),
+      summaryTotal: labelText(labels, "summaryTotal", "Total"),
+      summaryRunning: labelText(labels, "summaryRunning", "Running"),
+      summarySucceeded: labelText(labels, "summarySucceeded", "Succeeded"),
+      summaryFailed: labelText(labels, "summaryFailed", "Failed"),
     },
     selectedLogTaskId: "",
     taskTable: {

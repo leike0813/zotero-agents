@@ -26,6 +26,34 @@
  */
 
 :root {
+  /* Cross-page 5-tier surface hierarchy (Gecko 115+ color-mix() safe) so Zotero
+   * host --material-background never collapses canvas, sidebar, card, and
+   * elevated surfaces into one flat plane. */
+  --zs-canvas: color-mix(in srgb, var(--zs-bg) 95%, var(--zs-text) 5%);
+  --zs-sidebar: color-mix(in srgb, var(--zs-bg) 97.5%, var(--zs-text) 2.5%);
+  --zs-surface: color-mix(in srgb, var(--zs-bg) 35%, #ffffff 65%);
+  --zs-surface-elev: #ffffff;
+  --zs-surface-warm: color-mix(in srgb, var(--zs-bg) 90%, var(--zs-text) 10%);
+  --zs-surface-code: color-mix(in srgb, var(--zs-bg) 93%, var(--zs-text) 7%);
+  --zs-surface-active: color-mix(
+    in srgb,
+    var(--zs-accent) 11%,
+    var(--zs-surface)
+  );
+  --zs-border-mid: color-mix(in srgb, var(--zs-text) 16%, transparent);
+  --zs-border-soft: color-mix(in srgb, var(--zs-text) 10%, transparent);
+  --zs-accent-on: #ffffff;
+  --zs-focus-shadow: 0 0 0 3px var(--zs-focus-ring);
+
+  --zs-motion-fast: 130ms;
+  --zs-motion-base: 200ms;
+  --zs-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  --zs-control-height: 30px;
+  --zs-control-height-sm: 26px;
+  --zs-radius-card: 10px;
+  --zs-radius-modal: 14px;
+
   --zs-control-bg: #dbeafe;
   --zs-control-hover: #c7dcff;
   --zs-control-active-bg: #bfdbfe;
@@ -63,6 +91,20 @@
 }
 
 :root[data-zs-theme="dark"] {
+  --zs-canvas: color-mix(in srgb, var(--zs-bg) 82%, #050914 18%);
+  --zs-sidebar: color-mix(in srgb, var(--zs-bg) 88%, #070c19 12%);
+  --zs-surface: color-mix(in srgb, var(--zs-bg) 91%, #ffffff 9%);
+  --zs-surface-elev: color-mix(in srgb, var(--zs-bg) 85%, #ffffff 15%);
+  --zs-surface-warm: color-mix(in srgb, var(--zs-bg) 80%, #ffffff 20%);
+  --zs-surface-code: color-mix(in srgb, var(--zs-bg) 72%, #000000 28%);
+  --zs-surface-active: color-mix(
+    in srgb,
+    var(--zs-accent) 18%,
+    var(--zs-surface)
+  );
+  --zs-border-mid: color-mix(in srgb, #ffffff 15%, transparent);
+  --zs-border-soft: color-mix(in srgb, #ffffff 9%, transparent);
+  --zs-accent-on: #06111f;
   --zs-control-bg: rgba(96, 165, 250, 0.14);
   --zs-control-hover: rgba(96, 165, 250, 0.22);
   --zs-control-active-bg: rgba(96, 165, 250, 0.28);
@@ -73,6 +115,20 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-zs-theme="light"]) {
+    --zs-canvas: color-mix(in srgb, var(--zs-bg) 82%, #050914 18%);
+    --zs-sidebar: color-mix(in srgb, var(--zs-bg) 88%, #070c19 12%);
+    --zs-surface: color-mix(in srgb, var(--zs-bg) 91%, #ffffff 9%);
+    --zs-surface-elev: color-mix(in srgb, var(--zs-bg) 85%, #ffffff 15%);
+    --zs-surface-warm: color-mix(in srgb, var(--zs-bg) 80%, #ffffff 20%);
+    --zs-surface-code: color-mix(in srgb, var(--zs-bg) 72%, #000000 28%);
+    --zs-surface-active: color-mix(
+      in srgb,
+      var(--zs-accent) 18%,
+      var(--zs-surface)
+    );
+    --zs-border-mid: color-mix(in srgb, #ffffff 15%, transparent);
+    --zs-border-soft: color-mix(in srgb, #ffffff 9%, transparent);
+    --zs-accent-on: #06111f;
     --zs-control-bg: rgba(96, 165, 250, 0.14);
     --zs-control-hover: rgba(96, 165, 250, 0.22);
     --zs-control-active-bg: rgba(96, 165, 250, 0.28);
@@ -256,4 +312,106 @@
   height: 26px;
   min-height: 26px;
   padding: 0;
+}
+
+/* Shared low-noise segmented switcher, filter pills, and count pills. */
+.zs-seg-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--zs-border-soft);
+  border-radius: var(--zs-radius-sm);
+  background: var(--zs-canvas);
+}
+
+.zs-seg-control > button {
+  appearance: none;
+  -moz-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--zs-muted);
+  font-size: var(--zs-text-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--zs-motion-fast) var(--zs-ease-standard),
+    color var(--zs-motion-fast) var(--zs-ease-standard);
+}
+
+.zs-seg-control > button:hover:not(.active):not(:disabled) {
+  color: var(--zs-text);
+  background: var(--zs-surface-hover);
+}
+
+.zs-seg-control > button.active,
+.zs-seg-control > button[aria-selected="true"],
+.zs-seg-control > button[aria-pressed="true"] {
+  background: var(--zs-surface-elev);
+  color: var(--zs-text);
+  font-weight: 600;
+}
+
+.zs-filter-pill {
+  appearance: none;
+  -moz-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: var(--zs-control-height-sm);
+  padding: 0 10px;
+  border: 1px solid var(--zs-border-soft);
+  border-radius: var(--zs-radius-pill);
+  background: transparent;
+  color: var(--zs-text-soft);
+  font-size: var(--zs-text-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--zs-motion-fast) var(--zs-ease-standard),
+    border-color var(--zs-motion-fast) var(--zs-ease-standard),
+    color var(--zs-motion-fast) var(--zs-ease-standard);
+}
+
+.zs-filter-pill:hover:not(:disabled) {
+  border-color: var(--zs-border-mid);
+  background: var(--zs-surface-hover);
+  color: var(--zs-text);
+}
+
+.zs-filter-pill.active,
+.zs-filter-pill[aria-pressed="true"] {
+  background: var(--zs-accent-soft);
+  border-color: var(--zs-accent-soft-border);
+  color: var(--zs-accent-strong);
+  font-weight: 600;
+}
+
+.zs-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--zs-radius-pill);
+  background: var(--zs-surface-warm);
+  color: var(--zs-text-soft);
+  font-family: var(--zs-font-mono);
+  font-size: var(--zs-text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }

@@ -950,12 +950,11 @@ export const ConceptsRegion = memo(function ConceptsRegion(
           </div>
         </div>
         {reviewCollapsed ? null : (
-          <article class="review-card">
+          <article class="review-card inline-review-body">
             <div class="review-card-header">
               <div class="review-card-title">
                 <strong>{t("synthesis-review-proposal-title")}</strong>
               </div>
-              <span class="muted">{`${index + 1} / ${total}`}</span>
             </div>
             <div class="reference-review-summary concept-review-summary">
               <div class="reference-review-summary-row">

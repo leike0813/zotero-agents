@@ -1,6 +1,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
 import { memo } from "preact/compat";
+import { useState } from "preact/hooks";
 
 import { equalBySignature } from "../../shared/regionEquality";
 import type { SynthesisWorkbenchMessageKey } from "../../shared/synthesisWorkbenchWireContract";
@@ -515,11 +516,50 @@ function TopicsTable(props: RegionBodyProps) {
   );
 }
 
+const FRESHNESS_FILTER_OPTIONS: ReadonlyArray<{
+  value: "all" | "fresh" | "stale" | "dirty";
+  labelKey: SynthesisWorkbenchMessageKey;
+}> = [
+  { value: "all", labelKey: "synthesis-filter-all" },
+  { value: "fresh", labelKey: "synthesis-status-fresh" },
+  { value: "stale", labelKey: "synthesis-status-stale" },
+  { value: "dirty", labelKey: "synthesis-status-dirty" },
+];
+
+function matchesTopicFreshness(
+  row: TopicArtifactRowView,
+  filter: "all" | "fresh" | "stale" | "dirty",
+): boolean {
+  if (filter === "all") return true;
+  const f = (row.freshness || "").trim().toLowerCase();
+  if (filter === "fresh") {
+    return (
+      !row.lifecycle && (f === "fresh" || f === "ready" || f === "complete")
+    );
+  }
+  if (filter === "stale") {
+    return row.lifecycle === "stale" || f === "stale";
+  }
+  if (filter === "dirty") {
+    return f === "dirty" || f === "needs_refresh" || f === "missing";
+  }
+  return true;
+}
+
 export const TopicsRegion = memo(
   function TopicsRegion(props: TopicsRegionProps) {
     const { selection, t, onAction } = props;
+    const [freshnessFilter, setFreshnessFilter] = useState<
+      "all" | "fresh" | "stale" | "dirty"
+    >("all");
+    const filteredRows =
+      freshnessFilter === "all"
+        ? selection.rows
+        : selection.rows.filter((row) =>
+            matchesTopicFreshness(row, freshnessFilter),
+          );
     const bodyProps: RegionBodyProps = {
-      rows: selection.rows,
+      rows: filteredRows,
       hasAnyTopics: selection.hasAnyTopics,
       pendingOperationKeys: selection.pendingOperationKeys,
       t,
@@ -545,6 +585,28 @@ export const TopicsRegion = memo(
                 })
               }
             />
+            {selection.viewMode !== "graph" ? (
+              <div
+                class="topics-freshness-pills"
+                role="group"
+                aria-label={t("synthesis-column-freshness")}
+              >
+                {FRESHNESS_FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    class={`zs-filter-pill${freshnessFilter === opt.value ? " active" : ""}`}
+                    data-topic-freshness={opt.value}
+                    aria-pressed={
+                      freshnessFilter === opt.value ? "true" : "false"
+                    }
+                    onClick={() => setFreshnessFilter(opt.value)}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <select
               value={selection.sort}
               onChange={(event) =>

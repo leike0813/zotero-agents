@@ -534,4 +534,82 @@ describe("dashboard backend region (src/dashboard/components/BackendRegion)", fu
     assert.isTrue(isDashboardTaskTerminal("canceled", undefined));
     assert.isFalse(isDashboardTaskTerminal("running", null));
   });
+
+  it("renders backend KPI strip and routes run-detail bound logs action with localized labels", async function () {
+    const selection = makeSelection({
+      kind: "acp",
+      backendType: "acp",
+      activeCount: 1,
+      labels: {
+        ...makeSelection().labels,
+        runDetailsTitle: "运行详情",
+        colStatus: "状态",
+        colWorkflow: "工作流",
+        colEngine: "引擎",
+        colRequestId: "请求 ID",
+        colUpdatedAt: "更新时间",
+        summaryTotal: "总计",
+        summaryRunning: "进行中",
+        summarySucceeded: "成功",
+        summaryFailed: "失败",
+      },
+      taskTable: {
+        panelClassName: "",
+        columns: [
+          "Task",
+          "Workflow",
+          "Engine",
+          "Status",
+          "Request",
+          "Updated",
+          "Actions",
+        ],
+        emptyText: "No tasks",
+        selectedId: "",
+        rows: [
+          makeTaskRow({
+            id: "acp-1",
+            requestId: "req-acp-1",
+            statusClass: "status running is-accent",
+            terminal: false,
+          }),
+          makeTaskRow({
+            id: "acp-2",
+            requestId: "req-acp-2",
+            statusClass: "status succeeded is-ok",
+            terminal: true,
+          }),
+        ],
+      },
+    });
+    const { container, actions } = renderRegion(selection);
+    const kpiStrip = container.querySelector('[data-role="backend-kpi-strip"]');
+    assert.ok(kpiStrip, "KPI strip renders above runs table");
+    assert.equal(kpiStrip!.querySelectorAll(".backend-kpi-cell").length, 4);
+
+    const firstRow = container.querySelector<HTMLElement>(
+      ".backend-task-table-wrap tbody tr",
+    )!;
+    firstRow.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const detail = container.querySelector('[data-role="backend-run-detail"]');
+    assert.ok(detail, "run detail drawer opens on row click");
+    const keys = Array.from(detail!.querySelectorAll(".dash-kv-k")).map(
+      (node) => node.textContent,
+    );
+    assert.deepEqual(keys, ["状态", "工作流", "引擎", "请求 ID", "更新时间"]);
+
+    const diagBtn = Array.from(
+      detail!.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent === "Open diagnostics");
+    assert.ok(diagBtn, "bound logs button renders in run detail drawer");
+    diagBtn!.click();
+    assert.deepEqual(actions, [
+      {
+        action: "open-log-diagnostics",
+        payload: { backendId: "b1", taskId: "acp-1" },
+      },
+    ]);
+  });
 });

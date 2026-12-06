@@ -1225,6 +1225,8 @@ export const GraphRegion = memo(
       onAction("setFilters", { graph: { search: "" } });
     };
 
+    const [controlsExpanded, setControlsExpanded] = useState(true);
+
     const hasCoords = hasUsableGraphCoordinates(view);
     const drawable = Boolean(
       view.graphHash &&
@@ -1240,51 +1242,81 @@ export const GraphRegion = memo(
           ? t("synthesis-graph-scope-topic", { topic: view.selectedTopicTitle })
           : t("synthesis-graph-scope-all");
 
+    const hasSelection = Boolean(view.selectedElement);
+
     return (
       <div
         class={`graph-shell${
           selection.standaloneGraphOnly ? " graph-shell-standalone-only" : ""
-        }`}
+        }${hasSelection ? " has-selection" : ""}`}
         data-region-content="synthesis-graph"
       >
-        {selection.standaloneGraphOnly ? (
-          <GraphLegend t={t} horizontal showCurrentPaper />
-        ) : null}
-        <div class="graph-stage">
-          <GraphSigmaStage
-            view={view}
-            drawable={drawable}
-            active={active}
-            searchQuery={committedQuery}
-            focusNodeId={selection.focusNodeId}
-            scopeLabel={scopeLabel}
-            zoomAriaLabel={t("synthesis-graph-zoom")}
-            vendors={props.vendors}
-            t={t}
-            onAction={onAction}
-          />
-          <GraphStageOverlays
-            selection={selection}
-            t={t}
-            onAction={onAction}
-            drawable={drawable}
-          />
-        </div>
         {!selection.standaloneGraphOnly ? (
           <aside
-            class="panel details graph-control-drawer"
-            tabIndex={0}
+            class={`graph-control-bar graph-control-drawer${
+              controlsExpanded ? " is-expanded" : " is-compact"
+            }`}
             aria-label={t("synthesis-graph-controls")}
           >
-            <div class="panel-header">
-              <span class="graph-control-icon">
-                <span class="zs-icon zs-icon-tune" aria-hidden="true" />
-              </span>
-              <strong class="graph-control-title">
-                {t("synthesis-graph-controls")}
-              </strong>
+            <div class="graph-control-bar-head">
+              {!selection.standaloneExport &&
+              selection.returnTopicId &&
+              view.filters.topicId === selection.returnTopicId ? (
+                <button
+                  type="button"
+                  class="zs-back-link graph-back-link"
+                  onClick={() =>
+                    onAction("backToTopicDetail", {
+                      topicId: selection.returnTopicId,
+                    })
+                  }
+                >
+                  <span
+                    class="zs-icon zs-icon-sm zs-icon-arrow-back"
+                    aria-hidden="true"
+                  />
+                  <span>{t("synthesis-action-back-to-topic-details")}</span>
+                </button>
+              ) : null}
+              <div class="graph-control-bar-meta">
+                <p class="muted graph-shown-count">
+                  {t("synthesis-graph-shown-count", {
+                    nodes: view.visibleNodes.length,
+                    edges: view.visibleEdges.length,
+                  })}
+                </p>
+                <p class="muted graph-node-counts">
+                  {t("synthesis-graph-node-counts", {
+                    library: view.diagnostics.libraryNodeCount,
+                    shared: view.diagnostics.sharedExternalCount,
+                    singleSourceHidden:
+                      view.diagnostics.hoverOnlyExternalCount ||
+                      view.hoverOnlyNodes.length ||
+                      0,
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="ghost graph-control-toggle"
+                aria-expanded={controlsExpanded ? "true" : "false"}
+                onClick={() => setControlsExpanded((prev) => !prev)}
+              >
+                <span
+                  class="zs-icon zs-icon-sm zs-icon-tune"
+                  aria-hidden="true"
+                />
+                <span class="graph-control-title">
+                  {t("synthesis-graph-controls")}
+                </span>
+              </button>
             </div>
-            <div class="details" data-synthesis-scroll-key="graph.controls">
+            <div
+              class={`graph-control-bar-body details${
+                controlsExpanded ? "" : " is-collapsed"
+              }`}
+              data-synthesis-scroll-key="graph.controls"
+            >
               {selection.standaloneExport ? (
                 <StandaloneGraphControls
                   view={view}
@@ -1302,41 +1334,40 @@ export const GraphRegion = memo(
                   onSearchClear={clearSearch}
                 />
               )}
-              {!selection.standaloneExport &&
-              selection.returnTopicId &&
-              view.filters.topicId === selection.returnTopicId ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onAction("backToTopicDetail", {
-                      topicId: selection.returnTopicId,
-                    })
-                  }
-                >
-                  {t("synthesis-action-back-to-topic-details")}
-                </button>
-              ) : null}
-              <p class="muted graph-shown-count">
-                {t("synthesis-graph-shown-count", {
-                  nodes: view.visibleNodes.length,
-                  edges: view.visibleEdges.length,
-                })}
-              </p>
               <GraphWindowProgress view={view} t={t} onAction={onAction} />
-              <p class="muted">
-                {t("synthesis-graph-node-counts", {
-                  library: view.diagnostics.libraryNodeCount,
-                  shared: view.diagnostics.sharedExternalCount,
-                  singleSourceHidden:
-                    view.diagnostics.hoverOnlyExternalCount ||
-                    view.hoverOnlyNodes.length ||
-                    0,
-                })}
-              </p>
             </div>
           </aside>
         ) : null}
-        <GraphSelectionDrawer selection={selection} t={t} onAction={onAction} />
+        {selection.standaloneGraphOnly ? (
+          <GraphLegend t={t} horizontal showCurrentPaper />
+        ) : null}
+        <div class="graph-workspace-body">
+          <div class="graph-stage">
+            <GraphSigmaStage
+              view={view}
+              drawable={drawable}
+              active={active}
+              searchQuery={committedQuery}
+              focusNodeId={selection.focusNodeId}
+              scopeLabel={scopeLabel}
+              zoomAriaLabel={t("synthesis-graph-zoom")}
+              vendors={props.vendors}
+              t={t}
+              onAction={onAction}
+            />
+            <GraphStageOverlays
+              selection={selection}
+              t={t}
+              onAction={onAction}
+              drawable={drawable}
+            />
+          </div>
+          <GraphSelectionDrawer
+            selection={selection}
+            t={t}
+            onAction={onAction}
+          />
+        </div>
       </div>
     );
   },
