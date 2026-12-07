@@ -386,7 +386,7 @@ export function createSynthesisWorkbenchController(
       locale: "en-US",
       messages: { ...SYNTHESIS_WORKBENCH_DEFAULT_MESSAGES },
     },
-    ui: { sidebarExpanded: false, jobPopoverOpen: false },
+    ui: { sidebarExpanded: true, jobPopoverOpen: false },
     hostShape: "hosted",
     surfaces: {},
     acceptedSurfaceRequestIds: {},
