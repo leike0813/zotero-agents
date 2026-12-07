@@ -66,6 +66,21 @@
   --zs-text-md: 13px;
   --zs-text-lg: 15px;
 
+  /* Shared sidebar rail geometry & typography (Dashboard + Synthesis) */
+  --zs-sidebar-width-expanded: 248px;
+  --zs-sidebar-width-collapsed: 56px;
+  --zs-sidebar-scroll-padding: 8px 8px 16px;
+  --zs-sidebar-scroll-padding-collapsed: 8px 6px;
+  --zs-sidebar-group-title-padding: 8px 8px 4px;
+  --zs-sidebar-group-title-size: 11px;
+  --zs-sidebar-item-height: 34px;
+  --zs-sidebar-item-gap: 2px;
+  --zs-sidebar-item-padding: 6px 10px;
+  --zs-sidebar-item-content-gap: 8px;
+  --zs-sidebar-item-icon-size: 16px;
+  --zs-sidebar-item-font-size: 13px;
+  --zs-sidebar-item-line-height: 1.4;
+
   --zs-space-1: 4px;
   --zs-space-2: 8px;
   --zs-space-3: 12px;

@@ -205,7 +205,7 @@ button {
 
 .dashboard-root {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: var(--zs-sidebar-width-expanded, 248px) minmax(0, 1fr);
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -213,7 +213,7 @@ button {
 }
 
 .dashboard-root.is-sidebar-collapsed {
-  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-columns: var(--zs-sidebar-width-collapsed, 56px) minmax(0, 1fr);
 }
 
 /* Preact region mounts are layout-transparent wrappers */
@@ -267,11 +267,14 @@ button {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px 8px 16px;
+  padding: var(--zs-sidebar-scroll-padding, 8px 8px 16px);
 }
 
 .tab-group {
-  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zs-sidebar-item-gap, 2px);
+  margin-bottom: 0;
 }
 
 .sidebar-title {
@@ -280,9 +283,10 @@ button {
   justify-content: space-between;
   gap: 6px;
   margin: 0;
-  padding: 8px 8px 4px;
-  font-size: 11px;
+  padding: var(--zs-sidebar-group-title-padding, 8px 8px 4px);
+  font-size: var(--zs-sidebar-group-title-size, 11px);
   font-weight: 600;
+  line-height: 1.4;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -410,6 +414,9 @@ button {
 }
 
 .sidebar-subgroup-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zs-sidebar-item-gap, 2px);
   padding-left: 4px;
 }
 
@@ -434,16 +441,17 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 34px;
-  padding: 6px 10px;
-  margin: 1px 0;
+  gap: var(--zs-sidebar-item-content-gap, 8px);
+  min-height: var(--zs-sidebar-item-height, 34px);
+  padding: var(--zs-sidebar-item-padding, 6px 10px);
+  margin: 0;
   border: 0;
   border-radius: var(--zs-radius-sm);
   background: transparent;
   color: var(--text-soft);
-  font-size: 13px;
+  font-size: var(--zs-sidebar-item-font-size, 13px);
   font-weight: 500;
+  line-height: var(--zs-sidebar-item-line-height, 1.4);
   text-align: left;
   transition:
     background-color var(--dash-motion-fast) var(--dash-ease),
@@ -453,12 +461,13 @@ button {
 .tab-btn-content {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--zs-sidebar-item-content-gap, 8px);
   min-width: 0;
   flex: 1 1 0;
 }
 
 .tab-btn-icon {
+  --zs-icon-size: var(--zs-sidebar-item-icon-size, 16px);
   color: var(--muted);
   flex: none;
 }
@@ -542,7 +551,7 @@ button {
 }
 
 .dashboard-root.is-sidebar-collapsed .sidebar-scroll {
-  padding: 8px 6px;
+  padding: var(--zs-sidebar-scroll-padding-collapsed, 8px 6px);
 }
 
 .dashboard-root.is-sidebar-collapsed .sidebar-subgroup-body {
@@ -612,6 +621,7 @@ button {
   font-family: var(--zs-font-mono);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1681,7 +1691,7 @@ th.right-cell {
 
 .workflow-bubbles-wrap {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr));
   gap: 10px;
   width: 100%;
 }
@@ -1691,6 +1701,7 @@ th.right-cell {
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--dash-border-soft);
   border-radius: var(--zs-radius-md);
@@ -1773,24 +1784,41 @@ th.right-cell {
 
 .workflow-bubble-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   padding-top: 8px;
   border-top: 1px solid var(--dash-border-soft);
 }
 
 .workflow-bubble-secondary-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
 
 .workflow-bubble-btn {
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 24px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   font-size: 11px;
+}
+
+.workflow-bubble-btn > span:not(.zs-icon) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workflow-bubble-run-btn {
+  margin-left: auto;
 }
 
 .workflow-bubble-icon {

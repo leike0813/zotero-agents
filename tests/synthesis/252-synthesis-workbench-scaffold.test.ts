@@ -417,6 +417,7 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
       }),
     );
     assert.ok(root.querySelector('[data-region-content="synthesis-home"]'));
+    assert.isTrue(root.classList.contains("sidebar-expanded"));
     page.dispose();
     window.dispatchEvent(
       new window.MessageEvent("message", {
