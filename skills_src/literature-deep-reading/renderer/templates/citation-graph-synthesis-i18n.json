@@ -996,7 +996,7 @@
       "synthesis-index-merge-sources": "%count% 个合并来源",
       "synthesis-index-pending-merges": "%count% 项待合并",
       "synthesis-index-applying-merges": "正在应用 %count% 项合并",
-      "synthesis-page-title": "Synthesis 工作台",
+      "synthesis-page-title": "综合工作台",
       "synthesis-loading-title": "正在加载 Synthesis 工作台",
       "synthesis-loading-subtitle": "正在准备 Zotero 桥接与文库状态...",
       "synthesis-surface-loading-title": "正在加载 %surface%",
