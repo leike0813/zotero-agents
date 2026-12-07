@@ -1,5 +1,10 @@
 import { assert } from "chai";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { h, render } from "preact";
+
+import { ACP_BACKEND_PRESETS } from "../../src/modules/acp/chat/acpBackendPresets";
+import { resolveAcpHarnessIcon } from "../../src/shared/acpHarnessIcons";
 import { createAssistantWorkspaceAcpChildHarness } from "../helpers/assistantWorkspaceAcpChildHarness";
 import {
   assistantWorkspaceTestOwner,
@@ -482,13 +487,11 @@ describe("ACP child pending requests", function () {
         authentication,
       });
       assert.isEmpty(hint.querySelectorAll(".assistant-panel-auth-method"));
-      const statusTrigger = document.querySelector<HTMLButtonElement>(
-        '[data-assistant-banner-popover="status"]',
+      const authButton = document.querySelector<HTMLButtonElement>(
+        '.assistant-banner-expanded-view .assistant-panel-action-authenticate',
       )!;
-      assert.isOk(statusTrigger);
-      statusTrigger.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      click("Authenticate");
+      assert.isOk(authButton);
+      authButton.click();
       const actions = child.actions.filter(
         (entry) => entry.action === "authenticate",
       );
@@ -977,55 +980,38 @@ describe("Assistant Workspace chrome components", function () {
       );
     }
 
-    it("renders compact title/subtitle/notice/badge and opens context and status popovers on demand", async function () {
+    it("renders dual-state collapsed and expanded banner views with metadata, indicators, and notice", function () {
       const mount = environment.document.createElement("div");
       renderBannerRegion(mount, bannerProps());
+      const collapsed = mount.querySelector('[data-banner-view="collapsed"]')!;
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+      assert.isOk(collapsed);
+      assert.isOk(expanded);
+
       assert.equal(
-        mount.querySelector(".assistant-panel-banner-title")!.textContent,
+        collapsed.querySelector(".assistant-panel-banner-title")!.textContent,
         "Literature Chat",
       );
       assert.equal(
-        mount.querySelector(".assistant-panel-banner-subtitle")!.textContent,
+        expanded.querySelector(".assistant-panel-banner-subtitle")!.textContent,
         "claude · default",
       );
       assert.equal(
         mount.querySelector(".assistant-panel-banner-notice")!.className,
         "assistant-panel-banner-notice is-warning",
       );
-      const badge = mount.querySelector(
+      const badge = expanded.querySelector(
         '[data-assistant-banner-status="running"]',
       )!;
-      assert.equal(badge.textContent, "Running");
+      assert.include(badge.textContent || "", "Running");
       assert.include(badge.className, "is-accent");
 
-      // Context popover hosts metadata & selectors lazily.
-      assert.isNull(
-        environment.document.body.querySelector(".assistant-panel-banner-meta"),
-      );
-      mount
-        .querySelector<HTMLButtonElement>(
-          '[data-assistant-banner-popover="context"]',
-        )!
-        .click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const pills = environment.document.body.querySelectorAll(
-        ".assistant-panel-meta-pill",
-      );
+      const pills = expanded.querySelectorAll(".assistant-panel-meta-pill");
       assert.lengthOf(pills, 2);
       assert.equal(pills[1].querySelector("strong")!.textContent, "mode");
       assert.equal(pills[1].querySelector("span")!.textContent, "live");
 
-      // Status popover hosts full indicators & lifecycle actions lazily (and closes context popover).
-      mount
-        .querySelector<HTMLButtonElement>(
-          '[data-assistant-banner-popover="status"]',
-        )!
-        .click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      assert.isNull(
-        environment.document.body.querySelector(".assistant-panel-banner-meta"),
-      );
-      const indicator = environment.document.body.querySelector(
+      const indicator = expanded.querySelector(
         '[data-assistant-indicator-id="usage"]',
       )!;
       assert.equal(
@@ -1062,12 +1048,14 @@ describe("Assistant Workspace chrome components", function () {
       assert.isNull(mount.querySelector(".assistant-panel-banner-subtitle"));
       assert.isNull(mount.querySelector(".assistant-panel-banner-notice"));
       assert.isNull(
-        mount.querySelector('[data-assistant-banner-popover="context"]'),
+        mount.querySelector('[data-assistant-banner-popover="backend"]'),
       );
       assert.isNull(
-        mount.querySelector('[data-assistant-banner-popover="status"]'),
+        mount.querySelector('[data-assistant-banner-popover="session"]'),
       );
-      assert.isOk(mount.querySelector(".assistant-banner-context-static"));
+      assert.isNull(mount.querySelector(".assistant-banner-expanded-actions"));
+      assert.isNull(mount.querySelector(".assistant-banner-expanded-status"));
+      assert.isOk(mount.querySelector(".assistant-banner-task-compact"));
     });
 
     it("emits model selector changes with the full payload", async function () {
@@ -1076,16 +1064,9 @@ describe("Assistant Workspace chrome components", function () {
       renderBannerRegion(mount, bannerProps(), (action, payload) => {
         emitted.push({ action, payload });
       });
-      mount
-        .querySelector<HTMLButtonElement>(
-          '[data-assistant-banner-popover="context"]',
-        )!
-        .click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const trigger =
-        environment.document.body.querySelector<HTMLButtonElement>(
-          ".assistant-model-picker-trigger",
-        )!;
+      const trigger = mount.querySelector<HTMLButtonElement>(
+        ".assistant-model-picker-trigger",
+      )!;
       assert.equal(trigger.textContent?.trim(), "Sonnet▾");
       trigger.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1112,7 +1093,7 @@ describe("Assistant Workspace chrome components", function () {
       render(null, mount as never);
     });
 
-    it("emits context actions on click from status popover", async function () {
+    it("emits context actions directly from the banner without a nested status popover", function () {
       const mount = environment.document.createElement("div");
       const emitted: Array<{ action: string; payload: unknown }> = [];
       renderBannerRegion(mount, bannerProps(), (action, payload) => {
@@ -1120,17 +1101,204 @@ describe("Assistant Workspace chrome components", function () {
       });
       mount
         .querySelector<HTMLButtonElement>(
-          '[data-assistant-banner-popover="status"]',
+          '.assistant-banner-expanded-actions .assistant-panel-action-refresh-owners',
         )!
         .click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      (
-        environment.document.body.querySelector(
-          ".assistant-panel-context-actions button",
-        ) as HTMLButtonElement
-      ).click();
       assert.deepEqual(emitted, [{ action: "refresh-owners", payload: {} }]);
       render(null, mount as never);
+    });
+
+    it("renders independent backend and session popovers with Harness icons and letter fallback in ACP Chat", async function () {
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      const chatProps = bannerProps({
+        context: {
+          id: "acp-claude-code\nsession-1",
+          title: "ACP Chat",
+          status: "connected",
+          statusLabel: "Connected",
+          statusTone: "success",
+          selectors: [
+            {
+              id: "backend",
+              label: "Backend",
+              value: "acp-claude-code",
+              action: "set-active-backend",
+              options: [
+                { value: "acp-claude-code", label: "Claude Code ACP" },
+                { value: "my-lab-agent", label: "Lab Custom Agent" },
+              ],
+            },
+            {
+              id: "owner",
+              label: "Session",
+              value: "acp-claude-code\nsession-1",
+              action: "set-active-conversation",
+              options: [
+                { value: "acp-claude-code\nsession-1", label: "Paper Review" },
+                { value: "__show-more__", label: "Show more...", sentinel: "show-more" },
+              ],
+            },
+          ],
+          actions: [
+            { action: "new-conversation", label: "New", enabled: true },
+            { action: "connect", label: "Connect", enabled: false },
+            { action: "disconnect", label: "Disconnect", enabled: true },
+            { action: "authenticate", label: "Authenticate", enabled: false },
+            {
+              kind: "switch",
+              action: "set-auto-approve-permissions",
+              label: "Auto-approve",
+              baseLabel: "Auto-approve",
+              stateLabel: "Auto-approve on",
+              checked: true,
+              enabled: true,
+              payload: { enabled: false },
+            },
+          ],
+          indicators: [
+            { id: "acp-connection", tone: "success", label: "Connection", value: "Connected" },
+            { id: "host-bridge", tone: "success", label: "Host Bridge", value: "Ready" },
+          ],
+        },
+        lifecycle: { connectionState: "connected", executionState: "connected" },
+      });
+      renderBannerRegion(mount, chatProps, (action, payload) => {
+        emitted.push({ action, payload });
+      });
+
+      const collapsed = mount.querySelector('[data-banner-view="collapsed"]')!;
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+
+      // Collapsed backend trigger uses icon-only preset asset, no backend label text.
+      const compactBackend = collapsed.querySelector<HTMLButtonElement>(
+        '[data-assistant-banner-popover="backend"]',
+      )!;
+      assert.isOk(compactBackend);
+      assert.equal(
+        compactBackend
+          .querySelector(".assistant-harness-icon-img")
+          ?.getAttribute("src"),
+        "../icons/harness-icons/claude-code.svg",
+      );
+      assert.notInclude(compactBackend.textContent || "", "Claude Code ACP");
+
+      // Disabled authenticate action is hidden; connected state exposes Disconnect only.
+      assert.isNull(collapsed.querySelector(".assistant-panel-action-authenticate"));
+      assert.isNull(collapsed.querySelector(".assistant-panel-action-connect"));
+      assert.isOk(collapsed.querySelector(".assistant-panel-action-disconnect"));
+      assert.isOk(
+        collapsed.querySelector('.assistant-panel-switch-action[data-assistant-switch-state="on"]'),
+      );
+
+      // Expanded Row 3 omits redundant acp-connection indicator in ACP Chat.
+      assert.isNull(
+        expanded.querySelector('[data-assistant-indicator-id="acp-connection"]'),
+      );
+      assert.isOk(
+        expanded.querySelector('[data-assistant-indicator-id="host-bridge"]'),
+      );
+
+      // Open backend popover and verify preset icon + custom letter badge 'L' (from label).
+      compactBackend.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const customOption = environment.document.body.querySelector<HTMLButtonElement>(
+        'button[data-option-value="my-lab-agent"]',
+      )!;
+      assert.isOk(customOption);
+      assert.equal(
+        customOption.querySelector(".assistant-harness-icon-letter")?.textContent,
+        "L",
+      );
+      assert.equal(
+        customOption.querySelector(".assistant-banner-picker-option-label")
+          ?.textContent,
+        "Lab Custom Agent",
+      );
+      assert.isNull(
+        customOption.querySelector(".assistant-banner-picker-option-sub"),
+      );
+      assert.notInclude(customOption.textContent || "", "my-lab-agent");
+      customOption.click();
+      assert.equal(emitted[0].action, "set-active-backend");
+      assert.equal((emitted[0].payload as Record<string, unknown>).value, "my-lab-agent");
+
+      // Open session popover and select sentinel option.
+      const sessionTrigger = collapsed.querySelector<HTMLButtonElement>(
+        '[data-assistant-banner-popover="session"]',
+      )!;
+      sessionTrigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      environment.document.body
+        .querySelector<HTMLButtonElement>('button[data-assistant-sentinel="show-more"]')!
+        .click();
+      assert.equal(emitted[1].action, "set-active-conversation");
+      assert.equal((emitted[1].payload as Record<string, unknown>).value, "__show-more__");
+      render(null, mount as never);
+    });
+
+    it("resolves every built-in ACP preset to a packaged icon asset or letter fallback", function () {
+      const iconDir = path.resolve(
+        process.cwd(),
+        "addon/content/icons/harness-icons",
+      );
+      for (const preset of ACP_BACKEND_PRESETS) {
+        const profileId = preset.profileIdBase || `acp-${preset.id}`;
+        const resolved = resolveAcpHarnessIcon(`${profileId}-npx-isolated`);
+        if (preset.id === "command-code") {
+          assert.equal(resolved.kind, "letter");
+          assert.equal(resolved.letter, "C");
+        } else {
+          assert.equal(resolved.kind, "asset", `expected asset for ${preset.id}`);
+          if (resolved.kind === "asset") {
+            assert.isTrue(
+              existsSync(path.join(iconDir, resolved.iconFile)),
+              `missing icon file ${resolved.iconFile} for ${preset.id}`,
+            );
+          }
+        }
+      }
+      // Verify prefix collision ordering (opencode-v2 vs opencode, cursor-agent-acp vs cursor)
+      // and internal `backend-` prefix compatibility for saved preset profiles.
+      assert.equal(resolveAcpHarnessIcon("acp-opencode2-isolated").presetId, "opencode-v2");
+      assert.equal(resolveAcpHarnessIcon("acp-opencode-v2").presetId, "opencode-v2");
+      assert.equal(resolveAcpHarnessIcon("acp-opencode-npx").presetId, "opencode");
+      assert.equal(resolveAcpHarnessIcon("acp-cursor-agent-acp").presetId, "cursor-agent-acp");
+      assert.equal(
+        resolveAcpHarnessIcon("backend-acp-claude-code-acp-e29l768mbmft").presetId,
+        "claude-code",
+      );
+      const piResolved = resolveAcpHarnessIcon("acp-pi-acp-npx");
+      assert.equal(piResolved.kind, "asset");
+      if (piResolved.kind === "asset") {
+        assert.equal(piResolved.iconFile, "pi-acp.svg");
+      }
+      const ompResolved = resolveAcpHarnessIcon("acp-oh-my-pi");
+      assert.equal(ompResolved.kind, "asset");
+      if (ompResolved.kind === "asset") {
+        assert.equal(ompResolved.iconFile, "oh-my-pi.svg");
+      }
+      // Custom backend IDs prefer display label and strip internal `backend-acp-` prefixes.
+      const custom = resolveAcpHarnessIcon("zotero-local-proxy");
+      assert.equal(custom.kind, "letter");
+      if (custom.kind === "letter") {
+        assert.equal(custom.letter, "Z");
+        assert.isNull(custom.presetId);
+      }
+      const customGenerated = resolveAcpHarnessIcon("backend-acp-my-lab-agent-abc123");
+      assert.equal(customGenerated.kind, "letter");
+      if (customGenerated.kind === "letter") {
+        assert.equal(customGenerated.letter, "M");
+        assert.isNull(customGenerated.presetId);
+      }
+      const customChinese = resolveAcpHarnessIcon("backend-acp-m9x123", {
+        label: "科研助手",
+      });
+      assert.equal(customChinese.kind, "letter");
+      if (customChinese.kind === "letter") {
+        assert.equal(customChinese.letter, "科");
+        assert.isNull(customChinese.presetId);
+      }
     });
 
     it("keeps the subtree identical for equal context and lifecycle", function () {

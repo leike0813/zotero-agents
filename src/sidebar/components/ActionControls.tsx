@@ -298,7 +298,7 @@ export function optionLabel(option: unknown): string {
   );
 }
 
-function emitSelectorChange(
+export function emitSelectorChange(
   selector: Record<string, unknown>,
   entries: unknown[],
   value: string,
