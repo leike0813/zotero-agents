@@ -613,6 +613,7 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "openTopicArtifact",
   "exportTopicSynthesisReport",
   "exportTopicDetailHtml",
+  "exportTopicSlidesHtml",
   "runSynthesizeTopic",
   "openZoteroItem",
   "runMissingArtifactWorkflow",
@@ -685,6 +686,7 @@ const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   openTopicArtifact: "Open topic",
   exportTopicSynthesisReport: "Export report",
   exportTopicDetailHtml: "Export topic HTML",
+  exportTopicSlidesHtml: "Export topic slides",
   runSynthesizeTopic: "Create topic",
   openZoteroItem: "Open Zotero item",
   runMissingArtifactWorkflow: "Run workflow",
@@ -810,6 +812,7 @@ export function getSynthesisUiOperationKey(
     case "openTopicArtifact":
     case "exportTopicSynthesisReport":
     case "exportTopicDetailHtml":
+    case "exportTopicSlidesHtml":
     case "deleteTopicArtifact":
     case "resolveTopicPaperDigest":
       return `${command}:${keyPart(args.topicId)}`;

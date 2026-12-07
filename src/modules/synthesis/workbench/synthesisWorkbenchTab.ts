@@ -3613,6 +3613,16 @@ function safeTopicDetailHtmlExportFileName(value: unknown) {
   return `${base || "synthesis-topic"}-topic-details.html`;
 }
 
+function safeTopicSlidesHtmlExportFileName(value: unknown) {
+  const base = cleanReportExportString(value)
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 120);
+  return `${base || "synthesis-topic"}-topic-slides.html`;
+}
+
 function resolveWorkbenchFilePicker() {
   const toolkit = resolveRuntimeToolkit() as
     | {
@@ -3659,6 +3669,34 @@ async function pickTopicDetailHtmlExportPath(
     localize(
       "synthesis-export-topic-html-dialog-title",
       "Export topic details HTML",
+    ),
+    "save",
+    [
+      [localize("synthesis-export-topic-html-file-type", "HTML"), "*.html"],
+      ["All files", "*.*"],
+    ],
+    suggestedFileName,
+    (runtime.frameWindow || runtime.hostWindow || runtime.window) as
+      | Window
+      | undefined,
+  ).open();
+  return typeof selected === "string" && selected.trim()
+    ? ensureHtmlExportPath(selected)
+    : "";
+}
+
+async function pickTopicSlidesHtmlExportPath(
+  runtime: SynthesisWorkbenchRuntime,
+  suggestedFileName: string,
+) {
+  const FilePicker = resolveWorkbenchFilePicker();
+  if (!FilePicker) {
+    throw new Error("Zotero file picker is unavailable.");
+  }
+  const selected = await new FilePicker(
+    localize(
+      "synthesis-export-topic-slides-dialog-title",
+      "Export topic slides HTML",
     ),
     "save",
     [
@@ -3777,6 +3815,50 @@ async function readSynthesisExportAssets() {
     topicTimelineCss,
     katexCss,
     synthesisCss,
+    markdownItJs,
+    katexJs,
+    texmathJs,
+    markdownRendererJs,
+    appJs,
+  };
+}
+
+async function readSynthesisSlidesExportAssets() {
+  const [
+    themeJs,
+    themeCss,
+    iconsCss,
+    katexCss,
+    slidesCss,
+    markdownItJs,
+    katexJs,
+    texmathJs,
+    markdownRendererJs,
+    appJs,
+  ] = await Promise.all([
+    readPackagedTextAsset("content/shared/theme.js"),
+    readPackagedTextAsset("content/shared/theme.css"),
+    readPackagedTextAsset("content/shared/icons.css").then(
+      inlineMaterialSymbolIconUrls,
+    ),
+    readPackagedTextAsset("content/shared/vendor/katex/katex.min.css"),
+    readPackagedTextAsset("content/synthesis/slides.css"),
+    readPackagedTextAsset(
+      "content/shared/vendor/markdown-it/markdown-it.min.js",
+    ),
+    readPackagedTextAsset("content/shared/vendor/katex/katex.min.js"),
+    readPackagedTextAsset(
+      "content/shared/vendor/markdown-it-texmath/texmath.min.js",
+    ),
+    readPackagedTextAsset("content/shared/markdown-renderer.js"),
+    readPackagedTextAsset("content/synthesis/topic-slides-export.bundle.js"),
+  ]);
+  return {
+    themeJs,
+    themeCss,
+    iconsCss,
+    katexCss,
+    slidesCss,
     markdownItJs,
     katexJs,
     texmathJs,
@@ -4193,6 +4275,84 @@ async function exportTopicDetailHtml(
   await writeRuntimeTextFile(
     outputPath,
     await buildTopicDetailHtmlExport(runtime, topicId),
+  );
+}
+
+async function buildTopicSlidesHtmlExport(
+  runtime: SynthesisWorkbenchRuntime,
+  topicId: string,
+) {
+  const client = await getDefaultSynthesisClient();
+  const detail = (await client.workbench.readTopicDetail({
+    topicId,
+  })) as SynthesisTopicDetailDto;
+  const readerState = applySynthesisUiAction(runtime.state, {
+    action: "showArtifactReader",
+    payload: { topicId },
+  }).state;
+  const [conceptInput, digestsByKey, assets] = await Promise.all([
+    client.workbench
+      .readSurface({
+        surface: "concepts",
+        state: toSynthesisWorkbenchReadState(readerState),
+      })
+      .then(toSynthesisUiSnapshotInput),
+    resolveTopicExportDigests(detail, topicId),
+    readSynthesisSlidesExportAssets(),
+  ]);
+  const snapshot = buildSynthesisUiSnapshot(conceptInput, readerState);
+  const i18n = buildSynthesisWorkbenchI18nEnvelope();
+  const envelope = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    i18n,
+    libraryId: snapshot.libraryId,
+    topicDetail: detail,
+    concepts: snapshot.concepts,
+    digestsByKey,
+  };
+  const title =
+    cleanReportExportString(detail.title) ||
+    cleanReportExportString(detail.topicId) ||
+    localize("synthesis-page-title", "Synthesis Workbench");
+  return [
+    "<!doctype html>",
+    `<html lang="${escapeHtmlText(i18n.locale)}">`,
+    "<head>",
+    '<meta charset="UTF-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+    `<title>${escapeHtmlText(title)}</title>`,
+    `<script>${inlineScriptText(assets.themeJs)}</script>`,
+    `<style>${assets.themeCss}\n${assets.iconsCss}\n${assets.katexCss}\n${assets.slidesCss}</style>`,
+    "</head>",
+    '<body class="synthesis-standalone-slides-export">',
+    '<div id="app" class="synthesis-root standalone-topic-slides-export-root"></div>',
+    `<script>window.__zoteroSkillsSynthesisTopicSlidesExport=${jsonScriptText(envelope)};</script>`,
+    `<script>${inlineScriptText(assets.markdownItJs)}</script>`,
+    `<script>${inlineScriptText(assets.katexJs)}</script>`,
+    `<script>${inlineScriptText(assets.texmathJs)}</script>`,
+    `<script>${inlineScriptText(assets.markdownRendererJs)}</script>`,
+    `<script>${inlineScriptText(assets.appJs)}</script>`,
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+}
+
+async function exportTopicSlidesHtml(
+  runtime: SynthesisWorkbenchRuntime,
+  topicId: string,
+  outputPath: string,
+) {
+  if (!topicId) {
+    throw new Error("exportTopicSlidesHtml requires topicId");
+  }
+  if (!outputPath) {
+    return;
+  }
+  await writeRuntimeTextFile(
+    outputPath,
+    await buildTopicSlidesHtmlExport(runtime, topicId),
   );
 }
 
@@ -5595,6 +5755,28 @@ function handleAction(
         "exportTopicDetailHtml",
         { topicId },
         () => exportTopicDetailHtml(runtime, topicId, outputPath),
+        { refreshFromService: false },
+      );
+    })().catch((error) => reportWorkbenchError(error, runtime.window));
+    return;
+  }
+  if (result.hostCommand?.command === "exportTopicSlidesHtml") {
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    const topicId = String(commandArgs.topicId || "").trim();
+    const title = String(commandArgs.title || "").trim();
+    void (async () => {
+      const outputPath = await pickTopicSlidesHtmlExportPath(
+        runtime,
+        safeTopicSlidesHtmlExportFileName(title || topicId),
+      );
+      if (!outputPath) {
+        return;
+      }
+      runWorkbenchCommandOnce(
+        runtime,
+        "exportTopicSlidesHtml",
+        { topicId },
+        () => exportTopicSlidesHtml(runtime, topicId, outputPath),
         { refreshFromService: false },
       );
     })().catch((error) => reportWorkbenchError(error, runtime.window));

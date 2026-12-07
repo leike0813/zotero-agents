@@ -457,6 +457,16 @@ export default defineConfig({
           ".scaffold/build/addon/content/synthesis/topic-export.bundle.js",
       },
       {
+        entryPoints: ["src/synthesis/standaloneTopicSlidesApp.ts"],
+        bundle: true,
+        minifySyntax: true,
+        jsx: "automatic",
+        jsxImportSource: "preact",
+        target: "firefox115",
+        outfile:
+          ".scaffold/build/addon/content/synthesis/topic-slides-export.bundle.js",
+      },
+      {
         entryPoints: ["src/dashboard/dashboardApp.ts"],
         define: {
           __debug_mode__: String(DEBUG_MODE),
