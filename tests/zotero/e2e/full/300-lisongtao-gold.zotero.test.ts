@@ -1699,11 +1699,22 @@ describe("Synthesis E2E gold library", function () {
                 fulltext: /full text|全文/i,
                 analysis: /analysis|分析/i,
               };
-              const rows = Array.from(doc.querySelectorAll(".retrieval-result-row"));
-              const row = (liveOllama ? rows : rows.slice(0, 1)).find((entry) => {
-                const source = entry.querySelector(".retrieval-source")?.textContent || "";
-                return entry.querySelector(".retrieval-title")?.textContent === expected &&
-                  (liveOllama ? Object.values(patterns) : [patterns[sourceKind]]).some(pattern => pattern.test(source));
+              const rows = Array.from(
+                doc.querySelectorAll(".retrieval-result-row"),
+              );
+              const candidates = liveOllama ? rows : rows.slice(0, 1);
+              const expectedSources = liveOllama
+                ? Object.values(patterns)
+                : [patterns[sourceKind]];
+              const row = candidates.find((entry) => {
+                const source =
+                  entry.querySelector(".retrieval-source-badge")?.textContent ??
+                  "";
+                return (
+                  entry.querySelector(".retrieval-title")?.textContent ===
+                    expected &&
+                  expectedSources.some((pattern) => pattern.test(source))
+                );
               });
               return row?.querySelector(".retrieval-excerpt")?.textContent;
             },
