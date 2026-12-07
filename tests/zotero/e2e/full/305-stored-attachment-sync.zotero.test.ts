@@ -61,15 +61,18 @@ describe("Stored attachment sync full E2E", function () {
       const initialStage = PathUtils.join(root, "initial-stage");
       const replacementStage = PathUtils.join(root, "replacement-stage");
       const parent = new Zotero.Item("journalArticle");
-      let zipReader: nsIZipReader | undefined;
-      await IOUtils.makeDirectory(sourceRoot, { createAncestors: true });
-      await IOUtils.makeDirectory(PathUtils.join(initialStage, "images"), {
-        createAncestors: true,
-      });
-      await IOUtils.makeDirectory(PathUtils.join(replacementStage, "images"), {
-        createAncestors: true,
-      });
+      let primaryFailure: { error: unknown } | undefined;
       try {
+        await IOUtils.makeDirectory(sourceRoot, { createAncestors: true });
+        await IOUtils.makeDirectory(PathUtils.join(initialStage, "images"), {
+          createAncestors: true,
+        });
+        await IOUtils.makeDirectory(
+          PathUtils.join(replacementStage, "images"),
+          {
+            createAncestors: true,
+          },
+        );
         await parent.saveTx();
         const sourceMain = PathUtils.join(sourceRoot, "original-title.md");
         const sourceImage = PathUtils.join(sourceRoot, "figure.png");
@@ -185,30 +188,44 @@ describe("Stored attachment sync full E2E", function () {
         assert.isTrue(
           await Zotero.File.zipDirectory(PathUtils.parent(storedMain), zipPath),
         );
-        zipReader = Components.classes[
+        const extractedImage = PathUtils.join(root, "zipped-figure.png");
+        const zipReader = Components.classes[
           "@mozilla.org/libjar/zip-reader;1"
         ].createInstance(Components.interfaces.nsIZipReader);
         zipReader.open(Zotero.File.pathToFile(zipPath));
-        const entries = zipReader.findEntries(null);
-        let imageEntry: string | undefined;
-        while (entries.hasMore()) {
-          const name = entries.getNext();
-          if (name.replace(/\\/g, "/") === "images/figure.png")
-            imageEntry = name;
+        try {
+          // Gecko's ZIP entry enumerator can keep the Windows mapping until GC.
+          const imageEntry = ["images/figure.png", "images\\figure.png"].find(
+            (name) => zipReader.hasEntry(name),
+          );
+          assert.isString(imageEntry);
+          zipReader.extract(
+            imageEntry!,
+            Zotero.File.pathToFile(extractedImage),
+          );
+        } finally {
+          zipReader.close();
         }
-        assert.isString(imageEntry);
-        const extractedImage = PathUtils.join(root, "zipped-figure.png");
-        zipReader.extract(imageEntry!, Zotero.File.pathToFile(extractedImage));
         assert.equal(
           await IOUtils.readUTF8(extractedImage),
           "replacement image bytes",
         );
-      } finally {
-        zipReader?.close();
+      } catch (error) {
+        primaryFailure = { error };
+      }
+      try {
         if (parent.id && !parent.deleted)
           await Zotero.Items.trashTx([parent.id]);
         await removeRuntimePathStrict(root);
+      } catch (cleanupError) {
+        if (!primaryFailure) throw cleanupError;
+        throw new AggregateError(
+          [primaryFailure.error, cleanupError],
+          `${String(primaryFailure.error)} (fixture cleanup: ${String(cleanupError)})`,
+          { cause: primaryFailure.error },
+        );
       }
+      if (primaryFailure) throw primaryFailure.error;
     },
   );
 
