@@ -1,5 +1,6 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
+import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 
@@ -13,7 +14,12 @@ import { DigestModal, type DigestModalState } from "./DigestModal";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import { TopicTimelineIsland } from "./TimelineIsland";
 import { closeConceptBubble } from "./conceptOverlay";
-import type { ReaderEvidenceRow, ReaderRegionSelection } from "./narrowing";
+import type {
+  ReaderConceptsProjection,
+  ReaderEvidenceRow,
+  ReaderRegionSelection,
+  TopicDetailProjection,
+} from "./narrowing";
 import { evidenceForRef } from "./narrowing";
 import {
   Badge,
@@ -31,12 +37,24 @@ import type { ReaderText } from "./values";
 // and the artifact reader. All wire payloads arrive narrowed through the
 // selection; interactions leave through onAction.
 
+export type ReaderSlidesHostProps = {
+  detail: TopicDetailProjection;
+  concepts: ReaderConceptsProjection;
+  standalone: boolean;
+  pendingCommands: string[];
+  t: ReaderText;
+  onAction: (action: string, payload?: Record<string, unknown>) => void;
+  onOpenDigest: (row: ReaderEvidenceRow) => void;
+};
+
 export type ReaderRegionProps = {
   selection: ReaderRegionSelection;
   t: ReaderText;
   onAction: (action: string, payload?: Record<string, unknown>) => void;
   /** Standalone citation_graph section host: mounts the graph island. */
   renderGraphIsland?: (container: HTMLElement) => void | (() => void);
+  /** Hosted workbench slide mode renderer (omitted in standalone HTML export). */
+  renderSlidesView?: (props: ReaderSlidesHostProps) => ComponentChildren;
 };
 
 const CITATION_GRAPH_TAB: {
@@ -47,15 +65,28 @@ const CITATION_GRAPH_TAB: {
 function TopicDetailToolbar(props: {
   ctx: ReaderSectionContext;
   selection: ReaderRegionSelection;
+  slidesAvailable: boolean;
+  viewMode: "reading" | "slides";
+  onViewModeChange: (mode: "reading" | "slides") => void;
   onOpenCitationGraph: () => void;
 }) {
-  const { ctx, selection, onOpenCitationGraph } = props;
+  const {
+    ctx,
+    selection,
+    slidesAvailable,
+    viewMode,
+    onViewModeChange,
+    onOpenCitationGraph,
+  } = props;
   const { t, detail } = ctx;
   const topicId = detail.topicId || selection.topicId || "";
   const updatePending = ctx.pendingCommands.includes(
     "submitTopicSynthesisUpdate",
   );
   const exportPending = ctx.pendingCommands.includes("exportTopicDetailHtml");
+  const exportSlidesPending = ctx.pendingCommands.includes(
+    "exportTopicSlidesHtml",
+  );
   const busyTitle = (command: string) =>
     t("synthesis-operation-in-progress", {
       operation: operationLabel(t, command),
@@ -89,6 +120,26 @@ function TopicDetailToolbar(props: {
           />
         ) : null}
       </div>
+      {slidesAvailable ? (
+        <div class="topic-detail-mode-switch" role="group">
+          <button
+            type="button"
+            aria-pressed={viewMode === "reading" ? "true" : "false"}
+            class={viewMode === "reading" ? "is-active" : ""}
+            onClick={() => onViewModeChange("reading")}
+          >
+            {t("synthesis-reader-mode-reading")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === "slides" ? "true" : "false"}
+            class={viewMode === "slides" ? "is-active" : ""}
+            onClick={() => onViewModeChange("slides")}
+          >
+            {t("synthesis-reader-mode-slides")}
+          </button>
+        </div>
+      ) : null}
       <div class="topic-detail-toolbar-actions">
         <button
           type="button"
@@ -144,6 +195,32 @@ function TopicDetailToolbar(props: {
           ) : null}
           {t("synthesis-action-export-topic-html")}
         </button>
+        {slidesAvailable ? (
+          <button
+            type="button"
+            class={`topic-detail-export-slides-button ${
+              exportSlidesPending ? "is-busy" : ""
+            }`.trim()}
+            disabled={exportSlidesPending}
+            aria-busy={exportSlidesPending ? "true" : undefined}
+            title={
+              exportSlidesPending
+                ? busyTitle("exportTopicSlidesHtml")
+                : undefined
+            }
+            onClick={() =>
+              ctx.onAction("hostCommand", {
+                command: "exportTopicSlidesHtml",
+                args: { topicId, title: detail.title },
+              })
+            }
+          >
+            {exportSlidesPending ? (
+              <span class="button-spinner" aria-hidden="true" />
+            ) : null}
+            {t("synthesis-action-export-topic-slides")}
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -161,6 +238,7 @@ function TopicDetailView(props: ReaderRegionProps) {
       "overview"
     );
   });
+  const [viewMode, setViewMode] = useState<"reading" | "slides">("reading");
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<
     string | undefined
@@ -263,56 +341,77 @@ function TopicDetailView(props: ReaderRegionProps) {
         ? "topic-reading-surface topic-graph-reading-surface"
         : "topic-reading-surface";
 
+  const slidesAvailable =
+    !selection.standalone && typeof props.renderSlidesView === "function";
+  const activeMode = slidesAvailable ? viewMode : "reading";
+
   return (
     <div class="topic-detail-shell detail-shell-in-workbench">
       <TopicDetailToolbar
         ctx={ctx}
         selection={selection}
+        slidesAvailable={slidesAvailable}
+        viewMode={activeMode}
+        onViewModeChange={setViewMode}
         onOpenCitationGraph={() => setSection("citation_graph")}
       />
-      <section class="topic-detail">
-        <div class="topic-detail-layout">
-          <nav class="topic-detail-tabs" role="tablist">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeSection === tab.id ? "true" : "false"}
-                class={activeSection === tab.id ? "active" : ""}
-                onClick={() => setSection(tab.id)}
-              >
-                {t(tab.labelKey)}
-              </button>
-            ))}
-          </nav>
-          <main class={readerClass}>
-            <TopicSectionSwitch
-              ctx={ctx}
-              section={activeSection}
-              selectedEvidenceId={selectedEvidenceId}
-              graphIslandHost={props.renderGraphIsland}
-            />
-          </main>
-        </div>
-        <EvidenceDrawer
-          t={t}
-          detail={detail}
-          open={evidenceOpen}
-          selectedEvidenceId={selectedEvidenceId}
-          similarity={selection.similarity}
-          pendingCommands={selection.pendingCommands}
-          onAction={onAction}
-          onClose={() => setEvidenceOpen(false)}
-          onOpenDigest={openDigest}
-        />
-        <TopicTimelineIsland
-          detail={detail}
-          t={t}
-          selectedEvidenceId={selectedEvidenceId}
-          onOpenEvidence={openEvidence}
-        />
-      </section>
+      {activeMode === "slides" && props.renderSlidesView ? (
+        <section class="topic-detail topic-detail-slides-host">
+          {props.renderSlidesView({
+            detail,
+            concepts: selection.concepts,
+            standalone: false,
+            pendingCommands: selection.pendingCommands,
+            t,
+            onAction,
+            onOpenDigest: openDigest,
+          })}
+        </section>
+      ) : (
+        <section class="topic-detail">
+          <div class="topic-detail-layout">
+            <nav class="topic-detail-tabs" role="tablist">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSection === tab.id ? "true" : "false"}
+                  class={activeSection === tab.id ? "active" : ""}
+                  onClick={() => setSection(tab.id)}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              ))}
+            </nav>
+            <main class={readerClass}>
+              <TopicSectionSwitch
+                ctx={ctx}
+                section={activeSection}
+                selectedEvidenceId={selectedEvidenceId}
+                graphIslandHost={props.renderGraphIsland}
+              />
+            </main>
+          </div>
+          <EvidenceDrawer
+            t={t}
+            detail={detail}
+            open={evidenceOpen}
+            selectedEvidenceId={selectedEvidenceId}
+            similarity={selection.similarity}
+            pendingCommands={selection.pendingCommands}
+            onAction={onAction}
+            onClose={() => setEvidenceOpen(false)}
+            onOpenDigest={openDigest}
+          />
+          <TopicTimelineIsland
+            detail={detail}
+            t={t}
+            selectedEvidenceId={selectedEvidenceId}
+            onOpenEvidence={openEvidence}
+          />
+        </section>
+      )}
       {digest ? (
         <DigestModal
           t={t}
@@ -376,5 +475,6 @@ export const ReaderRegion = memo(
     prev.t === next.t &&
     prev.onAction === next.onAction &&
     prev.renderGraphIsland === next.renderGraphIsland &&
+    prev.renderSlidesView === next.renderSlidesView &&
     equalBySignature(prev.selection, next.selection),
 );

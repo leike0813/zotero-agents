@@ -127,6 +127,7 @@ export type SynthesisWorkbenchHostCommandName =
   | "openTopicArtifact"
   | "exportTopicSynthesisReport"
   | "exportTopicDetailHtml"
+  | "exportTopicSlidesHtml"
   | "runSynthesizeTopic"
   | "openZoteroItem"
   | "runMissingArtifactWorkflow"
@@ -1453,6 +1454,19 @@ export type SynthesisWorkbenchTopicExportEnvelope<
   topicDetail?: Host["topicDetail"];
   digestsByKey?: Record<string, Record<string, unknown>>;
   graphLayouts?: Record<string, SynthesisWorkbenchSnapshot<Host>["graph"]>;
+};
+
+export type SynthesisWorkbenchTopicSlidesExportEnvelope<
+  Host extends SynthesisWorkbenchSnapshotHostTypes =
+    SynthesisWorkbenchSnapshotHostTypes,
+> = {
+  version?: number;
+  generatedAt?: string;
+  i18n?: Partial<SynthesisWorkbenchI18nEnvelope>;
+  libraryId?: number;
+  topicDetail?: Host["topicDetail"];
+  concepts?: SynthesisWorkbenchSnapshot<Host>["concepts"];
+  digestsByKey?: Record<string, Record<string, unknown>>;
 };
 
 export type SynthesisWorkbenchGraphExportEnvelope<

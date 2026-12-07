@@ -4707,6 +4707,47 @@ describe("Synthesis tab UI model", function () {
       "() => exportTopicDetailHtml(runtime, topicId, outputPath)",
     );
     assert.notInclude(source, "{ topicId, outputPath }");
+
+    // Independent slides export stays isolated from standard Topic HTML export.
+    assert.include(source, 'command === "exportTopicSlidesHtml"');
+    const detailAssetsBlock = extractFunctionBlock(
+      source,
+      "readSynthesisExportAssets",
+    );
+    assert.notInclude(detailAssetsBlock, "content/synthesis/slides.css");
+    assert.notInclude(
+      detailAssetsBlock,
+      "content/synthesis/topic-slides-export.bundle.js",
+    );
+
+    const slidesAssetsBlock = extractFunctionBlock(
+      source,
+      "readSynthesisSlidesExportAssets",
+    );
+    assert.include(slidesAssetsBlock, "content/synthesis/slides.css");
+    assert.include(
+      slidesAssetsBlock,
+      "content/synthesis/topic-slides-export.bundle.js",
+    );
+    assert.notInclude(slidesAssetsBlock, "content/synthesis/styles.css");
+    assert.notInclude(
+      slidesAssetsBlock,
+      "content/synthesis/topic-export.bundle.js",
+    );
+
+    const slidesPickerIndex = source.indexOf(
+      "const outputPath = await pickTopicSlidesHtmlExportPath",
+    );
+    const slidesRunIndex = source.indexOf(
+      'runWorkbenchCommandOnce(\n        runtime,\n        "exportTopicSlidesHtml"',
+    );
+    assert.isAtLeast(slidesPickerIndex, 0);
+    assert.isAtLeast(slidesRunIndex, 0);
+    assert.isBelow(
+      slidesPickerIndex,
+      slidesRunIndex,
+      "standalone slides export should ask for the save path before entering the pending operation",
+    );
   });
   it("hides Git Sync from Preferences while keeping WebDAV preferences visible", async function () {
     const preferences = await fs.readFile(

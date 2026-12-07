@@ -287,6 +287,9 @@ export type ReaderClaim = {
   text: string;
   strength: string;
   rationale: string;
+  scope?: string;
+  applicability?: string;
+  limitations?: string;
   sourceRefs: string[];
 };
 
@@ -365,6 +368,8 @@ export type ReaderTimelineEvent = {
   year: number;
   title: string;
   description: string;
+  phase?: string;
+  historicalRole?: string;
   tone: TopicTimelineTone;
   sourceRefs: string[];
 };
@@ -518,7 +523,12 @@ function narrowClaims(detail: Record<string, unknown>): ReaderClaim[] {
   return recordArray(detail.claims).map((claim, index) => ({
     id: firstText(claim, ["id"], `C${index + 1}`),
     text: firstText(claim, ["text", "claim", "title", "id"]),
-    strength: firstText(claim, ["strength", "claim_strength", "support_level"]),
+    strength: firstText(claim, [
+      "strength",
+      "confidence",
+      "claim_strength",
+      "support_level",
+    ]),
     rationale: firstText(claim, [
       "analysis",
       "rationale",
@@ -526,6 +536,9 @@ function narrowClaims(detail: Record<string, unknown>): ReaderClaim[] {
       "summary",
       "explanation",
     ]),
+    scope: firstText(claim, ["scope"]) || undefined,
+    applicability: firstText(claim, ["applicability"]) || undefined,
+    limitations: firstText(claim, ["limitations", "caveats"]) || undefined,
     sourceRefs: stringArray(claim.source_paper_refs),
   }));
 }
@@ -732,6 +745,10 @@ function narrowTimeline(
           ]) ||
           firstText(event, ["event", "title", "label", "summary"]) ||
           `Event ${index + 1}`,
+        phase: firstText(event, ["phase", "stage"]) || undefined,
+        historicalRole:
+          firstText(event, ["historical_role", "historicalRole", "role"]) ||
+          undefined,
         tone: eventTimelineTone(event),
         sourceRefs: stringArray(event.source_paper_refs),
       }))

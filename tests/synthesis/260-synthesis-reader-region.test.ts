@@ -9,7 +9,13 @@ import {
   restoreSidebarDomGlobals,
 } from "../helpers/sidebarDomEnv";
 import { createSynthesisWorkbenchText } from "../../src/synthesis/synthesisWorkbenchPanelModel";
-import { ReaderRegion } from "../../src/synthesis/components/reader/ReaderRegion";
+import {
+  ReaderRegion,
+  type ReaderSlidesHostProps,
+} from "../../src/synthesis/components/reader/ReaderRegion";
+import { TopicSlidesView } from "../../src/synthesis/components/reader/slides/TopicSlidesView";
+import { compileTopicSlides } from "../../src/synthesis/components/reader/slides/topicSlidesCompiler";
+import { mountStandaloneTopicSlides } from "../../src/synthesis/standaloneTopicSlidesApp";
 import {
   EMPTY_READER_CONCEPTS,
   narrowArtifactReader,
@@ -652,5 +658,166 @@ describe("synthesis reader region (src/synthesis/components/reader)", function (
     });
     assert.ok(digest?.representativeImage);
     assert.equal(digest?.representativeImage?.width, 10);
+  });
+
+  it("compiles structured topic detail into dynamic slides and skips absent sections", function () {
+    const detail = narrowTopicDetail(
+      {
+        ...DETAIL_WIRE,
+        claims: [
+          {
+            id: "C1",
+            text: "First claim headline",
+            strength: "strong",
+            analysis: "First analysis.",
+            scope: "COCO",
+            limitations: "Slow convergence",
+            source_paper_refs: ["1:ABC"],
+          },
+          {
+            id: "C2",
+            text: "Second claim headline",
+            confidence: "medium",
+            analysis: "Second analysis.",
+            source_paper_refs: ["1:DEF"],
+          },
+        ],
+        timeline_events: [
+          {
+            year: 2020,
+            event: "Origin milestone",
+            phase: "Foundation",
+            historical_role: "paradigm_shift",
+            source_paper_refs: ["1:ABC"],
+          },
+        ],
+      },
+      1,
+    )!;
+    assert.equal(detail.claims[0].scope, "COCO");
+    assert.equal(detail.claims[0].limitations, "Slow convergence");
+    assert.equal(detail.timeline.events[0].phase, "Foundation");
+    assert.equal(detail.timeline.events[0].historicalRole, "paradigm_shift");
+
+    const slides = compileTopicSlides(detail);
+    const kinds = slides.map((slide) => slide.kind);
+    assert.equal(kinds[0], "cover");
+    assert.include(kinds, "metrics");
+    assert.include(kinds, "timeline");
+    assert.equal(
+      slides.filter((slide) => slide.kind === "claim").length,
+      2,
+      "each claim gets its own dedicated slide",
+    );
+    assert.notInclude(kinds, "taxonomy", "absent taxonomy section skipped");
+    assert.notInclude(kinds, "debates", "absent debates section skipped");
+    assert.notInclude(kinds, "future", "absent future directions skipped");
+    assert.include(kinds, "coverage");
+  });
+
+  it("supports hosted Reading/Slides mode switching and isolates standalone HTML export from slides", async function () {
+    const dispatched: Array<{
+      action: string;
+      payload: Record<string, unknown>;
+    }> = [];
+    const root = document.createElement("div");
+    root.id = "app";
+    document.body.appendChild(root);
+    const renderSlidesView = (slidesProps: ReaderSlidesHostProps) =>
+      h(TopicSlidesView, slidesProps);
+    render(
+      h(ReaderRegion, {
+        selection: makeSelection(),
+        t,
+        onAction: (action, payload) =>
+          dispatched.push({ action, payload: payload || {} }),
+        renderSlidesView,
+      }),
+      root,
+    );
+
+    // Defaults to reading mode with mode switch and Export Slides button visible.
+    assert.ok(root.querySelector(".topic-detail-tabs"));
+    assert.notOk(root.querySelector("[data-topic-slides]"));
+    const modeButtons = root.querySelectorAll<HTMLButtonElement>(
+      ".topic-detail-mode-switch button",
+    );
+    assert.equal(modeButtons.length, 2);
+    const exportSlidesBtn = root.querySelector<HTMLButtonElement>(
+      ".topic-detail-export-slides-button",
+    );
+    assert.ok(exportSlidesBtn, "Export Slides button present in hosted mode");
+    exportSlidesBtn!.click();
+    assert.deepEqual(dispatched, [
+      {
+        action: "hostCommand",
+        payload: {
+          command: "exportTopicSlidesHtml",
+          args: { topicId: "topic-1", title: "Detection Survey" },
+        },
+      },
+    ]);
+
+    // Switch into slides mode and advance a slide.
+    modeButtons[1].click();
+    await flush();
+    assert.notOk(root.querySelector(".topic-detail-tabs"));
+    assert.ok(root.querySelector("[data-topic-slides]"));
+    const counter = root.querySelector("[data-slides-counter]");
+    assert.include(counter?.textContent, "01 /");
+    root.querySelector<HTMLButtonElement>(".ts-slide-btn-primary")!.click();
+    await flush();
+    assert.include(
+      root.querySelector("[data-slides-counter]")?.textContent,
+      "02 /",
+    );
+
+    // Standalone HTML export must never expose slide controls or slide mode.
+    const standalone = renderRegion(makeSelection({ standalone: true }));
+    assert.notOk(standalone.root.querySelector(".topic-detail-mode-switch"));
+    assert.notOk(
+      standalone.root.querySelector(".topic-detail-export-slides-button"),
+    );
+    assert.notOk(standalone.root.querySelector("[data-topic-slides]"));
+  });
+
+  it("mounts standalone topic slides without reading-mode tabs and opens local digests", async function () {
+    const root = document.createElement("div");
+    root.id = "app";
+    document.body.appendChild(root);
+    const dispose = mountStandaloneTopicSlides(root, {
+      version: 1,
+      libraryId: 1,
+      topicDetail: DETAIL_WIRE as never,
+      digestsByKey: {
+        NOTE1: {
+          ok: true,
+          status: "available",
+          digest_markdown: "Standalone slide digest.",
+        },
+      },
+    });
+    try {
+      assert.ok(root.querySelector("[data-topic-slides]"));
+      assert.notOk(
+        root.querySelector(".topic-detail-tabs"),
+        "standalone slides export excludes reading-mode tabs",
+      );
+      assert.notOk(
+        root.querySelector(".topic-timeline"),
+        "standalone slides export excludes reading-mode timeline island",
+      );
+      // Clicking the cover milestone spine node opens the local DigestModal.
+      const spineBtn = root.querySelector<HTMLButtonElement>(".ts-spine-node");
+      assert.ok(spineBtn);
+      spineBtn!.click();
+      await flush();
+      assert.include(
+        root.querySelector(".paper-digest-modal")?.textContent,
+        "Standalone slide digest.",
+      );
+    } finally {
+      dispose();
+    }
   });
 });
