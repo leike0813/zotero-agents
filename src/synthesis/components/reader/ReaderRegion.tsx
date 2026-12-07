@@ -272,11 +272,13 @@ function TopicDetailView(props: ReaderRegionProps) {
       />
       <section class="topic-detail">
         <div class="topic-detail-layout">
-          <nav class="topic-detail-tabs">
+          <nav class="topic-detail-tabs" role="tablist">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={activeSection === tab.id ? "true" : "false"}
                 class={activeSection === tab.id ? "active" : ""}
                 onClick={() => setSection(tab.id)}
               >
