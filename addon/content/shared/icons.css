@@ -223,3 +223,48 @@
   -webkit-mask-image: url("../icons/material-symbols/content_copy.svg");
   mask-image: url("../icons/material-symbols/content_copy.svg");
 }
+
+.zs-icon-add {
+  -webkit-mask-image: url("../icons/material-symbols/add.svg");
+  mask-image: url("../icons/material-symbols/add.svg");
+}
+
+.zs-icon-link {
+  -webkit-mask-image: url("../icons/material-symbols/link.svg");
+  mask-image: url("../icons/material-symbols/link.svg");
+}
+
+.zs-icon-link-off {
+  -webkit-mask-image: url("../icons/material-symbols/link_off.svg");
+  mask-image: url("../icons/material-symbols/link_off.svg");
+}
+
+.zs-icon-key {
+  -webkit-mask-image: url("../icons/material-symbols/key.svg");
+  mask-image: url("../icons/material-symbols/key.svg");
+}
+
+.zs-icon-verified-user {
+  -webkit-mask-image: url("../icons/material-symbols/verified_user.svg");
+  mask-image: url("../icons/material-symbols/verified_user.svg");
+}
+
+.zs-icon-shield {
+  -webkit-mask-image: url("../icons/material-symbols/shield.svg");
+  mask-image: url("../icons/material-symbols/shield.svg");
+}
+
+.zs-icon-cancel {
+  -webkit-mask-image: url("../icons/material-symbols/cancel.svg");
+  mask-image: url("../icons/material-symbols/cancel.svg");
+}
+
+.zs-icon-lock {
+  -webkit-mask-image: url("../icons/material-symbols/lock.svg");
+  mask-image: url("../icons/material-symbols/lock.svg");
+}
+
+.zs-icon-check {
+  -webkit-mask-image: url("../icons/material-symbols/check.svg");
+  mask-image: url("../icons/material-symbols/check.svg");
+}
