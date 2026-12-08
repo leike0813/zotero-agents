@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { runInNewContext } from "node:vm";
 import {
   hasSynthesisEmbeddingCredential,
   storeSynthesisEmbeddingCredential,
@@ -7,6 +8,7 @@ import fs from "fs/promises";
 import { JSDOM } from "jsdom";
 import {
   SynthesisClientError,
+  type SynthesisWorkbenchPaperDigestResult,
   type SynthesisWorkbenchSidecarStatus,
 } from "../../packages/synthesis-contracts/src/index";
 import {
@@ -39,6 +41,18 @@ import {
   recordSynthesisZoteroItemNotifications,
 } from "../../src/modules/synthesis/itemObserver";
 import { isTransientStorageBusyError } from "../../src/modules/guardedSqlite";
+import {
+  setDebugModeOverrideForTests,
+  setSynthesisSidecarDiagnosticsSourceOverrideForTests,
+} from "../../src/modules/debugMode";
+import {
+  clearRuntimeLogs,
+  listRuntimeLogs,
+} from "../../src/modules/runtimeLogManager";
+import {
+  readSynthesisSidecarTraceSnapshot,
+  resetSynthesisSidecarTraceForTests,
+} from "../../src/modules/synthesis/sidecar/synthesisSidecarTrace";
 import { getSynthesisEmbeddingPrefsConfig } from "../../src/modules/synthesis/synthesisEmbeddingPrefs";
 import { setPref } from "../../src/utils/prefs";
 import {
@@ -222,7 +236,162 @@ function alertFeedbackFor(messagePart: string) {
   }).notifications;
 }
 
+function makeTopicDigestArgs(paperRef: string) {
+  return {
+    topicId: "topic:digest",
+    paper_ref: paperRef,
+    digest_ref: {
+      paper_ref: paperRef,
+      payload_hash: "sha256:digest",
+      payload_type: "digest-markdown",
+      locator: "fixture:private-digest-locator",
+      library_id: 1,
+      note_key: "NOTE1234",
+    },
+    include_representative_image: true,
+  };
+}
+
 describe("Synthesis tab UI model", function () {
+  it("reads a cross-window Topic Digest and ignores a superseded result", async function () {
+    const oldRequest = deferred<void>();
+    const requests: Parameters<
+      NonNullable<SynthesisClientPort["resolveTopicPaperDigest"]>
+    >[0][] = [];
+    const workbench = await mountTestWorkbench({
+      async resolveTopicPaperDigest(request) {
+        requests.push(request);
+        if (request.paper_ref === "1:OLDPAPER") await oldRequest.promise;
+        return {
+          ok: true,
+          status: "available",
+          paper_ref: request.paper_ref,
+          digest_markdown: `# Digest for ${request.paper_ref}`,
+          recorded_hash: "sha256:digest",
+          current_hash: "sha256:digest",
+          source_changed: false,
+          diagnostics: [],
+        } satisfies SynthesisWorkbenchPaperDigestResult;
+      },
+    });
+    const openFromPage = (paperRef: string) =>
+      workbench.bridge.postMessage(
+        "hostCommand",
+        runInNewContext("JSON.parse(payload)", {
+          payload: JSON.stringify({
+            command: "resolveTopicPaperDigest",
+            args: makeTopicDigestArgs(paperRef),
+          }),
+        }),
+      );
+    const results = () =>
+      workbench.messages.filter(
+        (message) => message.type === "synthesis:digest",
+      );
+    try {
+      await openFromPage("1:OLDPAPER");
+      await waitUntil(
+        () =>
+          requests.length > 0 ||
+          alertFeedbackFor("$.workbench.digestRef").length > 0,
+      );
+      assert.lengthOf(requests, 1, "the older request reached the Client");
+      await openFromPage("1:NEWPAPER");
+      await waitUntil(() => results().length > 0);
+      assert.deepInclude(results()[0].payload, {
+        ok: true,
+        paper_ref: "1:NEWPAPER",
+        digest_markdown: "# Digest for 1:NEWPAPER",
+      });
+      assert.deepEqual(requests[1], {
+        topic_id: "topic:digest",
+        paper_ref: "1:NEWPAPER",
+        digest_ref: {
+          paper_ref: "1:NEWPAPER",
+          payload_hash: "sha256:digest",
+          locator: "fixture:private-digest-locator",
+          library_id: 1,
+          note_key: "NOTE1234",
+        },
+        include_representative_image: true,
+      });
+      oldRequest.resolve();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.lengthOf(results(), 1);
+    } finally {
+      oldRequest.resolve();
+      await workbench.cleanup();
+    }
+  });
+
+  it("returns an unavailable Topic Digest and audits invalid input before dispatch", async function () {
+    await clearRuntimeLogs();
+    resetSynthesisSidecarTraceForTests();
+    setSynthesisSidecarDiagnosticsSourceOverrideForTests(true);
+    const operation = "client.resolveTopicPaperDigest";
+    let reads = 0;
+    const workbench = await mountTestWorkbench({
+      async resolveTopicPaperDigest() {
+        reads += 1;
+        throw new Error("unexpected digest read");
+      },
+    });
+    try {
+      for (const [index, debug] of [false, true].entries()) {
+        setDebugModeOverrideForTests(debug);
+        const args = makeTopicDigestArgs("1:DIGEST01");
+        const digestRef = debug
+          ? { ...args.digest_ref, paper_ref: "1:DIFFERENT" }
+          : Object.assign(new Date(), args.digest_ref);
+        await workbench.bridge.postMessage("hostCommand", {
+          command: "resolveTopicPaperDigest",
+          args: { ...args, digest_ref: digestRef },
+        });
+        const results = () =>
+          workbench.messages.filter(
+            (message) => message.type === "synthesis:digest",
+          );
+        await waitUntil(() => results().length > index);
+        assert.deepInclude(results()[index].payload, {
+          ok: false,
+          status: "unavailable",
+          paper_ref: args.paper_ref,
+        });
+        const errors = listRuntimeLogs({
+          component: "synthesis-sidecar-business",
+          operation,
+          levels: ["error"],
+        });
+        assert.lengthOf(errors, index + 1);
+        assert.include(errors.at(-1)?.details, {
+          errorCode: "invalid_request",
+        });
+        const events = readSynthesisSidecarTraceSnapshot()
+          .traces.flatMap((trace) => trace.events)
+          .filter((event) => event.identities?.operation === operation);
+        assert.lengthOf(events, debug ? 1 : 0);
+        if (debug) {
+          assert.include(events[0], {
+            outcome: "failed",
+            code: "invalid_request",
+            source: "host",
+          });
+        }
+        assert.notInclude(
+          JSON.stringify({ errors, events }),
+          digestRef.locator,
+        );
+      }
+      assert.equal(reads, 0);
+    } finally {
+      await workbench.cleanup();
+      setDebugModeOverrideForTests(undefined);
+      setSynthesisSidecarDiagnosticsSourceOverrideForTests(undefined);
+      resetSynthesisSidecarTraceForTests();
+      await clearRuntimeLogs();
+    }
+  });
+
   it("opens the vector search tab and dispatches its private reads", function () {
     const { state } = applySynthesisUiAction(createDefaultSynthesisUiState(), {
       action: "selectTab",
@@ -4952,7 +5121,7 @@ describe("Synthesis tab UI model", function () {
     assert.match(host, /client\.workbench\s*\.readPaperDigest/);
     assert.notInclude(host, ".getSynthesisWorkbenchChromeInput");
     assert.notInclude(host, ".getSynthesisWorkbenchSurfaceInput");
-    assert.notInclude(host, ".resolveTopicPaperDigest");
+    assert.notMatch(host, /\.resolveTopicPaperDigest\s*\(/);
     assert.notInclude(host, ".warmSynthesisWorkbenchSurfaces");
     const chromeBlock = extractFunctionBlock(host, "sendChrome");
     assert.match(chromeBlock, /client\.workbench\s*\.readChrome/);

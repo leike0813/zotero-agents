@@ -957,6 +957,102 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     assert.isNull(graphPanel!.surface);
   });
 
+  it("reopens a Topic Digest when the Host sends the same result again", async function () {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const { deps, actions } = makeControllerDeps();
+    const renderer = createSynthesisWorkbenchChromeRenderer({
+      root,
+      sendAction: deps.sendAction,
+      dispatchAction: (action, payload) => controller.dispatch(action, payload),
+    });
+    const controller = createSynthesisWorkbenchController({
+      ...deps,
+      renderPanel: renderer.renderPanel,
+    });
+    const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const paperRef = "1:DIGEST01";
+    const digestResult = {
+      ok: false,
+      status: "unavailable",
+      paper_ref: paperRef,
+      digest_markdown: "",
+      recorded_hash: "",
+      current_hash: "",
+      source_changed: false,
+      diagnostics: [],
+    };
+    const modal = () => root.querySelector(".paper-digest-modal");
+    try {
+      controller.handleHostMessage({
+        type: "synthesis:snapshot",
+        payload: makeSnapshot({
+          selectedTab: "reader",
+          reader: {
+            topicId: "topic:digest",
+            previousTab: "artifacts",
+            section: "claims",
+          },
+        }),
+      });
+      controller.handleHostMessage({
+        type: "synthesis:topic-detail",
+        payload: {
+          topicId: "topic:digest",
+          title: "Synthetic Topic",
+          claims: [
+            {
+              id: "C1",
+              text: "Synthetic claim",
+              source_paper_refs: [paperRef],
+            },
+          ],
+          source_papers: [{ paper_ref: paperRef, title: "Synthetic paper" }],
+        },
+      });
+      await flush();
+      root.querySelector<HTMLButtonElement>(".mini-evidence-card")!.click();
+      await flush();
+      for (const response of [
+        digestResult,
+        digestResult,
+        {
+          ...digestResult,
+          ok: true,
+          status: "available",
+          digest_markdown: "Digest body",
+        },
+      ]) {
+        root
+          .querySelector<HTMLButtonElement>(
+            ".selected-evidence-card button.primary",
+          )!
+          .click();
+        await flush();
+        assert.include(modal()?.textContent, "Loading digest artifact");
+        controller.handleHostMessage({
+          type: "synthesis:digest",
+          payload: response,
+        });
+        await flush();
+        assert.notInclude(modal()?.textContent, "Loading digest artifact");
+        if (response.ok) assert.include(modal()?.textContent, "Digest body");
+        modal()!
+          .querySelector<HTMLButtonElement>(".paper-digest-header button")!
+          .click();
+        await flush();
+      }
+      assert.lengthOf(
+        actions.filter(
+          ({ payload }) => payload.command === "resolveTopicPaperDigest",
+        ),
+        3,
+      );
+    } finally {
+      renderer.renderPanel(null);
+    }
+  });
+
   it("retains the Index table, expansion and scroll across tab returns", async function () {
     const root = document.createElement("div");
     document.body.appendChild(root);

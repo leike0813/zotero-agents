@@ -2172,6 +2172,7 @@ release-announcement-090-intro = 从 0.8.4 到今天，这次更新花了很长�
 release-announcement-090-synthesis = Synthesis 现在独立运行。建索引等耗时工作交给后台服务处理，期间可以继续在 Zotero 主窗口查文献、读论文。
 release-announcement-090-frontend = 我们重构了整个插件的前端。从控制面板、助手侧栏到 Synthesis 工作台，各个界面现在可以分别更新。比如助手生成长回复时，只需刷新正在输出的对话内容。
 release-announcement-090-search = 现在可以按意思找文献了。启用可选的语义检索并建好索引后，即使记不清标题里的关键词，也可以用自己的话搜索论文和 Topic 小节。
+release-announcement-090-literature-score = 文献分析现在也会给出论文评分。对于已经完成引文迁移、摘要、参考文献和引文分析三份笔记齐全且仍然有效的旧文献，再次运行文献分析会进入仅评分模式，只补齐评分，不重跑完整分析。
 release-announcement-090-migration = 旧版笔记里的 References 和 Citation Analysis 数据格式已过期。如果库里有这些数据，请打开 { $dashboard } → { $migrations }，跟随向导检查预览，确认后再应用迁移。
 release-announcement-star-invite = 如果 Zotero Agents 在你读论文、整理文献时帮上过忙，愿意的话，请在 GitHub 给项目点一颗 Star。这让我知道，花在这些细节上的时间确实帮到了正在使用它的人。谢谢你。
 release-announcement-star-action = 用 GitHub CLI 点 Star

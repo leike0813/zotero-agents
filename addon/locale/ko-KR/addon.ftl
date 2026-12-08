@@ -2171,6 +2171,7 @@ release-announcement-090-intro = 0.8.4부터 오늘까지, 이번 업데이트�
 release-announcement-090-synthesis = Synthesis가 이제 독립적으로 실행됩니다. 색인 생성처럼 시간이 오래 걸리는 작업은 백그라운드 서비스가 처리하므로, 그동안에도 Zotero 기본 창에서 문헌을 찾고 논문을 읽을 수 있습니다.
 release-announcement-090-frontend = 플러그인 프런트엔드를 전면 재구성했습니다. 대시보드와 어시스턴트 사이드바부터 Synthesis 워크벤치까지 각 화면을 이제 개별적으로 업데이트할 수 있습니다. 예를 들어 어시스턴트가 긴 답변을 생성할 때는 현재 출력 중인 대화 내용만 새로 고치면 됩니다.
 release-announcement-090-search = 이제 의미로 문헌을 찾을 수 있습니다. 선택 사항인 시맨틱 검색을 활성화하고 색인을 만들면 제목의 키워드가 생각나지 않아도 자신의 말로 논문과 Topic 섹션을 검색할 수 있습니다.
+release-announcement-090-literature-score = 문헌 분석이 이제 논문 점수도 산출합니다. 인용 데이터 마이그레이션을 마쳤고 요약, 참고문헌, 인용 분석 노트가 모두 갖춰져 유효한 기존 문헌은 문헌 분석을 다시 실행하면 점수만 산출하는 모드로 전환되어 전체 분석을 다시 하지 않고 점수만 채웁니다.
 release-announcement-090-migration = 이전 버전 노트에 저장된 References와 Citation Analysis 데이터 형식은 더 이상 사용되지 않습니다. 라이브러리에 이 데이터가 있다면 { $dashboard } → { $migrations }를 열고 마법사의 안내에 따라 미리보기를 확인한 뒤 마이그레이션을 적용하세요.
 release-announcement-star-invite = Zotero Agents가 논문을 읽거나 문헌을 정리하는 데 도움이 되었다면, 괜찮으시다면 GitHub에서 프로젝트에 Star를 눌러 주세요. 이렇게 세부적인 곳에 들인 시간이 실제로 사용해 주시는 분들께 도움이 되었다는 걸 알 수 있습니다. 감사합니다.
 release-announcement-star-action = GitHub CLI에서 Star 누르기

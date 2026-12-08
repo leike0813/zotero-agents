@@ -515,7 +515,7 @@ export function createHarnessSynthesisSession(
         let digest;
         try {
           digest = await client.workbench.readPaperDigest(
-            toSynthesisWorkbenchPaperDigestReadRequest(args),
+            await toSynthesisWorkbenchPaperDigestReadRequest(args),
           );
         } catch (error) {
           const paperRef = args.paper_ref ?? args.paperRef;

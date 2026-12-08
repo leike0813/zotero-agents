@@ -17,6 +17,7 @@ export const currentReleaseAnnouncement: AnnouncementContent = {
     "release-announcement-090-synthesis",
     "release-announcement-090-frontend",
     "release-announcement-090-search",
+    "release-announcement-090-literature-score",
   ],
   migration: "release-announcement-090-migration",
 };

@@ -11,6 +11,7 @@ import {
   type SynthesisPublicMaintenanceOperationRequest,
   type SynthesisReferenceMatchProposalDecision,
   type SynthesisSyncConflictResolutionAction,
+  type SynthesisWorkbenchPaperDigestResult,
   type SynthesisWorkbenchSidecarStatus,
 } from "../../../../packages/synthesis-contracts/src/index";
 import { getString, getStringOrFallback } from "../../../utils/locale";
@@ -111,7 +112,13 @@ import {
 import { registerBackgroundRefreshTimer } from "../../backgroundRefreshGovernance";
 import { delay, yieldToEventLoop } from "../../../utils/runtimeCompatibility";
 import { BUILTIN_STATUS_FACET, isBuiltinStatusTag } from "../builtinTagPolicy";
-import { readSynthesisSidecarTraceSnapshot } from "../sidecar/synthesisSidecarTrace";
+import { resolveZoteroSynthesisTopicDigestRef } from "../libraryAdapter";
+import { beginSynthesisSidecarBusinessAudit } from "../sidecar/synthesisSidecarBusinessAudit";
+import {
+  createSynthesisSidecarTraceContext,
+  readSynthesisSidecarTraceSnapshot,
+  recordSynthesisSidecarTraceEvent,
+} from "../sidecar/synthesisSidecarTrace";
 import { openTaskDashboard } from "../../dashboardHost";
 import {
   recoverDefaultSynthesisProductionOwner,
@@ -185,6 +192,7 @@ type SynthesisWorkbenchRuntime = {
   handshakeSuccessCount: number;
   handshakeComplete: boolean;
   state: SynthesisUiState;
+  latestDigestRequest?: symbol;
   snapshotInput?: SynthesisUiSnapshotInput;
   snapshotInputLocked?: boolean;
   surfaceInputs: Partial<
@@ -3563,14 +3571,61 @@ async function sendTopicDigest(
   runtime: SynthesisWorkbenchRuntime,
   args: Record<string, unknown>,
 ) {
-  if (!runtime?.frameWindow) {
-    return;
+  const { frameWindow } = runtime;
+  if (!frameWindow || runtime.cleanedUp) return;
+
+  const requestToken = Symbol();
+  runtime.latestDigestRequest = requestToken;
+  const ownsResult = () =>
+    runtime.latestDigestRequest === requestToken &&
+    runtime.frameWindow === frameWindow &&
+    !runtime.cleanedUp;
+  const operation = "client.resolveTopicPaperDigest";
+  const audit = beginSynthesisSidecarBusinessAudit({ operation });
+  let readingFromClient = false;
+  let digest: SynthesisWorkbenchPaperDigestResult;
+  try {
+    const request = await toSynthesisWorkbenchPaperDigestReadRequest(
+      args,
+      resolveZoteroSynthesisTopicDigestRef,
+    );
+    const client = await getDefaultSynthesisClient();
+    if (!ownsResult()) return;
+    readingFromClient = true;
+    digest = await client.workbench.readPaperDigest(request);
+  } catch (error) {
+    if (!readingFromClient) {
+      const failure =
+        error instanceof SynthesisClientError
+          ? error
+          : new SynthesisClientError(
+              "internal",
+              "Workbench Digest request failed",
+            );
+      audit.failed(failure);
+      recordSynthesisSidecarTraceEvent({
+        context: createSynthesisSidecarTraceContext(),
+        source: "host",
+        boundary: "operation",
+        phase: "terminal",
+        outcome: "failed",
+        code: failure.code,
+        identities: { operation },
+      });
+    }
+    const paperRef = args.paper_ref ?? args.paperRef;
+    digest = {
+      ok: false,
+      status: "unavailable",
+      paper_ref: typeof paperRef === "string" ? paperRef.trim() : "",
+      digest_markdown: "",
+      recorded_hash: "",
+      current_hash: "",
+      source_changed: false,
+      diagnostics: [],
+    };
   }
-  const client = await getDefaultSynthesisClient();
-  const digest = await client.workbench.readPaperDigest(
-    toSynthesisWorkbenchPaperDigestReadRequest(args),
-  );
-  postWorkbenchMessage(runtime, "synthesis:digest", digest);
+  if (ownsResult()) postWorkbenchMessage(runtime, "synthesis:digest", digest);
 }
 
 function cleanReportExportString(value: unknown) {
@@ -3926,12 +3981,15 @@ async function resolveTopicExportDigests(
         const client = await resolveClient();
         digest = cleanExportRecord(
           await client.workbench.readPaperDigest(
-            toSynthesisWorkbenchPaperDigestReadRequest({
-              topicId,
-              paper_ref: paperRef,
-              digest_ref: digestRef,
-              include_representative_image: true,
-            }),
+            await toSynthesisWorkbenchPaperDigestReadRequest(
+              {
+                topicId,
+                paper_ref: paperRef,
+                digest_ref: digestRef,
+                include_representative_image: true,
+              },
+              resolveZoteroSynthesisTopicDigestRef,
+            ),
           ),
         );
       } catch (error) {

@@ -14,6 +14,13 @@ import {
   type ReaderSlidesHostProps,
 } from "../../src/synthesis/components/reader/ReaderRegion";
 import { TopicSlidesView } from "../../src/synthesis/components/reader/slides/TopicSlidesView";
+import {
+  balancedPaginate,
+  distillHeadlineAndLead,
+  solveCardGrid,
+  solveHeaderLayout,
+  visualWidth,
+} from "../../src/synthesis/components/reader/slides/slideLayoutEngine";
 import { compileTopicSlides } from "../../src/synthesis/components/reader/slides/topicSlidesCompiler";
 import { mountStandaloneTopicSlides } from "../../src/synthesis/standaloneTopicSlidesApp";
 import {
@@ -819,5 +826,213 @@ describe("synthesis reader region (src/synthesis/components/reader)", function (
     } finally {
       dispose();
     }
+  });
+
+  it("solves robust slide typography, balanced pagination, and zero-truncation compilation for dense CJK/English topics", function () {
+    // 1. Headline distillation preserves full text in lead without duplicating short headlines
+    const shortRes = distillHeadlineAndLead(
+      "Compact finding summary.",
+      "Fallback",
+      72,
+    );
+    assert.equal(shortRes.headline, "Compact finding summary.");
+    assert.equal(shortRes.lead, "");
+
+    const longCjk =
+      "当前工作集覆盖了视觉骨干网络与检测器演进的主线脉络，但缺少第三方独立复现报告以及端侧量化部署的横向基准评测，因此结论更适合用于方法谱系梳理而非部署选型定论。";
+    const longRes = distillHeadlineAndLead(longCjk, "Fallback", 72);
+    assert.isAtMost(visualWidth(longRes.headline), 74);
+    assert.equal(longRes.lead, longCjk);
+
+    // 2. Two-tier presentation title (xl/lg only — never tiny web sizes) & kicker switcher relocation
+    const tightHeader = solveHeaderLayout("Short Title", {
+      hasRightSlot: true,
+      rightSlotUnits: 14,
+    });
+    assert.equal(tightHeader.slotPlacement, "inline");
+    assert.equal(tightHeader.tier, "xl");
+
+    const wideHeader = solveHeaderLayout(
+      "DETR 的收敛问题已通过注意力机制优化、去噪训练与查询几何先验得到系统性缓解，但在极小目标与长尾类别上仍存在明显短板",
+      { hasRightSlot: true, rightSlotUnits: 48 },
+    );
+    assert.equal(wideHeader.slotPlacement, "kicker");
+    assert.isTrue(wideHeader.isCjk);
+    assert.equal(wideHeader.tier, "lg");
+
+    // 3. Balanced pagination avoids trailing 1-item orphans (5 -> 3+2, 4 debates -> 2+2)
+    const fiveSplit = balancedPaginate([1, 2, 3, 4, 5], () => 100, {
+      maxPerPage: 4,
+      maxPageWeight: 500,
+    });
+    assert.deepEqual(
+      fiveSplit.map((p) => p.length),
+      [3, 2],
+    );
+    const fourDebates = balancedPaginate([1, 2, 3, 4], () => 120, {
+      maxPerPage: 3,
+      maxPageWeight: 500,
+    });
+    assert.deepEqual(
+      fourDebates.map((p) => p.length),
+      [2, 2],
+    );
+
+    // 4. De-densified presentation grids: taxonomy caps at 2-3 wide columns (never 4-col/2x2),
+    //    future bridges stack full-width, and outline steps cap at 2 rows per slide.
+    const twoLaneTax = solveCardGrid(2, 240, "lanes");
+    assert.equal(twoLaneTax.columns, 2);
+    assert.equal(twoLaneTax.rows, 1);
+    const singleBranchTax = solveCardGrid(1, 360, "lanes");
+    assert.equal(singleBranchTax.mode, "single");
+    const sixSteps = solveCardGrid(6, 60, "steps");
+    assert.equal(sixSteps.columns, 3);
+    assert.equal(sixSteps.rows, 2);
+
+    // 5. Array claim.limitations normalized cleanly, duplicate scope/applicability deduped,
+    //    ultra-long claims distill a short headline while keeping fullStatement verbatim,
+    //    and >3 timeline phases, >6 outline steps, and >2 coverage caveats/directions paginate cleanly
+    const longClaimText =
+      "DETR 的收敛速度慢、计算开销高以及小目标检测精度偏低问题，已经通过可变形注意力、查询几何化建模、对比去噪训练与一对多辅助监督四条互补路线得到系统性缓解，并在实时目标检测上全面超越 YOLO 系列";
+    const denseDetail = narrowTopicDetail(
+      {
+        ...DETAIL_WIRE,
+        summary: {
+          summary: "Overview summary.",
+          key_takeaways: ["T1", "T2", "T3", "T4", "T5"],
+        },
+        claims: [
+          {
+            id: "C1",
+            text: longClaimText,
+            strength: "strong",
+            analysis: "Detailed claim analysis.",
+            scope: "COCO benchmark",
+            applicability: "COCO benchmark",
+            limitations: ["Slow convergence", "High memory cost"],
+            source_paper_refs: ["1:ABC"],
+          },
+        ],
+        review_outline: {
+          topic_importance: "Core paradigm shift.",
+          writing_strategies: [
+            {
+              id: "strat-1",
+              title: "Problem-driven survey",
+              recommended: true,
+              review_thesis: "Organize around key bottlenecks.",
+              section_plan: Array.from(
+                { length: 9 },
+                (_, idx) => `Section ${idx + 1}: Core evolution milestone`,
+              ),
+              source_paper_refs: ["1:ABC"],
+            },
+          ],
+        },
+        timeline_events: {
+          summary: { text: longCjk },
+          events: Array.from({ length: 7 }, (_, idx) => ({
+            year: 2019 + idx,
+            event: `Milestone ${idx + 1}`,
+            phase: `Phase ${idx + 1}`,
+            source_paper_refs: ["1:ABC"],
+          })),
+        },
+        coverage: {
+          coverage_verdict: "partial",
+          coverage_reason: longCjk,
+          external_context_summary: "External literature summary.",
+          coverage_caveats: Array.from({ length: 6 }, (_, idx) => ({
+            type: "gap",
+            note: `Caveat detail ${idx + 1}`,
+          })),
+          suggested_collection_directions: Array.from(
+            { length: 5 },
+            (_, idx) => ({
+              direction: `Direction ${idx + 1}`,
+              reason: `Reason ${idx + 1}`,
+              priority: "high",
+            }),
+          ),
+        },
+      },
+      1,
+    )!;
+
+    assert.equal(
+      denseDetail.claims[0].limitations,
+      "Slow convergence · High memory cost",
+    );
+    assert.isUndefined(
+      denseDetail.claims[0].applicability,
+      "duplicate applicability omitted when identical to scope",
+    );
+
+    const slides = compileTopicSlides(denseDetail);
+    const claimSlide = slides.find((s) => s.kind === "claim");
+    assert.ok(claimSlide && claimSlide.kind === "claim");
+    assert.isAtMost(
+      visualWidth(claimSlide!.title),
+      70,
+      "long claim distilled to 1-2 line presentation headline",
+    );
+    assert.equal(
+      claimSlide!.fullStatement,
+      longClaimText,
+      "complete verbatim claim statement preserved for body callout",
+    );
+
+    const outlineSlides = slides.filter((s) => s.kind === "outline");
+    assert.isAtLeast(
+      outlineSlides.length,
+      2,
+      "9 outline steps split across multiple slides so no slide exceeds 2 rows",
+    );
+    assert.equal(
+      outlineSlides.reduce(
+        (n, s) => n + (s.strategies[0]?.steps.length || 0),
+        0,
+      ),
+      9,
+      "all 9 outline steps preserved across paginated slides",
+    );
+
+    const metricSlides = slides.filter((s) => s.kind === "metrics");
+    const metricCounts = metricSlides.map((s) => s.takeaways.length);
+    assert.isAtLeast(metricSlides.length, 2, "5 takeaways split across slides");
+    assert.equal(
+      metricCounts.reduce((a, b) => a + b, 0),
+      5,
+      "all 5 takeaways preserved",
+    );
+    assert.isAtLeast(
+      Math.min(...metricCounts),
+      2,
+      "balanced split leaves no single-item orphan slide",
+    );
+
+    const timelineSlides = slides.filter((s) => s.kind === "timeline");
+    assert.equal(
+      timelineSlides.reduce((n, s) => n + s.phases.length, 0),
+      7,
+      "all 7 timeline phases preserved without truncation",
+    );
+
+    const coverageSlides = slides.filter((s) => s.kind === "coverage");
+    assert.isAtLeast(coverageSlides.length, 2);
+    assert.equal(
+      coverageSlides.reduce((n, s) => n + s.caveats.length, 0),
+      6,
+      "all 6 coverage caveats preserved",
+    );
+    assert.equal(
+      coverageSlides.reduce((n, s) => n + s.directions.length, 0),
+      5,
+      "all 5 collection directions preserved",
+    );
+    assert.isTrue(
+      coverageSlides[coverageSlides.length - 1].showClosingActions,
+      "closing actions appear on the final coverage slide",
+    );
   });
 });
