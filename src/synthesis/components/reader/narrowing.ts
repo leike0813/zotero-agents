@@ -519,28 +519,52 @@ function narrowTaxonomy(
   };
 }
 
+function joinedText(row: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const raw = row[key];
+    if (Array.isArray(raw)) {
+      const parts = stringArray(raw);
+      if (parts.length) return parts.join(" · ");
+      continue;
+    }
+    const text = textValue(raw);
+    if (text) return text;
+  }
+  return "";
+}
+
 function narrowClaims(detail: Record<string, unknown>): ReaderClaim[] {
-  return recordArray(detail.claims).map((claim, index) => ({
-    id: firstText(claim, ["id"], `C${index + 1}`),
-    text: firstText(claim, ["text", "claim", "title", "id"]),
-    strength: firstText(claim, [
-      "strength",
-      "confidence",
-      "claim_strength",
-      "support_level",
-    ]),
-    rationale: firstText(claim, [
-      "analysis",
-      "rationale",
-      "support",
-      "summary",
-      "explanation",
-    ]),
-    scope: firstText(claim, ["scope"]) || undefined,
-    applicability: firstText(claim, ["applicability"]) || undefined,
-    limitations: firstText(claim, ["limitations", "caveats"]) || undefined,
-    sourceRefs: stringArray(claim.source_paper_refs),
-  }));
+  return recordArray(detail.claims).map((claim, index) => {
+    const scope = firstText(claim, ["scope"]) || undefined;
+    const rawApplicability = firstText(claim, ["applicability"]) || undefined;
+    const applicability =
+      rawApplicability &&
+      scope &&
+      textDedupeKey(rawApplicability) === textDedupeKey(scope)
+        ? undefined
+        : rawApplicability;
+    return {
+      id: firstText(claim, ["id"], `C${index + 1}`),
+      text: firstText(claim, ["text", "claim", "title", "id"]),
+      strength: firstText(claim, [
+        "strength",
+        "confidence",
+        "claim_strength",
+        "support_level",
+      ]),
+      rationale: firstText(claim, [
+        "analysis",
+        "rationale",
+        "support",
+        "summary",
+        "explanation",
+      ]),
+      scope,
+      applicability,
+      limitations: joinedText(claim, ["limitations", "caveats"]) || undefined,
+      sourceRefs: stringArray(claim.source_paper_refs),
+    };
+  });
 }
 
 function narrowCompare(

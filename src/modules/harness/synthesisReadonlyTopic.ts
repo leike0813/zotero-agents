@@ -8,7 +8,7 @@ import {
 } from "../../../packages/synthesis-application/src/topicCanonical";
 import { hashSynthesisEngineCanonicalJson } from "../../../packages/synthesis-engine/src/canonicalJson";
 import {
-  rebuildSynthesisWorkbenchPaperDigestResult,
+  rebuildSynthesisArtifactCapabilityResult,
   rebuildSynthesisWorkbenchTopicDetailResult,
   type SynthesisHostReadPort,
 } from "../../../packages/synthesis-contracts/src";
@@ -666,16 +666,19 @@ export function unavailableReadonlyDigest(
   currentHash = "",
   sourceChanged = false,
 ) {
-  return rebuildSynthesisWorkbenchPaperDigestResult({
-    ok: false,
-    status: "unavailable",
-    paper_ref: paperRef,
-    digest_markdown: "",
-    recorded_hash: recordedHash,
-    current_hash: currentHash,
-    source_changed: sourceChanged,
-    diagnostics: [reason],
-  });
+  return rebuildSynthesisArtifactCapabilityResult(
+    "client.resolveTopicPaperDigest",
+    {
+      ok: false,
+      status: "unavailable",
+      paper_ref: paperRef,
+      digest_markdown: "",
+      recorded_hash: recordedHash,
+      current_hash: currentHash,
+      source_changed: sourceChanged,
+      diagnostics: [reason],
+    },
+  );
 }
 
 export async function resolveReadonlyTopicDigest(args: {
@@ -738,16 +741,19 @@ export async function resolveReadonlyTopicDigest(args: {
           true,
         );
       if (result.status === "available" && result.content?.kind === "text")
-        return rebuildSynthesisWorkbenchPaperDigestResult({
-          ok: true,
-          status: "available",
-          paper_ref: args.paperRef,
-          digest_markdown: result.content.text,
-          recorded_hash: recordedHash,
-          current_hash: result.payloadHash,
-          source_changed: false,
-          diagnostics: result.diagnostics,
-        });
+        return rebuildSynthesisArtifactCapabilityResult(
+          "client.resolveTopicPaperDigest",
+          {
+            ok: true,
+            status: "available",
+            paper_ref: args.paperRef,
+            digest_markdown: result.content.text,
+            recorded_hash: recordedHash,
+            current_hash: result.payloadHash,
+            source_changed: false,
+            diagnostics: result.diagnostics,
+          },
+        );
     }
   } catch {
     // A failed host read leaves the verified Topic detail available.

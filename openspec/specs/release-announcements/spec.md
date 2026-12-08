@@ -37,7 +37,7 @@ Each release SHALL be able to supply its own announcement ID, introduction, high
 #### Scenario: A release has migration guidance
 
 - **WHEN** the user reads the 0.9.0 announcement
-- **THEN** it explains independent Synthesis processing, the frontend rewrite and optional semantic search, identifies legacy References and Citation Analysis data, and offers an action to open Dashboard → Migrations using the localized navigation labels.
+- **THEN** it explains independent Synthesis processing, the frontend rewrite, optional semantic search and the new literature scoring with its score-only rerun for migrated papers, identifies legacy References and Citation Analysis data, and offers an action to open Dashboard → Migrations using the localized navigation labels.
 
 ### Requirement: Invite voluntary GitHub Stars
 

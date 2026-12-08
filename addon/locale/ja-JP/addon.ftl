@@ -2173,6 +2173,7 @@ release-announcement-090-intro = 0.8.4 から今日まで、このアップデ�
 release-announcement-090-synthesis = Synthesis が独立して動作するようになりました。インデックスの構築などの時間のかかる処理はバックグラウンドサービスが行うため、その間も Zotero のメインウィンドウで文献を探したり論文を読んだりできます。
 release-announcement-090-frontend = プラグインのフロントエンドを全面的に再構築しました。ダッシュボード、アシスタントサイドバーから Synthesis ワークベンチまで、各画面を個別に更新できるようになりました。たとえばアシスタントが長い返信を生成している間は、出力中の会話だけを更新すれば済みます。
 release-announcement-090-search = 意味で文献を探せるようになりました。オプションのセマンティック検索を有効にしてインデックスを構築すると、タイトルに含まれるキーワードを思い出せなくても、自分の言葉で論文や Topic セクションを検索できます。
+release-announcement-090-literature-score = 文献分析で論文スコアも算出するようになりました。引用データの移行を終え、要約・参考文献・引用分析の 3 つのノートがそろって有効な過去の文献では、文献分析を再実行するとスコアのみのモードになり、全体をやり直さずにスコアだけを補います。
 release-announcement-090-migration = 旧バージョンのノートに保存された References と Citation Analysis のデータ形式は古くなっています。ライブラリにこのデータがある場合は、{ $dashboard } → { $migrations } を開き、ウィザードに従ってプレビューを確認してから移行を適用してください。
 release-announcement-star-invite = Zotero Agents が論文を読んだり文献を整理したりするのに役立ったなら、よろしければ GitHub でプロジェクトに Star を付けてください。こうした細部に費やした時間が、使ってくださっている方の役に立っていると実感できます。ありがとうございます。
 release-announcement-star-action = GitHub CLI で Star を付ける

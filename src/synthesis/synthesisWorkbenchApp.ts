@@ -354,6 +354,7 @@ export function synthesisWorkbenchOperationKey(
 function shouldTrackLocalPendingAction(command: string): boolean {
   return ![
     "openTopicArtifact",
+    "resolveTopicPaperDigest",
     "retrievalSemanticSearch",
     "retrievalBrowseIndex",
     "retrievalReadFragments",
@@ -1354,7 +1355,9 @@ export function createSynthesisWorkbenchController(
     if (action === "hostCommand") {
       const command = textValue(payload.command);
       const args = recordValue(payload.args);
-      if (command === "retrievalRecommendSimilar") {
+      if (command === "resolveTopicPaperDigest") {
+        state.digestResult = undefined;
+      } else if (command === "retrievalRecommendSimilar") {
         state.pendingSimilaritySeedRef = textValue(
           args.paper_ref ?? args.paperRef,
         );

@@ -2,6 +2,9 @@
    Topic Synthesis — 16:9 Presentation Slides Mode & Standalone Slides Export
    Isolated stylesheet: loaded by hosted Synthesis Workbench and standalone
    slides HTML export; never included in standard Topic Detail HTML export.
+   Typography floors inside .topic-slide (1920x1080):
+     Cover title >= 54px | Slide title >= 42px | Card title >= 24-34px
+     Body text >= 22px   | Eyebrow / tags / pills / footer >= 17-20px
    ========================================================================== */
 
 .topic-detail-mode-switch {
@@ -130,7 +133,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 16px;
+  padding: 7px 14px;
   background: rgba(15, 23, 42, 0.96);
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
   color: #e2e8f0;
@@ -224,7 +227,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   16:9 Scaled Stage
+   16:9 Scaled Stage (tight bezel so canvas occupies maximum tab area)
    -------------------------------------------------------------------------- */
 
 .ts-viewport {
@@ -234,7 +237,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 14px 20px;
+  padding: 6px 10px;
   background: var(--ts-shell);
 }
 
@@ -269,17 +272,17 @@
 }
 
 /* --------------------------------------------------------------------------
-   Slide Frame & Shared Typography (1920x1080)
+   Slide Frame & Shared Presentation Typography (1920x1080)
    -------------------------------------------------------------------------- */
 
 .ts-frame {
-  padding: 72px 88px 80px;
+  padding: 50px 72px 76px;
   background: var(--ts-bg);
   color: var(--ts-fg);
 }
 
 .ts-navy {
-  padding: 96px 112px 84px;
+  padding: 88px 104px 82px;
   background: var(--ts-navy);
   color: var(--ts-navy-fg);
   justify-content: center;
@@ -287,60 +290,154 @@
 
 .ts-head {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 32px;
-  margin-bottom: 32px;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 22px;
   flex: none;
 }
 
-.ts-head-main {
+.ts-head--has-lead {
+  margin-bottom: 18px;
+}
+
+.ts-head-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 32px;
+}
+
+.ts-head-title-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
   min-width: 0;
-  flex: 1 1 0;
 }
 
 .ts-head-slot {
   flex: none;
 }
 
+.ts-head-slot--kicker .ts-slide-switch {
+  padding: 3px;
+}
+
+.ts-head-slot--kicker .ts-slide-switch-btn {
+  padding: 6px 14px;
+  font-size: 18px;
+}
+
 .ts-kicker-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .ts-kicker {
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ts-accent);
 }
 
+/* Content slide title: ONLY two presentation tiers (48px / 42px) */
 .ts-title {
   margin: 0;
+  flex: 1 1 0;
+  min-width: 0;
   font-family: var(--ts-font-display);
-  font-size: 46px;
+  font-size: 48px;
   font-weight: 600;
   line-height: 1.16;
   letter-spacing: -0.02em;
   color: var(--ts-fg);
-  max-width: 40ch;
+  overflow-wrap: anywhere;
 }
 
-.ts-title-sm {
-  font-size: 40px;
-  max-width: 46ch;
+.ts-title--xl {
+  font-size: 48px;
+  line-height: 1.16;
+}
+
+.ts-title--lg {
+  font-size: 42px;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
 
 .ts-title.ts-cjk,
 .ts-cover-title.ts-cjk,
 .ts-divider-title.ts-cjk {
   font-family: var(--ts-font-sans);
-  line-height: 1.35;
+  line-height: 1.34;
   letter-spacing: 0;
+}
+
+.ts-cjk-body {
+  line-height: 1.66;
+}
+
+.ts-lead-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  margin-top: 2px;
+  padding: 10px 16px;
+  border-left: 4px solid var(--ts-accent-border);
+  background: var(--ts-surface);
+  border-radius: 0 10px 10px 0;
+}
+
+.ts-lead {
+  margin: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 22px;
+  line-height: 1.56;
+  color: var(--ts-fg-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.ts-lead.ts-cjk-body {
+  line-height: 1.62;
+}
+
+.ts-expand-link {
+  flex: none;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ts-accent-border);
+  background: var(--ts-accent-soft);
+  color: var(--ts-accent);
+  font-family: var(--ts-font-sans);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ts-expand-link:hover,
+.ts-expand-link:focus-visible {
+  background: var(--ts-accent);
+  border-color: var(--ts-accent);
+  color: #ffffff;
+  outline: none;
+}
+
+.ts-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
 }
 
 .ts-body {
@@ -348,27 +445,28 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .ts-footer {
   position: absolute;
-  left: 88px;
-  right: 88px;
-  bottom: 24px;
-  height: 36px;
+  left: 72px;
+  right: 72px;
+  bottom: 18px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
   border-top: 1px solid var(--ts-border);
   padding-top: 10px;
-  font-size: 14px;
+  font-size: 18px;
   color: var(--ts-muted);
 }
 
 .ts-navy .ts-footer {
-  left: 112px;
-  right: 112px;
+  left: 104px;
+  right: 104px;
   border-top-color: rgba(148, 163, 184, 0.22);
   color: var(--ts-navy-muted);
 }
@@ -383,7 +481,7 @@
 .ts-footer-right {
   display: inline-flex;
   align-items: center;
-  gap: 18px;
+  gap: 20px;
   flex: none;
 }
 
@@ -435,6 +533,13 @@
   overflow: hidden;
 }
 
+.ts-clamp-5 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+
 .ts-clamp-6 {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -449,19 +554,51 @@
   overflow: hidden;
 }
 
-/* Tags & Paper Pills */
+.ts-clamp-8 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  overflow: hidden;
+}
+
+.ts-clamp-9 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 9;
+  overflow: hidden;
+}
+
+.ts-clamp-10 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 10;
+  overflow: hidden;
+}
+
+/* Tags & Paper Pills inside 1920x1080 slides (floor >= 17px) */
 .ts-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 12px;
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 14px;
   border-radius: 999px;
   border: 1px solid var(--ts-border);
   background: var(--ts-surface);
   color: var(--ts-fg-secondary);
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 500;
   letter-spacing: 0.02em;
+  line-height: 1.3;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.ts-drawer-panel .ts-tag,
+.ts-modal-card .ts-tag {
+  padding: 3px 9px;
+  font-size: 12px;
 }
 
 .ts-tag.blue {
@@ -500,24 +637,28 @@
 .ts-chip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
 }
 
 .ts-paper-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 12px;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid var(--ts-border);
   background: #ffffff;
   color: var(--ts-fg-secondary);
   font-family: var(--ts-font-sans);
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 500;
+  line-height: 1.3;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
   transition:
     border-color 140ms var(--ts-ease-out),
     background-color 140ms var(--ts-ease-out),
@@ -532,9 +673,16 @@
   outline: none;
 }
 
+.ts-paper-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ts-paper-yr {
+  flex: none;
   font-family: var(--ts-font-mono);
-  font-size: 13px;
+  font-size: 18px;
   color: var(--ts-muted);
 }
 
@@ -566,7 +714,7 @@
   background: transparent;
   color: var(--ts-muted);
   font-family: var(--ts-font-sans);
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -585,7 +733,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   1. Cover Slide
+   1. Cover Slide (Title >= 54px, Def 24px, Spine 22/18px)
    -------------------------------------------------------------------------- */
 
 .ts-cover-accent-strip {
@@ -593,27 +741,34 @@
   left: 0;
   top: 0;
   bottom: 0;
-  width: 12px;
+  width: 14px;
   background: var(--ts-navy);
 }
 
 .ts-cover-grid {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 68px;
+  grid-template-columns: 1.38fr 1fr;
+  gap: 56px;
   height: 100%;
+  min-height: 0;
   align-items: center;
+}
+
+.ts-cover-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1420px;
 }
 
 .ts-cover-left {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 24px;
   padding-left: 12px;
+  min-width: 0;
 }
 
 .ts-cover-area {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -625,23 +780,56 @@
   font-family: var(--ts-font-display);
   font-size: 74px;
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.12;
   letter-spacing: -0.025em;
   color: var(--ts-fg);
+  overflow-wrap: anywhere;
+}
+
+.ts-cover-title--xl {
+  font-size: 74px;
+}
+
+.ts-cover-title--lg {
+  font-size: 64px;
+}
+
+.ts-cover-title--md {
+  font-size: 54px;
+}
+
+.ts-cover-def-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
 }
 
 .ts-cover-def {
   margin: 0;
-  font-size: 22px;
-  line-height: 1.56;
+  font-size: 24px;
+  line-height: 1.58;
   color: var(--ts-fg-secondary);
-  max-width: 54ch;
+  max-width: 58ch;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.ts-cover-def.ts-cjk-body {
+  line-height: 1.66;
+}
+
+.ts-cover-grid--single .ts-cover-def {
+  max-width: 72ch;
+  -webkit-line-clamp: 5;
 }
 
 .ts-cover-meta-bar {
   display: flex;
   align-items: center;
-  gap: 32px;
+  gap: 40px;
   padding-top: 22px;
   border-top: 1px solid var(--ts-border);
 }
@@ -649,19 +837,19 @@
 .ts-cover-meta-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .ts-cover-meta-item .ts-lbl {
-  font-size: 13px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-muted);
 }
 
 .ts-cover-meta-item .ts-val {
-  font-size: 22px;
+  font-size: 30px;
   font-weight: 600;
   color: var(--ts-fg);
   white-space: nowrap;
@@ -670,21 +858,21 @@
 .ts-cover-cta-row {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 22px;
   margin-top: 4px;
 }
 
 .ts-slide-btn {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 26px;
-  border-radius: 10px;
+  gap: 12px;
+  padding: 16px 30px;
+  border-radius: 12px;
   border: 1px solid var(--ts-border-strong);
   background: #ffffff;
   color: var(--ts-fg);
   font-family: var(--ts-font-sans);
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -701,18 +889,19 @@
 }
 
 .ts-cover-hint {
-  font-size: 14px;
+  font-size: 18px;
   color: var(--ts-muted);
 }
 
 .ts-cover-spine-panel {
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
-  border-radius: 18px;
-  padding: 32px 36px;
+  border-radius: 20px;
+  padding: 30px 34px;
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-width: 0;
 }
 
 .ts-cover-spine-head {
@@ -721,9 +910,9 @@
   justify-content: space-between;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--ts-border);
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-muted);
 }
@@ -732,16 +921,16 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding-left: 26px;
+  gap: 14px;
+  padding-left: 28px;
 }
 
 .ts-spine-list::before {
   content: "";
   position: absolute;
   left: 7px;
-  top: 12px;
-  bottom: 12px;
+  top: 16px;
+  bottom: 16px;
   width: 2px;
   background: var(--ts-border-strong);
 }
@@ -751,11 +940,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   width: 100%;
   text-align: left;
-  padding: 13px 16px;
-  border-radius: 10px;
+  padding: 16px 18px;
+  border-radius: 12px;
   border: 1px solid var(--ts-border);
   background: #ffffff;
   color: var(--ts-fg);
@@ -770,10 +959,10 @@
 .ts-spine-node::before {
   content: "";
   position: absolute;
-  left: -24px;
+  left: -26px;
   top: 50%;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #ffffff;
   border: 3px solid var(--ts-accent);
@@ -791,21 +980,22 @@
 }
 
 .ts-spine-node-title {
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 600;
   color: var(--ts-fg);
-  line-height: 1.3;
+  line-height: 1.32;
 }
 
 .ts-spine-node-sub {
-  font-size: 14px;
+  font-size: 18px;
   color: var(--ts-muted);
-  margin-top: 2px;
+  margin-top: 4px;
+  line-height: 1.38;
 }
 
 .ts-spine-node-yr {
   font-family: var(--ts-font-mono);
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ts-accent);
   flex: none;
@@ -815,25 +1005,26 @@
   margin: 0;
   padding-top: 12px;
   border-top: 1px solid var(--ts-border);
-  font-size: 15px;
+  font-size: 18px;
   line-height: 1.5;
   color: var(--ts-muted);
 }
 
 /* --------------------------------------------------------------------------
-   2. Metrics & Takeaways Slide
+   2. Metrics & Takeaways Slide (KPI 50px/20px, Takeaways 24-26px)
    -------------------------------------------------------------------------- */
 
 .ts-kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 24px;
-  margin-bottom: 30px;
+  gap: 20px;
+  margin-bottom: 24px;
+  flex: none;
 }
 
 .ts-kpi-card {
-  padding: 24px 28px;
-  border-radius: 14px;
+  padding: 20px 24px;
+  border-radius: 16px;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   display: flex;
@@ -849,7 +1040,7 @@
 
 .ts-kpi-num {
   font-family: var(--ts-font-display);
-  font-size: 52px;
+  font-size: 50px;
   font-weight: 600;
   line-height: 1.08;
   color: var(--ts-fg);
@@ -863,7 +1054,7 @@
 }
 
 .ts-kpi-lbl {
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 600;
   color: var(--ts-fg-secondary);
 }
@@ -873,31 +1064,50 @@
 }
 
 .ts-summary-box {
-  padding: 32px 36px;
-  border-radius: 16px;
+  padding: 34px 40px;
+  border-radius: 18px;
   border: 1px solid var(--ts-border);
   background: var(--ts-surface);
-  font-size: 24px;
-  line-height: 1.65;
-  color: var(--ts-fg-secondary);
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+}
+
+.ts-summary-text {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.66;
+  color: var(--ts-fg);
 }
 
 .ts-takeaway-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 24px;
   flex: 1 1 0;
+  min-height: 0;
 }
 
 .ts-takeaway-card {
   padding: 28px 32px;
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--ts-border);
   background: #ffffff;
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 20px;
   align-content: start;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ts-takeaway-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
 }
 
 .ts-takeaway-idx {
@@ -911,9 +1121,18 @@
 
 .ts-takeaway-text {
   margin: 0;
-  font-size: 21px;
-  line-height: 1.54;
+  font-size: 24px;
+  line-height: 1.6;
   color: var(--ts-fg);
+}
+
+[data-density="spacious"] .ts-takeaway-text {
+  font-size: 26px;
+  line-height: 1.64;
+}
+
+.ts-takeaway-text.ts-cjk-body {
+  line-height: 1.66;
 }
 
 /* --------------------------------------------------------------------------
@@ -921,15 +1140,15 @@
    -------------------------------------------------------------------------- */
 
 .ts-divider-wrap {
-  max-width: 1320px;
+  max-width: 1400px;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 28px;
 }
 
 .ts-divider-part {
   font-family: var(--ts-font-mono);
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -956,28 +1175,28 @@
 .ts-divider-sub {
   margin: 0;
   font-size: 28px;
-  line-height: 1.45;
+  line-height: 1.48;
   color: #cbd5e1;
 }
 
 .ts-divider-items {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 16px;
   margin-top: 20px;
   padding-top: 28px;
   border-top: 1px solid rgba(148, 163, 184, 0.22);
 }
 
 .ts-divider-pill {
-  max-width: 520px;
-  padding: 12px 20px;
-  border-radius: 10px;
+  max-width: 560px;
+  padding: 14px 22px;
+  border-radius: 12px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: rgba(30, 41, 59, 0.72);
   color: #e2e8f0;
   font-family: var(--ts-font-sans);
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -989,12 +1208,12 @@
 }
 
 /* --------------------------------------------------------------------------
-   4. Taxonomy Swimlanes
+   4. Taxonomy (2-column wide cards OR dedicated 2-col single-branch showcase)
    -------------------------------------------------------------------------- */
 
 .ts-tax-lanes {
   display: grid;
-  gap: 22px;
+  gap: 24px;
   flex: 1 1 0;
   min-height: 0;
 }
@@ -1002,50 +1221,68 @@
 .ts-tax-col {
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
-  border-radius: 16px;
-  padding: 24px 26px;
+  border-radius: 18px;
+  padding: 26px 28px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .ts-tax-col-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ts-tax-col-badges {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .ts-tax-col-num {
+  flex: none;
   font-family: var(--ts-font-mono);
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 600;
-  color: var(--ts-muted);
+  color: var(--ts-accent);
   letter-spacing: 0.08em;
 }
 
 .ts-tax-col-title {
   margin: 0;
   font-family: var(--ts-font-display);
-  font-size: 26px;
+  font-size: 30px;
   font-weight: 600;
-  line-height: 1.24;
+  line-height: 1.26;
   color: var(--ts-fg);
 }
 
 .ts-tax-kv {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding-top: 12px;
+  gap: 14px;
+  padding-top: 14px;
   border-top: 1px solid var(--ts-border);
 }
 
+.ts-tax-kv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .ts-tax-kv-label {
-  font-size: 12px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-muted);
   margin-bottom: 4px;
@@ -1053,20 +1290,24 @@
 
 .ts-tax-kv-text {
   margin: 0;
-  font-size: 17px;
-  line-height: 1.48;
+  font-size: 22px;
+  line-height: 1.56;
   color: var(--ts-fg-secondary);
+}
+
+.ts-tax-kv-text.ts-cjk-body {
+  line-height: 1.62;
 }
 
 .ts-tax-tradeoff {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--ts-border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 15px;
-  line-height: 1.44;
+  gap: 8px;
+  font-size: 22px;
+  line-height: 1.5;
 }
 
 .ts-tax-pro {
@@ -1078,32 +1319,118 @@
 }
 
 .ts-tax-papers {
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--ts-border);
 }
 
+/* Single-branch full-slide showcase (left: problem+mechanism, right: pros/cons+papers) */
+.ts-tax-single-card {
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--ts-surface);
+  border: 1px solid var(--ts-border);
+  border-radius: 20px;
+  padding: 32px 38px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ts-tax-single-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--ts-border);
+  flex: none;
+}
+
+.ts-tax-single-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ts-tax-single-title {
+  margin: 0;
+  font-family: var(--ts-font-display);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.24;
+  color: var(--ts-fg);
+}
+
+.ts-tax-single-body {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 36px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.ts-tax-single-left,
+.ts-tax-single-right {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ts-tax-single-left .ts-tax-kv-text {
+  font-size: 24px;
+  line-height: 1.62;
+}
+
+.ts-tax-single-tradeoff {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid var(--ts-border);
+  font-size: 22px;
+  line-height: 1.56;
+}
+
+.ts-tax-single-right .ts-tax-papers {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
 /* --------------------------------------------------------------------------
-   5. Timeline + Proportional Year Bar Chart
+   5. Timeline Phases + Dedicated Proportional Year Bar Chart Slide
    -------------------------------------------------------------------------- */
 
 .ts-tl-layout {
   display: grid;
-  grid-template-rows: 1fr 224px;
-  gap: 24px;
+  grid-template-rows: minmax(0, 1fr) 244px;
+  gap: 22px;
   flex: 1 1 0;
   min-height: 0;
 }
 
 .ts-tl-layout-nochart {
-  grid-template-rows: 1fr;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .ts-tl-phases {
   position: relative;
   display: grid;
-  gap: 18px;
+  gap: 20px;
   align-items: stretch;
   padding-top: 32px;
+  min-height: 0;
+}
+
+.ts-tl-phases--single {
+  max-width: 1200px;
 }
 
 .ts-tl-phases::before {
@@ -1112,7 +1439,7 @@
   left: 32px;
   right: 32px;
   top: 14px;
-  height: 3px;
+  height: 4px;
   background: linear-gradient(90deg, var(--ts-border-strong), var(--ts-accent));
   border-radius: 2px;
 }
@@ -1121,20 +1448,22 @@
   position: relative;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
-  border-radius: 14px;
-  padding: 20px;
+  border-radius: 16px;
+  padding: 22px 24px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-tl-phase-card::before {
   content: "";
   position: absolute;
   left: 24px;
-  top: -26px;
-  width: 16px;
-  height: 16px;
+  top: -28px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: #ffffff;
   border: 4px solid var(--ts-accent);
@@ -1142,46 +1471,99 @@
 
 .ts-tl-phase-yr {
   font-family: var(--ts-font-mono);
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ts-accent);
 }
 
 .ts-tl-phase-name {
   margin: 0;
-  font-size: 20px;
+  font-size: 26px;
   font-weight: 600;
-  line-height: 1.28;
+  line-height: 1.3;
   color: var(--ts-fg);
 }
 
 .ts-tl-phase-desc {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.48;
+  font-size: 22px;
+  line-height: 1.56;
   color: var(--ts-fg-secondary);
+}
+
+.ts-tl-phase-desc.ts-cjk-body {
+  line-height: 1.62;
 }
 
 .ts-tl-phase-chips {
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 10px;
+}
+
+/* Dedicated Annual Chart Slide */
+.ts-chart-page-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.ts-chart-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  flex: none;
+}
+
+.ts-chart-stat {
+  padding: 18px 26px;
+  border-radius: 16px;
+  background: var(--ts-surface);
+  border: 1px solid var(--ts-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ts-chart-stat-lbl {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ts-muted);
+}
+
+.ts-chart-stat-val {
+  font-family: var(--ts-font-display);
+  font-size: 36px;
+  font-weight: 600;
+  color: var(--ts-fg);
+  line-height: 1.15;
 }
 
 .ts-chart-panel {
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
-  border-radius: 14px;
-  padding: 16px 26px 14px;
+  border-radius: 16px;
+  padding: 18px 28px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+
+.ts-chart-panel--full {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 26px 34px 24px;
+  gap: 20px;
 }
 
 .ts-chart-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 15px;
+  font-size: 20px;
   color: var(--ts-muted);
 }
 
@@ -1191,21 +1573,24 @@
 
 .ts-vbar-chart {
   display: grid;
-  gap: 16px;
+  gap: 18px;
   align-items: end;
   flex: 1 1 0;
+  min-height: 0;
 }
 
 .ts-vbar-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  height: 100%;
+  justify-content: flex-end;
 }
 
 .ts-vbar-val {
   font-family: var(--ts-font-mono);
-  font-size: 14px;
+  font-size: 20px;
   font-weight: 600;
   color: var(--ts-fg);
 }
@@ -1217,19 +1602,26 @@
 
 .ts-vbar-track {
   width: 100%;
-  max-width: 72px;
-  height: 100px;
+  max-width: 80px;
+  height: 104px;
   background: rgba(148, 163, 184, 0.14);
-  border-radius: 6px;
+  border-radius: 8px;
   display: flex;
   align-items: flex-end;
   overflow: hidden;
 }
 
+.ts-vbar-track--full {
+  flex: 1 1 0;
+  height: auto;
+  max-width: 96px;
+  min-height: 180px;
+}
+
 .ts-vbar-fill {
   width: 100%;
   background: var(--ts-accent);
-  border-radius: 6px 6px 2px 2px;
+  border-radius: 8px 8px 2px 2px;
 }
 
 .ts-vbar-fill.is-peak {
@@ -1238,81 +1630,129 @@
 
 .ts-vbar-lbl {
   font-family: var(--ts-font-mono);
-  font-size: 13px;
+  font-size: 18px;
   color: var(--ts-muted);
 }
 
 /* --------------------------------------------------------------------------
-   6. Claim Slides (One Claim Per Slide)
+   6. Claim Slides (One Claim Per Slide, 24-26px focus + 2-3 large cards)
    -------------------------------------------------------------------------- */
 
 .ts-claim-split {
   display: grid;
-  grid-template-columns: 0.95fr 1.05fr;
+  grid-template-columns: 1.08fr 0.92fr;
   gap: 36px;
   flex: 1 1 0;
   min-height: 0;
+}
+
+.ts-claim-single {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  flex: 1 1 0;
+  min-height: 0;
+  max-width: 1460px;
+}
+
+.ts-claim-meta-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 22px;
+  margin-top: auto;
 }
 
 .ts-claim-left {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ts-claim-statement-box {
+  padding: 18px 22px;
+  border-radius: 14px;
+  background: var(--ts-accent-soft);
+  border: 1px solid var(--ts-accent-border);
+  flex: none;
+}
+
+.ts-claim-statement {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ts-fg);
+}
+
+.ts-claim-statement.ts-cjk-body {
+  line-height: 1.56;
 }
 
 .ts-claim-analysis {
   margin: 0;
-  font-size: 21px;
-  line-height: 1.58;
+  font-size: 24px;
+  line-height: 1.62;
   color: var(--ts-fg-secondary);
+}
+
+.ts-claim-analysis.ts-cjk-body {
+  line-height: 1.66;
+}
+
+.ts-claim-left-meta {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .ts-scope-strip {
   padding: 16px 20px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .ts-scope-lbl {
-  font-size: 12px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-accent);
 }
 
 .ts-scope-txt {
-  font-size: 16px;
-  line-height: 1.48;
+  font-size: 22px;
+  line-height: 1.5;
   color: var(--ts-fg-secondary);
 }
 
 .ts-caveat-strip {
-  margin-top: auto;
   padding: 16px 20px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--ts-amber-soft);
   border: 1px solid var(--ts-amber-border);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .ts-caveat-lbl {
-  font-size: 12px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-amber);
 }
 
 .ts-caveat-txt {
-  font-size: 16px;
-  line-height: 1.48;
+  font-size: 22px;
+  line-height: 1.5;
   color: var(--ts-fg);
 }
 
@@ -1327,19 +1767,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex: none;
+}
+
+.ts-claim-count,
+.ts-card-year {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ts-muted);
 }
 
 .ts-anchor-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   flex: 1 1 0;
+  min-height: 0;
+}
+
+.ts-anchor-stack--three {
+  gap: 14px;
 }
 
 .ts-anchor-card {
   flex: 1 1 0;
+  min-height: 0;
   text-align: left;
-  padding: 26px 28px;
+  padding: 22px 26px;
   border-radius: 16px;
   border: 1px solid var(--ts-border);
   background: #ffffff;
@@ -1348,123 +1802,15 @@
   flex-direction: column;
   gap: 10px;
   cursor: pointer;
+  overflow: hidden;
+}
+
+.ts-anchor-stack--three .ts-anchor-card {
+  padding: 16px 22px;
+  gap: 8px;
 }
 
 .ts-anchor-card:hover {
-  border-color: var(--ts-accent);
-  background: var(--ts-accent-soft);
-}
-
-.ts-anchor-title {
-  font-family: var(--ts-font-display);
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.24;
-  color: var(--ts-fg);
-}
-
-.ts-anchor-desc {
-  margin: 0;
-  font-size: 18px;
-  line-height: 1.5;
-  color: var(--ts-fg-secondary);
-}
-
-.ts-anchor-foot {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ts-accent);
-}
-
-.ts-ev-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1 1 0;
-}
-
-.ts-ev-row {
-  display: grid;
-  grid-template-columns: 76px 240px minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
-  border-radius: 12px;
-  border: 1px solid var(--ts-border);
-  background: #ffffff;
-  text-align: left;
-  font-family: var(--ts-font-sans);
-  cursor: pointer;
-}
-
-.ts-ev-row:hover {
-  border-color: var(--ts-accent);
-  background: var(--ts-accent-soft);
-}
-
-.ts-ev-yr {
-  font-family: var(--ts-font-mono);
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ts-accent);
-}
-
-.ts-ev-name {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--ts-fg);
-}
-
-.ts-ev-desc {
-  font-size: 15px;
-  line-height: 1.42;
-  color: var(--ts-fg-secondary);
-}
-
-/* Pillars variant (6+ supporting papers) */
-.ts-claim-pillars-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.ts-claim-lead {
-  margin: 0;
-  font-size: 20px;
-  line-height: 1.52;
-  color: var(--ts-fg-secondary);
-  max-width: 96ch;
-}
-
-.ts-claim-grid-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.ts-domain-card {
-  text-align: left;
-  padding: 20px 22px;
-  border-radius: 14px;
-  border: 1px solid var(--ts-border);
-  background: #ffffff;
-  font-family: var(--ts-font-sans);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.ts-domain-card:hover {
   border-color: var(--ts-accent);
   background: var(--ts-accent-soft);
 }
@@ -1473,46 +1819,59 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+  flex: none;
 }
 
-.ts-domain-card-title {
-  font-size: 19px;
+.ts-anchor-title {
+  font-family: var(--ts-font-display);
+  font-size: 26px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.28;
   color: var(--ts-fg);
 }
 
-.ts-domain-card-desc {
+.ts-anchor-stack--three .ts-anchor-title {
+  font-size: 24px;
+}
+
+.ts-anchor-desc {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 22px;
+  line-height: 1.5;
   color: var(--ts-fg-secondary);
 }
 
-.ts-claim-bottom-bar {
-  display: flex;
+.ts-ev-all-btn {
+  flex: none;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 22px;
+  border-radius: 12px;
+  border: 1px dashed var(--ts-accent-border);
+  background: var(--ts-accent-soft);
+  color: var(--ts-accent);
+  font-family: var(--ts-font-sans);
+  font-size: 19px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.ts-caveat-inline {
-  margin-top: 0;
-  flex: 1 1 0;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 12px;
+.ts-ev-all-btn:hover {
+  background: var(--ts-accent);
+  border-color: var(--ts-accent);
+  color: #ffffff;
 }
 
 /* --------------------------------------------------------------------------
-   7. Improvement Dimensions (2x2 Quadrant)
+   7. Improvement Dimensions (2-3 wide full-height cards, 24px body)
    -------------------------------------------------------------------------- */
 
 .ts-quad-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 24px;
   flex: 1 1 0;
   min-height: 0;
@@ -1521,11 +1880,13 @@
 .ts-quad-card {
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
-  border-radius: 16px;
-  padding: 26px 30px;
+  border-radius: 18px;
+  padding: 28px 32px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-quad-head {
@@ -1537,43 +1898,48 @@
 
 .ts-quad-num {
   font-family: var(--ts-font-mono);
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ts-accent);
   letter-spacing: 0.08em;
+  flex: none;
 }
 
 .ts-quad-title {
   margin: 0;
   font-family: var(--ts-font-display);
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 600;
-  line-height: 1.22;
+  line-height: 1.24;
   color: var(--ts-fg);
 }
 
 .ts-quad-desc {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.52;
+  font-size: 24px;
+  line-height: 1.6;
   color: var(--ts-fg-secondary);
+}
+
+.ts-quad-desc.ts-cjk-body {
+  line-height: 1.65;
 }
 
 .ts-quad-traj {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 22px;
+  line-height: 1.5;
   color: var(--ts-accent-dark);
 }
 
 .ts-quad-foot {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 14px;
   border-top: 1px solid var(--ts-border);
 }
 
 /* --------------------------------------------------------------------------
-   8. Comparison Matrix Table
+   8. Comparison Matrix Table (th 19px, td 22px)
    -------------------------------------------------------------------------- */
 
 .ts-table-wrap {
@@ -1586,7 +1952,7 @@
 .ts-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 19px;
+  font-size: 22px;
 }
 
 .ts-table thead th {
@@ -1594,9 +1960,9 @@
   color: #ffffff;
   text-align: left;
   padding: 20px 24px;
-  font-size: 14px;
+  font-size: 19px;
   font-weight: 600;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -1604,7 +1970,7 @@
   padding: 20px 24px;
   border-top: 1px solid var(--ts-border);
   color: var(--ts-fg-secondary);
-  line-height: 1.38;
+  line-height: 1.44;
   vertical-align: middle;
 }
 
@@ -1623,83 +1989,108 @@
 
 .ts-table-footnote {
   margin: 18px 0 0;
-  font-size: 16px;
-  line-height: 1.48;
+  font-size: 22px;
+  line-height: 1.5;
   color: var(--ts-muted);
 }
 
 /* --------------------------------------------------------------------------
-   9. Debates (Tension -> Current Judgment)
+   9. Debates (1-2 full-width horizontal rows, 28px tension -> 23-25px judgment)
    -------------------------------------------------------------------------- */
 
 .ts-debate-stack {
   display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: 22px;
   flex: 1 1 0;
   min-height: 0;
 }
 
 .ts-debate-row {
   display: grid;
-  grid-template-columns: 0.85fr 44px 1.35fr;
+  grid-template-columns: 0.85fr 48px 1.35fr;
   align-items: center;
-  gap: 20px;
-  padding: 22px 28px;
-  border-radius: 16px;
+  gap: 24px;
+  padding: 24px 30px;
+  border-radius: 18px;
   border: 1px solid var(--ts-border);
   background: var(--ts-surface);
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-debate-q {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .ts-debate-q-title {
   margin: 0;
   font-family: var(--ts-font-display);
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 600;
-  line-height: 1.26;
+  line-height: 1.3;
   color: var(--ts-fg);
 }
 
+.ts-debate-stack--single .ts-debate-q-title {
+  font-size: 32px;
+}
+
 .ts-debate-arrow {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: var(--ts-accent-soft);
   border: 1px solid var(--ts-accent-border);
   color: var(--ts-accent);
   display: grid;
   place-items: center;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
 }
 
 .ts-debate-a {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ts-debate-a-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ts-debate-a-head .ts-tax-kv-label {
+  margin-bottom: 0;
 }
 
 .ts-debate-a-text {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.5;
+  font-size: 23px;
+  line-height: 1.56;
   color: var(--ts-fg-secondary);
 }
 
+.ts-debate-stack--single .ts-debate-a-text {
+  font-size: 25px;
+  line-height: 1.64;
+}
+
+.ts-debate-a-text.ts-cjk-body {
+  line-height: 1.62;
+}
+
 /* --------------------------------------------------------------------------
-   10. Future Directions (2x2 Bridge Cards)
+   10. Future Directions (1-2 full-width horizontal bridge rows, >= 22px)
    -------------------------------------------------------------------------- */
 
 .ts-future-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 22px;
   flex: 1 1 0;
   min-height: 0;
@@ -1708,45 +2099,54 @@
 .ts-bridge-card {
   background: #ffffff;
   border: 1px solid var(--ts-border);
-  border-radius: 16px;
-  padding: 22px 26px;
+  border-radius: 18px;
+  padding: 22px 28px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-bridge-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
 }
 
 .ts-bridge-title {
   margin: 0;
   font-family: var(--ts-font-display);
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 600;
-  line-height: 1.24;
+  line-height: 1.28;
   color: var(--ts-fg);
+}
+
+.ts-future-grid--single .ts-bridge-title {
+  font-size: 32px;
 }
 
 .ts-bridge-flow {
   display: grid;
-  grid-template-columns: 1fr 28px 1fr;
-  gap: 12px;
+  grid-template-columns: 1fr 36px 1fr;
+  gap: 16px;
   align-items: stretch;
   flex: 1 1 0;
+  min-height: 0;
 }
 
 .ts-bridge-box {
-  padding: 14px 16px;
-  border-radius: 10px;
+  padding: 16px 20px;
+  border-radius: 12px;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-bridge-box.ts-target {
@@ -1755,9 +2155,9 @@
 }
 
 .ts-bridge-box-lbl {
-  font-size: 12px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-muted);
 }
@@ -1768,9 +2168,18 @@
 
 .ts-bridge-box-txt {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.44;
+  font-size: 22px;
+  line-height: 1.54;
   color: var(--ts-fg-secondary);
+}
+
+.ts-future-grid--single .ts-bridge-box-txt {
+  font-size: 24px;
+  line-height: 1.62;
+}
+
+.ts-bridge-box-txt.ts-cjk-body {
+  line-height: 1.6;
 }
 
 .ts-bridge-box.ts-target .ts-bridge-box-txt {
@@ -1781,45 +2190,50 @@
 .ts-bridge-mid {
   display: grid;
   place-items: center;
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 600;
   color: var(--ts-accent);
 }
 
 /* --------------------------------------------------------------------------
-   11. Review Outline Blueprint
+   11. Review Outline Blueprint (max 2 rows of 24px step cards)
    -------------------------------------------------------------------------- */
 
 .ts-outline-layout {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
   flex: 1 1 0;
   min-height: 0;
 }
 
 .ts-thesis-banner {
-  padding: 22px 28px;
-  border-radius: 14px;
+  padding: 20px 28px;
+  border-radius: 16px;
   background: var(--ts-navy);
   color: #ffffff;
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
+  grid-template-columns: 1.3fr 1fr;
   gap: 28px;
   align-items: center;
+  flex: none;
+}
+
+.ts-thesis-banner--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ts-thesis-main {
   font-family: var(--ts-font-display);
   font-size: 25px;
-  line-height: 1.38;
+  line-height: 1.44;
   color: #ffffff;
 }
 
 .ts-thesis-why {
   padding-left: 24px;
   border-left: 1px solid rgba(148, 163, 184, 0.28);
-  font-size: 16px;
+  font-size: 22px;
   line-height: 1.5;
   color: #cbd5e1;
 }
@@ -1828,69 +2242,85 @@
   display: grid;
   gap: 18px;
   flex: 1 1 0;
+  min-height: 0;
 }
 
 .ts-plan-step-card {
-  padding: 20px 22px;
-  border-radius: 14px;
+  padding: 20px 24px;
+  border-radius: 16px;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-plan-step-num {
   font-family: var(--ts-font-mono);
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ts-accent);
   letter-spacing: 0.08em;
 }
 
 .ts-plan-step-title {
-  font-size: 18px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.44;
   color: var(--ts-fg);
 }
 
 .ts-outline-foot-strip {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.1fr;
-  gap: 20px;
-  padding: 16px 22px;
-  border-radius: 14px;
+  grid-template-columns: 1fr 1fr 0.9fr;
+  gap: 24px;
+  padding: 18px 24px;
+  border-radius: 16px;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   align-items: center;
+  flex: none;
 }
 
 .ts-outline-meta-lbl {
-  font-size: 12px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.ts-outline-meta-lbl.is-pro {
+  color: var(--ts-green);
+}
+
+.ts-outline-meta-lbl.is-con {
+  color: var(--ts-amber);
 }
 
 .ts-outline-meta-txt {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 22px;
+  line-height: 1.46;
   color: var(--ts-fg-secondary);
 }
 
 /* --------------------------------------------------------------------------
-   12. Coverage & Closing Actions Slide
+   12. Coverage & Closing Actions Slide (Body >= 22-26px, Buttons 20px)
    -------------------------------------------------------------------------- */
 
 .ts-close-grid {
   display: grid;
-  grid-template-columns: 0.96fr 1.04fr;
-  gap: 36px;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
   flex: 1 1 0;
   min-height: 0;
+}
+
+.ts-close-grid--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ts-close-left,
@@ -1898,31 +2328,49 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-verdict-box {
-  padding: 24px 26px;
-  border-radius: 16px;
+  padding: 26px 32px;
+  border-radius: 18px;
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 18px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ts-verdict-box--grow {
+  flex: 1 1 0;
 }
 
 .ts-verdict-reason {
   margin: 0;
-  font-size: 19px;
-  line-height: 1.52;
+  font-size: 24px;
+  line-height: 1.62;
   color: var(--ts-fg);
 }
 
+.ts-close-grid--single .ts-verdict-reason {
+  font-size: 26px;
+  line-height: 1.64;
+}
+
 .ts-verdict-ext {
-  padding-top: 12px;
+  padding-top: 16px;
   border-top: 1px solid var(--ts-border);
-  font-size: 16px;
-  line-height: 1.48;
+  font-size: 22px;
+  line-height: 1.56;
   color: var(--ts-fg-secondary);
+}
+
+.ts-verdict-ext--solo {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .ts-verdict-ext p {
@@ -1931,77 +2379,134 @@
 
 .ts-caveat-list-box {
   flex: 1 1 0;
-  padding: 20px 24px;
-  border-radius: 16px;
+  min-height: 0;
+  padding: 22px 26px;
+  border-radius: 18px;
   background: var(--ts-amber-soft);
   border: 1px solid var(--ts-amber-border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
+  overflow: hidden;
+}
+
+.ts-caveat-items {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ts-caveat-item {
-  font-size: 16px;
-  line-height: 1.46;
+  font-size: 22px;
+  line-height: 1.52;
+  color: var(--ts-fg);
+}
+
+.ts-cov-stack-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.ts-cov-card-grid {
+  display: grid;
+  gap: 24px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.ts-caveat-card {
+  padding: 26px 30px;
+  border-radius: 18px;
+  background: var(--ts-amber-soft);
+  border: 1px solid var(--ts-amber-border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ts-caveat-card-body {
+  margin: 0;
+  font-size: 23px;
+  line-height: 1.6;
   color: var(--ts-fg);
 }
 
 .ts-roadmap-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   flex: 1 1 0;
+  min-height: 0;
 }
 
 .ts-roadmap-card {
-  padding: 18px 22px;
-  border-radius: 14px;
+  padding: 22px 26px;
+  border-radius: 16px;
   background: #ffffff;
   border: 1px solid var(--ts-border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ts-roadmap-card--grid {
+  padding: 26px 30px;
+  background: var(--ts-surface);
+  gap: 14px;
 }
 
 .ts-roadmap-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
 }
 
 .ts-roadmap-title {
-  font-size: 19px;
+  margin: 0;
+  font-family: var(--ts-font-display);
+  font-size: 28px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--ts-fg);
 }
 
 .ts-roadmap-desc {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 23px;
+  line-height: 1.58;
   color: var(--ts-fg-secondary);
 }
 
 .ts-closing-actions {
   margin-top: auto;
-  padding: 18px 22px;
-  border-radius: 14px;
+  padding: 18px 24px;
+  border-radius: 16px;
   background: var(--ts-navy);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 14px;
+  flex: none;
 }
 
 .ts-closing-btn {
-  padding: 11px 18px;
-  border-radius: 9px;
+  padding: 12px 22px;
+  border-radius: 10px;
   border: 1px solid rgba(148, 163, 184, 0.34);
   background: rgba(30, 41, 59, 0.9);
   color: #f8fafc;
   font-family: var(--ts-font-sans);
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -2018,7 +2523,59 @@
 }
 
 /* --------------------------------------------------------------------------
-   Overlays, Overview Grid & Slide-Out Drawers
+   Runtime Geometric Spacing Guard (NEVER shrinks font sizes!)
+   -------------------------------------------------------------------------- */
+
+.topic-slide[data-overflow-fit="tight"].ts-frame {
+  padding: 40px 62px 72px;
+}
+
+.topic-slide[data-overflow-fit="tight"] .ts-head {
+  margin-bottom: 14px;
+  gap: 6px;
+}
+
+.topic-slide[data-overflow-fit="tight"] .ts-lead-row {
+  padding: 8px 14px;
+}
+
+.topic-slide[data-overflow-fit="tight"] .ts-tax-col,
+.topic-slide[data-overflow-fit="tight"] .ts-quad-card,
+.topic-slide[data-overflow-fit="tight"] .ts-bridge-card,
+.topic-slide[data-overflow-fit="tight"] .ts-debate-row,
+.topic-slide[data-overflow-fit="tight"] .ts-roadmap-card,
+.topic-slide[data-overflow-fit="tight"] .ts-caveat-card {
+  padding: 18px 22px;
+  gap: 10px;
+}
+
+.topic-slide[data-overflow-fit="ultra"].ts-frame {
+  padding: 34px 56px 68px;
+}
+
+.topic-slide[data-overflow-fit="ultra"] .ts-head {
+  margin-bottom: 10px;
+  gap: 4px;
+}
+
+.topic-slide[data-overflow-fit="ultra"] .ts-lead {
+  -webkit-line-clamp: 1;
+}
+
+.topic-slide[data-overflow-fit="ultra"] .ts-tax-col,
+.topic-slide[data-overflow-fit="ultra"] .ts-tax-single-card,
+.topic-slide[data-overflow-fit="ultra"] .ts-quad-card,
+.topic-slide[data-overflow-fit="ultra"] .ts-bridge-card,
+.topic-slide[data-overflow-fit="ultra"] .ts-debate-row,
+.topic-slide[data-overflow-fit="ultra"] .ts-roadmap-card,
+.topic-slide[data-overflow-fit="ultra"] .ts-caveat-card,
+.topic-slide[data-overflow-fit="ultra"] .ts-verdict-box {
+  padding: 14px 20px;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   Overlays, Full-Text Modal, Overview Grid & Slide-Out Drawers
    -------------------------------------------------------------------------- */
 
 .ts-overlay-backdrop,
@@ -2051,6 +2608,25 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.ts-modal-text {
+  width: min(760px, 92vw);
+}
+
+.ts-expanded-text-body {
+  padding: 24px 28px;
+  overflow: auto;
+  font-size: 16px;
+  line-height: 1.75;
+  color: var(--ts-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ts-expanded-text-body p {
+  margin: 0;
 }
 
 .ts-modal-wide {
@@ -2283,6 +2859,10 @@
   background: var(--ts-surface);
   overflow-x: auto;
   flex: none;
+}
+
+.ts-report-concepts-bar .ts-kicker {
+  font-size: 12px;
 }
 
 .ts-concept-chip {

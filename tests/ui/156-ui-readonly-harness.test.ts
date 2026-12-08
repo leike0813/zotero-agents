@@ -1327,6 +1327,8 @@ describe("UI readonly harness", function () {
           digest_ref: {
             paper_ref: "1:ABCD1234",
             payload_type: "digest-markdown",
+            note_key: "NOTE1234",
+            path: "expired-run/digest.md",
           },
           include_representative_image: true,
         },

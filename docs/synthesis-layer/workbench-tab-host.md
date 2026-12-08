@@ -195,7 +195,7 @@ source refs 分批读取最多 100 个匹配父条目，翻页不重放旧 curso
 | `synthesis:surface`       | H→C  | 特定 surface 数据 + surface request metadata | surface 加载/切换/失效       |
 | `synthesis:surface-error` | H→C  | surface 加载错误 + surface request metadata  | surface 数据取失败           |
 | `synthesis:topic-detail`  | H→C  | 主题详情数据 + 打开 reader                   | openTopicArtifact 命令       |
-| `synthesis:digest`        | H→C  | 论文摘要                                     | resolveTopicPaperDigest 命令 |
+| `synthesis:digest`        | H→C  | 论文摘要或不可用状态                         | 最近一次 Digest 读取完成    |
 | `synthesis:action`        | C→H  | Action envelope                              | child frame 用户操作         |
 
 ### Payload 包装
@@ -276,6 +276,7 @@ Tag Vocabulary validation、projection rebuild、regulator export、canonical/st
 ### 错误与确认
 
 - `reportWorkbenchError(error, win)` — 调用 `alertWindow()` 向用户展示错误信息
+- Digest 弹窗用 `synthesis:digest` 接收读取结果，异常时显示不可用。Host 在调用 Client 前失败时写入一条脱敏业务日志，开启调试后同时记录 Host trace。Client 的 sidecar 调用沿用现有业务审计。
 - `confirmWorkbenchAction(message, win)` — 调用 `window.confirm()` 弹确认框
 - `confirmProtectedRebuildCommand(command, win)` — 根据命令类型选不同的确认文案
 - `failOnDiagnostic(result)` — 只检查返回值的单数 `diagnostic` 字段，有则抛出异常；复数 `diagnostics` 保持为普通 domain result 数据
