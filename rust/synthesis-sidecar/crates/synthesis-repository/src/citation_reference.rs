@@ -4137,9 +4137,8 @@ mod tests {
     ];
 
     fn reference_repository(label: &str) -> (synthesis_test_support::TestRoot, Repository) {
-        let root = synthesis_test_support::TestRoot::new(
-            &format!("synthesis-reference-revision-{label}"),
-        );
+        let root =
+            synthesis_test_support::TestRoot::new(&format!("synthesis-reference-revision-{label}"));
         let repository = Repository::open(
             &root,
             RepositoryIdentity {
