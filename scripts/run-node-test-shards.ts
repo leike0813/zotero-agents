@@ -601,16 +601,15 @@ async function runShard(args: {
   const startedAt = Date.now();
   const shardEnv = buildShardEnv(args.shard.id, args.shardDataRoot);
   const evidenceSizes: Record<string, number> = {};
+  const sharedTempRoot = shardEnv.TMPDIR;
   // tsx creates a Unix socket beneath TMPDIR; native file labels exceed sun_path.
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "zs-test-"));
+  const tempRoot = await mkdtemp(path.join(sharedTempRoot, "zs-test-"));
   Object.assign(shardEnv, {
     TMPDIR: tempRoot,
     TEMP: tempRoot,
     TMP: tempRoot,
     ZOTERO_TEST_DATA_DIR: path.join(tempRoot, "Zotero_data"),
-  });
-  Object.assign(shardEnv, {
-    ZOTERO_TEST_SHARED_CACHE_DIR: realpathSync.native(os.tmpdir()),
+    ZOTERO_TEST_SHARED_CACHE_DIR: sharedTempRoot,
   });
   if (native && process.env.ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR) {
     const evidence = path.join(args.shardDataRoot, args.shard.id, "evidence");
