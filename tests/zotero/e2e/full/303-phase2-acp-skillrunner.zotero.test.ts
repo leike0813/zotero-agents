@@ -276,6 +276,17 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     assert.isTrue(isSystemE2ERun());
   });
 
+  after(async function () {
+    const bridgePid = getAcpWebSocketBridgeSnapshot()?.pid;
+    await shutdownAcpWebSocketBridgeService();
+    if (bridgePid) {
+      assert.isFalse(
+        await processIsAlive(bridgePid),
+        "ACP test bridge must exit",
+      );
+    }
+  });
+
   // prettier-ignore
   systemE2ECase("AC-01", "AC", "AC-01 applies a normal ACP Skills run through the workflow", async function () {
     const familyId = "AC";
