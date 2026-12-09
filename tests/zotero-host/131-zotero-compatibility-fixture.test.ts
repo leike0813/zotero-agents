@@ -446,6 +446,7 @@ describe("Zotero compatibility fixture contracts", function () {
         for (const relative of [
           "tests/fixtures",
           "tests/helpers",
+          "tests/mock-skillrunner",
           "src",
           "scripts",
           "packages",
@@ -453,6 +454,13 @@ describe("Zotero compatibility fixture contracts", function () {
         ]) {
           await fs.mkdir(path.join(projectRoot, relative), { recursive: true });
         }
+        const fulltextFixture =
+          "tests/mock-skillrunner/authorizedFulltextFixture.ts";
+        const fixtureSource = "export const title = 'Synthetic Fulltext';\n";
+        await fs.writeFile(
+          path.join(projectRoot, fulltextFixture),
+          fixtureSource,
+        );
         // The WF cell reads the builtin Skill definitions from the run root,
         // so the materialized workspace has to expose the real directory.
         await fs.writeFile(
@@ -486,6 +494,10 @@ describe("Zotero compatibility fixture contracts", function () {
           (
             await fs.lstat(path.join(runRoot, "tests/fixtures"))
           ).isSymbolicLink(),
+        );
+        assert.strictEqual(
+          await fs.readFile(path.join(runRoot, fulltextFixture), "utf8"),
+          fixtureSource,
         );
         assert.strictEqual(
           await fs.readFile(
