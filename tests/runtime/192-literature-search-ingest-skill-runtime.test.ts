@@ -4,6 +4,7 @@ import { spawnSync } from "child_process";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { pythonRuntimeCommand } from "../helpers/pythonRuntime";
 
 const skillRoot = path.resolve("skills_builtin/literature-search-ingest");
 const gateScript = path.join(skillRoot, "scripts", "ingest_gate.py");
@@ -16,29 +17,6 @@ async function readJson(relativePath: string) {
   return JSON.parse(await read(relativePath));
 }
 
-function pythonCommand(args: string[]) {
-  const arProject = path.join(os.homedir(), ".ar");
-  const uv = spawnSync("uv", ["--version"], { encoding: "utf8" });
-  if (uv.status === 0) {
-    return {
-      command: "uv",
-      args: [
-        "run",
-        `--project=${arProject}`,
-        "--locked",
-        "--",
-        "python",
-        gateScript,
-        ...args,
-      ],
-    };
-  }
-  return {
-    command: process.env.PYTHON || "python",
-    args: [gateScript, ...args],
-  };
-}
-
 async function writeJson(target: string, value: unknown) {
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, `${JSON.stringify(value, null, 2)}\n`, "utf8");
@@ -49,7 +27,12 @@ function runGate(
   args: string[],
   options: { expectFailure?: boolean } = {},
 ) {
-  const command = pythonCommand(["--run-root", runRoot, ...args]);
+  const command = pythonRuntimeCommand([
+    gateScript,
+    "--run-root",
+    runRoot,
+    ...args,
+  ]);
   const result = spawnSync(command.command, command.args, {
     encoding: "utf8",
     env: { ...process.env, PYTHONUTF8: "1" },

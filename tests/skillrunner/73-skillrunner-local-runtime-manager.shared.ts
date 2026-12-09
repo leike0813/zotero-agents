@@ -54,6 +54,7 @@ let prevVersionPref: unknown;
 let prevRuntimeFeedCachePref: unknown;
 let prevFetch: unknown;
 let prevIOUtils: unknown;
+let prevPlatform: Pick<typeof Zotero, "isWin" | "isMac" | "isLinux">;
 
 function makeCtlResult(args: {
   ok: boolean;
@@ -117,6 +118,12 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
     prevRuntimeFeedCachePref = Zotero.Prefs.get(runtimeFeedCachePrefKey, true);
     prevFetch = (globalThis as { fetch?: unknown }).fetch;
     prevIOUtils = (globalThis as { IOUtils?: unknown }).IOUtils;
+    prevPlatform = {
+      isWin: Zotero.isWin,
+      isMac: Zotero.isMac,
+      isLinux: Zotero.isLinux,
+    };
+    Object.assign(Zotero, { isWin: true, isMac: false, isLinux: false });
     Zotero.Prefs.set(
       backendsConfigPrefKey,
       JSON.stringify({
@@ -212,6 +219,7 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
     setManagedLocalRuntimePostUpTaskReconcileRunnerForTests();
     setSkillRunnerModelCacheRefresherForTests();
     setSuppressManagedRuntimeAutoEnsureTriggerForTests(false);
+    Object.assign(Zotero, prevPlatform);
     await releaseManagedLocalRuntimeLeaseOnShutdown();
   });
 }
