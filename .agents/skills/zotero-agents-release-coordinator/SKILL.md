@@ -56,17 +56,17 @@ npm exec -- tsx scripts/release-coordinator-gate.ts --target vX.Y.Z --test-node-
 | `resolve_blockers`         | The working tree, branch, version, or remote state blocks release.                           | Report blockers and ask for the smallest required decision.                                                                        |
 | `run_host_bridge_pipeline` | Host Bridge surfaces or CLI/package/profile paths changed.                                   | Use `$host-bridge-release-pipeline`. Pass `--host-bridge-done` only after the same `releaseSetId` has a verified complete receipt. |
 | `publish_content_package`  | Content package or feed-adjacent files changed and release verification evidence is missing. | Follow the content package stage in the playbook, then rerun with verification flags.                                              |
-| `run_local_gates`          | Required local validation evidence is missing.                                               | Run `npm run test:node:full` and `npm run lint:check`; rerun with evidence flags only when they pass.                              |
+| `run_local_gates`          | Required local validation evidence is missing.                                               | Run `npm test` and `npm run lint:check`. Rerun with evidence flags only when they pass.                                           |
 | `sync_main_remotes`        | `HEAD` is not confirmed on GitHub `main`.                                                    | Ask before pushing; push `main` to `origin` after confirmation.                                                                    |
 | `recover_release_state`    | The target tag or release already exists, or remote release state is inconsistent.           | Read the recovery reference and request explicit approval before any destructive correction.                                       |
-| `ready_to_release`         | All local pre-release blockers are clear.                                                    | Ask for explicit confirmation, then run `npm run release -- vX.Y.Z`.                                                               |
+| `ready_to_release`         | All local pre-release blockers are clear.                                                    | Confirm publication and execute the gate's suggested commands. For a version already committed on `main`, tag that commit.       |
 | `audit_complete`           | No target release version was provided.                                                      | Report the audit result and ask for the intended target version if release should proceed.                                         |
 
 ## Required Local Gates
 
 Before `ready_to_release`, require:
 
-- `npm run test:node:full`
+- `npm test`
 - `npm run lint:check`
 - `npm run check:builtin-skill-contracts` so builtin Skill packages and the
   renderer-owned graph templates are byte-identical to their sources, with
@@ -76,8 +76,7 @@ Before `ready_to_release`, require:
 - a `host-bridge.release-receipt.v2` with `status: complete` for the prepared
   `releaseSetId` when the gate reports Host Bridge candidate changes
 
-Do not treat CI `test:gate:release` as a replacement for local
-`test:node:full` or `lint:check`.
+CI `test:gate:release` and the local gates supply separate evidence.
 
 ## Content Package Version Lines
 
@@ -108,6 +107,7 @@ deletes a release, reverts a version bump, or reruns a failed release target:
 
 - `git push origin main`
 - `npm run release -- vX.Y.Z`
+- `git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin refs/tags/vX.Y.Z`
 - `npm run sync:gitee-release -- --plugin-version vX.Y.Z --content-version X.Y.Z`
 - `git tag -d vX.Y.Z`
 - `git push origin :refs/tags/vX.Y.Z`
