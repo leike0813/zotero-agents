@@ -1219,7 +1219,10 @@ const AcpReplayProfilerSection = memo(
                     data-state={slot.state}
                     data-started-at={slot.startedAt || undefined}
                   >
-                    <span class="acp-replay-slot-state-glyph" aria-hidden="true">
+                    <span
+                      class="acp-replay-slot-state-glyph"
+                      aria-hidden="true"
+                    >
                       {slot.state === "complete"
                         ? "✓"
                         : slot.state === "current"

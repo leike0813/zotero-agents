@@ -488,7 +488,7 @@ describe("ACP child pending requests", function () {
       });
       assert.isEmpty(hint.querySelectorAll(".assistant-panel-auth-method"));
       const authButton = document.querySelector<HTMLButtonElement>(
-        '.assistant-banner-expanded-view .assistant-panel-action-authenticate',
+        ".assistant-banner-expanded-view .assistant-panel-action-authenticate",
       )!;
       assert.isOk(authButton);
       authButton.click();
@@ -1101,7 +1101,7 @@ describe("Assistant Workspace chrome components", function () {
       });
       mount
         .querySelector<HTMLButtonElement>(
-          '.assistant-banner-expanded-actions .assistant-panel-action-refresh-owners',
+          ".assistant-banner-expanded-actions .assistant-panel-action-refresh-owners",
         )!
         .click();
       assert.deepEqual(emitted, [{ action: "refresh-owners", payload: {} }]);
@@ -1136,7 +1136,11 @@ describe("Assistant Workspace chrome components", function () {
               action: "set-active-conversation",
               options: [
                 { value: "acp-claude-code\nsession-1", label: "Paper Review" },
-                { value: "__show-more__", label: "Show more...", sentinel: "show-more" },
+                {
+                  value: "__show-more__",
+                  label: "Show more...",
+                  sentinel: "show-more",
+                },
               ],
             },
           ],
@@ -1157,11 +1161,24 @@ describe("Assistant Workspace chrome components", function () {
             },
           ],
           indicators: [
-            { id: "acp-connection", tone: "success", label: "Connection", value: "Connected" },
-            { id: "host-bridge", tone: "success", label: "Host Bridge", value: "Ready" },
+            {
+              id: "acp-connection",
+              tone: "success",
+              label: "Connection",
+              value: "Connected",
+            },
+            {
+              id: "host-bridge",
+              tone: "success",
+              label: "Host Bridge",
+              value: "Ready",
+            },
           ],
         },
-        lifecycle: { connectionState: "connected", executionState: "connected" },
+        lifecycle: {
+          connectionState: "connected",
+          executionState: "connected",
+        },
       });
       renderBannerRegion(mount, chatProps, (action, payload) => {
         emitted.push({ action, payload });
@@ -1184,16 +1201,24 @@ describe("Assistant Workspace chrome components", function () {
       assert.notInclude(compactBackend.textContent || "", "Claude Code ACP");
 
       // Disabled authenticate action is hidden; connected state exposes Disconnect only.
-      assert.isNull(collapsed.querySelector(".assistant-panel-action-authenticate"));
+      assert.isNull(
+        collapsed.querySelector(".assistant-panel-action-authenticate"),
+      );
       assert.isNull(collapsed.querySelector(".assistant-panel-action-connect"));
-      assert.isOk(collapsed.querySelector(".assistant-panel-action-disconnect"));
       assert.isOk(
-        collapsed.querySelector('.assistant-panel-switch-action[data-assistant-switch-state="on"]'),
+        collapsed.querySelector(".assistant-panel-action-disconnect"),
+      );
+      assert.isOk(
+        collapsed.querySelector(
+          '.assistant-panel-switch-action[data-assistant-switch-state="on"]',
+        ),
       );
 
       // Expanded Row 3 omits redundant acp-connection indicator in ACP Chat.
       assert.isNull(
-        expanded.querySelector('[data-assistant-indicator-id="acp-connection"]'),
+        expanded.querySelector(
+          '[data-assistant-indicator-id="acp-connection"]',
+        ),
       );
       assert.isOk(
         expanded.querySelector('[data-assistant-indicator-id="host-bridge"]'),
@@ -1202,12 +1227,14 @@ describe("Assistant Workspace chrome components", function () {
       // Open backend popover and verify preset icon + custom letter badge 'L' (from label).
       compactBackend.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
-      const customOption = environment.document.body.querySelector<HTMLButtonElement>(
-        'button[data-option-value="my-lab-agent"]',
-      )!;
+      const customOption =
+        environment.document.body.querySelector<HTMLButtonElement>(
+          'button[data-option-value="my-lab-agent"]',
+        )!;
       assert.isOk(customOption);
       assert.equal(
-        customOption.querySelector(".assistant-harness-icon-letter")?.textContent,
+        customOption.querySelector(".assistant-harness-icon-letter")
+          ?.textContent,
         "L",
       );
       assert.equal(
@@ -1221,7 +1248,10 @@ describe("Assistant Workspace chrome components", function () {
       assert.notInclude(customOption.textContent || "", "my-lab-agent");
       customOption.click();
       assert.equal(emitted[0].action, "set-active-backend");
-      assert.equal((emitted[0].payload as Record<string, unknown>).value, "my-lab-agent");
+      assert.equal(
+        (emitted[0].payload as Record<string, unknown>).value,
+        "my-lab-agent",
+      );
 
       // Open session popover and select sentinel option.
       const sessionTrigger = collapsed.querySelector<HTMLButtonElement>(
@@ -1230,10 +1260,15 @@ describe("Assistant Workspace chrome components", function () {
       sessionTrigger.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
       environment.document.body
-        .querySelector<HTMLButtonElement>('button[data-assistant-sentinel="show-more"]')!
+        .querySelector<HTMLButtonElement>(
+          'button[data-assistant-sentinel="show-more"]',
+        )!
         .click();
       assert.equal(emitted[1].action, "set-active-conversation");
-      assert.equal((emitted[1].payload as Record<string, unknown>).value, "__show-more__");
+      assert.equal(
+        (emitted[1].payload as Record<string, unknown>).value,
+        "__show-more__",
+      );
       render(null, mount as never);
     });
 
@@ -1249,7 +1284,11 @@ describe("Assistant Workspace chrome components", function () {
           assert.equal(resolved.kind, "letter");
           assert.equal(resolved.letter, "C");
         } else {
-          assert.equal(resolved.kind, "asset", `expected asset for ${preset.id}`);
+          assert.equal(
+            resolved.kind,
+            "asset",
+            `expected asset for ${preset.id}`,
+          );
           if (resolved.kind === "asset") {
             assert.isTrue(
               existsSync(path.join(iconDir, resolved.iconFile)),
@@ -1260,12 +1299,25 @@ describe("Assistant Workspace chrome components", function () {
       }
       // Verify prefix collision ordering (opencode-v2 vs opencode, cursor-agent-acp vs cursor)
       // and internal `backend-` prefix compatibility for saved preset profiles.
-      assert.equal(resolveAcpHarnessIcon("acp-opencode2-isolated").presetId, "opencode-v2");
-      assert.equal(resolveAcpHarnessIcon("acp-opencode-v2").presetId, "opencode-v2");
-      assert.equal(resolveAcpHarnessIcon("acp-opencode-npx").presetId, "opencode");
-      assert.equal(resolveAcpHarnessIcon("acp-cursor-agent-acp").presetId, "cursor-agent-acp");
       assert.equal(
-        resolveAcpHarnessIcon("backend-acp-claude-code-acp-e29l768mbmft").presetId,
+        resolveAcpHarnessIcon("acp-opencode2-isolated").presetId,
+        "opencode-v2",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("acp-opencode-v2").presetId,
+        "opencode-v2",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("acp-opencode-npx").presetId,
+        "opencode",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("acp-cursor-agent-acp").presetId,
+        "cursor-agent-acp",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("backend-acp-claude-code-acp-e29l768mbmft")
+          .presetId,
         "claude-code",
       );
       const piResolved = resolveAcpHarnessIcon("acp-pi-acp-npx");
@@ -1285,7 +1337,9 @@ describe("Assistant Workspace chrome components", function () {
         assert.equal(custom.letter, "Z");
         assert.isNull(custom.presetId);
       }
-      const customGenerated = resolveAcpHarnessIcon("backend-acp-my-lab-agent-abc123");
+      const customGenerated = resolveAcpHarnessIcon(
+        "backend-acp-my-lab-agent-abc123",
+      );
       assert.equal(customGenerated.kind, "letter");
       if (customGenerated.kind === "letter") {
         assert.equal(customGenerated.letter, "M");

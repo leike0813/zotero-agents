@@ -598,7 +598,12 @@ export const MigrationsRegion = memo(
       primaryLabel = `${guidance.nextProblem || "Next issue category"} (${problemGroupIndex + 2}/${decisionGroups.length})`;
     }
 
-    const stepOrder = ["overview", "problems", "finalreview", "results"] as const;
+    const stepOrder = [
+      "overview",
+      "problems",
+      "finalreview",
+      "results",
+    ] as const;
     const currentStepIndex = Math.max(0, stepOrder.indexOf(currentStep));
     const stepProgressPercent = Math.round(
       ((currentStepIndex + 1) / stepOrder.length) * 100,

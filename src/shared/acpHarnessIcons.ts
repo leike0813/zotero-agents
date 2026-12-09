@@ -84,8 +84,8 @@ type PrefixCandidate = {
   spec: AcpHarnessIconSpec;
 };
 
-const PREFIX_CANDIDATES: readonly PrefixCandidate[] = ACP_HARNESS_ICON_SPECS.flatMap(
-  (spec) => {
+const PREFIX_CANDIDATES: readonly PrefixCandidate[] =
+  ACP_HARNESS_ICON_SPECS.flatMap((spec) => {
     const bases = spec.profileIdBases?.length
       ? spec.profileIdBases
       : [`acp-${spec.presetId}`];
@@ -93,8 +93,7 @@ const PREFIX_CANDIDATES: readonly PrefixCandidate[] = ACP_HARNESS_ICON_SPECS.fla
       prefix: prefix.toLowerCase(),
       spec,
     }));
-  },
-).sort((a, b) => b.prefix.length - a.prefix.length);
+  }).sort((a, b) => b.prefix.length - a.prefix.length);
 
 export type AcpHarnessIconDescriptor =
   | {

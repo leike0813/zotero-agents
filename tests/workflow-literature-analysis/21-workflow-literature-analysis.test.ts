@@ -812,12 +812,14 @@ describe("workflow: literature-analysis", function () {
               ]),
             });
             assert.equal(changed.outcome, "committed");
-            const refreshed = await host.library.getNoteDetail(
-              citation.ref,
-              { format: "html" },
-            );
+            const refreshed = await host.library.getNoteDetail(citation.ref, {
+              format: "html",
+            });
             assert.equal(refreshed.kind, "managed");
-            assert.equal(refreshed.kind === "managed" && refreshed.health?.state, "stale");
+            assert.equal(
+              refreshed.kind === "managed" && refreshed.health?.state,
+              "stale",
+            );
           }
 
           if (scoreState === "invalid") {
@@ -840,7 +842,10 @@ describe("workflow: literature-analysis", function () {
           });
           const hasCompleteArtifacts =
             healthState === "current" && scoreState === "valid";
-          assert.equal(menu.state, hasCompleteArtifacts ? "disabled" : "enabled");
+          assert.equal(
+            menu.state,
+            hasCompleteArtifacts ? "disabled" : "enabled",
+          );
 
           if (hasCompleteArtifacts) {
             let thrown: unknown = null;

@@ -983,7 +983,8 @@ export const RuntimeLogsRegion = memo(
         <div class="logs-toolbar">
           <div class="logs-filter-levels">
             {selection.levelOptions.map((option) => {
-              const active = selection.activeLevels.indexOf(option.value) !== -1;
+              const active =
+                selection.activeLevels.indexOf(option.value) !== -1;
               const count = levelCounts[option.value] || 0;
               return (
                 <button
