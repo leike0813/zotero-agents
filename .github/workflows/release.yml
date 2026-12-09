@@ -24,6 +24,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
 
       - name: Initialize content submodules
         run: git submodule update --init --checkout -- skills_builtin/literature-analysis skills_builtin/literature-explainer skills_builtin/literature-translator
@@ -366,6 +368,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Download verified release candidate
         uses: actions/download-artifact@v5
         with:
