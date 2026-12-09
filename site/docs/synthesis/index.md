@@ -11,41 +11,52 @@ Synthesis Workbench is a deep literature analysis platform provided by Zotero Ag
 
 ## All Surfaces (Pages)
 
-Synthesis Workbench consists of 8 surfaces, each providing a different functional view:
+Synthesis Workbench has eight navigation surfaces:
 
 | Surface | Function | Docs |
 |---------|----------|------|
-| **Home** | Library overview dashboard: library insights (registered papers / topic count / graph nodes), Git sync status panel, trending topic card list | [Details](home) |
+| **Home** | Library overview dashboard: library insights, WebDAV sync status, and trending topic cards | [Details](home) |
 | **Topics** | Topic list and management: 3 view modes (graph / grid / list), create and update topics, topic search and sorting | [Details](topic-synthesis) |
-| **Index** | Canonical Reference index: paper registry view (paper list + citation rows + binding status), canonical reference view (search / merge / redirect / deduplicate) | [Details](index-and-citation) |
-| **Review** | Review hub: 3 sub-tabs — citation match review (accept/reject binding proposals), concept review, topic graph relationship review | [Details](review) |
-| **Graph** | Citation graph visualization (force-directed / radial / component — 3 layouts), with topic filtering and node/edge interaction | [Details](index-and-citation) |
-| **Tags** | Controlled tag vocabulary management + automatic tagging suggestion approval | [Details](tags) |
 | **Concepts** | Concept knowledge base management: four-layer structure of concepts / senses / aliases / relations, overlayable onto the topic graph and reader | [Details](concepts) |
-| **Reader** | Topic reader: full Topic Detail page with 8 sub-pages (Overview, Taxonomy, Claims, Compare, Future Directions, Coverage, References, Report) | [Details](topic-synthesis) |
+| **Graph** | Citation graph visualization (force-directed / radial / component — 3 layouts), with topic filtering and node/edge interaction | [Details](index-and-citation) |
+| **Index** | Canonical Reference index: paper registry view (paper list + citation rows + binding status), canonical reference view (search / merge / redirect / deduplicate) | [Details](index-and-citation) |
+| **Vector Search** | Semantic retrieval: search papers and Topic sections, inspect published index contents, and operate index maintenance | [Details](index-and-citation#vector-search) |
+| **Tags** | Controlled tag vocabulary management + automatic tagging suggestion approval | [Details](tags) |
+| **Review** | Review hub: citation match, concept, and topic graph relationship proposals | [Details](review) |
+
+Reader is the Topic Detail surface opened from Topics. It contains the Overview, Taxonomy, Claims, Compare, Future Directions, Coverage, References, and Report sections.
 
 ## Core Concepts
 
-### Canonical Store
+### Persistent State
 
-The Canonical Store is the underlying knowledge graph storage for the Synthesis system. It stores content-addressable JSON files in the Zotero data directory.
+Zotero Library remains the authoritative source for items, metadata, tags, collections, notes, attachments, and native relations. Synthesis stores its derived indexes and review state in a SQLite sidecar database, and stores applied Topic content as versioned directories.
 
-**Storage location:** `<Zotero data directory>/zotero-agents/data/synthesis/`
+**Persistence root:** `<Zotero Data>/zotero-agents/`
 
-**Directory structure:**
-
+```text
+zotero-agents/
+├── state/
+│   ├── zotero-agents.db
+│   ├── synthesis.db          # Live Synthesis SQLite database
+│   ├── synthesis.lock
+│   └── native-webdav-state.json
+├── data/
+│   └── synthesis/
+│       ├── topics/<topicPathId>/current/**  # Applied Topic source of truth
+│       ├── sidecar/**                        # Legacy, migration, sync, or debug files
+│       └── deleted/<deletedPathId>/current/**
+└── runtime/
+    └── synthesis/
+        ├── webdav-sync/**
+        └── service-runtime/current/**
 ```
-synthesis/
-├── topics/             # Structured artifacts for topic synthesis
-├── concepts/           # Concept knowledge base
-├── topic-graph/        # Topic graph nodes and edges
-├── citation-graph/     # Citation graph snapshots
-├── tags/               # Controlled tag vocabulary
-├── sync/               # Git sync working tree
-└── state/              # Runtime state (transactions, receipts, caches, etc.)
-```
 
-Each file uses a JSON envelope format (CanonicalEnvelope) that includes a schema ID, version number, timestamp, and schema-validated data body. Write operations use transactional semantics: data is first staged in the transaction directory, promoted to the canonical location upon successful validation, and automatically rolled back on failure.
+`state/synthesis.db` holds Synthesis artifact sidecar rows, canonical references and bindings, graph caches, review decisions, and other derived runtime state. A valid `data/synthesis/topics/<topicPathId>/current` tree is the only runtime authority for that Topic's applied content. If one `current` tree is invalid, only that Topic becomes unavailable; other Topics continue independently.
+
+The files under `data/synthesis/sidecar/` support legacy migration, explicit exports, sync staging, or diagnostics. They are not the normal Workbench read/write store. WebDAV exchanges durable assets and does not replicate the live SQLite database.
+
+For a complete local backup, quit Zotero and copy the Zotero data directory, including the `zotero-agents` directory with its database and Topic files. Back up linked attachments stored outside that directory separately.
 
 ### Reference Sidecar
 
@@ -78,34 +89,35 @@ Zotero Library
     │   Artifact Notes (Digest / References / Citation Analysis)
     │         │
     │         ↓
-    │   Reference Sidecar ← Scan artifact status
+    │   Reference Sidecar scan
     │         │
-    │         ├──→ Canonical Reference Index
-    │         │         │
-    │         │         ├──→ Citation Binding (Bind to Zotero Items)
-    │         │         └──→ Citation Graph
-    │         │
-    │         └──→ Topic Synthesis
-    │                   │
-    │                   ├──→ Topic Graph (Topic Relationships)
-    │                   └──→ Concept Associations (Concept KB)
+    │         ↓
+    │   state/synthesis.db
+    │         ├──→ Canonical Reference Index and bindings
+    │         ├──→ Citation Graph projections and review state
+    │         └──→ Concept, Topic Graph, and tag projections
     │
-    └──→ Git Sync ←→ Remote Repository (Version Control and Backup)
+    ├──→ Topic application
+    │         └──→ data/synthesis/topics/<id>/current/**
+    │                   └──→ Topics and Reader
+    │
+    ├──→ Vector Search index (derived from selected paper and Topic sources)
+    │
+    └──→ WebDAV durable exchange ←→ remote WebDAV collection
 ```
 
 ## Prerequisites
 
-Using Synthesis Workbench requires:
-
-- A configured [Skill-Runner](../backends/skill-runner) backend (for running synthesis workflows)
-- Paper items already present in the library
+Open the Workbench to inspect the current library. To run a synthesis workflow, install the [official workflow package](../installation) and select a compatible backend in the workflow settings. Vector Search has its own embedding connection and index.
 
 ## Next Steps
 
-- [Home Dashboard](home) — View library overview and sync status
+- [Home Dashboard](home) — View library overview, sync status, and Semantic Retrieval
+- [Vector Search](index-and-citation#vector-search) — Configure the embedding service, build the index, and run Semantic search
+- [Preferences](../preferences#vector-retrieval) — Set up Vector Retrieval connections and index sources
 - [Tags Management](tags) — Manage the controlled tag vocabulary
 - [Index & Citation Graph](index-and-citation) — Learn about reference indexing and citation networks
 - [Create Topic Synthesis](topic-synthesis) — Create topic analyses
 - [Review Hub](review) — Review citation matches, concepts, and topic graph proposals
 - [Concept Knowledge Base](concepts) — Manage core concepts
-- [Git Sync](git-sync) — Configure data sync and backup
+- [WebDAV Sync](webdav-sync) — Configure durable data sync

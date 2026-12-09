@@ -15,37 +15,46 @@ Synthesis Workbench는 8개의 서피스로 구성되며, 각 서피스는 서�
 
 | 서피스 | 기능 | 문서 |
 |---------|----------|------|
-| **Home** | 라이브러리 개요 대시보드: 라이브러리 인사이트 (등록된 논문 수 / 토픽 수 / 그래프 노드), Git 동기화 상태 패널, 인기 토픽 카드 리스트 | [상세](home) |
-| **Topics** | 토픽 리스트 및 관리: 3가지 뷰 모드 (그래프 / 그리드 / 리스트), 토픽 생성 및 업데이트, 토픽 검색 및 정렬 | [상세](topic-synthesis) |
-| **Index** | 표준 참고문헌 인덱스: 논문 등록 뷰 (논문 리스트 + 인용 행 + 바인딩 상태), 표준 참고문헌 뷰 (검색 / 병합 / 리다이렉트 / 중복 제거) | [상세](index-and-citation) |
-| **Review** | 리뷰 허브: 3개의 서브 탭 — 인용 매치 리뷰 (바인딩 제안 수락/거절), 개념 리뷰, 토픽 그래프 관계 리뷰 | [상세](review) |
-| **Graph** | 인용 그래프 시각화 (force-directed / radial / component — 3가지 레이아웃), 토픽 필터링 및 노드/엣지 인터랙션 지원 | [상세](index-and-citation) |
-| **Tags** | 제어된 태그 어휘 관리 + 자동 태그 제안 승인 | [상세](tags) |
-| **Concepts** | 개념 지식 베이스 관리: 개념 / 의미 / 별칭 / 관계의 4계층 구조, 토픽 그래프와 리더에 오버레이 가능 | [상세](concepts) |
-| **Reader** | 토픽 리더: 8개의 서브 페이지(Overview, Taxonomy, Claims, Compare, Future Directions, Coverage, References, Report)를 갖춘 전체 토픽 상세 페이지 | [상세](topic-synthesis) |
+| **홈** | 라이브러리 통계, WebDAV 동기화와 검색 서비스 상태, 인기 토픽을 확인합니다. | [상세](home) |
+| **주제** | 토픽 리스트 및 관리: 3가지 뷰 모드 (그래프 / 그리드 / 리스트), 토픽 생성 및 업데이트, 토픽 검색 및 정렬 | [상세](topic-synthesis) |
+| **개념** | 개념 지식 베이스 관리: 개념 / 의미 / 별칭 / 관계의 4계층 구조, 토픽 그래프와 리더에 오버레이 가능 | [상세](concepts) |
+| **그래프** | 인용 그래프 시각화 (force-directed / radial / component — 3가지 레이아웃), 토픽 필터링 및 노드/엣지 인터랙션 지원 | [상세](index-and-citation) |
+| **인덱스** | 표준 참고문헌 인덱스: 논문 등록 뷰 (논문 리스트 + 인용 행 + 바인딩 상태), 표준 참고문헌 뷰 (검색 / 병합 / 리다이렉트 / 중복 제거) | [상세](index-and-citation) |
+| **벡터 검색** | 논문과 토픽 섹션을 의미로 검색하고 게시된 인덱스의 내용과 유지 관리 작업을 확인합니다. | [상세](index-and-citation#vector-search) |
+| **태그** | 제어된 태그 어휘 관리 + 자동 태그 제안 승인 | [상세](tags) |
+| **검토** | 리뷰 허브: 3개의 서브 탭 — 인용 매치 리뷰 (바인딩 제안 수락/거절), 개념 리뷰, 토픽 그래프 관계 리뷰 | [상세](review) |
+
+[토픽](topic-synthesis)에서 상세 페이지를 열면 리더가 표시됩니다. 개요, 분류 체계, 주장, 비교, 향후 연구 방향, 문헌 범위, 참고문헌, 보고서의 여덟 섹션을 읽을 수 있습니다.
 
 ## 핵심 개념
 
-### Canonical Store
+### 데이터 저장 위치
 
-Canonical Store는 Synthesis 시스템의 기반 지식 그래프 저장소입니다. Zotero 데이터 디렉토리에 content-addressable JSON 파일을 저장합니다.
+항목, 메타데이터, 태그, 컬렉션, 노트, 첨부 파일, 기본 항목 관계의 원본은 Zotero 라이브러리에 있습니다. Synthesis는 여기서 파생한 인덱스와 검토 상태를 SQLite에 저장하고, 적용된 토픽 내용은 버전별 디렉터리에 보관합니다.
 
-**저장 위치:** `<Zotero data directory>/zotero-agents/data/synthesis/`
-
-**디렉토리 구조:**
-
+```text
+zotero-agents/
+├── state/
+│   ├── zotero-agents.db
+│   ├── synthesis.db
+│   ├── synthesis.lock
+│   └── native-webdav-state.json
+├── data/
+│   └── synthesis/
+│       ├── topics/<topicPathId>/current/**
+│       ├── sidecar/**
+│       └── deleted/<deletedPathId>/current/**
+└── runtime/
+    └── synthesis/
+        ├── webdav-sync/**
+        └── service-runtime/current/**
 ```
-synthesis/
-├── topics/             # 토픽 통합을 위한 구조화된 아티팩트
-├── concepts/           # 개념 지식 베이스
-├── topic-graph/        # 토픽 그래프 노드 및 엣지
-├── citation-graph/     # 인용 그래프 스냅샷
-├── tags/               # 제어된 태그 어휘
-├── sync/               # Git 동기화 작업 트리
-└── state/              # 런타임 상태 (트랜잭션, 영수증, 캐시 등)
-```
 
-각 파일은 스키마 ID, 버전 번호, 타임스탬프 및 스키마 유효성 검증된 데이터 본문을 포함하는 JSON 엔벨로프 형식(CanonicalEnvelope)을 사용합니다. 쓰기 작업은 트랜잭션 시맨틱스를 사용합니다: 데이터는 먼저 트랜잭션 디렉토리에 스테이징되고, 유효성 검증 성공 시 표준 위치로 승격되며, 실패 시 자동으로 롤백됩니다.
+영구 저장소의 루트는 `<Zotero Data>/zotero-agents/`입니다. `state/synthesis.db`에는 Sidecar의 산출물 기록, 표준 참고문헌과 연결 정보, 그래프 캐시, 검토 결정이 들어갑니다. 토픽을 읽을 때는 검증을 통과한 `data/synthesis/topics/<topicPathId>/current`만 사용합니다. 한 토픽의 검증이 실패해도 다른 토픽은 열 수 있습니다.
+
+`data/synthesis/sidecar/`는 이전 데이터 이관, 명시적 내보내기, 동기화 준비, 진단에 쓰입니다. WebDAV는 영구 보관할 자료를 교환하며 실행 중인 SQLite 데이터베이스를 복제하지 않습니다.
+
+전체 로컬 백업을 만들려면 Zotero를 종료한 뒤 데이터베이스와 토픽 파일이 들어 있는 `zotero-agents` 폴더를 포함해 Zotero 데이터 디렉터리를 복사하세요. 이 디렉터리 밖에 저장된 링크 첨부 파일은 별도로 백업하세요.
 
 ### Reference Sidecar
 
@@ -69,43 +78,27 @@ Sidecar 데이터는 Canonical Reference Index의 주요 입력으로 사용됩�
 
 ### 데이터 흐름
 
-```
-Zotero Library
-    │
-    ├──→ Workflow 실행 (문헌 분석 / 심층 독서)
-    │         │
-    │         ↓
-    │   아티팩트 노트 (다이제스트 / 참고문헌 / 인용 분석)
-    │         │
-    │         ↓
-    │   Reference Sidecar ← 아티팩트 상태 스캔
-    │         │
-    │         ├──→ Canonical Reference Index
-    │         │         │
-    │         │         ├──→ 인용 바인딩 (Zotero 항목에 바인드)
-    │         │         └──→ 인용 그래프
-    │         │
-    │         └──→ 토픽 통합
-    │                   │
-    │                   ├──→ 토픽 그래프 (토픽 관계)
-    │                   └──→ 개념 연결 (개념 KB)
-    │
-    └──→ Git 동기화 ←→ 원격 저장소 (버전 제어 및 백업)
+```text
+Zotero 라이브러리
+├─ 문헌 분석·심층 읽기 → 산출물 노트(요약·참고문헌·인용 분석) → Reference Sidecar 스캔
+│  └─ state/synthesis.db → 표준 참고문헌과 연결, 인용 그래프와 검토 상태, 개념·토픽 그래프·태그 보기
+├─ 토픽 적용 → data/synthesis/topics/<topicPathId>/current/** → 토픽 목록과 리더
+├─ 선택한 논문과 토픽의 내용 → 벡터 검색 인덱스
+└─ 영구 보관 자료 ← WebDAV 동기화 → 원격 컬렉션
 ```
 
 ## 사전 요구 사항
 
-Synthesis Workbench를 사용하려면 다음이 필요합니다:
-
-- 구성된 [Skill-Runner](../backends/skill-runner) 백엔드 (통합 Workflow 실행용)
-- 라이브러리에 존재하는 논문 항목
+워크벤치를 열어 현재 라이브러리를 확인할 수 있습니다. 종합 워크플로를 실행하려면 [공식 워크플로 패키지](../installation)를 설치하고 워크플로 설정에서 호환되는 백엔드를 선택하세요. 벡터 검색에는 별도의 임베딩 연결과 인덱스를 사용합니다.
 
 ## 다음 단계
 
+- [논문과 토픽을 의미로 검색](index-and-citation#vector-search)
+- [임베딩 연결과 색인 대상 설정](../preferences#vector-retrieval)
 - [홈 대시보드](home) — 라이브러리 개요 및 동기화 상태 확인
 - [태그 관리](tags) — 제어된 태그 어휘 관리
 - [인덱스 & 인용 그래프](index-and-citation) — 참고문헌 인덱싱 및 인용 네트워크 알아보기
 - [토픽 통합 생성](topic-synthesis) — 토픽 분석 생성
 - [리뷰 허브](review) — 인용 매치, 개념 및 토픽 그래프 제안 리뷰
 - [개념 지식 베이스](concepts) — 핵심 개념 관리
-- [Git 동기화](git-sync) — 데이터 동기화 및 백업 구성
+- [WebDAV 동기화](webdav-sync) — 영구 데이터 동기화 구성

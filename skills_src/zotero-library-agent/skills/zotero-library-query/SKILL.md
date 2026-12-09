@@ -28,6 +28,7 @@ Translate conversational wording into a bounded live read before choosing comman
 | “What is missing analysis?” | Readiness query | Define the readiness category and requested scope; do not remediate |
 | “What does the graph say about X?” | Derived Synthesis read | Select the exact model, scope, and freshness before interpretation |
 | “Has workflow Y finished?” | Run query | Require the typed run identity; terminal state does not prove output delivery |
+| “Bundle these papers/topics” when identities are unclear | Selector-resolution query | Resolve exact Zotero item refs or stable Topic IDs, then hand the verified selectors to Synthesis direct delivery |
 
 Clarify when:
 
@@ -46,6 +47,10 @@ Safe defaults:
 - return a conversational answer unless the user requests a separate artifact;
 - use the strongest available evidence, but disclose when it is weaker than requested.
 
+For relevance-ranked library discovery, use `zotero-bridge library item search --query '<JSON>'` with a required non-empty `query` property. The command returns a canonical search envelope with item matches, source coverage, issues, status, and an opaque continuation cursor. Set only the library and evidence filters needed for the question; supplied `libraryIds`, `itemRefs`, collection, tag, item type, and source-kind constraints intersect. Read the returned coverage and issues before describing the search boundary. Use the deterministic list/filter command when the user asks for an inventory rather than ranked candidates; search and list have separate request, paging, and completion semantics.
+
+Search requests default to 25 results per page and 100 maximum results. `limit` cannot exceed `maxResults`, its hard cap is 100, `maxResults` has a hard cap of 500, and query text is limited to 4096 UTF-16 code units. Continue only with the returned cursor unchanged and with the same query, scope, source kinds, and bounds. A stale or basis-mismatched cursor is a structured failure: retain it as diagnostic evidence, do not retry or rerun it, and report the affected result boundary. A new search is a separate read decision, not cursor recovery.
+
 There is no safe default for an absent current selection, ambiguous item identity, or a negative conclusion from incomplete paging. Ask or return `canceled` instead of silently broadening the search.
 
 ## Workflow
@@ -55,6 +60,8 @@ There is no safe default for an absent current selection, ambiguous item identit
 1. State the bounded question, required freshness, source depth, result limit, and evidence format. Decide whether it depends on current UI context, a known object, candidate discovery, or an exhaustive bounded inventory.
 2. Resolve deictic context first. For a known ref, read the live object; for a title, citation, or description, search candidates and choose only after stable identity evidence; for an inventory, preserve the complete filter and paging boundary.
 3. Keep note, attachment, parent item, collection, topic, Product, artifact, run, and operation identities distinct. Derive a top-level parent only when the selected read contract requires it.
+
+When Query precedes direct research-bundle delivery, its output boundary is identity, not file creation. Return the ordered, deduplicated stable selectors that the user actually chose: item refs must resolve to one live Zotero item each, and Topic selectors must be current Topic IDs rather than titles or report headings. Keep rejected candidates and unresolved phrases visible. Do not fetch missing literature, run analysis, refresh Synthesis models, or invoke bundle delivery while material identity is still ambiguous.
 
 ### Collect live evidence
 
@@ -131,6 +138,7 @@ If one of these checks fails, repair the read boundary or return the exact limit
 - Hand a resolved external-literature need to acquisition, not to a library mutation.
 - Hand a question requiring sustained interpretation of source text to analysis with exact source refs and evidence depth.
 - Hand a cross-source claim, gap, graph, or topic question to synthesis with the verified source boundary.
+- Hand direct paper/Topic bundle delivery to synthesis with the verified ordered selectors, the user's aggregation intent, and any declared local-versus-remote delivery requirement. Query completion proves selector identity only; it does not prove bundle content or delivery.
 - Hand a requested note, tag, collection, metadata, or attachment change to curation with the read evidence but no implied authority.
 - Hand persistent monitoring to the hosted facet only after returning the finite query result.
 
@@ -198,4 +206,4 @@ Preserve accepted pages, last cursor or offset, source identity, file owner, and
 
 ## References
 
-Consult [the comprehensive query playbook](references/playbook.md) when the request needs a detailed search/list/snapshot decision, note payload or annotation handling, attachment-byte delivery, readiness interpretation, Synthesis model selection, privacy minimization, or interrupted paging/file recovery.
+Consult [the comprehensive query playbook](references/playbook.md) when the request needs a detailed search/list/snapshot decision, note payload or annotation handling, attachment-byte delivery, readiness interpretation, Synthesis model selection, privacy minimization, or interrupted paging/file recovery. It gives the search-versus-list decision, explains how to assess partial source coverage, and works through continuation and stale-cursor cases without changing the execution contract above.

@@ -1,58 +1,120 @@
-export type SynthesisUiTab =
-  | "overview"
-  | "artifacts"
-  | "registry"
-  | "reviews"
-  | "tags"
-  | "concepts"
-  | "graph"
-  | "reader";
+import { rebuildSynthesisHostItemRefs } from "../../../packages/synthesis-contracts/src/index";
+import { projectCitationGraphVisibility } from "../../shared/citationGraphVisualRules";
+import { filterSynthesisTopicRows } from "../../shared/synthesisTopicRows";
+import { SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE } from "../../shared/synthesisWorkbenchWireContract";
+import type {
+  SynthesisHostItemRef,
+  SynthesisWorkbenchActionOperation,
+  SynthesisWorkbenchActionOperationStatus,
+  SynthesisWorkbenchActionStatus,
+  SynthesisWorkbenchArtifactCoverage,
+  SynthesisWorkbenchBindingStatus,
+  SynthesisWorkbenchCacheReadiness,
+  SynthesisWorkbenchCanonicalReferenceRow,
+  SynthesisWorkbenchCleanupProposalRow,
+  SynthesisWorkbenchConceptAliasRow,
+  SynthesisWorkbenchConceptOverlayEntry,
+  SynthesisWorkbenchConceptRelation,
+  SynthesisWorkbenchConceptReviewItem,
+  SynthesisWorkbenchConceptRow,
+  SynthesisWorkbenchConceptSenseRow,
+  SynthesisWorkbenchGraphEdgeView,
+  SynthesisWorkbenchGraphNodeView,
+  SynthesisWorkbenchHostCommandName,
+  SynthesisWorkbenchIndexWindow,
+  SynthesisWorkbenchLayoutAlgorithm,
+  SynthesisWorkbenchMaintenanceSummary,
+  SynthesisWorkbenchReferenceMatchProposalRow,
+  SynthesisWorkbenchReferenceMatchTargetCandidate,
+  SynthesisWorkbenchRegistryReferenceRow,
+  SynthesisWorkbenchRegistryRow,
+  SynthesisWorkbenchRetrievalSnapshot,
+  SynthesisWorkbenchRetrievalExplorer,
+  SynthesisWorkbenchSidecarStatus,
+  SynthesisWorkbenchSnapshot,
+  SynthesisWorkbenchSnapshotHostTypes,
+  SynthesisWorkbenchStagedTagRow,
+  SynthesisWorkbenchSurfaceName,
+  SynthesisWorkbenchTab,
+  SynthesisWorkbenchTagImportPreview,
+  SynthesisWorkbenchTagRow,
+  SynthesisWorkbenchTopicArtifactRow,
+  SynthesisWorkbenchTopicDetailResult,
+  SynthesisWorkbenchTopicFreshness,
+  SynthesisWorkbenchTopicGraphEdge,
+  SynthesisWorkbenchTopicGraphInspector,
+  SynthesisWorkbenchTopicGraphNode,
+  SynthesisWorkbenchTopicGraphRelation,
+  SynthesisWorkbenchTopicGraphReviewItem,
+  SynthesisWorkbenchTopicSourceMaterialsStatus,
+  SynthesisWorkbenchTopicUpdateIntent,
+  SynthesisTagValidationWarning,
+} from "../../shared/synthesisWorkbenchWireContract";
 
-export type SynthesisWorkbenchSurfaceName =
-  | "home"
-  | "topics"
-  | "index"
-  | "review"
-  | "graph"
-  | "tags"
-  | "concepts"
-  | "reader";
+export type { SynthesisWorkbenchSurfaceName } from "../../shared/synthesisWorkbenchWireContract";
 
-export type SynthesisUiCoverage = "complete" | "partial" | "missing";
+export type SynthesisUiTab = SynthesisWorkbenchTab;
+
+/** Retrieval publishes through chrome. All other tabs have a read surface. */
+export function synthesisWorkbenchReadSurface(
+  tab: SynthesisWorkbenchTab,
+): SynthesisWorkbenchSurfaceName | null {
+  if (tab === "retrieval") return null;
+  if (tab === "overview") return "home";
+  if (tab === "artifacts") return "topics";
+  if (tab === "registry") return "index";
+  if (tab === "reviews") return "review";
+  return tab;
+}
+
+export function synthesisIndexHasNextPage(
+  pageIndex: number,
+  count: number,
+  total: number | null | undefined,
+) {
+  return (
+    Math.max(count, total ?? 0) >
+    (pageIndex + 1) * SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE
+  );
+}
+
+export function resolveSynthesisIndexPage(
+  pageIndex: number,
+  hasNext: boolean,
+  total: number | null,
+  payload: Record<string, unknown>,
+) {
+  const pages =
+    total === null
+      ? null
+      : Math.max(1, Math.ceil(total / SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE));
+  let next = pageIndex;
+  if (payload.direction === "first") next = 0;
+  else if (payload.direction === "previous") next--;
+  else if (payload.direction === "next" && hasNext) next++;
+  else if (payload.direction === "last" && pages !== null) next = pages - 1;
+  else if (Number.isSafeInteger(payload.page) && pages !== null)
+    next = Number(payload.page) - 1;
+  return next >= 0 && (pages === null || next < pages) ? next : pageIndex;
+}
+
+export type SynthesisUiCoverage = SynthesisWorkbenchArtifactCoverage;
 export type SynthesisUiSourceMaterialsStatus =
-  | "complete"
-  | "partial"
-  | "missing";
-export type SynthesisUiCacheReadiness =
-  | "missing"
-  | "refreshing"
-  | "ready"
-  | "stale"
-  | "failed";
+  SynthesisWorkbenchTopicSourceMaterialsStatus;
+export type SynthesisUiCacheReadiness = SynthesisWorkbenchCacheReadiness;
 
-export type SynthesisUiFreshness =
-  | "fresh"
-  | "stale"
-  | "dirty"
-  | "queued"
-  | "running"
-  | "failed"
-  | "unknown";
+export type SynthesisUiFreshness = SynthesisWorkbenchTopicFreshness;
 export type SynthesisUiDiscoveryStatus =
   | "none"
   | "candidates"
   | "rejected"
   | "unknown";
 
-export type SynthesisUiLayoutAlgorithm = "force" | "radial" | "components";
+export type SynthesisUiLayoutAlgorithm = SynthesisWorkbenchLayoutAlgorithm;
 
 export type SynthesisUiRegistryScopeFilter = "all" | "library" | "referenced";
 
-export type SynthesisUiBindingStatus =
-  | "candidate"
-  | "accepted"
-  | "rejected"
-  | "stale_target";
+export type SynthesisUiBindingStatus = SynthesisWorkbenchBindingStatus;
 
 export type SynthesisUiBindingStatusFilter =
   | "all"
@@ -98,429 +160,79 @@ export type SynthesisUiGraphElement =
   | { kind: "node"; id: string }
   | { kind: "edge"; id: string };
 
-export type SynthesisUiTopicUpdateIntent = {
-  topicId: string;
-  language: string;
-  updateScope: string;
-  updateMode: "auto" | "update_patch" | "update_full";
-  updateReason: string;
-  actionLabel: "Update";
-  changedSections: string[];
-  blocked?: boolean;
-};
+export type SynthesisUiTopicUpdateIntent = SynthesisWorkbenchTopicUpdateIntent;
 
-export type SynthesisUiArtifactRow = {
-  id: string;
-  title: string;
-  kind: "topic_synthesis";
-  source_materials_status: SynthesisUiSourceMaterialsStatus;
-  source_materials_percent: number;
-  freshness: SynthesisUiFreshness;
-  updated_at?: string;
-  definition?: string;
-  markdown_preview?: string;
-  paper_count?: number;
-  summary?: string;
-  status?: string;
-  readerMode?: string;
-  language?: string;
-  external_literature_count?: number;
-  discovery_status?: SynthesisUiDiscoveryStatus;
-  candidate_count?: number;
-  stale_reasons?: string[];
-  dirty_reasons?: string[];
-  missing_sections?: string[];
-  updateIntent?: SynthesisUiTopicUpdateIntent;
-};
+export type SynthesisUiArtifactRow = SynthesisWorkbenchTopicArtifactRow;
 
-export type SynthesisUiRegistryRow = {
-  libraryId?: number;
-  itemKey?: string;
-  paper_ref: string;
-  title: string;
-  year?: string;
-  artifactCoverage: SynthesisUiCoverage;
-  missing_artifacts: string[];
-  index_scope?: "library" | "referenced";
-  literature_item_id?: string;
-  reference_count?: number;
-  unbound_reference_count?: number;
-  referenced_by_count?: number;
-  references?: SynthesisUiRegistryReferenceRow[];
-  needsTagRegulation?: boolean;
-};
-
-export type SynthesisUiRegistryReferenceRow = {
-  reference_instance_id: string;
-  reference_index: number;
-  title: string;
-  year?: string;
-  raw_reference?: string;
-  confidence?: string;
-  target_literature_item_id?: string;
-  target_title?: string;
-  target_paper_ref?: string;
-  target_binding: "library" | "external" | "none";
-  binding_status?: SynthesisUiBindingStatus;
-};
-
-export type SynthesisUiReferenceMatchProposalRow = {
-  proposal_id: string;
-  kind: "zotero_binding" | "canonical_merge";
-  status: "open" | "accepted" | "rejected" | "superseded" | "retargeted";
-  source_canonical_reference_id: string;
-  source_effective_canonical_reference_id?: string;
-  source_projected_literature_item_id?: string;
-  source_raw_reference_ids: string[];
-  target_canonical_reference_id?: string;
-  target_effective_canonical_reference_id?: string;
-  target_projected_literature_item_id?: string;
-  target_library_id?: number;
-  target_item_key?: string;
-  confidence?: string;
-  score?: number;
-  reasons?: string[];
-  evidence?: Record<string, unknown>;
-  diagnostics?: unknown[];
-  updated_at?: string;
-};
-
+export type SynthesisUiRegistryRow = SynthesisWorkbenchRegistryRow;
+export type SynthesisUiRegistryReferenceRow =
+  SynthesisWorkbenchRegistryReferenceRow;
+export type SynthesisUiReferenceMatchProposalRow =
+  SynthesisWorkbenchReferenceMatchProposalRow;
 export type SynthesisUiReferenceMatchTargetCandidate =
-  | {
-      kind: "zotero_item";
-      libraryId: number;
-      itemKey: string;
-      title: string;
-      year?: string;
-      paperRef?: string;
-    }
-  | {
-      kind: "canonical_reference";
-      canonicalReferenceId: string;
-      title: string;
-      year?: string;
-      rawReferenceIds?: string[];
-      bindingStatus?: SynthesisUiBindingStatus;
-      bindingTarget?: {
-        libraryId: number;
-        itemKey: string;
-        paperRef?: string;
-      };
-    };
-
-export type SynthesisUiCanonicalActionAvailability = {
-  allowed: boolean;
-  reason?: string;
-  blockers?: string[];
-};
-
-export type SynthesisUiCanonicalReferenceRow = {
-  row_id: string;
-  effective_canonical_id: string;
-  projected_literature_item_id: string;
-  title: string;
-  normalized_title?: string;
-  year?: string;
-  authors?: string[];
-  identifiers?: Record<string, unknown>;
-  identifiers_list?: Array<{ kind: string; value: string }>;
-  binding?: {
-    libraryId: number;
-    itemKey: string;
-    paperRef: string;
-    title?: string;
-    status?: SynthesisUiBindingStatus;
-  };
-  raw_reference_count: number;
-  raw_reference_samples?: unknown[];
-  physical_canonical_ids: string[];
-  effective_canonical_ids: string[];
-  incoming_redirects?: unknown[];
-  outgoing_redirects?: unknown[];
-  related_proposals?: unknown[];
-  duplicate_peers?: unknown[];
-  incoming_redirect_count: number;
-  outgoing_redirect_count: number;
-  proposal_count: number;
-  open_proposal_count: number;
-  graph_node_id?: string;
-  graph_in_degree: number;
-  graph_out_degree: number;
-  possible_duplicate_group?: string;
-  action_availability: {
-    merge: SynthesisUiCanonicalActionAvailability;
-    edit: SynthesisUiCanonicalActionAvailability;
-    archive: SynthesisUiCanonicalActionAvailability;
-  };
-  diagnostics?: unknown[];
-};
-
-export type SynthesisUiCleanupProposalRow = {
-  proposal_id: string;
-  status:
-    | "open"
-    | "resolved"
-    | "deferred"
-    | "blocked_by_upstream_review"
-    | "superseded"
-    | "retargeted"
-    | "approved"
-    | "rejected"
-    | "skipped";
-  kind?: string;
-  review_kind?: string;
-  priority?: number;
-  blocked_by_review_item_id?: string;
-  source_paper_ref: string;
-  source_paper_title?: string;
-  reference_instance_id?: string;
-  provisional_key?: string;
-  reference_title?: string;
-  reference_raw?: string;
-  target_paper_ref?: string;
-  target_paper_title?: string;
-  target_literature_item_id?: string;
-  target_work_id?: string;
-  target_work_title?: string;
-  reason: string;
-  diagnostics?: unknown[];
-  decision_summary?: string;
-  updated_at?: string;
-};
-
-export type SynthesisUiTagValidationWarning = {
-  code: string;
-  severity: "warning" | "error";
-  tag?: string;
-  message: string;
-};
-
-export type SynthesisUiTagRow = {
-  tag: string;
-  facet: string;
-  note?: string;
-  source?: string;
-  deprecated?: boolean;
-  replacement?: string;
-  aliases: string[];
-  abbrev: string[];
-  usage_count: number;
-  last_synced_at?: string;
-  validation_warnings: SynthesisUiTagValidationWarning[];
-  builtin: boolean;
-};
-
-export type SynthesisUiStagedTagRow = {
-  tag: string;
-  facet: string;
-  note?: string;
-  source_flow?: string;
-  parent_bindings: number[];
-  parent_count: number;
-  created_at?: string;
-  updated_at?: string;
-};
-
-export type SynthesisUiTagImportPreview = {
-  builtins: Array<{
-    tag: string;
-    local: SynthesisUiTagRow;
-    imported: SynthesisUiTagRow;
-  }>;
-  additions: SynthesisUiTagRow[];
-  unchanged: SynthesisUiTagRow[];
-  conflicts: Array<{
-    tag: string;
-    local: SynthesisUiTagRow;
-    imported: SynthesisUiTagRow;
-  }>;
-  warnings: SynthesisUiTagValidationWarning[];
-};
+  SynthesisWorkbenchReferenceMatchTargetCandidate;
+export type SynthesisUiCanonicalActionAvailability =
+  SynthesisWorkbenchCanonicalReferenceRow["action_availability"]["merge"];
+export type SynthesisUiCanonicalReferenceRow =
+  SynthesisWorkbenchCanonicalReferenceRow;
+export type SynthesisUiCleanupProposalRow =
+  SynthesisWorkbenchCleanupProposalRow;
+export type SynthesisUiTagValidationWarning = SynthesisTagValidationWarning;
+export type SynthesisUiTagRow = SynthesisWorkbenchTagRow;
+export type SynthesisUiStagedTagRow = SynthesisWorkbenchStagedTagRow;
+export type SynthesisUiTagImportPreview = SynthesisWorkbenchTagImportPreview;
 
 export type SynthesisUiTagImportAction =
   | "use-imported"
   | "merge-non-conflicting";
 
 export type SynthesisUiTopicGraphRelation =
-  | "broader_than"
-  | "related_to"
-  | "overlaps_with"
-  | "contrasts_with";
+  SynthesisWorkbenchTopicGraphRelation;
 
 export type SynthesisUiTopicGraphEdgeStatus =
-  | "suggested"
-  | "confirmed"
-  | "rejected"
-  | "stale"
-  | "deleted";
+  SynthesisWorkbenchTopicGraphEdge["status"];
 
 export type SynthesisUiTopicGraphMode =
   | "hierarchy"
   | "neighborhood"
   | "unplaced";
 
-export type SynthesisUiTopicGraphNode = {
-  topic_id: string;
-  title: string;
-  short_definition?: string;
-  definition?: string;
-  summary?: string;
-  aliases: string[];
-  node_type: "materialized" | "placeholder";
-  definition_status?: "has_synthesis" | "placeholder" | "deleted" | "stale";
-  current_artifact_path?: string;
-  is_root?: boolean;
-  level?: "top" | "normal";
-  paper_count: number;
-  last_synthesis_at?: string;
-  relation_statuses: SynthesisUiTopicGraphEdgeStatus[];
-};
-
-export type SynthesisUiTopicGraphEdge = {
-  edge_id: string;
-  source_topic_id: string;
-  target_topic_id: string;
-  relation: SynthesisUiTopicGraphRelation;
-  status: SynthesisUiTopicGraphEdgeStatus;
-  confidence?: number;
-  provenance: unknown[];
-  evidence_refs: unknown[];
-};
-
-export type SynthesisUiTopicGraphReviewItem = {
-  review_id: string;
-  status: "open" | "approved" | "rejected" | "deleted";
-  source_topic_id: string;
-  target_topic_id: string;
-  target_title?: string;
-  relation: SynthesisUiTopicGraphRelation;
-  confidence?: number;
-  provenance: unknown[];
-  evidence_refs: unknown[];
-  diagnostics: unknown[];
-};
-
-export type SynthesisUiTopicGraphInspector = {
-  topic?: SynthesisUiTopicGraphNode;
-  parents: SynthesisUiTopicGraphNode[];
-  children: SynthesisUiTopicGraphNode[];
-  related: Array<{
-    relation: SynthesisUiTopicGraphRelation;
-    status: SynthesisUiTopicGraphEdgeStatus;
-    node: SynthesisUiTopicGraphNode;
-  }>;
-  suggestedRelations: Array<{
-    edge_id: string;
-    relation: SynthesisUiTopicGraphRelation;
-    status: Extract<SynthesisUiTopicGraphEdgeStatus, "suggested">;
-    node: SynthesisUiTopicGraphNode;
-    source_topic_id: string;
-    target_topic_id: string;
-    confidence?: number;
-    provenance?: unknown[];
-    evidence_refs?: unknown[];
-  }>;
-  relationReviewItems: SynthesisUiTopicGraphReviewItem[];
-  suggestedCount: number;
-};
-
-export type SynthesisUiConceptRow = {
-  concept_id: string;
-  label: string;
-  aliases: string[];
-  concept_type: string;
-  domain: string;
-  status: "active" | "review" | "deprecated";
-  short_definition?: string;
-  definition?: string;
-  usage_note?: string;
-  editorial_note?: string;
-  sense_ids: string[];
-};
-
-export type SynthesisUiConceptSenseRow = {
-  sense_id: string;
-  concept_id: string;
-  label: string;
-  aliases: string[];
-  domain: string;
-  short_definition: string;
-  definition: string;
-  confidence: "high" | "medium" | "low";
-  source_topic_ids: string[];
-};
-
-export type SynthesisUiConceptAliasRow = {
-  alias_id: string;
-  alias: string;
-  normalized: string;
-  concept_id: string;
-  sense_id?: string;
-  status: "active" | "review" | "deprecated";
-  confidence: "high" | "medium" | "low";
-};
-
-export type SynthesisUiConceptOverlayEntry = {
-  concept_id: string;
-  sense_id?: string;
-  alias: string;
-  label: string;
-  short_definition?: string;
-  definition?: string;
-  confidence: "high" | "medium" | "low";
-};
-
-export type SynthesisUiConceptReviewItem = {
-  review_id: string;
-  status: "open" | "approved" | "merged" | "rejected";
-  reason: "low_confidence_concept" | "ambiguous_concept_match";
-  topic_id: string;
-  label: string;
-  short_definition?: string;
-  definition?: string;
-  concept_type?: string;
-  domain?: string;
-  topic_relevance?: unknown;
-  evidence?: unknown;
-  diagnostics?: unknown[];
-  confidence: "high" | "medium" | "low";
-  candidate_concept_ids: string[];
-};
-
-export type SynthesisUiGraphNode = {
-  id: string;
-  label: string;
-  kind: "library_paper" | "external_reference";
-  year?: string;
-  authors?: string[];
-  tags?: string[];
-  collections?: string[];
-  x?: number;
-  y?: number;
-  low_signal?: boolean;
-  external_degree?: number;
-  visibility?: "default" | "hover_only";
-  display_tier?: "library" | "shared_external" | "single_external";
-  metrics?: {
-    internal_in_degree?: number;
-    internal_out_degree?: number;
-  };
-};
-
-export type SynthesisUiGraphEdge = {
-  id: string;
-  source: string;
-  target: string;
-  primary_role?: string;
-  mention_count?: number;
-  visibility?: "default" | "hover_only";
-};
+export type SynthesisUiTopicGraphNode = SynthesisWorkbenchTopicGraphNode;
+export type SynthesisUiTopicGraphEdge = SynthesisWorkbenchTopicGraphEdge;
+export type SynthesisUiTopicGraphReviewItem =
+  SynthesisWorkbenchTopicGraphReviewItem;
+export type SynthesisUiTopicGraphInspector =
+  SynthesisWorkbenchTopicGraphInspector;
+export type SynthesisUiConceptRow = SynthesisWorkbenchConceptRow;
+export type SynthesisUiConceptSenseRow = SynthesisWorkbenchConceptSenseRow;
+export type SynthesisUiConceptAliasRow = SynthesisWorkbenchConceptAliasRow;
+export type SynthesisUiConceptRelation = SynthesisWorkbenchConceptRelation;
+export type SynthesisUiConceptOverlayEntry =
+  SynthesisWorkbenchConceptOverlayEntry;
+export type SynthesisUiConceptReviewItem = SynthesisWorkbenchConceptReviewItem;
+export type SynthesisUiGraphNode = SynthesisWorkbenchGraphNodeView;
+export type SynthesisUiGraphEdge = SynthesisWorkbenchGraphEdgeView;
 
 export type SynthesisUiGraphTopicScope = {
   topicId: string;
   title: string;
   paperRefs: string[];
   nodeIds: string[];
+};
+
+export type SynthesisUiGraphWindow = {
+  nextCursor?: string;
+  hasMore: boolean;
+  totalNodes: number;
+  totalEdges: number;
+  totalHoverNodes: number;
+  totalHoverEdges: number;
+  loadedNodes: number;
+  loadedEdges: number;
+  querySignature: string;
+  status: "loading" | "complete" | "paused" | "failed";
+  roleOptions: string[];
+  error?: { code: string; reason?: string };
 };
 
 export type SynthesisUiPreferencesStatus = {
@@ -535,8 +247,6 @@ export type SynthesisUiPreferencesStatus = {
 export type SynthesisUiStorageStatus = {
   rootPath?: string;
   rootState: "missing" | "ready" | "unbound";
-  anchorState: "missing" | "ready" | "degraded";
-  mirrorState: "missing" | "ready" | "degraded";
 };
 
 export type SynthesisUiSyncDiagnostic = {
@@ -545,7 +255,7 @@ export type SynthesisUiSyncDiagnostic = {
   message: string;
 };
 
-export type SynthesisUiGitSyncQueueState =
+export type SynthesisUiDurableSyncQueueState =
   | "idle"
   | "queued"
   | "syncing"
@@ -554,22 +264,16 @@ export type SynthesisUiGitSyncQueueState =
   | "failed_permanent"
   | "disabled";
 
-export type SynthesisUiGitSyncStatus = {
-  queue_state: SynthesisUiGitSyncQueueState;
+export type SynthesisUiDurableSyncStatus = {
+  queue_state: SynthesisUiDurableSyncQueueState;
   paused: boolean;
   adapter_configured: boolean;
   config_status?: string;
-  remote_url?: string;
   base_url?: string;
   remote_path?: string;
-  branch?: string;
-  worktree_path?: string;
-  token_masked?: string;
-  token_updated_at?: string;
   connection_test?: {
     ok: boolean;
     tested_at?: string;
-    remote_branch_state?: "exists" | "missing_initializable" | "unknown";
     diagnostics: SynthesisUiSyncDiagnostic[];
   };
   last_run_status?: string;
@@ -598,38 +302,8 @@ export type SynthesisUiCacheStatus = {
   allowedActions: string[];
 };
 
-export type SynthesisUiMaintenanceSummary = {
-  status:
-    | "ready"
-    | "stale"
-    | "partial"
-    | "missing"
-    | "queued"
-    | "running"
-    | "failed";
-  latestUsable: {
-    referenceSidecar?: {
-      updated_at?: string;
-      age_ms?: number;
-    };
-    citationGraph?: {
-      updated_at?: string;
-      age_ms?: number;
-      graph_hash?: string;
-    };
-  };
-  pendingDirtyCount: number;
-  activeWorkerCount: number;
-  activeWorkerKind?: string;
-  canonicalSyncPending: boolean;
-  canonicalEpoch: number;
-  lastFailure?: SynthesisUiSyncDiagnostic;
-  stale: string[];
-  partial: string[];
-  missing: string[];
-  recommendedCommands: string[];
-  diagnostics: SynthesisUiSyncDiagnostic[];
-};
+export type SynthesisUiMaintenanceSummary =
+  SynthesisWorkbenchMaintenanceSummary;
 
 export type SynthesisUiBackgroundJobStatus =
   | "submitted"
@@ -659,7 +333,7 @@ export type SynthesisUiBackgroundJobRow = {
     | "reference_sidecar_refresh"
     | "citation_graph_cache_rebuild"
     | "citation_graph_layout"
-    | "git_sync"
+    | "webdav_sync"
     | "canonical_maintenance";
   status: SynthesisUiBackgroundJobStatus;
   label: string;
@@ -691,8 +365,7 @@ export type SynthesisUiSyncStatus = {
   diagnostics: SynthesisUiSyncDiagnostic[];
   allowedActions: string[];
   requiresConfirmation: boolean;
-  git?: SynthesisUiGitSyncStatus;
-  webdav?: SynthesisUiGitSyncStatus;
+  webdav?: SynthesisUiDurableSyncStatus;
 };
 
 export type SynthesisUiConflictCandidate = {
@@ -798,6 +471,7 @@ export type SynthesisUiState = {
     selectedElement?: SynthesisUiGraphElement;
   };
   reader: {
+    section?: string;
     topicId: string;
     previousTab: Exclude<SynthesisUiTab, "reader">;
   };
@@ -805,6 +479,7 @@ export type SynthesisUiState = {
 
 export type SynthesisUiSnapshotInput = {
   libraryId: number;
+  sidecarStatus?: SynthesisWorkbenchSidecarStatus;
   actions?: Partial<SynthesisUiActionStatus>;
   maintenance?: {
     summary?: Partial<SynthesisUiMaintenanceSummary>;
@@ -812,16 +487,18 @@ export type SynthesisUiSnapshotInput = {
   };
   storage?: Partial<SynthesisUiStorageStatus>;
   preferences?: Partial<SynthesisUiPreferencesStatus>;
-  sync?: Partial<Omit<SynthesisUiSyncStatus, "git" | "webdav">> & {
-    git?: unknown;
+  sync?: Partial<Omit<SynthesisUiSyncStatus, "webdav">> & {
     webdav?: unknown;
   };
+  retrieval?: SynthesisWorkbenchRetrievalSnapshot;
+  retrievalExplorer?: SynthesisWorkbenchRetrievalExplorer;
   conflicts?: SynthesisUiConflictCandidate[];
   deletedArtifacts?: {
     rows?: SynthesisUiDeletedArtifactRow[];
   };
   artifacts?: SynthesisUiArtifactRow[];
   registry?: {
+    window?: SynthesisWorkbenchIndexWindow;
     rows?: SynthesisUiRegistryRow[];
     cleanupProposals?: SynthesisUiCleanupProposalRow[];
     matchProposals?: SynthesisUiReferenceMatchProposalRow[];
@@ -878,7 +555,7 @@ export type SynthesisUiSnapshotInput = {
     aliases?: Array<
       Partial<SynthesisUiConceptAliasRow> & { alias_id?: string }
     >;
-    relations?: Array<Record<string, unknown>>;
+    relations?: SynthesisUiConceptRelation[];
     manifest?: Record<string, unknown>;
     projection?: {
       target?: string;
@@ -901,194 +578,19 @@ export type SynthesisUiSnapshotInput = {
     edges?: SynthesisUiGraphEdge[];
     hoverOnlyNodes?: SynthesisUiGraphNode[];
     hoverOnlyEdges?: SynthesisUiGraphEdge[];
+    page?: Record<string, unknown>;
   };
 };
 
-export type SynthesisUiSnapshot = {
-  libraryId: number;
-  selectedTab: SynthesisUiTab;
-  actions: SynthesisUiActionStatus;
-  maintenance: {
-    summary: SynthesisUiMaintenanceSummary;
-    backgroundJobs: SynthesisUiBackgroundJobSummary;
-  };
-  storage: SynthesisUiStorageStatus;
-  preferences: SynthesisUiPreferencesStatus;
-  sync: SynthesisUiSyncStatus;
-  conflicts: {
-    candidates: SynthesisUiConflictCandidate[];
-  };
-  deletedArtifacts: {
-    count: number;
-    rows: SynthesisUiDeletedArtifactRow[];
-  };
-  artifacts: {
-    filters: SynthesisUiState["artifacts"];
-    rows: SynthesisUiArtifactRow[];
-    visibleRows: SynthesisUiArtifactRow[];
-  };
-  registry: {
-    filters: SynthesisUiState["registry"];
-    rows: SynthesisUiRegistryRow[];
-    visibleRows: SynthesisUiRegistryRow[];
-    cleanupProposals: SynthesisUiCleanupProposalRow[];
-    matchProposals: SynthesisUiReferenceMatchProposalRow[];
-    matchTargetCandidates: SynthesisUiReferenceMatchTargetCandidate[];
-    canonicalRows: SynthesisUiCanonicalReferenceRow[];
-    visibleCanonicalRows: SynthesisUiCanonicalReferenceRow[];
-    canonicalDiagnostics: unknown[];
-    cacheStatus: SynthesisUiCacheStatus;
-  };
-  reviews: {
-    filters: SynthesisUiState["reviews"];
-    summary: SynthesisUiReviewSummary;
-  };
-  tags: {
-    filters: SynthesisUiState["tags"];
-    facets: string[];
-    rows: SynthesisUiTagRow[];
-    visibleRows: SynthesisUiTagRow[];
-    stagedRows: SynthesisUiStagedTagRow[];
-    visibleStagedRows: SynthesisUiStagedTagRow[];
-    stagedCount: number;
-    stagedFacets: string[];
-    selected?: SynthesisUiTagRow;
-    validationWarnings: SynthesisUiTagValidationWarning[];
-    projection: {
-      target: string;
-      stale: boolean;
-      last_rebuild_at?: string;
-      diagnostics: unknown[];
-    };
-    manifest: Record<string, unknown>;
-    importPreview?: SynthesisUiTagImportPreview;
-    importDraft: string;
-  };
-  topicGraph: {
-    filters: SynthesisUiState["topicGraph"];
-    nodes: SynthesisUiTopicGraphNode[];
-    edges: SynthesisUiTopicGraphEdge[];
-    reviewItems: SynthesisUiTopicGraphReviewItem[];
-    visibleNodes: SynthesisUiTopicGraphNode[];
-    visibleEdges: SynthesisUiTopicGraphEdge[];
-    inspector: SynthesisUiTopicGraphInspector;
-    manifest: Record<string, unknown>;
-    projection: {
-      target: string;
-      stale: boolean;
-      last_rebuild_at?: string;
-      diagnostics: unknown[];
-    };
-    diagnostics: unknown[];
-  };
-  concepts: {
-    filters: SynthesisUiState["concepts"];
-    rows: SynthesisUiConceptRow[];
-    visibleRows: SynthesisUiConceptRow[];
-    selected?: SynthesisUiConceptRow;
-    senses: SynthesisUiConceptSenseRow[];
-    aliases: SynthesisUiConceptAliasRow[];
-    relations: Array<Record<string, unknown>>;
-    reviewItems: SynthesisUiConceptReviewItem[];
-    overlayEntries: SynthesisUiConceptOverlayEntry[];
-    conceptTypes: string[];
-    projection: {
-      target: string;
-      stale: boolean;
-      last_rebuild_at?: string;
-      diagnostics: unknown[];
-    };
-    manifest: Record<string, unknown>;
-    diagnostics: unknown[];
-  };
-  graph: {
-    filters: Omit<SynthesisUiState["graph"], "selectedElement">;
-    graph_hash: string;
-    layoutStatus: SynthesisUiCacheReadiness;
-    layoutAlgorithm: SynthesisUiLayoutAlgorithm;
-    nodeKinds: SynthesisUiGraphNode["kind"][];
-    showLowSignalReferences: boolean;
-    selectedElement?: SynthesisUiGraphElement;
-    topicScopes: SynthesisUiGraphTopicScope[];
-    selectedTopicScope?: SynthesisUiGraphTopicScope;
-    nodes: SynthesisUiGraphNode[];
-    edges: SynthesisUiGraphEdge[];
-    hoverOnlyNodes: SynthesisUiGraphNode[];
-    hoverOnlyEdges: SynthesisUiGraphEdge[];
-    diagnostics: Record<string, unknown>;
-    visibleNodes: SynthesisUiGraphNode[];
-    visibleEdges: SynthesisUiGraphEdge[];
-  };
-  reader: SynthesisUiState["reader"];
-  hostCommands: SynthesisUiHostCommandName[];
-};
+export type SynthesisUiSnapshot =
+  SynthesisWorkbenchSnapshot<SynthesisWorkbenchSnapshotHostTypes>;
 
 export type SynthesisUiAction = {
   action: string;
   payload?: Record<string, unknown>;
 };
 
-export type SynthesisUiHostCommandName =
-  | "openTopicArtifact"
-  | "exportTopicSynthesisReport"
-  | "exportTopicDetailHtml"
-  | "runSynthesizeTopic"
-  | "openZoteroItem"
-  | "runMissingArtifactWorkflow"
-  | "runRegistryItemWorkflow"
-  | "openPreferences"
-  | "manualRecomputeLayout"
-  | "runTagBootstrapper"
-  | "validateTagVocabulary"
-  | "importTagVocabulary"
-  | "previewTagVocabularyImport"
-  | "applyTagVocabularyImport"
-  | "exportTagVocabulary"
-  | "updateStagedTagSuggestion"
-  | "updateTagVocabularyEntry"
-  | "deleteTagVocabularyEntry"
-  | "promoteStagedTagSuggestions"
-  | "discardStagedTagSuggestions"
-  | "clearStagedTagSuggestions"
-  | "rebuildTagVocabularyIndex"
-  | "rebuildConceptKbIndex"
-  | "deleteConceptEntry"
-  | "applyConceptReviewAction"
-  | "updateConceptDisplayText"
-  | "rebuildTopicGraphIndex"
-  | "acceptTopicGraphRelation"
-  | "rejectTopicGraphRelation"
-  | "applyTopicGraphReviewAction"
-  | "rejectTopicDiscoveryHint"
-  | "restoreTopicDiscoveryHint"
-  | "refreshReferenceSidecarNow"
-  | "retryReferenceSidecarRefresh"
-  | "runAdvancedReferenceMatchingNow"
-  | "retryAdvancedReferenceMatching"
-  | "applyReferenceMatchProposalAction"
-  | "applyReferenceMatchProposalActions"
-  | "applyCanonicalRevisionReviewAction"
-  | "mergeEffectiveCanonicalReference"
-  | "applyCanonicalRevisionMergeRequests"
-  | "updateCanonicalReferenceMetadata"
-  | "archiveCanonicalReference"
-  | "refreshCitationGraphCacheIncrementalNow"
-  | "rebuildCitationGraphCacheNow"
-  | "retryCitationGraphCacheRebuild"
-  | "deleteTopicArtifact"
-  | "purgeDeletedTopicArtifacts"
-  | "submitTopicSynthesisUpdate"
-  | "resolveTopicPaperDigest"
-  | "syncNow"
-  | "syncWebDavNow"
-  | "pauseGitSync"
-  | "resumeGitSync"
-  | "retryGitSync"
-  | "resolveGitSyncConflict"
-  | "pauseWebDavSync"
-  | "resumeWebDavSync"
-  | "retryWebDavSync"
-  | "resolveWebDavSyncConflict";
+export type SynthesisUiHostCommandName = SynthesisWorkbenchHostCommandName;
 
 export type SynthesisUiHostCommand = {
   command: SynthesisUiHostCommandName;
@@ -1096,28 +598,9 @@ export type SynthesisUiHostCommand = {
 };
 
 export type SynthesisUiActionOperationStatus =
-  | "pending"
-  | "running"
-  | "queued"
-  | "completed"
-  | "failed";
-
-export type SynthesisUiActionOperation = {
-  key: string;
-  command: SynthesisUiHostCommandName;
-  status: SynthesisUiActionOperationStatus;
-  label: string;
-  started_at?: string;
-  completed_at?: string;
-  message?: string;
-};
-
-export type SynthesisUiActionStatus = {
-  inFlight: SynthesisUiActionOperation[];
-  lastCompleted?: SynthesisUiActionOperation;
-  lastFailed?: SynthesisUiActionOperation;
-  warnings: SynthesisUiActionOperation[];
-};
+  SynthesisWorkbenchActionOperationStatus;
+export type SynthesisUiActionOperation = SynthesisWorkbenchActionOperation;
+export type SynthesisUiActionStatus = SynthesisWorkbenchActionStatus;
 
 export type SynthesisUiActionResult = {
   handled: boolean;
@@ -1130,6 +613,7 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "openTopicArtifact",
   "exportTopicSynthesisReport",
   "exportTopicDetailHtml",
+  "exportTopicSlidesHtml",
   "runSynthesizeTopic",
   "openZoteroItem",
   "runMissingArtifactWorkflow",
@@ -1150,6 +634,7 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "clearStagedTagSuggestions",
   "rebuildTagVocabularyIndex",
   "rebuildConceptKbIndex",
+  "auditConceptAliases",
   "deleteConceptEntry",
   "applyConceptReviewAction",
   "updateConceptDisplayText",
@@ -1177,22 +662,31 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "purgeDeletedTopicArtifacts",
   "submitTopicSynthesisUpdate",
   "resolveTopicPaperDigest",
-  "syncNow",
   "syncWebDavNow",
-  "pauseGitSync",
-  "resumeGitSync",
-  "retryGitSync",
-  "resolveGitSyncConflict",
   "pauseWebDavSync",
   "resumeWebDavSync",
   "retryWebDavSync",
   "resolveWebDavSyncConflict",
+  "retrievalSaveSettings",
+  "retrievalTestConnection",
+  "retrievalBuildIndex",
+  "retrievalRebuildIndex",
+  "retrievalUpdateIndex",
+  "retrievalCancelIndex",
+  "retrievalRetryIndex",
+  "retrievalContinueIndex",
+  "retrievalCleanupIndex",
+  "retrievalRecommendSimilar",
+  "retrievalSemanticSearch",
+  "retrievalBrowseIndex",
+  "retrievalReadFragments",
 ];
 
 const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   openTopicArtifact: "Open topic",
   exportTopicSynthesisReport: "Export report",
   exportTopicDetailHtml: "Export topic HTML",
+  exportTopicSlidesHtml: "Export topic slides",
   runSynthesizeTopic: "Create topic",
   openZoteroItem: "Open Zotero item",
   runMissingArtifactWorkflow: "Run workflow",
@@ -1213,6 +707,7 @@ const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   clearStagedTagSuggestions: "Clear staged tags",
   rebuildTagVocabularyIndex: "Rebuild tag index",
   rebuildConceptKbIndex: "Rebuild concept index",
+  auditConceptAliases: "Audit concept aliases",
   deleteConceptEntry: "Delete concept",
   applyConceptReviewAction: "Apply concept review",
   updateConceptDisplayText: "Update concept text",
@@ -1241,16 +736,24 @@ const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   purgeDeletedTopicArtifacts: "Purge deleted artifacts",
   submitTopicSynthesisUpdate: "Update topic synthesis",
   resolveTopicPaperDigest: "Open paper digest",
-  syncNow: "Sync now",
   syncWebDavNow: "WebDAV sync now",
-  pauseGitSync: "Pause sync",
-  resumeGitSync: "Resume sync",
-  retryGitSync: "Retry sync",
-  resolveGitSyncConflict: "Resolve sync conflict",
   pauseWebDavSync: "Pause WebDAV sync",
   resumeWebDavSync: "Resume WebDAV sync",
   retryWebDavSync: "Retry WebDAV sync",
   resolveWebDavSyncConflict: "Resolve WebDAV conflict",
+  retrievalSaveSettings: "Save retrieval settings",
+  retrievalTestConnection: "Test retrieval connection",
+  retrievalBuildIndex: "Build retrieval index",
+  retrievalRebuildIndex: "Rebuild retrieval index",
+  retrievalUpdateIndex: "Update retrieval index",
+  retrievalCancelIndex: "Cancel retrieval index",
+  retrievalRetryIndex: "Retry retrieval index",
+  retrievalContinueIndex: "Continue retrieval index",
+  retrievalCleanupIndex: "Clean up retrieval index",
+  retrievalRecommendSimilar: "Find similar papers",
+  retrievalSemanticSearch: "Search indexed content",
+  retrievalBrowseIndex: "Browse indexed sources",
+  retrievalReadFragments: "Read indexed fragments",
 };
 
 function cleanString(value: unknown) {
@@ -1302,12 +805,21 @@ export function getSynthesisUiOperationKey(
       return `${command}:${keyPart(args.tag || (Array.isArray(args.tags) ? args.tags.join("_") : ""))}`;
     case "submitTopicSynthesisUpdate":
       return `${command}:${keyPart(args.topicId)}:${keyPart(args.language, "auto")}`;
+    case "runSynthesizeTopic":
+      return args.plannedTopicId
+        ? `${command}:${keyPart(args.plannedTopicId)}`
+        : command;
     case "openTopicArtifact":
     case "exportTopicSynthesisReport":
     case "exportTopicDetailHtml":
+    case "exportTopicSlidesHtml":
     case "deleteTopicArtifact":
     case "resolveTopicPaperDigest":
       return `${command}:${keyPart(args.topicId)}`;
+    case "retrievalTestConnection":
+      return `${command}:${keyPart(args.connectionId)}`;
+    case "retrievalRecommendSimilar":
+      return `${command}:${keyPart(args.paperRef)}`;
     default:
       return command;
   }
@@ -1335,6 +847,7 @@ function normalizeTab(value: unknown): SynthesisUiTab {
     tab === "overview" ||
     tab === "artifacts" ||
     tab === "registry" ||
+    tab === "retrieval" ||
     tab === "reviews" ||
     tab === "tags" ||
     tab === "concepts" ||
@@ -1612,9 +1125,9 @@ function normalizeSyncStatus(value: unknown): SynthesisUiSyncStatus["status"] {
   return "ready";
 }
 
-function normalizeGitSyncQueueState(
+function normalizeDurableSyncQueueState(
   value: unknown,
-): SynthesisUiGitSyncQueueState {
+): SynthesisUiDurableSyncQueueState {
   const state = cleanString(value);
   if (
     state === "queued" ||
@@ -1629,7 +1142,9 @@ function normalizeGitSyncQueueState(
   return "idle";
 }
 
-function normalizeGitSyncStatus(value: unknown): SynthesisUiGitSyncStatus {
+function normalizeDurableSyncStatus(
+  value: unknown,
+): SynthesisUiDurableSyncStatus {
   const input =
     value && typeof value === "object"
       ? (value as Record<string, unknown>)
@@ -1649,32 +1164,17 @@ function normalizeGitSyncStatus(value: unknown): SynthesisUiGitSyncStatus {
     input.connection_test && typeof input.connection_test === "object"
       ? (input.connection_test as Record<string, unknown>)
       : undefined;
-  const remoteBranchState = cleanString(connectionTest?.remote_branch_state);
   return {
-    queue_state: normalizeGitSyncQueueState(input.queue_state),
+    queue_state: normalizeDurableSyncQueueState(input.queue_state),
     paused: Boolean(input.paused),
     adapter_configured: Boolean(input.adapter_configured),
     config_status: cleanString(input.config_status) || undefined,
-    remote_url: cleanString(input.remote_url) || undefined,
     base_url: cleanString(input.base_url) || undefined,
     remote_path: cleanString(input.remote_path) || undefined,
-    branch: cleanString(input.branch) || undefined,
-    worktree_path: cleanString(input.worktree_path) || undefined,
-    token_masked: cleanString(input.token_masked) || undefined,
-    token_updated_at: cleanString(input.token_updated_at) || undefined,
     connection_test: connectionTest
       ? {
           ok: Boolean(connectionTest.ok),
           tested_at: cleanString(connectionTest.tested_at) || undefined,
-          remote_branch_state:
-            remoteBranchState === "exists" ||
-            remoteBranchState === "missing_initializable" ||
-            remoteBranchState === "unknown"
-              ? (remoteBranchState as
-                  | "exists"
-                  | "missing_initializable"
-                  | "unknown")
-              : undefined,
           diagnostics: normalizeSyncDiagnostics(connectionTest.diagnostics),
         }
       : undefined,
@@ -1894,7 +1394,7 @@ function deriveUpdateIntent(row: {
       topicId: row.id,
       language,
       updateScope: "discovery",
-      updateMode: "update_patch",
+      updateMode: "update_full",
       updateReason: "discovery_candidates",
       actionLabel: "Update",
       changedSections: [],
@@ -2060,6 +1560,13 @@ function normalizeRegistryRows(rows: SynthesisUiRegistryRow[] | undefined) {
         title: cleanString(row.title) || cleanString(row.paper_ref),
         year: cleanString(row.year) || undefined,
         artifactCoverage: normalizeCoverage(row.artifactCoverage),
+        ratingScore:
+          typeof row.ratingScore === "number" &&
+          Number.isFinite(row.ratingScore) &&
+          row.ratingScore >= 0 &&
+          row.ratingScore <= 100
+            ? row.ratingScore
+            : undefined,
         missing_artifacts: missing,
         index_scope: indexScope as "library" | "referenced",
         literature_item_id: cleanString(row.literature_item_id) || undefined,
@@ -2529,17 +2036,12 @@ function normalizeTagRows(
     );
 }
 
-function normalizeNumberList(value: unknown) {
-  if (!Array.isArray(value)) {
-    return [] as number[];
+function normalizeStableItemRefs(value: unknown) {
+  try {
+    return rebuildSynthesisHostItemRefs(value, "staged.parent_bindings");
+  } catch {
+    return [];
   }
-  return Array.from(
-    new Set(
-      value
-        .map((entry) => Math.trunc(Number(entry)))
-        .filter((entry) => Number.isFinite(entry) && entry > 0),
-    ),
-  ).sort((left, right) => left - right);
 }
 
 function normalizeStagedTagRows(
@@ -2549,7 +2051,7 @@ function normalizeStagedTagRows(
     .map((row) => {
       const tag = cleanString(row.tag);
       const facet = cleanString(row.facet) || tag.split(":")[0] || "unknown";
-      const parentBindings = normalizeNumberList(row.parent_bindings);
+      const parentBindings = normalizeStableItemRefs(row.parent_bindings);
       return {
         tag,
         facet,
@@ -2675,6 +2177,13 @@ function normalizeTopicGraphNodes(
             : ("normal" as SynthesisUiTopicGraphNode["level"]),
         paper_count: Math.max(0, Math.floor(cleanNumber(node.paper_count, 0))),
         last_synthesis_at: cleanString(node.last_synthesis_at) || undefined,
+        updated_at: cleanString(node.updated_at) || undefined,
+        planning: node.planning
+          ? {
+              lifecycle: node.planning.lifecycle,
+              revision: node.planning.revision,
+            }
+          : undefined,
         relation_statuses: normalizeStringList(node.relation_statuses).filter(
           (entry): entry is SynthesisUiTopicGraphEdgeStatus =>
             ["suggested", "confirmed", "rejected", "stale", "deleted"].includes(
@@ -3098,9 +2607,15 @@ function normalizeConceptReviewStatus(
 function normalizeConceptReviewReason(
   value: unknown,
 ): SynthesisUiConceptReviewItem["reason"] {
-  return cleanString(value) === "ambiguous_concept_match"
-    ? "ambiguous_concept_match"
-    : "low_confidence_concept";
+  const reason = cleanString(value);
+  if (
+    reason === "ambiguous_concept_match" ||
+    reason === "alias_conflict" ||
+    reason === "alias_equivalence_audit"
+  ) {
+    return reason;
+  }
+  return "low_confidence_concept";
 }
 
 function normalizeConceptReviewItems(
@@ -3109,24 +2624,50 @@ function normalizeConceptReviewItems(
     | undefined,
 ) {
   return [...(rows || [])]
-    .map((row) => ({
-      review_id: cleanString(row.review_id),
-      status: normalizeConceptReviewStatus(row.status),
-      reason: normalizeConceptReviewReason(row.reason),
-      topic_id: cleanString(row.topic_id),
-      label: cleanString(row.label) || cleanString(row.review_id),
-      short_definition: cleanString((row as any).short_definition) || undefined,
-      definition: cleanString((row as any).definition) || undefined,
-      concept_type: cleanString((row as any).concept_type) || undefined,
-      domain: cleanString((row as any).domain) || undefined,
-      topic_relevance: (row as any).topic_relevance,
-      evidence: (row as any).evidence,
-      diagnostics: Array.isArray((row as any).diagnostics)
-        ? (row as any).diagnostics
-        : [],
-      confidence: normalizeConceptConfidence(row.confidence),
-      candidate_concept_ids: normalizeStringList(row.candidate_concept_ids),
-    }))
+    .map((row) => {
+      const proposal =
+        (row as any).proposal && typeof (row as any).proposal === "object"
+          ? (row as any).proposal
+          : {};
+      const auditAlias = (row as any).audit_alias || proposal.audit_alias;
+      return {
+        review_id: cleanString(row.review_id),
+        status: normalizeConceptReviewStatus(row.status),
+        reason: normalizeConceptReviewReason(row.reason),
+        topic_id: cleanString(row.topic_id),
+        label: cleanString(row.label) || cleanString(row.review_id),
+        short_definition:
+          cleanString(
+            (row as any).short_definition || proposal.short_definition,
+          ) || undefined,
+        definition:
+          cleanString((row as any).definition || proposal.definition) ||
+          undefined,
+        concept_type:
+          cleanString((row as any).concept_type || proposal.concept_type) ||
+          undefined,
+        domain:
+          cleanString((row as any).domain || proposal.domain) || undefined,
+        topic_relevance:
+          (row as any).topic_relevance || proposal.topic_relevance,
+        evidence: (row as any).evidence || proposal.evidence,
+        diagnostics: Array.isArray((row as any).diagnostics)
+          ? (row as any).diagnostics
+          : [],
+        confidence: normalizeConceptConfidence(row.confidence),
+        candidate_concept_ids: normalizeStringList(row.candidate_concept_ids),
+        audit_alias:
+          auditAlias && typeof auditAlias === "object"
+            ? {
+                alias_id: cleanString(auditAlias.alias_id),
+                alias: cleanString(auditAlias.alias),
+                normalized: cleanString(auditAlias.normalized),
+                concept_id: cleanString(auditAlias.concept_id),
+                sense_id: cleanString(auditAlias.sense_id) || undefined,
+              }
+            : undefined,
+      };
+    })
     .filter((row) => row.review_id)
     .sort(
       (left, right) =>
@@ -3177,11 +2718,20 @@ function normalizeGraphNodes(nodes: SynthesisUiGraphNode[] | undefined) {
   return [...(nodes || [])]
     .map((node) => {
       const rawKind = cleanString((node as Record<string, unknown>).kind);
-      const kind =
-        rawKind === "external_reference"
-          ? ("external_reference" as const)
+      const kind: SynthesisUiGraphNode["kind"] =
+        rawKind === "external_reference" || rawKind === "unresolved_reference"
+          ? rawKind
           : ("library_paper" as const);
       const metrics = normalizeGraphNodeMetrics(node.metrics);
+      const externalDegree =
+        typeof node.external_degree === "number"
+          ? Math.max(0, Math.floor(node.external_degree))
+          : undefined;
+      const hoverOnly =
+        node.visibility === "hover_only" ||
+        (kind !== "library_paper" &&
+          externalDegree !== undefined &&
+          externalDegree <= 1);
       return {
         id: cleanString(node.id),
         label: cleanString(node.label) || cleanString(node.id),
@@ -3193,17 +2743,12 @@ function normalizeGraphNodes(nodes: SynthesisUiGraphNode[] | undefined) {
         x: typeof node.x === "number" ? node.x : undefined,
         y: typeof node.y === "number" ? node.y : undefined,
         low_signal: Boolean(node.low_signal),
-        external_degree:
-          typeof node.external_degree === "number"
-            ? Math.max(0, Math.floor(node.external_degree))
-            : undefined,
-        visibility:
-          node.visibility === "hover_only"
-            ? ("hover_only" as const)
-            : ("default" as const),
-        display_tier:
-          node.display_tier === "shared_external" ||
-          node.display_tier === "single_external"
+        external_degree: externalDegree,
+        visibility: hoverOnly ? ("hover_only" as const) : ("default" as const),
+        display_tier: hoverOnly
+          ? ("single_external" as const)
+          : node.display_tier === "shared_external" ||
+              node.display_tier === "single_external"
             ? node.display_tier
             : kind === "library_paper"
               ? ("library" as const)
@@ -3217,6 +2762,47 @@ function normalizeGraphNodes(nodes: SynthesisUiGraphNode[] | undefined) {
         left.label.localeCompare(right.label) ||
         left.id.localeCompare(right.id),
     );
+}
+
+function normalizeGraphWindow(
+  page: Record<string, unknown> | undefined,
+  loadedNodes: number,
+  loadedEdges: number,
+): SynthesisUiGraphWindow {
+  const status = cleanString(page?.windowStatus);
+  const hasMore = Boolean(page?.hasMore);
+  return {
+    nextCursor: cleanString(page?.nextCursor) || undefined,
+    hasMore,
+    totalNodes: Math.max(
+      0,
+      Math.floor(cleanNumber(page?.totalNodes, loadedNodes)),
+    ),
+    totalEdges: Math.max(
+      0,
+      Math.floor(cleanNumber(page?.totalEdges, loadedEdges)),
+    ),
+    totalHoverNodes: Math.max(
+      0,
+      Math.floor(cleanNumber(page?.totalHoverNodes, 0)),
+    ),
+    totalHoverEdges: Math.max(
+      0,
+      Math.floor(cleanNumber(page?.totalHoverEdges, 0)),
+    ),
+    loadedNodes,
+    loadedEdges,
+    querySignature: cleanString(page?.querySignature),
+    status:
+      status === "paused" || status === "failed" || status === "complete"
+        ? status
+        : hasMore
+          ? "loading"
+          : "complete",
+    roleOptions: normalizeStringList(
+      Array.isArray(page?.roleOptions) ? page.roleOptions : [],
+    ),
+  };
 }
 
 function normalizeGraphNodeMetrics(
@@ -3361,7 +2947,11 @@ export function createDefaultSynthesisUiState(): SynthesisUiState {
       topicId: "all",
       layoutAlgorithm: "force",
       neighborhoodDepth: 1,
-      nodeKinds: ["library_paper", "external_reference"],
+      nodeKinds: [
+        "library_paper",
+        "external_reference",
+        "unresolved_reference",
+      ],
       showLowSignalReferences: false,
     },
     reader: {
@@ -3392,6 +2982,7 @@ export function mergeSynthesisUiSnapshotInput(
       "storage",
       "preferences",
       "sync",
+      "retrieval",
       "deletedArtifacts",
       "registry",
       "reviews",
@@ -3424,47 +3015,7 @@ function filterArtifacts(
   rows: SynthesisUiArtifactRow[],
   filters: SynthesisUiState["artifacts"],
 ) {
-  const filtered = rows.filter((row) => {
-    if (
-      !includesText(
-        `${row.title} ${row.id} ${row.definition || ""}`,
-        filters.search,
-      )
-    ) {
-      return false;
-    }
-    if (
-      filters.sourceMaterials !== "all" &&
-      row.source_materials_status !== filters.sourceMaterials
-    ) {
-      return false;
-    }
-    if (filters.freshness !== "all" && row.freshness !== filters.freshness) {
-      return false;
-    }
-    return true;
-  });
-  return filtered.sort((left, right) => {
-    if (filters.sort === "paper_count") {
-      return (
-        (right.paper_count || 0) - (left.paper_count || 0) ||
-        left.title.localeCompare(right.title) ||
-        left.id.localeCompare(right.id)
-      );
-    }
-    if (filters.sort === "updated_at") {
-      return (
-        String(right.updated_at || "").localeCompare(
-          String(left.updated_at || ""),
-        ) ||
-        left.title.localeCompare(right.title) ||
-        left.id.localeCompare(right.id)
-      );
-    }
-    return (
-      left.title.localeCompare(right.title) || left.id.localeCompare(right.id)
-    );
-  });
+  return filterSynthesisTopicRows(rows, filters);
 }
 
 function filterRegistry(
@@ -3573,59 +3124,18 @@ function filterGraph(
   filters: SynthesisUiState["graph"],
   topicScopes: SynthesisUiGraphTopicScope[] = [],
 ) {
-  const selectedScope =
-    filters.topicId === "all"
-      ? undefined
-      : topicScopes.find((scope) => scope.topicId === filters.topicId);
-  const isTopicScoped = filters.topicId !== "all";
-  const topicSourceIds = new Set(selectedScope?.nodeIds || []);
-  const topicScopedNodeIds = new Set(topicSourceIds);
-  if (isTopicScoped) {
-    edges.forEach((edge) => {
-      if (topicSourceIds.has(edge.source)) {
-        topicScopedNodeIds.add(edge.source);
-        topicScopedNodeIds.add(edge.target);
-      }
-      if (topicSourceIds.has(edge.target)) {
-        topicScopedNodeIds.add(edge.source);
-        topicScopedNodeIds.add(edge.target);
-      }
-    });
-  }
-  const matchesNodeBaseFilters = (node: SynthesisUiGraphNode) =>
-    filters.nodeKinds.includes(node.kind) &&
-    (filters.showLowSignalReferences || !node.low_signal) &&
-    (!isTopicScoped || topicScopedNodeIds.has(node.id));
-  const visibleNodes = nodes.filter((node) => {
-    if (!matchesNodeBaseFilters(node)) {
-      return false;
-    }
-    if (node.visibility === "hover_only") {
-      return false;
-    }
-    return true;
+  const projection = projectCitationGraphVisibility({
+    nodes,
+    edges,
+    filters,
+    topicScopes,
   });
-  const visibleNodeIds = new Set(visibleNodes.map((node) => node.id));
-  const visibleEdges = edges.filter((edge) => {
-    if (edge.visibility === "hover_only") {
-      return false;
-    }
-    if (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target)) {
-      return false;
-    }
-    if (
-      isTopicScoped &&
-      !topicSourceIds.has(edge.source) &&
-      !topicSourceIds.has(edge.target)
-    ) {
-      return false;
-    }
-    if (filters.role !== "all" && edge.primary_role !== filters.role) {
-      return false;
-    }
-    return true;
-  });
-  return { visibleNodes, visibleEdges };
+  return {
+    visibleNodes: projection.defaultNodes,
+    visibleEdges: projection.defaultEdges,
+    hoverOnlyNodes: projection.hoverOnlyNodes,
+    hoverOnlyEdges: projection.hoverOnlyEdges,
+  };
 }
 
 function normalizeLatestUsableEntry(value: unknown) {
@@ -3715,7 +3225,7 @@ function normalizeBackgroundJobSource(
     source === "reference_sidecar_refresh" ||
     source === "citation_graph_cache_rebuild" ||
     source === "citation_graph_layout" ||
-    source === "git_sync" ||
+    source === "webdav_sync" ||
     source === "canonical_maintenance"
   ) {
     return source;
@@ -4014,12 +3524,16 @@ export function buildSynthesisUiSnapshot(
   const graphNodeById = new Map(graphNodes.map((node) => [node.id, node]));
   const graphEdgeById = new Map(graphEdges.map((edge) => [edge.id, edge]));
   const normalizedGraphNodes = Array.from(graphNodeById.values());
-  const normalizedGraphEdges = Array.from(graphEdgeById.values());
-  const hoverOnlyGraphNodes = normalizedGraphNodes.filter(
-    (node) => node.visibility === "hover_only",
+  const hoverOnlyGraphNodeIds = new Set(
+    normalizedGraphNodes
+      .filter((node) => node.visibility === "hover_only")
+      .map((node) => node.id),
   );
-  const hoverOnlyGraphEdges = normalizedGraphEdges.filter(
-    (edge) => edge.visibility === "hover_only",
+  const normalizedGraphEdges = Array.from(graphEdgeById.values()).map((edge) =>
+    hoverOnlyGraphNodeIds.has(edge.source) ||
+    hoverOnlyGraphNodeIds.has(edge.target)
+      ? { ...edge, visibility: "hover_only" as const }
+      : edge,
   );
   const deletedArtifactRows = normalizeDeletedArtifactRows(
     input.deletedArtifacts?.rows,
@@ -4053,6 +3567,9 @@ export function buildSynthesisUiSnapshot(
   return {
     libraryId: Math.max(0, Math.floor(cleanNumber(input.libraryId, 0))),
     selectedTab: normalizeTab(state.selectedTab),
+    ...(input.sidecarStatus
+      ? { sidecarStatus: { ...input.sidecarStatus } }
+      : {}),
     actions: normalizeActionStatus(input.actions),
     maintenance: {
       summary: normalizeMaintenanceSummary(input.maintenance?.summary),
@@ -4065,16 +3582,6 @@ export function buildSynthesisUiSnapshot(
         input.storage?.rootState === "missing"
           ? input.storage.rootState
           : "unbound",
-      anchorState:
-        input.storage?.anchorState === "ready" ||
-        input.storage?.anchorState === "degraded"
-          ? input.storage.anchorState
-          : "missing",
-      mirrorState:
-        input.storage?.mirrorState === "ready" ||
-        input.storage?.mirrorState === "degraded"
-          ? input.storage.mirrorState
-          : "missing",
     },
     preferences: {
       sourceWatchEnabled: Boolean(input.preferences?.sourceWatchEnabled),
@@ -4096,9 +3603,12 @@ export function buildSynthesisUiSnapshot(
       diagnostics: normalizeSyncDiagnostics(input.sync?.diagnostics),
       allowedActions: normalizeStringList(input.sync?.allowedActions),
       requiresConfirmation: Boolean(input.sync?.requiresConfirmation),
-      git: normalizeGitSyncStatus(input.sync?.git),
-      webdav: normalizeGitSyncStatus(input.sync?.webdav),
+      webdav: normalizeDurableSyncStatus(input.sync?.webdav),
     },
+    ...(input.retrieval ? { retrieval: { ...input.retrieval } } : {}),
+    ...(input.retrievalExplorer && state.selectedTab === "retrieval"
+      ? { retrievalExplorer: input.retrievalExplorer }
+      : {}),
     conflicts: {
       candidates: normalizeConflictCandidates(input.conflicts),
     },
@@ -4113,8 +3623,11 @@ export function buildSynthesisUiSnapshot(
     },
     registry: {
       filters: { ...state.registry },
+      window: input.registry?.window,
       rows: registryRows,
-      visibleRows: filterRegistry(registryRows, state.registry),
+      visibleRows: input.registry?.window
+        ? registryRows
+        : filterRegistry(registryRows, state.registry),
       cleanupProposals,
       matchProposals,
       matchTargetCandidates,
@@ -4259,17 +3772,23 @@ export function buildSynthesisUiSnapshot(
             ),
       nodes: normalizedGraphNodes,
       edges: normalizedGraphEdges,
-      hoverOnlyNodes: hoverOnlyGraphNodes,
-      hoverOnlyEdges: hoverOnlyGraphEdges,
+      hoverOnlyNodes: filteredGraph.hoverOnlyNodes,
+      hoverOnlyEdges: filteredGraph.hoverOnlyEdges,
       diagnostics:
         input.graph?.diagnostics && typeof input.graph.diagnostics === "object"
           ? { ...input.graph.diagnostics }
           : {},
+      window: normalizeGraphWindow(
+        input.graph?.page,
+        normalizedGraphNodes.length,
+        normalizedGraphEdges.length,
+      ),
       visibleNodes: filteredGraph.visibleNodes,
       visibleEdges: filteredGraph.visibleEdges,
     },
     reader: {
       topicId: cleanString(state.reader.topicId),
+      ...(state.reader.section && { section: state.reader.section }),
       previousTab: normalizeNonReaderTab(state.reader.previousTab),
     },
     hostCommands: [...HOST_COMMANDS],
@@ -4352,6 +3871,7 @@ export function applySynthesisUiAction(
       return { handled: false, state: next, reason: "invalid_payload" };
     }
     next.reader.topicId = topicId;
+    next.reader.section = cleanString(payload.section).slice(0, 128);
     next.reader.previousTab =
       "previousTab" in payload
         ? normalizeNonReaderTab(payload.previousTab)
@@ -4432,8 +3952,9 @@ export function applySynthesisUiAction(
             : "all";
       }
       if ("selectedCanonicalRowId" in filters) {
-        next.registry.selectedCanonicalRowId =
-          cleanString(filters.selectedCanonicalRowId) || undefined;
+        const rowId = cleanString(filters.selectedCanonicalRowId);
+        if (rowId) next.registry.selectedCanonicalRowId = rowId;
+        else delete next.registry.selectedCanonicalRowId;
       }
       if ("scope" in filters) {
         next.registry.scope = normalizeRegistryScopeFilter(filters.scope);
@@ -4560,8 +4081,9 @@ export function applySynthesisUiAction(
         next.topicGraph.mode = normalizeTopicGraphMode(filters.mode);
       }
       if ("selectedTopicId" in filters) {
-        next.topicGraph.selectedTopicId =
-          cleanString(filters.selectedTopicId) || undefined;
+        const topicId = cleanString(filters.selectedTopicId);
+        if (topicId) next.topicGraph.selectedTopicId = topicId;
+        else delete next.topicGraph.selectedTopicId;
       }
     }
     if (payload.concepts && typeof payload.concepts === "object") {
@@ -4586,8 +4108,9 @@ export function applySynthesisUiAction(
         next.concepts.overlayEnabled = Boolean(filters.overlayEnabled);
       }
       if ("selectedConceptId" in filters) {
-        next.concepts.selectedConceptId =
-          cleanString(filters.selectedConceptId) || undefined;
+        const conceptId = cleanString(filters.selectedConceptId);
+        if (conceptId) next.concepts.selectedConceptId = conceptId;
+        else delete next.concepts.selectedConceptId;
       }
       if (
         "reviewMergeTargets" in filters &&
@@ -4611,7 +4134,7 @@ export function applySynthesisUiAction(
       }
       if ("topicId" in filters) {
         next.graph.topicId = cleanString(filters.topicId) || "all";
-        next.graph.selectedElement = undefined;
+        delete next.graph.selectedElement;
       }
     }
     return { handled: true, state: next };
@@ -4621,7 +4144,8 @@ export function applySynthesisUiAction(
     const tag = cleanString(payload.tag);
     next.selectedTab = "tags";
     next.reader.previousTab = "tags";
-    next.tags.selectedTag = tag || undefined;
+    if (tag) next.tags.selectedTag = tag;
+    else delete next.tags.selectedTag;
     return { handled: true, state: next };
   }
 
@@ -4633,8 +4157,9 @@ export function applySynthesisUiAction(
       next.topicGraph.search = cleanString(payload.search);
     }
     if ("selectedTopicId" in payload) {
-      next.topicGraph.selectedTopicId =
-        cleanString(payload.selectedTopicId) || undefined;
+      const topicId = cleanString(payload.selectedTopicId);
+      if (topicId) next.topicGraph.selectedTopicId = topicId;
+      else delete next.topicGraph.selectedTopicId;
     }
     return { handled: true, state: next };
   }
@@ -4643,7 +4168,8 @@ export function applySynthesisUiAction(
     const conceptId = cleanString(payload.conceptId);
     next.selectedTab = "concepts";
     next.reader.previousTab = "concepts";
-    next.concepts.selectedConceptId = conceptId || undefined;
+    if (conceptId) next.concepts.selectedConceptId = conceptId;
+    else delete next.concepts.selectedConceptId;
     return { handled: true, state: next };
   }
 
@@ -4668,12 +4194,13 @@ export function applySynthesisUiAction(
     }
     if ("topicId" in payload) {
       next.graph.topicId = cleanString(payload.topicId) || "all";
-      next.graph.selectedElement = undefined;
+      delete next.graph.selectedElement;
     }
     if (Array.isArray(payload.nodeKinds)) {
       const allowed: SynthesisUiGraphNode["kind"][] = [
         "library_paper",
         "external_reference",
+        "unresolved_reference",
       ];
       const normalized = Array.from(
         new Set(
@@ -4692,9 +4219,9 @@ export function applySynthesisUiAction(
       );
     }
     if ("selectedElement" in payload) {
-      next.graph.selectedElement = normalizeSelectedElement(
-        payload.selectedElement,
-      );
+      const selectedElement = normalizeSelectedElement(payload.selectedElement);
+      if (selectedElement) next.graph.selectedElement = selectedElement;
+      else delete next.graph.selectedElement;
     }
     if ("neighborhoodDepth" in payload) {
       next.graph.neighborhoodDepth = Math.max(

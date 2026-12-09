@@ -2,10 +2,10 @@
 
 ## 用途
 
-与 AI 进行多轮对话，深入理解文献内容。支持基于文献上下文的自由问答，对话结束后自动生成结构化的学习笔记。
+围绕论文提问，也可以请 Agent 把想复习的内容整理成学习笔记。
 
-:::tip 不用担心幻觉问题
-AI 的回答必须经过**验证门禁**。有疑问的答案会被显式提醒，你可以放心地与 AI 讨论论文细节。
+:::tip 查看证据依据
+回答会对照来源证据核验。引用和不确定性标记便于你查看依据并判断可信度。
 :::
 
 ## 适用场景
@@ -21,20 +21,21 @@ AI 的回答必须经过**验证门禁**。有疑问的答案会被显式提醒�
 | 输入单元 | 附件（attachment） |
 | 接受类型 | `text/markdown`、`text/x-markdown`、`text/plain`、`application/pdf` |
 | 每父条目限制 | 最多 1 个附件 |
+| 来源选择 | 同时选中父条目与附件时以父条目为准。优先 Markdown；同类文件按 `createdAt` 最早、文件名稳定排序。多个 Markdown 中，与最早 PDF basename 相同者优先，否则取最早 Markdown；无 Markdown 时取最早 PDF。每个父条目只处理一个来源。 |
 
 ### 触发方式
 
-- 直接选中一个 PDF 或 Markdown 附件
-- 选中父条目，插件自动展开其第一个符合条件的附件
+- 需要指定确切来源时，直接选中一个 PDF 或 Markdown 附件
+- 选中父条目时按上述规则确定来源；每个父条目只处理一个附件
 
 ## 运行过程
 
 ```
 1. 构建请求
-   └── 上传源文件到 Skill-Runner
+   └── 上传源文件到所选的 Skill-Runner 或 ACP 后端
        └── 调用 skill_id: "literature-explainer"
 
-2. Skill-Runner 处理
+2. 后端处理
    └── 启动 interactive 模式
        └── 打开 Dashboard 聊天面板
 
@@ -43,8 +44,7 @@ AI 的回答必须经过**验证门禁**。有疑问的答案会被显式提醒�
        └── 可发送消息、查看回复
 
 4. 结束对话
-   └── 用户手动关闭或取消
-       └── 生成对话结果
+   └── 准备结束时，告诉 Agent 可以结束对话。
 ```
 
 ### 交互流程
@@ -52,8 +52,8 @@ AI 的回答必须经过**验证门禁**。有疑问的答案会被显式提醒�
 1. Workflow 启动后，Task Dashboard 会自动打开聊天面板
 2. 在聊天输入框中输入问题或指令
 3. AI 回复会实时显示在面板中
-4. 对话可以持续进行，直到用户选择结束
-5. 关闭面板时触发结果处理
+4. 需要保留学习笔记时，在对话中提出。
+5. 准备结束时，告诉 Agent 可以结束对话。
 
 ## 预估耗时
 
@@ -65,11 +65,10 @@ AI 的回答必须经过**验证门禁**。有疑问的答案会被显式提醒�
 
 ## 运行产物
 
-执行完成后，在父条目下创建 **1 个学习笔记（Conversation Note）**：
+任务完成并返回学习笔记后，Zotero 会在父条目下新建一份笔记。
 
 - 类型：`data-zs-note-kind="conversation"`
 - 内容：问答历史记录（HTML 格式），可作为学习笔记保留
-- 更新策略：每次执行会创建新的对话 note（而非覆盖）
 
 ![文献解释器学习笔记](/img/docs/workflows/literature-explainer_note.png)
 
@@ -83,9 +82,8 @@ AI 的回答必须经过**验证门禁**。有疑问的答案会被显式提醒�
 
 ## 依赖
 
-- **后端**：Skill-Runner 服务
-- **Backend 配置**：在 Backend Manager 中配置 Skill-Runner 类型的后端
-- **Skill**：Skill-Runner 端需部署 `literature-explainer` skill
+- **后端**：Skill-Runner 或 ACP，在 workflow 运行设置中选择
+- **Skill**：所选后端需可用 `literature-explainer` skill
 
 ## 相关工作流
 

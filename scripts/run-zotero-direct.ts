@@ -17,12 +17,28 @@
  *  npx tsx scripts/run-zotero-direct.ts --build   # build + launch
  */
 import { config as loadEnv } from "dotenv";
-import { existsSync, readFileSync, writeFileSync } from "fs";
-import { dirname, resolve, join } from "path";
-import { spawn, execSync } from "child_process";
+import {
+  existsSync,
+  readFileSync,
+  watchFile,
+  unwatchFile,
+  writeFileSync,
+} from "fs";
+import { basename, dirname, resolve, join } from "path";
+import { spawn, execFileSync, execSync } from "child_process";
+import { createHash } from "crypto";
 import * as net from "net";
 import { tmpdir } from "os";
 import { fileURLToPath } from "url";
+import {
+  resolveNativeCrashPrivateRoot,
+  stagePrivateZoteroCrashFixture,
+  startZoteroNativeCrashCapture,
+  terminateWindowsZoteroHostProcess,
+  waitForWindowsZoteroHostExit,
+  waitForWindowsZoteroHostProcess,
+  type ZoteroNativeCrashCapture,
+} from "./zotero-native-crash-capture";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = dirname(SCRIPT_PATH);
@@ -35,6 +51,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SCRIPT_PATH) {
 
 const SHOULD_BUILD =
   process.argv.includes("--build") || process.argv.includes("-b");
+const CAPTURE_NATIVE_CRASH = process.argv.includes("--capture-native-crash");
 const ADDON_ID = "zotero-skills@leike0813@gmail.com";
 const ADDON_SOURCE_DIR = resolve(ROOT, ".scaffold/build/addon");
 const PREFS_PREFIX = "extensions.zotero.zotero-skills";
@@ -89,6 +106,155 @@ export function buildZoteroLaunchEnv(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+export function resolveDirectSynthesisTarget(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+) {
+  const key = `${platform}-${arch}`;
+  const targets: Record<string, string> = {
+    "darwin-arm64": "darwin-arm64",
+    "darwin-x64": "darwin-x64",
+    "linux-arm": "linux-arm",
+    "linux-arm64": "linux-arm64",
+    "linux-x64": "linux-x64",
+    "linux-ia32": "linux-x86",
+    "win32-x64": "win32-x64",
+  };
+  const target = targets[key];
+  if (!target) {
+    throw new Error(`synthesis_sidecar_direct_target_unsupported:${key}`);
+  }
+  return target;
+}
+
+export function inspectDirectSynthesisBundle(
+  addonSourceDir = ADDON_SOURCE_DIR,
+) {
+  const target = resolveDirectSynthesisTarget();
+  const root = join(addonSourceDir, "bin", target, "synthesis-sidecar");
+  const manifestPath = join(root, "manifest.json");
+  if (!existsSync(manifestPath)) {
+    throw new Error(
+      `synthesis_sidecar_direct_manifest_missing:${manifestPath}`,
+    );
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    schema?: string;
+    target?: string;
+    implementation?: string;
+    bundleId?: string;
+    buildFingerprint?: string;
+    files?: Array<{
+      path?: string;
+      bytes?: number;
+      sha256?: string;
+      executable?: boolean;
+    }>;
+  };
+  if (
+    manifest.schema !== "synthesis-sidecar-runtime-bundle.v3" ||
+    manifest.target !== target ||
+    manifest.implementation !== "rust-native" ||
+    !manifest.bundleId ||
+    !manifest.buildFingerprint ||
+    !Array.isArray(manifest.files)
+  ) {
+    throw new Error("synthesis_sidecar_direct_manifest_invalid");
+  }
+  for (const entry of manifest.files) {
+    const relativePath = String(entry.path || "").trim();
+    if (!relativePath || relativePath.includes("..")) {
+      throw new Error("synthesis_sidecar_direct_manifest_path_invalid");
+    }
+    const path = join(root, relativePath);
+    if (!existsSync(path)) {
+      throw new Error(`synthesis_sidecar_direct_asset_missing:${relativePath}`);
+    }
+    const bytes = readFileSync(path);
+    if (bytes.byteLength !== entry.bytes) {
+      throw new Error(`synthesis_sidecar_direct_asset_size:${relativePath}`);
+    }
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (sha256 !== entry.sha256) {
+      throw new Error(`synthesis_sidecar_direct_asset_hash:${relativePath}`);
+    }
+  }
+  const executable = manifest.files.find(
+    (entry) => entry.executable === true,
+  )?.path;
+  if (!executable) {
+    throw new Error("synthesis_sidecar_direct_executable_missing");
+  }
+  return {
+    target,
+    bundleId: manifest.bundleId,
+    buildFingerprint: manifest.buildFingerprint,
+    executablePath: join(root, executable),
+  };
+}
+
+type DirectRuntimeLogEntry = {
+  id?: string;
+  ts?: string;
+  component?: string;
+  phase?: string;
+  stage?: string;
+  message?: string;
+};
+
+export function parseDirectSynthesisRuntimeLogDocument(
+  raw: string,
+  seenIds: ReadonlySet<string>,
+) {
+  let parsed: { entries?: DirectRuntimeLogEntry[] } | DirectRuntimeLogEntry[];
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ids: [], lines: [], entries: [] as DirectRuntimeLogEntry[] };
+  }
+  const entries = (
+    Array.isArray(parsed) ? parsed : parsed.entries || []
+  ).filter(
+    (entry) =>
+      entry.component === "synthesis-sidecar-lifecycle" &&
+      typeof entry.id === "string" &&
+      !seenIds.has(entry.id),
+  );
+  return {
+    ids: entries.map((entry) => entry.id!),
+    lines: entries.map((entry) =>
+      ["[synthesis-sidecar]", entry.ts, entry.phase, entry.stage, entry.message]
+        .filter(Boolean)
+        .join(" "),
+    ),
+    entries,
+  };
+}
+
+function watchDirectSynthesisRuntimeLogs(runtimeRoot: string) {
+  const path = join(runtimeRoot, "runtime", "logs", "runtime-logs.json");
+  const seenIds = new Set<string>();
+  if (existsSync(path)) {
+    parseDirectSynthesisRuntimeLogDocument(
+      readFileSync(path, "utf8"),
+      seenIds,
+    ).ids.forEach((id) => seenIds.add(id));
+  }
+  const emit = () => {
+    if (!existsSync(path)) {
+      return;
+    }
+    const result = parseDirectSynthesisRuntimeLogDocument(
+      readFileSync(path, "utf8"),
+      seenIds,
+    );
+    result.ids.forEach((id) => seenIds.add(id));
+    result.lines.forEach((line) => console.log(line));
+  };
+  watchFile(path, { interval: 500 }, emit);
+  return () => unwatchFile(path, emit);
+}
+
 function runBuild(): void {
   console.log("[build] Building plugin …");
   execSync("npx zotero-plugin build", {
@@ -96,6 +262,55 @@ function runBuild(): void {
     stdio: "inherit",
     env: process.env,
   });
+  stageDirectSynthesisBundle();
+}
+
+export function stageDirectSynthesisBundle(addonSourceDir = ADDON_SOURCE_DIR) {
+  const target = resolveDirectSynthesisTarget();
+  console.log(`[build] Building local Synthesis sidecar for ${target} …`);
+  execFileSync(
+    "cargo",
+    [
+      "+nightly-2026-07-25",
+      "build",
+      "--workspace",
+      "--locked",
+      "--manifest-path",
+      "rust/synthesis-sidecar/Cargo.toml",
+    ],
+    {
+      cwd: ROOT,
+      stdio: "inherit",
+      env: process.env,
+    },
+  );
+  const executable =
+    process.platform === "win32"
+      ? "synthesis-sidecar.exe"
+      : "synthesis-sidecar";
+  const rustSidecar = resolve(
+    ROOT,
+    "rust/synthesis-sidecar/target/debug",
+    executable,
+  );
+  const output = resolve(addonSourceDir, "bin", target, "synthesis-sidecar");
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "scripts/synthesis/package-synthesis-sidecar-runtime.ts",
+      `--target=${target}`,
+      `--rust-sidecar=${rustSidecar}`,
+      `--output=${output}`,
+      `--created-at=${new Date().toISOString()}`,
+    ],
+    {
+      cwd: ROOT,
+      stdio: "inherit",
+      env: process.env,
+    },
+  );
 }
 
 function encodePrefValue(value: string | number | boolean) {
@@ -126,7 +341,10 @@ export function patchRuntimeRootPref(
   writeFileSync(prefsPath, lines.join("\n") + "\n", "utf-8");
 }
 
-function patchPrefsJs(profile: string): void {
+function patchPrefsJs(
+  profile: string,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
   const prefsPath = join(profile, "prefs.js");
 
   const requiredPrefs: Record<string, string | number | boolean> = {
@@ -150,7 +368,7 @@ function patchPrefsJs(profile: string): void {
     "browser.link.open_newwindow": 3,
     "extensions.zotero.firstRun.skipFirefoxProfileAccessCheck": true,
     "extensions.zotero.firstRunGuidance": false,
-    [`${PREFS_PREFIX}.runtimeRoot`]: resolveDirectRuntimeRoot(process.env),
+    [`${PREFS_PREFIX}.runtimeRoot`]: resolveDirectRuntimeRoot(env),
   };
   const prefsToRemove = [
     "extensions.lastAppBuildId",
@@ -350,18 +568,26 @@ async function installTemporaryAddon(port: number): Promise<void> {
   client.disconnect();
 }
 
-async function launchZotero(): Promise<{
+async function launchZotero(
+  options: {
+    profile?: string;
+    dataDir?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {},
+): Promise<{
   port: number;
   proc: ReturnType<typeof spawn>;
+  bin: string;
+  profile: string;
 }> {
   const port = await findFreeTcpPort();
   const bin = getZoteroBinary();
-  const profile = getProfilePath();
-  const dataDir = getDataDir();
+  const profile = options.profile || getProfilePath();
+  const dataDir = options.dataDir || getDataDir();
 
   const args = [
     "--purgecaches",
-    "no-remote",
+    "-no-remote",
     "-profile",
     profile,
     "--jsdebugger",
@@ -379,20 +605,20 @@ async function launchZotero(): Promise<{
     stdio: ["ignore", "pipe", "pipe"],
     detached: false,
     windowsHide: true,
-    env: buildZoteroLaunchEnv(process.env),
+    env: buildZoteroLaunchEnv(options.env || process.env),
   });
 
   proc.on("error", (err) => {
     console.error(`[error] Failed to launch Zotero: ${err.message}`);
     process.exit(1);
   });
-  proc.stdout?.on("data", () => undefined);
-  proc.stderr?.on("data", () => undefined);
+  proc.stdout?.on("data", (chunk: Buffer) => process.stdout.write(chunk));
+  proc.stderr?.on("data", (chunk: Buffer) => process.stderr.write(chunk));
 
   console.log(
     `[done] Zotero started (PID ${proc.pid}), debugger on port ${port}`,
   );
-  return { port, proc };
+  return { port, proc, bin, profile };
 }
 
 function waitForProcessClose(proc: ReturnType<typeof spawn>) {
@@ -420,25 +646,120 @@ async function main() {
     runBuild();
   }
 
-  const profile = getProfilePath();
+  let profile = getProfilePath();
+  let dataDir = getDataDir();
+  let launchEnv = process.env;
+  let crashCapture: ZoteroNativeCrashCapture | undefined;
+  let crashFixture:
+    | Awaited<ReturnType<typeof stagePrivateZoteroCrashFixture>>
+    | undefined;
+  let crashSummaryPath = "";
   if (!existsSync(ADDON_SOURCE_DIR)) {
     throw new Error(
       `Build output not found at ${ADDON_SOURCE_DIR}. Run with --build or "npm run build" first.`,
     );
   }
 
-  patchPrefsJs(profile);
-  const { port, proc } = await launchZotero();
-  const stop = (exitCode: number) => {
-    try {
-      proc.kill();
-    } catch {
-      // ignore
+  if (CAPTURE_NATIVE_CRASH) {
+    if (process.platform !== "win32") {
+      throw new Error("native crash capture is supported only on Windows");
     }
+    if (!dataDir) {
+      throw new Error(
+        "ZOTERO_PLUGIN_DATA_DIR is required for native crash capture",
+      );
+    }
+    crashFixture = await stagePrivateZoteroCrashFixture({
+      profileSource: profile,
+      dataSource: dataDir,
+      privateRoot: resolveNativeCrashPrivateRoot(process.env),
+      workspaceRoot: ROOT,
+      env: process.env,
+    });
+    profile = crashFixture.profileDir;
+    dataDir = crashFixture.dataDir;
+    launchEnv = {
+      ...process.env,
+      ZOTERO_PLUGIN_PROFILE_PATH: profile,
+      ZOTERO_PLUGIN_DATA_DIR: dataDir,
+    };
+    crashSummaryPath = resolve(
+      ROOT,
+      "artifacts/test-diagnostics/native-crash",
+      basename(crashFixture.root),
+      "zotero-native-crash-summary.json",
+    );
+    try {
+      crashCapture = await startZoteroNativeCrashCapture({
+        profileDir: profile,
+        privateRoot: join(crashFixture.root, "capture"),
+        publicSummaryPath: crashSummaryPath,
+        zoteroBinaryPath: getZoteroBinary(),
+        workspaceRoot: ROOT,
+        env: launchEnv,
+      });
+      launchEnv = crashCapture.env;
+    } catch (error) {
+      await crashFixture.cleanup();
+      throw error;
+    }
+  }
+
+  patchPrefsJs(profile, launchEnv);
+  const synthesisBundle = inspectDirectSynthesisBundle();
+  console.log(
+    `[synthesis-sidecar] preflight ready target=${synthesisBundle.target} bundle=${synthesisBundle.bundleId} fingerprint=${synthesisBundle.buildFingerprint}`,
+  );
+  const stopSynthesisLogWatcher = watchDirectSynthesisRuntimeLogs(
+    resolveDirectRuntimeRoot(launchEnv),
+  );
+  const { port, proc, bin } = await launchZotero({
+    profile,
+    dataDir,
+    env: launchEnv,
+  });
+  let stopping = false;
+  let windowsHostProcessId: number | undefined;
+  const stop = async (exitCode: number) => {
+    if (stopping) return;
+    stopping = true;
+    stopSynthesisLogWatcher();
+    if (process.platform === "win32" && crashCapture) {
+      try {
+        const processId =
+          windowsHostProcessId ||
+          (
+            await waitForWindowsZoteroHostProcess({
+              installRoot: dirname(bin),
+              profileDir: profile,
+              timeoutMs: 3_000,
+            })
+          ).processId;
+        await terminateWindowsZoteroHostProcess(processId);
+        await waitForWindowsZoteroHostExit(processId, 10_000);
+      } catch {
+        process.exit(exitCode);
+        return;
+      }
+    } else {
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+    }
+    if (crashCapture) {
+      try {
+        await crashCapture.finish();
+      } catch {
+        exitCode = 1;
+      }
+    }
+    await crashFixture?.cleanup();
     process.exit(exitCode);
   };
-  process.once("SIGINT", () => stop(130));
-  process.once("SIGTERM", () => stop(143));
+  process.once("SIGINT", () => void stop(130));
+  process.once("SIGTERM", () => void stop(143));
 
   // Zotero takes a moment to boot and open the debugger server.
   // The scaffold retries up to 150 times with 1s intervals.
@@ -451,7 +772,27 @@ async function main() {
       console.log(
         "[done] Plugin loaded. Zotero is running without hot-reload; close Zotero or press Ctrl+C to stop.",
       );
-      const exitCode = await waitForProcessClose(proc);
+      let exitCode: number;
+      if (process.platform === "win32" && crashCapture) {
+        const host = await waitForWindowsZoteroHostProcess({
+          installRoot: dirname(bin),
+          profileDir: profile,
+        });
+        windowsHostProcessId = host.processId;
+        console.log(`[done] Zotero host identified (PID ${host.processId})`);
+        await waitForWindowsZoteroHostExit(host.processId);
+        exitCode = proc.exitCode || 0;
+      } else {
+        exitCode = await waitForProcessClose(proc);
+      }
+      if (crashCapture) {
+        const summary = await crashCapture.finish();
+        console.log(`[native-crash-capture] ${summary.status}`);
+        console.log(`[native-crash-summary] ${crashSummaryPath}`);
+        if (summary.status !== "no_crash_observed") exitCode = 1;
+      }
+      await crashFixture?.cleanup();
+      stopSynthesisLogWatcher();
       process.exit(exitCode);
       return;
     } catch (err) {

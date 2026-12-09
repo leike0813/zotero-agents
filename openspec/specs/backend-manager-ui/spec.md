@@ -49,7 +49,8 @@ agent-family metadata.
 #### Scenario: Preset launch options update the preview
 
 - **WHEN** the user selects an agent preset
-- **THEN** Codex and Claude Code SHALL default `use npx` to enabled
+- **THEN** Codex, Claude Code, Factory Droid, Pi ACP, Amp ACP, and Command Code
+  SHALL default `use npx` to enabled
 - **AND** other agent presets SHALL default `use npx` to disabled
 - **AND** `isolated environment` SHALL default to disabled for every preset.
 
@@ -104,6 +105,77 @@ agent-family metadata.
 - **THEN** Backend Manager SHALL append an empty editable ACP row
 - **AND** existing manual command, args, env, and validation behavior SHALL be
   preserved.
+
+#### Scenario: Expanded ACP catalog exposes confirmed launch entries
+
+- **WHEN** the user opens the ACP preset selector
+- **THEN** the 15 existing preset IDs SHALL remain available
+- **AND** the selector SHALL also offer Cursor native ACP, Kimi Code, MiniMax
+  Code, Mistral Vibe, OpenHands, DeepSeek Harness, Factory Droid, Goose, Junie,
+  Kiro CLI, Pi ACP, Amp ACP, and Oh My Pi.
+
+#### Scenario: Antigravity uses the installed Google CLI
+
+- **WHEN** the user creates a Google Antigravity preset profile
+- **THEN** the launch command SHALL be `agy` with the argument `acp`
+- **AND** Backend Manager SHALL offer neither npm launch nor managed isolation for this preset
+- **AND** the profile SHALL use the CLI's configured credentials and permissions.
+
+#### Scenario: Additional catalog entries preview their supported launch modes
+
+- **WHEN** the user selects one of the following ACP presets
+- **THEN** Backend Manager SHALL offer the launch commands in this table, with Command Code using npm by default
+
+| Preset ID | Installed command | Optional npm command |
+| --- | --- | --- |
+| `bob` | `bob acp` | `npx -y @ibm/bob@latest acp` |
+| `devin` | `devin acp` | |
+| `autohand` | `autohand --acp` | |
+| `costrict` | `cs acp` | `npx -y @costrict/cs@latest acp` |
+| `prime-agent` | `prime-agent --mode acp` | |
+| `sourcecraft-code-assistant` | `src code -- acp` | |
+| `trae-cli` | `traecli acp serve` | |
+| `command-code` | `cmdc acp` | `npx -y --package command-code@latest cmdc acp` |
+
+#### Scenario: Updated existing launch entries use current ACP arguments
+
+- **WHEN** the user creates a Gemini, Qwen, or Qoder preset profile
+- **THEN** the local commands SHALL be `gemini --acp`, `qwen --acp`, and
+  `qoder --acp`, respectively
+- **AND** Qwen SHALL NOT include the ignored `--experimental-skills` flag
+- **AND** the existing preset IDs and npm package identities SHALL be preserved.
+
+#### Scenario: MiniMax npx launch selects the ACP executable explicitly
+
+- **WHEN** the user enables npx for MiniMax Code
+- **THEN** the preview and confirmed backend SHALL use
+  `npx -y --package @minimax-ai/code@latest mcode acp`
+- **AND** managed npx caching SHALL identify `@minimax-ai/code@latest` as the
+  package, rather than `mcode`.
+
+#### Scenario: OpenHands isolation includes conversation storage
+
+- **WHEN** the user enables isolation for OpenHands
+- **THEN** `OPENHANDS_PERSISTENCE_DIR` SHALL point to the managed profile root
+- **AND** `OPENHANDS_CONVERSATIONS_DIR` SHALL point to its `conversations`
+  subdirectory
+- **AND** the normal profile SHALL NOT inject either isolation variable.
+
+#### Scenario: Preset updates preserve saved backend profiles
+
+- **GIVEN** the user has saved a backend created from a previous preset
+- **WHEN** the preset catalog is updated and Backend Manager loads that backend
+- **THEN** its saved command, arguments, environment, and ID SHALL remain intact
+- **AND** creating a new backend SHALL use the current preset metadata.
+
+#### Scenario: Documented isolation and verification have bounded scope
+
+- **WHEN** ACP preset documentation describes isolated profiles and support
+- **THEN** it SHALL identify Amp ACP isolation as adapter state relocation
+- **AND** it SHALL distinguish configuration-directory relocation from external
+  caches, keyrings, credentials, or project configuration that remain shared
+- **AND** new source-confirmed presets SHALL NOT be described as having passed
+  real-agent connection tests without such evidence.
 
 ### Requirement: Backend manager MUST open SkillRunner management through Dashboard
 
@@ -168,3 +240,25 @@ placeholder, or default timeout metadata.
 - **AND** existing auth token validation and persistence behavior SHALL be
   preserved.
 
+
+### Requirement: OpenCode presets SHALL distinguish major versions
+
+The catalog SHALL place `OpenCode ACP` first, defaulting to local `opencode2 acp` with optional `npx -y --package @opencode/cli@2 opencode2 acp`. The existing `opencode` preset SHALL be named `OpenCode ACP (Legacy)` and placed last, with npm constrained to `opencode-ai@1`. Saved profiles SHALL retain their values.
+
+#### Scenario: New OpenCode profile
+- **WHEN** the user opens the preset list
+- **THEN** v2 SHALL be first and v1 SHALL be last with explicit legacy labeling.
+
+#### Scenario: Version-specific isolation
+- **WHEN** the user enables isolated OpenCode v2
+- **THEN** configuration SHALL use its managed config directory and v2 question-denial permissions.
+
+### Requirement: OpenCode preset names SHALL identify the preferred and legacy implementations
+
+The modern preset SHALL be named `OpenCode ACP` and create profiles with base ID `acp-opencode2`, retaining npm and isolation suffixes. The legacy preset SHALL be named `OpenCode ACP (Legacy)`. Existing saved profile IDs, launch configurations and isolation directories SHALL remain unchanged.
+
+#### Scenario: Create a modern npm preset
+
+- **WHEN** the user creates the modern OpenCode preset using npm
+- **THEN** its profile ID SHALL be `acp-opencode2-npx`
+- **AND** existing OpenCode profiles SHALL retain their stored identities and configuration.

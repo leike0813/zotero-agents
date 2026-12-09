@@ -7,8 +7,8 @@ Workflows determine which Provider (executor) handles the request by declaring `
 | `kind` | Applicable Provider | Description |
 |--------|--------------------|-------------|
 | `pass-through.run.v1` | pass-through | Pure local execution, no remote backend involved |
-| `skillrunner.job.v1` | skillrunner / acp | Single-step SkillRunner skill execution |
-| `skillrunner.sequence.v1` | acp | Multi-step chained skill execution |
+| `skillrunner.job.v1` | skillrunner | Single-step SkillRunner skill execution |
+| `skillrunner.sequence.v1` | acp / skillrunner | Multi-step chained skill execution |
 | `acp.prompt.v1` | acp | Send a prompt directly to the ACP backend |
 | `acp.skill.run.v1` | acp | Submit a skill run directly to the ACP backend |
 | `generic-http.request.v1` | generic-http | Single-step HTTP API call |
@@ -75,7 +75,7 @@ Submit a single skill execution request to the Skill-Runner backend. Polls for r
 | `poll.interval_ms` | Polling interval (milliseconds) |
 | `poll.timeout_ms` | Total timeout (milliseconds) |
 
-When the workflow selects the ACP backend, `skillrunner.job.v1` automatically adapts to `acp.skill.run.v1`, so workflows declared as `skillrunner.job.v1` are also compatible with the ACP backend.
+`skillrunner.job.v1` is compatible only with the SkillRunner backend. If you need single-step skill execution through ACP, declare `provider: "acp"` with request kind `acp.skill.run.v1`.
 
 ## skillrunner.sequence.v1 — Multi-Step Skill Chaining
 
@@ -224,9 +224,27 @@ Send a single HTTP request to the Generic HTTP backend.
 
 Commonly used to call external REST APIs (e.g., MinerU PDF parsing service).
 
+For declarative requests, `request.http.timeout_ms` takes precedence over
+`execution.timeout_ms`. Hooks return this value as the top-level `timeout_ms`
+of the provider request. It covers both the HTTP request and reading the full
+response body. Omitting it leaves the request without a default deadline;
+zero expires before dispatch.
+
 ## generic-http.steps.v1 — Multi-Step HTTP Calls
 
 Execute multiple HTTP request steps in sequence.
+
+`request.poll.timeout_ms` gives each step its own budget, including reading an
+upload file, the HTTP request, response/download bytes, and polling intervals.
+The default is 600000 milliseconds (10 minutes) per step. The budget resets at
+the next step; it is not a deadline for the entire pipeline. Declarative
+requests fall back to `execution.timeout_ms` when their poll timeout is omitted
+or zero; the provider clamps a non-positive poll timeout to 1 millisecond.
+
+Timeout budgets must be finite and no greater than 2147483647 milliseconds.
+When a deadline expires, execution fails and subsequent steps do not run.
+A local timeout does not undo a write already accepted by the backend, and the
+provider does not automatically retry timed-out requests.
 
 ```json
 {
@@ -243,8 +261,10 @@ Execute multiple HTTP request steps in sequence.
 |--------------------------|----------------|--------------|
 | Perform pure local operations, no remote calls | `pass-through` | `pass-through.run.v1` |
 | Submit a single skill to Skill-Runner | `skillrunner` | `skillrunner.job.v1` |
-| Chain multiple skills in sequence | `acp` | `skillrunner.sequence.v1` |
+| Chain multiple skills in sequence | `acp` or `skillrunner` | `skillrunner.sequence.v1` |
 | Call an HTTP API | `generic-http` | `generic-http.request.v1` |
+| Start an ACP conversation | `acp` | `acp.prompt.v1` |
+| Submit a single skill to ACP backend | `acp` | `acp.skill.run.v1` |
 
 Note: `provider` is the sole field that determines which backends a workflow is compatible with. `request.kind` is only used for routing to the correct executor and does not participate in backend compatibility inference.
 

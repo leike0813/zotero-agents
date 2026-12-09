@@ -1,22 +1,22 @@
 import { appendRuntimeLog } from "../runtimeLogManager";
-import { buildSelectionContext } from "../selectionContext";
 import { emitVerboseConsole } from "../diagnosticVerbosity";
 import {
   buildWorkflowFinishMessage,
   normalizeErrorMessage,
   type WorkflowMessageFormatter,
-} from "../workflowExecuteMessage";
+} from "./workflowExecuteMessage";
 import {
   resolveWorkflowExecutionContext,
   resolveWorkflowExecutionOptionsPreview,
-} from "../workflowSettings";
+} from "../workflow/settings/workflowSettings";
 import {
   executeBuildRequests,
   planWorkflowExecutionUnits,
 } from "../../workflows/runtime";
 import { summarizeWorkflowExecutionError } from "../../workflows/errorMeta";
 import type { LoadedWorkflow } from "../../workflows/types";
-import type { WorkflowExecutionOptions } from "../workflowSettingsDomain";
+import type { WorkflowRuntimeContext } from "../../workflows/types";
+import type { WorkflowExecutionOptions } from "../workflow/settings/workflowSettingsDomain";
 import type {
   BuildPreparedWorkflowUnitResult,
   PreparationSeamResult,
@@ -26,16 +26,21 @@ import type {
   WorkflowPreflightExecutionState,
   WorkflowRequestBuildPlan,
 } from "./contracts";
+import type { WorkflowScopedSelectionContext } from "../../workflows/workflowInputPlanning";
 import { alertWindow } from "./feedbackSeam";
-import { localizeWorkflowText } from "./messageFormatter";
+import {
+  buildWorkflowCannotRunMessage,
+  buildWorkflowInputCheckFailureMessage,
+  localizeWorkflowText,
+} from "./messageFormatter";
 import { shouldShowWorkflowNotifications } from "./feedbackPolicy";
-import { canWorkflowRunWithoutSelection } from "../workflowSelectionPolicy";
+import { canWorkflowRunWithoutSelection } from "../../workflows/triggerPolicy";
 import {
   ACP_SKILL_RUN_REQUEST_KIND,
   SKILLRUNNER_SEQUENCE_REQUEST_KIND,
 } from "../../config/defaults";
 import type { SkillRunnerJobRequestV1 } from "../../providers/contracts";
-import { adaptSkillRunnerJobToAcpSkillRun } from "../acpSkillRunRequestAdapter";
+import { adaptSkillRunnerJobToAcpSkillRun } from "../acp/skillRun/acpSkillRunRequestAdapter";
 import {
   SKILLRUNNER_ZOTERO_HOST_ACCESS_ENV_INJECTION_CODE,
   SKILLRUNNER_SUPPORTS_ZOTERO_HOST_ACCESS_RUNTIME_OPTIONS,
@@ -48,15 +53,10 @@ import {
   localizeWorkflowSkillName,
 } from "../../workflows/localization";
 import {
-  buildSkillRunnerHostBridgeRuntimeEnv,
-  buildSkillRunnerHostBridgeScopeEnv,
-  type SkillRunnerHostBridgeEnvResult,
-} from "../hostBridgeSkillRunnerEnv";
-import {
   scanPluginSkillRegistry,
   type PluginSkillRegistrySnapshot,
-} from "../pluginSkillRegistry";
-import type { WorkflowExecutionUnitPreviewState } from "../workflowSettingsDialogModel";
+} from "../workflow/catalog/pluginSkillRegistry";
+import type { WorkflowExecutionUnitPreviewState } from "../workflow/settings/workflowSettingsDialogModel";
 
 function isNoValidInputUnitsError(error: unknown) {
   if (
@@ -77,11 +77,28 @@ function generateSkillRunnerHostBridgeFrontendScopeId() {
     .slice(2, 8)}`;
 }
 
+type SkillRunnerHostBridgeEnvResult =
+  | { ok: true; env: Record<string, string> }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      details?: Record<string, unknown>;
+    };
+
+type BuildSkillRunnerHostBridgeEnv = (args: {
+  backendUrl: string;
+}) => Promise<SkillRunnerHostBridgeEnvResult>;
+
+function buildSkillRunnerHostBridgeScopeEnv(frontendScopeId: string) {
+  return JSON.stringify({ kind: "skillrunner-run", frontendScopeId });
+}
+
 async function adaptRequestsForExecutionContext(args: {
   requests: unknown[];
   workflow: LoadedWorkflow;
   executionContext: WorkflowExecutionContext;
-  buildSkillRunnerHostBridgeEnv?: typeof buildSkillRunnerHostBridgeRuntimeEnv;
+  buildSkillRunnerHostBridgeEnv: BuildSkillRunnerHostBridgeEnv;
 }) {
   if (args.executionContext.requestKind === ACP_SKILL_RUN_REQUEST_KIND) {
     return args.requests.map((request) =>
@@ -105,9 +122,7 @@ async function adaptRequestsForExecutionContext(args: {
         stripZoteroHostAccessRuntimeOptionFromRequest(request),
       );
     }
-    const envResult = await (
-      args.buildSkillRunnerHostBridgeEnv || buildSkillRunnerHostBridgeRuntimeEnv
-    )({
+    const envResult = await args.buildSkillRunnerHostBridgeEnv({
       backendUrl: String(args.executionContext.backend?.baseUrl || ""),
     });
     if (!envResult.ok) {
@@ -328,26 +343,26 @@ function resolveSkippedUnitsFromNoValidInputError(error: unknown) {
   return isNoValidInputUnitsError(error) ? 1 : 0;
 }
 
-type PreparationDeps = {
+export type PreparationDeps = {
   appendRuntimeLog: typeof appendRuntimeLog;
   resolveWorkflowExecutionContext: typeof resolveWorkflowExecutionContext;
   resolveWorkflowExecutionOptionsPreview: typeof resolveWorkflowExecutionOptionsPreview;
-  buildSelectionContext: typeof buildSelectionContext;
   executeBuildRequests: typeof executeBuildRequests;
   planWorkflowExecutionUnits: typeof planWorkflowExecutionUnits;
-  buildSkillRunnerHostBridgeEnv: typeof buildSkillRunnerHostBridgeRuntimeEnv;
+  buildSkillRunnerHostBridgeEnv: BuildSkillRunnerHostBridgeEnv;
   scanPluginSkillRegistry: typeof scanPluginSkillRegistry;
   alertWindow: typeof alertWindow;
 };
 
-const defaultPreparationDeps: PreparationDeps = {
+const defaultPreparationDeps: Omit<
+  PreparationDeps,
+  "buildSkillRunnerHostBridgeEnv"
+> = {
   appendRuntimeLog,
   resolveWorkflowExecutionContext,
   resolveWorkflowExecutionOptionsPreview,
-  buildSelectionContext,
   executeBuildRequests,
   planWorkflowExecutionUnits,
-  buildSkillRunnerHostBridgeEnv: buildSkillRunnerHostBridgeRuntimeEnv,
   scanPluginSkillRegistry,
   alertWindow,
 };
@@ -359,21 +374,34 @@ export async function runWorkflowPreparationSeam(
     messageFormatter: WorkflowMessageFormatter;
     executionOptionsOverride?: WorkflowExecutionOptions;
     ignoreSavedWorkflowSettings?: boolean;
-    selectedItemsOverride?: Zotero.Item[];
+    selectionContextOverride?: WorkflowScopedSelectionContext;
     suppressUiFeedback?: boolean;
+    runtime?: Partial<WorkflowRuntimeContext>;
   },
-  deps: Partial<PreparationDeps> = {},
+  deps: Partial<Omit<PreparationDeps, "buildSkillRunnerHostBridgeEnv">> &
+    Pick<PreparationDeps, "buildSkillRunnerHostBridgeEnv">,
 ): Promise<PreparationSeamResult> {
   const resolved = {
     ...defaultPreparationDeps,
     ...deps,
   };
-  const selectedItems = Array.isArray(args.selectedItemsOverride)
-    ? args.selectedItemsOverride
-    : args.win.ZoteroPane?.getSelectedItems?.() || [];
   const workflowLabel = localizeWorkflowLabel(args.workflow);
+  const selectionContextSnapshot = args.selectionContextOverride;
+  if (!selectionContextSnapshot) {
+    resolved.appendRuntimeLog({
+      level: "error",
+      scope: "workflow-trigger",
+      workflowId: args.workflow.manifest.id,
+      stage: "selection-context-missing",
+      message: "workflow preparation requires locked selection context",
+    });
+    return {
+      status: "halted",
+    };
+  }
+  const selectedItemCount = selectionContextSnapshot.items.length;
   if (
-    selectedItems.length === 0 &&
+    selectedItemCount === 0 &&
     !canWorkflowRunWithoutSelection(args.workflow.manifest)
   ) {
     resolved.appendRuntimeLog({
@@ -407,7 +435,7 @@ export async function runWorkflowPreparationSeam(
     message: "workflow trigger started",
     details: {
       workflowLabel,
-      selectedItems: selectedItems.length,
+      selectedItems: selectedItemCount,
     },
   });
 
@@ -459,9 +487,7 @@ export async function runWorkflowPreparationSeam(
         error: previewError,
       });
     }
-    selectionContext = (await resolved.buildSelectionContext(
-      selectedItems,
-    )) as PreparedWorkflowExecution["selectionContext"];
+    selectionContext = selectionContextSnapshot;
     plan = await resolved.planWorkflowExecutionUnits({
       workflow: args.workflow,
       selectionContext,
@@ -470,6 +496,7 @@ export async function runWorkflowPreparationSeam(
         providerOptions: preview.providerOptions,
         runOptions: preview.runOptions,
       },
+      runtime: args.runtime,
     });
     candidateSkipped = plan.stats.candidateStats.skipped;
     resolved.appendRuntimeLog({
@@ -550,14 +577,10 @@ export async function runWorkflowPreparationSeam(
     ) {
       resolved.alertWindow(
         args.win,
-        localizeWorkflowText(
-          "workflow-execute-cannot-run",
-          `Workflow ${workflowLabel} cannot run: ${reason}`,
-          {
-            workflowLabel,
-            reason,
-          },
-        ),
+        buildWorkflowCannotRunMessage({
+          workflowLabel,
+          reason: buildWorkflowInputCheckFailureMessage(),
+        }),
       );
     }
     return {
@@ -631,14 +654,10 @@ export async function runWorkflowPreparationSeam(
     ) {
       resolved.alertWindow(
         args.win,
-        localizeWorkflowText(
-          "workflow-execute-cannot-run",
-          `Workflow ${workflowLabel} cannot run: ${reason}`,
-          {
-            workflowLabel,
-            reason,
-          },
-        ),
+        buildWorkflowCannotRunMessage({
+          workflowLabel,
+          reason: buildWorkflowInputCheckFailureMessage(),
+        }),
       );
     }
     return {
@@ -711,6 +730,7 @@ export async function runWorkflowPreparationSeam(
       executionOptions: preview,
       candidateSkipped,
       executionContext,
+      runtime: args.runtime,
     },
   };
 }
@@ -720,20 +740,23 @@ export async function buildWorkflowExecutionUnitPreview(
     win: _ZoteroTypes.MainWindow;
     workflow: LoadedWorkflow;
     executionOptionsOverride?: WorkflowExecutionOptions;
-    selectedItemsOverride?: Zotero.Item[];
+    selectionContextOverride?: WorkflowScopedSelectionContext;
   },
-  deps: Partial<PreparationDeps> = {},
+  deps: Partial<Omit<PreparationDeps, "buildSkillRunnerHostBridgeEnv">> &
+    Pick<PreparationDeps, "buildSkillRunnerHostBridgeEnv">,
 ): Promise<WorkflowExecutionUnitPreviewState> {
   const resolved = {
     ...defaultPreparationDeps,
     ...deps,
   };
   try {
-    const selectedItems = Array.isArray(args.selectedItemsOverride)
-      ? args.selectedItemsOverride
-      : args.win.ZoteroPane?.getSelectedItems?.() || [];
-    const selectionContext =
-      await resolved.buildSelectionContext(selectedItems);
+    const selectionContext = args.selectionContextOverride;
+    if (!selectionContext) {
+      return Object.freeze({
+        status: "failure",
+        reasonCode: "selection-context-missing",
+      });
+    }
     const preview = resolved.resolveWorkflowExecutionOptionsPreview({
       workflow: args.workflow,
       executionOptionsOverride: args.executionOptionsOverride,
@@ -788,7 +811,8 @@ export async function buildPreparedWorkflowUnitExecution(
     prepared: PreparedWorkflowExecution;
     unit: PreparedWorkflowUnit;
   },
-  deps: Partial<PreparationDeps> = {},
+  deps: Partial<Omit<PreparationDeps, "buildSkillRunnerHostBridgeEnv">> &
+    Pick<PreparationDeps, "buildSkillRunnerHostBridgeEnv">,
 ): Promise<BuildPreparedWorkflowUnitResult> {
   const resolved = {
     ...defaultPreparationDeps,
@@ -801,6 +825,7 @@ export async function buildPreparedWorkflowUnitExecution(
       selectionContext: args.unit.selectionContext,
       executionOptions: args.prepared.executionOptions,
       preparedUnit: args.unit,
+      runtime: args.prepared.runtime,
     });
   } catch (error) {
     if (isNoValidInputUnitsError(error)) {
@@ -850,6 +875,8 @@ export async function buildPreparedWorkflowUnitExecution(
       preflight,
       skillDisplayById,
       executionContext: args.prepared.executionContext,
+      executionOptions: args.prepared.executionOptions,
+      runtime: args.prepared.runtime,
     },
   };
 }
@@ -859,7 +886,8 @@ export async function buildPreparedWorkflowBatchExecution(
     prepared: PreparedWorkflowExecution;
     units?: ReadonlyArray<PreparedWorkflowUnit>;
   },
-  deps: Partial<PreparationDeps> = {},
+  deps: Partial<Omit<PreparationDeps, "buildSkillRunnerHostBridgeEnv">> &
+    Pick<PreparationDeps, "buildSkillRunnerHostBridgeEnv">,
 ) {
   const units = args.units || args.prepared.plan.units;
   if (units.length === 0) {

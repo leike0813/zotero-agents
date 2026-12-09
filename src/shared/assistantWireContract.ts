@@ -65,7 +65,7 @@ export const ASSISTANT_WORKSPACE_TRANSCRIPT_DELTA_KEYS: readonly string[] = [
 /**
  * Payload keys per non-transcript publication kind. The authoritative kind
  * list lives in ASSISTANT_WORKSPACE_REGION_REGISTRY (src/modules); this map
- * must cover every kind except "transcript" (guarded by test/core/190).
+ * must cover every kind except "transcript" (guarded by tests/core/190).
  */
 export const ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS: Record<
   string,
@@ -78,6 +78,7 @@ export const ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS: Record<
     "entries",
     "queuedEntries",
     "canCreateOwner",
+    "notice",
   ],
   "service-status": ["items"],
   "owner-control": [
@@ -89,6 +90,8 @@ export const ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS: Record<
     "execution",
     "authentication",
     "permissionPolicy",
+    "badges",
+    "replySubmission",
   ],
   "message-counts": ["counts"],
   plan: ["items"],
@@ -112,6 +115,19 @@ export const ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS: Record<
   ],
 };
 
+export function assistantWorkspacePublicationPayloadKeys(
+  kind: string,
+  payload: unknown,
+): readonly string[] {
+  const keys = ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS[kind] || [];
+  return kind === "owner-control" &&
+    payload &&
+    typeof payload === "object" &&
+    Object.prototype.hasOwnProperty.call(payload, "elicitation")
+    ? [...keys, "elicitation"]
+    : keys;
+}
+
 export const ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS: readonly string[] = [
   "requestId",
   "approvalKind",
@@ -133,7 +149,6 @@ export const ASSISTANT_WORKSPACE_MESSAGE_TYPES = {
   // Host -> shell.
   INIT: "assistant-workspace:init",
   SURFACE_CONFIG: "assistant-workspace:surface-config",
-  CHILD_SNAPSHOT: "assistant-workspace:child-snapshot",
   CHILD_PUBLICATION: "assistant-workspace:child-publication",
   // Host -> shell, harness only: sent by addon/content/harness/harness-host.js
   // (the read-only test harness); production host code never sends it.
@@ -156,14 +171,17 @@ export type AssistantWorkspaceMessageType =
 // Shared wire identity types
 //
 // Canonical home for the structural types that travel on the wire. They were
-// moved here from src/modules/assistantWorkspacePublication.ts, which
+// moved here from src/modules/assistant/publication/assistantWorkspacePublication.ts, which
 // re-exports them so existing import sites keep working.
 // ---------------------------------------------------------------------------
 
 /** Tabs hosted by the Assistant Workspace shell. */
 export type AssistantWorkspaceTab = "skillrunner" | "acp-chat" | "acp-skills";
 
-export type AssistantWorkspacePublicationSource = "acp-chat" | "acp-skills";
+export type AssistantWorkspacePublicationSource =
+  | "acp-chat"
+  | "acp-skills"
+  | "skillrunner";
 
 export type AssistantWorkspaceOwner =
   | {
@@ -176,7 +194,66 @@ export type AssistantWorkspaceOwner =
       source: "acp-skills";
       ownerKey: string;
       requestId: string;
+    }
+  | {
+      source: "skillrunner";
+      ownerKey: string;
+      /** Assigned backend request id; null for unassigned local runs. */
+      requestId: string | null;
+      runKey: string;
     };
+
+export type AssistantReplySubmission = {
+  actionId: string;
+  phase: "submitting" | "accepted" | "failed" | "superseded";
+  transcriptItemId: string | null;
+  error: string | null;
+  displayText: string | null;
+  transcriptLinks?: Array<{ actionId: string; transcriptItemId: string }>;
+};
+
+export function isAssistantReplySubmission(
+  value: unknown,
+): value is AssistantReplySubmission {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry)
+      .filter((key) => key !== "transcriptLinks")
+      .sort()
+      .join(",") === "actionId,displayText,error,phase,transcriptItemId" &&
+    (entry.transcriptLinks === undefined ||
+      (Array.isArray(entry.transcriptLinks) &&
+        entry.transcriptLinks.length <= 20 &&
+        entry.transcriptLinks.every(
+          (link) =>
+            link &&
+            typeof link === "object" &&
+            Object.keys(link).sort().join(",") ===
+              "actionId,transcriptItemId" &&
+            typeof link.actionId === "string" &&
+            link.actionId.length > 0 &&
+            link.actionId.length <= 256 &&
+            typeof link.transcriptItemId === "string" &&
+            link.transcriptItemId.length > 0 &&
+            link.transcriptItemId.length <= 256,
+        ))) &&
+    typeof entry.actionId === "string" &&
+    entry.actionId.length > 0 &&
+    entry.actionId.length <= 256 &&
+    ["submitting", "accepted", "failed", "superseded"].includes(
+      String(entry.phase),
+    ) &&
+    (entry.transcriptItemId === null ||
+      (typeof entry.transcriptItemId === "string" &&
+        entry.transcriptItemId.length <= 256)) &&
+    (entry.displayText === null ||
+      (typeof entry.displayText === "string" &&
+        entry.displayText.length <= 4000)) &&
+    (entry.error === null ||
+      (typeof entry.error === "string" && entry.error.length <= 2000))
+  );
+}
 
 export type AssistantWorkspacePublicationAckStage =
   | "shell-receive"
@@ -225,30 +302,6 @@ export type AssistantWorkspacePublicationAck = {
 };
 
 // ---------------------------------------------------------------------------
-// SkillRunner run-dialog / skillrunner-sidebar bridge (edge C + shell->child)
-// ---------------------------------------------------------------------------
-
-export const RUN_DIALOG_BRIDGE_TYPES = [
-  "run-dialog",
-  "skillrunner-sidebar",
-] as const;
-
-export type RunDialogBridgeType = (typeof RUN_DIALOG_BRIDGE_TYPES)[number];
-
-export const RUN_DIALOG_PHASES = ["init", "snapshot", "action"] as const;
-
-export type RunDialogPhase = (typeof RUN_DIALOG_PHASES)[number];
-
-export type RunDialogMessageType = `${RunDialogBridgeType}:${RunDialogPhase}`;
-
-export function resolveRunDialogMessageType(
-  bridgeType: RunDialogBridgeType,
-  phase: RunDialogPhase,
-): RunDialogMessageType {
-  return `${bridgeType}:${phase}`;
-}
-
-// ---------------------------------------------------------------------------
 // Bridge keys (window globals installed by host/shell, read by child pages)
 // ---------------------------------------------------------------------------
 
@@ -257,8 +310,6 @@ export const ASSISTANT_WORKSPACE_SHELL_BRIDGE_KEY =
 
 export const ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY =
   "__zsAssistantWorkspaceAcpBridge";
-
-export const SKILLRUNNER_SIDEBAR_BRIDGE_KEY = "__zsSkillRunnerSidebarBridge";
 
 // ---------------------------------------------------------------------------
 // Out-of-band action vocabulary
@@ -275,36 +326,14 @@ export const ASSISTANT_WORKSPACE_SHELL_ACTIONS = {
   CLOSE_SIDEBAR: "close-sidebar",
 } as const;
 
-/** Child -> host control-plane actions handled inline by handleChildAction. */
+/** Child -> host control-plane actions handled inline by the child dispatcher. */
 export const ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS = {
   READY: "ready",
   PUBLICATION_ACK: "publication-ack",
   PUBLICATION_RENDER_OBSERVATION: "publication-render-observation",
   // These two also exist in ASSISTANT_WORKSPACE_ACTION_REGISTRY, but the host
-  // short-circuits them inline inside handleChildAction before registry
+  // short-circuits them inline inside the child dispatcher before registry
   // routing; listed here so both sides share one vocabulary.
   LOAD_TRANSCRIPT_PAGE: "load-transcript-page",
   REQUEST_OWNER_DETAILS: "request-owner-details",
-} as const;
-
-/** SkillRunner legacy actions on the run-dialog / skillrunner-sidebar bridge. */
-export const SKILLRUNNER_LEGACY_ACTIONS = {
-  SELECT_TASK: "select-task",
-  TOGGLE_DRAWER: "toggle-drawer",
-  CLOSE_DRAWER: "close-drawer",
-  TOGGLE_GROUP_COLLAPSE: "toggle-group-collapse",
-  TOGGLE_FINISHED_COLLAPSE: "toggle-finished-collapse",
-  OPEN_AUTH_URL: "open-auth-url",
-  CLOSE_DIALOG: "close-dialog",
-  AUTH_IMPORT_RUN: "auth-import-run",
-  REPLY_RUN: "reply-run",
-  SUBMIT_INTERACTION_FILES: "submit-interaction-files",
-  RESOLVE_PERMISSION: "resolve-permission",
-  CANCEL_RUN: "cancel-run",
-  CANCEL_QUEUED_WORKFLOW_UNIT: "cancel-queued-workflow-unit",
-  ARCHIVE_RUN: "archive-run",
-  COPY_REQUEST_ID: "copy-request-id",
-  COPY_DIAGNOSTICS: "copy-diagnostics",
-  OPEN_BACKEND_MANAGER: "open-backend-manager",
-  OPEN_WORKSPACE: "open-workspace",
 } as const;

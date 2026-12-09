@@ -1,4 +1,9 @@
-import { getDefaultSynthesisService, type SynthesisService } from "./service";
+import type { SynthesisClient } from "../../../packages/synthesis-contracts/src/index";
+import { getDefaultSynthesisClient } from "../synthesisClient/defaultClient";
+import { parseNoteKind } from "../zoteroHost/notePayloadCodec";
+import type { SynthesisPortableItemRef } from "../../../packages/synthesis-contracts/src/search";
+import { createNativeSynthesisRetrievalPort } from "../synthesisClient/nativeComposition";
+import { isUiOnlyItemRefreshNotification } from "../uiOnlyItemRefresh";
 
 function cleanString(value: unknown) {
   return String(value || "").trim();
@@ -72,6 +77,45 @@ function isChildItemType(value: unknown) {
   return normalized === "attachment" || normalized === "note";
 }
 
+function isLiteratureScoreNote(item: any) {
+  try {
+    return (
+      typeof item?.isNote === "function" &&
+      item.isNote() &&
+      parseNoteKind(item.getNote?.()) === "literature-score"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isLiteratureScoreChildChange(
+  id: string | number,
+  extraRow: Record<string, unknown>,
+) {
+  const item = resolveItem(id);
+  if (isLiteratureScoreNote(item)) {
+    return true;
+  }
+  const parentID =
+    Number(item?.parentID || item?.parentItemID || 0) ||
+    Number(extraRow.parentID || extraRow.parentItemID || 0);
+  return parentID > 0 && isLiteratureScoreNote(resolveItem(parentID));
+}
+
+export function isSynthesisLiteratureScoreInvalidationEvent(args: {
+  type: string;
+  ids?: Array<string | number>;
+  extraData?: Record<string, unknown>;
+}) {
+  if (cleanString(args.type) !== "item") {
+    return false;
+  }
+  return (args.ids || []).some((id) =>
+    isLiteratureScoreChildChange(id, extraRowForId(args.extraData, id)),
+  );
+}
+
 export function isSynthesisLibraryReadModelInvalidationEvent(args: {
   event: string;
   type: string;
@@ -79,6 +123,9 @@ export function isSynthesisLibraryReadModelInvalidationEvent(args: {
   extraData?: Record<string, unknown>;
 }) {
   if (cleanString(args.type) !== "item") {
+    return false;
+  }
+  if (isUiOnlyItemRefreshNotification(args)) {
     return false;
   }
   if (!shouldInvalidateLibraryReadModel(args.event)) {
@@ -92,8 +139,122 @@ export function isSynthesisLibraryReadModelInvalidationEvent(args: {
     const extraRow = extraRowForId(args.extraData, id);
     const itemType =
       extraRow.itemType || extraRow.item_type || extraRow.type || "";
-    return !isChildItemType(itemType);
+    return (
+      !isChildItemType(itemType) || isLiteratureScoreChildChange(id, extraRow)
+    );
   });
+}
+
+export type SynthesisInvalidationSummary = {
+  paperRefs: number;
+  invalidated: number;
+  unresolved: number;
+  failures: number;
+  unavailable: number;
+};
+
+export const SYNTHESIS_INVALIDATION_BATCH_SIZE = 256;
+
+const EMPTY_INVALIDATION_SUMMARY: SynthesisInvalidationSummary = Object.freeze({
+  paperRefs: 0,
+  invalidated: 0,
+  unresolved: 0,
+  failures: 0,
+  unavailable: 0,
+});
+
+/**
+ * Maps notifier ids to the paper references their retrieval index depends on.
+ * Child items (attachments/notes) always resolve to their owning paper, so an
+ * attachment identity is never emitted as a paper reference; an id that cannot
+ * be mapped to a paper is counted as unresolved instead of being silently lost.
+ * This performs no source reads and starts no work.
+ */
+export function collectSynthesisInvalidationPaperRefs(args: {
+  ids: Array<string | number>;
+  extraData?: Record<string, unknown>;
+}) {
+  const refs = new Map<string, SynthesisPortableItemRef>();
+  let unresolved = 0;
+  for (const id of args.ids || []) {
+    const item = resolveItem(id);
+    const extra = extraRowForId(args.extraData, id);
+    const parentID = Number(
+      item?.parentID ||
+        item?.parentItemID ||
+        extra.parentID ||
+        extra.parentItemID ||
+        0,
+    );
+    const parent = parentID > 0 ? resolveItem(parentID) : null;
+    const owner = parentID > 0 ? parent : item;
+    const libraryId = normalizeLibraryId(owner?.libraryID || extra.libraryID);
+    const key = cleanString(
+      owner?.key ||
+        (parentID > 0 ? extra.parentKey || extra.parentItemKey : extra.key),
+    );
+    if (libraryId && key) {
+      refs.set(`${libraryId}:${key}`, { libraryId, key });
+      continue;
+    }
+    unresolved += 1;
+  }
+  return { paperRefs: [...refs.values()], unresolved };
+}
+
+function isRetrievalUnavailable(error: unknown) {
+  return Boolean(
+    error &&
+    typeof error === "object" &&
+    (error as { code?: unknown }).code === "unavailable",
+  );
+}
+
+async function invalidateSynthesisRetrievalPaperRefs(args: {
+  ids: Array<string | number>;
+  extraData?: Record<string, unknown>;
+  retrievalPort?: {
+    invalidate(input: {
+      paperRefs: SynthesisPortableItemRef[];
+    }): Promise<unknown>;
+  };
+}): Promise<SynthesisInvalidationSummary> {
+  const { paperRefs, unresolved } = collectSynthesisInvalidationPaperRefs({
+    ids: args.ids || [],
+    extraData: args.extraData,
+  });
+  const summary: SynthesisInvalidationSummary = {
+    ...EMPTY_INVALIDATION_SUMMARY,
+    paperRefs: paperRefs.length,
+    unresolved,
+  };
+  if (!paperRefs.length) {
+    return summary;
+  }
+  const retrievalPort =
+    args.retrievalPort ?? createNativeSynthesisRetrievalPort();
+  for (
+    let offset = 0;
+    offset < paperRefs.length;
+    offset += SYNTHESIS_INVALIDATION_BATCH_SIZE
+  ) {
+    const batch = paperRefs.slice(
+      offset,
+      offset + SYNTHESIS_INVALIDATION_BATCH_SIZE,
+    );
+    try {
+      await retrievalPort.invalidate({ paperRefs: batch });
+      summary.invalidated += batch.length;
+    } catch (error) {
+      summary.failures += batch.length;
+      if (isRetrievalUnavailable(error)) {
+        summary.unavailable += batch.length;
+      }
+      // A failed bounded batch never cancels the remaining sets, and a missing
+      // service is expected; the counts stay observable at the caller boundary.
+    }
+  }
+  return summary;
 }
 
 export async function recordSynthesisZoteroItemNotifications(args: {
@@ -101,15 +262,26 @@ export async function recordSynthesisZoteroItemNotifications(args: {
   type: string;
   ids: Array<string | number>;
   extraData?: Record<string, unknown>;
-  service?: SynthesisService;
+  client?: Pick<SynthesisClient, "notifications">;
+  retrievalPort?: {
+    invalidate(input: {
+      paperRefs: SynthesisPortableItemRef[];
+    }): Promise<unknown>;
+  };
 }) {
-  if (cleanString(args.type) !== "item") {
-    return { recorded: 0 };
+  if (
+    cleanString(args.type) !== "item" ||
+    isUiOnlyItemRefreshNotification(args)
+  ) {
+    return { recorded: 0, invalidation: EMPTY_INVALIDATION_SUMMARY };
   }
+  const invalidation = shouldInvalidateLibraryReadModel(args.event)
+    ? await invalidateSynthesisRetrievalPaperRefs(args)
+    : EMPTY_INVALIDATION_SUMMARY;
   if (!shouldInspectNotifierEcho(args.event)) {
-    return { recorded: 0 };
+    return { recorded: 0, invalidation };
   }
-  const service = args.service || getDefaultSynthesisService();
+  const client = args.client || (await getDefaultSynthesisClient());
   const recorded = 0;
   for (const id of args.ids || []) {
     const item = resolveItem(id);
@@ -123,15 +295,16 @@ export async function recordSynthesisZoteroItemNotifications(args: {
       normalizeLibraryId(item?.libraryID) ||
       normalizeLibraryId(extraRow.libraryID);
     if (libraryId) {
-      const echo = await service.consumeRelatedItemsSyncEcho({
+      const relatedItemKey = relatedItemKeyFromExtra(extraRow);
+      const echo = await client.notifications.consumeRelatedItemsSyncEcho({
         libraryId,
         itemKey,
-        relatedItemKey: relatedItemKeyFromExtra(extraRow) || undefined,
+        ...(relatedItemKey ? { relatedItemKey } : {}),
       });
-      if (echo) {
+      if (echo.consumed) {
         continue;
       }
     }
   }
-  return { recorded };
+  return { recorded, invalidation };
 }

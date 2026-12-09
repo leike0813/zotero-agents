@@ -136,6 +136,15 @@ command unchanged because Hermes owns its own Python runtime.
 - **THEN** the run SHALL fail with readiness `uv_dependency_resolution_failed`
 - **AND** it SHALL NOT fall back to system Python.
 
+#### Scenario: uv dependency probe retries one non-zero exit
+- **GIVEN** startup command resolution found uv available
+- **AND** the first per-job uv dependency probe exits with a non-zero status
+- **WHEN** the workflow runner resolves runtime dependencies
+- **THEN** it SHALL retry the same probe command once with the same working directory and environment
+- **AND** a successful retry SHALL satisfy dependency readiness
+- **AND** a failed retry SHALL retain the adapter, exit status, and stderr summary for both attempts
+- **AND** unavailable, timed-out, or launch-failed outcomes SHALL NOT be retried.
+
 #### Scenario: System Python fallback succeeds
 - **GIVEN** a skill declares `runtime.dependencies`
 - **AND** startup command resolution did not find uv available
@@ -755,10 +764,19 @@ SkillRunner output contract failures and SHALL NOT trigger output repair.
 - **AND** the prompt turn produced no non-empty assistant message text
 - **AND** the plugin observed ACP `session/update` activity during that prompt
   turn
+- **AND** the backend is outside the Pi ACP empty-turn compatibility case
 - **THEN** the run SHALL continue through normal result-file fallback and output
   validation
 - **AND** invalid or missing structured output SHALL remain eligible for bounded
   output repair.
+
+#### Scenario: Pi transport retry notices do not supply workflow output
+
+- **GIVEN** the ACP handshake or current session update identifies Pi ACP
+- **WHEN** the adapter emits standalone retry notices as assistant chunks
+- **THEN** the notices SHALL remain observable and SHALL be excluded from the workflow output candidate
+- **AND** `end_turn` with no remaining assistant text SHALL attempt eligible result-file recovery before reporting a recoverable prompt failure
+- **AND** progress-only turns and structured backend errors SHALL consume no output repair round.
 
 #### Scenario: Protocol stop reason produces no repair
 
@@ -938,10 +956,11 @@ as detached recoverable runs, not as active prompt turns.
 - **THEN** the composer SHALL NOT emit current-turn interrupt
 - **AND** the current-turn cancel button SHALL NOT appear enabled.
 
-#### Scenario: Explicit connect starts recovered continuation
+#### Scenario: Explicit connect starts recovered continuation when no owned result is ready
 
 - **GIVEN** a detached recoverable ACP Skills run has workflow output convergence context
 - **AND** it has no pending user interaction or pending permission request
+- **AND** it has no eligible validated workspace result
 - **WHEN** the user connects the run
 - **THEN** Host SHALL attach the existing ACP session
 - **AND** Host SHALL send the recovered continuation guard prompt
@@ -1060,16 +1079,46 @@ fields with `x-type: "artifact-manifest"`.
 
 ### Requirement: ACP SkillRunner-compatible runs SHALL record bridge transport audit
 
-### Requirement: ACP Skills startup preamble SHALL guide Windows Unicode-path recovery
+ACP SkillRunner-compatible runs using ACP transports SHALL write run-local
+ACP update, timeline, bridge, and transport audit files only when debug mode is
+enabled. The files SHALL live in the existing run-specific
+`.acp/<skillId>.<attempt>` namespace and bridge/transport events SHALL be
+correlated by spawn id.
 
-The packaged ACP Skills startup preamble SHALL instruct the agent that a Windows path which appears mojibake or fails lookup is not by itself a reason to abandon the run. The instruction SHALL require a Unicode-capable listing of a known parent directory, use of the exact returned filename together with available metadata, one retry, and no filename guessing or transliteration.
+#### Scenario: Debug ACP skill run writes detailed audit files
 
-#### Scenario: ACP Skills starts with Windows recovery guidance
+- **GIVEN** debug mode is enabled
+- **WHEN** an ACP SkillRunner-compatible run is prepared for skill
+  `literature-explainer`
+- **THEN** the run MAY write detailed audit files including
+  `.acp/literature-explainer.1/timeline.ndjson`
+- **AND** it MAY write
+  `.acp/literature-explainer.1/acp-updates.ndjson`
+- **AND** it MAY write
+  `.acp/literature-explainer.1/bridge.ndjson`
+- **AND** it MAY write
+  `.acp/literature-explainer.1/transport.ndjson`
+- **AND** `run.json` SHALL list the detailed audit file paths in its `files`
+  map.
 
-- **WHEN** ACP Skills builds its startup preamble
-- **THEN** the rendered preamble SHALL contain the Windows Unicode-path recovery guidance
-- **AND** it SHALL preserve the existing ACP Skills run-local contract and Host Bridge guidance.
+#### Scenario: Normal ACP skill run skips high-volume audit files
 
+- **GIVEN** debug mode is disabled
+- **WHEN** an ACP SkillRunner-compatible run is prepared and executed
+- **THEN** it SHALL NOT write `timeline.ndjson`
+- **AND** it SHALL NOT write `acp-updates.ndjson`
+- **AND** it SHALL NOT pass `bridge.ndjson` as a bridge audit target
+- **AND** it SHALL NOT write `transport.ndjson`
+- **AND** low-volume run metadata and terminal state files MAY still be written.
+
+#### Scenario: Repeated skill runs isolate audit files
+
+- **GIVEN** debug mode is enabled
+- **AND** `.acp/core-skill.1` already exists for one run in the workspace
+- **WHEN** another ACP SkillRunner-compatible run for `core-skill` is prepared
+- **THEN** the new run SHALL write bridge and transport audit files under
+  `.acp/core-skill.2`
+- **AND** it SHALL NOT append to `.acp/core-skill.1` files.
 
 #### Scenario: Bridge and transport audits share spawn id
 
@@ -1086,6 +1135,16 @@ The packaged ACP Skills startup preamble SHALL instruct the agent that a Windows
 - **WHEN** the ACP transport otherwise remains usable
 - **THEN** audit failure SHALL be logged as diagnostic failure
 - **AND** it SHALL NOT by itself fail the SkillRunner-compatible run.
+
+### Requirement: ACP Skills startup preamble SHALL guide Windows Unicode-path recovery
+
+The packaged ACP Skills startup preamble SHALL instruct the agent that a Windows path which appears mojibake or fails lookup is not by itself a reason to abandon the run. The instruction SHALL require a Unicode-capable listing of a known parent directory, use of the exact returned filename together with available metadata, one retry, and no filename guessing or transliteration.
+
+#### Scenario: ACP Skills starts with Windows recovery guidance
+
+- **WHEN** ACP Skills builds its startup preamble
+- **THEN** the rendered preamble SHALL contain the Windows Unicode-path recovery guidance
+- **AND** it SHALL preserve the existing ACP Skills run-local contract and Host Bridge guidance.
 
 ### Requirement: ACP Skills process-tree cleanup SHALL preserve validated signal targets
 ACP Skills normal runs, recovered runs, sequence stages, terminal cleanup, and diagnostics SHALL delegate local transport teardown to the shared controller whose signal actuation preserves the complete validated process-group target.
@@ -1487,34 +1546,58 @@ ACP Skills SHALL begin a new current message-count execution only for a user-ori
 - **THEN** current category values reset before new protocol activity
 - **AND** cumulative owner values remain unchanged until new semantic activity occurs.
 
-### Requirement: Kilo ACP Skill runs SHALL safely omit rejected none reasoning overrides
+### Requirement: ACP startup configuration failures SHALL block the first prompt
 
-Before an ACP Skill prompt starts, the runner SHALL omit a Kilo
-`thought_level` override when the config request returns JSON-RPC invalid
-parameters (`-32602`) and the error message indicates an effort-related
-rejection. It SHALL retain the same session and selected model,
-continue with the backend-default reasoning behavior, and record the fallback
-as a structured diagnostic event. The persisted effective runtime options SHALL
-not restore the rejected override.
+Before an ACP SkillRunner-compatible run sends its first prompt, a runtime-option
+configuration failure SHALL fail the run. The failure SHALL NOT be retried through
+an alternate RPC path, SHALL NOT continue with backend-default reasoning, and
+SHALL NOT enter result-file fallback, output validation, or output repair.
 
-#### Scenario: Initial prompt continues after Kilo none rejection
+#### Scenario: Rejected config option blocks the prompt
 
-- **WHEN** a new Kilo ACP session rejects a `thought_level` value with code `-32602` and error message indicating an effort-related rejection
-- **THEN** the runner SHALL submit the prompt once in that same session without a thought-level override
-- **AND** the run SHALL record the fallback as a diagnostic event without marking the task failed.
+- **GIVEN** a run has a selected mode, model, or reasoning value
+- **WHEN** the startup configuration request fails
+- **THEN** the run SHALL fail before sending the first prompt
+- **AND** it SHALL NOT enter output repair or result-file fallback.
 
-#### Scenario: Recovered session does not resend rejected none
+#### Scenario: Advertised setter failure does not switch RPC paths
 
-- **GIVEN** a prior Kilo run recorded an effort fallback
-- **WHEN** the session is recovered
-- **THEN** runtime-option restoration SHALL not submit the rejected `thought_level` value
-- **AND** the recovered prompt SHALL retain the selected model and normal recovery behavior.
+- **GIVEN** the backend advertises a config setter for a category
+- **WHEN** that setter rejects the configured value
+- **THEN** the run SHALL fail with the backend rejection
+- **AND** it SHALL NOT retry the same value through a native model or mode RPC.
 
-#### Scenario: Other configuration failures are preserved
+#### Scenario: Native RPC is used only for unadvertised categories
 
-- **WHEN** a non-Kilo backend, a non-`-32602` error, or a `-32602` error whose message does not indicate an effort-related rejection occurs
-- **THEN** the runner SHALL preserve the configuration failure
-- **AND** it SHALL not start a fallback prompt.
+- **GIVEN** the backend advertises no config setter for a category
+- **WHEN** a value for that category must be applied
+- **THEN** the runner MAY use the native model or mode RPC for that category.
+
+### Requirement: ACP configuration failures SHALL retain backend JSON-RPC detail
+
+A backend rejection of a runtime-option configuration SHALL preserve the
+JSON-RPC error codes `-32601`, `-32602`, and `-32603` unchanged and SHALL record
+`code`, `data`, `method`, `configId`, and `value` through the existing ACP
+diagnostics and runtime-log detail sinks. Recorded evidence SHALL be redacted,
+and the diagnostic message SHALL include the backend's `data.details`.
+
+#### Scenario: Method-not-found is propagated verbatim
+
+- **WHEN** a configuration request fails with JSON-RPC code `-32601`
+- **THEN** the recorded diagnostic SHALL retain `-32601` unchanged
+- **AND** it SHALL include `method`, `configId`, and the attempted `value`.
+
+#### Scenario: Invalid params carries backend details in the message
+
+- **WHEN** a configuration request fails with `-32602` and the backend error data carries `details`
+- **THEN** the recorded diagnostic message SHALL include those backend details
+- **AND** the structured fields SHALL include `code`, `data`, `method`, `configId`, and `value`.
+
+#### Scenario: Recorded evidence is redacted
+
+- **WHEN** any of these configuration failure fields are recorded
+- **THEN** the plugin SHALL apply the existing diagnostic redaction rules
+- **AND** secrets SHALL NOT appear in the runtime log or audit evidence.
 
 ### Requirement: ACP Skills lifecycle cleanup SHALL use the shared controller close
 
@@ -1623,3 +1706,103 @@ The packaged ACP Skills startup preamble SHALL instruct agents that, when Window
 - **WHEN** ACP Skills builds its startup preamble
 - **THEN** the rendered preamble SHALL contain the conditional PowerShell `@file` guidance
 - **AND** it SHALL preserve existing ACP Skills run-local contract and Host Bridge guidance.
+
+### Requirement: Recovered prompt settlement is selected by controller purpose
+
+The ACP SkillRunner-compatible runner SHALL reuse common recovered-session
+transport, transcript, timeout, permission, interrupt, force-stop, and disconnect
+machinery while selecting either workflow settlement or post-terminal
+conversation settlement from a process-local controller purpose.
+
+#### Scenario: Workflow recovery retains guarded settlement
+
+- **GIVEN** a waiting_user or failed_retriable run resumes
+- **WHEN** the user replies
+- **THEN** the runner SHALL preserve workflow continuation guards, output
+  convergence, result validation, sequence continuation, and apply behavior.
+
+#### Scenario: Terminal recovery uses conversation-only settlement
+
+- **GIVEN** explicit Connect installed a post-terminal-conversation controller
+- **WHEN** a prompt settles normally or abnormally
+- **THEN** the runner SHALL update only conversation-owned prompt, permission,
+  transcript, usage, connection, recovery, and reply-error data
+- **AND** it SHALL not call any workflow result or apply seam.
+
+### Requirement: Terminal projection is task-first
+
+ACP Skills task projection SHALL evaluate terminal task and apply evidence before
+conversation permission, prompt, pending interaction, convergence, or reply
+error evidence.
+
+#### Scenario: Permission does not reopen completed task
+
+- **GIVEN** a succeeded run has a post-terminal prompt awaiting permission
+- **WHEN** task state is projected
+- **THEN** the task SHALL remain terminal and completed
+- **AND** prompt activity SHALL be exposed only through conversation controls.
+
+#### Scenario: Conversation error does not replace failed task error
+
+- **GIVEN** a failed run retains a business error and a later terminal reply
+  fails
+- **WHEN** task and conversation data are projected
+- **THEN** task liveness SHALL remain failed with the business error
+- **AND** the later failure SHALL appear only as conversation or reply error.
+
+### Requirement: ACP Skill controllers SHALL have identity-safe setup and live ownership
+
+The compatible runner SHALL distinguish setup ownership from a live usable session. A setup controller SHALL be atomically replaced by the matching live controller only after readiness. Unregister and cleanup operations SHALL compare controller identity so an older asynchronous cleanup cannot remove a newer owner.
+
+#### Scenario: Setup completes after cancellation
+
+- **WHEN** cancellation wins while setup is pending
+- **AND** setup later resolves
+- **THEN** the late result SHALL be disposed
+- **AND** it SHALL NOT replace the controller, publish connected, send a prompt, or overwrite terminal state.
+
+#### Scenario: Older cleanup races a recovered controller
+
+- **WHEN** a stale controller cleanup settles after recovery installed a newer controller for the run
+- **THEN** unregister SHALL preserve the newer controller.
+
+### Requirement: ACP Skill controller cleanup SHALL be bounded
+
+Task cancel and disconnect SHALL use the runner's two-second controller cleanup watchdog. Timeout SHALL be observable in diagnostics but SHALL NOT block lifecycle convergence.
+
+#### Scenario: Cancel and close both hang
+
+- **WHEN** controller cancel or adapter close does not return within two seconds
+- **THEN** the requested local lifecycle transition SHALL complete
+- **AND** the cleanup timeout SHALL NOT retain Host capacity or duplicate identity.
+
+### Requirement: ACP Skills dependency preparation SHALL use a cancellable total deadline
+
+Normal and recovered ACP Skills runs SHALL coordinate dependency preparation with background warmup and other runs, using a default fifteen-minute total deadline. Setup cancellation SHALL release the run's wait promptly and late completion SHALL NOT launch an adapter or overwrite terminal state. Existing backend wrapping and Python fallback rules SHALL remain applicable.
+
+#### Scenario: Cold preparation exceeds two minutes
+
+- **WHEN** valid dependency preparation requires more than two minutes but completes within the total deadline
+- **THEN** the run SHALL continue through its existing ACP startup path.
+
+#### Scenario: Setup is canceled during dependency preparation
+
+- **WHEN** a normal or recovered run cancels while waiting for dependencies
+- **THEN** its existing cancellation lifecycle SHALL settle promptly
+- **AND** a later dependency result SHALL NOT start that run's ACP adapter.
+
+#### Scenario: Retry consumes the remaining budget
+
+- **WHEN** uv exits non-zero and receives its existing one permitted retry
+- **THEN** the retry SHALL use only the remaining preparation deadline
+- **AND** timeout, cancellation, unavailable and launch failure SHALL NOT trigger that retry.
+
+### Requirement: Dependency diagnostics SHALL report the actual preparation result
+
+ACP Skills SHALL publish preparation-start and result events using its existing run diagnostics. Failed preparation SHALL retain `runtime_dependencies_injection_failed` and bounded adapter, outcome, duration and stderr evidence. Audit timelines SHALL report failure as failure rather than successful resolution, and diagnostics SHALL use existing redaction rules.
+
+#### Scenario: Large download times out
+
+- **WHEN** dependency preparation times out after emitting download progress
+- **THEN** the failure diagnostics SHALL retain the available stderr summary
+- **AND** the audit result SHALL be an error rather than a successful dependency-resolution message.

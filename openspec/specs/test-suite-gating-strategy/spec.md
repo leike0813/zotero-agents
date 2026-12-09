@@ -1,148 +1,221 @@
 # test-suite-gating-strategy Specification
 
 ## Purpose
-TBD - created by archiving change define-lite-full-suite-and-ci-gates. Update Purpose after archive.
+
+Defines which deterministic and real-host suites block pull requests, releases, and supported compatibility targets, and how each runner derives authoritative test membership.
+
 ## Requirements
-### Requirement: The project SHALL define two normative test suites
-The project SHALL define two normative test suites: `lite` for pull request gating and `full` for release gating.
 
-#### Scenario: PR gate uses lite suite
-- **WHEN** a pull request gate runs
-- **THEN** it executes the `lite` suite
+### Requirement: Pull requests SHALL run both deterministic Node and real-host guards
 
-#### Scenario: Release gate uses full suite
-- **WHEN** a release gate runs
-- **THEN** it executes the `full` suite
+Pull-request gates SHALL require deterministic Node coverage and the critical real-Zotero guard.
 
-### Requirement: Full suite SHALL be a superset of lite suite
+#### Scenario: PR gate
 
-`full` suite membership SHALL include all tests in `lite` plus additional deep
-regression coverage.
+- **WHEN** the pull-request gate runs
+- **THEN** governance checks and full-strength Synthesis native stage1 run
+- **AND** all regular deterministic Node shards run
+- **AND** Zotero `lite` runs
+- **AND** failure in any stage blocks the gate
 
-#### Scenario: Additional deep tests are only in full
+### Requirement: Releases SHALL run the full real-host layer
 
-- **WHEN** environment-heavy, long-running, or intentionally down-tiered test
-  cases are classified
-- **THEN** they are allowed in `full` without being required in `lite`
-- **AND** case-level `itFullOnly` gating MAY be used to keep those cases inside
-  the same file while excluding them from `lite`
+Release gates SHALL require the complete real-Zotero layer in addition to pull-request coverage.
 
-### Requirement: Lite suite SHALL be explicitly optimized for fast feedback
+#### Scenario: Release gate
 
-`lite` suite membership SHALL be reviewed and pruned to keep PR feedback fast
-while preserving critical-path confidence.
+- **WHEN** the release gate runs
+- **THEN** it runs the same checks, full-strength native stage1, and Node layers as the PR gate
+- **AND** it runs Zotero `full`
+- **AND** `full` includes every `lite` file plus the files under each `full` directory
 
-#### Scenario: Zotero lite retains a daily real-host regression ring
+### Requirement: Default test entrypoint SHALL execute the complete routine suite
 
-- **WHEN** Zotero `lite` routine suites are selected
-- **THEN** they MUST include host smoke plus a small set of real-host parity
-  cases for object operations, backend handoff, workflow context, and UI shell
-  behavior
-- **AND** they remain substantially smaller than broad historical Zotero
-  coverage
+`npm test` SHALL run shared governance checks, routine Synthesis native stage1, native Rust tests, all regular Node shards, and the complete real-Zotero layer including System E2E. The routine native stage1 SHALL retain every normal step and omit only the cross-language `--stress` oversized probes. `npm test` SHALL preserve failure exit codes and SHALL NOT invoke live model capture. Explicit Node-only and domain commands SHALL remain available.
 
-#### Scenario: Zotero full remains a strict superset of Zotero lite
+`npm run test:deep` SHALL use the same stage membership as `npm test`, restore the cross-language `--stress` probes and complete pressure coverage, and use the same aggregate fail-continue behavior and first-failure exit code. PR/release gates and standalone `npm run test:synthesis-native:stage1` SHALL retain their existing complete native pressure coverage and failure policy.
 
-- **WHEN** Zotero `full` routine suites are selected
-- **THEN** they MUST execute every retained `lite` case
-- **AND** they MUST add an extra parity ring of guard, idempotency, and
-  real-host regression cases
+The routine cross-language checker SHALL receive `--routine` and list probes blocked by its row or byte budget in `structureExecution.deferredToDeep`. Deferred probes SHALL NOT count as covered. Missing seeds, traversal truncation, exhausted verification attempts and other coverage gaps SHALL still fail; deep and PR/release checks SHALL require all structural obligations.
 
-#### Scenario: Workflow Zotero coverage uses lite baseline plus full parity
+#### Scenario: Complete local test invocation
 
-- **WHEN** a workflow package is retained in routine Zotero execution
-- **THEN** `lite` MUST keep a canonical success path and only the smallest
-  necessary host-parity guards
-- **AND** `full` MAY add a small number of extra host-safe guards without
-  reintroducing deep matrix coverage
+- **WHEN** a maintainer invokes `npm test`
+- **THEN** all routine layers execute through their existing authoritative runners
+- **AND** any failed prerequisite or test stage fails the command
 
-### Requirement: Lite selection-context rebuild SHALL use mix-all top-3-parent subset
-For `selection-context rebuild`, `lite` SHALL execute only a dedicated fixture derived from the first three parent entries of `selection-context-mix-all`.
+#### Scenario: Deep pressure invocation
 
-#### Scenario: Lite rebuild scope uses top-3 parents only
-- **WHEN** `selection-context rebuild` runs in `lite` mode
-- **THEN** the test uses only the top-3-parent derived fixture and excludes standalone notes from `mix-all`
+- **WHEN** a maintainer invokes `npm run test:deep`
+- **THEN** the same stages and complete real-Zotero layer run as for `npm test`
+- **AND** cross-language oversized stress probes run at their complete intensity
+- **AND** failures do not prevent later stages from being attempted
 
-#### Scenario: Lite rebuild keeps artifacts
-- **WHEN** the top-3-parent rebuild case completes in `lite`
-- **THEN** rebuilt artifacts are preserved (no cleanup teardown)
+#### Scenario: Caller has live-capture environment
 
-#### Scenario: Full rebuild remains comprehensive
-- **WHEN** `selection-context rebuild` runs in `full` mode
-- **THEN** the existing comprehensive fixture matrix continues to run
+- **WHEN** routine tests inherit live-capture or narrowed test-selection inputs
+- **THEN** routine gates select offline peers and their complete intended membership
+- **AND** real model credentials are not required
 
-### Requirement: CI gating behavior SHALL define blocking semantics
-The CI strategy SHALL define blocking vs warning behavior for each gate job.
+### Requirement: Test membership SHALL have one source of truth
 
-#### Scenario: Blocking gate failure
-- **WHEN** `lite` PR gate fails or `full` release gate fails
-- **THEN** the corresponding pipeline is marked failed
+Each test runner SHALL derive membership from one authoritative inventory.
 
-#### Scenario: Non-blocking informational job failure
-- **WHEN** a non-gating informational job fails
-- **THEN** it is reported as warning without overriding mandatory gate results
+#### Scenario: Node inventory
 
-### Requirement: Grouped test commands SHALL be provided at first-level domains
-The project SHALL provide grouped test commands for both Node and Zotero runs at first-level domains only: `core`, `ui`, and `workflow`.
+- **WHEN** Node tests are listed
+- **THEN** each regular test is assigned to exactly one ownership shard
+- **AND** unassigned or duplicate assignments fail the command
 
-#### Scenario: Node grouped command by first-level domain
-- **WHEN** a developer runs a Node grouped command for `core`, `ui`, or `workflow`
-- **THEN** only tests in the selected first-level domain are executed
+#### Scenario: Zotero inventory
 
-#### Scenario: Zotero grouped command by first-level domain
-- **WHEN** a developer runs a Zotero grouped command for `core`, `ui`, or `workflow`
-- **THEN** only tests in the selected first-level domain are executed
+- **WHEN** Zotero tests are selected
+- **THEN** membership comes directly from `tests/zotero/{core,ui,workflow}/{lite,full}`
+- **AND** aggregate import suites, file allowlists, and title allowlists are not used
 
-#### Scenario: Per-workflow grouped commands are not required in this change
-- **WHEN** grouped commands are defined for this change
-- **THEN** command surface is limited to first-level domain groups and does not require per-workflow command variants
+### Requirement: Domain commands SHALL follow production ownership
 
-### Requirement: Full suite SHALL serve as the stable CI host-coverage gate
+Node domain commands SHALL execute shards grouped by production ownership.
 
-Zotero `full` SHALL be a strict superset of Zotero `lite`, but its purpose is
-not merely to add a narrow parity ring. Its purpose is to provide stable
-real-host coverage for CI gate use.
+#### Scenario: Node domain command
 
-#### Scenario: Zotero full prioritizes stable host coverage over speed
+- **WHEN** `test:node:<domain>` runs
+- **THEN** it executes only the shards owned by that production domain
+- **AND** a failing shard prints a direct single-shard rerun command
 
-- **WHEN** Zotero `full` routine suites are selected
-- **THEN** they MUST include every retained `lite` case
-- **AND** they MUST add stable real-host suites or guards that improve coverage
-  across major host-risk buckets
-- **AND** they MUST not be optimized primarily for speed
+#### Scenario: Native suite is not duplicated
 
-#### Scenario: Zotero full is evaluated by coverage buckets
+- **WHEN** regular Node shards run in a gate that also runs Synthesis native stage1
+- **THEN** native stage1 files are excluded from regular shards
 
-- **WHEN** Zotero `full` routine suites are curated
-- **THEN** they MUST cover:
-  - Zotero object lifecycle
-  - SkillRunner transport/state/reconcile
-  - workflow host context and idempotency
-  - UI host shell behavior
-- **AND** a full suite is incomplete when one of these buckets has no retained
-  stable real-host coverage
+### Requirement: Node execution SHALL use bounded parallelism and retain standalone diagnostics
 
-### Requirement: Zotero full MAY run as sequential real-host domain segments
+The Node shard runner SHALL execute shards with bounded parallelism. Its default worker count SHALL be `min(available parallelism, 8)`, or `min(available parallelism, 2)` when CI is detected. `--jobs N` and `ZOTERO_TEST_JOBS` SHALL override the requested count, subject to available parallelism.
 
-Release gating SHALL continue to use the `full` suite. Zotero real-host `full`
-execution SHALL support sequential multi-process execution instead of requiring
-one monolithic process.
+A standalone `npm run test:node` invocation SHALL write `summary.json`, `failures.md`, `results/`, and `logs/` under `artifacts/test-diagnostics/node/<run>/`, and SHALL update `artifacts/test-diagnostics/node/latest.json` to identify the most recently started run.
 
-#### Scenario: Release gate runs Zotero full as sequential real-host segments
+#### Scenario: CI and local defaults
 
-- **WHEN** a release gate runs the Zotero `full` suite
-- **THEN** it MAY execute `full` as multiple sequential real-host processes
-- **AND** the default retained execution topology SHALL run:
-  - `core:full`
-  - `ui:full`
-  - `workflow:full`
-- **AND** failure in any segment SHALL fail the overall `full` gate
+- **WHEN** Node tests run without an explicit worker override
+- **THEN** a local run uses at most eight workers constrained by available parallelism
+- **AND** a CI run uses at most two workers constrained by available parallelism
 
-#### Scenario: Process splitting does not shrink full coverage
+#### Scenario: Standalone Node invocation fails
 
-- **WHEN** Zotero `full` is executed as sequential segments
-- **THEN** membership and gating semantics SHALL remain identical to the
-  retained `full` suite contract
-- **AND** process splitting SHALL be treated as an execution-topology change,
-  not a coverage reduction
+- **WHEN** `npm run test:node` runs independently and a shard fails
+- **THEN** its run directory retains structured summaries, failure diagnostics, and logs
+- **AND** the process returns a failing exit status
 
+### Requirement: Profiling SHALL expose test and process timing without changing suite membership
+
+`npm test -- --profile [--jobs N]`, `npm run test:deep -- --profile`, and `npm run test:node -- --profile --jobs 1` SHALL write `profile.json`, `profile.md`, and `profile-metadata.json` in the run report directory. Profiles SHALL record Mocha test, hook, and load spans; parent-process stages; and Zotero events and preparation.
+
+CPU and RSS measurements SHALL describe only the recording process and SHALL NOT be represented as process-tree totals. Nested or concurrent durations SHALL NOT be substituted for elapsed wall time.
+
+When `npm test` or `test:deep` profiles Rust tests after the normal suite, those isolated-process samples SHALL be marked supplemental and timed separately. They SHALL NOT be counted as regular `npm test` duration.
+
+#### Scenario: Profile artifacts are inspected
+
+- **WHEN** a supported gate or Node command runs with `--profile`
+- **THEN** the three profile artifacts are available in the run report directory
+- **AND** per-test, hook, load, process, and Zotero phase evidence remains distinguishable
+
+#### Scenario: Rust supplemental samples are timed
+
+- **WHEN** a full or deep profiled run completes its normal stages
+- **THEN** Rust isolated-process samples run as supplemental evidence
+- **AND** their durations are reported separately from regular `npm test` timing
+
+### Requirement: Native stage1 SHALL isolate production batches and order producer evidence
+
+Native stage1 production test files SHALL be partitioned into at most the requested worker count of isolated batches with bounded concurrency. Workflow producer runs SHALL execute after aggregate validation evidence from the non-producer runs is available. A verification identity MAY be cached only for its current process scope and SHALL be revalidated before that scope ends.
+
+#### Scenario: Production segment includes workflow producers
+
+- **WHEN** native stage1 runs its production segment
+- **THEN** production test files execute with process isolation and bounded concurrency
+- **AND** workflow producers run only after aggregate validation evidence is complete
+- **AND** a process-scoped identity cache is revalidated when the scope ends
+
+### Requirement: Real-host compatibility SHALL remain blocking on supported targets
+
+Existing supported real-host compatibility targets SHALL remain blocking. Phase 1 System E2E cells SHALL begin non-blocking and SHALL become blocking only through explicit per-cell configuration after three reviewed clean independent rounds for the exact calibration identity. A missing, invalid, mixed-identity, or stale round MUST NOT authorize Phase 1 promotion. Independently authorized WF cells SHALL follow the required workflow gate policy below without changing Phase 1 identities or promotion records.
+
+#### Scenario: Compatibility matrix
+
+- **WHEN** the compatibility gate runs
+- **THEN** existing promoted Zotero 7, 9, and 10 Linux and Windows targets remain blocking
+- **AND** unpromoted E2E cells and explicitly informational macOS evidence do not override blocking results
+
+#### Scenario: E2E cell is promoted
+
+- **WHEN** the maintainer has reviewed three qualifying clean manifests and explicitly changes the Phase 1 cell configuration
+- **THEN** that cell becomes blocking independently of unrelated cells
+- **AND** the evidence remains linked to its calibration identity
+
+#### Scenario: Windows close lifecycle is unresolved
+
+- **WHEN** `CG-02` still crashes, lacks a trustworthy terminal manifest, or has not been classified on the selected Windows target
+- **THEN** the affected Windows release E2E cell SHALL NOT be promoted
+
+### Requirement: Workflow business paths SHALL block CI and release gates
+
+WF-01 SHALL be required by local PR/release gates and by independent blocking compatibility cells: Linux Zotero 10 for pull requests, and Linux Zotero 7/9/10 for main and release. This explicitly requested promotion SHALL preserve existing cell identities. Workflow cells SHALL use synthetic offline peers and a current-source real sidecar, and SHALL NOT automatically retry failures.
+
+#### Scenario: Required workflow cell fails
+
+- **WHEN** WF-01 fails, aborts, remains incomplete, or fails cleanup or health
+- **THEN** its required job fails and retains the first-attempt Run Manifest
+- **AND** release publication cannot proceed on that result
+
+#### Scenario: Workflow cell succeeds
+
+- **WHEN** the workflow cell completes all 20 non-debug workflows
+- **THEN** its complete passing Run Manifest and diagnostics are retained
+- **AND** no external model or MinerU service is called
+
+#### Scenario: CI has no personal Python environment
+
+- **WHEN** the workflow cell runs on a clean GitHub runner
+- **THEN** it uses the prepared declared Skill runtime without a developer-specific home path
+
+### Requirement: Blocking System E2E lanes SHALL NOT auto-retry
+
+Pull-request, main, and release System E2E cells SHALL run once per workflow attempt. A failed, aborted, incomplete, or indeterminate cell SHALL retain that verdict and SHALL NOT automatically rerun.
+
+#### Scenario: Blocking cell fails
+
+- **WHEN** a blocking PR, main, or release E2E cell does not produce a complete passing manifest
+- **THEN** the gate SHALL fail with the first attempt's evidence
+- **AND** orchestration SHALL NOT create an automatic successor attempt
+
+### Requirement: Weekly orchestration MAY rerun one complete failed cell for diagnosis
+
+Weekly scheduled orchestration MAY rerun a failed cell at most once outside the Zotero runner. The successor SHALL use a fresh profile and new run ID linked to the immutable first attempt, and SHALL rerun the whole cell rather than an individual case. A successor pass SHALL classify the failure as `intermittent`; a successor failure SHALL classify it as `persistent`. Any first-attempt failure SHALL keep the weekly workflow failed.
+
+#### Scenario: Weekly cell fails then passes
+
+- **WHEN** a weekly cell fails its first attempt and its single complete rerun passes
+- **THEN** both manifests SHALL remain separately available and linked
+- **AND** the cell SHALL be classified `intermittent`
+- **AND** the weekly workflow SHALL remain failed
+
+#### Scenario: Weekly cell fails twice
+
+- **WHEN** the first attempt and its single complete rerun fail
+- **THEN** the cell SHALL be classified `persistent`
+- **AND** no further automatic attempt SHALL run
+
+### Requirement: Zotero full SHALL reuse its invocation build while isolating serial host profiles
+
+`test:zotero:full` SHALL create an invocation-scoped build cache. After a successful preparation of the plugin and current-source sidecar, all Zotero domains SHALL reuse that build; a failed preparation SHALL be retried by a later domain. Core, UI, workflow, and E2E SHALL continue to use independent host processes and profiles in sequence. Each launch SHALL wait for the plugin to reach `initialized` readiness before running tests. Complete membership and failure propagation SHALL be preserved.
+
+#### Scenario: Full execution topology
+
+- **WHEN** `test:zotero:full` runs
+- **THEN** core, UI, workflow, and E2E run in separate sequential Zotero host processes with independent profiles
+- **AND** core, UI, and workflow load their lite and full directories while E2E loads its full directory
+- **AND** all domains reuse the first successful invocation build and current-source sidecar preparation
+- **AND** each host waits for `initialized` readiness
+- **AND** failure in any process fails the full suite
+
+Current implementation evidence does not constitute real-hardware acceptance: the Zotero topology remains unverified on target hosts, and remote content consistency still blocks end-to-end acceptance. This specification makes no performance-improvement claim from that implementation.

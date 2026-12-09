@@ -11,41 +11,52 @@ Synthesis Workbench（综合工作台）是 Zotero Agents 提供的深度文献�
 
 ## 所有 Surface（页面）
 
-Synthesis Workbench 包含 8 个 Surface，每个提供不同的功能视图：
+Synthesis Workbench 包含八个导航 Surface：
 
 | Surface | 功能 | 文档 |
 |---------|------|------|
-| **Home** | 文献库概览仪表板：库洞察（已注册论文/主题数/图节点）、Git 同步状态面板、热门主题卡片列表 | [详情](home) |
+| **Home** | 文献库概览仪表板：库洞察、同步与语义检索服务、热门主题卡片列表 | [详情](home) |
 | **Topics** | 主题列表和管理：3 种视图模式（图/网格/列表）、创建和更新主题、主题检索和排序 | [详情](topic-synthesis) |
-| **Index** | Canonical Reference 索引：论文注册表视图（论文列表 + 引用行 + 绑定状态）、规范参考视图（搜索/合并/重定向/去重） | [详情](index-and-citation) |
-| **Review** | 审核中心：3 个子标签页——引用匹配审核（接受/拒绝绑定提案）、概念审核、主题图关系审核 | [详情](review) |
-| **Graph** | 引文图谱可视化（力导向/径向/组件 3 种布局），支持按主题过滤、节点/边交互 | [详情](index-and-citation) |
-| **Tags** | 受控标签词表管理 + 自动打标建议审批 | [详情](tags) |
 | **Concepts** | 概念知识库管理：概念/义项/别名/关系四层结构，可叠加到主题图和阅读器 | [详情](concepts) |
-| **Reader** | 主题阅读器：完整的 Topic Detail 页面，含 8 个子页面（Overview、Taxonomy、Claims、Compare、Future Directions、Coverage、References、Report） | [详情](topic-synthesis) |
+| **Graph** | 引文图谱可视化（力导向/径向/组件 3 种布局），支持按主题过滤、节点/边交互 | [详情](index-and-citation) |
+| **Index** | Canonical Reference 索引：论文注册表视图（论文列表 + 引用行 + 绑定状态）、规范参考视图（搜索/合并/重定向/去重） | [详情](index-and-citation) |
+| **向量搜索** | 语义检索：搜索论文和 Topic 小节、查看已发布索引内容并维护索引 | [详情](index-and-citation#vector-search) |
+| **Tags** | 受控标签词表管理 + 自动打标建议审批 | [详情](tags) |
+| **Review** | 审核中心：引用匹配、概念和主题图关系提案 | [详情](review) |
+
+Reader 是从 Topics 打开的 Topic Detail 表面，包含 Overview、Taxonomy、Claims、Compare、Future Directions、Coverage、References 和 Report。
 
 ## 核心概念
 
-### Canonical Store（规范存储）
+### 持久化状态
 
-Canonical Store 是 Synthesis 系统的底层知识图谱存储。它以内容可寻址的 JSON 文件形式，存储在 Zotero 数据目录中。
+Zotero 文献库仍是条目、元数据、标签、分类、笔记、附件和原生关系的权威来源。Synthesis 将派生索引和审核状态保存在 SQLite 侧车数据库中，并将已应用的 Topic 内容保存为带版本信息的目录。
 
-**存储位置：** `<Zotero 数据目录>/zotero-agents/data/synthesis/`
+**持久化根目录：** `<Zotero Data>/zotero-agents/`
 
-**目录结构：**
-
+```text
+zotero-agents/
+├── state/
+│   ├── zotero-agents.db
+│   ├── synthesis.db          # 当前 Synthesis SQLite 数据库
+│   ├── synthesis.lock
+│   └── native-webdav-state.json
+├── data/
+│   └── synthesis/
+│       ├── topics/<topicPathId>/current/**  # 已应用 Topic 的权威内容
+│       ├── sidecar/**                        # 旧版、迁移、同步或调试文件
+│       └── deleted/<deletedPathId>/current/**
+└── runtime/
+    └── synthesis/
+        ├── webdav-sync/**
+        └── service-runtime/current/**
 ```
-synthesis/
-├── topics/             # 主题综合的结构化产物
-├── concepts/           # 概念知识库
-├── topic-graph/        # 主题图谱节点和边
-├── citation-graph/     # 引文图谱快照
-├── tags/               # 受控标签词表
-├── sync/               # Git 同步工作树
-└── state/              # 运行时状态（事务、收据、缓存等）
-```
 
-每个文件使用 JSON 包裹格式（CanonicalEnvelope），包含 schema ID、版本号、时间戳和经过模式验证的数据体。写入操作使用事务语义：先暂存到事务目录，验证通过后再提升到正式位置，失败时自动回滚。
+`state/synthesis.db` 保存 Synthesis 产物侧车行、规范引用与绑定、图谱缓存、审核决定及其他派生运行状态。有效的 `data/synthesis/topics/<topicPathId>/current` 树是该 Topic 已应用内容的唯一运行时权威。若某棵 `current` 树无效，只会使对应 Topic 不可用，其他 Topic 仍可独立处理。
+
+`data/synthesis/sidecar/` 下的文件用于旧版迁移、显式导出、同步暂存或诊断，不是 Workbench 的常规读写存储。WebDAV 交换持久资产，不复制正在使用的 SQLite 数据库。
+
+完整备份时，先退出 Zotero，再复制 Zotero 数据目录，保留其中的 `zotero-agents` 文件夹、数据库和 Topic 文件。通过链接添加、存放在数据目录之外的附件需要另行备份。
 
 ### Reference Sidecar（参考文献侧车）
 
@@ -65,7 +76,7 @@ Reference Sidecar 是每篇论文附属产物的索引。当 workflow 处理一�
 | `references` | 参考文献列表（JSON） |
 | `citation_analysis` | 引文分析报告（JSON） |
 
-Sidecar 数据是 Canonical Reference Index 的基础输入——系统从 references 产物中提取引用记录，建立规范引用，再尝试与库内条目匹配绑定。
+Sidecar 数据是 Canonical Reference Index 的基础输入。系统从 references 产物中提取引用记录，建立规范引用，再尝试与库内条目匹配绑定。
 
 ### 数据流
 
@@ -78,34 +89,35 @@ Zotero 文献库
     │   产物 Notes（摘要/参考文献/引文分析）
     │         │
     │         ↓
-    │   Reference Sidecar ← 扫描产物状态
+    │   Reference Sidecar 扫描
     │         │
-    │         ├──→ 规范引用索引（Canonical Reference Index）
-    │         │         │
-    │         │         ├──→ 引用绑定（绑定到 Zotero 条目）
-    │         │         └──→ 引文图谱（Citation Graph）
-    │         │
-    │         └──→ 主题综合（Topic Synthesis）
-    │                   │
-    │                   ├──→ Topic Graph（主题关系）
-    │                   └──→ 概念关联（Concept KB）
+    │         ↓
+    │   state/synthesis.db
+    │         ├──→ Canonical Reference Index 与绑定
+    │         ├──→ 引文图谱投影与审核状态
+    │         └──→ 概念、主题图谱与标签投影
     │
-    └──→ Git 同步 ←→ 远程仓库（版本管理和备份）
+    ├──→ Topic 应用
+    │         └──→ data/synthesis/topics/<id>/current/**
+    │                   └──→ Topics 与 Reader
+    │
+    ├──→ Vector Search 索引（源自选定的论文与 Topic 内容）
+    │
+    └──→ WebDAV 持久交换 ←→ 远程 WebDAV 集合
 ```
 
 ## 前提条件
 
-使用 Synthesis Workbench 需要：
-
-- 已配置 [Skill-Runner](../backends/skill-runner) 后端（用于执行合成 workflow）
-- 文献库中已有论文条目
+打开工作台即可查看当前文献库。运行主题综合等工作流时，先安装[官方工作流包](../installation)，再到该工作流的设置中选择兼容的后端。向量搜索单独使用嵌入服务连接和检索索引。
 
 ## 下一步
 
 - [Home 仪表板](home) — 查看库概览和同步状态
+- [向量搜索](index-and-citation#vector-search) — 配置嵌入服务、构建索引并运行语义搜索
+- [偏好设置](../preferences#vector-retrieval) — 设置 向量检索 连接和索引来源
 - [Tags 管理](tags) — 管理受控标签词表
 - [索引与引文图谱](index-and-citation) — 了解引用索引和引文网络
 - [创建 Topic 综合](topic-synthesis) — 创建主题分析
 - [审核中心](review) — 审核引用匹配、概念和主题图提案
 - [概念知识库](concepts) — 管理核心概念
-- [Git 同步](git-sync) — 配置数据同步和备份
+- [WebDAV 同步](webdav-sync) — 配置持久数据同步

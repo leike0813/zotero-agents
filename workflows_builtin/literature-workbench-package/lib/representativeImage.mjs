@@ -4,7 +4,8 @@ import {
   escapeHtml,
   readTagAttribute,
 } from "./htmlCodec.mjs";
-import { requireHostApi } from "./runtime.mjs";
+import { extractMarkedEmbeddedImageKeys } from "./noteEmbeddedImages.mjs";
+import { portableItemRef, readHostPages, requireHostApi } from "./runtime.mjs";
 
 const REPRESENTATIVE_IMAGE_MARKDOWN_BLOCK_RE =
   /\n?<!--\s*zs:representative-image:v1\s+({[\s\S]*?})\s*-->\s*\n?!\[[^\]]*]\([^)]+\)\s*\n?<!--\s*\/zs:representative-image\s*-->\s*/i;
@@ -66,6 +67,14 @@ function skipped(reason, locator, details = {}) {
     locator: locator || null,
     ...details,
   };
+}
+
+// Cancellation is run-owned state: it must reach the workflow runtime instead
+// of being downgraded to a best-effort skip.
+function rethrowIfCanceled(error) {
+  if (error?.code === "canceled") {
+    throw error;
+  }
 }
 
 function shortDiagnosticText(value, maxLength = 500) {
@@ -180,11 +189,11 @@ export function extractRepresentativeImageExportDescriptor(noteContent) {
   if (!attachmentKey) {
     return null;
   }
-  const captionMatch = block.match(
-    /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i,
-  ) || source.slice(imgTagMatch.index || 0).match(
-    /<\/p>\s*<p\b[^>]*>([\s\S]*?)<\/p>/i,
-  );
+  const captionMatch =
+    block.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i) ||
+    source
+      .slice(imgTagMatch.index || 0)
+      .match(/<\/p>\s*<p\b[^>]*>([\s\S]*?)<\/p>/i);
   const alt =
     stripHtmlTags(readTagAttribute(imgTagMatch?.[0] || "", "alt")) ||
     stripHtmlTags(captionMatch?.[1] || "") ||
@@ -430,6 +439,7 @@ async function resolveMarkdownRepresentativeImage(args) {
   try {
     markdown = await hostApi.file.readText(sourcePath);
   } catch (error) {
+    rethrowIfCanceled(error);
     return skipped("markdown_source_unreadable", locator, {
       warning: String(error?.message || error || "markdown source unreadable"),
     });
@@ -540,6 +550,7 @@ function renderRepresentativeImageBlock(args) {
   const height = String(args.prepared?.height || "").trim();
   const imageAttrs = [
     `data-attachment-key="${escapeAttribute(args.attachmentKey)}"`,
+    'data-zs-representative-image="v1"',
     `alt="${escapeAttribute(locator.label || "Representative image")}"`,
     width ? `width="${escapeAttribute(width)}"` : "",
     height ? `height="${escapeAttribute(height)}"` : "",
@@ -547,7 +558,9 @@ function renderRepresentativeImageBlock(args) {
   return [
     `<p><img ${imageAttrs.join(" ")}></p>`,
     caption ? `<p>${escapeHtml(caption)}</p>` : "",
-  ].filter(Boolean).join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function renderRepresentativeImageDiagnosticSpan(result) {
@@ -593,7 +606,10 @@ function withRepresentativeImageDiagnostic(result) {
 }
 
 export function extractExistingRepresentativeImageKeys(noteContent) {
-  const keys = [];
+  const keys = extractMarkedEmbeddedImageKeys(noteContent, {
+    markerAttribute: "data-zs-representative-image",
+    markerValue: "v1",
+  });
   const blockMatches = String(noteContent || "").matchAll(
     /<div\s+data-zs-block=(["'])representative-image\1[\s\S]*?<\/div>/gi,
   );
@@ -616,31 +632,28 @@ export function extractExistingRepresentativeImageKeys(noteContent) {
       }
     }
   }
-  const html = String(noteContent || "");
-  for (const keyMatch of html.matchAll(
-    /<img\b[^>]*data-attachment-key=(["'])([^"']+)\1[^>]*>/gi,
-  )) {
-    const key = normalizeText(keyMatch[2]);
-    if (key) {
-      keys.push(key);
-    }
-  }
   return Array.from(new Set(keys));
 }
 
 export async function cleanupRepresentativeImageAttachments(args) {
   const hostApi = requireHostApi(args.runtime);
   const note = args.digestNote;
+  const noteRef = portableItemRef(note);
+  const attachments = await readHostPages({
+    readPage: (page) => hostApi.library.getItemAttachments(noteRef, page),
+    getItems: (page) => page.attachments,
+    operation: "representative image attachment read",
+  });
   for (const key of args.keys || []) {
     try {
-      const attachment = hostApi.items?.getByLibraryAndKey?.(
-        note.libraryID,
-        key,
-      );
-      if (!attachment || attachment.parentID !== note.id) {
-        continue;
-      }
-      await hostApi.attachments.remove(attachment);
+      const attachment = attachments.find((entry) => entry.ref.key === key);
+      if (!attachment) continue;
+      await hostApi.mutations.execute({
+        operation: "trash.setItemsState",
+        operationId: `representative-image:remove:${noteRef.libraryId}:${noteRef.key}:${key}`,
+        itemRefs: [attachment.ref],
+        state: "trashed",
+      });
     } catch {
       // Best-effort cleanup only.
     }
@@ -681,13 +694,6 @@ export async function prepareRepresentativeImageForDigestNote(args) {
       locator: locator || null,
     };
   }
-  const digestNote = args.digestNote;
-  if (!digestNote || typeof digestNote.getNote !== "function") {
-    return withRepresentativeImageDiagnostic(
-      skipped("digest_note_missing", locator),
-    );
-  }
-
   try {
     const resolved = await resolveRepresentativeImage({
       runtime: args.runtime,
@@ -700,7 +706,6 @@ export async function prepareRepresentativeImageForDigestNote(args) {
 
     return prepareResolvedRepresentativeImageForDigestNote({
       runtime: args.runtime,
-      digestNote,
       locator,
       imagePath: resolved.imagePath,
       sourcePath: resolved.sourcePath,
@@ -708,6 +713,7 @@ export async function prepareRepresentativeImageForDigestNote(args) {
       previousNoteContent: args.previousNoteContent,
     });
   } catch (error) {
+    rethrowIfCanceled(error);
     return withRepresentativeImageDiagnostic(
       skipped("representative_image_best_effort_failed", locator, {
         warning: String(
@@ -724,13 +730,6 @@ export async function prepareResolvedRepresentativeImageForDigestNote(args) {
     source_kind: "imported_digest_markdown",
     label: "Representative image",
   };
-  const digestNote = args.digestNote;
-  if (!digestNote || typeof digestNote.getNote !== "function") {
-    return withRepresentativeImageDiagnostic(
-      skipped("digest_note_missing", locator),
-    );
-  }
-
   try {
     const imagePath = normalizeText(args.imagePath);
     if (!imagePath) {
@@ -739,46 +738,29 @@ export async function prepareResolvedRepresentativeImageForDigestNote(args) {
       );
     }
     const hostApi = requireHostApi(args.runtime);
-    if (
-      typeof hostApi.images?.prepareForNoteEmbedding !== "function" ||
-      typeof hostApi.notes?.importEmbeddedImage !== "function"
-    ) {
+    if (typeof hostApi.images?.prepareForNoteEmbedding !== "function") {
       return withRepresentativeImageDiagnostic(
         skipped("host_image_api_unavailable", locator),
       );
     }
 
-    const prepared = await hostApi.images.prepareForNoteEmbedding(imagePath, {
-      maxLongEdge: 720,
-      targetBytes: 180 * 1024,
-      hardMaxBytes: 320 * 1024,
-      initialQuality: 0.82,
-      minQuality: 0.7,
-      sourceKind: locator.source_kind,
+    const prepared = await hostApi.images.prepareForNoteEmbedding({
+      source: { kind: "file", path: imagePath },
+      options: {
+        maxLongEdge: 720,
+        targetBytes: 180 * 1024,
+        hardMaxBytes: 320 * 1024,
+        outputFormat: "auto",
+      },
     });
-    const imported = await hostApi.notes.importEmbeddedImage(
-      digestNote,
-      prepared,
-    );
-    const attachmentKey = normalizeText(imported?.attachmentKey);
-    if (!attachmentKey) {
-      return withRepresentativeImageDiagnostic(
-        skipped("embedded_image_attachment_key_missing", locator),
-      );
-    }
 
     const previousContent =
       typeof args.previousNoteContent === "string"
         ? args.previousNoteContent
-        : String(digestNote.getNote?.() || "");
+        : "";
     const previousKeys =
       extractExistingRepresentativeImageKeys(previousContent);
-    const htmlBlock = renderRepresentativeImageBlock({
-      attachmentKey,
-      locator,
-      prepared,
-      strategy: args.strategy,
-    });
+    const htmlBlock = `<figure data-zs-representative-image="v1"><img data-zotero-agents-image-slot="representative" alt="${escapeAttribute(locator.label || "Representative image")}"></figure>`;
 
     return {
       status: "embedded",
@@ -786,17 +768,21 @@ export async function prepareResolvedRepresentativeImageForDigestNote(args) {
       strategy: args.strategy,
       imagePath,
       sourcePath: args.sourcePath,
-      attachmentKey,
       width: prepared.width,
       height: prepared.height,
-      compressedBytes: prepared.compressedBytes,
-      originalBytes: prepared.originalBytes,
+      compressedBytes: prepared.bytes,
       htmlBlock,
-      previousAttachmentKeys: previousKeys.filter(
-        (key) => key !== attachmentKey,
-      ),
+      embeddedImages: [
+        {
+          slot: "representative",
+          preparedImage: prepared.ref,
+          altText: locator.label || "Representative image",
+        },
+      ],
+      previousAttachmentKeys: previousKeys,
     };
   } catch (error) {
+    rethrowIfCanceled(error);
     return withRepresentativeImageDiagnostic(
       skipped("representative_image_best_effort_failed", locator, {
         warning: String(

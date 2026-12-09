@@ -1,10 +1,14 @@
-import { resolveSourcePathFromRequest } from "../../lib/deepReadingResultTarget.mjs";
 import {
   appendSkillDiagnosticsToResult,
   collectSkillOutputDiagnostics,
   formatSkillDiagnosticsForError,
 } from "../../lib/resultOutput.mjs";
-import { withPackageRuntimeScope } from "../../lib/runtime.mjs";
+import {
+  portableItemRef,
+  requireHostApi,
+  resolveAttachmentPath,
+  withPackageRuntimeScope,
+} from "../../lib/runtime.mjs";
 import {
   materializeTranslatorArtifacts,
   materializeTranslatorArtifactTexts,
@@ -94,18 +98,34 @@ async function applyResultImpl({
   let stage = "resolve-result";
   let skillOutputDiagnostics = { warnings: [] };
   try {
-    const parentItem = runtime.helpers.resolveItemRef(parent);
+    const parentRef = portableItemRef(parent);
+    const parentDetail =
+      await requireHostApi(runtime).library.getItemDetail(parentRef);
+    if (!parentDetail || parentDetail.kind !== "regular")
+      throw new Error("translator parent is unavailable");
+    const parentItem = parentDetail.item;
     const result = await readResultJson({
       bundleReader,
       resultContext,
       runResult,
     });
     skillOutputDiagnostics = collectSkillOutputDiagnostics(result);
+    if (result?.status === "cancelled") {
+      return appendSkillDiagnosticsToResult(
+        { ok: true, applied: false, skipped: true },
+        skillOutputDiagnostics,
+      );
+    }
 
     stage = "resolve-paths";
-    const sourcePath =
-      resolveSourcePathFromRequest(request) ||
-      normalizeString(result?.provenance?.source_path);
+    const sourceAttachmentRef = request?.sourceAttachmentRefs?.[0];
+    if (!sourceAttachmentRef) {
+      throw new Error("source attachment ref is unavailable");
+    }
+    const sourcePath = await resolveAttachmentPath(
+      sourceAttachmentRef,
+      runtime,
+    );
     const outputPath = normalizeString(result?.output_path);
     const alignmentPath = normalizeString(result?.alignment_path);
     const targetLanguage =
@@ -155,9 +175,8 @@ async function applyResultImpl({
         markdown_path: materialized.markdownPath,
         materialized_alignment_path: materialized.alignmentPath,
         target_language: targetLanguage,
-        attached_to_parent_id: parentItem.id,
-        attachment_id: materialized.attachment?.id || null,
-        attachment_key: normalizeString(materialized.attachment?.key),
+        attached_to_parent_ref: parentItem.ref,
+        attachment_ref: materialized.attachment?.ref || null,
       },
       skillOutputDiagnostics,
     );

@@ -1,6 +1,6 @@
 import type { BackendInstance } from "../backends/types";
 import type { ProviderExecutionResult } from "./contracts";
-import type { AcpRuntimeSemanticTraceContext } from "../modules/acpRuntimeSemanticTraceRecorder";
+import type { AcpRuntimeSemanticTraceContext } from "../modules/acp/diagnostics/acpRuntimeSemanticTraceRecorder";
 
 export type ProviderProgressEventRequestCreated = {
   type: "request-created";
@@ -59,6 +59,8 @@ export type ProviderOrchestrationContext = {
   parentWorkflowRunId?: string;
   semanticTraceContext?: AcpRuntimeSemanticTraceContext;
   jobId?: string;
+  submissionId?: string;
+  submissionUnitId?: string;
   sequenceStepId?: string;
   sequenceStepIndex?: number;
   skillId?: string;

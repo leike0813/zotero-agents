@@ -48,7 +48,9 @@ Each task entry displays summary information (skill ID, status, time) and has an
 
 ### Archiving
 
-Completed tasks can be removed from the list via the archive button (archiving only hides them in the current session and does not affect run records).
+Terminal runs that succeeded, failed, or were canceled can be hidden from ACP Skills navigation with the archive button. Archiving persists across sessions and leaves the run record and transcript intact.
+
+Before archiving, disconnect any post-terminal conversation that was opened for the run. The archive action is unavailable while a controller, prompt, reply submission, or connection operation is active.
 
 ## Main Content Area
 
@@ -79,6 +81,14 @@ The prompt component displays different interactive prompts based on run status:
 | `running` | In-progress indicator |
 | `completed` | Completion status confirmation |
 | `error` | Error information and troubleshooting suggestions |
+
+### Structured Forms
+
+When the agent asks for structured input, a **Review form** button opens the form in the interaction drawer. The drawer shows the agent's title, message, and fields. Required fields are marked with an asterisk.
+
+**Submit** validates the current values before sending them. Required fields, value types, permitted choices, numeric ranges, list limits, and text length or format must all be valid; otherwise the drawer shows the error beside each affected field and moves focus to the first invalid field. The controls are disabled while the response is pending. A send failure leaves the form available so the response can be tried again.
+
+**Decline** explicitly refuses the form request without sending field values. **Cancel** withdraws the request without sending values. Clicking the drawer backdrop or pressing Escape also cancels the request.
 
 ### Reply Area
 

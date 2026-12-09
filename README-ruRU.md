@@ -10,7 +10,7 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
@@ -92,7 +92,7 @@ Zotero Agents — это **комплексная агентская рабоч�
 - При использовании бэкенда ACP: на локальной машине должен быть установлен соответствующий CLI-инструмент агента (допустима автоматическая установка через `npx`)
 - При использовании бэкенда Skill-Runner: развёрнут экземпляр [Skill-Runner](https://github.com/leike0813/Skill-Runner)
 
-> **О версиях Zotero**: Плагин поддерживает Zotero 7, 9 и 10.
+> **О версиях Zotero**: Плагин поддерживает Zotero 7, 9 и 10. В Windows и Linux тестируются репрезентативные версии 7.0.32, 9.0.6 и 10.0.1. Для Zotero 10 на macOS текущим подтверждением служит неблокирующий формальный smoke-тест XPI; он не означает охват всех предыдущих исправлений.
 
 ### Типы бэкендов
 
@@ -595,12 +595,12 @@ npm run build        # Продакшн-сборка
 
 | Документ | Описание |
 |----------|----------|
-| [Архитектура и потоки](doc/architecture-flow.md) | Общий обзор конвейера выполнения (включая диаграмму Mermaid) |
-| [Руководство разработчика](doc/dev_guide.md) | Ключевые компоненты, модель конфигурации, цепочка выполнения |
-| [Компоненты воркфлоу](doc/components/workflows.md) | Схема манифеста, обработчики, фильтрация ввода, семантика выполнения |
-| [Компоненты провайдеров](doc/components/providers.md) | Система контрактов провайдеров, типы запросов |
-| [Стратегия тестирования](doc/testing-framework.md) | Две среды выполнения, режимы lite/full, контрольные точки CI |
-| [Слой Synthesis](doc/synthesis-layer/README.md) | Внутреннее устройство графов знаний, графов цитирований и концептуальной базы знаний |
+| [Архитектура и потоки](docs/architecture-flow.md) | Общий обзор конвейера выполнения (включая диаграмму Mermaid) |
+| [Руководство разработчика](docs/dev_guide.md) | Ключевые компоненты, модель конфигурации, цепочка выполнения |
+| [Компоненты воркфлоу](docs/components/workflows.md) | Схема манифеста, обработчики, фильтрация ввода, семантика выполнения |
+| [Компоненты провайдеров](docs/components/providers.md) | Система контрактов провайдеров, типы запросов |
+| [Стратегия тестирования](docs/testing-framework.md) | Две среды выполнения, режимы lite/full, контрольные точки CI |
+| [Слой Synthesis](docs/synthesis-layer/README.md) | Внутреннее устройство графов знаний, графов цитирований и концептуальной базы знаний |
 
 </details>
 

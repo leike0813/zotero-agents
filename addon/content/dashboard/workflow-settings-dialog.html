@@ -9,6 +9,10 @@
       rel="stylesheet"
       href="../shared/theme.css?ui=20260612-provider-split-v2"
     />
+    <link
+      rel="stylesheet"
+      href="../shared/page-chrome.css?ui=20260911-page-chrome-v1"
+    />
     <link rel="stylesheet" href="./styles.css?ui=20260612-provider-split-v2" />
     <link
       rel="stylesheet"
@@ -20,8 +24,12 @@
     />
   </head>
   <body>
-    <div id="app" class="workflow-settings-dialog-root"></div>
-    <script src="../components/custom-select.js?ui=20260612-provider-split-v2"></script>
-    <script src="./workflow-settings-dialog.js?ui=20260723-native-queue-v4"></script>
+    <div
+      id="app"
+      class="workflow-settings-dialog-root"
+      data-role="workflow-settings-dialog"
+    ></div>
+    <script src="../shared/workflow-number-validation.js?ui=20260811-number-contract-v1"></script>
+    <script src="./workflow-settings-dialog.js?ui=20260811-number-contract-v1"></script>
   </body>
 </html>

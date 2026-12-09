@@ -11,10 +11,22 @@ import {
   resolveProviderById,
 } from "./registry";
 import type { Provider, ProviderRuntimeOptionSchemaEntry } from "./types";
+import {
+  hasAcpProviderScopedModelOptions,
+  parseAcpProviderModelId,
+} from "../modules/acp/chat/acpModelOptionFolding";
+import { isSkillRunnerProviderScopedEngine } from "./skillrunner/modelCatalog";
 
 export const PROVIDER_PROFILE_SCHEMA = "zotero-bridge.provider-profile.v1";
 export const PROVIDER_PROFILE_DESCRIPTOR_SCHEMA =
   "zotero-bridge.provider-profile-descriptor.v1";
+
+const ACP_CATALOG_OPTION_KEYS = [
+  "acpModeId",
+  "acpModelProvider",
+  "acpModelId",
+  "acpReasoningEffort",
+];
 
 export type ProviderProfile = {
   schema: typeof PROVIDER_PROFILE_SCHEMA;
@@ -40,7 +52,13 @@ export type ProviderProfileDescriptor = {
   };
   catalog: {
     state: "ready" | "stale" | "unavailable";
+    source: "backend-cache" | "none";
+    refreshedAt?: string;
     revision?: string;
+    diagnostics: Array<{
+      code: string;
+      message: string;
+    }>;
   };
   options: Array<{
     key: string;
@@ -53,6 +71,11 @@ export type ProviderProfileDescriptor = {
     disabled?: boolean;
   }>;
 };
+
+export type ProviderProfileValidationSource =
+  | "explicit"
+  | "environment-default"
+  | "host-default";
 
 export class ProviderProfileError extends Error {
   code: string;
@@ -86,6 +109,27 @@ function isUnsafeString(value: string) {
     /^(?:https?|wss?|file):\/\//i.test(trimmed) ||
     /^(?:[A-Za-z]:[\\/]|\/|~[\\/]|\.\.?[\\/])/.test(trimmed)
   );
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function profileFingerprint(profile: ProviderProfile) {
+  let hash = 2166136261;
+  const input = stableJson(profile);
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv1a32-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 function rejectUnsafeValue(value: unknown, path: string): void {
@@ -156,12 +200,103 @@ function requestKindsForBackend(backend: BackendInstance) {
 }
 
 function catalogState(backend: BackendInstance) {
-  if (backend.type !== "acp") return { state: "ready" as const };
+  if (backend.type !== "acp") {
+    return {
+      state: "ready" as const,
+      source: "none" as const,
+      diagnostics: [],
+    };
+  }
   const cache = backend.acp?.runtimeOptionsCache;
-  if (!cache) return { state: "unavailable" as const };
+  if (!cache) {
+    return {
+      state: "unavailable" as const,
+      source: "none" as const,
+      diagnostics: [
+        {
+          code: "runtime_catalog_missing",
+          message: "ACP runtime option catalog is unavailable.",
+        },
+      ],
+    };
+  }
+  const diagnostics: Array<{ code: string; message: string }> = [];
+  const refreshedAt = String(cache.refreshedAt || "").trim();
+  const refreshedMs = refreshedAt ? Date.parse(refreshedAt) : NaN;
+  if (!refreshedAt || !Number.isFinite(refreshedMs)) {
+    diagnostics.push({
+      code: "runtime_catalog_timestamp_missing",
+      message: "ACP runtime option catalog has no valid refresh timestamp.",
+    });
+  } else if (Date.now() - refreshedMs > 24 * 60 * 60 * 1000) {
+    diagnostics.push({
+      code: "runtime_catalog_stale",
+      message: "ACP runtime option catalog is older than 24 hours.",
+    });
+  }
+  const displayModels = cache.displayModels || [];
+  const rawModels = cache.rawModels || [];
+  if (cache.status === "stale") {
+    diagnostics.push({
+      code: "runtime_catalog_stale",
+      message: "ACP runtime option catalog is marked stale.",
+    });
+  } else if (cache.status === "unavailable") {
+    diagnostics.push({
+      code: "runtime_catalog_unavailable",
+      message: "ACP runtime option catalog is marked unavailable.",
+    });
+  }
+  for (const diagnostic of cache.diagnostics || []) {
+    if (!diagnostics.some((entry) => entry.code === diagnostic.code)) {
+      diagnostics.push({ ...diagnostic });
+    }
+  }
+  if (
+    hasAcpProviderScopedModelOptions(displayModels) &&
+    rawModels.length === 0
+  ) {
+    diagnostics.push({
+      code: "runtime_catalog_inconsistent",
+      message:
+        "ACP display models are provider-scoped but raw models are missing.",
+    });
+  }
+  const rawProviders = new Set(
+    rawModels
+      .map((entry) => parseAcpProviderModelId(entry.id, entry)?.provider)
+      .filter((entry): entry is string => !!entry),
+  );
+  const displayProviders = new Set(
+    displayModels
+      .map((entry) => parseAcpProviderModelId(entry.id, entry)?.provider)
+      .filter((entry): entry is string => !!entry),
+  );
+  if (
+    displayProviders.size > 0 &&
+    [...displayProviders].some((provider) => !rawProviders.has(provider))
+  ) {
+    diagnostics.push({
+      code: "runtime_catalog_inconsistent",
+      message:
+        "ACP display model providers are absent from the raw model catalog.",
+    });
+  }
+  const state = diagnostics.some(
+    (entry) => entry.code === "runtime_catalog_stale",
+  )
+    ? "stale"
+    : diagnostics.length > 0
+      ? "unavailable"
+      : "ready";
   return {
-    state: "ready" as const,
-    ...(cache.refreshedAt ? { revision: cache.refreshedAt } : {}),
+    state: state as "ready" | "stale" | "unavailable",
+    source: "backend-cache" as const,
+    ...(refreshedAt ? { refreshedAt } : {}),
+    ...(cache.revision || refreshedAt
+      ? { revision: cache.revision || refreshedAt }
+      : {}),
+    diagnostics,
   };
 }
 
@@ -191,7 +326,12 @@ function optionDescriptors(args: {
         : entry.enum?.length
           ? { enumValues: [...entry.enum] }
           : {}),
-      ...(entry.disabled ? { disabled: true } : {}),
+      ...(entry.disabled ||
+      (args.backend.type === "acp" &&
+        key === "acpReasoningEffort" &&
+        !enumValues?.length)
+        ? { disabled: true }
+        : {}),
     };
   });
 }
@@ -296,12 +436,7 @@ export function validateProviderOptionsForBackend(args: {
     args.backend.type === "acp" &&
     !args.backend.acp?.runtimeOptionsCache &&
     Object.keys(providerOptions).some((key) =>
-      [
-        "acpModeId",
-        "acpModelProvider",
-        "acpModelId",
-        "acpReasoningEffort",
-      ].includes(key),
+      ACP_CATALOG_OPTION_KEYS.includes(key),
     )
   ) {
     throw new ProviderProfileError(
@@ -335,16 +470,74 @@ export function validateProviderOptionsForBackend(args: {
       }) ||
       entry.enum ||
       [];
+    const isAcpCatalogOption =
+      args.backend.type === "acp" && ACP_CATALOG_OPTION_KEYS.includes(key);
+    const requiresCatalogMembership =
+      isAcpCatalogOption ||
+      (args.backend.type === "skillrunner" &&
+        key === "model" &&
+        isSkillRunnerProviderScopedEngine(
+          String(providerOptions.engine || ""),
+          {
+            backendId: args.backend.id,
+            baseUrl: args.backend.baseUrl,
+          },
+        ));
     if (
       typeof value === "string" &&
-      allowedValues.length > 0 &&
-      !allowedValues.includes(value)
+      value !== entry.default &&
+      ((requiresCatalogMembership && allowedValues.length === 0) ||
+        (allowedValues.length > 0 && !allowedValues.includes(value)))
     ) {
       throw new ProviderProfileError(
         "provider_profile_option_unavailable",
         `Provider option value is unavailable: ${key}`,
-        { backendId: args.backend.id, optionKey: key, allowedValues },
+        {
+          backendId: args.backend.id,
+          optionKey: key,
+          value,
+          ...(args.backend.type === "acp" && key === "acpReasoningEffort"
+            ? {
+                modelId:
+                  providerOptions.acpModelId ||
+                  args.backend.acp?.runtimeOptionsCache?.currentRawModelId,
+                modeId:
+                  providerOptions.acpModeId ||
+                  args.backend.acp?.runtimeOptionsCache?.currentModeId,
+              }
+            : {}),
+          ...(allowedValues.length ? { allowedValues } : {}),
+          ...(allowedValues.length
+            ? {}
+            : { reason: "runtime_catalog_unavailable" }),
+        },
       );
+    }
+  }
+  if (args.backend.type === "skillrunner") {
+    const engine = String(
+      providerOptions.engine || optionSchema.engine?.default || "",
+    );
+    const scope = { backendId: args.backend.id, baseUrl: args.backend.baseUrl };
+    if (isSkillRunnerProviderScopedEngine(engine, scope)) {
+      const models =
+        provider.getRuntimeOptionEnumValues?.({
+          key: "model",
+          options: providerOptions,
+          backend: args.backend,
+        }) || [];
+      if (!models.length) {
+        throw new ProviderProfileError(
+          "provider_profile_option_unavailable",
+          "Selected provider has no available models",
+          {
+            backendId: args.backend.id,
+            optionKey: "model",
+            value: providerOptions.model,
+            reason: "runtime_catalog_unavailable",
+          },
+        );
+      }
     }
   }
   const normalizedOptions = normalizeProviderRuntimeOptions({
@@ -382,9 +575,14 @@ export function validateProviderOptionsForBackend(args: {
   return normalizedOptions;
 }
 
-export async function validateProviderProfile(raw: unknown): Promise<{
+export async function validateProviderProfile(
+  raw: unknown,
+  source: ProviderProfileValidationSource = "explicit",
+): Promise<{
   normalizedProfile: ProviderProfile;
   descriptor: ProviderProfileDescriptor;
+  source: ProviderProfileValidationSource;
+  profileFingerprint: string;
 }> {
   if (!isRecord(raw)) {
     throw new ProviderProfileError(
@@ -441,16 +639,43 @@ export async function validateProviderProfile(raw: unknown): Promise<{
       { backendId, reason: ready.reason },
     );
   }
+  const descriptor = await describeProviderProfile(backendId);
+  const catalogSensitive =
+    isRecord(providerOptions) &&
+    Object.keys(providerOptions).some((key) =>
+      ACP_CATALOG_OPTION_KEYS.includes(key),
+    );
+  if (
+    backend.type === "acp" &&
+    catalogSensitive &&
+    descriptor.catalog.state !== "ready"
+  ) {
+    throw new ProviderProfileError(
+      "provider_profile_option_unavailable",
+      "ACP runtime option catalog is not ready; refresh the backend catalog before dispatch",
+      {
+        backendId,
+        catalogState: descriptor.catalog.state,
+        diagnostics: descriptor.catalog.diagnostics,
+      },
+    );
+  }
   const normalizedOptions = validateProviderOptionsForBackend({
     backend,
     providerOptions,
   });
+  if (backend.type === "acp" && providerOptions.acpModelProvider) {
+    normalizedOptions.acpModelProvider = providerOptions.acpModelProvider;
+  }
+  const normalizedProfile = {
+    schema: PROVIDER_PROFILE_SCHEMA,
+    backendId,
+    providerOptions: normalizedOptions,
+  } as ProviderProfile;
   return {
-    normalizedProfile: {
-      schema: PROVIDER_PROFILE_SCHEMA,
-      backendId,
-      providerOptions: normalizedOptions,
-    },
-    descriptor: await describeProviderProfile(backendId),
+    normalizedProfile,
+    descriptor,
+    source,
+    profileFingerprint: profileFingerprint(normalizedProfile),
   };
 }

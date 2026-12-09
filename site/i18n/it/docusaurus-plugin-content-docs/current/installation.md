@@ -2,10 +2,10 @@
 
 ## Requisiti di Sistema
 
-- **Zotero**: 7.0 o successivo (Zotero 10 consigliato)
+- **Zotero**: da 7.0 a 10.x
 - **Piattaforma**: Windows 10+, macOS 12+, Linux (x86_64 / x86 / ARM64 / ARM)
 
-> **Informazioni sulle versioni di Zotero**: questo plugin supporta Zotero 7, 9 e 10.
+> **Informazioni sulle versioni di Zotero**: questo plugin supporta Zotero 7, 9 e 10. Su Windows e Linux vengono testate le versioni rappresentative 7.0.32, 9.0.6 e 10.0.1. Per Zotero 10 su macOS, l'evidenza attuale è uno smoke test formale dell'XPI non bloccante; non implica la copertura di tutte le precedenti versioni di manutenzione.
 
 ## Installazione del Plugin
 
@@ -27,14 +27,7 @@ Se hai installato il plugin [Zotero Plugin Marketplace](https://github.com/syt2/
 
 ### Compilazione da Sorgente
 
-```bash
-git clone https://github.com/leike0813/zotero-agents.git
-cd zotero-agents
-npm install
-npm run build
-```
-
-L'output di compilazione si trova nella directory `.scaffold/build/`.
+La compilazione richiede Node.js 24 o successivo. Segui la [guida alla preparazione](https://github.com/leike0813/zotero-agents/blob/dev/.agents/skills/zotero-agents-build-preflight/SKILL.md) per la revisione scaricata e verifica i componenti nativi e i contenuti dei workflow prima di generare il file XPI.
 
 ## Installazione dei Pacchetti di Workflow Ufficiali
 
@@ -49,8 +42,8 @@ Il plugin viene distribuito **senza logica di business integrata**. Tutti i work
 ### Metodo 2: Installazione dalle Preferenze
 
 1. Apri **Zotero → Impostazioni → Zotero Agents**
-2. Nella sezione **Impostazioni Workflow**, clicca su **Installa Pacchetti di Workflow Ufficiali**
-3. Puoi anche cambiare il canale di aggiornamento (stabile / beta / dev) qui e verificare la presenza di aggiornamenti
+2. In **Pacchetto ufficiale flussi di lavoro** scegli il canale e fai clic su **Verifica aggiornamenti**.
+3. Controlla il pacchetto proposto e scegli **Installa** o **Aggiorna**.
 
 ### Meccanismo di Aggiornamento
 
@@ -59,6 +52,8 @@ Il plugin viene distribuito **senza logica di business integrata**. Tutti i work
 - L'elenco dei workflow viene automaticamente ricaricato dopo l'aggiornamento
 
 Repository dei Pacchetti di Workflow Ufficiali: [GitHub](https://github.com/leike0813/zotero-agents-workflows) · [Mirror Gitee](https://gitee.com/leike0813/zotero-agents-workflows)
+
+Il plugin e il pacchetto ufficiale dei workflow hanno numeri di versione indipendenti. Per una versione pubblicata scegli `stable`. Usa `beta` o `dev` per provare il canale corrispondente. Nelle preferenze di Zotero Agents trovi la versione e il canale del pacchetto installato. Se un aggiornamento risulta incompatibile, verifica le versioni di Zotero e del plugin richieste dal messaggio e ripeti la ricerca. Dopo l’aggiornamento puoi esaminare nella [Dashboard](dashboard) i risultati di analisi precedenti rilevati nella tua biblioteca personale.
 
 ## Verifica dell'Installazione
 

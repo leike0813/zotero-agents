@@ -9,6 +9,14 @@
   <body>
     <header class="harness-toolbar" aria-label="Harness controls">
       <div class="harness-toolbar-title">Zotero Agents UI Harness</div>
+      <nav class="harness-prototypes" aria-label="Prototypes">
+        <a href="/content/harness/prototype-workspace.html"
+          >Prototype: source switching (issue #36)</a
+        >
+        <a href="/content/harness/prototype-source-switching.html"
+          >Prototype: static mockup (issue #36)</a
+        >
+      </nav>
       <label class="harness-locale-control" for="harness-locale-select">
         <span>Locale</span>
         <select id="harness-locale-select" autocomplete="off">
@@ -32,7 +40,7 @@
           id="harness-workspace-frame"
           class="harness-frame"
           title="Workspace"
-          src="/content/workspace/index.html"
+          data-src="/content/workspace/index.html"
         ></iframe>
       </section>
       <aside class="harness-sidebar-frame" aria-label="Assistant Sidebar">
@@ -40,7 +48,7 @@
           id="harness-assistant-frame"
           class="harness-frame"
           title="Assistant Sidebar"
-          src="/content/sidebar/assistant-workspace.html"
+          data-src="/content/sidebar/assistant-workspace.html"
         ></iframe>
       </aside>
     </main>

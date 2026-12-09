@@ -1,7 +1,7 @@
 # task-runtime-ui Specification
 
 ## Purpose
-TBD - created by archiving change m2-baseline. Update Purpose after archive.
+Task runtime UI presents workflow execution state, history, logs and diagnostics through Dashboard and related management windows. It preserves provider-owned task semantics, stable interaction state and bounded, region-scoped rendering while routing user actions through the host contracts.
 ## Requirements
 ### Requirement: 系统必须维护任务运行态模型
 系统 MUST 维护任务在运行期的状态（排队、执行、完成、失败），并提供稳定标识用于查询与展示。
@@ -39,13 +39,24 @@ TBD - created by archiving change m2-baseline. Update Purpose after archive.
 - **AND** 按钮卸载时 MUST 被清理，避免重复挂载
 
 ### Requirement: Dashboard sidebar MUST separate Home and Backend groups
-系统 MUST 在 Dashboard 侧栏中提供 `Dashboard Home` 与 `Backends` 两个分组，并以视觉分隔线区分。
+系统 MUST 在 Dashboard 侧栏中将系统核心视图与后端分组以视觉分隔线区分，采用轻量扁平列表行替代厚重按钮墙，并在保留核心系统与后端导航的同时支持侧栏折叠、按类型分组的后端检索，以及在调试模式下独立折叠收纳的调试诊断分组。
 
 #### Scenario: render sidebar tabs
-- **WHEN** Dashboard 渲染侧栏 tab
-- **THEN** Home MUST 显示在独立分组
-- **AND** Backend tabs MUST 显示在后端分组
-- **AND** 两个分组之间 MUST 可见分隔符
+- **WHEN** Dashboard 渲染侧栏导航
+- **THEN** 系统核心视图（含 Home、Workflow 选项、产物、运行日志、迁移）MUST 显示在独立的系统分组中
+- **AND** Backend tabs MUST 显示在后端分组中，且按后端类型（如 ACP、SkillRunner、Generic HTTP）归组并支持页内即时检索过滤
+- **AND** 系统分组与后端分组之间 MUST 可见分隔符
+- **AND** 不可用后端 MUST 保留禁用态、禁用原因提示及不可用标记，不得触发切换动作
+
+#### Scenario: collapse and expand sidebar navigation
+- **WHEN** 用户点击侧栏折叠或展开控件
+- **THEN** 侧栏 MUST 在紧凑图标模式与完整标签模式间切换，且仅改变本地展示态而不向宿主发送切换或刷新动作
+- **AND** 折叠态下悬停或聚焦任意导航项 MUST 仍提供可读标题提示
+
+#### Scenario: render debug diagnostics tabs in debug mode
+- **WHEN** 宿主快照包含调试模式诊断页签（如 Synthesis Sidecar、SkillRunner 连接审计、ACP Trace & Replay）
+- **THEN** 这些诊断页签 MUST 收纳在独立的可折叠调试诊断分组中，而不是混杂于日常系统导航或生产构建中
+- **AND** 当快照不含调试诊断页签时，侧栏 MUST NOT 渲染空的调试诊断分组
 
 ### Requirement: Backend tab with no tasks MUST render backend-empty table state
 系统 MUST 在"已选 backend 且无任务"时渲染该 backend 的空表态，而不是"请选择 backend"提示。
@@ -91,19 +102,23 @@ TBD - created by archiving change m2-baseline. Update Purpose after archive.
 - **AND** 无 workflow 时 MUST 显示禁用空态项
 
 ### Requirement: Dashboard home MUST provide workflow bubbles above task summary
-系统 MUST 在 Dashboard 首页任务统计区上方渲染 workflow 气泡区，并为每个已注册 workflow 提供说明与设置入口。
+系统 MUST 在 Dashboard 首页提供紧凑高密度的 Workflow 快捷启动区、单行语义化任务统计带以及支持页内快速筛选的进行中任务表，并为每个已注册 workflow 保留运行、说明与设置入口。
 
 #### Scenario: render compact workflow bubbles on home page
 - **WHEN** 用户打开 Dashboard 首页
-- **THEN** 系统 MUST 在任务统计区上方显示 workflow 气泡区
-- **AND** 每个气泡 MUST 显示 workflow label
-- **AND** 每个气泡 MUST 提供"说明"和"设置"两个按钮
-- **AND** 气泡布局 MUST 水平排列并在空间不足时换行
-- **AND** 气泡标题与按钮行 MUST 保持单行显示（不换行）
+- **THEN** 系统 MUST 在任务统计与运行任务区上方显示紧凑的 workflow 快捷卡片网格
+- **AND** 每个卡片 MUST 显示 workflow label 及适用的官方/核心徽标
+- **AND** 每个卡片 MUST 提供"运行""说明"和"设置"入口
+- **AND** 卡片网格 MUST 随容器宽度自适应换列，标题与按钮区在窄宽下保持清晰不重叠
 
 #### Scenario: disable settings button for non-configurable workflow
 - **WHEN** 某 workflow 无可配置项
-- **THEN** 该 workflow 气泡中的"设置"按钮 MUST 为禁用状态
+- **THEN** 该 workflow 卡片中的"设置"按钮 MUST 为禁用状态
+
+#### Scenario: filter running tasks locally from Home summary or search
+- **WHEN** 用户在 Dashboard 首页点击运行任务区的筛选条件或输入关键词（按任务名、Workflow 或后端）
+- **THEN** 进行中任务表 MUST 仅在本地过滤可见行而不改动宿主汇总统计数字或发起宿主请求
+- **AND** 清空筛选条件后 MUST 恢复展示当前快照的全部运行任务行
 
 ### Requirement: Dashboard home MUST support embedded workflow README doc subview
 系统 MUST 支持从首页 workflow 气泡进入 README 说明子页，并保持左侧 tab 结构不变。
@@ -130,7 +145,9 @@ TBD - created by archiving change m2-baseline. Update Purpose after archive.
 
 The Task Dashboard SHALL use the shared Zotero Skills visual theme foundation
 for shell, sidebar, cards, tables, forms, workflow settings, and custom select
-controls.
+controls. Control, text-scale, spacing and status-badge tokens SHALL come from
+the shared page-chrome layer loaded by both page documents, and the Dashboard
+SHALL NOT keep a page-private duplicate of those tokens.
 
 #### Scenario: Dashboard renders in dark mode
 
@@ -139,6 +156,15 @@ controls.
   settings dialogs SHALL remain readable
 - **AND** Dashboard CSS SHALL NOT depend on a separate independent palette for
   core surfaces.
+
+#### Scenario: A shared token changes
+
+- **WHEN** a control, text-scale, spacing or badge token changes in the shared
+  page-chrome layer
+- **THEN** Dashboard controls and status chips SHALL pick up the change without
+  editing a Dashboard-private palette
+- **AND** status chips SHALL keep their semantic variant colors in both light
+  and dark themes.
 
 ### Requirement: Startup SHALL reconcile provider task UI projections
 
@@ -348,7 +374,7 @@ SkillRunner local run state.
 #### Scenario: SkillRunner UI projection ignores legacy rows
 
 - **WHEN** legacy SkillRunner task/request/context rows remain in local state
-- **THEN** Dashboard, Task Manager, and assistant workspace SHALL list SkillRunner tasks from the SkillRunner run store
+- **THEN** Dashboard, Task Dashboard, and assistant workspace SHALL list SkillRunner tasks from the SkillRunner run store
 - **AND** they SHALL NOT restore or display tasks from legacy SkillRunner rows.
 
 ### Requirement: SkillRunner run workspace MUST preserve warm stream session state
@@ -587,7 +613,7 @@ Task runtime UI MUST use `runKey` as the stable key for SkillRunner rows across 
 
 ### Requirement: SkillRunner UI projection MUST derive display facts dynamically
 
-SkillRunner task UI MUST derive display facts from the run projection and MUST NOT persist or own lifecycle facts.
+SkillRunner task UI MUST derive display facts from the current SkillRunner run projection. Generic task storage and active indexes MUST NOT hydrate, copy, persist, or own SkillRunner lifecycle projections.
 
 #### Scenario: Backend connection data comes from backend registry
 
@@ -616,6 +642,20 @@ SkillRunner task UI MUST derive display facts from the run projection and MUST N
   fallback to `workflowId`
 - **AND** it MUST resolve `sequenceStepIndex` and `sequenceFinalStepId` from
   `SequenceRunState` when sequence state is available.
+
+#### Scenario: Run Store terminal state is visible without explicit synchronization
+
+- **GIVEN** a SkillRunner run is visible in an active task summary
+- **WHEN** its Run Store projection becomes terminal
+- **THEN** the next task summary read MUST use that terminal projection
+- **AND** the run MUST disappear from active summaries without an explicit copy or synchronization step.
+
+#### Scenario: Dashboard refresh cache does not own lifecycle truth
+
+- **WHEN** Dashboard reuses a revision-scoped or dirty-gated task-row projection
+- **THEN** that cache MAY avoid redundant UI projection work
+- **AND** a cache miss MUST still derive SkillRunner rows from the Run Store
+- **AND** the cache MUST NOT become the correctness source for lifecycle state.
 
 ### Requirement: Observer detached state MUST preserve visible SkillRunner rows
 
@@ -692,7 +732,7 @@ SkillRunner task runtime MUST preserve connection scheduling behavior without co
 
 ### Requirement: Dashboard Products export logical Product trees
 
-Dashboard SHALL preview Product assets through the Product resolver and SHALL export a Product before opening it in the system file manager.
+Dashboard SHALL preview Product assets through the Product resolver, SHALL export a Product before opening it in the system file manager, and SHALL allow at most one normal Product export operation at a time within one Dashboard session.
 
 #### Scenario: User exports a Product
 
@@ -700,6 +740,27 @@ Dashboard SHALL preview Product assets through the Product resolver and SHALL ex
 - **THEN** Dashboard SHALL reconstruct the Product beneath that directory using logical relative paths
 - **AND** open the destination only after export succeeds
 - **AND** SHALL never open the managed object directory as a Product tree.
+
+#### Scenario: Product export enters a busy state
+
+- **WHEN** the user starts a normal Product export from the Dashboard Products section
+- **THEN** the Dashboard host SHALL reserve the single Product export slot before awaiting the destination picker
+- **AND** the Products snapshot SHALL expose that a Product export is in progress
+- **AND** the Export Product button SHALL be disabled and expose a busy state while the destination picker or export operation is active.
+
+#### Scenario: Product export remains single-flight across selection changes
+
+- **GIVEN** a normal Product export is in progress
+- **WHEN** the user changes the selected Product or sends another normal Product export action
+- **THEN** Dashboard SHALL NOT start a second Product export
+- **AND** the existing busy state SHALL remain independent of the selected Product identifier.
+
+#### Scenario: Product export restores its idle state
+
+- **WHEN** the destination picker is canceled, the Product export succeeds, or the Product export fails
+- **THEN** Dashboard SHALL release the single Product export slot
+- **AND** the Products snapshot SHALL expose an idle export state
+- **AND** the Export Product button SHALL become enabled again when a Product is selected.
 
 ### Requirement: Dashboard queued entries SHALL be backend-tab-only
 
@@ -759,3 +820,256 @@ backend tab to rebuild.
 - **WHEN** a queued unit changes for a backend other than the currently visible tab
 - **THEN** Dashboard SHALL update the stored backend snapshot or dirty marker
 - **AND** it SHALL NOT rebuild the visible unrelated tab
+
+### Requirement: Dashboard refresh preserves region interaction state
+Dashboard SHALL preserve unchanged log/trace row identity, input focus, product expansion and applicable scroll positions across snapshot refreshes. Closing a page SHALL stop its timers, observers and event listeners.
+
+#### Scenario: Snapshot repeats during user interaction
+- **WHEN** Dashboard receives an equivalent snapshot while the user inspects logs or a product tree
+- **THEN** unchanged rows and controls retain identity and the current scroll/expansion state remains intact.
+
+#### Scenario: Dashboard window closes
+- **WHEN** Dashboard or a management child window closes
+- **THEN** no page-owned delayed callback mutates its disposed DOM.
+
+### Requirement: Dashboard and management windows use typed Preact page entries
+
+Dashboard, Backend Manager and Workflow Settings SHALL build from TypeScript/TSX page sources under `src/dashboard` using Preact. Their packaged script names and host loading behavior SHALL remain stable. The handwritten addon scripts SHALL be retired when the replacement entries are enabled.
+
+#### Scenario: Plugin build packages the migrated pages
+
+- **WHEN** the plugin builds Dashboard and its management windows
+- **THEN** each page SHALL load its generated bundle through the existing HTML/script resource path
+- **AND** no second handwritten production renderer SHALL be required.
+
+### Requirement: Dashboard renders independently memoized regions
+
+Dashboard SHALL use stable region containers, page projection and independent Preact roots for its tab bar and active business surfaces. Region equality SHALL use shared signature primitives and only the region's visible content and relevant interaction state.
+
+#### Scenario: Runtime logs change while chrome is unchanged
+
+- **WHEN** a snapshot changes only the visible runtime-log data
+- **THEN** the log region SHALL update while unchanged navigation and controls retain their DOM identity.
+
+#### Scenario: User navigates between Dashboard surfaces
+
+- **WHEN** the user opens Home, workflow options, Products, a backend, logs, Sidecar traces, audit or replay
+- **THEN** the corresponding region SHALL preserve its existing available actions and loading/empty/error behavior.
+
+### Requirement: Dashboard wire contracts preserve host semantics
+
+Dashboard snapshots, action payload maps and message envelopes SHALL be defined by portable shared contracts consumed by page and host. Extraction SHALL preserve existing action names, payload meaning and host refresh governance. Privileged host implementation SHALL NOT enter page runtime imports.
+
+#### Scenario: A page sends a workflow or backend action
+
+- **WHEN** a Dashboard control or child window dispatches an existing action
+- **THEN** its payload SHALL follow the shared contract and existing host route
+- **AND** host-side validation and action behavior SHALL remain authoritative.
+
+### Requirement: Dashboard forms and backend presentation reuse shared components
+
+Dashboard and Workflow Settings SHALL share field rendering, conditional visibility, numeric validation and draft behavior. Backend task presentation SHALL reuse common rendering across supported backend kinds while preserving their available actions.
+
+#### Scenario: A workflow field appears in either settings surface
+
+- **WHEN** the same descriptor is edited in Dashboard or the settings window
+- **THEN** visibility, valid values and emitted workflow/provider/run/host options SHALL follow the same form rules.
+
+### Requirement: Dashboard high-frequency rows have bounded owned rendering
+
+Runtime logs SHALL render a bounded row window and preserve unchanged row/control identity. Sidecar traces SHALL reconcile by trace identity and preserve the current selection and detail. Page/component owners SHALL clean up replay, draft and feedback timers and listeners.
+
+#### Scenario: Logs or traces append while being inspected
+
+- **WHEN** new rows arrive during selection or scrolling
+- **THEN** unchanged visible rows and controls SHALL retain identity
+- **AND** the renderer SHALL respect its row bound and preserve applicable user scroll/selection state.
+
+### Requirement: Dashboard resolves visible labels during rendering
+
+Dashboard and child-window components SHALL consume injected labels through props/projection and retain the existing shared theme/assets. Localization governance SHALL inspect their TypeScript/TSX source directories.
+
+#### Scenario: Host supplies translated labels
+
+- **WHEN** a page renders a snapshot with host labels
+- **THEN** controls and headings SHALL consume those labels without a whole-page reverse-text translation pass.
+
+### Requirement: Dashboard SHALL provide a permanent bounded Migrations region
+
+The Dashboard system navigation SHALL include a permanent Migrations tab after Runtime Logs. Its first entry SHALL be a statically registered Literature Artifact library migration. The region SHALL render only typed metadata, library scope, availability, bounded preview/progress/attention/history, and command state; it SHALL not interpret or edit artifact payloads.
+
+#### Scenario: Migrations is rendered after PR40 page migration
+- **WHEN** the Dashboard renders its system navigation
+- **THEN** Migrations SHALL appear after Runtime Logs
+- **AND** the entry SHALL render through the page-region architecture without replacing or rebuilding unrelated Dashboard regions.
+
+#### Scenario: A migration has no candidates
+- **WHEN** the registered migration reports an empty scan
+- **THEN** the Migrations tab and entry SHALL remain visible
+- **AND** the UI SHALL show an empty typed state for that entry.
+
+#### Scenario: A migration is unavailable
+- **WHEN** a read-only library, stale definition, missing permission, or runtime capability makes apply unavailable
+- **THEN** the entry SHALL show its availability and bounded reason
+- **AND** the region SHALL not hide the migration surface or offer an unsafe apply control.
+
+### Requirement: Migration UI commands SHALL be local, typed, and effect-separated
+
+The Migrations region SHALL route scan, apply, stop, continue, preview, receipt, and history commands through the Dashboard-local typed projection. Opening or observing the region, selecting a library, deep-linking, and receiving notifications SHALL not scan or write. Apply SHALL submit only runtime-issued scan and candidate references; it SHALL not submit converted artifacts, mappings, plans, or basis authority.
+
+#### Scenario: User opens a migration entry
+- **WHEN** the user navigates to, selects, or deep-links the migration entry
+- **THEN** the UI SHALL request or display an observation snapshot only
+- **AND** no scan or write command SHALL be issued.
+
+#### Scenario: User confirms selected candidate sets
+- **WHEN** the user confirms ready or review-required sets
+- **THEN** the UI SHALL send the scan operation identity and selected runtime candidate IDs
+- **AND** it SHALL not construct a Source Reference, Citation, mapping, or conversion plan in the browser.
+
+#### Scenario: A migration operation is active in another Dashboard window
+- **WHEN** a second window opens or starts the same library migration
+- **THEN** both windows SHALL observe one shared active snapshot
+- **AND** a second start SHALL show typed `busy` rather than queueing work.
+
+### Requirement: Migration history and progress SHALL remain bounded and auditable
+
+The region SHALL render per-run and per-set state from durable typed receipts, including classification, verified/unresolved/recovered counts, reason codes, processed and remaining counts, bounded diagnostics, and terminal outcome. It SHALL not expose raw note HTML, storage paths, native IDs, full payload copies, or a second long-term backup representation.
+
+#### Scenario: A set requires review or attention
+- **WHEN** a scan or apply produces unresolved linkage, snapshot recovery, skipped review sets, or cleanup repair
+- **THEN** the region SHALL show the typed classification and bounded reason/count
+- **AND** it SHALL require explicit set-level review or continue action where the contract requires it.
+
+#### Scenario: A run finishes with cleanup attention
+- **WHEN** canonical data is committed but old payload cleanup fails
+- **THEN** the region SHALL show `completed_with_attention` and the affected set's `repair_required` result
+- **AND** it SHALL retain the canonical result while exposing the available repair action.
+
+#### Scenario: The process restarts with an incomplete run
+- **WHEN** history contains a nonterminal run after restart
+- **THEN** the region SHALL display it as interrupted/failed according to the durable receipt
+- **AND** it SHALL not present the old preview as directly actionable without a fresh scan.
+
+### Requirement: Dashboard panels SHALL own one primary content scroll region
+
+The Dashboard page root and its main container SHALL NOT scroll. Every panel
+SHALL fix its header, toolbars, filter rows, summary blocks and pagination
+zones outside scrolling and SHALL expose one primary content scroll region for
+its primary content, named with the shared `.zs-scroll-region` utility. A
+table that is itself a panel's content scroll container MAY keep its own
+bounded height (the shared `.table-wrap` 320 px cap applies only to those
+wrappers); a table inside a panel content scroll region SHALL be flattened
+(`max-height: none`) so its sticky header sticks to that region instead of
+creating a second scroll container.
+
+#### Scenario: Home summary and running tasks are rendered
+
+- **WHEN** the Home panel renders its workflow digest, summary counts and
+  running-task table
+- **THEN** the page and main container SHALL NOT scroll
+- **AND** the running-task table SHALL scroll with the Home content region
+  rather than inside a second, fixed-height scroll box
+- **AND** only one scrollbar SHALL be present in that panel.
+
+#### Scenario: A panel content is taller than the viewport
+
+- **WHEN** a workflow options form, backend task list, Sidecar trace list, ACP
+  trace replay or migrations candidate list has more content than the available
+  height
+- **THEN** the panel's own content region SHALL scroll
+- **AND** the panel header, toolbar, filter and pagination zones SHALL remain
+  fixed and visible.
+
+#### Scenario: A table has a sticky header
+
+- **WHEN** the user scrolls a Dashboard table whose header is sticky and that
+  table sits inside a panel content region
+- **THEN** the sticky header SHALL stay pinned within that region
+- **AND** the table SHALL NOT scroll in a nested container.
+
+### Requirement: Dashboard secondary views SHALL expose the back entry first
+
+The Dashboard workflow documentation subview SHALL render its back entry as the
+first element of the shared panel header and SHALL NOT duplicate it as a footer
+action.
+
+#### Scenario: User opens a workflow document
+
+- **WHEN** the user opens a workflow README from the Home panel
+- **THEN** the documentation view SHALL render a back entry as the first
+  element of its panel header
+- **AND** no separate back or return control SHALL be rendered in the view
+  footer.
+
+#### Scenario: User returns from a workflow document
+
+- **WHEN** the user activates the back entry
+- **THEN** the Dashboard SHALL return to the originating Home panel state.
+
+### Requirement: Migrations region SHALL present unified panel chrome
+
+The Migrations region SHALL render through unified low-noise panel chrome, semantic badges, responsive summary metrics, and bounded progress bars. Its candidate workspace SHALL keep pagination fixed at the bottom while preventing column squeeze, vertical text stacking, and action-button wrapping across narrow viewports.
+
+#### Scenario: A migration run is active
+
+- **WHEN** a migration scan or apply reports progress and summary counts
+- **THEN** the region SHALL show a determinate progress bar, or an indeterminate one when the total is unknown
+- **AND** verified, unresolved, skipped, and attention counts SHALL render as semantic badges or non-wrapping metric pairs rather than ad-hoc colored text.
+
+#### Scenario: The migration region has candidates
+
+- **WHEN** the candidate list exceeds the available height
+- **THEN** the candidate list SHALL scroll within the region's single primary scroll region
+- **AND** the panel header, wizard controls, filter toolbar, and pagination zone SHALL remain fixed
+- **AND** the region content SHALL NOT be clipped by the panel root.
+
+#### Scenario: Narrow viewport displays migration candidate rows
+
+- **WHEN** the Dashboard viewport narrows while migration candidates, review rows, or summary strips are visible
+- **THEN** document titles and issue reasons SHALL truncate cleanly with single-line ellipsis or expandable disclosure while keeping full text accessible
+- **AND** status badges, citation verification counts, disposition labels, and row action buttons SHALL remain non-wrapping (`white-space: nowrap`) with horizontal scrolling enabled before any column squeezes into unreadable vertical text
+- **AND** summary KPI strips SHALL reflow cleanly into a responsive grid without overlapping controls.
+
+### Requirement: Dashboard Workflow Options SHALL provide a split searchable configuration workbench
+The Workflow Options surface SHALL present configurable workflows in a searchable list beside a sticky configuration header and grouped parameter/provider form sections, collapsing gracefully into a stacked layout on narrow containers while preserving shared form validation and draft semantics.
+
+#### Scenario: Search and select a workflow in Workflow Options
+- **WHEN** the user types a filter query in the Workflow Options workflow list
+- **THEN** the list SHALL filter visible workflows locally by label or identifier without clearing the active workflow draft
+- **AND** selecting a workflow SHALL switch the active configuration panel to that workflow via the existing host action.
+
+#### Scenario: Workflow Options displays backend profile and ACP cache status
+- **WHEN** the selected workflow requires a backend profile or targets an ACP backend
+- **THEN** the sticky configuration header SHALL display workflow/provider metadata, profile selection, cache status notice, and manual catalog refresh action without crowding the parameter form sections below.
+
+### Requirement: Dashboard tables and chrome SHALL prevent column squeeze and preserve host runtime stability
+Dashboard tables and interactive surfaces SHALL protect status badges, timestamps, numeric counts, and row actions from wrapping or clipping on narrow widths, use only Firefox/Gecko 115 ESR and 140 ESR compatible styling grounded in shared theme tokens, and keep page-local view state isolated from cross-region equality signatures.
+
+#### Scenario: Wide Dashboard table is viewed in a narrow pane
+- **WHEN** Home running tasks, Backend runs, Runtime Logs, or debug diagnostic tables exceed available horizontal width
+- **THEN** key metadata cells (status badges, timestamps, counts, and action controls) SHALL stay on a single line without overlapping or squeezing adjacent columns
+- **AND** the table container SHALL scroll horizontally while keeping sticky column headers aligned.
+
+#### Scenario: Runtime Logs detail pane opens on demand
+- **WHEN** no runtime log row is actively being inspected
+- **THEN** the log table SHALL use the available horizontal width without reserving a permanent empty detail column
+- **AND** clicking a log row SHALL open the detail pane with formatted payload, exception stack, copy feedback, and close control while preserving table scroll position and unchanged row identity.
+
+#### Scenario: Local UI interactions occur during background refreshes
+- **WHEN** the user toggles sidebar collapse, types in local search inputs, or opens local detail panes while background snapshots arrive
+- **THEN** local presentation state SHALL NOT enter unrelated region equality signatures or trigger host round-trips
+- **AND** Dashboard styling SHALL inherit light and dark modes automatically from the shared Zotero theme layer without a Dashboard-private color palette.
+
+### Requirement: Dashboard SkillRunner Connection Audit SHALL support local filtering and metadata inspection
+The debug-only SkillRunner Connection Audit surface SHALL present Governor metrics in a responsive summary grid, horizontal distribution bars by backend/lane/debt, local filtering over recent connection events, an anti-squeeze 8-column events table, and an on-demand metadata-only JSON inspector for a selected event row.
+
+#### Scenario: User filters SkillRunner connection audit events
+- **WHEN** the user filters audit events locally by backend, event type, or keyword
+- **THEN** the events table SHALL show only matching redacted events without mutating Governor state or issuing host requests
+- **AND** clearing filters SHALL restore all snapshot events.
+
+#### Scenario: User inspects a SkillRunner connection audit event
+- **WHEN** the user clicks an event row in the SkillRunner Connection Audit table
+- **THEN** the surface SHALL display an on-demand detail pane containing only the redacted metadata JSON for that event with a copy action and close button
+- **AND** clicking Copy JSON in the toolbar SHALL continue copying the full redacted audit snapshot with toast feedback.

@@ -12,22 +12,22 @@ Zotero → Settings → Zotero Agents → Host Bridge → **Enable MCP Server**
 
 A single checkbox toggles the server on/off. Enabled by default.
 
-### Non-configurable Defaults
+### 网络与请求设置
 
-| Setting | Value | Reason |
+| 设置 | 值 | 原因 |
 |---------|-------|--------|
-| Listen address | `127.0.0.1` | Security: loopback only |
-| Origin validation | Strict | Only `127.0.0.1`, `localhost`, `[::1]` |
-| Request size limit | 1 MB | Memory protection |
-| Write protection | Enabled | All write operations require approval |
+| 监听地址 | Host Bridge 地址 | 默认仅回环；LAN 模式使用 Host Bridge 绑定地址 |
+| 来源校验 | 默认严格 | 未启用 LAN 模式时仅接受回环来源 |
+| 请求大小限制 | 1 MB | 内存保护 |
+| 写入保护 | 已启用 | 所有写入操作都需要审批 |
 
 ## Security
 
-- **Bearer Token auth**: shares the same session/master token as Host Bridge
-- **Loopback only**: no remote access possible
-- **Origin validation**: cross-origin requests rejected (403)
-- **1 MB cap**: oversized bodies rejected at 413
-- **Single-threaded queue**: 1 running + 8 pending, 45s run timeout, 30s queue timeout
+- **Bearer Token 认证**：接受当前 Host Bridge session token 或 master token
+- **默认仅回环**：远程访问跟随 Host Bridge 的**启用 LAN 访问**设置
+- **来源校验**：默认回环模式下，非回环来源会以 403 被拒绝
+- **1 MB 上限**：超出大小的请求体会以 413 被拒绝
+- **并发处理**：最多同时运行 9 个工具处理器，运行超时为 45 秒；超出上限的调用会立即被拒绝，不会进入等待队列
 - **Circuit breakers**: 3 failures in 5 minutes → tool paused for 60s
 
 ## Connecting MCP Clients
@@ -38,7 +38,7 @@ A single checkbox toggles the server on/off. Enabled by default.
 http://127.0.0.1:<port>/mcp
 ```
 
-Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in preferences for the actual port.
+默认情况下，端口会从 26570–26769 中随机分配。LAN 模式要求使用固定端口。如果启用了固定端口，请使用 Host Bridge 中配置的端口。实际地址和端口请查看首选项中的 Host Bridge 端点。
 
 ### Claude Desktop Configuration Example
 
@@ -47,7 +47,7 @@ Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in pre
   "mcpServers": {
     "zotero-skills": {
       "type": "http",
-      "url": "http://127.0.0.1:26370/mcp",
+      "url": "http://127.0.0.1:26570/mcp",
       "headers": {
         "Authorization": "Bearer <your-token>"
       }
@@ -56,7 +56,7 @@ Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in pre
 }
 ```
 
-Get the token from Preferences → Host Bridge → **Copy Master Token**.
+此示例使用 26570，即固定端口设置的默认值。请在首选项中启用固定端口，并将 URL 替换为该处显示的实际端点。持久令牌可在首选项 → Host Bridge → **复制 Master Token** 中获取；也可以使用当前有效的 Host Bridge session token。
 
 ### Protocol Details
 

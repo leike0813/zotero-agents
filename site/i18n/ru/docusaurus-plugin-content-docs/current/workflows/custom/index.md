@@ -1,21 +1,21 @@
-# Custom Workflow Architecture Overview
+# Архитектура пользовательских рабочих процессов
 
-Zotero Agents' workflow system uses a **pluggable architecture** — each workflow is an independent, self-contained directory requiring only a `workflow.json` manifest file and corresponding Hook scripts. The plugin's Workflow Manager automatically discovers and loads it.
+Zotero Agents поддерживает **подключаемые рабочие процессы**. Каждый процесс хранится в отдельном каталоге. Для его работы достаточно манифеста `workflow.json` и соответствующих скриптов-обработчиков. Менеджер рабочих процессов автоматически находит и загружает процесс.
 
-## Directory Structure
+## Структура каталогов
 
-Workflows can be stored in two locations:
+Рабочие процессы можно хранить в двух местах.
 
-| Location | Type | Description |
+| Расположение | Тип | Описание |
 |----------|------|-------------|
-| Official Workflow Package | Official | Installed independently via Content Feed. Located at `<Zotero Data>/zotero-agents/content/official/workflows/` |
-| User workflow directory | Custom | Configured in preferences; the Workflow Manager automatically scans it |
+| Официальный пакет рабочих процессов | Официальные | Пакет устанавливается отдельно через Content Feed в каталог `<Zotero Data>/zotero-agents/content/official/workflows/` |
+| Каталог рабочих процессов пользователя | Пользовательские | Путь задаётся в настройках. Менеджер рабочих процессов проверяет этот каталог автоматически |
 
-The plugin's **Workflow Manager** recursively scans the official package directory and user workflow directory, discovers `workflow.json` files, and registers them as available workflows.
+**Менеджер рабочих процессов** рекурсивно обходит оба каталога, находит файлы `workflow.json` и регистрирует соответствующие процессы, чтобы их можно было запускать.
 
-## A Minimal Workflow Example
+## Минимальный пример
 
-Creating a custom workflow requires only **2 files**:
+Для простого пользовательского процесса достаточно **двух файлов**.
 
 ```
 my-workflow/
@@ -60,43 +60,43 @@ export function applyResult({ parent, runtime }) {
 }
 ```
 
-After placing `my-workflow/` in the user workflow directory, reopen the Dashboard to see the workflow.
+Поместите каталог `my-workflow/` в пользовательский каталог рабочих процессов и заново откройте панель управления. В ней появится новый процесс.
 
-## Workflow Architecture Layers
+## Уровни архитектуры
 
-A workflow's lifecycle involves the following layers:
+От действия пользователя до выполнения запроса рабочий процесс проходит через несколько уровней.
 
 ```
-User Action (Right-click / Dashboard)
+Действие пользователя (контекстное меню / панель управления)
     │
     ▼
-Workflow Manager — Discover, load, validate
+Менеджер рабочих процессов — поиск, загрузка и проверка
     │
-    ├── Inputs — What items did the user select?
-    ├── Parameters — What parameters did the user set?
-    ├── Hooks — Preprocessing, request building, result handling
-    └── Execution — Dispatched to a backend by the Provider
+    ├── Входные данные — какие элементы выбрал пользователь?
+    ├── Параметры — какие значения задал пользователь?
+    ├── Обработчики — подготовка данных, формирование запроса, обработка результата
+    └── Выполнение — провайдер передаёт запрос на исполнение бэкенду
          │
          ▼
-      Provider (SkillRunner / ACP / Generic HTTP / Pass-through)
+      Провайдер (SkillRunner / ACP / Generic HTTP / Pass-through)
          │
          ▼
-      Backend — Remote or local execution engine
+      Бэкенд — удалённая или локальная среда выполнения
 ```
 
-## Workflow Pattern Classification
+## Виды рабочих процессов
 
-Based on execution method and backend type, workflows can be classified as follows:
+Рабочие процессы различаются способом выполнения и типом бэкенда.
 
-| Pattern | Typical Use Case | Backend Type |
+| Вид | Типичное применение | Тип бэкенда |
 |---------|-----------------|--------------|
-| **pass-through** | Pure local operations (export, file processing), no remote backend needed | None |
-| **skillrunner.job.v1** | Single-step skill execution submitted to SkillRunner | skillrunner / acp |
-| **skillrunner.sequence.v1** | Multi-step chained skill execution, with relay between steps | acp |
-| **generic-http.request.v1** | Single HTTP API call | generic-http |
-| **generic-http.steps.v1** | Multi-step HTTP API calls | generic-http |
+| **pass-through** | Локальные операции, например экспорт или обработка файлов, без обращения к удалённому бэкенду | Pass-through |
+| **skillrunner.job.v1** | Выполнение одного навыка в SkillRunner за один шаг | skillrunner |
+| **skillrunner.sequence.v1** | Последовательное выполнение навыков с передачей данных между шагами | acp / skillrunner |
+| **generic-http.request.v1** | Один вызов HTTP API | generic-http |
+| **generic-http.steps.v1** | Несколько последовательных вызовов HTTP API | generic-http |
 
-## Core Concepts of workflow.json
+## Основные поля workflow.json
 
 ```json
 {
@@ -116,10 +116,10 @@ Based on execution method and backend type, workflows can be classified as follo
 }
 ```
 
-The next page explains the meaning and usage of each field in detail.
+На следующей странице подробно разобрано назначение и использование каждого поля.
 
-## Next Steps
+## Что читать дальше
 
-- [Writing the Workflow Manifest](manifest) — Detailed explanation of each field in workflow.json
-- [Hook System](hooks) — How to write hooks for each stage
-- [Parameter System](parameters) — Define configurable parameters
+- [Манифест рабочего процесса](manifest) — описание каждого поля файла workflow.json.
+- [Система обработчиков](hooks) — как написать обработчик для каждого этапа.
+- [Система параметров](parameters) — как определить параметры, которые сможет настроить пользователь.

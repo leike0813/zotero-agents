@@ -65,55 +65,6 @@ export function resolveDeepReadingHtmlPathFromSourcePath(sourcePath) {
   return joinPath(sourceDir, htmlName);
 }
 
-export async function resolveAttachmentSourcePath(entry, runtime) {
-  const helpers = runtime?.helpers;
-  const candidates = [];
-  const itemId = Number(entry?.item?.id || 0);
-  if (itemId && typeof helpers?.resolveItemRef === "function") {
-    try {
-      const item = helpers.resolveItemRef(itemId);
-      const resolved = normalizeString(await item?.getFilePathAsync?.());
-      if (resolved) {
-        candidates.push(resolved);
-      }
-    } catch {
-      // Continue with selection snapshot fields.
-    }
-  }
-  if (typeof helpers?.getAttachmentFilePath === "function") {
-    candidates.push(helpers.getAttachmentFilePath(entry));
-  }
-  candidates.push(
-    entry?.filePath,
-    entry?.path,
-    entry?.item?.filePath,
-    entry?.item?.data?.path,
-  );
-  return normalizeString(
-    candidates.find((candidate) => normalizeString(candidate)),
-  );
-}
-
-export function resolveSourcePathFromRequest(request) {
-  const root = request && typeof request === "object" ? request : {};
-  const context =
-    root.context && typeof root.context === "object" ? root.context : {};
-  const manifest =
-    context.source_manifest && typeof context.source_manifest === "object"
-      ? context.source_manifest
-      : {};
-  const source =
-    manifest.source && typeof manifest.source === "object" ? manifest.source : {};
-  const fromList = Array.isArray(root.sourceAttachmentPaths)
-    ? normalizeString(root.sourceAttachmentPaths[0])
-    : "";
-  return (
-    normalizeString(source.path) ||
-    normalizeString(context.source_attachment_path) ||
-    fromList
-  );
-}
-
 export function normalizePathForCompare(targetPath) {
   return normalizeString(targetPath)
     .replace(/^file:\/\/+/, "")

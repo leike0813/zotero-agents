@@ -1,10 +1,13 @@
 import {
-  resolveDigestMarkdownPayloadForNote,
   updateDigestNoteRepresentativeImage,
 } from "../../lib/literatureDigestNotes.mjs";
-import { getBaseName } from "../../lib/path.mjs";
-import { parseGeneratedNoteKind } from "../../lib/referencesNote.mjs";
-import { requireHostApi, withPackageRuntimeScope } from "../../lib/runtime.mjs";
+import {
+  portableItemRef,
+  readHostPages,
+  requireHostApi,
+  resolveAttachmentDescriptor,
+  withPackageRuntimeScope,
+} from "../../lib/runtime.mjs";
 
 function normalizeText(value) {
   return String(value || "").trim();
@@ -14,57 +17,46 @@ function isMarkdownPath(value) {
   return /\.(md|markdown|mmd)$/i.test(normalizeText(value));
 }
 
-function resolveItem(host, ref) {
-  try {
-    return host.items.get(ref) || null;
-  } catch {
-    return null;
-  }
-}
-
 function isDigestNote(noteItem) {
-  if (!noteItem || typeof noteItem.getNote !== "function") {
-    return false;
-  }
-  return parseGeneratedNoteKind(noteItem.getNote()) === "digest";
-}
-
-async function getAttachmentPath(attachment) {
-  try {
-    const path = normalizeText(await attachment?.getFilePathAsync?.());
-    if (path) {
-      return path;
-    }
-  } catch {
-    // fall through
-  }
-  return normalizeText(attachment?.getField?.("path"));
+  return noteItem?.kind === "managed" && noteItem.noteKind === "digest";
 }
 
 async function resolveSourceAttachmentByKey(host, noteItem, payload) {
-  const key =
-    normalizeText(payload?.source_markdown_item_key) ||
-    normalizeText(payload?.source_attachment_item_key);
+  const key = normalizeText(noteItem.provenance?.sourceRef?.key);
   if (!key) {
     return null;
   }
-  return (
-    host.items.getByLibraryAndKey?.(noteItem.libraryID, key) ||
-    host.items.getByLibraryAndKey?.(noteItem.libraryID || 1, key) ||
-    null
-  );
+  const attachments = await readHostPages({
+    readPage: (page) =>
+      host.library.getItemAttachments(noteItem.parentRef, page),
+    getItems: (page) => page.attachments,
+    operation: "representative image source attachment read",
+  });
+  const summary = attachments.find((attachment) => attachment.ref.key === key);
+  return summary
+    ? await resolveAttachmentDescriptor(summary.ref, {
+        hostApi: host,
+        hostApiVersion: 12,
+      })
+    : null;
 }
 
 async function collectParentMarkdownAttachments(host, parentItem) {
   const candidates = [];
-  for (const ref of parentItem?.getAttachments?.() || []) {
-    const attachment = resolveItem(host, ref);
-    if (!attachment) {
-      continue;
-    }
-    const path = await getAttachmentPath(attachment);
-    const title = normalizeText(attachment.getField?.("title"));
-    const contentType = normalizeText(attachment.getField?.("contentType"));
+  const attachments = await readHostPages({
+    readPage: (page) => host.library.getItemAttachments(parentItem.ref, page),
+    getItems: (page) => page.attachments,
+    operation: "representative image parent attachment read",
+  });
+  for (const summary of attachments) {
+    const attachment = await resolveAttachmentDescriptor(summary.ref, {
+      hostApi: host,
+      hostApiVersion: 12,
+    });
+    const path =
+      attachment.file.state === "available" ? attachment.file.path : "";
+    const title = normalizeText(attachment.filename || attachment.title);
+    const contentType = normalizeText(attachment.contentType);
     if (
       isMarkdownPath(path) ||
       isMarkdownPath(title) ||
@@ -87,11 +79,14 @@ async function resolveSourcePath(args) {
     payload,
   );
   if (keyedAttachment) {
-    const keyedPath = await getAttachmentPath(keyedAttachment);
+    const keyedPath =
+      keyedAttachment.file.state === "available"
+        ? keyedAttachment.file.path
+        : "";
     if (keyedPath) {
       return {
         sourcePath: keyedPath,
-        sourceAttachmentItemKey: normalizeText(keyedAttachment.key),
+        sourceAttachmentItemKey: normalizeText(keyedAttachment.ref.key),
         strategy: "payload-source-key",
       };
     }
@@ -101,25 +96,12 @@ async function resolveSourcePath(args) {
     host,
     parentItem,
   );
-  const entryBase = getBaseName(normalizeText(payload.entry));
-  if (entryBase) {
-    const matches = markdownAttachments.filter(
-      (entry) =>
-        getBaseName(entry.path) === entryBase ||
-        getBaseName(entry.title) === entryBase,
-    );
-    if (matches.length === 1) {
-      return {
-        sourcePath: matches[0].path,
-        sourceAttachmentItemKey: normalizeText(matches[0].attachment.key),
-        strategy: "payload-entry-basename",
-      };
-    }
-  }
   if (markdownAttachments.length === 1) {
     return {
       sourcePath: markdownAttachments[0].path,
-      sourceAttachmentItemKey: normalizeText(markdownAttachments[0].attachment.key),
+      sourceAttachmentItemKey: normalizeText(
+        markdownAttachments[0].attachment.ref.key,
+      ),
       strategy: "single-parent-markdown-attachment",
     };
   }
@@ -144,20 +126,28 @@ async function assertExistingFile(host, path, reason) {
   }
 }
 
-function resolveTarget(args) {
+async function resolveTarget(args) {
   const host = args.host;
   const target = args.request?.digestRepresentativeImageTarget || {};
-  const noteItem = resolveItem(host, target.noteItemID || target.noteItemKey);
-  const parentItem = resolveItem(host, target.parentItemID || target.parentItemKey);
+  const noteRef = portableItemRef(target.ref);
+  const parentRef = portableItemRef(target.parentRef);
+  const noteItem = await host.library.getNoteDetail(noteRef, {
+    format: "html",
+  });
+  const parentDetail = await host.library.getItemDetail(parentRef);
   if (!noteItem || !isDigestNote(noteItem)) {
     throw new Error("add-digest-representative-image requires one digest note");
   }
-  if (!parentItem || noteItem.parentItemID !== parentItem.id) {
+  if (
+    parentDetail?.kind !== "regular" ||
+    noteItem.parentRef?.libraryId !== parentRef.libraryId ||
+    noteItem.parentRef?.key !== parentRef.key
+  ) {
     throw new Error(
       "add-digest-representative-image requires the digest note parent item",
     );
   }
-  return { noteItem, parentItem };
+  return { noteItem, parentItem: parentDetail.item };
 }
 
 async function applyResultImpl({ request, runtime }) {
@@ -169,11 +159,8 @@ async function applyResultImpl({ request, runtime }) {
     throw new Error("markdown_src parameter is required");
   }
 
-  const { noteItem, parentItem } = resolveTarget({ host, request });
-  const payload = await resolveDigestMarkdownPayloadForNote({
-    runtime,
-    noteItem,
-  });
+  const { noteItem, parentItem } = await resolveTarget({ host, request });
+  const payload = noteItem.payload;
   const source = await resolveSourcePath({
     host,
     noteItem,
@@ -212,16 +199,14 @@ async function applyResultImpl({ request, runtime }) {
   const result = applied.representativeImage || { status: "none" };
   if (result.status !== "embedded") {
     throw new Error(
-      `representative image not embedded: ${normalizeText(result.reason) || result.status}`,
+      `representative image not embedded: ${normalizeText(result.warning) || normalizeText(result.reason) || result.status}`,
     );
   }
 
   return {
     status: "embedded",
-    noteItemID: noteItem.id,
-    noteItemKey: normalizeText(noteItem.key),
-    parentItemID: parentItem.id,
-    parentItemKey: normalizeText(parentItem.key),
+    noteRef: noteItem.ref,
+    parentRef: parentItem.ref,
     markdown_src: markdownSrc,
     sourcePath: source.sourcePath,
     sourcePathStrategy: source.strategy,

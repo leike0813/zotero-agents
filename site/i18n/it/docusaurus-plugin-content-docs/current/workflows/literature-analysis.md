@@ -2,11 +2,11 @@
 
 ## Scopo
 
-Generare riassunti della letteratura, elenchi di riferimenti e rapporti di analisi delle citazioni da allegati PDF o Markdown.
+Dal PDF o dal Markdown si ottengono il riassunto, la bibliografia, l’analisi delle citazioni e la valutazione dell’articolo.
 
 **L'Analisi della letteratura è la pietra angolare della gestione della letteratura con agenti** — ogni articolo acquisito dovrebbe essere elaborato tramite questo Workflow. Stabilisce una base di conoscenza strutturata per ogni articolo e tutte le funzionalità avanzate come i grafi delle citazioni e la Sintesi degli argomenti dipendono dagli output di questo Workflow.
 
-Questo Workflow chiama la skill `literature-analysis` sul backend Skill-Runner per eseguire un'analisi strutturata degli articoli accademici.
+Nelle impostazioni di esecuzione scegli il backend Skill-Runner o ACP, il modello e la modalità prima di avviare il workflow.
 
 :::tip Migliori pratiche
 - **Estrai prima il Markdown**: Prima di eseguire l'Analisi della letteratura, si consiglia di usare [MinerU](mineru) per convertire prima il PDF in Markdown. Il Markdown originale migliora significativamente la comprensione della struttura dell'articolo da parte dell'AI.
@@ -30,21 +30,22 @@ Questo Workflow chiama la skill `literature-analysis` sul backend Skill-Runner p
 ### Metodi di attivazione
 
 - Selezionare direttamente un allegato PDF o Markdown
-- Selezionare l'elemento padre e il plugin espanderà automaticamente il primo allegato idoneo
+- Se selezioni insieme l’elemento padre e i suoi allegati, prevale il padre. I file sono ordinati per `createdAt` dal meno recente e, a parità di data, per nome. Il workflow sceglie il Markdown con lo stesso nome, esclusa l’estensione, del primo PDF. In sua assenza usa il primo Markdown disponibile e, se non ci sono Markdown, il primo PDF.
 
 ## Flusso di esecuzione
 
 ```
 1. Costruisci la richiesta
-   └── Carica il file sorgente su Skill-Runner
+   └── Invio della fonte al backend selezionato
        └── Invoca skill_id: "literature-analysis"
 
-2. Elaborazione di Skill-Runner
+2. Elaborazione sul backend
    └── Analizza il contenuto del documento
-       └── Genera tre output:
+       └── Risultati dell’analisi completa
            ├── digest.md          (Riassunto della letteratura)
            ├── references.json    (Elenco dei riferimenti)
-           └── citation_analysis.json (Analisi delle citazioni)
+           ├── citation_analysis.json (Analisi delle citazioni)
+           └── literature_score.json (Valutazione dell’articolo)
 
 3. Restituisci i risultati
    └── Scarica il bundle (zip)
@@ -54,6 +55,8 @@ Questo Workflow chiama la skill `literature-analysis` sul backend Skill-Runner p
 ### Modalità di esecuzione
 
 Completamente automatico, non richiede intervento dell'utente. Basta inviare e attendere il completamento.
+
+Se i quattro risultati sono disponibili e il punteggio è valido, il workflow salta l’articolo. Se manca solo il punteggio o il suo valore non è valido, ricalcola solo quello, senza modificare le altre tre note né avviare Tag Regulator. Se manca il riassunto, la bibliografia o l’analisi delle citazioni, esegue l’analisi completa.
 
 ### Configurazione dell'esecuzione
 
@@ -71,13 +74,12 @@ La durata dipende principalmente dal fatto che il formato dei riferimenti sia st
 
 ## Output
 
-Dopo il completamento dell'esecuzione, vengono create **3 note di Zotero** sotto l'elemento padre:
+Un’analisi completa crea o aggiorna quattro note sotto l’elemento padre.
 
 ### 1. Nota del riassunto
 
 - Tipo: `data-zs-note-kind="digest"`
 - Contenuto: Riassunto della letteratura renderizzato in HTML che copre il contesto della ricerca, i metodi, i risultati e le conclusioni
-- Strategia di aggiornamento: Ogni esecuzione aggiorna la nota con lo stesso nome (sovrascrive se esiste già)
 
 ![Nota del riassunto dell'Analisi della letteratura](/img/docs/workflows/literature-analysis_digest.png)
 
@@ -89,7 +91,6 @@ Il contenuto visualizzato nella nota è **renderizzato** dai dati del backend. M
 
 - Tipo: `data-zs-note-kind="references"`
 - Contenuto: Tabella HTML dei riferimenti (#, Anno, Titolo, Autori, Fonte, Localizzatore)
-- Strategia di aggiornamento: Ogni esecuzione aggiorna la nota con lo stesso nome
 
 ![Nota dei riferimenti dell'Analisi della letteratura](/img/docs/workflows/literature-analysis_references.png)
 
@@ -97,9 +98,14 @@ Il contenuto visualizzato nella nota è **renderizzato** dai dati del backend. M
 
 - Tipo: `data-zs-note-kind="citation-analysis"`
 - Contenuto: Rapporto di analisi delle citazioni che include il contesto delle citazioni e la classificazione delle intenzioni di citazione
-- Strategia di aggiornamento: Ogni esecuzione aggiorna la nota con lo stesso nome
 
 ![Nota dell'analisi delle citazioni dell'Analisi della letteratura](/img/docs/workflows/literature-analysis_citation-analysis.png)
+
+### 4. Valutazione dell’articolo
+
+`data-zs-note-kind="literature-score"`
+
+La nota riporta il punteggio totale, il voto su cinque stelle, la confidenza, il punteggio corretto per la confidenza e il dettaglio per criterio. Può includere un grafico radar se sono supportate le immagini.
 
 ## Parametri
 
@@ -117,9 +123,7 @@ Valori disponibili per `language`: `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`, 
 
 ## Dipendenze
 
-- **Backend**: Servizio Skill-Runner
-- **Configurazione del backend**: Configurare un backend di tipo Skill-Runner nel Backend Manager
-- **Skill**: La skill `literature-analysis` deve essere distribuita sul Skill-Runner
+- Sul backend scelto deve essere disponibile la skill `literature-analysis`
 
 ## Workflow correlati
 

@@ -14,7 +14,7 @@ Puoi anche installare o aggiornare i pacchetti ufficiali in qualsiasi momento da
 
 ### Backend ACP (Consigliato)
 
-Questo è l'approccio più consigliato — fintanto che hai uno strumento agent compatibile con ACP installato sulla tua macchina, non richiede configurazione aggiuntiva.
+Scegli ACP se usi già un agente compatibile. Prima di aggiungerlo nel gestore dei backend, verifica i requisiti di installazione e accesso della preimpostazione.
 
 1. Apri **Strumenti → [Gestione Backend](backends/backend-manager)**
 2. Passa alla scheda **ACP**
@@ -39,8 +39,8 @@ Il workflow MinerU può convertire PDF in Markdown, rendendolo il passo di pre-e
 
 1. Visita [mineru.net](https://mineru.net) per registrare un account e ottenere un Token API da **API → Gestione API**
 2. Apri **Strumenti → [Gestione Backend](backends/backend-manager)**
-3. Passa alla scheda **Generic HTTP**, clicca su **Aggiungi Generic HTTP**
-4. Compila: Nome Visualizzato `MinerU Official` · URL Base `https://mineru.net` · Autenticazione `bearer` · Token Auth: incolla il tuo Token API · Timeout `600000`
+3. Nella scheda **Generic HTTP**, fai clic su **Aggiungi profilo Generic HTTP da preset** e scegli `MinerU Official`.
+4. Inserisci il token API. Mantieni l’autenticazione `bearer` e il timeout di `600000` ms.
 5. Clicca su **Salva** nell'angolo in basso a destra
 
 → Vedi [Guida all'Uso di MinerU](workflows/mineru) per i dettagli
@@ -59,6 +59,8 @@ Di seguito è riportato un workflow completo end-to-end. Si consiglia di provare
 
 Fai clic destro su questo articolo (o direttamente sul suo allegato PDF) e seleziona **Zotero Agents → MinerU**. Dopo una breve attesa, verrà generato un file `.md` del contenuto dell'articolo nella stessa directory del PDF.
 
+Per la prima prova seleziona il profilo MinerU ed elabora un solo PDF. Apri l’allegato Markdown e verifica che contenga il testo dell’articolo prima di elaborare un gruppo di documenti.
+
 ### Passo 2: Prova il Lettore Markdown Integrato
 
 Trova il nuovo file `.md` generato nell'elenco degli allegati di Zotero e **doppio clic per aprirlo nel lettore integrato** — con navigazione della struttura, ricerca, rendering di formule matematiche ed evidenziazione della sintassi del codice. Se preferisci non utilizzare il lettore integrato, puoi disabilitarlo nelle Preferenze e ripristinare l'apritore predefinito di sistema.
@@ -67,19 +69,24 @@ Trova il nuovo file `.md` generato nell'elenco degli allegati di Zotero e **dopp
 
 ### Passo 3: Esegui l'Analisi della Letteratura
 
-Fai clic destro su questo articolo (o direttamente sull'allegato `.md`) e seleziona **Zotero Agents → Analisi Letteratura**. L'agent genererà automaticamente tre artefatti; al completamento, appariranno tre allegati di nota sotto l'elemento:
+Nelle impostazioni di esecuzione scegli il backend Skill-Runner o ACP, il modello e la modalità prima di avviare il workflow.
+
+Fai clic destro su questo articolo (o direttamente sull'allegato `.md`) e seleziona **Zotero Agents → Analisi Letteratura**. Un’analisi completa crea o aggiorna quattro note sotto l’elemento padre.
 
 | Nota | Contenuto |
 |------|---------|
 | **Riassunto** | Riassunto dell'articolo — background di ricerca, metodi, risultati e conclusioni |
 | **Riferimenti** | Riferimenti strutturati — un elenco di citazioni tabellare |
 | **Analisi delle Citazioni** | Rapporto di analisi delle citazioni — contesto delle citazioni e classificazione dell'intento di citazione |
+| **Valutazione dell’articolo** | Punteggio totale, livello di confidenza e valutazione per criterio. |
+
+Se i quattro risultati sono disponibili e il punteggio è valido, il workflow salta l’articolo. Se manca solo il punteggio o il suo valore non è valido, ricalcola solo quello, senza modificare le altre tre note né avviare Tag Regulator. Se manca il riassunto, la bibliografia o l’analisi delle citazioni, esegue l’analisi completa.
 
 → Vedi [Analisi della Letteratura](workflows/literature-analysis) per i dettagli
 
 ### Passo 4: Explainer Interattivo della Letteratura
 
-Se hai domande su questo articolo, fai clic destro e seleziona **Zotero Agents → Explainer Letteratura**. La barra laterale aprirà automaticamente il pannello di chat, dove puoi conversare liberamente con l'agent sul contenuto dell'articolo. Le risposte dell'agent passano attraverso un gateway di verifica, quindi non devi preoccuparti della fabbricazione. Dopo la conversazione, il record di Q&A verrà generato come note di studio.
+Se hai domande su questo articolo, fai clic destro e seleziona **Zotero Agents → Explainer Letteratura**. Le risposte vengono confrontate con le fonti. Controlla i passaggi citati e le incertezze segnalate prima di usare una conclusione. Nella barra laterale puoi chiedere una nota di studio prima di concludere la conversazione.
 
 → Vedi [Explainer Letteratura](workflows/literature-explainer) per i dettagli
 
@@ -93,7 +100,7 @@ Quando hai bisogno di leggere in modo sistematico e approfondito un articolo imp
 
 Una volta che la tua biblioteca ha raggiunto una certa dimensione e gli articoli pertinenti hanno subito l'analisi della letteratura e la normalizzazione dei tag, puoi creare una Sintesi Tematica.
 
-Esegui **Crea Sintesi Tematica** dalla Dashboard, inserisci una descrizione della tua direzione di ricerca e l'agent identificherà automaticamente gli articoli pertinenti nella tua biblioteca e genererà un rapporto di sintesi estremamente rigoroso, preciso e completo. Questo rapporto è scritto interamente sulla base del contenuto della tua biblioteca, molto più preciso e affidabile delle risposte AI generiche.
+Avvia **Crea Sintesi Tematica** dalla Dashboard e descrivi la domanda di ricerca. Consulta i riferimenti del rapporto per verificare quali articoli sostengono ogni conclusione e dove la tua biblioteca presenta lacune.
 
 → Vedi [Sintesi Tematica](workflows/topic-synthesis) per i dettagli
 

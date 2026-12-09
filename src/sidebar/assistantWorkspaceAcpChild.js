@@ -1,14 +1,22 @@
-import { projectAssistantWorkspacePanel } from "./assistantPanelModel.js";
 import {
-  renderAssistantMessageCounts,
-  renderAssistantPanelSnapshot,
-} from "./assistantPanelRenderer.js";
+  projectAssistantWorkspacePanel,
+  statusTone,
+} from "./assistantPanelModel.js";
+import { adoptPanelRegions, managedMount } from "./assistantPanelRenderer.js";
+import { renderSidebarMarkdown } from "./markdownParser.js";
 import {
   applyAssistantTranscriptEffects,
   applyAssistantTranscriptEffectsExact,
   renderAssistantTranscript,
   resetAssistantTranscriptVirtualState,
 } from "./assistantTranscriptRenderer.js";
+import {
+  createChromePanelRenderer,
+  renderStaticChrome,
+  renderTranscriptRegion,
+  renderTranscriptRegionReset,
+} from "./components/chromeRenderer";
+import { createRegionCollapseController } from "./assistantRegionCollapse";
 import {
   ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY,
   ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS,
@@ -20,6 +28,8 @@ import {
   ASSISTANT_WORKSPACE_PUBLICATION_SCHEMA,
   ASSISTANT_WORKSPACE_TRANSCRIPT_DELTA_KEYS,
   ASSISTANT_WORKSPACE_TRANSCRIPT_SNAPSHOT_KEYS,
+  assistantWorkspacePublicationPayloadKeys,
+  isAssistantReplySubmission,
 } from "../shared/assistantWireContract.js";
 import { parseAssistantPendingInteraction } from "../shared/assistantInteractionContract.js";
 
@@ -88,7 +98,10 @@ function validPublicationPayload(publication) {
   if (
     !hasExactKeys(
       payload,
-      publicationPayloadKeys[publication.publicationKind] || [],
+      assistantWorkspacePublicationPayloadKeys(
+        publication.publicationKind,
+        payload,
+      ),
     )
   ) {
     return false;
@@ -110,6 +123,8 @@ function validPublicationPayload(publication) {
   if (publication.publicationKind === "owner-control") {
     return (
       hasExactKeys(payload.hint, ["kind", "message"]) &&
+      (payload.replySubmission === null ||
+        isAssistantReplySubmission(payload.replySubmission)) &&
       (payload.interaction === null ||
         Boolean(parseAssistantPendingInteraction(payload.interaction))) &&
       [
@@ -129,18 +144,23 @@ function validPublicationPayload(publication) {
   if (publication.publicationKind === "composer") {
     return (
       hasExactKeys(payload.reply, ["status"]) &&
-      hasExactKeys(payload.runtimeOptions, [
-        "mode",
-        "model",
-        "reasoningEffort",
-      ]) &&
-      [
-        payload.runtimeOptions.mode,
-        payload.runtimeOptions.model,
-        payload.runtimeOptions.reasoningEffort,
-      ].every(function (group) {
-        return hasExactKeys(group, ["selectedOptionId", "options", "enabled"]);
-      })
+      (payload.runtimeOptions === null ||
+        (hasExactKeys(payload.runtimeOptions, [
+          "mode",
+          "model",
+          "reasoningEffort",
+        ]) &&
+          [
+            payload.runtimeOptions.mode,
+            payload.runtimeOptions.model,
+            payload.runtimeOptions.reasoningEffort,
+          ].every(function (group) {
+            return hasExactKeys(group, [
+              "selectedOptionId",
+              "options",
+              "enabled",
+            ]);
+          })))
     );
   }
   if (publication.publicationKind === "owner-details") {
@@ -216,6 +236,14 @@ function validPublicationEnvelope(publication, source) {
     source === "acp-skills" &&
     (!hasExactKeys(owner, ["source", "ownerKey", "requestId"]) ||
       owner.ownerKey !== text(owner.requestId))
+  ) {
+    return false;
+  }
+  if (
+    source === "skillrunner" &&
+    (!hasExactKeys(owner, ["source", "ownerKey", "requestId", "runKey"]) ||
+      !text(owner.runKey) ||
+      owner.ownerKey !== (text(owner.requestId) || text(owner.runKey)))
   ) {
     return false;
   }
@@ -362,6 +390,17 @@ function createPageRequest(owner, cursor, limit) {
       source: "acp-skills",
       ownerKey: text(owner.ownerKey),
       requestId: text(owner.requestId),
+    };
+  } else if (
+    owner.source === "skillrunner" &&
+    text(owner.runKey) &&
+    text(owner.ownerKey) === (text(owner.requestId) || text(owner.runKey))
+  ) {
+    canonicalOwner = {
+      source: "skillrunner",
+      ownerKey: text(owner.ownerKey),
+      requestId: text(owner.requestId) || null,
+      runKey: text(owner.runKey),
     };
   }
   if (!canonicalOwner) return null;
@@ -975,87 +1014,6 @@ function createController(options) {
   return { applyPublication };
 }
 
-function renderResult(result, options) {
-  const opts = options || {};
-  const snapshot = (result && result.snapshot) || {};
-  const kind = result && result.publicationKind;
-  const reportEffect = function (observation) {
-    if (typeof opts.onEffectRendered !== "function") return;
-    try {
-      opts.onEffectRendered(observation);
-    } catch (_error) {
-      return;
-    }
-  };
-  const labels =
-    typeof opts.getLabels === "function" ? opts.getLabels(snapshot) || {} : {};
-  if (kind === "message-counts") {
-    const countsRegion = readStateRegion(snapshot, "message-counts");
-    return !!(
-      opts.panelRenderer &&
-      typeof opts.panelRenderer.renderAssistantMessageCounts === "function" &&
-      opts.panelRenderer.renderAssistantMessageCounts(
-        opts.messageCountContainer,
-        countsRegion ? countsRegion.counts : null,
-        labels,
-      )
-    );
-  }
-  if (kind !== "transcript") {
-    return typeof opts.renderRegion === "function"
-      ? opts.renderRegion(result)
-      : true;
-  }
-  const ownerKey =
-    typeof opts.getOwnerKey === "function"
-      ? text(opts.getOwnerKey(snapshot))
-      : "";
-  const region = readRegion(snapshot, opts.source, ownerKey);
-  const page = rendererPage(region);
-  const effect = result.effect || {};
-  if (effect.kind === "none") return true;
-  if (effect.kind === "snapshot") {
-    if (typeof opts.renderSnapshot !== "function") return false;
-    const rendered = opts.renderSnapshot(result);
-    if (rendered !== false) {
-      reportEffect({
-        renderPath: "snapshot",
-        insertedRows: 0,
-        updatedRows: 0,
-        removedRows: 0,
-        measuredRows: 0,
-      });
-    }
-    return rendered;
-  }
-  const mode = typeof opts.getMode === "function" ? opts.getMode() : opts.mode;
-  return !!(
-    opts.transcriptRenderer &&
-    typeof opts.transcriptRenderer.applyAssistantTranscriptEffects ===
-      "function" &&
-    opts.transcriptRenderer.applyAssistantTranscriptEffects({
-      container: opts.transcriptContainer,
-      nodeMap: opts.rowNodesByKey,
-      effect,
-      affectedItems: effect.affectedItems || [],
-      virtualized:
-        !!page &&
-        (typeof opts.isVirtualized === "function"
-          ? opts.isVirtualized(snapshot, region)
-          : true),
-      ownerKey: page ? page.ownerKey : undefined,
-      page: page || undefined,
-      mode: mode === "bubble" ? "bubble" : "plain",
-      variant: opts.variant,
-      expandedIds: opts.expandedRowKeys,
-      renderMarkdown: opts.renderMarkdown,
-      formatTime: opts.formatTime,
-      labels,
-      onEffectRendered: reportEffect,
-    })
-  );
-}
-
 const BRIDGE_KEY = ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY;
 
 function childSource() {
@@ -1064,7 +1022,11 @@ function childSource() {
       (document.documentElement &&
         document.documentElement.getAttribute("data-source")),
   );
-  return source === "acp-chat" || source === "acp-skills" ? source : "";
+  return source === "acp-chat" ||
+    source === "acp-skills" ||
+    source === "skillrunner"
+    ? source
+    : "";
 }
 
 function childBridge() {
@@ -1097,6 +1059,14 @@ function canonicalActionOwner(source, value) {
   ) {
     return clone(owner);
   }
+  if (
+    source === "skillrunner" &&
+    hasExactKeys(owner, ["source", "ownerKey", "requestId", "runKey"]) &&
+    text(owner.runKey) &&
+    text(owner.ownerKey) === (text(owner.requestId) || text(owner.runKey))
+  ) {
+    return clone(owner);
+  }
   return null;
 }
 
@@ -1108,6 +1078,7 @@ function applyOwnerNavigationUiTransition(ui, ownerChanged, nextOwner) {
   ui.contextDrawerOpen = false;
   ui.detailsDrawerOpen = false;
   ui.permissionRequestOpen = false;
+  ui.elicitationDrawer = null;
   return true;
 }
 
@@ -1176,14 +1147,20 @@ function resolvePanelActionEnvelope(
   return null;
 }
 
-function createChildRuntime(source) {
+function createAssistantWorkspaceAcpChildRuntime(source) {
   const model = {
     projectAssistantWorkspacePanel,
+    statusTone,
   };
   const panelRenderer = {
-    renderAssistantMessageCounts,
-    renderAssistantPanelSnapshot,
+    adoptPanelRegions,
+    managedMount,
   };
+  const renderChromePanel = createChromePanelRenderer({
+    adoptPanelRegions: panelRenderer.adoptPanelRegions,
+    managedMount: panelRenderer.managedMount,
+    statusTone: model.statusTone,
+  });
   const transcriptRenderer = {
     applyAssistantTranscriptEffects,
     applyAssistantTranscriptEffectsExact,
@@ -1215,8 +1192,10 @@ function createChildRuntime(source) {
     interaction: document.querySelector('[data-role="interaction"]'),
     composer: document.querySelector('[data-role="composer"]'),
     details: document.querySelector('[data-role="details-drawer"]'),
-    plain: document.querySelector('[data-assistant-view-mode="plain"]'),
-    bubble: document.querySelector('[data-assistant-view-mode="bubble"]'),
+    viewMode:
+      document.querySelector('[data-role="view-mode"]') ||
+      document.querySelector(".asst-conversation-overlay-menu"),
+    scrollToBottom: document.querySelector('[data-role="scroll-to-bottom"]'),
   };
   if (
     !elements.root ||
@@ -1245,19 +1224,23 @@ function createChildRuntime(source) {
     contextDrawerOpen: false,
     detailsDrawerOpen: false,
     permissionRequestOpen: false,
+    elicitationDrawer: null,
     completedCollapsed: true,
     queuedCollapsed: true,
     runningCollapsed: false,
+    unavailableCollapsed: false,
     drawerGroupCollapsed: new Map(),
     expandedTranscriptRows: new Set(),
     replyDraft: "",
     replyDraftByOwner: new Map(),
     executionDisplayMode: "live",
     transcriptPaginationVirtualizationEnabled: true,
+    replySubmissions: new Map(),
   };
   let labels = {};
   let actionRegistry = {};
   let actionSequence = 0;
+  let regionCollapse = null;
 
   function selectedOwner(state) {
     const owner = state && state.selection && state.selection.owner;
@@ -1268,7 +1251,7 @@ function createChildRuntime(source) {
     actionSequence += 1;
     return [
       "assistant-workspace",
-      source,
+      generation,
       text(action) || "unknown",
       String(actionSequence),
     ].join("-");
@@ -1279,9 +1262,12 @@ function createChildRuntime(source) {
     return false;
   }
 
-  function sendAction(action, payload, owner) {
+  function sendAction(action, payload, owner, actionId, onResult) {
     const bridge = childBridge();
-    if (!bridge) return fail("bridge-missing");
+    if (!bridge) {
+      if (onResult) onResult({ ok: false, error: "bridge-missing" });
+      return fail("bridge-missing");
+    }
     const envelope = {
       source,
       owner: canonicalActionOwner(source, owner),
@@ -1290,10 +1276,152 @@ function createChildRuntime(source) {
         payload && typeof payload === "object" && !Array.isArray(payload)
           ? payload
           : {},
-      actionId: nextActionId(action),
+      actionId: actionId || nextActionId(action),
     };
-    bridge.sendAction(envelope);
+    try {
+      const result = bridge.sendAction(envelope);
+      if (onResult && result && typeof result.then === "function") {
+        result.then(onResult, function (error) {
+          onResult({ ok: false, error: text(error && error.message) });
+        });
+      }
+    } catch (error) {
+      if (onResult)
+        onResult({ ok: false, error: text(error && error.message) });
+    }
     return true;
+  }
+
+  function ownerReplies(owner) {
+    return owner ? ui.replySubmissions.get(owner.ownerKey) || [] : [];
+  }
+
+  function activeReply(owner) {
+    return ownerReplies(owner).find(function (reply) {
+      return (
+        reply.phase === "submitting" ||
+        (reply.phase === "accepted" && !reply.progressObserved)
+      );
+    });
+  }
+
+  function reconcileReply(state) {
+    const owner = selectedOwner(state);
+    const receipt =
+      state.selection &&
+      state.selection.control &&
+      state.selection.control.replySubmission;
+    if (!owner || !receipt) return;
+    for (const link of receipt.transcriptLinks || []) {
+      const previous = ownerReplies(owner).find(function (entry) {
+        return entry.actionId === link.actionId;
+      });
+      if (
+        previous &&
+        previous.phase !== "failed" &&
+        previous.phase !== "superseded"
+      ) {
+        previous.transcriptItemId = link.transcriptItemId;
+      }
+    }
+    const reply = ownerReplies(owner).find(function (entry) {
+      return entry.actionId === receipt.actionId;
+    });
+    if (!reply) return;
+    const wasSubmitting = reply.phase === "submitting";
+    Object.assign(reply, receipt);
+    if (receipt.displayText) reply.message = receipt.displayText;
+    const control = state.selection.control;
+    if (
+      reply.phase === "accepted" &&
+      (control.busy ||
+        control.hint?.kind !== "waiting_user" ||
+        JSON.stringify(control.interaction) !== reply.interactionSignature)
+    )
+      reply.progressObserved = true;
+    if (wasSubmitting && reply.phase === "failed" && reply.draft) {
+      ui.replyDraftByOwner.set(owner.ownerKey, reply.draft);
+      ui.replyDraft = reply.draft;
+      const input = elements.composer.querySelector(
+        ".assistant-panel-reply-input",
+      );
+      if (input && !input.value) input.value = reply.draft;
+    }
+  }
+
+  function replyPage(owner, page) {
+    const replies = ownerReplies(owner).filter(function (reply) {
+      return reply.message && reply.phase !== "superseded";
+    });
+    if (!replies.length) return page;
+    // Local replies belong to the tail; historical pages retain their own cursor basis.
+    if (
+      page &&
+      page.nextCursor !== null &&
+      replies.some(function (reply) {
+        return (
+          !reply.canonicalSeen &&
+          (reply.phase === "submitting" ||
+            (reply.phase === "accepted" && !reply.progressObserved))
+        );
+      })
+    )
+      page = null;
+    const items = page ? page.items.slice() : [];
+    for (const reply of replies) {
+      const found =
+        reply.transcriptItemId &&
+        items.findIndex(function (item) {
+          return item.itemId === reply.transcriptItemId;
+        });
+      if (typeof found === "number" && found >= 0) {
+        reply.canonicalSeen = true;
+        if (reply.phase === "failed")
+          items[found] = Object.assign({}, items[found], { status: "error" });
+        continue;
+      }
+      if ((page && page.nextCursor !== null) || reply.canonicalSeen) continue;
+      items.push({
+        itemId: reply.transcriptItemId || reply.actionId,
+        itemKind: "message",
+        role: "user",
+        text: reply.message,
+        status: reply.phase === "failed" ? "error" : "complete",
+        createdAt: reply.createdAt,
+        updatedAt: null,
+        revision: null,
+      });
+    }
+    return Object.assign(
+      {
+        ownerKey: owner.ownerKey,
+        pageKey: owner.ownerKey + "\nlocal-tail",
+        startCursor: 0,
+        limit: 80,
+        totalVisibleItemCount: 0,
+        previousCursor: null,
+        nextCursor: null,
+        sourceEventSeq: 0,
+      },
+      page || {},
+      {
+        items,
+        totalVisibleItemCount:
+          (page ? page.totalVisibleItemCount : 0) +
+          items.length -
+          (page ? page.items.length : 0),
+      },
+    );
+  }
+
+  function needsReplyOverlay(owner) {
+    return ownerReplies(owner).some(function (reply) {
+      return (
+        reply.message &&
+        reply.phase !== "superseded" &&
+        (!reply.canonicalSeen || reply.phase === "failed")
+      );
+    });
   }
 
   function ack(publication, stage, outcome, reason, failure) {
@@ -1320,6 +1448,119 @@ function createChildRuntime(source) {
     if (owner) ui.replyDraftByOwner.set(owner.ownerKey, ui.replyDraft);
   }
 
+  function readAuthImportInputFiles() {
+    const inputs = elements.interaction
+      ? Array.from(
+          elements.interaction.querySelectorAll(
+            "input[data-assistant-auth-import-file]",
+          ),
+        )
+      : [];
+    const jobs = [];
+    inputs.forEach(function (input) {
+      if (!input.files || input.files.length === 0) return;
+      const file = input.files[0];
+      const name =
+        input.getAttribute("data-assistant-auth-import-name") || file.name;
+      jobs.push(
+        new Promise(function (resolve, reject) {
+          const reader = new FileReader();
+          reader.onload = function () {
+            const raw = String(reader.result || "").trim();
+            const mark = "base64,";
+            const index = raw.indexOf(mark);
+            if (index < 0) {
+              reject(new Error("base64 conversion failed"));
+              return;
+            }
+            resolve({
+              name: name,
+              contentBase64: raw.slice(index + mark.length),
+            });
+          };
+          reader.onerror = function () {
+            reject(new Error("file read failed"));
+          };
+          reader.readAsDataURL(file);
+        }),
+      );
+    });
+    return Promise.all(jobs);
+  }
+
+  function submitAuthImport() {
+    const owner = selectedOwner(snapshot);
+    if (!owner || activeReply(owner)) return;
+    const reply = {
+      actionId: nextActionId("auth-import-run"),
+      phase: "submitting",
+      message: "",
+      draft: "",
+      transcriptItemId: null,
+      createdAt: new Date().toISOString(),
+    };
+    const entries = ownerReplies(owner);
+    entries.push(reply);
+    ui.replySubmissions.set(owner.ownerKey, entries.slice(-20));
+    if (ui.replySubmissions.size > 32) {
+      for (const [oldOwner, oldReplies] of ui.replySubmissions) {
+        if (
+          oldOwner !== owner.ownerKey &&
+          !oldReplies.some(function (entry) {
+            return entry.phase === "submitting";
+          })
+        )
+          ui.replySubmissions.delete(oldOwner);
+        if (ui.replySubmissions.size <= 32) break;
+      }
+    }
+    // Read the inputs before rendering removes or disables the import controls.
+    const reading = readAuthImportInputFiles();
+    renderPanel();
+    const route = function (payload) {
+      const routed = resolvePanelActionEnvelope(
+        "auth-import-run",
+        payload,
+        owner,
+        actionRegistry,
+        source,
+      );
+      if (!routed) {
+        fail("invalid-action-route");
+        return;
+      }
+      sendAction(
+        "auth-import-run",
+        routed.payload,
+        routed.owner,
+        reply.actionId,
+        function (result) {
+          const receipt = result && result.replySubmission;
+          Object.assign(
+            reply,
+            isAssistantReplySubmission(receipt) &&
+              receipt.actionId === reply.actionId
+              ? receipt
+              : { phase: result?.ok === false ? "failed" : "superseded" },
+          );
+          if (selectedOwner(snapshot)?.ownerKey === owner.ownerKey)
+            renderPanel();
+        },
+      );
+    };
+    reading
+      .then(function (files) {
+        route({ providerId: "", files: files, error: "" });
+      })
+      .catch(function (error) {
+        route({
+          providerId: "",
+          files: [],
+          error: text(error && error.message),
+        });
+      });
+  }
+
   function currentTranscript() {
     const region = snapshot.selection && snapshot.selection.transcript;
     const owner = selectedOwner(snapshot);
@@ -1331,31 +1572,7 @@ function createChildRuntime(source) {
   }
 
   function markdown(value) {
-    const input = String(value == null ? "" : value);
-    if (!window.markdownit) {
-      return input
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/\n/g, "<br>");
-    }
-    try {
-      const parser = window.markdownit({
-        html: false,
-        breaks: true,
-        linkify: false,
-      });
-      if (window.texmath && window.katex) {
-        parser.use(window.texmath, {
-          engine: window.katex,
-          delimiters: "dollars",
-          katexOptions: { throwOnError: false },
-        });
-      }
-      return parser.render(input);
-    } catch (_error) {
-      return input;
-    }
+    return renderSidebarMarkdown(value);
   }
 
   function formatTime(value) {
@@ -1365,68 +1582,55 @@ function createChildRuntime(source) {
       : text(value);
   }
 
-  function showTranscriptState(kind, message) {
-    const owner = selectedOwner(snapshot);
-    const signature = transcriptStateSignature(
-      owner ? owner.ownerKey : "",
-      kind,
-      message,
-    );
-    const existingSignature =
-      elements.transcript.firstElementChild &&
-      elements.transcript.firstElementChild.getAttribute(
-        "data-assistant-transcript-state-signature",
-      );
-    if (existingSignature === signature) {
-      return true;
-    }
-    transcriptRenderer.resetAssistantTranscriptVirtualState(
-      elements.transcript,
-      owner ? owner.ownerKey : "",
-    );
-    elements.transcript.removeAttribute("data-assistant-transcript-order-key");
-    elements.transcript.removeAttribute("data-assistant-transcript-mode-key");
-    while (elements.transcript.firstChild) {
-      elements.transcript.removeChild(elements.transcript.firstChild);
-    }
-    const node = document.createElement("div");
-    node.className =
-      kind === "loading"
-        ? "assistant-transcript-loading asst-spinner"
-        : "assistant-transcript-empty";
-    node.setAttribute("data-assistant-transcript-state", kind);
-    node.setAttribute("data-assistant-transcript-state-signature", signature);
-    node.textContent = message || "";
-    elements.transcript.appendChild(node);
-    return true;
-  }
-
-  function updateViewModeButtons() {
-    const bubble = ui.chatDisplayMode === "bubble";
-    elements.transcript.classList.toggle("bubble-mode", bubble);
-    elements.transcript.classList.toggle("plain-mode", !bubble);
-    if (elements.plain)
-      elements.plain.setAttribute("aria-pressed", bubble ? "false" : "true");
-    if (elements.bubble)
-      elements.bubble.setAttribute("aria-pressed", bubble ? "true" : "false");
-  }
-
   function renderTranscript() {
     const owner = selectedOwner(snapshot);
     const region = currentTranscript();
-    updateViewModeButtons();
-    if (!owner) {
-      return showTranscriptState("idle", "");
+    let state = "idle";
+    const localPage = owner && replyPage(owner, rendererPage(region));
+    if (localPage) state = "ready";
+    else if (owner) {
+      if (!region || region.status === "loading") {
+        state = "loading";
+      } else if (region.status === "failed") {
+        state = "failed";
+      } else {
+        state = rendererPage(region) ? "ready" : "loading";
+      }
     }
-    if (!region || region.status === "loading") {
-      return showTranscriptState("loading", "");
+    // The wrapper owns the placeholder/mode boundary; entering a non-ready
+    // state removes the rows through its diff and resets the imperative
+    // virtual state through the injected reset (the old showTranscriptState
+    // clear). While ready, the wrapper vnode is null and the imperative
+    // renderer owns the container content.
+    renderTranscriptRegion({
+      container: elements.transcript,
+      state,
+      message: state === "failed" ? errorMessage(region) : "",
+      mode: ui.chatDisplayMode,
+      ownerKey: owner ? owner.ownerKey : "",
+      onResetVirtualState: function (container) {
+        transcriptRenderer.resetAssistantTranscriptVirtualState(
+          container,
+          owner ? owner.ownerKey : "",
+        );
+        container.removeAttribute("data-assistant-transcript-order-key");
+        container.removeAttribute("data-assistant-transcript-mode-key");
+        // Rows are owned by the imperative renderer, outside Preact's vnode tree.
+        for (const row of container.querySelectorAll(
+          "[data-assistant-row-key], .assistant-transcript-virtual-spacer",
+        ))
+          row.remove();
+      },
+    });
+    if (state !== "ready") {
+      return true;
     }
-    if (region.status === "failed") {
-      return showTranscriptState("failed", errorMessage(region));
-    }
-    const page = rendererPage(region);
-    if (!page) return showTranscriptState("loading", "");
-    return renderTranscriptPage(owner, page, region.transcriptRevision);
+    const page = localPage || rendererPage(region);
+    return renderTranscriptPage(
+      owner,
+      page,
+      region ? region.transcriptRevision : 0,
+    );
   }
 
   function renderTranscriptPage(owner, page, transcriptRevision) {
@@ -1522,6 +1726,14 @@ function createChildRuntime(source) {
       renderPanel();
       return;
     }
+    if (action === "open-elicitation") {
+      const id = snapshot.selection?.control?.elicitation?.id;
+      if (id && selectedOwner(snapshot) && source !== "skillrunner") {
+        ui.elicitationDrawer ||= { id, pending: false, failed: false };
+        renderPanel();
+      }
+      return;
+    }
     if (action === "toggle-drawer-section") {
       if (text(payload.sectionId) === "running") {
         ui.runningCollapsed = !ui.runningCollapsed;
@@ -1531,6 +1743,9 @@ function createChildRuntime(source) {
         renderPanel();
       } else if (text(payload.sectionId) === "queued") {
         ui.queuedCollapsed = !ui.queuedCollapsed;
+        renderPanel();
+      } else if (text(payload.sectionId) === "unavailable") {
+        ui.unavailableCollapsed = !ui.unavailableCollapsed;
         renderPanel();
       }
       return;
@@ -1550,6 +1765,7 @@ function createChildRuntime(source) {
     }
     if (action === "set-chat-display-mode") {
       ui.chatDisplayMode = payload.mode === "bubble" ? "bubble" : "plain";
+      renderPanel();
       renderTranscript();
       return;
     }
@@ -1562,9 +1778,17 @@ function createChildRuntime(source) {
       renderPanel();
       return;
     }
-    if (action === "set-active-conversation" || action === "select-run") {
+    if (
+      action === "set-active-conversation" ||
+      action === "select-run" ||
+      action === "select-task"
+    ) {
       ui.contextDrawerOpen = false;
       renderPanel();
+    }
+    if (action === "auth-import-run") {
+      submitAuthImport();
+      return;
     }
     captureReplyDraft();
     const routed = resolvePanelActionEnvelope(
@@ -1578,11 +1802,144 @@ function createChildRuntime(source) {
       fail("invalid-action-route");
       return;
     }
-    sendAction(action, routed.payload, routed.owner);
+    if (action === "resolve-elicitation") {
+      const drawer = ui.elicitationDrawer;
+      if (
+        !drawer ||
+        drawer.pending ||
+        drawer.id !== routed.payload.elicitationId ||
+        drawer.id !== snapshot.selection?.control?.elicitation?.id
+      ) {
+        return;
+      }
+      drawer.pending = true;
+      drawer.failed = false;
+      renderPanel();
+      sendAction(action, routed.payload, routed.owner, undefined, (result) => {
+        if (ui.elicitationDrawer !== drawer || result?.ok !== false) return;
+        drawer.pending = false;
+        drawer.failed = true;
+        renderPanel();
+      });
+      return;
+    }
+    const replying = [
+      "send-prompt",
+      "reply-run",
+      "select-interaction-option",
+      "submit-interaction-files",
+      "resolve-permission",
+      "auth-import-run",
+    ].includes(action);
+    if (!replying || !routed.owner) {
+      sendAction(action, routed.payload, routed.owner);
+      return;
+    }
+    const owner = routed.owner;
+    if (activeReply(owner)) {
+      // ACP reverse requests can arrive before the prompt action settles.
+      if (action === "resolve-permission" && source !== "skillrunner") {
+        sendAction(action, routed.payload, owner);
+      }
+      return;
+    }
+    const auth =
+      snapshot.selection &&
+      snapshot.selection.control &&
+      snapshot.selection.control.status === "waiting_auth";
+    const message =
+      action === "select-interaction-option"
+        ? text(payload.responseLabel)
+        : action === "reply-run" || action === "send-prompt"
+          ? text(payload.message)
+          : "";
+    if (
+      (action === "reply-run" || action === "send-prompt") &&
+      !message &&
+      !(auth && payload.selection)
+    )
+      return;
+    const reply = {
+      actionId: nextActionId(action),
+      phase: "submitting",
+      transcriptItemId: null,
+      message: auth ? "" : message,
+      draft: auth ? "" : text(payload.message),
+      createdAt: new Date().toISOString(),
+      auth,
+      interactionSignature: JSON.stringify(
+        snapshot.selection?.control?.interaction,
+      ),
+      progressObserved: false,
+    };
+    const entries = ownerReplies(owner);
+    entries.push(reply);
+    ui.replySubmissions.set(owner.ownerKey, entries.slice(-20));
+    if (ui.replySubmissions.size > 32) {
+      for (const [oldOwner, oldReplies] of ui.replySubmissions) {
+        if (
+          oldOwner !== owner.ownerKey &&
+          !oldReplies.some(function (entry) {
+            return entry.phase === "submitting";
+          })
+        )
+          ui.replySubmissions.delete(oldOwner);
+        if (ui.replySubmissions.size <= 32) break;
+      }
+    }
+    if (message) {
+      ui.replyDraft = "";
+      ui.replyDraftByOwner.set(owner.ownerKey, "");
+      const input = elements.composer.querySelector(
+        ".assistant-panel-reply-input",
+      );
+      if (input) input.value = "";
+    }
+    renderPanel();
+    renderTranscript();
+    sendAction(
+      action,
+      routed.payload,
+      owner,
+      reply.actionId,
+      function (result) {
+        const receipt = result && result.replySubmission;
+        if (
+          isAssistantReplySubmission(receipt) &&
+          receipt.actionId === reply.actionId
+        ) {
+          Object.assign(reply, receipt);
+          if (receipt.displayText) reply.message = receipt.displayText;
+        } else if (reply.phase === "submitting" && result) {
+          reply.phase = result.ok === false ? "failed" : "superseded";
+          reply.error = result.ok === false ? text(result.error) : null;
+        }
+        if (reply.phase === "failed" && reply.draft)
+          ui.replyDraftByOwner.set(owner.ownerKey, reply.draft);
+        if (selectedOwner(snapshot)?.ownerKey !== owner.ownerKey) return;
+        if (reply.phase === "failed" && reply.draft) {
+          ui.replyDraft = reply.draft;
+          const input = elements.composer.querySelector(
+            ".assistant-panel-reply-input",
+          );
+          if (input && !input.value) input.value = reply.draft;
+        }
+        renderPanel();
+        renderTranscript();
+      },
+    );
+    const transcriptPage = rendererPage(currentTranscript());
+    if (transcriptPage && transcriptPage.nextCursor !== null) {
+      sendAction(
+        ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS.LOAD_TRANSCRIPT_PAGE,
+        { request: { cursor: null, limit: 80 } },
+        owner,
+      );
+    }
   }
 
-  function renderPanel() {
-    captureReplyDraft();
+  function renderPanel(preserveDraft) {
+    if (preserveDraft !== true) captureReplyDraft();
     const permission =
       snapshot.selection &&
       snapshot.selection.permission &&
@@ -1590,8 +1947,43 @@ function createChildRuntime(source) {
     if (!permission) {
       ui.permissionRequestOpen = false;
     }
+    if (
+      ui.elicitationDrawer?.id !== snapshot.selection?.control?.elicitation?.id
+    ) {
+      ui.elicitationDrawer = null;
+    }
     const panel = model.projectAssistantWorkspacePanel(snapshot, ui, labels);
-    panelRenderer.renderAssistantPanelSnapshot(panel, {
+    const pendingReply = activeReply(selectedOwner(snapshot));
+    if (pendingReply) {
+      const acpPermission = source !== "skillrunner" && Boolean(permission);
+      if (pendingReply.auth && panel.interaction?.auth) {
+        panel.interaction = Object.assign({}, panel.interaction, {
+          actions: [],
+          auth: Object.assign({}, panel.interaction.auth, {
+            actionPending: true,
+          }),
+        });
+      } else if (
+        !acpPermission &&
+        !panel.interaction?.elicitationAvailable &&
+        !panel.interaction?.authenticationMethods?.length
+      ) {
+        panel.interaction = {
+          kind: "notice",
+          message:
+            text(labels?.assistantPanel?.reply?.submitting) || "Submitting…",
+        };
+      }
+      panel.reply = Object.assign({}, panel.reply, {
+        enabled: false,
+        inputEnabled: false,
+        sending: false,
+        submitLabel:
+          text(labels?.assistantPanel?.reply?.submitting) || "Submitting…",
+      });
+      if (!acpPermission) panel.drawers.permissionRequestOpen = false;
+    }
+    renderChromePanel(panel, {
       managed: true,
       root: elements.root,
       onAction: handlePanelAction,
@@ -1608,6 +2000,17 @@ function createChildRuntime(source) {
       },
     });
     const owner = selectedOwner(snapshot);
+    renderStaticChrome({
+      viewModeContainer: elements.viewMode,
+      viewMode: ui.chatDisplayMode,
+      labels: labels || {},
+      onSelectViewMode: function (mode) {
+        ui.chatDisplayMode = mode;
+        renderTranscript();
+      },
+      emptyContainer: elements.empty,
+      emptyText: text(labels && labels.emptySelection),
+    });
     elements.empty.classList.toggle("hidden", Boolean(owner));
     elements.main.classList.remove("hidden");
     elements.drawer.classList.toggle("hidden", !ui.contextDrawerOpen);
@@ -1670,6 +2073,10 @@ function createChildRuntime(source) {
         "data-assistant-transcript-order-key",
       );
       elements.transcript.removeAttribute("data-assistant-transcript-mode-key");
+      // Bounded failure recovery intentionally hard-resets the container:
+      // unmount the wrapper vnode first so its next render starts from a
+      // clean slate, then drop the imperatively managed rows.
+      renderTranscriptRegionReset(elements.transcript);
       while (elements.transcript.firstChild) {
         elements.transcript.removeChild(elements.transcript.firstChild);
       }
@@ -1740,7 +2147,17 @@ function createChildRuntime(source) {
     },
     recoverRenderFailure,
     render: function (result, publication) {
+      reconcileReply(result.snapshot);
       if (result.publicationKind === "transcript") {
+        if (needsReplyOverlay(selectedOwner(result.snapshot))) {
+          const previous = snapshot;
+          snapshot = result.snapshot;
+          try {
+            return renderTranscript();
+          } finally {
+            snapshot = previous;
+          }
+        }
         return result.effect && result.effect.kind === "mutations"
           ? renderMutationEffect(result, publication)
           : result.effect && result.effect.kind === "cache-page"
@@ -1767,7 +2184,12 @@ function createChildRuntime(source) {
       const previous = snapshot;
       snapshot = result.snapshot;
       try {
-        renderPanel();
+        renderPanel(result.ownerChanged === true);
+        if (
+          result.publicationKind === "owner-control" &&
+          ownerReplies(selectedOwner(snapshot)).length
+        )
+          renderTranscript();
         if (result.publicationKind === "owner-navigation") {
           renderTranscript();
         }
@@ -1800,23 +2222,7 @@ function createChildRuntime(source) {
       payload && payload.labels && typeof payload.labels === "object"
         ? payload.labels
         : {};
-    const viewLabel = text(labels.view) || "";
-    const plainLabel = text(labels.plain) || "";
-    const bubbleLabel = text(labels.bubble) || "";
-    elements.empty.textContent = text(labels.emptySelection);
-    const viewGroup = document.querySelector(".asst-conversation-overlay-menu");
-    if (viewGroup) viewGroup.setAttribute("aria-label", viewLabel);
-    [
-      [elements.plain, plainLabel],
-      [elements.bubble, bubbleLabel],
-    ].forEach(function (entry) {
-      const button = entry[0];
-      const label = entry[1];
-      if (!button) return;
-      button.setAttribute("aria-label", label);
-      const node = button.querySelector(".asst-view-mode-label");
-      if (node) node.textContent = label;
-    });
+    if (regionCollapse) regionCollapse.refreshLabels();
     renderPanel();
   }
 
@@ -1826,19 +2232,6 @@ function createChildRuntime(source) {
       { documentGeneration: generation },
       null,
     );
-  }
-
-  if (elements.plain) {
-    elements.plain.addEventListener("click", function () {
-      ui.chatDisplayMode = "plain";
-      renderTranscript();
-    });
-  }
-  if (elements.bubble) {
-    elements.bubble.addEventListener("click", function () {
-      ui.chatDisplayMode = "bubble";
-      renderTranscript();
-    });
   }
 
   window.addEventListener("message", function (event) {
@@ -1865,6 +2258,19 @@ function createChildRuntime(source) {
 
   renderPanel();
   renderTranscript();
+  // Chrome-only collapse state for toolbar/banner/composer: container-class
+  // driven, outside the region render pipeline and signature boundaries.
+  regionCollapse = createRegionCollapseController({
+    root: elements.root,
+    regions: {
+      toolbar: elements.toolbar,
+      banner: elements.banner,
+      composer: elements.composer,
+    },
+    getLabels: function () {
+      return labels && labels.assistantPanel && labels.assistantPanel.collapse;
+    },
+  });
   ready();
   return { applyPublication: controller.applyPublication };
 }
@@ -1875,12 +2281,13 @@ function boot() {
     document.body.setAttribute("data-acp-child-failure", "invalid-source");
     return null;
   }
-  return createChildRuntime(source);
+  return createAssistantWorkspaceAcpChildRuntime(source);
 }
 
 export {
   applyOwnerNavigationUiTransition,
   boot,
+  createAssistantWorkspaceAcpChildRuntime,
   createClient,
   createController,
   createPageRequest,
@@ -1889,7 +2296,6 @@ export {
   ownerMatches,
   readRegion,
   readStateRegion,
-  renderResult,
   rendererPage,
   resolvePanelActionEnvelope,
   transcriptStateSignature,

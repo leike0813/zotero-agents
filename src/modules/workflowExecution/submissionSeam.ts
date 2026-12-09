@@ -1,4 +1,4 @@
-import { workflowSubmissionQueue } from "../../jobQueue/workflowSubmissionQueue";
+import { DEFAULT_BACKEND_TYPE } from "../../config/defaults";
 import type { WorkflowSubmissionQueue } from "../../jobQueue/workflowSubmissionQueue";
 import type {
   WorkflowExecutionUnitOutcome,
@@ -6,17 +6,18 @@ import type {
   WorkflowSubmissionQueueExecutionContext,
   WorkflowSubmissionSummary,
 } from "../../jobQueue/workflowSubmissionQueueContracts";
-import { appendRuntimeLog } from "../runtimeLogManager";
-import type { WorkflowMessageFormatter } from "../workflowExecuteMessage";
-import { runWorkflowApplySeam } from "./applySeam";
+import type { appendRuntimeLog } from "../runtimeLogManager";
+import { trackSkillRunnerForegroundWorkflowUnit } from "../skillRunner/run/skillRunnerRunStore";
+import type { WorkflowMessageFormatter } from "./workflowExecuteMessage";
 import type {
   PreparedWorkflowExecution,
   PreparedWorkflowUnit,
   WorkflowApplySummary,
   WorkflowRunState,
 } from "./contracts";
-import { buildPreparedWorkflowUnitExecution } from "./preparationSeam";
-import { runWorkflowExecutionSeam } from "./runSeam";
+import type { buildPreparedWorkflowUnitExecution } from "./preparationSeam";
+import type { runWorkflowApplySeam } from "./applySeam";
+import type { runWorkflowExecutionSeam } from "./runSeam";
 
 export type PreparedWorkflowUnitExecutionResult = {
   outcome: WorkflowExecutionUnitOutcome;
@@ -35,17 +36,25 @@ export type PreparedWorkflowSubmission = Readonly<{
   completion: Promise<WorkflowSubmissionSummary>;
 }>;
 
-type SubmissionSeamDeps = Readonly<{
+export type SubmissionSeamDeps = Readonly<{
   submissionQueue: WorkflowSubmissionQueue;
-  executePreparedUnit: typeof executePreparedWorkflowUnit;
+  executePreparedUnit: (
+    args: Parameters<typeof executePreparedWorkflowUnit>[0],
+  ) => ReturnType<typeof executePreparedWorkflowUnit>;
   appendRuntimeLog: typeof appendRuntimeLog;
 }>;
 
-const defaultSubmissionSeamDeps: SubmissionSeamDeps = {
-  submissionQueue: workflowSubmissionQueue,
-  executePreparedUnit: executePreparedWorkflowUnit,
-  appendRuntimeLog,
-};
+export type PreparedWorkflowUnitDeps = Readonly<{
+  buildPreparedUnit: (
+    args: Parameters<typeof buildPreparedWorkflowUnitExecution>[0],
+  ) => ReturnType<typeof buildPreparedWorkflowUnitExecution>;
+  runPreparedUnit: (
+    args: Parameters<typeof runWorkflowExecutionSeam>[0],
+  ) => ReturnType<typeof runWorkflowExecutionSeam>;
+  applyPreparedUnit: (
+    args: Parameters<typeof runWorkflowApplySeam>[0],
+  ) => ReturnType<typeof runWorkflowApplySeam>;
+}>;
 
 function summarizeDirectOutcomes(
   outcomes: ReadonlyArray<WorkflowExecutionUnitOutcome>,
@@ -59,13 +68,16 @@ function summarizeDirectOutcomes(
   });
 }
 
-export async function executePreparedWorkflowUnit(args: {
-  prepared: PreparedWorkflowExecution;
-  unit: PreparedWorkflowUnit;
-  messageFormatter: WorkflowMessageFormatter;
-  submissionContext?: WorkflowSubmissionQueueExecutionContext;
-}): Promise<PreparedWorkflowUnitExecutionResult> {
-  const buildResult = await buildPreparedWorkflowUnitExecution({
+export async function executePreparedWorkflowUnit(
+  args: {
+    prepared: PreparedWorkflowExecution;
+    unit: PreparedWorkflowUnit;
+    messageFormatter: WorkflowMessageFormatter;
+    submissionContext?: WorkflowSubmissionQueueExecutionContext;
+  },
+  deps: PreparedWorkflowUnitDeps,
+): Promise<PreparedWorkflowUnitExecutionResult> {
+  const buildResult = await deps.buildPreparedUnit({
     prepared: args.prepared,
     unit: args.unit,
   });
@@ -77,12 +89,26 @@ export async function executePreparedWorkflowUnit(args: {
       },
     };
   }
-  const runState = runWorkflowExecutionSeam({
+  const runState = deps.runPreparedUnit({
     prepared: buildResult.built,
     submissionLineage: args.submissionContext,
   });
   await runState.terminalPromise;
-  const applySummary = await runWorkflowApplySeam({
+  if (args.submissionContext) {
+    args.submissionContext.slot.cancelPendingResumption();
+    const admitted = await args.submissionContext.slot.ensureSlot("host-apply");
+    if (!admitted) {
+      return {
+        outcome: {
+          status: "skipped",
+          reasonCode: "workflow-unit-apply-admission-canceled",
+        },
+        runState,
+        failureReason: "Host apply admission was canceled before execution.",
+      };
+    }
+  }
+  const applySummary = await deps.applyPreparedUnit({
     runState,
     messageFormatter: args.messageFormatter,
   });
@@ -108,21 +134,30 @@ export async function submitPreparedWorkflowUnits(
     workflowLabel: string;
     skippedByGuard: number;
     messageFormatter: WorkflowMessageFormatter;
+    onTerminal?: (summary: WorkflowSubmissionSummary) => void;
   },
-  deps: Partial<SubmissionSeamDeps> = {},
+  deps: SubmissionSeamDeps,
 ): Promise<PreparedWorkflowSubmission> {
-  const resolved = { ...defaultSubmissionSeamDeps, ...deps };
   const executionResults = new Map<
     string,
     PreparedWorkflowUnitExecutionResult
   >();
+  const backendType = String(
+    args.prepared.executionContext.backend.type || "",
+  ).trim();
   const executeUnit = async (
     unit: PreparedWorkflowUnit,
     submissionContext?: WorkflowSubmissionQueueExecutionContext,
   ) => {
+    const releaseForegroundUnit =
+      backendType === DEFAULT_BACKEND_TYPE && submissionContext
+        ? trackSkillRunnerForegroundWorkflowUnit(
+            submissionContext.submissionUnitId,
+          )
+        : undefined;
     let result: PreparedWorkflowUnitExecutionResult;
     try {
-      result = await resolved.executePreparedUnit({
+      result = await deps.executePreparedUnit({
         prepared: args.prepared,
         unit,
         messageFormatter: args.messageFormatter,
@@ -137,7 +172,7 @@ export async function submitPreparedWorkflowUnits(
         failureReason:
           error instanceof Error ? error.message : String(error || "unknown"),
       };
-      resolved.appendRuntimeLog({
+      deps.appendRuntimeLog({
         level: "error",
         scope: "workflow-trigger",
         workflowId: args.prepared.workflow.manifest.id,
@@ -150,6 +185,8 @@ export async function submitPreparedWorkflowUnits(
         },
         error,
       });
+    } finally {
+      releaseForegroundUnit?.();
     }
     executionResults.set(unit.unitId, result);
     return result.outcome;
@@ -161,11 +198,10 @@ export async function submitPreparedWorkflowUnits(
       reasonCode: "workflow-unit-filtered-or-duplicate",
     }),
   );
-  const backendType = String(
-    args.prepared.executionContext.backend.type || "",
-  ).trim();
   if (backendType === "acp" || backendType === "skillrunner") {
-    const handle = resolved.submissionQueue.enqueueSubmission({
+    const providerOptions =
+      args.prepared.executionContext.providerOptions || {};
+    const handle = deps.submissionQueue.enqueueSubmission({
       backend: {
         backendType,
         backendId: args.prepared.executionContext.backend.id,
@@ -187,7 +223,20 @@ export async function submitPreparedWorkflowUnits(
       })),
       maxConcurrency:
         args.prepared.executionOptions.hostOptions?.queue?.maxConcurrency,
+      presentation:
+        backendType === "acp"
+          ? {
+              provider: String(providerOptions.acpModelProvider || "").trim(),
+              model: String(providerOptions.acpModelId || "").trim(),
+            }
+          : {
+              provider: String(
+                providerOptions.provider_id || providerOptions.engine || "",
+              ).trim(),
+              model: String(providerOptions.model || "").trim(),
+            },
       initialOutcomes,
+      onTerminal: args.onTerminal,
       executeUnit,
     });
     return Object.freeze({

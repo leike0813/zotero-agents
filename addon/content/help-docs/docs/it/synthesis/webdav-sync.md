@@ -2,7 +2,7 @@
 
 ## Panoramica
 
-WebDAV Sync è il meccanismo di sincronizzazione multi-dispositivo per Synthesis Workbench, che sostituisce il deprecato Git Sync. Scambia snapshot deterministici di bundle di stato durevole tramite il protocollo WebDAV.
+WebDAV Sync è il meccanismo di sincronizzazione multi-dispositivo per Synthesis Workbench. Scambia snapshot deterministici di bundle di stato durevole tramite il protocollo WebDAV.
 
 Funziona con qualsiasi server conforme a WebDAV (Nextcloud, ownCloud, Synology, ecc.). Non richiede Git.
 
@@ -86,18 +86,19 @@ Il rilevamento dei conflitti si basa sul confronto di hash a livello di entità.
 - Divergenza degli elementi di revisione
 - Divergenza degli obiettivi di associazione/reindirizzamento dei riferimenti
 
-**Azioni di risoluzione:**
+Dalla Home del Workbench apri la finestra di risoluzione dei conflitti e verifica la voce interessata.
 
 | Azione | Descrizione |
 |--------|-------------|
-| `keep_local` | Mantenere lo stato locale, chiudere il gate del conflitto, accodare il prossimo export |
-| `clear_after_manual_edit` | Dopo l'unione manuale, ri-validare; cancellare il marcatore di conflitto quando risolto |
-
-Il pannello di sincronizzazione della pagina Home di Workbench mostra i dettagli del conflitto e i pulsanti di azione.
+| **Mantieni locale** | Mantiene la versione locale e mette in coda la prossima esportazione. |
+| **Ricontrolla** | Dopo una modifica manuale, ripete la sincronizzazione per verificare se il conflitto è risolto. |
+| **Salva copia remota** | Il pulsante può apparire attivo. Il servizio attuale rifiuta la richiesta, quindi non crea una copia e il conflitto rimane aperto. |
+| **Usa remoto** | Opzione non disponibile nel servizio attuale. La versione remota non viene importata. |
+| **Richiede attenzione** | Opzione non disponibile nel servizio attuale. La voce non viene contrassegnata per la revisione. |
 
 ## Sicurezza
 
-- **Crittografia delle credenziali**: AES-256-GCM, con chiave derivata dal master token di Host Bridge (PBKDF2-SHA256, 100.000 iterazioni)
+- La password o il token dell’app viene cifrato localmente con AES-256-GCM. Salva la credenziale su ogni dispositivo da sincronizzare.
 - **Il testo in chiaro non viene mai restituito**: la credenziale non è leggibile dopo il salvataggio
 - **Sanificazione URL**: le credenziali vengono rimosse dall'output dei log
 - **HTTP Basic Auth**: Autenticazione Basic standard su HTTPS
@@ -116,4 +117,3 @@ Il pannello di sincronizzazione della pagina Home di Workbench mostra i dettagli
 
 - [Dashboard Home](#doc/synthesis%2Fhome) — Visualizzare lo stato della sincronizzazione
 - [Preferenze](#doc/preferences) — Configurare WebDAV Sync
-- [Git Sync](#doc/synthesis%2Fgit-sync) (deprecato) — Riferimento storico

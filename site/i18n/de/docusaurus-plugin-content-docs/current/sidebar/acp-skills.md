@@ -48,7 +48,9 @@ Jeder Aufgabeneintrag zeigt Zusammenfassungsinformationen (Skill-ID, Status, Zei
 
 ### Archivierung
 
-Abgeschlossene Aufgaben können über die Archivierungsschaltfläche aus der Liste entfernt werden (die Archivierung blendet sie nur in der aktuellen Sitzung aus und beeinflusst nicht die Ausführungsprotokolle).
+Erfolgreich abgeschlossene, fehlgeschlagene oder abgebrochene Ausführungen im Endzustand können über die Archivierungsschaltfläche aus der ACP-Skills-Navigation ausgeblendet werden. Die Archivierung bleibt über Sitzungen hinweg erhalten; Ausführungsdatensatz und Transcript bleiben unverändert.
+
+Vor dem Archivieren muss eine nach dem Endzustand für diese Ausführung geöffnete Unterhaltung getrennt werden. Solange ein Controller, ein Prompt, eine Antwortübermittlung oder ein Verbindungsvorgang aktiv ist, ist die Archivaktion nicht verfügbar.
 
 ## Hauptbereich
 
@@ -79,6 +81,14 @@ Die Prompt-Komponente zeigt je nach Ausführungsstatus verschiedene interaktive 
 | `running` | Fortschrittsanzeige |
 | `completed` | Abschlussbestätigung |
 | `error` | Fehlerinformationen und Fehlerbehebungsvorschläge |
+
+### Strukturierte Formulare
+
+Wenn der Agent strukturierte Eingaben anfordert, öffnet die Schaltfläche **Review form** das Formular im Interaktions-Drawer. Der Drawer zeigt den vom Agenten vorgegebenen Titel, die Meldung und die Felder. Pflichtfelder sind mit einem Sternchen markiert.
+
+**Submit** prüft die aktuellen Werte vor dem Senden. Pflichtfelder, Werttypen, zulässige Optionen, numerische Bereiche, Listenlimits sowie Textlänge oder Textformat müssen gültig sein; andernfalls zeigt der Drawer den Fehler neben jedem betroffenen Feld an und setzt den Fokus auf das erste ungültige Feld. Während die Antwort aussteht, sind die Bedienelemente deaktiviert. Schlägt das Senden fehl, bleibt das Formular erhalten, damit die Antwort erneut versucht werden kann.
+
+**Decline** lehnt die Formularanfrage ausdrücklich ab, ohne Feldwerte zu senden. **Cancel** zieht die Anfrage zurück, ohne Werte zu senden. Ein Klick auf den Drawer-Hintergrund oder Escape bricht die Anfrage ebenfalls ab.
 
 ### Antwortbereich
 

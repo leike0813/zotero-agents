@@ -11,6 +11,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 
 DB_RELATIVE_PATH = Path("runtime/topic-synthesis.sqlite")
 
@@ -126,7 +128,8 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 ],
                 "hard_rules": [
                     "paper triage 必须由 LLM 逐篇阅读 runtime 导出的 paper artifacts 后手写判断；不得编写或运行脚本来批量抽取、归纳、评分或生成 assessments。",
-                    "脚本只能执行 gate 返回的 runtime command；Stage 30 payload 的 relevance、quality、core_digest 和 caveats 必须来自 LLM 对单篇材料的判断。",
+                    "脚本只能执行 gate 返回的 runtime command；Stage 30 payload 的 relevance、core_digest 和 caveats 必须来自 LLM 对单篇材料的判断。文献内在质量只读取 manifest 固化的 literature_quality。",
+                    "依据实际 paper artifacts 语义理解 Topic must-have/exclude；确认越界时以 external 或 irrelevant 说明依据，材料不足时用 unknown 并在 caveats 记录待核实问题。Discovery unknown 保持 pending，仅 core/related 在成功 apply 后采用。",
                 ],
                 "subagent_delegation": {
                     "recommendation": "当 workset 包含多篇文献且执行环境支持 subagent 时，推荐把 paper triage 按 paper_ref 分批委派给 subagent；每个 subagent 只处理分配到的单篇或少量文献，主 agent 负责汇总为一个 assessments payload。",
@@ -135,7 +138,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                         "subagent 只返回 assessment row 草案，不写文件、不运行脚本、不调用 gate。",
                         "主 agent 必须检查每个 row 的 paper_ref、枚举值、理由和 core_digest，再写入 runtime/payloads/prepare-analysis-context.json。",
                     ],
-                    "prompt": "你是 topic synthesis Stage 30 的 paper triage subagent。请只处理分配给你的 paper_ref 和对应 artifact 内容。逐篇阅读 digest、references 和 citation-analysis；只判断该 paper 与当前 topic 的关系；不做跨文献综合；不编写或运行脚本；不写文件；不调用 gate。只返回 JSON 数组，每个对象包含 paper_ref、relevance_level、relevance_reason、paper_quality_level、paper_quality_reason、core_digest 和 caveats。",
+                    "prompt": "你是 topic synthesis Stage 30 的 paper triage subagent。请只处理分配给你的 paper_ref 和对应 artifact 内容。逐篇阅读 digest、references 和 citation-analysis；只判断该 paper 与当前 topic 的关系；不做跨文献综合；不编写或运行脚本；不写文件；不调用 gate。只返回 JSON 数组，每个对象包含 paper_ref、relevance_level、relevance_reason、core_digest 和 caveats。",
                 },
             },
         ],
@@ -174,7 +177,8 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 ],
                 "hard_rules": [
                     "paper triage 必须由 LLM 逐篇阅读 runtime 导出的 paper artifacts 后手写判断；不得编写或运行脚本来批量抽取、归纳、评分或生成 assessments。",
-                    "脚本只能执行 gate 返回的 runtime command；Stage 30 payload 的 relevance、quality、core_digest 和 caveats 必须来自 LLM 对单篇材料的判断。",
+                    "脚本只能执行 gate 返回的 runtime command；Stage 30 payload 的 relevance、core_digest 和 caveats 必须来自 LLM 对单篇材料的判断。文献内在质量只读取 manifest 固化的 literature_quality。",
+                    "依据实际 paper artifacts 语义理解 Topic must-have/exclude；确认越界时以 external 或 irrelevant 说明依据，材料不足时用 unknown 并在 caveats 记录待核实问题。Discovery unknown 保持 pending，仅 core/related 在成功 apply 后采用。",
                 ],
                 "subagent_delegation": {
                     "recommendation": "当 workset 包含多篇文献且执行环境支持 subagent 时，推荐把 paper triage 按 paper_ref 分批委派给 subagent；每个 subagent 只处理分配到的单篇或少量文献，主 agent 负责汇总为一个 assessments payload。",
@@ -183,7 +187,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                         "subagent 只返回 assessment row 草案，不写文件、不运行脚本、不调用 gate。",
                         "主 agent 必须检查每个 row 的 paper_ref、枚举值、理由和 core_digest，再写入 runtime/payloads/prepare-analysis-context.json。",
                     ],
-                    "prompt": "你是 topic synthesis Stage 30 的 paper triage subagent。请只处理分配给你的 paper_ref 和对应 artifact 内容。逐篇阅读 digest、references 和 citation-analysis；只判断该 paper 与当前 topic 的关系；不做跨文献综合；不编写或运行脚本；不写文件；不调用 gate。只返回 JSON 数组，每个对象包含 paper_ref、relevance_level、relevance_reason、paper_quality_level、paper_quality_reason、core_digest 和 caveats。",
+                    "prompt": "你是 topic synthesis Stage 30 的 paper triage subagent。请只处理分配给你的 paper_ref 和对应 artifact 内容。逐篇阅读 digest、references 和 citation-analysis；只判断该 paper 与当前 topic 的关系；不做跨文献综合；不编写或运行脚本；不写文件；不调用 gate。只返回 JSON 数组，每个对象包含 paper_ref、relevance_level、relevance_reason、core_digest 和 caveats。",
                 },
             },
         ],
@@ -480,6 +484,24 @@ def topic_id_from_input(input_data: dict) -> str:
     return ""
 
 
+def workflow_parameter_from_input(input_data: dict, *names: str) -> Any:
+    sources: list[Any] = [input_data]
+    for key in ("parameter", "parameters", "input", "payload"):
+        sources.append(input_data.get(key))
+    request = input_data.get("request")
+    if isinstance(request, dict):
+        sources.append(request)
+        for key in ("parameter", "parameters", "input", "payload"):
+            sources.append(request.get(key))
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for name in names:
+            if name in source:
+                return source[name]
+    return None
+
+
 def write_canceled_output(
     conn: sqlite3.Connection,
     run_root: Path,
@@ -487,6 +509,9 @@ def write_canceled_output(
     reason: str,
     message: str,
     topic_id: str = "",
+    topic_seed: str = "",
+    duplicate_topic_id: str = "",
+    retryable: bool | None = None,
 ) -> dict:
     canceled: dict[str, Any] = {
         "__SKILL_DONE__": True,
@@ -497,6 +522,12 @@ def write_canceled_output(
     }
     if topic_id:
         canceled["topic_id"] = topic_id
+    if topic_seed:
+        canceled["topic_seed"] = topic_seed
+    if duplicate_topic_id:
+        canceled["duplicate_topic_id"] = duplicate_topic_id
+    if retryable is not None:
+        canceled["retryable"] = retryable
     write_json(run_root / "result/topic-synthesis-canceled.json", canceled)
     set_meta(conn, "canceled_output", canceled)
     return canceled
@@ -682,129 +713,33 @@ def load_schema(skill_root: Path, schema_name: str) -> dict:
     return read_json(skill_root / "assets" / "schemas" / schema_name)
 
 
-def schema_type_matches(value: Any, expected: str) -> bool:
-    if expected == "object":
-        return isinstance(value, dict)
-    if expected == "array":
-        return isinstance(value, list)
-    if expected == "string":
-        return isinstance(value, str)
-    if expected == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if expected == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "boolean":
-        return isinstance(value, bool)
-    if expected == "null":
-        return value is None
-    return True
-
-
-def resolve_schema_ref(root_schema: dict, ref: str) -> dict:
-    if not ref.startswith("#/"):
-        raise ValueError(f"unsupported schema ref: {ref}")
-    current: Any = root_schema
-    for part in ref[2:].split("/"):
-        key = part.replace("~1", "/").replace("~0", "~")
-        if not isinstance(current, dict) or key not in current:
-            raise ValueError(f"schema ref not found: {ref}")
-        current = current[key]
-    if not isinstance(current, dict):
-        raise ValueError(f"schema ref does not resolve to object: {ref}")
-    return current
-
-
-def json_path(parent: str, key: str | int) -> str:
-    if isinstance(key, int):
-        return f"{parent}[{key}]"
-    if parent == "$":
-        return f"$.{key}"
-    return f"{parent}.{key}"
-
-
-def validate_schema_node(value: Any, schema: dict, root_schema: dict, path: str, errors: list[str]) -> None:
-    ref = schema.get("$ref")
-    if isinstance(ref, str):
-        validate_schema_node(value, resolve_schema_ref(root_schema, ref), root_schema, path, errors)
-        return
-
-    if "anyOf" in schema:
-        options = schema.get("anyOf")
-        if isinstance(options, list):
-            matched = False
-            for option in options:
-                if not isinstance(option, dict):
-                    continue
-                trial_errors: list[str] = []
-                validate_schema_node(value, option, root_schema, path, trial_errors)
-                if not trial_errors:
-                    matched = True
-                    break
-            if not matched:
-                errors.append(f"{path} must match at least one allowed schema")
-
-    expected_type = schema.get("type")
-    if isinstance(expected_type, list):
-        if not any(schema_type_matches(value, item) for item in expected_type if isinstance(item, str)):
-            errors.append(f"{path} must be one of types: {', '.join(str(item) for item in expected_type)}")
-            return
-    elif isinstance(expected_type, str):
-        if not schema_type_matches(value, expected_type):
-            errors.append(f"{path} must be {expected_type}")
-            return
-
-    if "enum" in schema:
-        allowed = schema.get("enum")
-        if isinstance(allowed, list) and value not in allowed:
-            errors.append(f"{path} must be one of: {', '.join(str(item) for item in allowed)}")
-
-    if isinstance(value, str):
-        min_length = schema.get("minLength")
-        if isinstance(min_length, int) and len(value) < min_length:
-            errors.append(f"{path} must contain at least {min_length} characters")
-
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        minimum = schema.get("minimum")
-        maximum = schema.get("maximum")
-        if isinstance(minimum, (int, float)) and value < minimum:
-            errors.append(f"{path} must be >= {minimum}")
-        if isinstance(maximum, (int, float)) and value > maximum:
-            errors.append(f"{path} must be <= {maximum}")
-
-    if isinstance(value, list):
-        min_items = schema.get("minItems")
-        if isinstance(min_items, int) and len(value) < min_items:
-            errors.append(f"{path} must contain at least {min_items} items")
-        item_schema = schema.get("items")
-        if isinstance(item_schema, dict):
-            for index, item in enumerate(value):
-                validate_schema_node(item, item_schema, root_schema, json_path(path, index), errors)
-
-    if isinstance(value, dict):
-        properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
-        required = schema.get("required", [])
-        if isinstance(required, list):
-            for key in required:
-                if isinstance(key, str) and key not in value:
-                    errors.append(f"{json_path(path, key)} is required")
-        if schema.get("additionalProperties") is False:
-            extra = [key for key in value.keys() if key not in properties]
-            for key in extra:
-                errors.append(f"{json_path(path, str(key))} is not allowed")
-        for key, child_schema in properties.items():
-            if key in value and isinstance(child_schema, dict):
-                validate_schema_node(value[key], child_schema, root_schema, json_path(path, key), errors)
+def schema_error_path(parts: Any) -> str:
+    path = "$"
+    for part in parts:
+        if isinstance(part, int):
+            path += f"[{part}]"
+        elif isinstance(part, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part):
+            path += f".{part}"
+        else:
+            path += "[" + json.dumps(str(part), ensure_ascii=False) + "]"
+    return path
 
 
 def validate_payload_against_schema(payload: dict, schema: dict) -> None:
-    errors: list[str] = []
-    validate_schema_node(payload, schema, schema, "$", errors)
+    errors = sorted(
+        (
+            f"{schema_error_path(error.absolute_path)}: {error.message}"
+            for error in Draft202012Validator(schema).iter_errors(payload)
+        )
+    )
     if errors:
         raise ValueError("payload schema validation failed: " + "; ".join(errors))
 
 
 def validate_stage_payload(conn: sqlite3.Connection, stage_id: str, payload: dict) -> None:
-    if stage_id == "stage_10_update_topic_context":
+    if stage_id == "stage_10_create_topic_context":
+        validate_create_topic_context_payload(payload)
+    elif stage_id == "stage_10_update_topic_context":
         validate_update_topic_context_payload(payload)
     elif stage_id == "stage_20_resolver_and_workset":
         validate_resolver_payload(conn, payload)
@@ -819,6 +754,27 @@ def validate_stage_payload(conn: sqlite3.Connection, stage_id: str, payload: dic
         validate_coverage_payload(payload)
     elif stage_id == "stage_70_summary":
         validate_summary_payload(payload)
+
+
+def validate_create_topic_context_payload(payload: dict) -> None:
+    decision = payload.get("target_decision") if isinstance(payload.get("target_decision"), dict) else {}
+    action = clean_text(decision.get("action"))
+    candidates = [clean_text(value) for value in as_list(decision.get("candidate_topic_ids"))]
+    if any(not value for value in candidates):
+        raise ValueError("target_decision.candidate_topic_ids must contain non-empty topic ids")
+    if len(candidates) != len(set(candidates)):
+        raise ValueError("target_decision.candidate_topic_ids must be unique")
+    selected = clean_text(decision.get("selected_topic_id"))
+    if action == "create_new":
+        if selected or candidates:
+            raise ValueError("create_new must not select or retain same-identity topic candidates")
+        return
+    if action not in {"use_planned_topic", "cancel_materialized_duplicate"}:
+        raise ValueError("target_decision.action is invalid")
+    if not selected:
+        raise ValueError(f"{action} requires selected_topic_id")
+    if selected not in candidates:
+        raise ValueError("selected_topic_id must be present in candidate_topic_ids")
 
 
 def update_full_base_hashes(current_hashes: dict) -> dict:
@@ -1205,6 +1161,157 @@ def resolver_contains(base: Any, proposal: Any, path: str = "$") -> list[str]:
     return []
 
 
+def resolver_string_list(value: Any, label: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{label} must be an array")
+    result: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item:
+            raise ValueError(f"{label}[{index}] must be a non-empty string")
+        result.append(item)
+    return result
+
+
+def normalize_resolver_request(value: Any) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("resolver must be an object")
+    allowed = {"paper_refs", "collection_key", "tag", "combine", "cursor", "limit"}
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ValueError("resolver contains unsupported fields: " + ", ".join(unknown))
+    paper_refs = (
+        resolver_string_list(value["paper_refs"], "resolver.paper_refs")
+        if "paper_refs" in value
+        else []
+    )
+    collection_keys = (
+        resolver_string_list(value["collection_key"], "resolver.collection_key")
+        if "collection_key" in value
+        else []
+    )
+    combine = value.get("combine", "union")
+    if combine not in {"union", "intersection"}:
+        raise ValueError("resolver combine must be union or intersection")
+    cursor = value.get("cursor", 0)
+    if not isinstance(cursor, int) or isinstance(cursor, bool) or cursor < 0:
+        raise ValueError("resolver cursor must be a non-negative integer")
+    limit = value.get("limit", 100)
+    if (
+        not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or limit < 1
+        or limit > 250
+    ):
+        raise ValueError("resolver limit must be an integer from 1 to 250")
+    request: dict[str, Any] = {
+        "paper_refs": paper_refs,
+        "collection_key": collection_keys,
+        "combine": combine,
+        "cursor": 0,
+        "limit": min(limit, 100),
+    }
+    if "tag" in value:
+        raw_tag = value["tag"]
+        if not isinstance(raw_tag, dict):
+            raise ValueError("resolver tag must be an object")
+        unknown_tag = sorted(set(raw_tag) - {"and", "or", "not"})
+        if unknown_tag:
+            raise ValueError(
+                "resolver tag contains unsupported fields: " + ", ".join(unknown_tag)
+            )
+        tag: dict[str, list[str]] = {}
+        for key in ("and", "or", "not"):
+            if key in raw_tag:
+                tag[key] = resolver_string_list(
+                    raw_tag[key], f"resolver.tag.{key}"
+                )
+        request["tag"] = tag
+    return request
+
+
+def resolve_all_resolver_pages(
+    run_root: Path,
+    resolver: Any,
+    input_name: str,
+) -> tuple[dict, list[dict]]:
+    request = normalize_resolver_request(resolver)
+    candidates: list[dict] = []
+    seen_refs: set[str] = set()
+    normalized_resolver: Any = None
+    all_ok = True
+    errors: list[str] = []
+    diagnostics: dict[str, Any] = {}
+    while True:
+        output = run_bridge_json(
+            run_root,
+            ["synthesis", "resolver", "resolve"],
+            request,
+            input_name,
+        )
+        page = unwrap_bridge_data(output)
+        if normalized_resolver is None:
+            normalized_resolver = page.get("normalized_resolver")
+        page_candidates = extract_resolver_candidates(page)
+        if "errors" not in page:
+            raise ValueError("resolver page is missing errors")
+        page_errors = resolver_string_list(page["errors"], "resolver errors")
+        page_ok = page.get("ok")
+        page_diagnostics = page.get("diagnostics")
+        if not isinstance(page_ok, bool) or not isinstance(page_diagnostics, dict):
+            raise ValueError("resolver page is missing ok or diagnostics")
+        rejected = page_diagnostics.get("rejected") is True
+        zero_result = (
+            not page_candidates
+            and page.get("total", 0) == 0
+            and page_diagnostics.get("final_count", 0) == 0
+        )
+        if (
+            rejected
+            or (page_ok and page_errors)
+            or (not zero_result and (not page_ok or page_errors))
+        ):
+            detail = "; ".join(page_errors) or "resolver host returned a rejected page"
+            raise ValueError("resolver host rejected response: " + detail)
+        all_ok = all_ok and page_ok
+        errors.extend(item for item in page_errors if item not in errors)
+        diagnostics = page_diagnostics
+        for candidate in page_candidates:
+            paper_ref = clean_text(candidate.get("paper_ref"))
+            if paper_ref and paper_ref not in seen_refs:
+                seen_refs.add(paper_ref)
+                candidates.append(candidate)
+        has_more = bool(page.get("hasMore", page.get("has_more", False)))
+        if not has_more:
+            break
+        current_cursor = int(request["cursor"])
+        next_cursor = clean_text(page.get("nextCursor", page.get("next_cursor", "")))
+        if not next_cursor or next_cursor == str(current_cursor):
+            raise ValueError("resolver pagination cursor did not advance")
+        try:
+            next_position = int(next_cursor)
+        except ValueError as error:
+            raise ValueError("resolver pagination cursor is invalid") from error
+        if next_position <= current_cursor:
+            raise ValueError("resolver pagination cursor did not advance")
+        request["cursor"] = next_position
+    return (
+        {
+            "ok": all_ok,
+            "errors": errors,
+            "candidates": candidates,
+            "normalized_resolver": normalized_resolver,
+            "cursor": "0",
+            "nextCursor": "",
+            "hasMore": False,
+            "returned": len(candidates),
+            "total": len(candidates),
+            "limit": request["limit"],
+            "diagnostics": diagnostics,
+        },
+        candidates,
+    )
+
+
 def resolve_paper_refs(resolved: dict) -> list[str]:
     return [clean_text(paper.get("paper_ref")) for paper in extract_resolver_candidates(resolved) if clean_text(paper.get("paper_ref"))]
 
@@ -1261,6 +1368,35 @@ def unique_paper_refs(papers: list[dict]) -> list[str]:
             seen.add(paper_ref)
             result.append(paper_ref)
     return result
+
+
+def discovery_candidates_from_audit(audit: dict, limit: int = 25) -> list[dict]:
+    discovery = as_dict(audit.get("discovery"))
+    hints = as_list(discovery.get("hints"))
+    candidates: list[dict] = []
+    seen_refs: set[str] = set()
+    for raw in hints:
+        hint = as_dict(raw)
+        paper_ref = first_text(
+            hint.get("literature_item_id"),
+            hint.get("literatureItemId"),
+            hint.get("paper_ref"),
+        )
+        if not paper_ref or paper_ref in seen_refs:
+            continue
+        seen_refs.add(paper_ref)
+        candidates.append(
+            {
+                "hint_id": first_text(hint.get("hint_id"), hint.get("hintId")),
+                "paper_ref": paper_ref,
+                "basis_hash": first_text(hint.get("basis_hash"), hint.get("basisHash")),
+                "score": hint.get("score", 0),
+                "method": clean_text(hint.get("method")),
+            }
+        )
+        if len(candidates) >= limit:
+            break
+    return candidates
 
 
 def paper_refs(conn: sqlite3.Connection) -> list[str]:
@@ -1326,6 +1462,24 @@ def run_update_preflight(
         )
         return {"status": "canceled", "canceled_output": canceled}
 
+    semantic_output = run_bridge_json(
+        run_root,
+        ["synthesis", "topic", "get-context"],
+        {"topicId": topic_id, "view": "semantic"},
+        "topic-context-semantic-input.json",
+    )
+    semantic = context_view_payload(semantic_output, "semantic")
+    semantic_definition = semantic.get("topic_definition")
+    if semantic.get("ok") is False or not isinstance(semantic_definition, dict):
+        canceled = write_canceled_output(
+            conn,
+            run_root,
+            reason="invalid_topic_context",
+            message=f"Topic synthesis semantic context was not available: {topic_id}",
+            topic_id=topic_id,
+        )
+        return {"status": "canceled", "canceled_output": canceled}
+
     audit_output = run_bridge_json(
         run_root,
         ["synthesis", "topic", "get-context"],
@@ -1370,8 +1524,8 @@ def run_update_preflight(
 
     topic_definition = normalize_update_topic_definition(
         {
-            "topic_id": digest.get("topic_id") or topic_id,
-            "topic_definition": audit.get("topic_definition") or digest,
+            "topic_id": semantic.get("topic_id") or digest.get("topic_id") or topic_id,
+            "topic_definition": semantic_definition,
         }
     )
     saved_triage = normalize_triage_map(audit.get("source_paper_triage"))
@@ -1417,6 +1571,7 @@ def run_update_preflight(
     set_meta(conn, "linked_paper_refs", linked_refs)
     set_meta(conn, "linked_papers", linked_papers)
     set_meta(conn, "saved_source_paper_triage", saved_triage)
+    set_meta(conn, "discovery_candidates", discovery_candidates_from_audit(audit))
     set_meta(conn, "update_audit_report", report)
     write_json(run_root / "runtime/payloads/update-audit-report.json", report)
     register_artifact(
@@ -1438,6 +1593,183 @@ def run_update_preflight(
     }
 
 
+def validate_planned_topic_snapshot(snapshot: dict, expected_topic_id: str = "") -> str:
+    topic_id = clean_text(snapshot.get("topic_id"))
+    definition = snapshot.get("topic_definition")
+    resolver = snapshot.get("topic_resolver")
+    planning = snapshot.get("planning")
+    if (
+        not topic_id
+        or (expected_topic_id and topic_id != expected_topic_id)
+        or clean_text(snapshot.get("lifecycle")) != "planned"
+        or not isinstance(definition, dict)
+        or clean_text(definition.get("id")) != topic_id
+        or not clean_text(definition.get("title"))
+        or not clean_text(definition.get("definition"))
+        or not isinstance(definition.get("aliases"), list)
+        or not isinstance(definition.get("scope_include"), list)
+        or not isinstance(definition.get("scope_exclude"), list)
+        or not isinstance(resolver, dict)
+        or not isinstance(planning, dict)
+        or not planning
+    ):
+        raise ValueError(
+            "planned_topic snapshot is incomplete: required semantic fields are missing"
+        )
+    try:
+        normalize_resolver_request(resolver)
+    except ValueError as error:
+        raise ValueError("planned_topic snapshot is incomplete: " + str(error)) from error
+    return topic_id
+
+
+def run_create_preflight(
+    conn: sqlite3.Connection,
+    *,
+    run_root: Path,
+    skill_id: str,
+    input_path: str | None,
+) -> dict:
+    input_data = load_initial_input(run_root, input_path, skill_id=skill_id)
+    if input_data:
+        set_meta(conn, "input", input_data)
+    language = clean_text(
+        workflow_parameter_from_input(input_data, "language"), "zh-CN"
+    )
+    set_meta(conn, "language", language)
+    use_planned = workflow_parameter_from_input(
+        input_data, "usePlannedTopic", "use_planned_topic"
+    )
+    if use_planned is not True:
+        return {
+            "status": "ready",
+            "mode": "ad_hoc",
+            "run_root": portable_path(run_root),
+            "operation": "create",
+        }
+
+    snapshot = workflow_parameter_from_input(input_data, "planned_topic", "plannedTopic")
+    if not isinstance(snapshot, dict):
+        raise ValueError("explicit Planned Topic create requires input.planned_topic")
+    topic_id = clean_text(snapshot.get("topic_id"))
+    selected_topic_id = clean_text(
+        workflow_parameter_from_input(
+            input_data, "plannedTopicId", "planned_topic_id"
+        )
+    )
+    if selected_topic_id and selected_topic_id != topic_id:
+        raise ValueError(
+            "plannedTopicId does not match the planned_topic semantic snapshot"
+        )
+    return materialize_planned_topic(
+        conn,
+        run_root=run_root,
+        skill_id=skill_id,
+        topic_id=topic_id,
+        selection_source="explicit",
+        record_target_stage=True,
+        snapshot=snapshot,
+    )
+
+
+def materialize_planned_topic(
+    conn: sqlite3.Connection,
+    *,
+    run_root: Path,
+    skill_id: str,
+    topic_id: str,
+    selection_source: str,
+    record_target_stage: bool,
+    snapshot: dict | None = None,
+) -> dict:
+    if snapshot is None:
+        output = run_bridge_json(
+            run_root,
+            ["synthesis", "topic", "get-context"],
+            {"topicId": topic_id, "view": "semantic"},
+            "planned-topic-context-input.json",
+        )
+        semantic = context_view_payload(output, "semantic")
+        try:
+            validate_planned_topic_snapshot(semantic, topic_id)
+        except ValueError:
+            canceled = write_canceled_output(
+                conn,
+                run_root,
+                reason="planned_topic_unavailable",
+                message=f"Planned Topic is missing, stale, or incomplete: {topic_id}",
+                topic_id=topic_id,
+                retryable=True,
+            )
+            return {"status": "canceled", "canceled_output": canceled}
+    else:
+        semantic = snapshot
+        validate_planned_topic_snapshot(semantic, topic_id)
+    planning = semantic.get("planning") if isinstance(semantic.get("planning"), dict) else {}
+    definition = (
+        semantic.get("topic_definition")
+        if isinstance(semantic.get("topic_definition"), dict)
+        else {}
+    )
+    resolver = (
+        semantic.get("topic_resolver")
+        if isinstance(semantic.get("topic_resolver"), dict)
+        else {}
+    )
+    topic_definition = {
+        "id": topic_id,
+        "title": clean_text(definition.get("title"), topic_id),
+        "definition": clean_text(definition.get("definition")),
+        "aliases": definition.get("aliases") if isinstance(definition.get("aliases"), list) else [],
+        "scope_include": definition.get("scope_include") if isinstance(definition.get("scope_include"), list) else [],
+        "scope_exclude": definition.get("scope_exclude") if isinstance(definition.get("scope_exclude"), list) else [],
+    }
+    set_meta(conn, "topic_id", topic_id)
+    set_meta(conn, "topic_definition", topic_definition)
+    set_meta(conn, "planned_topic", planning)
+    set_meta(conn, "planned_topic_snapshot", semantic)
+    set_meta(conn, "planned_topic_mode", True)
+    set_meta(conn, "planned_topic_selection_source", selection_source)
+    stage_10_result = {
+        "topic_definition": topic_definition,
+        "target_action": "use_planned_topic",
+        "selection_source": selection_source,
+    }
+    if record_target_stage:
+        record_stage(
+            conn,
+            skill_id=skill_id,
+            stage_id="stage_10_create_topic_context",
+            result=stage_10_result,
+        )
+    resolver_payload = {
+        "resolver": resolver,
+        "resolver_reasoning": "Re-run the resolver stored with the selected Planned Topic.",
+        "operation_intent": "create",
+    }
+    resolver_result = collect_resolver_cascade(
+        conn,
+        run_root=run_root,
+        skill_id=skill_id,
+        stage_id="stage_20_resolver_and_workset",
+        payload=resolver_payload,
+    )
+    record_stage(
+        conn,
+        skill_id=skill_id,
+        stage_id="stage_20_resolver_and_workset",
+        result=resolver_result,
+    )
+    return {
+        "status": "ready",
+        "mode": "planned_topic",
+        "topic_id": topic_id,
+        "planning_revision": planning.get("revision"),
+        "selection_source": selection_source,
+        **resolver_result,
+    }
+
+
 def collect_resolver_cascade(
     conn: sqlite3.Connection,
     *,
@@ -1452,24 +1784,50 @@ def collect_resolver_cascade(
         additive_errors = resolver_contains(current_resolver, payload["resolver"])
         if additive_errors:
             raise ValueError("update resolver proposal must preserve current resolver: " + "; ".join(additive_errors))
-    resolver_output = run_bridge_json(
+    resolved, base_papers = resolve_all_resolver_pages(
         run_root,
-        ["synthesis", "resolver", "resolve"],
         payload["resolver"],
         "resolver-input.json",
     )
-    resolved = unwrap_bridge_data(resolver_output)
-    papers = extract_resolver_candidates(resolved)
+    base_refs = unique_paper_refs(base_papers)
+    discovery_candidates = (
+        get_meta(conn, "discovery_candidates", [])
+        if operation == "update_full"
+        else []
+    )
+    if not isinstance(discovery_candidates, list):
+        discovery_candidates = []
+    linked_refs = get_meta(conn, "linked_paper_refs", [])
+    if not isinstance(linked_refs, list):
+        linked_refs = []
+    linked_refs = [clean_text(ref) for ref in linked_refs if clean_text(ref)]
+    linked_ref_set = set(linked_refs)
+    candidate_refs = [
+        clean_text(as_dict(candidate).get("paper_ref"))
+        for candidate in discovery_candidates
+        if clean_text(as_dict(candidate).get("paper_ref")) not in linked_ref_set
+    ]
+    candidate_resolved: dict = {"candidates": []}
+    candidate_papers: list[dict] = []
+    if candidate_refs:
+        candidate_resolved, candidate_papers = resolve_all_resolver_pages(
+            run_root,
+            {"paper_refs": candidate_refs, "combine": "union"},
+            "discovery-candidates-resolver-input.json",
+        )
+    candidate_resolved_refs = unique_paper_refs(candidate_papers)
+    papers_by_ref: dict[str, dict] = {}
+    for paper in [*base_papers, *candidate_papers]:
+        paper_ref = clean_text(paper.get("paper_ref"))
+        if paper_ref and paper_ref not in papers_by_ref:
+            papers_by_ref[paper_ref] = paper
+    papers = list(papers_by_ref.values())
     conn.execute("delete from paper_workset")
     conn.commit()
     store_workset(conn, papers)
     refs = paper_refs(conn)
 
     if operation == "update_full":
-        linked_refs = get_meta(conn, "linked_paper_refs", [])
-        if not isinstance(linked_refs, list):
-            linked_refs = []
-        linked_refs = [clean_text(ref) for ref in linked_refs if clean_text(ref)]
         updated_refs = resolve_paper_refs(resolved)
         resolve_diff = diff_linked_and_resolved_refs(linked_refs, updated_refs)
         set_meta(conn, "resolve_diff", resolve_diff)
@@ -1483,16 +1841,6 @@ def collect_resolver_cascade(
             path="runtime/payloads/updated-resolve-result.json",
             hash_value="",
         )
-        if not resolve_diff["added_refs"]:
-            topic_id = clean_text(get_meta(conn, "topic_id", ""))
-            canceled = write_canceled_output(
-                conn,
-                run_root,
-                reason="no_new_resolved_papers",
-                message="Update resolver did not add any new papers to the topic.",
-                topic_id=topic_id,
-            )
-            return {"status": "canceled", "canceled_output": canceled, "resolve_diff": resolve_diff}
         saved_triage = normalize_triage_map(get_meta(conn, "saved_source_paper_triage", {}))
         if saved_triage:
             for paper_ref in updated_refs:
@@ -1515,6 +1863,48 @@ def collect_resolver_cascade(
         else:
             required_refs = list(updated_refs)
             triage_mode = "full"
+        required_refs = list(
+            dict.fromkeys([*required_refs, *candidate_resolved_refs])
+        )
+        if required_refs and triage_mode == "reused":
+            triage_mode = "missing_triage"
+        membership_candidates: list[dict] = []
+        candidate_resolved_set = set(candidate_resolved_refs)
+        for raw_candidate in discovery_candidates:
+            candidate = as_dict(raw_candidate)
+            paper_ref = clean_text(candidate.get("paper_ref"))
+            if not paper_ref:
+                continue
+            if paper_ref in linked_ref_set:
+                outcome = "accepted"
+                outcome_reason = "already_source_paper"
+            elif paper_ref in candidate_resolved_set:
+                outcome = "pending"
+                outcome_reason = "requires_stage_30_triage"
+            else:
+                outcome = "unresolved"
+                outcome_reason = "candidate_paper_ref_did_not_resolve"
+            membership_candidates.append(
+                {
+                    **candidate,
+                    "outcome": outcome,
+                    "outcome_reason": outcome_reason,
+                }
+            )
+        source_membership = {
+            "base_resolver_refs": base_refs,
+            "discovery_candidate_refs": candidate_resolved_refs,
+            "discovery_candidates": membership_candidates,
+            "accepted_added_refs": [],
+            "screened_refs": [],
+            "unresolved_refs": [
+                clean_text(candidate.get("paper_ref"))
+                for candidate in membership_candidates
+                if candidate.get("outcome") == "unresolved"
+            ],
+            "effective_refs": base_refs,
+        }
+        set_meta(conn, "source_membership", source_membership)
         set_meta(conn, "triage_required_refs", required_refs)
         set_meta(conn, "triage_mode", triage_mode)
     else:
@@ -1528,6 +1918,7 @@ def collect_resolver_cascade(
         "resolver_reasoning": payload.get("resolver_reasoning", ""),
         "operation_intent": payload.get("operation_intent", operation),
         "resolution_result": resolved,
+        "resolved_paper_set": {"papers": papers},
         "paper_refs": refs,
         "diagnostics": payload.get("diagnostics", []),
     }
@@ -1535,6 +1926,7 @@ def collect_resolver_cascade(
         resolver_manifest["base_hashes"] = get_meta(conn, "base_hashes", {})
         resolver_manifest["resolve_diff"] = get_meta(conn, "resolve_diff", {})
         resolver_manifest["triage_required_refs"] = get_meta(conn, "triage_required_refs", [])
+        resolver_manifest["source_membership"] = get_meta(conn, "source_membership", {})
     write_json(run_root / "runtime/payloads/resolver.json", resolver_manifest)
     register_artifact(
         conn,
@@ -1545,13 +1937,22 @@ def collect_resolver_cascade(
         hash_value="",
     )
 
-    metrics_output = run_bridge_json(
-        run_root,
-        ["synthesis", "graph", "get-metrics"],
-        {"paperRefs": refs, "limit": len(refs)},
-        "citation-graph-metrics-input-1.json",
-    )
-    metrics_receipt = {"paper_refs": refs, "result": unwrap_bridge_data(metrics_output)}
+    try:
+        metrics_output = run_bridge_json(
+            run_root,
+            ["synthesis", "graph", "get-metrics"],
+            {"paperRefs": refs, "limit": len(refs)},
+            "citation-graph-metrics-input-1.json",
+        )
+        metrics_result = unwrap_bridge_data(metrics_output)
+        if metrics_result.get("ok") is False:
+            raise ValueError("citation graph metrics are unavailable")
+        metrics_receipt = {"paper_refs": refs, "result": metrics_result}
+    except Exception as error:
+        metrics_receipt = {
+            "paper_refs": refs,
+            "result": {"ok": False, "status": "unavailable", "error": str(error)},
+        }
     write_json(
         run_root / "runtime/payloads/citation-graph-metrics-batch-1.json",
         metrics_receipt,
@@ -1593,13 +1994,16 @@ def collect_resolver_cascade(
         result={"paper_refs": refs},
     )
 
-    return {
+    result = {
         "paper_refs": refs,
         "paper_count": len(refs),
         "resolver_manifest_path": "runtime/payloads/resolver.json",
         "triage_required_refs": get_meta(conn, "triage_required_refs", refs),
         "triage_mode": get_meta(conn, "triage_mode", "full"),
     }
+    if operation == "update_full":
+        result["resolve_diff"] = get_meta(conn, "resolve_diff", {})
+    return result
 
 
 def export_filtered_paper_artifacts_manifest(run_root: Path, refs: list[str]) -> dict:
@@ -1736,6 +2140,8 @@ def register_prepare_triage(
         )
         analyzed.append(paper_ref)
     conn.commit()
+    if get_meta(conn, "operation", "create") == "update_full":
+        finalize_update_source_membership(conn, run_root)
     write_prepare_views(conn, run_root=run_root, skill_id=skill_id, stage_id=stage_id)
     handoff = write_handoff(
         conn,
@@ -1763,6 +2169,82 @@ def register_prepare_triage(
     }
 
 
+def finalize_update_source_membership(
+    conn: sqlite3.Connection, run_root: Path
+) -> None:
+    membership = as_dict(get_meta(conn, "source_membership", {}))
+    candidates = as_list(membership.get("discovery_candidates"))
+    triage = triage_entries(conn)
+    accepted_levels = {"core", "related"}
+    accepted_added_refs: list[str] = []
+    screened_refs: list[dict] = []
+    finalized_candidates: list[dict] = []
+    for raw_candidate in candidates:
+        candidate = as_dict(raw_candidate)
+        paper_ref = clean_text(candidate.get("paper_ref"))
+        if candidate.get("outcome") != "pending":
+            finalized_candidates.append(candidate)
+            continue
+        paper_triage = triage.get(paper_ref, {})
+        relevance_level = clean_text(
+            paper_triage.get("relevance_level"), "unknown"
+        ).lower()
+        relevance_reason = clean_text(paper_triage.get("relevance_reason"))
+        if relevance_level in accepted_levels:
+            outcome = "accepted"
+            accepted_added_refs.append(paper_ref)
+        elif relevance_level == "unknown":
+            outcome = "pending"
+        else:
+            outcome = "screened_out"
+            screened_refs.append(
+                {
+                    "paper_ref": paper_ref,
+                    "relevance_level": relevance_level,
+                    "reason": relevance_reason,
+                }
+            )
+        finalized_candidates.append(
+            {
+                **candidate,
+                "outcome": outcome,
+                "outcome_reason": relevance_reason,
+                "relevance_level": relevance_level,
+            }
+        )
+    effective_refs = list(
+        dict.fromkeys(
+            [
+                *[clean_text(ref) for ref in as_list(membership.get("base_resolver_refs")) if clean_text(ref)],
+                *accepted_added_refs,
+            ]
+        )
+    )
+    effective_ref_set = set(effective_refs)
+    for paper_ref in paper_refs(conn):
+        if paper_ref not in effective_ref_set:
+            conn.execute("delete from paper_workset where paper_ref = ?", (paper_ref,))
+    conn.commit()
+    finalized_membership = {
+        **membership,
+        "discovery_candidates": finalized_candidates,
+        "accepted_added_refs": accepted_added_refs,
+        "screened_refs": screened_refs,
+        "effective_refs": effective_refs,
+    }
+    set_meta(conn, "source_membership", finalized_membership)
+    resolver_path = run_root / "runtime/payloads/resolver.json"
+    resolver_manifest = as_dict(read_json(resolver_path))
+    effective_papers = [
+        as_dict(entry.get("metadata"))
+        for entry in workset_entries(conn)
+    ]
+    resolver_manifest["source_membership"] = finalized_membership
+    resolver_manifest["paper_refs"] = effective_refs
+    resolver_manifest["resolved_paper_set"] = {"papers": effective_papers}
+    write_json(resolver_path, resolver_manifest)
+
+
 CONTEXT_SELECTION_CONSTANTS = {
     "core_analysis_basis_quantile": "p90",
     "external_literature_basis_quantile": "p75",
@@ -1779,15 +2261,8 @@ CONTEXT_SELECTION_CONSTANTS = {
 RELEVANCE_WEIGHTS = {
     "core": 1.0,
     "related": 0.65,
-    "peripheral": 0.3,
-    "excluded": 0.0,
-    "unknown": 0.5,
-}
-
-QUALITY_WEIGHTS = {
-    "high": 1.0,
-    "medium": 0.7,
-    "low": 0.35,
+    "external": 0.3,
+    "irrelevant": 0.0,
     "unknown": 0.5,
 }
 
@@ -2035,13 +2510,37 @@ def paper_title_year(entry: dict) -> tuple[str, str]:
 
 
 def artifact_availability_score(artifacts: dict[str, dict]) -> float:
-    expected = ("digest", "references", "citation_analysis")
+    expected = ("digest", "references", "citation_analysis", "literature_score")
     available = sum(
         1
         for key in expected
         if clean_text(artifacts.get(key, {}).get("status"), "missing") == "available"
     )
     return available / len(expected)
+
+
+def literature_quality_snapshot(paper: dict) -> dict:
+    quality = as_dict(paper.get("literature_quality"))
+    status = clean_text(quality.get("status"), "missing")
+    if status not in {"available", "missing", "invalid"}:
+        status = "invalid"
+    try:
+        quality_prior = float(quality.get("quality_prior", 0.5))
+    except (TypeError, ValueError):
+        quality_prior = 0.5
+    if status != "available" or not 0.0 <= quality_prior <= 1.0:
+        quality_prior = 0.5
+    diagnostics = as_list(quality.get("diagnostics"))
+    if status == "missing" and "literature_score_missing" not in diagnostics:
+        diagnostics.append("literature_score_missing")
+    if status == "invalid" and "literature_score_invalid" not in diagnostics:
+        diagnostics.append("literature_score_invalid")
+    return {
+        **quality,
+        "status": status,
+        "quality_prior": round(quality_prior, 6),
+        "diagnostics": diagnostics,
+    }
 
 
 def build_context_selection(
@@ -2056,12 +2555,13 @@ def build_context_selection(
     for entry in entries:
         paper_ref = clean_text(entry.get("paper_ref"))
         triage = triage_by_ref.get(paper_ref, {})
-        artifacts = artifacts_by_ref.get(paper_ref, {})
+        artifact_paper = artifacts_by_ref.get(paper_ref, {})
+        artifacts = as_dict(artifact_paper.get("artifacts"))
         metric = metrics_by_ref.get(paper_ref, {})
         relevance_level = triage_level(triage, "relevance_level", "topic_relevance")
-        quality_level = triage_level(triage, "paper_quality_level", "paper_quality")
+        literature_quality = literature_quality_snapshot(artifact_paper)
         relevance_score = RELEVANCE_WEIGHTS.get(relevance_level, 0.5)
-        quality_score = QUALITY_WEIGHTS.get(quality_level, 0.5)
+        quality_prior = float(literature_quality.get("quality_prior", 0.5))
         graph_score = max(
             metric_float(metric, "foundation_score"),
             metric_float(metric, "frontier_score"),
@@ -2075,46 +2575,48 @@ def build_context_selection(
         )
         score = (
             relevance_score * 0.45
-            + quality_score * 0.20
+            + quality_prior * 0.20
             + artifact_availability_score(artifacts) * 0.20
             + min(graph_score, 1.0) * 0.15
         )
         rows.append(
             {
                 "paper_ref": paper_ref,
-                "score": round(score, 6),
+                "context_selection_score": round(score, 6),
                 "topic_relevance": relevance_level or "unknown",
-                "paper_quality": quality_level or "unknown",
+                "literature_quality": literature_quality,
                 "artifact_availability_score": round(artifact_availability_score(artifacts), 6),
                 "graph_score": round(graph_score, 6),
                 "external_signal": external_signal,
                 "role_hints": metric_role_hints(metric),
             }
         )
-    rows.sort(key=lambda row: (float(row.get("score") or 0), str(row.get("paper_ref") or "")), reverse=True)
+    rows.sort(key=lambda row: (-float(row.get("context_selection_score") or 0), str(row.get("paper_ref") or "")))
     core_limit = int(CONTEXT_SELECTION_CONSTANTS["core_analysis_full_context_slot_count"])
     external_limit = int(CONTEXT_SELECTION_CONSTANTS["external_literature_full_context_slot_count"])
     external_ranked = sorted(
         rows,
         key=lambda row: (
-            int(row.get("external_signal") or 0),
-            float(row.get("score") or 0),
+            -int(row.get("external_signal") or 0),
+            -float(row.get("context_selection_score") or 0),
             str(row.get("paper_ref") or ""),
         ),
-        reverse=True,
     )
     external_refs = {
         clean_text(row.get("paper_ref"))
         for row in external_ranked[:external_limit]
-        if int(row.get("external_signal") or 0) > 0
+        if int(row.get("external_signal") or 0) > 0 and row.get("topic_relevance") != "irrelevant"
     }
     for index, row in enumerate(rows):
         row["rank"] = index + 1
-        row["core_full_context"] = index < core_limit and row.get("topic_relevance") != "excluded"
+        row["core_full_context"] = (
+            row.get("topic_relevance") in {"core", "related"}
+            and sum(1 for candidate in rows[: index + 1] if candidate.get("topic_relevance") in {"core", "related"}) <= core_limit
+        )
         row["external_full_context"] = clean_text(row.get("paper_ref")) in external_refs
     return {
         "schema_id": "synthesis.runtime_paper_context_selection",
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "constants": CONTEXT_SELECTION_CONSTANTS,
         "selected_core_refs": [row["paper_ref"] for row in rows if row.get("core_full_context")],
         "selected_external_refs": [row["paper_ref"] for row in rows if row.get("external_full_context")],
@@ -2152,14 +2654,11 @@ def paper_heading(paper_ref: str, title: str, year: str) -> str:
 
 def render_triage_markdown(triage: dict) -> str:
     relevance = triage_level(triage, "relevance_level", "topic_relevance")
-    quality = triage_level(triage, "paper_quality_level", "paper_quality")
     core_digest = first_text(triage.get("core_digest"), triage.get("coreDigest"))
     lines = [
         "### Paper Triage",
         f"- Topic relevance: {relevance or 'unknown'}",
         f"- Relevance reason: {triage_reason(triage, 'relevance_reason', 'topic_relevance') or 'unknown'}",
-        f"- Paper quality: {quality or 'unknown'}",
-        f"- Quality reason: {triage_reason(triage, 'paper_quality_reason', 'paper_quality') or 'unknown'}",
         f"- Core digest: {core_digest or 'unknown'}",
     ]
     caveats = as_list(triage.get("caveats"))
@@ -2183,8 +2682,12 @@ def build_prepare_context_views(conn: sqlite3.Connection, run_root: Path) -> dic
 
     for entry in entries:
         paper_ref = clean_text(entry.get("paper_ref"))
-        artifacts = artifact_map(paper_artifacts.get(paper_ref, {}))
-        artifacts_by_ref[paper_ref] = artifacts
+        artifact_paper = paper_artifacts.get(paper_ref, {})
+        artifacts = artifact_map(artifact_paper)
+        artifacts_by_ref[paper_ref] = {
+            "artifacts": artifacts,
+            "literature_quality": literature_quality_snapshot(artifact_paper),
+        }
         references_by_ref[paper_ref] = references_from_artifact(run_root, artifacts.get("references", {}))
         citation_reports_by_ref[paper_ref] = citation_report_from_artifact(run_root, artifacts.get("citation_analysis", {}))
         digest_text, digest_filter = filter_digest_for_cross_paper_context(
@@ -2206,7 +2709,7 @@ def build_prepare_context_views(conn: sqlite3.Connection, run_root: Path) -> dic
                     default=f"{title or paper_ref} belongs to the resolved topic workset.",
                 ),
                 "relevance_level": triage_level(triage, "relevance_level", "topic_relevance"),
-                "paper_quality_level": triage_level(triage, "paper_quality_level", "paper_quality"),
+                "literature_quality": literature_quality_snapshot(artifact_paper),
                 "digest_ref": digest_locator_from_artifact(paper_ref, artifacts.get("digest", {})),
             }
         )
@@ -2254,11 +2757,33 @@ def build_prepare_context_views(conn: sqlite3.Connection, run_root: Path) -> dic
         paper_ref = clean_text(entry.get("paper_ref"))
         title, year = paper_title_year(entry)
         triage = triage_by_ref.get(paper_ref, {})
-        artifacts = artifacts_by_ref.get(paper_ref, {})
+        artifact_context = artifacts_by_ref.get(paper_ref, {})
+        artifacts = as_dict(artifact_context.get("artifacts"))
         metric = metrics_by_ref.get(paper_ref, {"paper_ref": paper_ref, "status": "missing"})
         selection_row = selection_by_ref.get(paper_ref, {})
         refs = references_by_ref.get(paper_ref, [])
         report_md = citation_reports_by_ref.get(paper_ref, "")
+        hints = metric_role_hints(metric)
+        if selection_row.get("topic_relevance") == "irrelevant":
+            paper_manifest.append(
+                {
+                    "paper_ref": paper_ref,
+                    "title": title,
+                    "year": year,
+                    "digest_status": clean_text(artifacts.get("digest", {}).get("status"), "missing"),
+                    "references_status": clean_text(artifacts.get("references", {}).get("status"), "missing"),
+                    "citation_analysis_status": clean_text(artifacts.get("citation_analysis", {}).get("status"), "missing"),
+                    "literature_score_status": clean_text(artifacts.get("literature_score", {}).get("status"), "missing"),
+                    "literature_quality": artifact_context.get("literature_quality", {}),
+                    "reference_count": len(refs),
+                    "citation_report_present": bool(report_md),
+                    "digest_filter": digest_filter_by_ref.get(paper_ref, {}),
+                    "citation_graph_metrics_status": clean_text(metric.get("status"), "missing"),
+                    "citation_graph_role_hints": hints,
+                    "context_selection": selection_row,
+                }
+            )
+            continue
         main_lines.extend(
             [
                 "",
@@ -2267,7 +2792,7 @@ def build_prepare_context_views(conn: sqlite3.Connection, run_root: Path) -> dic
                 f"- Paper ref: {paper_ref}",
                 f"- Title: {title or 'unknown'}",
                 f"- Year: {year or 'unknown'}",
-                f"- Runtime context rank: {selection_row.get('rank', 'unranked')} score={selection_row.get('score', 'unknown')}",
+                f"- Runtime context rank: {selection_row.get('rank', 'unranked')} context_selection_score={selection_row.get('context_selection_score', 'unknown')}",
                 f"- Core full context: {str(bool(selection_row.get('core_full_context'))).lower()}",
                 "",
                 "### Citation Graph Metrics",
@@ -2293,7 +2818,6 @@ def build_prepare_context_views(conn: sqlite3.Connection, run_root: Path) -> dic
                 "",
             ]
         )
-        hints = metric_role_hints(metric)
         if hints or int(metric.get("external_reference_count") or 0) or int(metric.get("unresolved_reference_count") or 0):
             external_lines.extend(
                 [
@@ -2333,6 +2857,8 @@ def build_prepare_context_views(conn: sqlite3.Connection, run_root: Path) -> dic
                 "digest_status": clean_text(artifacts.get("digest", {}).get("status"), "missing"),
                 "references_status": clean_text(artifacts.get("references", {}).get("status"), "missing"),
                 "citation_analysis_status": clean_text(artifacts.get("citation_analysis", {}).get("status"), "missing"),
+                "literature_score_status": clean_text(artifacts.get("literature_score", {}).get("status"), "missing"),
+                "literature_quality": artifact_context.get("literature_quality", {}),
                 "reference_count": len(refs),
                 "citation_report_present": bool(report_md),
                 "digest_filter": digest_filter_by_ref.get(paper_ref, {}),
@@ -2528,6 +3054,13 @@ def run_current_command_stage(
                 skill_id=skill_id,
                 input_path=input_path,
             )
+        elif skill_id == "create-topic-synthesis-prepare":
+            result = run_create_preflight(
+                conn,
+                run_root=run_root,
+                skill_id=skill_id,
+                input_path=input_path,
+            )
         else:
             result = {"run_root": portable_path(run_root), "operation": contract["operation"]}
     elif stage["id"] == "stage_00_runtime_state_check":
@@ -2602,6 +3135,33 @@ def dispatch_payload_stage(
 ) -> dict:
     stage_id = stage["id"]
     if stage_id == "stage_10_create_topic_context":
+        decision = payload["target_decision"]
+        action = clean_text(decision.get("action"))
+        set_meta(conn, "create_target_decision", decision)
+        if action == "use_planned_topic":
+            return materialize_planned_topic(
+                conn,
+                run_root=run_root,
+                skill_id=skill_id,
+                topic_id=clean_text(decision.get("selected_topic_id")),
+                selection_source="topic_seed_match",
+                record_target_stage=False,
+            )
+        if action == "cancel_materialized_duplicate":
+            input_data = get_meta(conn, "input", {})
+            topic_seed = clean_text(
+                workflow_parameter_from_input(input_data, "topicSeed", "topic_seed")
+            )
+            duplicate_topic_id = clean_text(decision.get("selected_topic_id"))
+            canceled = write_canceled_output(
+                conn,
+                run_root,
+                reason="duplicate_topic",
+                message=f"A materialized topic already represents this topic identity: {duplicate_topic_id}",
+                topic_seed=topic_seed,
+                duplicate_topic_id=duplicate_topic_id,
+            )
+            return {"status": "canceled", "canceled_output": canceled}
         topic_id = slugify(str(payload["topic_title"]))
         set_meta(
             conn,
@@ -2616,7 +3176,10 @@ def dispatch_payload_stage(
             },
         )
         set_meta(conn, "language", payload.get("language") or get_meta(conn, "language", "zh-CN"))
-        return {"topic_definition": get_meta(conn, "topic_definition"), "duplicate_status": payload["duplicate_status"]}
+        return {
+            "topic_definition": get_meta(conn, "topic_definition"),
+            "target_action": "create_new",
+        }
     if stage_id == "stage_10_update_topic_context":
         decision = payload.get("update_decision") if isinstance(payload.get("update_decision"), dict) else {}
         if clean_text(decision.get("action")) == "cancel":
@@ -2931,12 +3494,24 @@ def artifact_manifest_paper(artifact_manifest: dict, paper_ref: str) -> dict:
 def normalize_source_papers(conn: sqlite3.Connection, run_root: Path) -> list[dict]:
     artifact_manifest = load_artifact_manifest(conn, run_root)
     triage = triage_entries(conn)
+    context_manifest_entry = artifact_entry(conn, "cross_paper_context_manifest")
+    context_manifest = (
+        read_json(resolve_run_path(run_root, context_manifest_entry["path"]))
+        if context_manifest_entry and resolve_run_path(run_root, context_manifest_entry["path"]).exists()
+        else {}
+    )
+    selection_by_ref = {
+        clean_text(row.get("paper_ref")): row
+        for row in as_list(as_dict(as_dict(context_manifest).get("context_selection")).get("papers"))
+        if isinstance(row, dict)
+    }
     source_papers: list[dict] = []
     for entry in workset_entries(conn):
         paper_ref = str(entry["paper_ref"])
         paper_triage = triage.get(paper_ref, {})
         metadata = as_dict(entry.get("metadata"))
         artifact_paper = artifact_manifest_paper(artifact_manifest, paper_ref)
+        selection_row = selection_by_ref.get(paper_ref, {})
         year = paper_year_from_metadata(entry, metadata, artifact_paper)
         source_papers.append(
             {
@@ -2950,8 +3525,10 @@ def normalize_source_papers(conn: sqlite3.Connection, run_root: Path) -> list[di
                     default=f"{entry.get('title', paper_ref)} is part of the resolved topic workset.",
                 ),
                 "synthesis_role": clean_text(paper_triage.get("relevance_level"), "supporting"),
-                "quality": clean_text(paper_triage.get("paper_quality_level"), "unknown"),
+                "literature_quality": literature_quality_snapshot(artifact_paper),
+                "context_selection_score": selection_row.get("context_selection_score", 0.0),
                 "caveats": as_list(paper_triage.get("caveats")),
+                "triage": paper_triage,
                 "digest_ref": digest_ref_for_paper(run_root, paper_ref, artifact_manifest),
             }
         )

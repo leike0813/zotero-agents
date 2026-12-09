@@ -17,6 +17,8 @@ pref("skillRunnerRuntimeFeedCacheJson", "");
 pref("skillRunnerLocalRuntimeVersion", "");
 pref("skillRunnerLocalRuntimeStateJson", "");
 pref("tagVocabularyStagedJson", "");
+pref("literatureMigrationOnboardingMarkerJson", "");
+pref("seenReleaseAnnouncementsJson", "[]");
 pref("collectSkillRunFeedbackEnabled", false);
 pref("markdownReaderEnabled", true);
 pref("assistantStreamingRenderEnabled", true);
@@ -65,18 +67,6 @@ pref("hostBridgeMasterTokenKeyMaterial", "");
 pref("hostBridgeDisableWriteApproval", false);
 pref("hostBridgeCli.installPrompt.dismissedIdentity", "");
 pref("mcpServer.enabled", true);
-// Deprecated hidden transport: Git Sync prefs are retained for existing
-// runtime state and service-level diagnostics, but no user-facing UI exposes
-// Git Sync configuration.
-pref("synthesisGitSyncEnabled", false);
-pref("synthesisGitSyncRemoteUrl", "");
-pref("synthesisGitSyncBranch", "main");
-pref("synthesisGitSyncTokenEncryptedJson", "");
-pref("synthesisGitSyncTokenMasked", "");
-pref("synthesisGitSyncTokenUpdatedAt", "");
-pref("synthesisGitSyncAutoSyncEnabled", false);
-pref("synthesisGitSyncAutoRetryEnabled", false);
-pref("synthesisGitSyncConnectionTestJson", "");
 pref("synthesisWebDavSyncEnabled", false);
 pref("synthesisWebDavSyncBaseUrl", "");
 pref("synthesisWebDavSyncRemotePath", "zotero-agents");
@@ -87,3 +77,9 @@ pref("synthesisWebDavSyncCredentialUpdatedAt", "");
 pref("synthesisWebDavSyncAutoSyncEnabled", false);
 pref("synthesisWebDavSyncAutoRetryEnabled", false);
 pref("synthesisWebDavSyncConnectionTestJson", "");
+pref("synthesisEmbeddingEnabled", false);
+pref("synthesisEmbeddingConnectionsJson", "");
+pref("synthesisEmbeddingSelectionJson", "");
+pref("synthesisEmbeddingPendingScopeJson", "");
+pref("synthesisEmbeddingCredentialsJson", "");
+pref("synthesisEmbeddingConnectionTestJson", "");

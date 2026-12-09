@@ -1,4 +1,12 @@
-import { JobQueueManager, type JobRecord } from "../../jobQueue/manager";
+import {
+  issueAcquisitionGrantForTask,
+  revokeAcquisitionGrant,
+} from "../zoteroHost/zoteroHostAcquisitionAuthority";
+import {
+  JobQueueManager,
+  type JobRecord,
+  type JobExecutionOutcome,
+} from "../../jobQueue/manager";
 import { executeWithProvider } from "../../providers/registry";
 import {
   ACP_SKILL_RUN_REQUEST_KIND,
@@ -9,73 +17,63 @@ import {
 import { appendRuntimeLog } from "../runtimeLogManager";
 import { recordWorkflowTaskUpdate } from "../taskRuntime";
 import { recordTaskDashboardHistoryFromJob } from "../taskDashboardHistory";
-import { openAssistantWorkspaceSidebar } from "../assistantWorkspaceSidebar";
-import { focusSkillRunnerWorkspace } from "../skillRunnerRunDialog";
-import {
-  getAcpSkillRunRecord,
-  isTerminalAcpSkillRunStatus,
-  selectAcpSkillRun,
-  subscribeAcpSkillRunWorkspaceChanges,
-} from "../acpSkillRunStore";
-import { requestAcpSkillRunForeground } from "../acpSkillRunForeground";
+import { subscribeAcpSkillRunWorkspaceChanges } from "../acp/skillRun/acpSkillRunStore";
+import { requestAcpSkillRunForeground } from "../acp/skillRun/acpSkillRunForeground";
 import type { BuiltPreparedWorkflowUnit, WorkflowRunState } from "./contracts";
 import {
   resolveInputUnitIdentityFromRequest,
-  resolveInputUnitLabelFromRequest,
-  resolveTargetParentIDFromRequest,
   resolveTaskNameFromRequest,
+  resolveTargetParentRefFromRequest,
 } from "./requestMeta";
 import { resolveWorkflowDispatchConcurrency } from "./runConcurrency";
 import {
   executeSkillRunnerSequence,
   type ApplySequenceStepResult,
-  type SequenceStepFinishedObserver,
 } from "./sequenceRuntime";
-import type { SkillRunnerSequenceRequestV1 } from "../../providers/contracts";
-import type { WorkflowSubmissionQueueExecutionContext } from "../../jobQueue/workflowSubmissionQueueContracts";
 import type {
-  ProviderOrchestrationContext,
-  ProviderProgressEvent,
-} from "../../providers/types";
+  SkillRunnerSequenceRequestV1,
+  ProviderExecutionResult,
+} from "../../providers/contracts";
+import type { WorkflowSubmissionQueueExecutionContext } from "../../jobQueue/workflowSubmissionQueueContracts";
+import type { ProviderOrchestrationContext } from "../../providers/types";
 import { localizeWorkflowLabel } from "../../workflows/localization";
 import type { LoadedWorkflow } from "../../workflows/types";
-import { getLoadedWorkflowEntries } from "../workflowRuntime";
+import { getLoadedWorkflowEntries } from "../workflow/catalog/workflowRuntime";
 import { executeSequenceStepApply } from "./sequenceStepApply";
-import { finishAcpSequenceStep } from "./acpSequenceStepLifecycle";
-import { resolveSkillRunnerExecutionModeFromRequest } from "../skillRunnerExecutionMode";
+import { acpSequenceStepLifecycle } from "./acpSequenceStepLifecycle";
+import { resolveSkillRunnerExecutionModeFromRequest } from "../skillRunner/run/skillRunnerExecutionMode";
 import {
   mapSkillRunnerProgressLifecycle,
   mapSkillRunnerSubmitPhase,
-} from "../skillRunnerProgressMapping";
-import { maybeObserveSkillRunnerAutoReplyRun } from "../skillRunnerAutoReplyObserver";
-import { buildSkillRunnerRunRecordRequestPayload } from "../skillRunnerInteractiveAutoReply";
-import { resolveSkillRunnerSkillDisplay } from "../skillRunnerSubmissionContext";
+} from "../skillRunner/run/skillRunnerProgressMapping";
+import { maybeObserveSkillRunnerAutoReplyRun } from "../skillRunner/run/skillRunnerAutoReplyObserver";
 import {
-  buildSkillRunnerSequenceRunKey,
+  initializeSingleSkillRunnerRun,
+  recordSingleSkillRunnerProgress,
+  recordSequenceStepSkillRunnerProgress,
+  resolveSkillRunnerDispatchOutcome,
+  settleSkillRunnerDispatchOutcome,
+} from "../skillRunner/run/skillRunnerRunSettlement";
+import { resolveSkillRunnerSkillDisplay } from "../skillRunner/run/skillRunnerSubmissionContext";
+import {
   buildSkillRunnerSingleRunKey,
-  createSkillRunnerRun,
-  getSkillRunnerRunRecord,
-  getSkillRunnerRunRecordByRequest,
   getSkillRunnerRunProjection,
-  recordSkillRunnerProgress,
+  getSkillRunnerRunRecord,
   registerSkillRunnerSkillDisplaySnapshot,
-  settleSkillRunnerRun,
   subscribeSkillRunnerRunStore,
-  updateSkillRunnerRunStateByRequest,
-} from "../skillRunnerRunStore";
-import {
-  getSequenceRunState,
-  subscribeSequenceRunStateStore,
-} from "./sequenceStateStore";
+} from "../skillRunner/run/skillRunnerRunStore";
+import { subscribeSequenceRunStateStore } from "./sequenceStateStore";
 import { isDebugModeEnabled } from "../debugMode";
+import { resolveWorkflowJobTerminalResolution } from "./terminalResolution";
 import {
   beginAcpRuntimeSemanticTraceClaimAttempt,
   claimAcpRuntimeSemanticTraceRoot,
   finishAcpRuntimeSemanticTraceRoot,
   settleAcpRuntimeSemanticTraceOpenRequests,
-} from "../acpRuntimeSemanticTraceRecorder";
+} from "../acp/diagnostics/acpRuntimeSemanticTraceRecorder";
+import { selectAcpSkillRun } from "../acp/skillRun/acpSkillRunWorkspaceSelection";
 
-type RunSeamDeps = {
+export type RunSeamDeps = {
   createQueue: (
     config: ConstructorParameters<typeof JobQueueManager>[0],
   ) => JobQueueManager;
@@ -83,24 +81,30 @@ type RunSeamDeps = {
   appendRuntimeLog: typeof appendRuntimeLog;
   recordWorkflowTaskUpdate: typeof recordWorkflowTaskUpdate;
   recordTaskDashboardHistoryFromJob: typeof recordTaskDashboardHistoryFromJob;
-  openAssistantWorkspaceSidebar: typeof openAssistantWorkspaceSidebar;
-  focusSkillRunnerWorkspace: typeof focusSkillRunnerWorkspace;
+  openAssistantWorkspaceSidebar: typeof import("../assistant/workspace/assistantWorkspaceSidebar").openAssistantWorkspaceSidebar;
+  focusSkillRunnerWorkspace(args: {
+    runKey: string;
+    selectionChanged: boolean;
+  }): void | Promise<void>;
   selectAcpSkillRun: (requestId: string) => void | Promise<void>;
   getLoadedWorkflowEntries: typeof getLoadedWorkflowEntries;
   executeSequenceStepApply: typeof executeSequenceStepApply;
+  resolveWorkflowJobTerminalResolution: typeof resolveWorkflowJobTerminalResolution;
 };
 
-const defaultRunSeamDeps: RunSeamDeps = {
+const defaultRunSeamDeps: Omit<
+  RunSeamDeps,
+  "openAssistantWorkspaceSidebar" | "focusSkillRunnerWorkspace"
+> = {
   createQueue: (config) => new JobQueueManager(config),
   executeWithProvider,
   appendRuntimeLog,
   recordWorkflowTaskUpdate,
   recordTaskDashboardHistoryFromJob,
-  openAssistantWorkspaceSidebar,
-  focusSkillRunnerWorkspace,
   selectAcpSkillRun,
   getLoadedWorkflowEntries,
   executeSequenceStepApply,
+  resolveWorkflowJobTerminalResolution,
 };
 
 function findWorkflowById(workflows: LoadedWorkflow[], workflowId: string) {
@@ -170,110 +174,13 @@ function maybeObserveSkillRunnerAutoReplyJob(args: {
   });
 }
 
-function resolveSkillRunnerFetchTypeFromRequest(request: unknown) {
-  if (!isRecord(request)) {
-    return undefined;
-  }
-  return request.fetch_type === "result"
-    ? "result"
-    : request.fetch_type === "bundle"
-      ? "bundle"
-      : undefined;
-}
-
-function executionModeFromRequest(request: unknown) {
-  return resolveSkillRunnerExecutionModeFromRequest(request, "auto") ===
-    "interactive"
-    ? "interactive"
-    : "auto";
-}
-
-function recordSingleSkillRunnerProgress(args: {
-  job: JobRecord;
-  event: ProviderProgressEvent;
-  workflowRunId: string;
-}) {
-  const runKey = buildSkillRunnerSingleRunKey({
-    workflowRunId: args.workflowRunId,
-    jobId: args.job.id,
-  });
-  if (!runKey) {
-    return null;
-  }
-  return recordSkillRunnerProgress({
-    runKey,
-    event: args.event,
-    updatedAt: new Date().toISOString(),
-  });
-}
-
-function recordSequenceStepSkillRunnerProgress(args: {
-  event: ProviderProgressEvent;
-  workflowId: string;
-  backendId: string;
-  providerOptions?: Record<string, unknown>;
-  submissionId?: string;
-  submissionUnitId?: string;
-}) {
-  const eventRecord = args.event as Record<string, unknown>;
-  const workflowRunId = normalizeText(eventRecord.workflowRunId);
-  const sequenceJobId = normalizeText(eventRecord.sequenceJobId);
-  const sequenceStepId = normalizeText(eventRecord.sequenceStepId);
-  const runKey = buildSkillRunnerSequenceRunKey({
-    workflowRunId,
-    sequenceJobId,
-    sequenceStepId,
-  });
-  if (!runKey || !workflowRunId || !sequenceJobId || !sequenceStepId) {
-    return null;
-  }
-  const stepRequest = isRecord(eventRecord.sequenceStepRequest)
-    ? eventRecord.sequenceStepRequest
-    : {};
-  const created = createSkillRunnerRun({
-    runKey,
-    backendId: args.backendId,
-    workflowId: args.workflowId,
-    workflowRunId,
-    submissionId: args.submissionId,
-    submissionUnitId: args.submissionUnitId,
-    jobId: `${sequenceJobId}:${sequenceStepId}`,
-    taskName:
-      normalizeText(eventRecord.sequenceStepTaskName) ||
-      `${args.workflowId} / ${sequenceStepId}`,
-    skillId:
-      normalizeText(eventRecord.sequenceStepSkillId) ||
-      resolveSkillIdFromRequest(stepRequest) ||
-      undefined,
-    sequenceRunId: workflowRunId,
-    sequenceJobId,
-    sequenceStepId,
-    requestPayload: buildSkillRunnerRunRecordRequestPayload({
-      request: stepRequest,
-      providerOptions: args.providerOptions,
-    }),
-    fetchType: resolveSkillRunnerFetchTypeFromRequest(stepRequest),
-    executionMode: executionModeFromRequest(stepRequest),
-  });
-  if (!created) {
-    return null;
-  }
-  return (
-    recordSkillRunnerProgress({
-      runKey,
-      event: args.event,
-      updatedAt: new Date().toISOString(),
-    }) || created
-  );
-}
-
 function observeWorkflowRunTerminal(args: {
   queue: JobQueueManager;
   jobIds: ReadonlyArray<string>;
   runId: string;
-  requestKind: string;
-  backendType: string;
   idlePromise: Promise<void>;
+  submissionLineage?: WorkflowSubmissionQueueExecutionContext;
+  resolveTerminal: typeof resolveWorkflowJobTerminalResolution;
 }) {
   return new Promise<void>((resolve) => {
     if (
@@ -300,110 +207,37 @@ function observeWorkflowRunTerminal(args: {
       cleanup();
       resolve();
     };
-    const isTerminal = (jobId: string) => {
-      const job = args.queue.getJob(jobId);
-      if (!job) {
-        return false;
-      }
-      const resultStatus = normalizeText(
-        (job.result as { status?: unknown } | undefined)?.status,
+    const check = () => {
+      const observations = args.jobIds.map((jobId) =>
+        args.resolveTerminal({
+          queue: args.queue,
+          workflowRunId: args.runId,
+          jobId,
+        }),
       );
-      if (resultStatus !== "deferred") {
-        return (
-          job.state === "succeeded" ||
-          job.state === "failed" ||
-          job.state === "canceled"
+      if (args.submissionLineage) {
+        const statuses = observations.map(
+          (observation) => observation.slotStatus,
         );
-      }
-      if (args.requestKind === SKILLRUNNER_SEQUENCE_REQUEST_KIND) {
-        const sequenceRunId = `${args.runId}-${jobId}`;
-        const state = getSequenceRunState(sequenceRunId);
-        if (state) {
-          if (state.status === "failed" || state.status === "canceled") {
-            return true;
-          }
-          if (state.status !== "completed") {
-            return false;
-          }
-          const terminalStep = [...state.steps]
-            .reverse()
-            .find((step) => normalizeText(step.requestId));
-          const terminalRequestId = normalizeText(terminalStep?.requestId);
-          if (!terminalRequestId) {
-            return false;
-          }
-          if (args.backendType === "skillrunner") {
-            const record = getSkillRunnerRunRecordByRequest({
-              backendId: state.backendId,
-              requestId: terminalRequestId,
-            });
-            if (record?.status === "failed" || record?.status === "canceled") {
-              return true;
-            }
-            return (
-              record?.status === "succeeded" &&
-              (record.apply.state === "succeeded" ||
-                record.apply.state === "failed" ||
-                record.apply.state === "skipped")
-            );
-          }
-          if (args.backendType === ACP_BACKEND_TYPE) {
-            const record = getAcpSkillRunRecord(terminalRequestId);
-            if (record?.status === "failed" || record?.status === "canceled") {
-              return true;
-            }
-            return Boolean(
-              record &&
-              isTerminalAcpSkillRunStatus(record.status) &&
-              (record.applyResultState === "succeeded" ||
-                record.applyResultState === "failed"),
-            );
-          }
-          return true;
+        if (statuses.some((status) => status === "waiting_user")) {
+          args.submissionLineage.slot.yield("waiting-user");
+        } else if (statuses.some((status) => status === "waiting_auth")) {
+          args.submissionLineage.slot.yield("waiting-auth");
+        } else if (statuses.some((status) => status === "failed_retriable")) {
+          args.submissionLineage.slot.yield("recoverable-failure");
+        } else if (
+          statuses.some(
+            (status) => status === "running" || status === "repairing",
+          ) &&
+          args.submissionLineage.slot.snapshot()?.state === "yielded"
+        ) {
+          void args.submissionLineage.slot.ensureSlot("remote-resume");
         }
       }
       if (
-        args.requestKind === "skillrunner.job.v1" &&
-        args.backendType === "skillrunner"
+        !settled &&
+        observations.every((observation) => observation.kind !== "pending")
       ) {
-        const runKey = buildSkillRunnerSingleRunKey({
-          workflowRunId: args.runId,
-          jobId,
-        });
-        const record = getSkillRunnerRunRecord(runKey);
-        if (record) {
-          if (record.status === "failed" || record.status === "canceled") {
-            return true;
-          }
-          return (
-            record.status === "succeeded" &&
-            (record.apply.state === "succeeded" ||
-              record.apply.state === "failed" ||
-              record.apply.state === "skipped")
-          );
-        }
-      }
-      if (args.backendType === ACP_BACKEND_TYPE) {
-        const requestId = normalizeText(
-          job.meta.requestId ||
-            (job.result as { requestId?: unknown } | undefined)?.requestId,
-        );
-        const record = requestId ? getAcpSkillRunRecord(requestId) : null;
-        if (record) {
-          if (record.status === "failed" || record.status === "canceled") {
-            return true;
-          }
-          return (
-            isTerminalAcpSkillRunStatus(record.status) &&
-            (record.applyResultState === "succeeded" ||
-              record.applyResultState === "failed")
-          );
-        }
-      }
-      return false;
-    };
-    const check = () => {
-      if (!settled && args.jobIds.every(isTerminal)) {
         settle();
       }
     };
@@ -431,7 +265,16 @@ export function runWorkflowExecutionSeam(
     prepared: BuiltPreparedWorkflowUnit;
     submissionLineage?: WorkflowSubmissionQueueExecutionContext;
   },
-  deps: Partial<RunSeamDeps> = {},
+  deps: Partial<
+    Omit<
+      RunSeamDeps,
+      "openAssistantWorkspaceSidebar" | "focusSkillRunnerWorkspace"
+    >
+  > &
+    Pick<
+      RunSeamDeps,
+      "openAssistantWorkspaceSidebar" | "focusSkillRunnerWorkspace"
+    >,
 ): WorkflowRunState {
   const resolved = {
     ...defaultRunSeamDeps,
@@ -481,9 +324,52 @@ export function runWorkflowExecutionSeam(
       });
     }
   }
-  const queue = resolved.createQueue({
-    concurrency: dispatchConcurrency,
-    executeJob: async (job, runtime) => {
+  const dispatchWithAcquisition: typeof executeWithProvider = async (
+    dispatch,
+  ) => {
+    if (
+      dispatch.backend.type !== "skillrunner" ||
+      args.prepared.workflow.manifest.execution?.zoteroHostAccess
+        ?.acquisition !== true
+    ) {
+      return resolved.executeWithProvider(dispatch);
+    }
+    const ownerId = buildSkillRunnerSingleRunKey(
+      dispatch.orchestrationContext || {},
+    );
+    const grantId = issueAcquisitionGrantForTask("skillrunner-run", ownerId);
+    const original = isRecord(dispatch.request) ? dispatch.request : {};
+    const options = isRecord(original.runtime_options)
+      ? original.runtime_options
+      : {};
+    const env = isRecord(options.env) ? options.env : {};
+    const request = {
+      ...original,
+      runtime_options: {
+        ...options,
+        env: {
+          ...env,
+          ZOTERO_BRIDGE_SCOPE: JSON.stringify({
+            kind: "skillrunner-run",
+            frontendScopeId: ownerId,
+            acquisitionGrantId: grantId,
+          }),
+        },
+      },
+    };
+    try {
+      return await resolved.executeWithProvider({ ...dispatch, request });
+    } catch (error) {
+      // A disconnected foreground call can leave an accepted backend task running.
+      if (!getSkillRunnerRunRecord(ownerId)?.requestId)
+        revokeAcquisitionGrant(grantId);
+      throw error;
+    }
+  };
+  const executeJob: ConstructorParameters<
+    typeof JobQueueManager
+  >[0]["executeJob"] = async (job, runtime) => {
+    const execute = async (): Promise<ProviderExecutionResult> => {
       let traceContext: Awaited<
         ReturnType<typeof claimAcpRuntimeSemanticTraceRoot>
       >;
@@ -516,8 +402,9 @@ export function runWorkflowExecutionSeam(
                   );
                 }
                 const parent =
-                  resolveTargetParentIDFromRequest(stepApply.sequenceRequest) ||
-                  null;
+                  resolveTargetParentRefFromRequest(
+                    stepApply.sequenceRequest,
+                  ) || null;
                 return resolved.executeSequenceStepApply({
                   workflow: applyWorkflow,
                   parent,
@@ -548,18 +435,7 @@ export function runWorkflowExecutionSeam(
                     finalStep: stepApply.finalStep,
                     phase: "sequence-step",
                   },
-                });
-              }
-            : undefined;
-        const onSequenceStepFinished: SequenceStepFinishedObserver | undefined =
-          backendType === ACP_BACKEND_TYPE
-            ? async (event) => {
-                await finishAcpSequenceStep({
-                  requestId: event.requestId,
-                  finalStep:
-                    event.step.id === event.state.request.final_step_id,
-                  applyResultStatus:
-                    event.state.steps[event.stepIndex]?.applyResult?.status,
+                  runtime: args.prepared.runtime,
                 });
               }
             : undefined;
@@ -586,10 +462,15 @@ export function runWorkflowExecutionSeam(
           workflowLabel,
           workflowRunId: `${runId}-${job.id}`,
           jobId: job.id,
-          executeWithProvider: resolved.executeWithProvider,
+          submissionId: args.submissionLineage?.submissionId,
+          submissionUnitId: args.submissionLineage?.submissionUnitId,
+          executeWithProvider: dispatchWithAcquisition,
           applySequenceStepResult,
           appendRuntimeLog: resolved.appendRuntimeLog,
-          onSequenceStepFinished,
+          lifecycle:
+            backendType === ACP_BACKEND_TYPE
+              ? acpSequenceStepLifecycle
+              : undefined,
           ...sequenceTraceContext,
           onProgress: (event) => {
             runtime.reportProgress(event);
@@ -601,6 +482,8 @@ export function runWorkflowExecutionSeam(
         workflowLabel,
         workflowRunId: runId,
         jobId: job.id,
+        submissionId: args.submissionLineage?.submissionId,
+        submissionUnitId: args.submissionLineage?.submissionUnitId,
       };
       if (
         __acp_runtime_semantic_trace_recorder_enabled__ &&
@@ -612,7 +495,7 @@ export function runWorkflowExecutionSeam(
         orchestrationContext.parentWorkflowRunId = runId;
         orchestrationContext.semanticTraceContext = traceContext;
       }
-      return resolved.executeWithProvider({
+      return dispatchWithAcquisition({
         requestKind: args.prepared.executionContext.requestKind,
         request: job.request,
         backend: args.prepared.executionContext.backend,
@@ -622,6 +505,41 @@ export function runWorkflowExecutionSeam(
           runtime.reportProgress(event);
         },
       });
+    };
+    let outcome: JobExecutionOutcome;
+    try {
+      const result = await execute();
+      outcome = {
+        state:
+          result.status === "deferred" ? result.backendStatus : result.status,
+        result,
+        error:
+          result.status === "failed" || result.status === "canceled"
+            ? result.error || `provider execution ${result.status}`
+            : undefined,
+      };
+    } catch (error) {
+      outcome = { state: "failed", error };
+    }
+    return isSingleSkillRunner
+      ? resolveSkillRunnerDispatchOutcome(queue.getJob(job.id) || job, outcome)
+      : outcome;
+  };
+  const isSingleSkillRunner =
+    args.prepared.executionContext.requestKind === "skillrunner.job.v1" &&
+    args.prepared.executionContext.backend.type === DEFAULT_BACKEND_TYPE;
+  const queue = resolved.createQueue({
+    concurrency: dispatchConcurrency,
+    executeJob,
+    onJobSettled: (job, outcome) => {
+      if (isSingleSkillRunner) {
+        settleSkillRunnerDispatchOutcome(job, outcome);
+        maybeObserveSkillRunnerAutoReplyJob({
+          backend: args.prepared.executionContext.backend,
+          job,
+          source: "workflowExecution.runSeam.job-waiting",
+        });
+      }
     },
     onJobProgress: (job, event) => {
       const isRequestCreating = event.type === "request-creating";
@@ -782,68 +700,11 @@ export function runWorkflowExecutionSeam(
       }
     },
     onJobUpdated: (job) => {
-      const executionContext = args.prepared.executionContext;
-      const backendType = String(executionContext.backend.type || "").trim();
-      if (executionContext.requestKind === SKILLRUNNER_SEQUENCE_REQUEST_KIND) {
-        return;
-      }
       if (
-        executionContext.requestKind === "skillrunner.job.v1" &&
-        backendType === "skillrunner"
+        isSingleSkillRunner ||
+        args.prepared.executionContext.requestKind ===
+          SKILLRUNNER_SEQUENCE_REQUEST_KIND
       ) {
-        const runKey = buildSkillRunnerSingleRunKey({
-          workflowRunId: runId,
-          jobId: job.id,
-        });
-        const requestId = normalizeText(
-          job.meta.requestId ||
-            (job.result as { requestId?: unknown } | undefined)?.requestId,
-        );
-        if (
-          runKey &&
-          (job.state === "succeeded" ||
-            job.state === "failed" ||
-            job.state === "canceled")
-        ) {
-          const result = isRecord(job.result) ? job.result : {};
-          settleSkillRunnerRun({
-            runKey,
-            status: job.state,
-            error: job.error,
-            result: {
-              resultJson: result.resultJson,
-              resultJsonPath: normalizeText(result.resultJsonPath) || undefined,
-              workspaceDir: normalizeText(result.workspaceDir) || undefined,
-            },
-            updatedAt: job.updatedAt,
-            eventPayload: {
-              source: "workflowExecution.runSeam.onJobUpdated",
-              state: job.state,
-            },
-          });
-        } else if (requestId) {
-          updateSkillRunnerRunStateByRequest({
-            backendId: executionContext.backend.id,
-            requestId,
-            state: job.state,
-            backendStatus: normalizeText(
-              (job.result as { backendStatus?: unknown } | undefined)
-                ?.backendStatus,
-            ) as any,
-            error: job.error,
-            updatedAt: job.updatedAt,
-            eventType: "backend.snapshot",
-            eventPayload: {
-              source: "workflowExecution.runSeam.onJobUpdated",
-              state: job.state,
-            },
-          });
-        }
-        maybeObserveSkillRunnerAutoReplyJob({
-          backend: executionContext.backend,
-          job,
-          source: "workflowExecution.runSeam.job-waiting",
-        });
         return;
       }
       resolved.recordWorkflowTaskUpdate(job);
@@ -854,7 +715,7 @@ export function runWorkflowExecutionSeam(
   const jobIds = args.prepared.requests.map((request, index) => {
     const taskName = resolveTaskNameFromRequest(request, index);
     const inputUnitIdentity = resolveInputUnitIdentityFromRequest(request);
-    const inputUnitLabel = resolveInputUnitLabelFromRequest(request, index);
+    const inputUnitLabel = resolveTaskNameFromRequest(request, index);
     const inputMemberIdentities =
       args.prepared.unit?.memberIdentities?.length > 0
         ? [...args.prepared.unit.memberIdentities]
@@ -871,7 +732,7 @@ export function runWorkflowExecutionSeam(
     const engine = String(
       args.prepared.executionContext.providerOptions?.engine || "",
     ).trim();
-    const jobId = queue.enqueue({
+    const enqueueArgs = {
       workflowId: args.prepared.workflow.manifest.id,
       request,
       meta: {
@@ -883,7 +744,6 @@ export function runWorkflowExecutionSeam(
         inputUnitLabel,
         inputMemberIdentities,
         inputMemberCount,
-        targetParentID: resolveTargetParentIDFromRequest(request) ?? undefined,
         providerId: args.prepared.executionContext.providerId,
         providerOptions: args.prepared.executionContext.providerOptions,
         executionMode: resolveSkillRunnerExecutionModeFromRequest(
@@ -901,7 +761,8 @@ export function runWorkflowExecutionSeam(
         submissionId: args.submissionLineage?.submissionId,
         submissionUnitId: args.submissionLineage?.submissionUnitId,
       },
-    });
+    };
+    const jobId = queue.enqueue(enqueueArgs);
     resolved.appendRuntimeLog({
       level: "info",
       scope: "job",
@@ -915,26 +776,8 @@ export function runWorkflowExecutionSeam(
         taskName,
       },
     });
-    if (
-      args.prepared.executionContext.requestKind === "skillrunner.job.v1" &&
-      args.prepared.executionContext.backend.type === DEFAULT_BACKEND_TYPE
-    ) {
-      createSkillRunnerRun({
-        backendId: args.prepared.executionContext.backend.id,
-        workflowId: args.prepared.workflow.manifest.id,
-        workflowRunId: runId,
-        submissionId: args.submissionLineage?.submissionId,
-        submissionUnitId: args.submissionLineage?.submissionUnitId,
-        jobId,
-        taskName,
-        skillId: skillId || undefined,
-        requestPayload: buildSkillRunnerRunRecordRequestPayload({
-          request,
-          providerOptions: args.prepared.executionContext.providerOptions,
-        }),
-        fetchType: resolveSkillRunnerFetchTypeFromRequest(request),
-        executionMode: executionModeFromRequest(request),
-      });
+    if (isSingleSkillRunner) {
+      initializeSingleSkillRunnerRun({ ...enqueueArgs, id: jobId });
     }
     return jobId;
   });
@@ -974,9 +817,9 @@ export function runWorkflowExecutionSeam(
     queue,
     jobIds,
     runId,
-    requestKind: args.prepared.executionContext.requestKind,
-    backendType: args.prepared.executionContext.backend.type,
     idlePromise,
+    submissionLineage: args.submissionLineage,
+    resolveTerminal: resolved.resolveWorkflowJobTerminalResolution,
   });
 
   return {
@@ -992,5 +835,7 @@ export function runWorkflowExecutionSeam(
       (args.prepared.preflight?.shortCircuitApplies.length || 0),
     idlePromise,
     terminalPromise,
+    runtime: args.prepared.runtime,
+    executionOptions: args.prepared.executionOptions,
   };
 }

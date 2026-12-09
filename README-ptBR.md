@@ -10,7 +10,7 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
@@ -92,7 +92,7 @@ Por trás de tudo isso estão três subsistemas que trabalham em conjunto: um **
 - Se usar o backend ACP: é necessário ter instalada localmente a ferramenta CLI do agente correspondente (também funciona com `npx` para instalação automática)
 - Se usar o backend Skill-Runner: é necessário ter implantada uma instância do [Skill-Runner](https://github.com/leike0813/Skill-Runner)
 
-> **Sobre as versões do Zotero**: Este plugin oferece suporte ao Zotero 7, 9 e 10.
+> **Sobre as versões do Zotero**: Este plugin oferece suporte ao Zotero 7, 9 e 10. No Windows e no Linux, as versões representativas 7.0.32, 9.0.6 e 10.0.1 são testadas. Para o Zotero 10 no macOS, a evidência atual é um smoke test formal do XPI não bloqueante; isso não representa cobertura de todas as versões de correção anteriores.
 
 ### Tipos de backend
 
@@ -595,12 +595,12 @@ npm run build        # Compilação para produção
 
 | Documento | Descrição |
 |-----------|-----------|
-| [Fluxo de arquitetura](doc/architecture-flow.md) | Visão geral do pipeline de execução (com diagrama de fluxo Mermaid) |
-| [Guia de desenvolvimento](doc/dev_guide.md) | Componentes principais, modelo de configuração, cadeia de execução |
-| [Componentes de fluxos de trabalho](doc/components/workflows.md) | Esquema do manifesto, hooks, filtragem de entrada, semântica de execução |
-| [Componentes de Provider](doc/components/providers.md) | Sistema de contrato de Provider, tipos de solicitação |
-| [Estratégia de testes](doc/testing-framework.md) | Ambientes de execução duplos, modos lite/full, barreiras de CI |
-| [Camada Synthesis](doc/synthesis-layer/README.md) | Design interno do grafo de conhecimento, grafo de citações e base de conhecimento conceitual |
+| [Fluxo de arquitetura](docs/architecture-flow.md) | Visão geral do pipeline de execução (com diagrama de fluxo Mermaid) |
+| [Guia de desenvolvimento](docs/dev_guide.md) | Componentes principais, modelo de configuração, cadeia de execução |
+| [Componentes de fluxos de trabalho](docs/components/workflows.md) | Esquema do manifesto, hooks, filtragem de entrada, semântica de execução |
+| [Componentes de Provider](docs/components/providers.md) | Sistema de contrato de Provider, tipos de solicitação |
+| [Estratégia de testes](docs/testing-framework.md) | Ambientes de execução duplos, modos lite/full, barreiras de CI |
+| [Camada Synthesis](docs/synthesis-layer/README.md) | Design interno do grafo de conhecimento, grafo de citações e base de conhecimento conceitual |
 
 </details>
 

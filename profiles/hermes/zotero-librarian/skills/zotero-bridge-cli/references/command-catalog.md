@@ -81,12 +81,8 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge bridge profile diagnose` | Diagnose Zotero Bridge connection-profile readiness | [Open card](commands/bridge/profile/diagnose.md) |
 | `zotero-bridge bridge profile inspect` | Inspect the redacted Zotero Bridge connection profile | [Open card](commands/bridge/profile/inspect.md) |
 | `zotero-bridge bridge status` | Check Zotero Bridge service health without authentication | [Open card](commands/bridge/status.md) |
-| `zotero-bridge context collection open` | Open one Zotero collection | [Open card](commands/context/collection/open.md) |
 | `zotero-bridge context current` | Read current Zotero UI context | [Open card](commands/context/current.md) |
-| `zotero-bridge context item open` | Open one Zotero item | [Open card](commands/context/item/open.md) |
-| `zotero-bridge context note open` | Open one Zotero note | [Open card](commands/context/note/open.md) |
-| `zotero-bridge context selection get` | Read selected Zotero item summaries | [Open card](commands/context/selection/get.md) |
-| `zotero-bridge context selection open` | Open one or more Zotero items as the active selection | [Open card](commands/context/selection/open.md) |
+| `zotero-bridge context selection get` | Read one exact page of selected Zotero items | [Open card](commands/context/selection/get.md) |
 | `zotero-bridge surface describe` | Describe one canonical command | [Open card](commands/surface/describe.md) |
 | `zotero-bridge surface identity` | Print exact CLI build and command-catalog identity | [Open card](commands/surface/identity.md) |
 | `zotero-bridge surface search` | Search canonical commands by task intent | [Open card](commands/surface/search.md) |
@@ -118,6 +114,7 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge library item get` | Get detailed metadata for one Zotero item | [Open card](commands/library/item/get.md) |
 | `zotero-bridge library item notes` | List child notes for one Zotero item | [Open card](commands/library/item/notes.md) |
 | `zotero-bridge library item search` | Search Zotero library items | [Open card](commands/library/item/search.md) |
+| `zotero-bridge library items export-research-bundle` | Export one or more papers as a research bundle | [Open card](commands/library/items/export-research-bundle.md) |
 | `zotero-bridge library items list` | List compact Zotero library item summaries | [Open card](commands/library/items/list.md) |
 | `zotero-bridge library note get` | Read one Zotero note body chunk | [Open card](commands/library/note/get.md) |
 | `zotero-bridge library note payload` | Read one embedded workflow payload from a Zotero note | [Open card](commands/library/note/payload.md) |
@@ -126,7 +123,67 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge library readiness missing-analysis` | List Zotero items missing literature-analysis generated artifacts | [Open card](commands/library/readiness/missing-analysis.md) |
 | `zotero-bridge library readiness missing-markdown` | List Zotero items missing same-stem source Markdown | [Open card](commands/library/readiness/missing-markdown.md) |
 | `zotero-bridge library readiness missing-pdf` | List Zotero items missing a PDF attachment | [Open card](commands/library/readiness/missing-pdf.md) |
-| `zotero-bridge library snapshot` | Sync a Zotero library metadata snapshot page | [Open card](commands/library/snapshot.md) |
+| `zotero-bridge library saved-searches list` | List a source-bounded Saved Search page | [Open card](commands/library/saved-searches/list.md) |
+| `zotero-bridge library snapshot` | Read a fixed Zotero full-library snapshot page | [Open card](commands/library/snapshot.md) |
+
+Selection check:
+
+- Match the user's requested outcome, object type, freshness, and state-change boundary to this family.
+- If several commands remain plausible, use `zotero-bridge surface search --intent <plain-language intent>` to narrow the candidates.
+- Confirm the selected command with `zotero-bridge surface describe '<canonical command>'` before constructing the invocation.
+- Read the linked detailed reference before execution; the compact index is not an argv or approval contract.
+
+## Navigate the Zotero user interface
+
+Use this family for explicit UI navigation while preserving portable references and the captured Zotero window boundary.
+
+Natural-language cues:
+
+- focus Zotero, select a library view, collection, or saved search.
+- reveal or open a known item in the Zotero interface.
+- open an exact page, annotation, or EPUB location in Reader.
+
+Select one command below, then read its linked command card. Each card contains the exact argv, schemas, examples, effects, approval, handles, and recovery contract.
+
+| Canonical command | Purpose | Command card |
+| --- | --- | --- |
+| `zotero-bridge navigation focus-zotero` | navigation focus-zotero | [Open card](commands/navigation/focus-zotero.md) |
+| `zotero-bridge navigation open-item` | navigation open-item | [Open card](commands/navigation/open-item.md) |
+| `zotero-bridge navigation open-reader-location` | navigation open-reader-location | [Open card](commands/navigation/open-reader-location.md) |
+| `zotero-bridge navigation reveal-items` | navigation reveal-items | [Open card](commands/navigation/reveal-items.md) |
+| `zotero-bridge navigation select-collection` | navigation select-collection | [Open card](commands/navigation/select-collection.md) |
+| `zotero-bridge navigation select-library-view` | navigation select-library-view | [Open card](commands/navigation/select-library-view.md) |
+| `zotero-bridge navigation select-saved-search` | navigation select-saved-search | [Open card](commands/navigation/select-saved-search.md) |
+
+Selection check:
+
+- Match the user's requested outcome, object type, freshness, and state-change boundary to this family.
+- If several commands remain plausible, use `zotero-bridge surface search --intent <plain-language intent>` to narrow the candidates.
+- Confirm the selected command with `zotero-bridge surface describe '<canonical command>'` before constructing the invocation.
+- Read the linked detailed reference before execution; the compact index is not an argv or approval contract.
+
+## Acquire authorized full text in Zotero
+
+Use this family within a live authorized task to observe native pages, wait for local institution authentication, and obtain attachment-ingress-only PDF handles.
+
+Natural-language cues:
+
+- institution login, CARSI, or an authorized paper download.
+- observe a task page, poll or cancel a download, or release its session.
+
+Select one command below, then read its linked command card. Each card contains the exact argv, schemas, examples, effects, approval, handles, and recovery contract.
+
+| Canonical command | Purpose | Command card |
+| --- | --- | --- |
+| `zotero-bridge acquisition activate` | acquisition activate | [Open card](commands/acquisition/activate.md) |
+| `zotero-bridge acquisition cancel-download` | acquisition cancel-download | [Open card](commands/acquisition/cancel-download.md) |
+| `zotero-bridge acquisition download` | acquisition download | [Open card](commands/acquisition/download.md) |
+| `zotero-bridge acquisition get-download` | acquisition get-download | [Open card](commands/acquisition/get-download.md) |
+| `zotero-bridge acquisition navigate` | acquisition navigate | [Open card](commands/acquisition/navigate.md) |
+| `zotero-bridge acquisition observe` | acquisition observe | [Open card](commands/acquisition/observe.md) |
+| `zotero-bridge acquisition open` | acquisition open | [Open card](commands/acquisition/open.md) |
+| `zotero-bridge acquisition profiles` | acquisition profiles | [Open card](commands/acquisition/profiles.md) |
+| `zotero-bridge acquisition release` | acquisition release | [Open card](commands/acquisition/release.md) |
 
 Selection check:
 
@@ -149,17 +206,16 @@ Select one command below, then read its linked command card. Each card contains 
 
 | Canonical command | Purpose | Command card |
 | --- | --- | --- |
-| `zotero-bridge mutation apply` | Apply a Zotero mutation | [Open card](commands/mutation/apply.md) |
 | `zotero-bridge mutation collection add-items` | Add Zotero items to a collection | [Open card](commands/mutation/collection/add-items.md) |
 | `zotero-bridge mutation collection create` | Create a Zotero collection | [Open card](commands/mutation/collection/create.md) |
 | `zotero-bridge mutation collection remove-items` | Remove Zotero items from a collection | [Open card](commands/mutation/collection/remove-items.md) |
+| `zotero-bridge mutation get-operation` | Read canonical mutation evidence | [Open card](commands/mutation/get-operation.md) |
 | `zotero-bridge mutation item attach-file` | Attach a file uploaded through Zotero Bridge to a Zotero item | [Open card](commands/mutation/item/attach-file.md) |
 | `zotero-bridge mutation item update` | Update Zotero item fields | [Open card](commands/mutation/item/update.md) |
 | `zotero-bridge mutation literature-ingest` | Ingest searched literature into Zotero | [Open card](commands/mutation/literature-ingest.md) |
 | `zotero-bridge mutation note create` | Create a child note under one Zotero item | [Open card](commands/mutation/note/create.md) |
 | `zotero-bridge mutation note update` | Update one Zotero note | [Open card](commands/mutation/note/update.md) |
 | `zotero-bridge mutation note upsert-payload` | Upsert one embedded note payload | [Open card](commands/mutation/note/upsert-payload.md) |
-| `zotero-bridge mutation preview` | Preview a Zotero mutation | [Open card](commands/mutation/preview.md) |
 | `zotero-bridge mutation tag add` | Add tags to Zotero items | [Open card](commands/mutation/tag/add.md) |
 | `zotero-bridge mutation tag remove` | Remove tags from Zotero items | [Open card](commands/mutation/tag/remove.md) |
 
@@ -220,10 +276,12 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge workflow agent-renew` | Renew an unconsumed agent-run lease | [Open card](commands/workflow/agent-renew.md) |
 | `zotero-bridge workflow agent-result validate` | Validate a local agent result directory against an output contract | [Open card](commands/workflow/agent-result/validate.md) |
 | `zotero-bridge workflow agent-run` | Prepare a self-owned agent workflow handoff bundle | [Open card](commands/workflow/agent-run.md) |
+| `zotero-bridge workflow defaults` | Show the saved workflow provider profile candidate | [Open card](commands/workflow/defaults.md) |
 | `zotero-bridge workflow describe` | Describe workflow selection and workflow options | [Open card](commands/workflow/describe.md) |
 | `zotero-bridge workflow list` | List loaded workflows | [Open card](commands/workflow/list.md) |
 | `zotero-bridge workflow profile describe` | Describe the provider profile contract for one backend | [Open card](commands/workflow/profile/describe.md) |
 | `zotero-bridge workflow profile list` | List configured backend provider profiles | [Open card](commands/workflow/profile/list.md) |
+| `zotero-bridge workflow profile refresh` | Refresh an ACP backend provider catalog | [Open card](commands/workflow/profile/refresh.md) |
 | `zotero-bridge workflow profile validate` | Validate and normalize one backend provider profile | [Open card](commands/workflow/profile/validate.md) |
 | `zotero-bridge workflow queue cancel` | Cancel one still-pending Zotero-managed workflow queue unit | [Open card](commands/workflow/queue/cancel.md) |
 | `zotero-bridge workflow queue list` | List pending Zotero-managed workflow queue units | [Open card](commands/workflow/queue/list.md) |
@@ -299,6 +357,9 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge synthesis cache refresh-reference-sidecar` | Start a reference-sidecar refresh | [Open card](commands/synthesis/cache/refresh-reference-sidecar.md) |
 | `zotero-bridge synthesis cache status` | Read Synthesis cache maintenance status | [Open card](commands/synthesis/cache/status.md) |
 | `zotero-bridge synthesis concept query` | Query Synthesis Concept KB candidates | [Open card](commands/synthesis/concept/query.md) |
+| `zotero-bridge synthesis evidence context` | Read neighbouring fragments of one verified semantic evidence hit | [Open card](commands/synthesis/evidence/context.md) |
+| `zotero-bridge synthesis evidence search` | Search metadata, full-text, and analysis evidence | [Open card](commands/synthesis/evidence/search.md) |
+| `zotero-bridge synthesis evidence semantic-search` | Search the published vector index for citable semantic evidence | [Open card](commands/synthesis/evidence/semantic-search.md) |
 | `zotero-bridge synthesis graph get-layout` | Read persisted citation graph layout coordinates | [Open card](commands/synthesis/graph/get-layout.md) |
 | `zotero-bridge synthesis graph get-metrics` | Read citation graph metrics for selected papers | [Open card](commands/synthesis/graph/get-metrics.md) |
 | `zotero-bridge synthesis graph get-slice` | Read a Synthesis citation graph slice | [Open card](commands/synthesis/graph/get-slice.md) |
@@ -314,11 +375,14 @@ Select one command below, then read its linked command card. Each card contains 
 | `zotero-bridge synthesis insight attention-queue` | Read aggregate graph/artifact/reference attention items | [Open card](commands/synthesis/insight/attention-queue.md) |
 | `zotero-bridge synthesis resolver resolve` | Resolve a topic resolver into a paper set | [Open card](commands/synthesis/resolver/resolve.md) |
 | `zotero-bridge synthesis schema get` | Read Synthesis Layer schema metadata | [Open card](commands/synthesis/schema/get.md) |
+| `zotero-bridge synthesis topic export-research-bundle` | Export one or more Topic research bundles | [Open card](commands/synthesis/topic/export-research-bundle.md) |
 | `zotero-bridge synthesis topic find-by-paper-ref` | Find active topic synthesis topics by paper_ref | [Open card](commands/synthesis/topic/find-by-paper-ref.md) |
 | `zotero-bridge synthesis topic get-context` | Read one topic synthesis context | [Open card](commands/synthesis/topic/get-context.md) |
+| `zotero-bridge synthesis topic get-planning-context` | Read the library-wide topic planning context | [Open card](commands/synthesis/topic/get-planning-context.md) |
 | `zotero-bridge synthesis topic get-report` | Read one topic synthesis report markdown body | [Open card](commands/synthesis/topic/get-report.md) |
 | `zotero-bridge synthesis topic get-review-input` | Read review workflow input from Synthesis | [Open card](commands/synthesis/topic/get-review-input.md) |
 | `zotero-bridge synthesis topic list` | List existing topic synthesis topics | [Open card](commands/synthesis/topic/list.md) |
+| `zotero-bridge synthesis topic search` | Search canonical topic content | [Open card](commands/synthesis/topic/search.md) |
 
 Selection check:
 
@@ -362,6 +426,30 @@ Selection check:
 - Confirm the selected command with `zotero-bridge surface describe '<canonical command>'` before constructing the invocation.
 - Read the linked detailed reference before execution; the compact index is not an argv or approval contract.
 
+
+## Library evidence retrieval
+
+Use `zotero-bridge surface describe 'synthesis evidence search'` to inspect the live input/output schema and bounds before constructing a request. `--query` takes the JSON request container, whose `query` property is the plain-text query; raw text is not accepted in that argument. The canonical target is `synthesis.search_evidence`; the command is read-only and requires no Zotero UI approval. Follow the returned descriptor for the current result envelope and continuation fields.
+
+For vector-only passage discovery, use `synthesis evidence semantic-search` with a JSON query. To read the original passage and its nearest neighbors, pass the complete returned `evidenceRef` unchanged inside the `--query` JSON object of `synthesis evidence context`. Both commands return `coverage.vector` as a string (`complete`, `limited`, or `unavailable`) and `issues` as an array of string codes. Read the requested row with `match: true` before quoting the passage. Start a fresh semantic search if the reference is stale. Mixed Library and Topic searches report vector coverage using an object with `status` and an optional `reason`.
+
+## Library item discovery
+
+Use `zotero-bridge surface describe 'library item search'` to inspect the current request, result, and cursor contract. This command serves relevance-ranked discovery across eligible Zotero item evidence; it does not replace deterministic list/filter reads for a requested inventory. Keep the required non-empty search text in the `query` property of the `--query` JSON container. The request accepts optional `libraryIds`, `itemRefs`, `collectionRef`, `tag`, `itemType`, and `sourceKinds`; supplied scope and filters intersect, so each additional constraint narrows the candidate set. An explicitly empty scope does not mean “all libraries.”
+
+The request defaults to `limit: 25` and `maxResults: 100`; `limit` may not exceed `maxResults`, `limit` is capped at 100, and `maxResults` at 500. Search text is bounded to 4096 UTF-16 code units. A page returns the canonical `results`, `status`, `method`, `coverage`, `issues`, `nextCursor`, `hasMore`, and `total` fields. `method` reports the execution that actually ran (`lexical`, `vector`, or `hybrid`), and `coverage` is `{ kind: "library", sources: { metadata, fulltext, analysis } }`, where every source carries its `status` and `sourcesScanned`, plus an optional `vector` object reporting how far the semantic pass got. Read coverage and issues before treating the result as complete: `limited` or unavailable source coverage bounds what a positive or negative answer can establish. Each entry of `results` is one `{ item, matches }` pair: `item` is the regular item summary and `matches` holds that item's matching source evidence, each entry carrying `source`, `sourceVersion`, `location`, `matchedTerms`, and `phraseMatch`. Use those matches as discovery evidence and read the live item or delivered source bytes before making claims that require more detail.
+
+Continue by placing the returned opaque `nextCursor` unchanged in the same `--query` JSON container while keeping the original query, scope, source kinds, and bounds. Do not synthesize, decode, or repair a cursor. If the service returns a stale or basis-mismatch cursor error, preserve that structured error and do not retry it or silently rerun the search; begin a new search only when a fresh query is intended. Use `library items list` with its own filter contract when the requested outcome is a deterministic inventory, and complete its independent cursor sequence before claiming an exhaustive boundary.
+
+## Topic discovery
+
+Use `zotero-bridge surface describe 'synthesis topic search'` to inspect the current request, result, and cursor contract before constructing a request. This command finds Topics by the text inside their canonical structured content; it does not replace `synthesis topic list` for a known inventory and it does not replace `synthesis topic get-context` for reading a chosen Topic. Keep the required non-empty search text in the `query` property of the `--query` JSON container. The request accepts an optional `sections` list holding canonical Topic section names such as `summary`, `claims`, or `comparison_matrix`; an unknown section name is rejected before the search runs, and an omitted list searches every canonical section. The canonical target is `topics.search`; the command is read-only and requires no Zotero UI approval.
+
+The request defaults to `limit: 25` and `maxResults: 100`; `limit` may not exceed `maxResults`, `limit` is capped at 100, and `maxResults` at 500. Search text is bounded to 4096 UTF-16 code units. A page returns the canonical `results`, `status`, `method`, `coverage`, `issues`, `nextCursor`, `hasMore`, and `total` fields. `method` reports the execution that actually ran: `lexical` when the round stayed on lexical matching, `vector` when every match came from the semantic pass, and `hybrid` when lexical and semantic candidates were fused. `coverage` reports each canonical section and may carry an optional `vector` object `{ status, reason? }` that describes the semantic pass for the whole round. Each result is one Topic carrying its `topicId`, the `matchedSections` that matched, and concise `matchReasons`, where `query_terms` marks lexical term coverage, `exact_phrase` a normalized phrase match, and `semantic` a match contributed by the vector pass; there is no relevance score and no local path in the response. Treat `matchedSections` as discovery evidence about where the text was found, not as proof about a Topic's conclusions. Read `coverage.vector` and `matchReasons` together but keep them apart: `coverage.vector` is one object for the round that says whether the semantic pass ran and how completely, while the dedicated `semantic` reason on a single result says that this Topic was admitted or re-joined by that pass. A round can therefore report complete vector coverage while only some of its results carry `semantic`, and a round that fell back to lexical work can report `coverage.vector.status` `unavailable` with a bounded `reason` while every result still carries only `query_terms` or `exact_phrase`. Read coverage and issues before treating the result as complete: `limited` or a `null` `total` identifies an incomplete scan or a capped result set, so the response does not establish the complete matching inventory. After choosing a Topic, read it through `synthesis topic get-context` before making claims that require more detail than the search result carries.
+
+Continue by placing the returned opaque `nextCursor` unchanged in the same `--query` JSON container while keeping the original query, sections, and per-round `maxResults` bound. Do not synthesize, decode, or repair a cursor. A search round is bound to every canonical Topic it scanned, including non-matches: adding, removing, or changing a Topic rejects continuation with a typed stale-cursor error; expiry, eviction, or process restart rejects it with an expired-cursor error. A round without a complete verified candidate basis cannot issue a cursor. Preserve that structured error, do not retry it, and do not silently rerun the search with the rejected cursor; begin a new search only when a fresh query is intended. Use `synthesis topic list` with its own paging contract when the requested outcome is the complete Topic inventory, and complete its independent cursor sequence before claiming an exhaustive boundary.
+
+`coverage.vector` and `issues` describe the work beyond the section coverage. `coverage.vector.status` is `complete`, `limited`, or `unavailable`, and its optional `reason` is a bounded token such as `embedding_disabled` or `source_verification_timeout`. These fields describe the semantic work for the whole round. `issues[].code` uses the shared closed vocabulary with `sourceKind: null` and an `affectedCount`, and reports what limited the round. Read coverage and issues before using per-result `matchReasons` to explain why a Topic appeared.
 
 ## Completion check
 

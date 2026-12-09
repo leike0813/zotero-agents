@@ -95,3 +95,45 @@ The same user-visible workflow lifecycle transition SHALL produce at most one vi
 - **WHEN** two owners emit short notifications for the same display group inside the suppression window
 - **THEN** only one visible toast SHALL be shown
 - **AND** suppressed duplicate events SHALL remain marked in the Hub for diagnostics.
+
+### Requirement: Workflow callable toasts SHALL be validated and caller-scoped
+The workflow notification adapter SHALL accept only non-empty text of at most 4,096 UTF-16 code units and the closed toast types `default`, `success`, and `error`, defaulting to `default`. Delivery SHALL be fire-and-forget through the existing notification owner, MUST NOT return a UI handle, and MUST limit one caller scope to five simultaneously visible callable toasts without evicting another caller's toast.
+
+#### Scenario: Workflow emits a valid toast
+- **WHEN** an interactive workflow submits a valid toast request
+- **THEN** the notification owner displays it without blocking execution or returning a native handle
+- **AND** existing Notification Hub observability remains intact
+
+#### Scenario: Caller exceeds its visible limit
+- **WHEN** one workflow caller already owns five visible callable toasts
+- **THEN** another callable toast from that scope fails with `resource_limited`
+- **AND** no toast belonging to another caller is replaced
+
+#### Scenario: Non-interactive workflow emits a toast
+- **WHEN** a callable toast is requested through a non-interactive adapter
+- **THEN** visible delivery fails with `interaction_required`
+- **AND** the diagnostic is recorded through logging without creating local UI
+
+### Requirement: Progress toast controllers SHALL belong to their caller scope
+
+Progress toasts SHALL accept non-empty text up to 4,096 UTF-16 code units and optional finite progress from 0 to 100. Updates SHALL reuse the same window and coalesce within 100 ms. Callable toast limits SHALL apply without evicting another caller's notification. Progress observations SHALL NOT produce a new Notification Hub event for every update.
+
+#### Scenario: Workflow updates a long operation
+- **WHEN** a workflow repeatedly updates its progress controller
+- **THEN** one window displays the latest text and actual progress.
+
+#### Scenario: Caller reaches its notification limit
+- **WHEN** another progress toast would exceed the caller's five visible callable notifications
+- **THEN** creation fails with `resource_limited` without closing another caller's window.
+
+### Requirement: Dismissing progress SHALL not cancel execution
+
+Dismissal, explicit close, scope disposal, window teardown and plugin shutdown SHALL release owned windows, timers and references idempotently. Later updates SHALL not reopen a dismissed window. Completion and failure feedback SHALL remain owned by workflow settlement.
+
+#### Scenario: User dismisses a progress toast
+- **WHEN** the user closes the progress notification
+- **THEN** workflow execution continues and later updates do not recreate the window.
+
+#### Scenario: Scope ends exceptionally
+- **WHEN** the owning hook throws or its scope is disposed
+- **THEN** all its progress controllers close without affecting another scope.

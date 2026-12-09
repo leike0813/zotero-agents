@@ -2,10 +2,10 @@
 
 ## Propósito
 
-Mantener un diálogo multifase con la IA para comprender en profundidad el contenido de la literatura. Admite preguntas libres basadas en el contexto de la literatura y genera automáticamente notas de estudio estructuradas al finalizar la conversación.
+Haz preguntas sobre el artículo y pide una nota de estudio sobre los puntos que quieras repasar.
 
-:::tip No hay que preocuparse por las alucinaciones
-Las respuestas de la IA deben pasar por una **puerta de verificación**. Las respuestas con incertidumbre se marcan explícitamente, para que puedas discutir con confianza los detalles del artículo con la IA.
+:::tip Revisa la evidencia
+Las respuestas se contrastan con evidencia de las fuentes. Las citas y marcas de incertidumbre te permiten revisar la base y decidir en qué apoyarte.
 :::
 
 ## Casos de uso
@@ -21,20 +21,21 @@ Las respuestas de la IA deben pasar por una **puerta de verificación**. Las res
 | Unidad de entrada | Adjunto |
 | Tipos aceptados | `text/markdown`, `text/x-markdown`, `text/plain`, `application/pdf` |
 | Límite por elemento padre | Como máximo 1 adjunto |
+| Selección de fuente | Si se seleccionan juntos un elemento principal y sus adjuntos, el elemento principal tiene prioridad. Se prefiere Markdown frente a PDF. Los archivos se ordenan por el `createdAt` más antiguo y luego por un nombre de archivo estable; se prefiere el Markdown cuyo nombre base coincide con el del PDF más antiguo antes de otros Markdown. Se procesa una única fuente por elemento principal. |
 
 ### Métodos de activación
 
-- Seleccionar directamente un adjunto PDF o Markdown
-- Seleccionar el elemento padre, y el complemento expandirá automáticamente su primer adjunto elegible
+- Seleccionar directamente un adjunto PDF o Markdown cuando importe la fuente exacta
+- Seleccionar el elemento principal para aplicar la selección determinista descrita arriba; se procesa una única fuente por elemento principal
 
 ## Flujo de ejecución
 
 ```
 1. Construir solicitud
-   └── Subir archivo fuente a Skill-Runner
+   └── Subir archivo fuente al backend Skill-Runner o ACP seleccionado
        └── Invocar skill_id: "literature-explainer"
 
-2. Procesamiento en Skill-Runner
+2. Procesamiento en el backend
    └── Iniciar modo interactivo
        └── Abrir panel de chat del Panel de control
 
@@ -43,8 +44,7 @@ Las respuestas de la IA deben pasar por una **puerta de verificación**. Las res
        └── Enviar mensajes, ver respuestas
 
 4. Finalizar conversación
-   └── El usuario cierra o cancela manualmente
-       └── Generar resultados de la conversación
+   └── Indica al agente cuándo quieres terminar la conversación.
 ```
 
 ### Flujo de interacción
@@ -52,8 +52,8 @@ Las respuestas de la IA deben pasar por una **puerta de verificación**. Las res
 1. Después de que el flujo de trabajo se inicia, el Panel de control de tareas abre automáticamente el panel de chat
 2. Escribir preguntas o instrucciones en la entrada del chat
 3. Las respuestas de la IA se muestran en tiempo real en el panel
-4. La conversación puede continuar hasta que el usuario decida finalizarla
-5. Cerrar el panel activa el procesamiento de resultados
+4. Si quieres conservar una nota de estudio, pídela en el chat.
+5. Indica al agente cuándo quieres terminar la conversación.
 
 ## Duración estimada
 
@@ -65,11 +65,10 @@ Depende del número de turnos de conversación. La carga de literatura y la inic
 
 ## Resultados
 
-Una vez completada la ejecución, se crea **1 nota de estudio (nota de conversación)** bajo el elemento padre:
+Si la ejecución devuelve una nota de estudio, Zotero la guarda como nota nueva bajo el elemento principal.
 
 - Tipo: `data-zs-note-kind="conversation"`
 - Contenido: Historial de preguntas y respuestas (formato HTML), que se puede conservar como notas de estudio
-- Estrategia de actualización: Cada ejecución crea una nueva nota de conversación (en lugar de sobrescribir)
 
 ![Nota de estudio de Literature Explainer](/img/docs/workflows/literature-explainer_note.png)
 
@@ -83,9 +82,8 @@ Valores disponibles: `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`, `fr-FR`, `es-E
 
 ## Dependencias
 
-- **Backend**: Servicio Skill-Runner
-- **Configuración del backend**: Configurar un backend de tipo Skill-Runner en el gestor de backends
-- **Habilidad**: La habilidad `literature-explainer` debe estar desplegada en el Skill-Runner
+- **Backend**: Skill-Runner o ACP; selecciona uno en los ajustes de ejecución del flujo
+- **Habilidad**: La habilidad `literature-explainer` debe estar disponible para el backend seleccionado
 
 ## Flujos de trabajo relacionados
 

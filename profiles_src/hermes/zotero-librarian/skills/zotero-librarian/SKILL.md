@@ -71,6 +71,10 @@ When the user asks for recurring behavior:
 
 ## Workflow
 
+An institution-authorized full-text request is a finite acquisition task routed through the bundled Generic acquisition Skill. Resident cache freshness, a watched run, a scheduled read-only pass, and a saved institution session do not supply its task grant. Keep the original active workflow as the owner of authentication interaction and acquisition receipts; do not open a resident browser session or create a replacement workflow to continue an ended login wait.
+
+When observing that workflow, distinguish metadata success, acquisition waiting or failure, and canonical attachment completion in the resident report. Carry successful live item refs alongside failed or unattempted work. A notification that a download is ready is insufficient evidence of an attached PDF. After workflow cancellation or Zotero restart, use durable operation and live item evidence to describe what survived; obtain current task authority before requesting additional acquisition.
+
 1. Classify the request as a finite research task or a resident operation: index, workflow catalog, watched run, notification, maintenance analysis, Synthesis attention, or scheduled pass. Interactive workflow submission is a finite task routed through Generic and CLI even when resident discovery evidence helps select it.
 2. For finite query, acquisition, analysis, synthesis, curation, or self-owned workflow execution, invoke the matching bundled Generic Skill. Add resident freshness evidence only; do not restate its task policy.
 3. For resident work, read the matching comprehensive reference and run one subcommand of `scripts/zotero_librarian_service.py`. Each invocation performs one bounded pass and exits.
@@ -78,6 +82,8 @@ When the user asks for recurring behavior:
 5. For an interactive Zotero-managed workflow, use Generic and CLI to inspect the live workflow contract, resolve and validate the exact selection, keep workflow options separate from provider-profile validation, and present the reviewed submission scope plus its bounded concurrency before requesting current operator authorization.
 6. Submit once through the CLI join point and branch on the returned admission contract. For direct admission, preserve the real `workflowRunId`. For host-queue admission, preserve `submissionId`, inspect its immutable unit projection, use `workflow queue list` only for active queue observation, use `workflow queue cancel <queueId>` only for a pending unit, and correlate admitted tasks with `run list --submission`.
 7. Return `zotero-librarian.operation-receipt.v1` plus the live evidence needed to support the user-facing conclusion. Follow failed-receipt recovery without replaying submissions or writes.
+
+For `index refresh`, let the service own the entire snapshot session and database boundary. It writes each accepted page into a non-authoritative staging generation, validates the terminal snapshot completion evidence against that exact snapshot, and promotes the generation atomically. Until promotion succeeds, searches and item reads continue to use the prior current generation. An interrupted, expired, mismatched, resource-limited, or restarted snapshot returns failure without absent-row deletion; start a new full refresh rather than resuming or reconstructing the old session.
 
 ## Resident routing
 
@@ -129,6 +135,7 @@ Zotero's native queue is the sole owner of pending units. A pending unit may be 
 - Do not infer a Product, artifact, item change, or successful maintenance outcome from terminal workflow state.
 - Do not automatically remediate duplicate, hygiene, readiness, workflow-status, or attention candidates.
 - Do not modify `state.sqlite` with ad-hoc SQL or another helper, and do not replace usable state with an incomplete refresh.
+- Do not treat staged rows, an active snapshot page, local counters, or a prior completion receipt as promotion evidence. Only the current refresh's matching Host-issued terminal evidence permits the service to promote a generation and remove rows absent from that complete snapshot; a complete empty snapshot may promote an empty current generation.
 - Do not persist or hand-edit workflow submission payloads, create a resident pending-unit queue, reserve native units, or maintain a replay journal. Live workflow validation and the native submission projection are the workflow-control facts.
 - A reviewed selection/options/provider/concurrency scope is input evidence, not a stored approval token. Every submit invocation requires current authority.
 - A queued submission or admitted unit with an uncertain response may already have changed remote state. Inspect the original `submissionId` and submission-filtered tasks before another submission.
@@ -199,7 +206,7 @@ For a handoff to Generic, include stable refs, freshness, resident receipt, and 
 
 On failure, preserve the operation name, receipt error, current submission/queue/run/event handles, and last usable local state. Re-query the affected live resource before retrying any service-backed action. Rebuild a damaged cache through the service, never by partial SQL repair. For an uncertain direct workflow submission, inspect current/recent workflow runs before another call. For an uncertain native queued submission, inspect the original `submissionId`, its immutable units, and submission-filtered tasks before any new submission. A local state failure never authorizes a Zotero mutation.
 
-If workflow selection or options validation fails, do not repair normalized payloads by assumption; re-read current live context and validate again. If the workflow contract changes, stop and return to Generic with the changed requirements. If a native unit becomes uncertain, preserve its `submissionId`, `queueId`, ordinal, source refs, and exposed task identity, then reconcile the submission and live run state before any new work.
+If workflow selection or options validation fails, preserve the reviewed refs and report the failure; obtain an explicit corrected scope through Generic before validating another invocation. A selection basis failure ends that acquisition, and an incomplete stored ref remains non-executable; neither failure authorizes replacing the input from the active pane. If the workflow contract changes, stop and return to Generic with the changed requirements. If a native unit becomes uncertain, preserve its `submissionId`, `queueId`, ordinal, source refs, and exposed task identity, then reconcile the submission and live run state before any new work.
 
 If unexpected resident state prevents safe supervision, preserve the state database and continue read-only operations where safe. Resident state is never a prerequisite for native queue admission and must not be deleted or rewritten to force a submit path open.
 
@@ -212,3 +219,11 @@ The agent classifies work, delegates finite research tasks, judges live evidence
 - Read [resident operations](references/resident-operations.md) before index, workflow catalog, run, notification, library-question, or scheduled work.
 - Read [automation policy](references/automation-policy.md) before workflow mode choice, native queue submission, concurrency, maintenance proposals, acknowledgement, or any authority boundary.
 - Read [state and recovery](references/state-and-recovery.md) before judging freshness, repairing local state, handling partial/failed receipts, uncertain outcomes, or changing profile configuration.
+
+### Connection-profile workspace routing
+
+- Do not calculate or manually pass a workspace path. Select a connection with service `--profile`, `ZOTERO_BRIDGE_PROFILE`, or the platform well-known profile; the resident service, cron, and CLI installer follow that selection together.
+- The well-known profile is the default workspace and owns the existing `$HERMES_HOME/zotero-librarian/state.sqlite`. An explicit profile is routed to its normalized-path `workspaces/<sha256>/` workspace.
+- Explicit profile workspaces never share SQLite rows, workflow catalog entries, watched runs, notifications, or local `.zotero-bridge/bin` installations. The identity excludes profile JSON contents, endpoint values, tokens, and other secrets.
+- Use `--db` only for a diagnostic path inside the active workspace. Treat `workspace_path_outside_profile`, profile path failures, unavailable roots, and connection failures as fail-closed errors; do not retry against a shared/default path.
+- A workspace cache is not Zotero's current authority. Preserve the existing approval, queue, receipt, live-state, and current-fact rules when a profile changes.

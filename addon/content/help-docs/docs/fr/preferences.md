@@ -98,9 +98,26 @@ Gérer tous les profils de backends :
 - Ajouter/modifier/supprimer des backends
 - Chaque backend peut être configuré avec : ID, URL de base, Bearer Token, délai d'attente
 
+## Vector Retrieval {#vector-retrieval}
+
+Cette section configure le service d'embeddings utilisé par **Recherche vectorielle** dans Synthesis. L'onglet **Recherche vectorielle** du Workbench et cette section des préférences enregistrent leurs paramètres via le même chemin géré par le Host.
+
+1. Dans **Connexions**, ajoutez une connexion ou sélectionnez une connexion existante, puis donnez-lui un nom descriptif. Cochez **Enable vector retrieval**.
+2. Choisissez **Protocol** : compatible OpenAI, Ollama, TEI, Cohere, Voyage ou Gemini.
+3. Saisissez **Service URL** et l'identifiant exact du **Model ID**. **Découvrir les modèles** peut repérer les modèles annoncés par le catalogue ; cette découverte est facultative et ses indications de dimension n'établissent pas la dimension réelle de sortie.
+4. Choisissez l'authentification : aucune, **Jeton Bearer** ou **En-tête personnalisé** avec le nom de l'en-tête. La clé d'API est stockée chiffrée.
+5. Dépliez **Advanced options** si nécessaire. Renseignez **Vector dimensions** uniquement pour les services qui exigent une taille de sortie explicite. Configurez **Query prefix**, **Document prefix** et les paramètres JSON `common` / `query` / `document` attendus par le modèle.
+6. Dépliez **Connexions principale et de secours** pour choisir une connexion principale et ajouter des connexions de secours dans l'ordre. Celles-ci sont filtrées selon leur identité d'encodage effective avant le routage.
+7. Sélectionnez **Item metadata**, **Attachment full text**, **Analysis content** et **Include topic sections**. Si vous décochez les trois cases de sources d'articles tout en gardant Topic sections, l'index ne contient que les sujets.
+8. Utilisez **Save** pour enregistrer hors ligne. Aucune requête réseau n'est envoyée et aucun travail d'indexation ne démarre. Utilisez **Enregistrer et tester** pour enregistrer le brouillon et lancer la sonde synthétique requête/document.
+
+Une sonde réussie enregistre les dimensions réelles ainsi que la configuration de requête et d'encodage testée. Une sonde échouée laisse la configuration enregistrée mais non vérifiée. Modifier le point d'accès ou l'identifiant invalide le test précédent. Modifier les préfixes ou d'autres options d'encodage effectives change l'identité de l'index et impose une reconstruction avant de pouvoir utiliser le nouvel encodage.
+
+Les étapes suivantes se déroulent dans **Synthesis Workbench → Recherche vectorielle**. Dépliez **Détails et maintenance de l’index** pour **Créer l'index**, **Mettre à jour l'index** ou **Reconstruire l'index**, puis utilisez **Recherche sémantique** ou consultez **Contenu de l’index**. La séquence complète de création, d'entretien et d'interrogation est décrite dans [Recherche vectorielle](#doc/synthesis%2Findex-and-citation#vector-search).
+
 ## Synchronisation WebDAV
 
-Solution de synchronisation multi-appareils pour le Synthesis Workbench, remplaçant Git Sync qui est obsolète. Voir [Synchronisation WebDAV](#doc/synthesis%2Fwebdav-sync) pour plus de détails.
+Synchronisation durable multi-appareils pour le Synthesis Workbench. Voir [Synchronisation WebDAV](#doc/synthesis%2Fwebdav-sync) pour plus de détails.
 
 | Paramètre | Type | Par défaut | Description |
 |-----------|------|------------|-------------|
@@ -112,7 +129,7 @@ Solution de synchronisation multi-appareils pour le Synthesis Workbench, rempla�
 | **Synchronisation automatique** | booléen | `false` | Déclencher automatiquement la synchronisation après chaque modification |
 | **Retry automatique** | booléen | `false` | Réessayer automatiquement en cas d'échec |
 
-Boutons d'action : Enregistrer les paramètres, Enregistrer l'identifiant, Tester la connexion.
+Boutons d'action : Enregistrer les paramètres, Enregistrer l'identifiant, Tester la connexion. Les choix en cas de conflit dépendent de l'état actuel de `allowedActions` côté serveur ; consultez la procédure de conflit sur la page [Synchronisation WebDAV](#doc/synthesis%2Fwebdav-sync#gestion-des-conflits).
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/preferences_WebDAV-sync.webp" alt="Page des paramètres de synchronisation WebDAV" title="Page des paramètres de synchronisation WebDAV" loading="lazy" /><figcaption>Page des paramètres de synchronisation WebDAV</figcaption></figure>
 
@@ -120,12 +137,12 @@ Boutons d'action : Enregistrer les paramètres, Enregistrer l'identifiant, Teste
 
 Affiche le répertoire racine de persistance, l'utilisation d'exécution et les diagnostics d'intégrité :
 
-- **Racine de persistance** : `<Zotero Data>/zotero-agents/data/`
-- **Stockage canonique Synthesis** : SQLite local + packages persistants
-- **Tailles des répertoires** : data/, cache/, logs/, tmp/, etc.
-- **Panneau de diagnostic** : Détecte les problèmes de système de fichiers (par exemple, les fichiers WAL non nettoyés)
+- **Racine de persistance** : `<Zotero Data>/zotero-agents/`
+- **Arbres d'état et de données** : signale l'état de la racine, de `data/`, `runtime/`, du cache, des journaux, du stockage temporaire et les problèmes d'intégrité
+- **Tailles des répertoires** : affiche l'utilisation actuelle de la racine de persistance et de ses zones de diagnostic
+- **Panneau de diagnostic** : détecte les problèmes du système de fichiers et de la base de données, notamment les fichiers WAL conservés et les erreurs d'intégrité
 
-Remarque : Le stockage canonique Synthesis et les bases de données d'état sont en lecture seule pour diagnostic et ne peuvent pas être nettoyés ici.
+Les bases de données d'état, dont `<Zotero Data>/zotero-agents/state/synthesis.db`, et les arbres `current` des sujets appliqués servent uniquement au diagnostic dans ce panneau et ne peuvent pas être nettoyés ici.
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/preferences_storage-and-persistence.webp" alt="Page de gestion des données d&#39;exécution et de la persistance" title="Page de gestion des données d&#39;exécution et de la persistance" loading="lazy" /><figcaption>Page de gestion des données d&#39;exécution et de la persistance</figcaption></figure>
 
@@ -151,6 +168,7 @@ Zotero → Paramètres → Zotero Agents
 │   └── Gestion des jetons
 ├── Backend local SkillRunner
 ├── Gestionnaire de backends
+├── Vector Retrieval
 ├── Synchronisation WebDAV
 ├── Données d'exécution
 └── Options générales

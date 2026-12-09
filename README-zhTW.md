@@ -10,7 +10,7 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
@@ -92,7 +92,7 @@ Zotero Agents 是 Zotero 文獻庫的**一站式 Agentic 工作台**——它不
 - 若使用 ACP 後端：本機已安裝對應的 Agent CLI 工具（`npx` 自動安裝亦可）
 - 若使用 Skill-Runner 後端：已部署 [Skill-Runner](https://github.com/leike0813/Skill-Runner) 執行個體
 
-> **關於 Zotero 版本**：本外掛支援 Zotero 7、9 和 10。
+> **關於 Zotero 版本**：本外掛支援 Zotero 7、9 和 10。Windows 與 Linux 固定驗證代表版本 7.0.32、9.0.6 和 10.0.1。macOS 上的 Zotero 10 目前只有非阻塞的正式 XPI smoke 證據，不代表涵蓋所有歷史 patch 版本。
 
 ### 後端類型
 
@@ -595,12 +595,12 @@ npm run build        # 生產建置
 
 | 文件 | 說明 |
 |------|------|
-| [架構流程](doc/architecture-flow.md) | 執行管線總覽（含 Mermaid 流程圖） |
-| [開發指南](doc/dev_guide.md) | 核心元件、設定模型、執行鏈路 |
-| [工作流程元件](doc/components/workflows.md) | Manifest schema、hooks、輸入篩選、執行語意 |
-| [Provider 元件](doc/components/providers.md) | Provider 契約系統、請求類型 |
-| [測試策略](doc/testing-framework.md) | 雙執行環境、lite/full 模式、CI 關卡 |
-| [Synthesis 層](doc/synthesis-layer/README.md) | 知識圖譜、引文圖譜、概念知識庫的內部設計 |
+| [架構流程](docs/architecture-flow.md) | 執行管線總覽（含 Mermaid 流程圖） |
+| [開發指南](docs/dev_guide.md) | 核心元件、設定模型、執行鏈路 |
+| [工作流程元件](docs/components/workflows.md) | Manifest schema、hooks、輸入篩選、執行語意 |
+| [Provider 元件](docs/components/providers.md) | Provider 契約系統、請求類型 |
+| [測試策略](docs/testing-framework.md) | 雙執行環境、lite/full 模式、CI 關卡 |
+| [Synthesis 層](docs/synthesis-layer/README.md) | 知識圖譜、引文圖譜、概念知識庫的內部設計 |
 
 </details>
 

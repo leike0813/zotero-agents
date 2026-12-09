@@ -1,6 +1,6 @@
 # Home Dashboard
 
-Home is the first page you see when opening Synthesis Workbench. It provides a comprehensive overview of your library, sync status, and quick access to trending topics.
+Home is the first page you see when opening Synthesis Workbench. It summarizes library coverage, Sync and Semantic Retrieval services, pending review work, and trending topics.
 
 ![Synthesis Home Dashboard](/img/docs/synthesis/home.png)
 
@@ -14,32 +14,25 @@ The top of the page displays a set of statistics cards showing the current state
 | **Topic Count** | Number of topic syntheses created |
 | **Graph Nodes** | Total number of nodes in the citation graph (library papers + external references) |
 | **Graph Edges** | Total number of citation relationships in the citation graph |
-| **Sync Status** | Running status of WebDAV/Git sync |
+| **Sync Status** | Current WebDAV Sync queue state |
 
 These metrics help you quickly understand the structuring level and synthesis progress of your library.
 
-## Sync Panel
+## Sync and Retrieval
 
-If [WebDAV Sync](webdav-sync) (recommended) or [Git Sync](git-sync) (deprecated) is configured, the Home page displays a sync status panel:
+Home has separate cards for WebDAV Sync and Semantic Retrieval.
 
 ### WebDAV Sync
 
-- **Sync Status**: idle / queued / syncing / blocked_conflict / failed
-- **Last Sync Time**
-- **Remote HEAD Identifier**
-- **Action Buttons**: Manual sync, pause/resume, retry
+The Sync card shows the current queue state, such as Ready, Queued, Syncing, Paused, Disabled, uncleared conflict, or failure. **Ready** means that no pending sync work is known. It does not prove that a synchronization operation succeeded.
 
-When conflicts occur, the panel displays conflict details and action options (`keep_local`, `clear_after_manual_edit`).
+The available buttons come from the server's current `allowedActions`. A normal configured queue can expose **WebDAV Sync now**, **Pause WebDAV**, **Resume WebDAV**, and, after a failure, **Retry WebDAV**. When an asset conflicts, open **Resolve conflicts** to inspect the affected assets. The detailed choice-by-choice behavior is documented with [WebDAV Sync conflict handling](webdav-sync#conflict-handling).
 
-For detailed configuration and usage of WebDAV sync, see [WebDAV Sync](webdav-sync).
+Auto Sync and Auto Retry are off by default. Auto Sync uses a five-second trailing debounce after canonical writes. Auto Retry uses a bounded schedule of 60 seconds, 5 minutes, 15 minutes, and 30 minutes. Retry timers do not survive a restart.
 
-:::warning Auto-Sync Notice
-The auto-sync feature of WebDAV sync has not been thoroughly tested. It is recommended to **use manual sync only** at this stage, and enable auto-sync after it is improved in a future release.
-:::
+### Semantic Retrieval
 
-### Git Sync (Deprecated)
-
-See [Git Sync](git-sync) for historical reference.
+The **Semantic Retrieval** card reports whether vector retrieval is enabled, whether an index is published, the active and pending model/dimension identities, publication status, source-group progress, and coverage or failure counts. Use its settings link to open **Zotero → Settings → Zotero Agents → Vector Retrieval**. The complete setup, build, and query path is in [Vector Search](index-and-citation#vector-search).
 
 ## Review Items Panel
 

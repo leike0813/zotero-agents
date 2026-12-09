@@ -2,9 +2,7 @@
 
 ## Overview
 
-WebDAV Sync is the cross-device synchronization mechanism for the Synthesis Workbench, replacing the deprecated Git Sync. It exchanges deterministic durable-state bundle snapshots via the WebDAV protocol.
-
-Works with any WebDAV-compliant server (Nextcloud, ownCloud, Synology, etc.). No Git required.
+WebDAV Sync is the cross-device durable-sync mechanism for Synthesis Workbench. It exchanges deterministic durable-state bundle snapshots through any WebDAV-compliant server, including Nextcloud, ownCloud, and Synology.
 
 ## Prerequisites
 
@@ -75,6 +73,8 @@ idle → queued → syncing → idle
 | 7. Upload | Upload manifest + bundles |
 | 8. HEAD Update | Update HEAD.json last (ETag/If-Match for concurrency safety) |
 
+Canonical writes can trigger one coalesced sync after a five-second debounce when **Auto Sync** is enabled. Auto Sync is off by default. When **Auto Retry** is enabled, each manual or automatic trigger can retry transient failures after 60 seconds, 5 minutes, 15 minutes, and 30 minutes. Pause, disablement, conflict, terminal failure, or runtime invalidation cancels pending timers; timers are not restored at startup.
+
 ## Conflict Handling
 
 Conflict detection is based on entity-level hash comparison. A conflict is raised when the same entity changed both locally and remotely.
@@ -86,18 +86,19 @@ Conflict detection is based on entity-level hash comparison. A conflict is raise
 - Review item divergence
 - Reference binding/redirect target divergence
 
-**Resolution actions:**
+On Workbench Home, open **Resolve conflicts** and review the affected entry before choosing an action.
 
 | Action | Description |
 |--------|-------------|
-| `keep_local` | Keep local state, close conflict gate, queue next export |
-| `clear_after_manual_edit` | After manual merge, re-validate; clear the conflict marker when resolved |
-
-The Workbench Home page sync panel shows conflict details and action buttons.
+| **Keep local** | Keep the local version and queue the next export. |
+| **Recheck** | After a manual edit, run sync again to check whether the conflict is resolved. |
+| **Save remote copy** | This button may appear available. The current service rejects the request, so no review copy is created and the conflict remains open. |
+| **Use remote** | Unavailable in the current service. The remote version is not imported. |
+| **Needs attention** | Unavailable in the current service. The entry is not marked for later review. |
 
 ## Security
 
-- **Credential encryption**: AES-256-GCM, keyed to the Host Bridge master token (PBKDF2-SHA256, 100,000 iterations)
+- The WebDAV password or app token is encrypted locally using AES-256-GCM. Save the credential on each device that syncs.
 - **Plaintext never returned**: credential is not readable after saving
 - **URL sanitization**: credentials are stripped from log output
 - **HTTP Basic Auth**: standard Basic authentication over HTTPS
@@ -116,4 +117,3 @@ The Workbench Home page sync panel shows conflict details and action buttons.
 
 - [Home dashboard](home) — view sync status
 - [Preferences](../preferences) — configure WebDAV sync
-- [Git Sync](git-sync) (deprecated) — historical reference

@@ -8,7 +8,7 @@ import type {
   WorkflowEditorOpenArgs,
   WorkflowEditorOpenResult,
   WorkflowEditorRenderer,
-} from "./modules/workflowEditorHost";
+} from "./modules/workflow/ui/workflowEditorHost";
 
 class Addon {
   public data: {
@@ -16,6 +16,11 @@ class Addon {
     config: typeof config;
     // Env type, see build.js
     env: "development" | "production";
+    packagedAssets?: {
+      rootURI: string;
+      resourceURI: string;
+      rootPath: string;
+    };
     initialized?: boolean;
     startupError?: {
       stage: string;

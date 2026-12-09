@@ -66,6 +66,12 @@ Parcourir et gérer les produits des workflows :
 
 ![Stockage des produits du tableau de bord](/img/docs/dashboard_products.png)
 
+### Migrations
+
+Au premier démarrage, puis après une mise à jour du plugin ou des règles de migration, Zotero Agents recherche les anciennes données de références et de citations dans votre bibliothèque personnelle. Cette analyse se fait en lecture seule. Choisissez **Examiner la migration** pour voir les résultats ou **Plus tard** pour les retrouver dans **Tableau de bord → Migrations**.
+
+L’assistant présente les choix pour chaque type de problème. Une décision de groupe vaut pour toutes les pages, y compris les éléments masqués par un filtre. Ouvrez le détail d’un élément pour définir une exception. À la dernière étape, vérifiez les choix et excluez les éléments à traiter plus tard. Les modifications sont écrites après confirmation. L’historique indique le résultat.
+
 ## Retours sur les skills
 
 Le panneau de retours sur les skills affiche les retours récents des exécutions de skills :

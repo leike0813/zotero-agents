@@ -1,14 +1,27 @@
-const dynamicImport = new Function(
-  "specifier",
-  "return import(specifier)",
-);
+import {
+  portableItemRef,
+  readHostPages,
+  resolveAttachmentPath,
+} from "../lib/pdfSplitPlan.mjs";
+
+// Staging stays sibling to the outputs (same volume) but keeps internal names
+// short and fixed so long formal basenames never extend temporary paths.
+const STAGE_PREFIX = ".mineru-";
+const STAGE_RESERVATION_ATTEMPTS = 4;
+const STAGE_TOKEN_LENGTH = 10;
+const STAGED_MARKDOWN_NAME = "output.md";
+const STAGED_IMAGES_NAME = "images";
+const BACKUP_MARKDOWN_NAME = "backup.md";
+const BACKUP_IMAGES_NAME = "backup-images";
 
 function isObject(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function normalizePath(value) {
-  return String(value || "").replace(/[\\/]+/g, "/").trim();
+  return String(value || "")
+    .replace(/[\\/]+/g, "/")
+    .trim();
 }
 
 function toNativePath(value) {
@@ -23,7 +36,9 @@ function toNativePath(value) {
 }
 
 function basenamePath(filePath) {
-  const parts = String(filePath || "").split(/[\\/]+/).filter(Boolean);
+  const parts = String(filePath || "")
+    .split(/[\\/]+/)
+    .filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : "";
 }
 
@@ -77,265 +92,222 @@ function replaceExtensionAsMd(fileName) {
   return `${text}.md`;
 }
 
-function comparePath(a, b) {
-  return normalizePath(a).toLowerCase() === normalizePath(b).toLowerCase();
+function comparePath(a, b, isWindows) {
+  const left = normalizePath(a);
+  const right = normalizePath(b);
+  return isWindows
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
 }
 
-async function hasLinkedAttachmentForPath(parentItem, targetPath) {
-  const normalizedTargetPath = normalizePath(targetPath).toLowerCase();
-  if (!normalizedTargetPath) {
-    return false;
+async function findOutputAttachmentForPath(
+  host,
+  parentRef,
+  targetPath,
+  sourcePath,
+  sourceAttachmentKey,
+) {
+  if (!normalizePath(targetPath)) {
+    return null;
   }
-  const zoteroItems = globalThis.Zotero?.Items;
-  for (const attachmentId of parentItem.getAttachments?.() || []) {
-    const attachment = zoteroItems?.get?.(attachmentId);
-    if (!attachment) {
-      continue;
+  const isWindows = host.environment.getInfo().platform === "win32";
+  const attachments = await readHostPages({
+    readPage: (page) => host.library.getItemAttachments(parentRef, page),
+    getItems: (page) => page.attachments,
+    operation: "MinerU attachment read",
+  });
+  const sourceName = basenamePath(sourcePath);
+  const sourceNameKey = isWindows ? sourceName.toLowerCase() : sourceName;
+  const conflictingSource = attachments.find((attachment) => {
+    const otherPath =
+      attachment.file?.state === "available" ? attachment.file.path : "";
+    const name = String(attachment.filename || basenamePath(otherPath));
+    if (
+      attachment.ref.key === sourceAttachmentKey ||
+      !name.toLowerCase().endsWith(".pdf")
+    ) {
+      return false;
     }
-    let attachmentPath = "";
-    try {
-      attachmentPath = String((await attachment.getFilePathAsync?.()) || "");
-    } catch {
-      attachmentPath = "";
-    }
-    if (!attachmentPath) {
-      attachmentPath = String(attachment.getField?.("path") || "").trim();
-    }
-    if (!attachmentPath) {
-      continue;
-    }
-    if (normalizePath(attachmentPath).toLowerCase() === normalizedTargetPath) {
-      return true;
-    }
+    const nameKey = isWindows ? name.toLowerCase() : name;
+    return (
+      nameKey === sourceNameKey &&
+      (!otherPath || !comparePath(otherPath, sourcePath, isWindows))
+    );
+  });
+  if (conflictingSource) {
+    throw new Error(
+      `mineru source filename conflicts with another parent attachment: ${sourceName}`,
+    );
   }
-  return false;
+  const exact = attachments.filter((attachment) => {
+    const attachmentPath =
+      attachment.file?.state === "available" ? attachment.file.path : "";
+    return attachmentPath && comparePath(attachmentPath, targetPath, isWindows);
+  });
+  if (exact.length > 1) {
+    throw new Error(
+      `mineru output attachment path is ambiguous: ${targetPath}`,
+    );
+  }
+  if (exact.length === 1) return exact[0];
+
+  const targetFilename = basenamePath(targetPath);
+  if (
+    attachments.some(
+      (attachment) =>
+        attachment.file?.state !== "available" &&
+        (isWindows
+          ? String(attachment.filename || "").toLowerCase() ===
+            targetFilename.toLowerCase()
+          : attachment.filename === targetFilename),
+    )
+  )
+    throw new Error(`mineru output attachment is missing: ${targetFilename}`);
+  const sameFilename = attachments.filter(
+    (attachment) =>
+      attachment.linkMode === "stored_file" &&
+      (isWindows
+        ? String(attachment.filename || "").toLowerCase() ===
+          targetFilename.toLowerCase()
+        : attachment.filename === targetFilename),
+  );
+  if (sameFilename.length > 1) {
+    throw new Error(
+      `mineru stored output filename is ambiguous: ${targetFilename}`,
+    );
+  }
+  if (sameFilename.length === 1) {
+    if (
+      sameFilename[0].file?.state !== "available" ||
+      !sameFilename[0].file.path
+    ) {
+      throw new Error(
+        `mineru stored output attachment is missing: ${targetFilename}`,
+      );
+    }
+    return sameFilename[0];
+  }
+  return null;
 }
 
 function resolveRequestSource(request) {
   const root = isObject(request) ? request : {};
   const context = isObject(root.context) ? root.context : {};
-  const sourceFromList = Array.isArray(root.sourceAttachmentPaths)
-    ? String(root.sourceAttachmentPaths[0] || "").trim()
-    : "";
-  const sourcePath = String(
-    context.source_attachment_path || sourceFromList || "",
-  ).trim();
-  const sourceItemKey = String(context.source_attachment_item_key || "").trim();
-  const sourceItemId = Number(context.source_attachment_item_id || 0);
+  const sourceAttachmentRef =
+    root.sourceAttachmentRefs?.[0] || context.source_attachment_ref || null;
   return {
-    sourcePath,
-    sourceItemKey,
-    sourceItemId: Number.isFinite(sourceItemId) ? sourceItemId : 0,
+    sourceAttachmentRef: sourceAttachmentRef
+      ? portableItemRef(sourceAttachmentRef)
+      : null,
   };
 }
 
-function resolveIOUtils() {
-  const runtime = globalThis;
-  const io = runtime.IOUtils;
-  if (!io || typeof io !== "object") {
-    return null;
+function requireFileApi(runtime) {
+  const file = runtime?.hostApi?.file;
+  if (!file) {
+    throw new Error("Workflow Host file API is unavailable");
   }
-  return io;
+  return file;
 }
 
-async function statPath(targetPath) {
+function isNotFoundError(error) {
+  return String(error?.code || "") === "not_found";
+}
+
+async function inspectPath(file, targetPath) {
   const nativePath = toNativePath(targetPath);
-  const io = resolveIOUtils();
-  if (io?.stat) {
-    try {
-      const stat = await io.stat(nativePath);
-      return {
-        exists: true,
-        isDir: stat.type === "directory",
-      };
-    } catch {
-      return {
-        exists: false,
-        isDir: false,
-      };
-    }
-  }
-  const fs = await dynamicImport("fs/promises");
   try {
-    const stat = await fs.stat(nativePath);
-    return {
-      exists: true,
-      isDir: stat.isDirectory(),
-    };
-  } catch {
-    return {
-      exists: false,
-      isDir: false,
-    };
+    const stat = await file.stat(nativePath);
+    return { exists: true, isDir: stat.kind === "directory" };
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return { exists: false, isDir: false };
+    }
+    throw error;
   }
 }
 
-async function ensureDirectory(targetPath) {
+async function ensureDirectory(file, targetPath) {
   const nativePath = toNativePath(targetPath);
-  const io = resolveIOUtils();
-  if (io?.makeDirectory) {
-    await io.makeDirectory(nativePath, { createAncestors: true });
-    return;
-  }
-  const fs = await dynamicImport("fs/promises");
-  await fs.mkdir(nativePath, { recursive: true });
+  await file.makeDirectory({ path: nativePath });
 }
 
-async function readText(targetPath) {
-  const nativePath = toNativePath(targetPath);
-  const io = resolveIOUtils();
-  if (io?.readUTF8) {
-    return io.readUTF8(nativePath);
-  }
-  const fs = await dynamicImport("fs/promises");
-  return fs.readFile(nativePath, "utf8");
+async function readText(file, targetPath) {
+  return file.readText(toNativePath(targetPath));
 }
 
-async function writeText(targetPath, content) {
+async function writeText(file, targetPath, content) {
   const parentDir = dirnamePath(targetPath);
   if (parentDir) {
-    await ensureDirectory(parentDir);
+    await ensureDirectory(file, parentDir);
   }
-  const nativePath = toNativePath(targetPath);
-  const io = resolveIOUtils();
-  if (io?.writeUTF8) {
-    await io.writeUTF8(nativePath, String(content || ""));
-    return;
-  }
-  const fs = await dynamicImport("fs/promises");
-  await fs.writeFile(nativePath, String(content || ""), "utf8");
+  await file.writeText(toNativePath(targetPath), String(content || ""));
 }
 
-async function removePath(targetPath) {
-  const nativePath = toNativePath(targetPath);
-  const io = resolveIOUtils();
-  if (io?.remove) {
-    await io.remove(nativePath, { recursive: true, ignoreAbsent: true });
-    return;
-  }
-  const fs = await dynamicImport("fs/promises");
-  await fs.rm(nativePath, { recursive: true, force: true });
+async function removePath(file, targetPath) {
+  await file.remove({
+    path: toNativePath(targetPath),
+    recursive: true,
+    missing: "ignore",
+  });
 }
 
-async function movePath(sourcePath, targetPath) {
+async function movePath(file, sourcePath, targetPath) {
   const parentDir = dirnamePath(targetPath);
   if (parentDir) {
-    await ensureDirectory(parentDir);
+    await ensureDirectory(file, parentDir);
   }
   const nativeSourcePath = toNativePath(sourcePath);
   const nativeTargetPath = toNativePath(targetPath);
-  const sourceStat = await statPath(nativeSourcePath);
+  const sourceStat = await inspectPath(file, nativeSourcePath);
+  if (!sourceStat.exists) {
+    const error = new Error(`Source path not found: ${nativeSourcePath}`);
+    error.code = "not_found";
+    throw error;
+  }
+  await file.move({
+    sourcePath: nativeSourcePath,
+    targetPath: nativeTargetPath,
+    overwrite: false,
+  });
+}
+
+async function copyPath(file, sourcePath, targetPath) {
+  const parentDir = dirnamePath(targetPath);
+  if (parentDir) {
+    await ensureDirectory(file, parentDir);
+  }
+  const nativeSourcePath = toNativePath(sourcePath);
+  const nativeTargetPath = toNativePath(targetPath);
+  const sourceStat = await inspectPath(file, nativeSourcePath);
   if (!sourceStat.exists) {
     throw new Error(`Source path not found: ${nativeSourcePath}`);
   }
-  const io = resolveIOUtils();
-  if (io?.move) {
-    try {
-      await io.move(nativeSourcePath, nativeTargetPath);
-      return;
-    } catch (error) {
-      if (!sourceStat.isDir) {
-        throw error;
-      }
-      // Some Zotero runtimes fail to move directories; fall through to recursive copy.
-    }
-  }
   if (!sourceStat.isDir) {
-    if (io?.copy) {
-      try {
-        await io.copy(nativeSourcePath, nativeTargetPath);
-        await removePath(nativeSourcePath);
-        return;
-      } catch {
-        // fall through
-      }
-    }
-    if (io?.read && io?.write) {
-      try {
-        const bytes = await io.read(nativeSourcePath);
-        await io.write(nativeTargetPath, bytes);
-        await removePath(nativeSourcePath);
-        return;
-      } catch {
-        // fall through
-      }
-    }
-    const fs = await dynamicImport("fs/promises");
-    try {
-      await fs.rename(nativeSourcePath, nativeTargetPath);
-      return;
-    } catch {
-      await fs.cp(nativeSourcePath, nativeTargetPath, {
-        recursive: true,
-        force: true,
-      });
-      await fs.rm(nativeSourcePath, { recursive: true, force: true });
-      return;
-    }
+    await file.copy({
+      sourcePath: nativeSourcePath,
+      targetPath: nativeTargetPath,
+      overwrite: false,
+    });
+    return;
   }
-  await ensureDirectory(nativeTargetPath);
-  const children = await listChildren(nativeSourcePath);
+  await ensureDirectory(file, nativeTargetPath);
+  const children = await listChildren(file, nativeSourcePath);
   for (const child of children) {
     const name = basenamePath(child);
     if (!name) {
       continue;
     }
-    await movePath(child, joinPath(nativeTargetPath, name));
-  }
-  await removePath(nativeSourcePath);
-}
-
-async function copyPath(sourcePath, targetPath) {
-  const parentDir = dirnamePath(targetPath);
-  if (parentDir) {
-    await ensureDirectory(parentDir);
-  }
-  const nativeSourcePath = toNativePath(sourcePath);
-  const nativeTargetPath = toNativePath(targetPath);
-  const sourceStat = await statPath(nativeSourcePath);
-  if (!sourceStat.exists) {
-    throw new Error(`Source path not found: ${nativeSourcePath}`);
-  }
-  const io = resolveIOUtils();
-  if (!sourceStat.isDir) {
-    if (io?.copy) {
-      try {
-        await io.copy(nativeSourcePath, nativeTargetPath);
-        return;
-      } catch {
-        // fall through
-      }
-    }
-    if (io?.read && io?.write) {
-      const bytes = await io.read(nativeSourcePath);
-      await io.write(nativeTargetPath, bytes);
-      return;
-    }
-    const fs = await dynamicImport("fs/promises");
-    await fs.copyFile(nativeSourcePath, nativeTargetPath);
-    return;
-  }
-  await ensureDirectory(nativeTargetPath);
-  const children = await listChildren(nativeSourcePath);
-  for (const child of children) {
-    const name = basenamePath(child);
-    if (!name) {
-      continue;
-    }
-    await copyPath(child, joinPath(nativeTargetPath, name));
+    await copyPath(file, child, joinPath(nativeTargetPath, name));
   }
 }
 
-async function listChildren(targetPath) {
+async function listChildren(file, targetPath) {
   const nativePath = toNativePath(targetPath);
-  const io = resolveIOUtils();
-  if (io?.getChildren) {
-    const children = await io.getChildren(nativePath);
-    return children.map((entry) => String(entry || ""));
-  }
-  const fs = await dynamicImport("fs/promises");
-  const names = await fs.readdir(nativePath);
-  return names.map((name) => joinPath(nativePath, name));
+  const result = await file.list({ path: nativePath, recursive: false });
+  return result.entries.map((entry) =>
+    joinPath(nativePath, entry.relativePath),
+  );
 }
 
 async function findEntryByBaseName(args) {
@@ -343,7 +315,7 @@ async function findEntryByBaseName(args) {
   const expected = String(args.name || "").toLowerCase();
   while (queue.length > 0) {
     const current = queue.shift();
-    const stat = await statPath(current);
+    const stat = await inspectPath(args.file, current);
     if (!stat.exists) {
       continue;
     }
@@ -356,7 +328,7 @@ async function findEntryByBaseName(args) {
     if (!stat.isDir) {
       continue;
     }
-    const children = await listChildren(current);
+    const children = await listChildren(args.file, current);
     for (const child of children) {
       queue.push(child);
     }
@@ -386,44 +358,34 @@ function rewriteMarkdownImagePaths(markdown, imagesDirName) {
 
 async function resolveSourceAttachmentMetadata(args) {
   const source = resolveRequestSource(args.request);
-  if (!source.sourcePath) {
-    throw new Error("mineru applyResult requires request.source_attachment_path");
+  if (!source.sourceAttachmentRef) {
+    throw new Error("mineru applyResult requires one source attachment ref");
   }
-  const parentItem = args.runtime.helpers.resolveItemRef(args.parent);
-  let sourceAttachment = null;
-  if (source.sourceItemId > 0) {
-    try {
-      sourceAttachment = args.runtime.helpers.resolveItemRef(source.sourceItemId);
-    } catch {
-      sourceAttachment = null;
-    }
-  }
-  if (!sourceAttachment && parentItem?.getAttachments) {
-    for (const attachmentId of parentItem.getAttachments() || []) {
-      const candidate = args.runtime.helpers.resolveItemRef(attachmentId);
-      const candidatePath = await candidate.getFilePathAsync?.();
-      if (comparePath(candidatePath, source.sourcePath)) {
-        sourceAttachment = candidate;
-        break;
-      }
-    }
-  }
-  const sourceItemKey = String(
-    source.sourceItemKey || sourceAttachment?.key || "",
-  ).trim();
-  if (!sourceItemKey) {
-    throw new Error("mineru applyResult cannot resolve source attachment item key");
-  }
+  const host = args.runtime.hostApi;
+  const sourceDetail = await host.library.getItemDetail(
+    source.sourceAttachmentRef,
+  );
+  const parentRef =
+    sourceDetail?.kind === "attachment" ? sourceDetail.item.parentRef : null;
+  if (!parentRef)
+    throw new Error("mineru applyResult cannot resolve source parent ref");
+  const sourcePath = await resolveAttachmentPath(
+    source.sourceAttachmentRef,
+    args.runtime,
+  );
   return {
-    parentItem,
-    sourcePath: source.sourcePath,
-    sourceItemKey,
+    parentRef,
+    sourcePath,
+    sourceItemKey: source.sourceAttachmentRef.key,
+    sourceAttachmentRef: source.sourceAttachmentRef,
   };
 }
 
 function resolveBundleExtractedDir(bundleReader) {
   if (typeof bundleReader?.getExtractedDir !== "function") {
-    throw new Error("mineru applyResult requires bundleReader.getExtractedDir()");
+    throw new Error(
+      "mineru applyResult requires bundleReader.getExtractedDir()",
+    );
   }
   return bundleReader.getExtractedDir();
 }
@@ -431,6 +393,7 @@ function resolveBundleExtractedDir(bundleReader) {
 async function collectBundlePart(args) {
   const extractedRoot = await resolveBundleExtractedDir(args.bundleReader);
   const fullMdPath = await findEntryByBaseName({
+    file: args.file,
     rootPath: extractedRoot,
     name: "full.md",
     isDir: false,
@@ -441,12 +404,13 @@ async function collectBundlePart(args) {
     );
   }
   const imagesSourceDir = await findEntryByBaseName({
+    file: args.file,
     rootPath: extractedRoot,
     name: "images",
     isDir: true,
   });
   return {
-    markdown: await readText(fullMdPath),
+    markdown: await readText(args.file, fullMdPath),
     imagesSourceDir,
   };
 }
@@ -473,87 +437,315 @@ function joinMarkdownParts(parts) {
   return joined ? `${joined}\n` : "";
 }
 
-function buildStagingDir(sourceDir, sourceItemKey) {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return joinPath(sourceDir, `.mineru-${sourceItemKey || "output"}-${suffix}`);
+function stagingToken() {
+  return Math.random().toString(16).slice(2, 2 + STAGE_TOKEN_LENGTH)
+    .padEnd(STAGE_TOKEN_LENGTH, "0");
 }
 
-async function copyImagesIntoStage(imagesSourceDir, stagedImagesDir) {
+function isExclusiveCollisionError(error) {
+  const code = String(error?.code || "");
+  if (code === "EEXIST") {
+    return true;
+  }
+  if (code !== "conflict") {
+    return false;
+  }
+  const reason = String(error?.details?.reason || "");
+  return !reason || reason === "ambiguous_state";
+}
+
+async function reserveStagingDirectory(file, sourceDir) {
+  for (let attempt = 0; attempt < STAGE_RESERVATION_ATTEMPTS; attempt += 1) {
+    const stagingDir = joinPath(sourceDir, `${STAGE_PREFIX}${stagingToken()}`);
+    // not_found also covers the path budget check for the planned directory.
+    const planned = await inspectPath(file, stagingDir);
+    if (planned.exists) {
+      // Never reuse or delete a directory this run did not create.
+      continue;
+    }
+    try {
+      await file.makeDirectory({
+        path: toNativePath(stagingDir),
+        recursive: false,
+        exclusive: true,
+      });
+      return stagingDir;
+    } catch (error) {
+      if (isExclusiveCollisionError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error(
+    `mineru cannot reserve a staging directory in ${sourceDir}`,
+  );
+}
+
+async function copyImagesIntoStage(file, imagesSourceDir, stagedImagesDir) {
   if (!imagesSourceDir) {
     return false;
   }
-  const sourceStat = await statPath(imagesSourceDir);
+  const sourceStat = await inspectPath(file, imagesSourceDir);
   if (!sourceStat.exists || !sourceStat.isDir) {
     return false;
   }
-  await ensureDirectory(stagedImagesDir);
-  const children = await listChildren(imagesSourceDir);
+  await ensureDirectory(file, stagedImagesDir);
+  const children = await listChildren(file, imagesSourceDir);
   for (const child of children) {
     const name = basenamePath(child);
     if (!name) {
       continue;
     }
     const targetPath = joinPath(stagedImagesDir, name);
-    const existing = await statPath(targetPath);
+    const existing = await inspectPath(file, targetPath);
     if (existing.exists) {
       throw new Error(`mineru image name collision while merging: ${name}`);
     }
-    await copyPath(child, targetPath);
+    await copyPath(file, child, targetPath);
   }
   return children.length > 0;
 }
 
+function isDefinitiveMoveFailure(error) {
+  const code = String(error?.code || "");
+  return (
+    code === "not_found" ||
+    code === "resource_limited" ||
+    code === "invalid_request" ||
+    code === "conflict"
+  );
+}
+
+async function moveTracked(file, sourcePath, targetPath, effectKey, effects) {
+  try {
+    await movePath(file, sourcePath, targetPath);
+    effects[effectKey] = true;
+  } catch (error) {
+    // A native move that throws may already have taken effect; keep staging for
+    // manual recovery instead of inferring success from the target path.
+    if (!isDefinitiveMoveFailure(error)) {
+      effects.uncertain = true;
+    }
+    throw error;
+  }
+}
+
+async function listImageEntries(file, imagesDir) {
+  const result = await file.list({
+    path: toNativePath(imagesDir),
+    recursive: true,
+  });
+  return result.entries;
+}
+
+// Undo only effects this run confirmed; never infer ownership from target paths.
+async function rollbackOwnedEffects(file, paths, effects) {
+  if (effects.backupMd) {
+    if (effects.newMd) {
+      await removePath(file, paths.mdPath);
+    }
+    await movePath(file, paths.backupMdPath, paths.mdPath);
+  } else if (effects.newMd) {
+    await removePath(file, paths.mdPath);
+  }
+  if (effects.backupImages) {
+    if (effects.newImages) {
+      await removePath(file, paths.imagesTargetDir);
+    }
+    await movePath(file, paths.backupImagesPath, paths.imagesTargetDir);
+  } else if (effects.newImages) {
+    await removePath(file, paths.imagesTargetDir);
+  }
+}
+
 async function materializeParts(args) {
+  const file = requireFileApi(args.runtime);
   const sourceDir = dirnamePath(args.source.sourcePath);
   const sourceName = basenamePath(args.source.sourcePath);
   const mdName = replaceExtensionAsMd(sourceName);
   const mdPath = joinPath(sourceDir, mdName);
   const imagesDirName = `Images_${args.source.sourceItemKey}`;
   const imagesTargetDir = joinPath(sourceDir, imagesDirName);
-  const stagingDir = buildStagingDir(sourceDir, args.source.sourceItemKey);
-  const stagedImagesDir = joinPath(stagingDir, imagesDirName);
-  const stagedMdPath = joinPath(stagingDir, "_merged.md");
+  const existingAttachment = await findOutputAttachmentForPath(
+    args.runtime.hostApi,
+    args.source.parentRef,
+    mdPath,
+    args.source.sourcePath,
+    args.source.sourceAttachmentRef.key,
+  );
+  // Preflight final outputs before any staging work or old-output mutation.
+  const currentMd = await inspectPath(file, mdPath);
+  const currentImages = await inspectPath(file, imagesTargetDir);
+  const hadMd = currentMd.exists;
+  const hadImages = currentImages.exists;
+  const stagingDir = await reserveStagingDirectory(file, sourceDir);
+  const stagedMdPath = joinPath(stagingDir, STAGED_MARKDOWN_NAME);
+  const stagedImagesDir = joinPath(stagingDir, STAGED_IMAGES_NAME);
+  const backupMdPath = joinPath(stagingDir, BACKUP_MARKDOWN_NAME);
+  const backupImagesPath = joinPath(stagingDir, BACKUP_IMAGES_NAME);
+  const effects = {
+    backupMd: false,
+    backupImages: false,
+    newMd: false,
+    newImages: false,
+    uncertain: false,
+  };
   let hasImages = false;
+  let imageEntries = [];
+  let preserveRecovery = false;
+  let mutationInFlight = false;
+  let mutationCommitted = false;
   try {
-    await ensureDirectory(stagingDir);
+    // Budget-check every planned staging/backup path before writing anything.
+    for (const planned of [stagedMdPath, backupMdPath]) {
+      await inspectPath(file, planned);
+    }
+    // A child probe applies the directory (parent) budget even before it exists.
+    for (const directory of [imagesTargetDir, stagedImagesDir, backupImagesPath]) {
+      await inspectPath(file, joinPath(directory, "_"));
+    }
+    if (hadImages) {
+      for (const entry of await listImageEntries(file, imagesTargetDir)) {
+        const target = joinPath(backupImagesPath, entry.relativePath);
+        await inspectPath(file, entry.kind === "directory" ? joinPath(target, "_") : target);
+      }
+    }
     for (const part of args.parts) {
-      if (await copyImagesIntoStage(part.imagesSourceDir, stagedImagesDir)) {
+      if (
+        await copyImagesIntoStage(file, part.imagesSourceDir, stagedImagesDir)
+      ) {
         hasImages = true;
       }
+    }
+    if (hasImages) {
+      const stagedEntries = await listImageEntries(file, stagedImagesDir);
+      // Check files and empty/nested directories before touching old outputs.
+      for (const entry of stagedEntries) {
+        const target = joinPath(imagesTargetDir, entry.relativePath);
+        await inspectPath(file, entry.kind === "directory" ? joinPath(target, "_") : target);
+      }
+      imageEntries = stagedEntries.filter((entry) => entry.kind === "file");
     }
     const markdown = rewriteMarkdownImagePaths(
       joinMarkdownParts(args.parts.map((part) => part.markdown)),
       imagesDirName,
     );
-    await writeText(stagedMdPath, markdown);
+    await writeText(file, stagedMdPath, markdown);
 
+    if (hadMd) {
+      await moveTracked(file, mdPath, backupMdPath, "backupMd", effects);
+    }
+    if (hadImages) {
+      await moveTracked(
+        file,
+        imagesTargetDir,
+        backupImagesPath,
+        "backupImages",
+        effects,
+      );
+    }
+    await moveTracked(file, stagedMdPath, mdPath, "newMd", effects);
     if (hasImages) {
-      const currentImages = await statPath(imagesTargetDir);
-      if (currentImages.exists) {
-        await removePath(imagesTargetDir);
-      }
-      await movePath(stagedImagesDir, imagesTargetDir);
+      await moveTracked(
+        file,
+        stagedImagesDir,
+        imagesTargetDir,
+        "newImages",
+        effects,
+      );
     }
 
-    await writeText(mdPath, markdown);
-  } finally {
-    await removePath(stagingDir);
-  }
+    if (!existingAttachment || existingAttachment.linkMode === "stored_file") {
+      const companions = hasImages
+        ? imageEntries.map((entry) => ({
+            source: {
+              kind: "local_path",
+              path: joinPath(imagesTargetDir, entry.relativePath),
+            },
+            targetRelativePath: `${imagesDirName}/${entry.relativePath}`,
+          }))
+        : [];
+      const preparedSource = {
+        kind: "stored_file",
+        main: {
+          source: { kind: "local_path", path: mdPath },
+          targetFilename: mdName,
+        },
+        companions,
+      };
+      const targetIdentity = encodeURIComponent(normalizePath(mdPath)).slice(
+        -64,
+      );
+      const operationId = `mineru:attachment:${args.source.parentRef.libraryId}:${args.source.parentRef.key}:${targetIdentity}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
+      mutationInFlight = true;
+      const mutation = existingAttachment
+        ? await args.runtime.hostApi.attachments.replaceFile({
+            operationId,
+            attachmentRef: existingAttachment.ref,
+            source: preparedSource,
+          })
+        : await args.runtime.hostApi.attachments.create({
+            operationId,
+            placement: { kind: "child", parentRef: args.source.parentRef },
+            source: preparedSource,
+            metadata: { title: mdName, contentType: "text/markdown" },
+          });
+      mutationInFlight = false;
+      if (
+        mutation.outcome !== "committed" &&
+        mutation.outcome !== "unchanged"
+      ) {
+        if (
+          mutation.outcome === "unknown" ||
+          mutation.outcome === "repair_required"
+        ) {
+          preserveRecovery = true;
+          throw new Error(
+            `${mutation.attempt?.error?.message || "mineru attachment outcome is uncertain"}; recovery files: ${stagingDir}`,
+          );
+        }
+        throw new Error(
+          mutation.attempt?.error?.message ||
+            "mineru attachment creation failed",
+        );
+      }
+      mutationCommitted = true;
+    }
 
-  if (!(await hasLinkedAttachmentForPath(args.source.parentItem, mdPath))) {
-    await args.runtime.handlers.attachment.createFromPath({
-      parent: args.source.parentItem.id,
-      path: mdPath,
-      title: mdName,
-      mimeType: "text/markdown",
-    });
+    await removePath(file, stagingDir);
+  } catch (error) {
+    if (mutationInFlight || mutationCommitted || effects.uncertain) {
+      preserveRecovery = true;
+    }
+    if (!preserveRecovery) {
+      try {
+        await rollbackOwnedEffects(
+          file,
+          { mdPath, imagesTargetDir, backupMdPath, backupImagesPath },
+          effects,
+        );
+        await removePath(file, stagingDir);
+      } catch (recoveryError) {
+        preserveRecovery = true;
+        throw new Error(
+          `${stringifyUnknownError(error)}; repair_required: ${stringifyUnknownError(recoveryError)}; recovery files: ${stagingDir}`,
+        );
+      }
+    }
+    if (preserveRecovery) {
+      throw new Error(
+        `${stringifyUnknownError(error)}; recovery files: ${stagingDir}`,
+      );
+    }
+    throw error;
   }
 
   return {
     source_attachment_path: args.source.sourcePath,
     markdown_path: mdPath,
     images_dir: hasImages ? imagesTargetDir : null,
-    attached_to_parent_id: args.source.parentItem.id,
+    attached_to_parent_ref: args.source.parentRef,
     part_count: args.parts.length,
   };
 }
@@ -614,6 +806,7 @@ export async function applyResult({
 }) {
   let stage = "resolve-source";
   try {
+    const file = requireFileApi(runtime);
     const aggregateChildren = getAggregateChildren(resultContext);
     const sourceRequest =
       aggregateChildren.length > 0 ? aggregateChildren[0].request : request;
@@ -629,13 +822,16 @@ export async function applyResult({
       for (const child of aggregateChildren) {
         parts.push(
           await collectBundlePart({
+            file,
             bundleReader: child.bundleReader,
             label: child.unitId,
           }),
         );
       }
     } else {
-      parts.push(await collectBundlePart({ bundleReader, label: "single" }));
+      parts.push(
+        await collectBundlePart({ file, bundleReader, label: "single" }),
+      );
     }
 
     stage = "materialize-parts";
@@ -651,15 +847,20 @@ export async function applyResult({
         throw new Error("mineru statusTags API is unavailable");
       }
       statusTransition = await runtime.hostApi.statusTags.transition({
-        item: source.parentItem,
+        operationId: `mineru:status:${source.parentRef.libraryId}:${source.parentRef.key}:${source.sourceItemKey}`,
+        itemRef: source.parentRef,
         remove: ["need-fulltext", "need-markdown"],
       });
-      statusWarnings.push(
-        ...(statusTransition?.warnings || []).map((warning) => ({
+      if (
+        statusTransition?.outcome !== "committed" &&
+        statusTransition?.outcome !== "unchanged"
+      ) {
+        statusWarnings.push({
           code: "mineru_status_transition_failed",
-          ...warning,
-        })),
-      );
+          outcome: String(statusTransition?.outcome || "failed"),
+          attempt: statusTransition?.attempt || null,
+        });
+      }
     } catch (error) {
       statusWarnings.push({
         code: "mineru_status_transition_failed",

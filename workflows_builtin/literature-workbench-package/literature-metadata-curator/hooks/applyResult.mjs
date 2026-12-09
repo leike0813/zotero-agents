@@ -7,7 +7,12 @@ import {
   protectOriginalScriptMetadata,
   resolveCanonicalResult,
 } from "../../lib/metadataCurator.mjs";
-import { requireHostApi, withPackageRuntimeScope } from "../../lib/runtime.mjs";
+import {
+  portableItemRef,
+  requireHostApi,
+  withPackageRuntimeScope,
+} from "../../lib/runtime.mjs";
+import { collectStatusTransitionDiagnostics } from "../../lib/statusTransition.mjs";
 
 const BLOCKED_FIELD_KEYS = new Set([
   "itemType",
@@ -18,6 +23,61 @@ const BLOCKED_FIELD_KEYS = new Set([
   "seeAlso",
   "relatedItems",
 ]);
+
+function portableRef(item) {
+  return portableItemRef(item);
+}
+
+function operationId(member, ref) {
+  return `metadata-curator:${member}:${ref.libraryId}:${ref.key}:${Date.now().toString(36)}`;
+}
+
+function confirmed(result) {
+  if (result?.outcome === "committed" || result?.outcome === "unchanged") {
+    return result.result;
+  }
+  const error = new Error(
+    result?.attempt?.error?.message || "metadata mutation failed",
+  );
+  error.attempt = result?.attempt;
+  throw error;
+}
+
+async function updateMetadata(host, itemRef, fields, creators) {
+  const remaining = { ...fields };
+  let attempt = 0;
+  for (;;) {
+    if (!Object.keys(remaining).length && !creators.length) {
+      return { ref: itemRef };
+    }
+    const execution = await host.mutations.execute({
+      operation: "item.updateMetadata",
+      operationId: operationId(`update-${++attempt}`, itemRef),
+      itemRef,
+      patch: {
+        fields: remaining,
+        ...(creators.length ? { creators } : {}),
+      },
+    });
+    if (
+      execution?.outcome === "committed" ||
+      execution?.outcome === "unchanged"
+    ) {
+      return execution.result.item;
+    }
+    const field = normalizeString(execution?.attempt?.error?.details?.field);
+    const name = field.startsWith("patch.fields.")
+      ? field.slice("patch.fields.".length)
+      : "";
+    if (
+      execution?.attempt?.error?.code !== "invalid_request" ||
+      !(name in remaining)
+    ) {
+      confirmed(execution);
+    }
+    delete remaining[name];
+  }
+}
 
 function normalizeApplyPayload(output, parent) {
   if (!isObject(output) || output.kind !== METADATA_CURATION_KIND) {
@@ -62,11 +122,15 @@ function normalizeApplyPayload(output, parent) {
     metadata: { ...metadata, fields },
     warnings: output.warnings,
   });
-  const protectedFields = normalizeMetadataFields(protectedResult.metadata.fields);
+  const protectedFields = normalizeMetadataFields(
+    protectedResult.metadata.fields,
+  );
   const creatorCompleteness = normalizeString(
     protectedResult.metadata.creatorCompleteness,
   );
-  const candidateCreators = normalizeCreators(protectedResult.metadata.creators);
+  const candidateCreators = normalizeCreators(
+    protectedResult.metadata.creators,
+  );
   const creators =
     creatorCompleteness && creatorCompleteness !== "complete"
       ? []
@@ -87,7 +151,9 @@ function normalizeApplyPayload(output, parent) {
   const itemType = normalizeString(metadata.itemType);
   return {
     ok:
-      !!itemType || Object.keys(protectedFields).length > 0 || creators.length > 0,
+      !!itemType ||
+      Object.keys(protectedFields).length > 0 ||
+      creators.length > 0,
     status,
     reason: "metadata curator output contains no applicable metadata",
     itemType,
@@ -102,9 +168,10 @@ async function removeCurationTag(runtime, parent) {
   if (typeof transition !== "function") {
     throw new Error("statusTags.transition is unavailable");
   }
-  const itemRef = Number(parent?.id || 0) || parent;
+  const itemRef = portableRef(parent);
   return transition({
-    item: itemRef,
+    operationId: operationId("status", itemRef),
+    itemRef,
     remove: ["need-metadata-curation"],
   });
 }
@@ -112,10 +179,10 @@ async function removeCurationTag(runtime, parent) {
 async function cleanupResult(runtime, parent) {
   try {
     const transition = await removeCurationTag(runtime, parent);
-    const cleanupWarnings = (transition?.warnings || []).map((warning) => ({
-      code: "metadata_curation_tag_cleanup_failed",
-      ...warning,
-    }));
+    const cleanupWarnings = collectStatusTransitionDiagnostics(
+      transition,
+      "metadata_curation_tag_cleanup_failed",
+    );
     return {
       curationTagRemoved: cleanupWarnings.length === 0,
       partial: cleanupWarnings.length > 0,
@@ -137,8 +204,15 @@ async function cleanupResult(runtime, parent) {
 }
 
 async function applyResultImpl({ parent, resultContext, runResult, runtime }) {
+  const host = requireHostApi(runtime);
+  const itemRef = portableRef(parent);
+  const parentDetail = await host.library.getItemDetail(itemRef);
+  if (parentDetail?.kind !== "regular") {
+    throw new Error("metadata curator parent is unavailable");
+  }
+  const parentItem = parentDetail.item;
   const output = resolveCanonicalResult({ resultContext, runResult });
-  const normalized = normalizeApplyPayload(output, parent);
+  const normalized = normalizeApplyPayload(output, parentItem);
   if (!normalized.ok) {
     return {
       applied: false,
@@ -148,7 +222,7 @@ async function applyResultImpl({ parent, resultContext, runResult, runtime }) {
     };
   }
   if (normalized.verifiedNoChange) {
-    const cleanup = await cleanupResult(runtime, parent);
+    const cleanup = await cleanupResult(runtime, parentItem);
     return {
       applied: false,
       skipped: false,
@@ -157,28 +231,44 @@ async function applyResultImpl({ parent, resultContext, runResult, runtime }) {
       ...cleanup,
     };
   }
-  if (!runtime?.handlers?.parent?.updateMetadata) {
-    throw new Error("handlers.parent.updateMetadata is unavailable");
+  const originalItemType = normalizeString(parentItem?.itemType);
+  let itemTypeChanged = false;
+  if (normalized.itemType && normalized.itemType !== originalItemType) {
+    try {
+      await host.mutations.preview({
+        operation: "item.changeType",
+        itemRef,
+        targetItemType: normalized.itemType,
+        incompatibleData: "move_to_extra",
+      });
+      confirmed(
+        await host.mutations.execute({
+          operation: "item.changeType",
+          operationId: operationId("change-type", itemRef),
+          itemRef,
+          targetItemType: normalized.itemType,
+          incompatibleData: "move_to_extra",
+        }),
+      );
+      itemTypeChanged = true;
+    } catch (error) {
+      if (error?.code !== "invalid_request") throw error;
+    }
   }
-  const originalItemType = normalizeString(parent?.itemType);
-  const updated = await runtime.handlers.parent.updateMetadata(parent, {
-    itemType: normalized.itemType,
-    fields: normalized.fields,
-    creators: normalized.creators,
-  });
-  const cleanup = await cleanupResult(runtime, parent);
+  const updated = await updateMetadata(
+    host,
+    itemRef,
+    normalized.fields,
+    normalized.creators,
+  );
+  const cleanup = await cleanupResult(runtime, parentItem);
   return {
     applied: true,
     skipped: false,
     item: {
-      id: updated?.id || null,
-      key: updated?.key || "",
-      libraryID: updated?.libraryID || null,
+      ref: updated?.ref || itemRef,
     },
-    itemTypeChanged:
-      !!normalized.itemType &&
-      originalItemType !== normalizeString(updated?.itemType) &&
-      normalizeString(updated?.itemType) === normalized.itemType,
+    itemTypeChanged,
     fieldCount: Object.keys(normalized.fields).length,
     creatorCount: normalized.creators.length,
     warnings: normalized.warnings,
@@ -187,7 +277,9 @@ async function applyResultImpl({ parent, resultContext, runResult, runtime }) {
 }
 
 export async function applyResult(args) {
-  return withPackageRuntimeScope(args?.runtime, () => applyResultImpl(args || {}));
+  return withPackageRuntimeScope(args?.runtime, () =>
+    applyResultImpl(args || {}),
+  );
 }
 
 export const __metadataCuratorApplyResultTestOnly = {

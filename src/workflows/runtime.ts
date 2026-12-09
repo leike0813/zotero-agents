@@ -1,5 +1,4 @@
-import { handlers } from "../handlers";
-import { getBaseName } from "../utils/path";
+import { selectionTargetRef } from "../modules/selectionContext";
 import { createHookHelpers } from "./helpers";
 import { compileDeclarativeRequest } from "./declarativeRequestCompiler";
 import {
@@ -15,12 +14,21 @@ import { isDebugModeEnabled } from "../modules/debugMode";
 import {
   emitWorkflowPackageDiagnostic,
   summarizeWorkflowRuntimeCapabilities,
-} from "../modules/workflowPackageDiagnostics";
+} from "../modules/workflow/catalog/workflowPackageDiagnostics";
 import {
+  createBoundWorkflowResearchBundleApi,
   createWorkflowHostApi,
-  summarizeWorkflowHostApiCapabilities,
-  WORKFLOW_HOST_API_VERSION,
+  createWorkflowHostLiveReadAdapters,
+  withWorkflowHostLeafScope,
+  type WorkflowHostLeafScope,
 } from "./hostApi";
+import { createHostBridgeWorkflowResourceApi } from "../modules/hostBridge/workflow/hostBridgeWorkflowResources";
+import { createWorkflowSynthesisHostApi } from "../modules/synthesisClient/workflowHostClient";
+import {
+  WORKFLOW_HOST_API_VERSION,
+  resolveWorkflowHostContractVersion,
+  summarizeWorkflowHostApiCapabilities,
+} from "./workflowHostContract";
 import { assertRequestPayloadContract } from "../providers/requestContracts";
 import {
   attachWorkflowHookFailureMeta,
@@ -39,9 +47,10 @@ import type {
   WorkflowPreflightUnit,
   WorkflowResultContext,
   WorkflowRuntimeContext,
+  WorkflowRuntimeInfrastructureContext,
 } from "./types";
 import type { WorkflowRunOptions } from "./zoteroHostAccessOptions";
-import { createProductStorageApi } from "../modules/workflowProductStore";
+import { createProductStorageApi } from "../modules/workflow/catalog/workflowProductStore";
 import {
   SKILLRUNNER_SUPPORTS_ZOTERO_HOST_ACCESS_RUNTIME_OPTIONS,
   buildZoteroHostAccessRuntimeOptions,
@@ -50,34 +59,14 @@ import {
 import {
   SKILL_RUN_FEEDBACK_RUNTIME_OPTION,
   isSkillRunFeedbackCollectionEnabled,
-} from "../modules/skillRunFeedback";
+} from "../modules/skillRunner/run/skillRunFeedback";
 import { planWorkflowInput } from "./workflowInputPlanning";
 import type {
   WorkflowScopedSelectionContext,
   WorkflowSelectionValidationMode,
 } from "./workflowInputPlanning";
 import { resolveWorkflowDisplayLocale } from "./localization";
-
-type AttachmentLike = {
-  item?: {
-    id?: number;
-    title?: string;
-    parentItemID?: number | null;
-    data?: { contentType?: string };
-  };
-  filePath?: string | null;
-  mimeType?: string | null;
-  parent?: { id?: number | null; title?: string } | null;
-};
-
-type ParentLike = {
-  item?: { id?: number; title?: string };
-};
-
-type NoteLike = {
-  item?: { id?: number; title?: string };
-  parent?: { id?: number | null; title?: string } | null;
-};
+import { createCancellationController } from "../utils/wait";
 
 type SelectionLike = WorkflowScopedSelectionContext;
 
@@ -106,7 +95,12 @@ type BuildRequestsResult = unknown[] & {
     shortCircuitApplies: Array<{
       index: number;
       taskLabel: string;
-      parent: Zotero.Item | number | string | null;
+      parent:
+        | import("./types").PortableItemRef
+        | Zotero.Item
+        | number
+        | string
+        | null;
       request: unknown;
       runResult: {
         status: "succeeded";
@@ -128,6 +122,18 @@ type BuildRequestsResult = unknown[] & {
     skippedUnits: number;
   };
 };
+
+const stagedLeafScopeByRuntime = new WeakMap<object, WorkflowHostLeafScope>();
+let stagedLeafRunSequence = 0;
+const workflowHostInstanceId =
+  globalThis.crypto?.randomUUID?.() ||
+  `workflow-host-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+export function resolveStagedWorkflowHostLeafScope(
+  runtime: WorkflowRuntimeContext,
+) {
+  return stagedLeafScopeByRuntime.get(runtime) || null;
+}
 
 type NoValidInputUnitsError = Error & {
   code: "NO_VALID_INPUT_UNITS";
@@ -167,71 +173,20 @@ function createNoValidInputUnitsError(args: {
   return error;
 }
 
-function resolveTargetParentIDFromSelection(selectionContext: SelectionLike) {
-  const attachmentParentID =
-    selectionContext?.items?.attachments?.[0]?.parent?.id;
-  if (attachmentParentID) {
-    return attachmentParentID;
-  }
-  const selectedParentID = selectionContext?.items?.parents?.[0]?.item?.id;
-  if (selectedParentID) {
-    return selectedParentID;
-  }
-  const childParentID = selectionContext?.items?.children?.[0]?.parent?.id;
-  if (childParentID) {
-    return childParentID;
-  }
-  const childID = selectionContext?.items?.children?.[0]?.item?.id;
-  if (childID) {
-    return childID;
-  }
-  const noteParentID = selectionContext?.items?.notes?.[0]?.parent?.id;
-  if (noteParentID) {
-    return noteParentID;
-  }
-  const noteID = selectionContext?.items?.notes?.[0]?.item?.id;
-  if (noteID) {
-    return noteID;
-  }
-  return null;
-}
-
-function resolveSourceAttachmentPathsFromSelection(
-  selectionContext: SelectionLike,
-) {
-  const paths = collectAttachmentCandidates(selectionContext)
-    .map((entry) => String(entry.filePath || "").trim())
-    .filter(Boolean);
-  return Array.from(new Set(paths));
-}
-
 export function resolveTaskNameFromSelection(args: {
   selectionContext: SelectionLike;
-  targetParentID: number | null;
-  sourceAttachmentPaths: string[];
   workflowLabel?: string;
 }) {
-  if (args.sourceAttachmentPaths.length > 0) {
-    return getBaseName(args.sourceAttachmentPaths[0]);
-  }
-  const parentTitle =
-    args.selectionContext?.items?.attachments?.[0]?.parent?.title ||
-    args.selectionContext?.items?.parents?.[0]?.item?.title ||
-    args.selectionContext?.items?.children?.[0]?.parent?.title ||
-    args.selectionContext?.items?.children?.[0]?.item?.title ||
-    args.selectionContext?.items?.notes?.[0]?.parent?.title ||
-    args.selectionContext?.items?.notes?.[0]?.item?.title ||
-    "";
-  if (String(parentTitle || "").trim()) {
-    return String(parentTitle).trim();
-  }
-  if (args.targetParentID) {
-    return `item-${args.targetParentID}`;
-  }
-  if (args.workflowLabel) {
-    return `Workflow: ${args.workflowLabel}`;
-  }
-  return "Task";
+  const item = args.selectionContext.items[0];
+  return (
+    item?.filename ||
+    item?.title ||
+    (item
+      ? `item-${item.ref.key}`
+      : args.workflowLabel
+        ? `Workflow: ${args.workflowLabel}`
+        : "Task")
+  );
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -333,30 +288,21 @@ function enrichRequestWithSelectionMeta(
   const normalized = {
     ...(request as Record<string, unknown>),
   };
-  const targetParentID = resolveTargetParentIDFromSelection(selectionContext);
-  if (typeof normalized.targetParentID !== "number" && targetParentID) {
-    normalized.targetParentID = targetParentID;
+  const targetParentRef = selectionTargetRef(selectionContext);
+  if (!isObjectRecord(normalized.targetParentRef) && targetParentRef) {
+    normalized.targetParentRef = targetParentRef;
   }
-
-  const sourceAttachmentPaths =
-    Array.isArray(normalized.sourceAttachmentPaths) &&
-    normalized.sourceAttachmentPaths.length > 0
-      ? normalized.sourceAttachmentPaths
-          .map((entry) => String(entry || "").trim())
-          .filter(Boolean)
-      : resolveSourceAttachmentPathsFromSelection(selectionContext);
-  normalized.sourceAttachmentPaths = sourceAttachmentPaths;
+  if (!Array.isArray(normalized.sourceAttachmentRefs)) {
+    normalized.sourceAttachmentRefs = selectionContext.items
+      .filter((item) => item.kind === "attachment")
+      .map((item) => item.ref);
+  }
 
   const taskName =
     typeof normalized.taskName === "string" ? normalized.taskName.trim() : "";
   if (!taskName) {
     normalized.taskName = resolveTaskNameFromSelection({
       selectionContext,
-      targetParentID:
-        typeof normalized.targetParentID === "number"
-          ? normalized.targetParentID
-          : targetParentID,
-      sourceAttachmentPaths,
       workflowLabel,
     });
   }
@@ -464,10 +410,19 @@ function buildPreflightRequestId(args: {
 }
 
 function createRuntimeContext(
-  override?: Partial<WorkflowRuntimeContext>,
-): WorkflowRuntimeContext {
+  override?: Partial<WorkflowRuntimeInfrastructureContext>,
+): WorkflowRuntimeInfrastructureContext {
   const hostCapabilities = resolveRuntimeHostCapabilities();
   const globalHostApi = (globalThis as Record<string, unknown>).__zsHostApi;
+  const hasGlobalHostApi = Boolean(
+    globalHostApi && typeof globalHostApi === "object",
+  );
+  const currentProjection = !override?.hostApi && !hasGlobalHostApi;
+  const hostApi =
+    override?.hostApi ||
+    (hasGlobalHostApi
+      ? (globalHostApi as ReturnType<typeof createWorkflowHostApi>)
+      : createWorkflowHostApi());
   const zotero =
     override?.zotero ||
     resolveRuntimeZotero() ||
@@ -475,19 +430,30 @@ function createRuntimeContext(
   if (!zotero) {
     throw new Error("Zotero runtime is unavailable");
   }
+  const invocationMode =
+    override?.invocationMode === "non-interactive"
+      ? "non-interactive"
+      : "interactive";
   return {
-    handlers: override?.handlers || handlers,
     zotero,
     helpers: override?.helpers || createHookHelpers(zotero),
-    hostApi:
-      override?.hostApi ||
-      (globalHostApi && typeof globalHostApi === "object"
-        ? (globalHostApi as ReturnType<typeof createWorkflowHostApi>)
-        : createWorkflowHostApi()),
-    hostApiVersion:
-      typeof override?.hostApiVersion === "number"
-        ? override.hostApiVersion
-        : WORKFLOW_HOST_API_VERSION,
+    hostApi,
+    workflowHostOverride:
+      override?.hostApi || hasGlobalHostApi ? hostApi : undefined,
+    workflowHostLiveReads:
+      override?.workflowHostLiveReads ||
+      createWorkflowHostLiveReadAdapters({
+        interactionMode:
+          invocationMode === "non-interactive"
+            ? "non_interactive"
+            : "interactive",
+      }),
+    hostApiVersion: resolveWorkflowHostContractVersion({
+      explicitVersion: override?.hostApiVersion,
+      hostApi,
+      currentProjection,
+    }),
+    invocationMode,
     addon:
       typeof override?.addon !== "undefined"
         ? (override.addon ?? null)
@@ -502,6 +468,7 @@ function createRuntimeContext(
     workflowRootDir:
       String(override?.workflowRootDir || "").trim() || undefined,
     packageRootDir: String(override?.packageRootDir || "").trim() || undefined,
+    signal: override?.signal,
     workflowSourceKind:
       override?.workflowSourceKind === "official" ||
       override?.workflowSourceKind === "dev-local" ||
@@ -566,11 +533,9 @@ async function withWorkflowExecutionRuntimeScope<T>(
   const host = globalThis as Record<string, unknown>;
   const previous = host[GLOBAL_WORKFLOW_EXECUTION_RUNTIME_KEY];
   host[GLOBAL_WORKFLOW_EXECUTION_RUNTIME_KEY] = {
-    runtime,
-    zotero: runtime.zotero,
-    handlers: runtime.handlers,
-    helpers: runtime.helpers,
-    addon: runtime.addon ?? null,
+    hostApi: runtime.hostApi,
+    hostApiVersion: runtime.hostApiVersion,
+    invocationMode: runtime.invocationMode,
     debugMode: runtime.debugMode === true,
     workflowId: runtime.workflowId || "",
     packageId: runtime.packageId || "",
@@ -584,7 +549,6 @@ async function withWorkflowExecutionRuntimeScope<T>(
     TextEncoder: runtime.TextEncoder ?? null,
     TextDecoder: runtime.TextDecoder ?? null,
     FileReader: runtime.FileReader ?? null,
-    navigator: runtime.navigator ?? null,
   };
   try {
     return await work();
@@ -599,18 +563,15 @@ async function withWorkflowExecutionRuntimeScope<T>(
 }
 
 function createHookRuntimeContext(args: {
-  runtime: WorkflowRuntimeContext;
+  runtime: WorkflowRuntimeInfrastructureContext;
   workflow: LoadedWorkflow;
   hookName: "preflight" | "buildRequest" | "applyResult";
+  signal?: WorkflowRuntimeContext["signal"];
 }) {
-  const isPackageHostApiWorkflow =
-    args.workflow.hookExecutionMode === "precompiled-host-hook";
   return {
-    ...args.runtime,
-    zotero: isPackageHostApiWorkflow
-      ? (undefined as unknown as typeof Zotero)
-      : args.runtime.zotero,
-    addon: isPackageHostApiWorkflow ? null : args.runtime.addon,
+    hostApi: args.runtime.hostApi,
+    hostApiVersion: args.runtime.hostApiVersion,
+    invocationMode: args.runtime.invocationMode,
     debugMode: args.runtime.debugMode === true,
     workflowId: args.workflow.manifest.id,
     packageId: args.workflow.packageId || "",
@@ -618,6 +579,15 @@ function createHookRuntimeContext(args: {
     packageRootDir: args.workflow.packageRootDir || "",
     workflowSourceKind: args.workflow.workflowSourceKind || "",
     hookName: args.hookName,
+    locale: args.runtime.locale,
+    signal: args.signal,
+    fetch: args.runtime.fetch,
+    Buffer: args.runtime.Buffer,
+    btoa: args.runtime.btoa,
+    atob: args.runtime.atob,
+    TextEncoder: args.runtime.TextEncoder,
+    TextDecoder: args.runtime.TextDecoder,
+    FileReader: args.runtime.FileReader,
   } satisfies WorkflowRuntimeContext;
 }
 
@@ -633,17 +603,47 @@ function resolveHookCapabilitySource(workflow: LoadedWorkflow) {
 
 async function runWorkflowHookWithDiagnostics<T>(args: {
   workflow: LoadedWorkflow;
-  runtime: WorkflowRuntimeContext;
+  runtime: WorkflowRuntimeInfrastructureContext;
   hookName: "preflight" | "buildRequest" | "applyResult";
   component: string;
   operation: string;
   work: (hookRuntime: WorkflowRuntimeContext) => Promise<T> | T;
 }) {
+  // The runtime owns one read-only execution signal per hook run; workflows
+  // receive it instead of creating parallel run-cancellation state. An
+  // upstream signal from the caller scope is linked, never replaced.
+  const executionController = createCancellationController();
+  const upstreamSignal = args.runtime.signal;
+  const onUpstreamAbort = () => executionController.abort();
+  if (upstreamSignal) {
+    if (upstreamSignal.aborted) {
+      executionController.abort();
+    } else {
+      upstreamSignal.addEventListener("abort", onUpstreamAbort, { once: true });
+    }
+  }
   const hookRuntime = createHookRuntimeContext({
     runtime: args.runtime,
     workflow: args.workflow,
     hookName: args.hookName,
+    signal: executionController.signal,
   });
+  let interactiveResources:
+    | Awaited<ReturnType<typeof createHostBridgeWorkflowResourceApi>>
+    | undefined;
+  if (
+    hookRuntime.invocationMode === "interactive" &&
+    (args.workflow.manifest.resourceRequirements || []).length > 0
+  ) {
+    interactiveResources = await createHostBridgeWorkflowResourceApi({
+      workflowId: args.workflow.manifest.id,
+      runId: `${args.workflow.manifest.id}-${args.hookName}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+      manifest: args.workflow.manifest,
+      inputs: {},
+      outputBindings: {},
+    });
+    interactiveResources.mode = "interactive";
+  }
   const capabilitySource = resolveHookCapabilitySource(args.workflow);
   const hostApiSummary = summarizeWorkflowHostApiCapabilities(
     hookRuntime.hostApi,
@@ -674,8 +674,78 @@ async function runWorkflowHookWithDiagnostics<T>(args: {
     runtime: hookRuntime,
   });
   try {
-    const result = await withWorkflowExecutionRuntimeScope(hookRuntime, () =>
-      args.work(hookRuntime),
+    const leafRunId = `${hookRuntime.workflowId || "workflow"}:${hookRuntime.hookName || "hook"}:${++stagedLeafRunSequence}`;
+    const result = await withWorkflowHostLeafScope(
+      {
+        interactionMode:
+          hookRuntime.invocationMode === "non-interactive"
+            ? "non_interactive"
+            : "interactive",
+        runScopeId: leafRunId,
+        logBinding: {
+          workflowId: hookRuntime.workflowId || "unknown",
+          packageId: hookRuntime.packageId || "unknown",
+          runId: leafRunId,
+        },
+        resources: hookRuntime.hostApi.resources,
+      },
+      async (leafScope) => {
+        const interactionMode =
+          hookRuntime.invocationMode === "non-interactive"
+            ? "non_interactive"
+            : "interactive";
+        const ownerId = `${interactionMode}-workflow:${args.workflow.manifest.id}:${args.hookName}`;
+        const resources = interactiveResources || hookRuntime.hostApi.resources;
+        const researchBundles = interactiveResources
+          ? createBoundWorkflowResearchBundleApi({
+              ownerId,
+              images: leafScope.owners.images,
+              preparedImages: leafScope.preparedImages,
+              resources: interactiveResources,
+            })
+          : hookRuntime.hostApi.researchBundles;
+        const packageId = String(args.workflow.packageId || "").trim();
+        const workflowId = String(args.workflow.manifest.id || "").trim();
+        const contentDigest = String(args.workflow.contentDigest || "").trim();
+        const synthesis = createWorkflowSynthesisHostApi({
+          ...(packageId && workflowId && contentDigest
+            ? {
+                resolveAuditExecutionIdentity: async () => ({
+                  hostInstanceId: workflowHostInstanceId,
+                  principal: { packageId, workflowId, contentDigest },
+                }),
+              }
+            : {}),
+        });
+        const scopedRuntime = {
+          ...hookRuntime,
+          hostApi:
+            args.runtime.workflowHostOverride ||
+            createWorkflowHostApi({
+              interactionMode,
+              ownerId,
+              owners: leafScope.owners,
+              preparedImages: leafScope.preparedImages,
+              resources,
+              researchBundles,
+              synthesis,
+              inputScope: {
+                workflowId: args.workflow.manifest.id,
+                runId: leafRunId,
+              },
+              defaultControl: { signal: executionController.signal },
+            }),
+          hostApiVersion: WORKFLOW_HOST_API_VERSION,
+        } satisfies WorkflowRuntimeContext;
+        stagedLeafScopeByRuntime.set(scopedRuntime, leafScope);
+        try {
+          return await withWorkflowExecutionRuntimeScope(scopedRuntime, () =>
+            args.work(scopedRuntime),
+          );
+        } finally {
+          stagedLeafScopeByRuntime.delete(scopedRuntime);
+        }
+      },
     );
     emitWorkflowPackageDiagnostic({
       level: "debug",
@@ -741,51 +811,15 @@ async function runWorkflowHookWithDiagnostics<T>(args: {
       runtime: hookRuntime,
     });
     throw error;
-  }
-}
-
-function flattenAttachments(selection: SelectionLike) {
-  const items = selection.items || {};
-  const direct = Array.isArray(items.attachments) ? items.attachments : [];
-  const fromParents = (Array.isArray(items.parents) ? items.parents : [])
-    .flatMap((entry) => entry.attachments || [])
-    .filter(Boolean);
-  const fromChildren = (Array.isArray(items.children) ? items.children : [])
-    .flatMap((entry) => entry.attachments || [])
-    .filter(Boolean);
-  const merged = [...direct, ...fromParents, ...fromChildren];
-  const seen = new Set<string>();
-  const deduped: AttachmentLike[] = [];
-  for (const entry of merged) {
-    const key =
-      typeof entry.item?.id === "number"
-        ? `id:${entry.item.id}`
-        : `file:${entry.filePath || ""}|parent:${getAttachmentParentId(entry) || ""}`;
-    if (seen.has(key)) {
-      continue;
+  } finally {
+    if (upstreamSignal) {
+      upstreamSignal.removeEventListener("abort", onUpstreamAbort);
     }
-    seen.add(key);
-    deduped.push(entry);
+    // Run termination (success, failure, or interruption) aborts the
+    // execution signal so late member calls cannot publish success results.
+    executionController.abort();
+    await interactiveResources?.cleanup();
   }
-  return deduped;
-}
-
-function collectAttachmentCandidates(selection: SelectionLike) {
-  const direct = selection.items?.attachments || [];
-  if (direct.length > 0) {
-    return flattenAttachments({
-      items: {
-        attachments: direct,
-        parents: [],
-        children: [],
-      },
-    });
-  }
-  return flattenAttachments(selection);
-}
-
-function getAttachmentParentId(entry: AttachmentLike) {
-  return entry.parent?.id || entry.item?.parentItemID || null;
 }
 
 async function resolveSelectionContexts(args: {
@@ -970,10 +1004,12 @@ export async function executeBuildRequests(args: {
         }
 
         const compiledRequest = enrichRequestWithSelectionMeta(
-          compileDeclarativeRequest({
+          await compileDeclarativeRequest({
+            hostApi: runtime.hostApi,
             kind: requestKindFromManifest,
             selectionContext: buildArgs.selectionContext,
             manifest: args.workflow.manifest,
+            handoff: args.validationMode === "handoff",
             executionOptions: args.executionOptions,
           }),
           buildArgs.selectionContext,
@@ -992,7 +1028,11 @@ export async function executeBuildRequests(args: {
         return finalCompiledRequest;
       };
 
-      for (let selectionIndex = 0; selectionIndex < resolvedSelections.length; selectionIndex++) {
+      for (
+        let selectionIndex = 0;
+        selectionIndex < resolvedSelections.length;
+        selectionIndex++
+      ) {
         const selectionContext = resolvedSelections[selectionIndex];
         if (!args.workflow.hooks.preflight) {
           const request = await buildProviderRequest({ selectionContext });
@@ -1039,9 +1079,6 @@ export async function executeBuildRequests(args: {
               kind: "workflow.preflight.short-circuit.v1",
               taskName: resolveTaskNameFromSelection({
                 selectionContext,
-                targetParentID: resolveTargetParentIDFromSelection(selectionContext),
-                sourceAttachmentPaths:
-                  resolveSourceAttachmentPathsFromSelection(selectionContext),
                 workflowLabel: args.workflow.manifest.label,
               }),
             } satisfies Record<string, unknown>);
@@ -1062,15 +1099,12 @@ export async function executeBuildRequests(args: {
             index: requests.length + preflightState.shortCircuitApplies.length,
             taskLabel: resolveTaskNameFromSelection({
               selectionContext,
-              targetParentID: resolveTargetParentIDFromSelection(selectionContext),
-              sourceAttachmentPaths:
-                resolveSourceAttachmentPathsFromSelection(selectionContext),
               workflowLabel: args.workflow.manifest.label,
             }),
             parent:
               typeof apply.parent !== "undefined"
                 ? apply.parent
-                : resolveTargetParentIDFromSelection(selectionContext) || null,
+                : selectionTargetRef(selectionContext) || null,
             request,
             runResult,
             preflight,
@@ -1137,12 +1171,13 @@ export async function executeBuildRequests(args: {
           });
         }
       }
-      const skippedUnits = Math.max(
-        0,
-        resolved.totalUnits -
-          requests.length -
-          preflightState.shortCircuitApplies.length,
-      ) + preflightState.skippedUnits;
+      const skippedUnits =
+        Math.max(
+          0,
+          resolved.totalUnits -
+            requests.length -
+            preflightState.shortCircuitApplies.length,
+        ) + preflightState.skippedUnits;
       Object.defineProperty(requests, "__stats", {
         value: {
           totalUnits: resolved.totalUnits,
@@ -1176,7 +1211,12 @@ export async function executeBuildRequests(args: {
 
 export async function executeApplyResult(args: {
   workflow: LoadedWorkflow;
-  parent: Zotero.Item | number | string | null;
+  parent:
+    | import("./types").PortableItemRef
+    | Zotero.Item
+    | number
+    | string
+    | null;
   bundleReader: {
     readText: (entryPath: string) => Promise<string>;
     getExtractedDir?: () => Promise<string>;
@@ -1193,6 +1233,10 @@ export async function executeApplyResult(args: {
     phase: "sequence-step";
   };
   runtime?: Partial<WorkflowRuntimeContext>;
+  executionOptions?: {
+    workflowParams?: Record<string, unknown>;
+    providerOptions?: Record<string, unknown>;
+  };
 }) {
   return measureAsyncTestPerformanceSpan(
     "executeApplyResult",
@@ -1234,6 +1278,7 @@ export async function executeApplyResult(args: {
                 sequenceStep: args.sequenceStep,
                 manifest: args.workflow.manifest,
                 runtime: hookRuntime,
+                executionOptions: args.executionOptions,
               }),
           }),
       );

@@ -16,6 +16,8 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   skillRunnerLocalRuntimeVersion: string;
   skillRunnerLocalRuntimeStateJson: string;
   tagVocabularyStagedJson: string;
+  literatureMigrationOnboardingMarkerJson: string;
+  seenReleaseAnnouncementsJson: string;
   collectSkillRunFeedbackEnabled: boolean;
   markdownReaderEnabled: boolean;
   assistantExecutionDisplayMode: string;
@@ -45,15 +47,6 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   hostBridgeDisableWriteApproval: boolean;
   "hostBridgeCli.installPrompt.dismissedIdentity": string;
   "mcpServer.enabled": boolean;
-  synthesisGitSyncEnabled: boolean;
-  synthesisGitSyncRemoteUrl: string;
-  synthesisGitSyncBranch: string;
-  synthesisGitSyncTokenEncryptedJson: string;
-  synthesisGitSyncTokenMasked: string;
-  synthesisGitSyncTokenUpdatedAt: string;
-  synthesisGitSyncAutoSyncEnabled: boolean;
-  synthesisGitSyncAutoRetryEnabled: boolean;
-  synthesisGitSyncConnectionTestJson: string;
   synthesisWebDavSyncEnabled: boolean;
   synthesisWebDavSyncBaseUrl: string;
   synthesisWebDavSyncRemotePath: string;

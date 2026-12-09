@@ -49,7 +49,10 @@ topic-scoped citation graph clusters.
 
 - **WHEN** an agent or runtime calls `zotero-bridge synthesis graph query-cluster`
 - **THEN** the input SHALL accept source paper refs, include flags, max external nodes, and a documented `cluster_policy` enum
-- **AND** the response SHALL include bounded cluster counts, edge summaries, canonical reference counts, unresolved counts, diagnostics, and graph stale status.
+- **AND** the input SHALL accept `maxNodes`/`max_nodes` and `maxEdges`/`max_edges` as bounded page controls
+- **AND** bound DOI aliases SHALL resolve to their library paper nodes
+- **AND** unknown refs SHALL be reported even when mixed with known refs
+- **AND** the response SHALL include bounded page counts, edge summaries, canonical reference counts, unresolved counts, truncation diagnostics, and graph stale status.
 
 ### Requirement: CLI exposes current Synthesis capability mappings
 
@@ -97,3 +100,46 @@ read-only command that supports explicit `digest`, `semantic`, `audit`, and
 - **THEN** the guidance SHALL show using `view` to choose the payload boundary
 - **AND** it SHALL show `outputPath` as the preferred way to avoid stdout
   truncation for large semantic or full views.
+
+### Requirement: CLI exports topic planning context
+The CLI SHALL provide `synthesis topic get-planning-context` as a read-only command that returns or writes the bounded library index, topic inventory, graph snapshot and hash, stored planning metadata, coverage inputs, and library index hash required by Topic Planner.
+
+#### Scenario: Inline output is bounded
+- **WHEN** the planning context fits the response boundary
+- **THEN** the command returns the context in its normal structured output
+
+#### Scenario: Local output path is requested
+- **WHEN** the caller supplies `--output-path` in a local bridge session
+- **THEN** the complete context is written to that path and the response identifies the file
+
+#### Scenario: Remote output exceeds transport bounds
+- **WHEN** a remote bridge cannot directly write the caller's local path or the payload exceeds inline limits
+- **THEN** the command returns a downloadable product reference compatible with the existing file-download flow
+
+### Requirement: CLI SHALL expose bounded Synthesis evidence search
+The Rust CLI command `synthesis evidence search` SHALL invoke remote capability `synthesis.search_evidence` with the shared evidence-search request and result contract while preserving the existing JSON-container interpretation of `--query`.
+
+#### Scenario: CLI evidence search is valid
+- **WHEN** a caller supplies a valid JSON `--query` container with a non-empty query and optional scope or paging values
+- **THEN** the CLI sends the contained plain query and declared fields through the existing Host Bridge capability call path
+- **AND** it returns the typed status, method, coverage, issues, cursor, and exact-or-null total
+
+#### Scenario: CLI evidence search is invalid
+- **WHEN** the JSON container, query, scope, or paging values are invalid
+- **THEN** the CLI returns the established validation error without dispatching the capability
+
+### Requirement: CLI SHALL expose Topic lexical search
+
+The Host Bridge CLI SHALL expose `zotero-bridge synthesis topic search` as a read-only command that invokes the existing `topics.search` capability and returns its shared bounded result.
+
+#### Scenario: CLI executes Topic search
+- **WHEN** a caller invokes `zotero-bridge synthesis topic search --query <json>` with a valid Topic search request
+- **THEN** the CLI calls `topics.search` and preserves the query object, cursor, and result DTO without renaming the JSON `--query` container
+
+#### Scenario: CLI receives invalid search input
+- **WHEN** the request query is empty or violates the search bounds
+- **THEN** the CLI reports the stable capability error and does not substitute Topic list or source-reference lookup
+
+#### Scenario: CLI continues a search cursor
+- **WHEN** the caller passes the opaque `nextCursor` in the next `--query` object
+- **THEN** the CLI forwards it unchanged and surfaces stale or expired cursor errors without retrying the search

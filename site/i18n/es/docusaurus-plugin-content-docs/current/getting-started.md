@@ -14,7 +14,7 @@ También puedes instalar o actualizar los paquetes oficiales en cualquier moment
 
 ### Backend ACP (recomendado)
 
-Este es el enfoque más recomendado — siempre que tengas cualquier herramienta de agente compatible con ACP instalada en tu máquina, no requiere configuración adicional.
+Elige ACP si ya utilizas un agente compatible. Antes de añadirlo en el gestor de backends, consulta los requisitos de instalación y acceso del preajuste.
 
 1. Abre **Tools → [Backend Manager](backends/backend-manager)**
 2. Cambia a la pestaña **ACP**
@@ -33,17 +33,17 @@ Este es el enfoque más recomendado — siempre que tengas cualquier herramienta
 
 → Consulta [Configuración del backend ACP](backends/acp) para más detalles
 
-### Backend MineRU (para análisis de PDF)
+### Backend MinerU (para análisis de PDF)
 
-El flujo de trabajo MineRU puede convertir PDFs a Markdown, convirtiéndolo en el paso de preprocesamiento ideal para todo análisis de literatura posterior. La configuración es sencilla:
+El flujo de trabajo MinerU puede convertir PDFs a Markdown, convirtiéndolo en el paso de preprocesamiento ideal para todo análisis de literatura posterior. La configuración es sencilla:
 
 1. Visita [mineru.net](https://mineru.net) para registrar una cuenta y obtener un API Token desde **API → API Management**
 2. Abre **Tools → [Backend Manager](backends/backend-manager)**
-3. Cambia a la pestaña **Generic HTTP**, haz clic en **Add Generic HTTP**
-4. Completa: Display Name `MinerU Official` · Base URL `https://mineru.net` · Authentication `bearer` · Auth Token: pega tu API Token · Timeout `600000`
+3. Cambia a la pestaña **Generic HTTP**, haz clic en **Añadir perfil Generic HTTP desde preajuste** y elige `MinerU Official`
+4. Sustituye el marcador de token por tu API Token y conserva Authentication `bearer` y Timeout `600000`
 5. Haz clic en **Save** en la esquina inferior derecha
 
-→ Consulta la [Guía de uso de MineRU](workflows/mineru) para más detalles
+→ Consulta la [Guía de uso de MinerU](workflows/mineru) para más detalles
 
 ### Alternativa: Skill-Runner desplegado con Docker
 
@@ -55,7 +55,7 @@ Si necesitas ejecución persistente en segundo plano o compartición en red loca
 
 A continuación se presenta un flujo de trabajo completo de principio a fin. Se recomienda probar cada paso en orden. Primero, selecciona un artículo con un archivo adjunto PDF de tu biblioteca.
 
-### Paso 1: PDF → Markdown (MineRU)
+### Paso 1: PDF → Markdown (MinerU)
 
 Haz clic derecho en este artículo (o directamente en su archivo adjunto PDF) y selecciona **Zotero Agents → MinerU**. Después de una breve espera, se generará un archivo `.md` con el contenido del artículo en el mismo directorio que el PDF.
 
@@ -65,21 +65,26 @@ Busca el archivo `.md` recién generado en la lista de adjuntos de Zotero y **ha
 
 → Consulta [Lector de Markdown integrado](markdown-reader) para más detalles
 
+Antes de iniciar un flujo de trabajo, confirma en sus ajustes de ejecución que el backend, el modelo y el modo sean los correctos. En la primera ejecución con MinerU, procesa un solo artículo y abre el Markdown generado para verificarlo antes de procesar un lote.
+
 ### Paso 3: Ejecutar análisis de literatura
 
-Haz clic derecho en este artículo (o directamente en el archivo adjunto `.md`) y selecciona **Zotero Agents → Literature Analysis**. El agente generará automáticamente tres artefactos; al completar, aparecerán tres adjuntos de nota bajo el elemento:
+Haz clic derecho en este artículo (o directamente en el archivo adjunto `.md`) y selecciona **Zotero Agents → Literature Analysis**. Una ejecución completa genera cuatro artefactos y crea o actualiza cuatro notas bajo el elemento:
 
 | Nota | Contenido |
 |------|-----------|
 | **Digest** | Resumen del artículo — contexto de investigación, métodos, resultados y conclusiones |
 | **References** | Referencias estructuradas — lista de citas en formato tabular |
 | **Citation Analysis** | Informe de análisis de citas — contexto de citación y clasificación de intenciones de cita |
+| **Literature Score** | Puntuación del artículo — puntuación total, confianza y dimensiones de evaluación |
+
+El flujo omite un elemento cuando ya existen los cuatro resultados válidos. Si solo falta la puntuación o no es válida, regenera únicamente la puntuación y deja intactas las demás notas. Si falta cualquiera de los tres primeros resultados, ejecuta el análisis completo.
 
 → Consulta [Literature Analysis](workflows/literature-analysis) para más detalles
 
 ### Paso 4: Literature Explainer interactivo
 
-Si tienes alguna pregunta sobre este artículo, haz clic derecho y selecciona **Zotero Agents → Literature Explainer**. La barra lateral abrirá automáticamente el panel de chat, donde puedes conversar libremente con el agente sobre el contenido del artículo. Las respuestas del agente pasan por una puerta de verificación, así que no necesitas preocuparte por la fabricación. Después de la conversación, el registro de preguntas y respuestas se generará como notas de estudio.
+Si tienes alguna pregunta sobre este artículo, haz clic derecho y selecciona **Zotero Agents → Literature Explainer**. La barra lateral abre el panel de chat, donde puedes conversar con el agente sobre el contenido del artículo. Las respuestas se contrastan con evidencia de las fuentes; las citas y marcas de incertidumbre te permiten revisar la base y decidir en qué apoyarte. Si quieres conservar una nota de estudio, pídela en el chat.
 
 → Consulta [Literature Explainer](workflows/literature-explainer) para más detalles
 
@@ -93,7 +98,7 @@ Cuando necesites leer de manera exhaustiva y sistemática un artículo important
 
 Una vez que tu biblioteca haya alcanzado un tamaño considerable y los artículos relevantes hayan pasado por análisis de literatura y normalización de etiquetas, puedes crear una Topic Synthesis.
 
-Ejecuta **Create Topic Synthesis** desde el Dashboard, introduce una descripción de tu dirección de investigación, y el agente identificará automáticamente los artículos relevantes en tu biblioteca y generará un informe de síntesis extremadamente riguroso, preciso y completo. Este informe está escrito enteramente basándose en el contenido de tu biblioteca, mucho más preciso y fiable que las respuestas genéricas de IA.
+Ejecuta **Create Topic Synthesis** desde el Dashboard y describe la pregunta que quieres investigar. Consulta las referencias del informe para comprobar qué artículos respaldan cada afirmación y dónde falta bibliografía.
 
 → Consulta [Topic Synthesis](workflows/topic-synthesis) para más detalles
 

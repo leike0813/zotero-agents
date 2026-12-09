@@ -5,35 +5,53 @@ import {
   isAssistantExecutionDisplayMode,
   setAssistantExecutionDisplayMode,
   subscribeAssistantExecutionDisplayMode,
-} from "./assistantExecutionDisplayPolicy";
+} from "./assistant/publication/assistantExecutionDisplayPolicy";
 import {
   isAssistantTranscriptPaginationVirtualizationEnabled,
   setAssistantTranscriptPaginationVirtualizationEnabled,
-} from "./assistantTranscriptRenderingPreference";
+} from "./assistant/publication/assistantTranscriptRenderingPreference";
 import {
   getDefaultSkillDirForWorkflowDir,
   getDefaultWorkflowDir,
   getEffectiveWorkflowDir,
-} from "./workflowRuntime";
+} from "./workflow/catalog/workflowRuntime";
 import { getString, getStringOrFallback } from "../utils/locale";
 import { isDebugModeEnabled } from "./debugMode";
-import { subscribeManagedLocalRuntimeStateChange } from "./skillRunnerLocalRuntimeManager";
 import {
   subscribeContentPackageInstallProgress,
   type ContentPackageInstallProgress,
-} from "./contentPackageSubscription";
-import { runtimeFileExists } from "../utils/runtimeCompatibility";
+} from "./workflow/catalog/contentPackageSubscription";
+import { runtimePathExists } from "./runtimePersistence";
+import { bindSkillRunnerLocalRuntimePreferences } from "./preferences/skillRunnerLocalRuntimePreferences";
+import { bindSynthesisEmbeddingPreferences } from "./preferences/synthesisEmbeddingPreferences";
+import { listNativeAcquisitionProfiles } from "./zoteroHost/zoteroHostAcquisitionNative";
+import { resolveZoteroHostCapabilityBroker } from "./zoteroHostCapabilityBroker";
 
-let unbindManagedLocalRuntimeStateChange: (() => void) | null = null;
+let unbindSkillRunnerLocalRuntimePreferences: (() => void) | null = null;
 let unbindContentPackageInstallProgress: (() => void) | null = null;
 const SYNTHESIS_DB_RESET_CONFIRMATION_TEXT = "RESET SYNTHESIS DATABASE";
 
 export async function registerPrefsScripts(window: Window) {
+  unbindSkillRunnerLocalRuntimePreferences?.();
   if (!addon.data.prefs) {
     addon.data.prefs = { window };
   } else {
     addon.data.prefs.window = window;
   }
+  const unbind = bindSkillRunnerLocalRuntimePreferences(window);
+  const unbindEmbedding = bindSynthesisEmbeddingPreferences(window);
+  const onUnload = () => {
+    if (unbindSkillRunnerLocalRuntimePreferences !== cleanup) return;
+    cleanup();
+    unbindSkillRunnerLocalRuntimePreferences = null;
+  };
+  const cleanup = () => {
+    window.removeEventListener("unload", onUnload);
+    unbind();
+    unbindEmbedding();
+  };
+  unbindSkillRunnerLocalRuntimePreferences = cleanup;
+  window.addEventListener("unload", onUnload, { once: true });
   bindPrefEvents();
 }
 
@@ -63,10 +81,67 @@ function bindPrefEvents() {
   if (!doc) {
     return;
   }
-  if (unbindManagedLocalRuntimeStateChange) {
-    unbindManagedLocalRuntimeStateChange();
-    unbindManagedLocalRuntimeStateChange = null;
-  }
+  const signOutButton = doc.querySelector(
+    `#zotero-prefpane-${config.addonRef}-acquisition-sign-out`,
+  ) as XUL.Button | null;
+  bindXulButtonActivation(signOutButton, () => {
+    if (!signOutButton || signOutButton.disabled) return;
+    void (async () => {
+      signOutButton.disabled = true;
+      const title = getStringOrFallback(
+        "pref-acquisition-title" as any,
+        "Institution access",
+      );
+      try {
+        const profiles = listNativeAcquisitionProfiles();
+        const prompt = (globalThis as any).Services.prompt;
+        if (!profiles.length) {
+          prompt.alert(
+            prefPaneWindow,
+            title,
+            getStringOrFallback(
+              "pref-acquisition-empty" as any,
+              "No saved institution sessions.",
+            ),
+          );
+          return;
+        }
+        const selected = { value: 0 };
+        if (
+          !prompt.select(
+            prefPaneWindow,
+            title,
+            getStringOrFallback(
+              "pref-acquisition-confirm" as any,
+              "Choose the institution session to sign out. Its open acquisition pages will close.",
+            ),
+            profiles.map((profile) => profile.name),
+            selected,
+          )
+        )
+          return;
+        await resolveZoteroHostCapabilityBroker().acquisition.signOutProfile(
+          profiles[selected.value].authProfileRef,
+        );
+        prompt.alert(
+          prefPaneWindow,
+          title,
+          getStringOrFallback("pref-acquisition-done" as any, "Signed out."),
+        );
+      } catch {
+        (globalThis as any).Services.prompt.alert(
+          prefPaneWindow,
+          title,
+          getStringOrFallback(
+            "pref-acquisition-error" as any,
+            "Could not finish signing out. Close acquisition windows and try again.",
+          ),
+        );
+      } finally {
+        signOutButton.disabled = false;
+      }
+    })();
+  });
   if (unbindContentPackageInstallProgress) {
     unbindContentPackageInstallProgress();
     unbindContentPackageInstallProgress = null;
@@ -281,71 +356,7 @@ function bindPrefEvents() {
     `#zotero-prefpane-${config.addonRef}-open-online-docs`,
   ) as XUL.Button | null;
 
-  const localRuntimeDeployButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-deploy`,
-  ) as XUL.Button | null;
-  const localRuntimeStopButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-stop`,
-  ) as XUL.Button | null;
-  const localRuntimeUninstallButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-uninstall`,
-  ) as XUL.Button | null;
-  const localRuntimeOpenDebugConsoleButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-open-debug-console`,
-  ) as XUL.Button | null;
-  const localRuntimeOpenManagementButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-open-management`,
-  ) as XUL.Button | null;
-  const localRuntimeOpenSkillsFolderButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-open-skills-folder`,
-  ) as XUL.Button | null;
-  const localRuntimeRefreshModelCacheButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-refresh-model-cache`,
-  ) as XUL.Button | null;
-  const localRuntimeLed = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-runtime-led`,
-  ) as HTMLElement | null;
-  const localRuntimeAutoStartIcon = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-autostart-icon`,
-  ) as HTMLElement | null;
-  const localRuntimeStatusText = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-status-text`,
-  ) as HTMLElement | null;
-  const localRuntimeUninstallOptionsDialog = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-uninstall-options-dialog`,
-  ) as HTMLElement | null;
-  const localRuntimeUninstallOptionClearData = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-uninstall-option-clear-data`,
-  ) as HTMLInputElement | null;
-  const localRuntimeUninstallOptionClearAgentHome = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-uninstall-option-clear-agent-home`,
-  ) as HTMLInputElement | null;
-  const localRuntimeUninstallOptionsConfirmButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-uninstall-options-confirm`,
-  ) as XUL.Button | null;
-  const localRuntimeUninstallOptionsCancelButton = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-uninstall-options-cancel`,
-  ) as XUL.Button | null;
-  const localRuntimeProgressRow = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-progress-row`,
-  ) as HTMLElement | null;
-  const localRuntimeProgressmeter = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-progressmeter`,
-  ) as (HTMLElement & { value?: string | number }) | null;
-  const localRuntimeProgressText = doc.querySelector(
-    `#zotero-prefpane-${config.addonRef}-skillrunner-local-progress-text`,
-  ) as HTMLElement | null;
-
-  const runtimeActionButtons = [
-    localRuntimeDeployButton,
-    localRuntimeStopButton,
-    localRuntimeUninstallButton,
-    localRuntimeOpenManagementButton,
-    localRuntimeOpenSkillsFolderButton,
-    localRuntimeRefreshModelCacheButton,
-  ].filter(Boolean) as XUL.Button[];
-
-  const setButtonDisabled = (button: XUL.Button | null, disabled: boolean) => {
+  const setButtonDisabled = (button: Element | null, disabled: boolean) => {
     if (!button) {
       return;
     }
@@ -365,38 +376,11 @@ function bindPrefEvents() {
     }
   };
 
-  const setButtonHidden = (button: XUL.Button | null, hidden: boolean) => {
-    if (!button) {
-      return;
-    }
-    if (hidden) {
-      button.setAttribute("hidden", "true");
-      return;
-    }
-    if (
-      typeof (button as { removeAttribute?: (name: string) => void })
-        .removeAttribute === "function"
-    ) {
-      (button as { removeAttribute: (name: string) => void }).removeAttribute(
-        "hidden",
-      );
-      return;
-    }
-    button.setAttribute("hidden", "false");
-  };
-
-  const setRuntimeActionButtonsDisabled = (disabled: boolean) => {
-    for (const button of runtimeActionButtons) {
-      setButtonDisabled(button, disabled);
-    }
-  };
-  const debugModeEnabled = isDebugModeEnabled();
-  setButtonHidden(localRuntimeOpenDebugConsoleButton, !debugModeEnabled);
-
   let lastRuntimeDataRoot = "";
   let runtimeDataIssuesExpanded = false;
   let lastRuntimeDataSnapshot: any = null;
   let hostBridgeSecurityExpanded = false;
+  const debugModeEnabled = isDebugModeEnabled();
 
   const clearChildren = (
     element: {
@@ -910,13 +894,6 @@ function bindPrefEvents() {
     }
   };
 
-  const setLocalRuntimeStatusText = (text: string) => {
-    if (!localRuntimeStatusText) {
-      return;
-    }
-    localRuntimeStatusText.textContent = text;
-  };
-
   const setDynamicStatusText = (element: HTMLElement | null, text: string) => {
     if (!element) {
       return;
@@ -1109,378 +1086,6 @@ function bindPrefEvents() {
     }
   };
 
-  const setProgressVisible = (visible: boolean) => {
-    if (!localRuntimeProgressRow) {
-      return;
-    }
-    if (visible) {
-      localRuntimeProgressRow.classList.add("is-visible");
-      return;
-    }
-    localRuntimeProgressRow.classList.remove("is-visible");
-  };
-
-  const getProgressStageLabel = (stage: string, fallbackLabel: string) => {
-    const normalized = String(stage || "")
-      .trim()
-      .toLowerCase();
-    const labelKeyByStage: Record<string, string> = {
-      "deploy-release-assets-probe":
-        "pref-skillrunner-local-progress-deploy-step-1",
-      "deploy-release-download-checksum":
-        "pref-skillrunner-local-progress-deploy-step-2",
-      "deploy-release-extract": "pref-skillrunner-local-progress-deploy-step-3",
-      "deploy-bootstrap": "pref-skillrunner-local-progress-deploy-step-4",
-      "deploy-post-bootstrap": "pref-skillrunner-local-progress-deploy-step-5",
-      "uninstall-down": "pref-skillrunner-local-progress-uninstall-step-down",
-      "uninstall-profile":
-        "pref-skillrunner-local-progress-uninstall-step-profile",
-    };
-    if (normalized.startsWith("uninstall-delete-")) {
-      return getString(
-        "pref-skillrunner-local-progress-uninstall-step-delete" as any,
-      );
-    }
-    const key = labelKeyByStage[normalized];
-    if (key) {
-      return getString(key as any);
-    }
-    return String(fallbackLabel || "").trim();
-  };
-
-  const updateLocalRuntimeProgressFromDetails = (
-    details: Record<string, unknown> | null,
-  ) => {
-    const progress = (details?.actionProgress || null) as {
-      action?: unknown;
-      current?: unknown;
-      total?: unknown;
-      percent?: unknown;
-      stage?: unknown;
-      label?: unknown;
-    } | null;
-    if (!progress || !progress.action) {
-      setProgressVisible(false);
-      if (localRuntimeProgressmeter) {
-        localRuntimeProgressmeter.style.width = "0%";
-      }
-      if (localRuntimeProgressText) {
-        localRuntimeProgressText.textContent = "";
-      }
-      return;
-    }
-    const percentRaw = Number(progress.percent || 0);
-    const percent = Number.isFinite(percentRaw)
-      ? Math.max(0, Math.min(100, Math.floor(percentRaw)))
-      : 0;
-    const current = Number(progress.current || 0);
-    const total = Number(progress.total || 0);
-    const stageLabel = getProgressStageLabel(
-      String(progress.stage || ""),
-      String(progress.label || ""),
-    );
-    const actionLabel =
-      String(progress.action || "")
-        .trim()
-        .toLowerCase() === "uninstall"
-        ? getString("pref-skillrunner-local-progress-uninstall-title" as any)
-        : getString("pref-skillrunner-local-progress-deploy-title" as any);
-    if (localRuntimeProgressmeter) {
-      localRuntimeProgressmeter.style.width = String(percent) + "%";
-    }
-    if (localRuntimeProgressText) {
-      localRuntimeProgressText.textContent =
-        `${actionLabel} ${current}/${total} · ${stageLabel}`.trim();
-    }
-    setProgressVisible(true);
-  };
-
-  const formatLocalRuntimeStatusMessage = (result: unknown) => {
-    const typed = (result || {}) as {
-      ok?: unknown;
-      message?: unknown;
-      conflict?: unknown;
-      stage?: unknown;
-    };
-    const runtimeStageMessageKeyByStage: Record<string, string> = {
-      "oneclick-plan-start":
-        "pref-skillrunner-local-status-stage-oneclick-plan-start",
-      "oneclick-plan-deploy":
-        "pref-skillrunner-local-status-stage-oneclick-plan-deploy",
-      "oneclick-preflight":
-        "pref-skillrunner-local-status-stage-oneclick-preflight-failed",
-      "oneclick-preflight-failed-fallback-deploy":
-        "pref-skillrunner-local-status-stage-oneclick-preflight-failed",
-      "oneclick-start-complete":
-        "pref-skillrunner-local-status-stage-oneclick-start-complete",
-      "oneclick-start-missing-runtime":
-        "pref-skillrunner-local-status-stage-oneclick-start-missing-runtime",
-      "oneclick-status":
-        "pref-skillrunner-local-status-stage-oneclick-status-failed",
-      "oneclick-configure-profile":
-        "pref-skillrunner-local-status-stage-oneclick-configure-profile-failed",
-      "oneclick-lease":
-        "pref-skillrunner-local-status-stage-oneclick-lease-failed",
-      "deploy-complete": "pref-skillrunner-local-status-stage-deploy-complete",
-      "local-runtime-deploy-succeeded":
-        "pref-skillrunner-local-status-stage-deploy-complete",
-      "deploy-release-assets-probe":
-        "pref-skillrunner-local-status-stage-deploy-release-assets-probe-failed",
-      "deploy-release-install":
-        "pref-skillrunner-local-status-stage-deploy-release-install-failed",
-      "deploy-bootstrap":
-        "pref-skillrunner-local-status-stage-deploy-bootstrap-failed",
-      "deploy-bootstrap-report":
-        "pref-skillrunner-local-status-stage-deploy-bootstrap-report-failed",
-      "deploy-post-preflight-failed":
-        "pref-skillrunner-local-status-stage-post-deploy-preflight-failed",
-      "post-deploy-preflight":
-        "pref-skillrunner-local-status-stage-post-deploy-preflight-failed",
-      "start-complete": "pref-skillrunner-local-status-stage-start-complete",
-      "start-backend":
-        "pref-skillrunner-local-status-stage-start-backend-failed",
-      "start-ensure": "pref-skillrunner-local-status-stage-start-ensure-failed",
-      "stop-complete": "pref-skillrunner-local-status-stage-stop-complete",
-      "stop-down": "pref-skillrunner-local-status-stage-stop-down-failed",
-      "stop-status-running":
-        "pref-skillrunner-local-status-stage-stop-status-running",
-      "stop-status": "pref-skillrunner-local-status-stage-stop-status-failed",
-      stop: "pref-skillrunner-local-status-stage-stop-failed",
-      "uninstall-preview":
-        "pref-skillrunner-local-status-stage-uninstall-preview",
-      "uninstall-complete":
-        "pref-skillrunner-local-status-stage-uninstall-complete",
-      "uninstall-local-root":
-        "pref-skillrunner-local-status-stage-uninstall-local-root-failed",
-      "uninstall-down":
-        "pref-skillrunner-local-status-stage-uninstall-down-failed",
-      "uninstall-delete":
-        "pref-skillrunner-local-status-stage-uninstall-delete-failed",
-      "uninstall-configure-profile":
-        "pref-skillrunner-local-status-stage-uninstall-profile-failed",
-      "refresh-managed-model-cache":
-        "pref-skillrunner-local-status-stage-refresh-model-cache",
-      "open-managed-backend-page":
-        "pref-skillrunner-local-status-stage-open-managed-backend-page",
-      "open-managed-skills-folder":
-        "pref-skillrunner-local-status-stage-open-managed-skills-folder",
-    };
-    const normalizedStage = String(typed.stage || "")
-      .trim()
-      .toLowerCase();
-    let message = "";
-    if (normalizedStage.startsWith("uninstall-delete-")) {
-      message = getString(
-        "pref-skillrunner-local-status-stage-uninstall-delete-failed" as any,
-      );
-    } else {
-      const stageKey = runtimeStageMessageKeyByStage[normalizedStage];
-      if (stageKey) {
-        message = getString(stageKey as any);
-      }
-    }
-    if (!message) {
-      message = String(typed.message || "").trim();
-    }
-    if (!message) {
-      message = getString(
-        "pref-skillrunner-local-status-result-unknown" as any,
-      );
-    }
-    if (typed.conflict === true) {
-      return `${getString("pref-skillrunner-local-status-conflict-prefix" as any)} ${message}`;
-    }
-    if (typed.ok === true) {
-      return `${getString("pref-skillrunner-local-status-ok-prefix" as any)} ${message}`;
-    }
-    return `${getString("pref-skillrunner-local-status-failed-prefix" as any)} ${message}`;
-  };
-
-  const getRuntimeStateLabel = (value: unknown, hasRuntimeInfo: boolean) => {
-    const normalized = String(value || "")
-      .trim()
-      .toLowerCase();
-    if (!hasRuntimeInfo) {
-      return getString(
-        "pref-skillrunner-local-runtime-state-no-runtime" as any,
-      );
-    }
-    if (normalized === "running") {
-      return getString("pref-skillrunner-local-runtime-state-running" as any);
-    }
-    if (normalized === "starting") {
-      return getString(
-        "pref-skillrunner-local-runtime-state-reconciling" as any,
-      );
-    }
-    if (normalized === "stopped") {
-      return getString("pref-skillrunner-local-runtime-state-stopped" as any);
-    }
-    if (
-      normalized === "reconciling_after_heartbeat_fail" ||
-      normalized === "degraded"
-    ) {
-      return getString(
-        "pref-skillrunner-local-runtime-state-reconciling" as any,
-      );
-    }
-    return getString("pref-skillrunner-local-runtime-state-unknown" as any);
-  };
-
-  const updateLocalRuntimeIndicatorsFromResult = (result: unknown) => {
-    const typed = (result || {}) as {
-      details?: Record<string, unknown>;
-    };
-    const details = typed.details || {};
-    const runtimeState = String(details.runtimeState || "")
-      .trim()
-      .toLowerCase();
-    const hasRuntimeInfo = details.hasRuntimeInfo === true;
-    const autoStartEnabled = details.autoStartPaused === false;
-    let runtimeClass = "is-gray";
-    if (hasRuntimeInfo) {
-      if (runtimeState === "running") {
-        runtimeClass = "is-green";
-      } else if (runtimeState === "reconciling_after_heartbeat_fail") {
-        runtimeClass = "is-orange";
-      } else if (runtimeState === "stopped") {
-        runtimeClass = "is-red";
-      } else if (runtimeState === "starting" || runtimeState === "degraded") {
-        runtimeClass = "is-orange";
-      } else {
-        runtimeClass = "is-red";
-      }
-    }
-    if (localRuntimeLed) {
-      localRuntimeLed.className = `zs-runtime-led ${runtimeClass}`;
-      localRuntimeLed.setAttribute(
-        "title",
-        getRuntimeStateLabel(details.runtimeState, hasRuntimeInfo),
-      );
-    }
-    if (localRuntimeAutoStartIcon) {
-      localRuntimeAutoStartIcon.className = `zs-autostart-icon ${autoStartEnabled ? "is-green" : "is-red"}`;
-      localRuntimeAutoStartIcon.setAttribute(
-        "title",
-        autoStartEnabled
-          ? getString("pref-skillrunner-local-auto-start-on" as any)
-          : getString("pref-skillrunner-local-auto-start-off" as any),
-      );
-    }
-    updateLocalRuntimeProgressFromDetails(details);
-    return details;
-  };
-
-  const applyRuntimeButtonGate = (details: Record<string, unknown> | null) => {
-    const runtimeState = String(details?.runtimeState || "")
-      .trim()
-      .toLowerCase();
-    const hasRuntimeInfo = details?.hasRuntimeInfo === true;
-    const inFlightAction = String(details?.inFlightAction || "").trim();
-    const actionBusy = inFlightAction.length > 0 || runtimeState === "starting";
-    const running = runtimeState === "running";
-
-    setButtonDisabled(localRuntimeDeployButton, actionBusy || running);
-    setButtonDisabled(localRuntimeStopButton, actionBusy || !running);
-    setButtonDisabled(
-      localRuntimeUninstallButton,
-      actionBusy || running || !hasRuntimeInfo,
-    );
-    setButtonDisabled(localRuntimeOpenManagementButton, actionBusy || !running);
-    setButtonDisabled(
-      localRuntimeOpenSkillsFolderButton,
-      actionBusy || !running,
-    );
-    setButtonDisabled(
-      localRuntimeRefreshModelCacheButton,
-      actionBusy || !running,
-    );
-    setButtonDisabled(localRuntimeOpenDebugConsoleButton, !debugModeEnabled);
-  };
-
-  const refreshLocalRuntimeStateSummary = async () => {
-    try {
-      const state = await addon.hooks.onPrefsEvent(
-        "stateSkillRunnerLocalRuntime",
-        {
-          window: addon.data.prefs?.window,
-        },
-      );
-      const details = updateLocalRuntimeIndicatorsFromResult(state);
-      applyRuntimeButtonGate(details);
-      return details;
-    } catch {
-      updateLocalRuntimeIndicatorsFromResult({
-        details: {
-          runtimeState: "unknown",
-          hasRuntimeInfo: false,
-          autoStartPaused: true,
-        },
-      });
-      applyRuntimeButtonGate(null);
-      updateLocalRuntimeProgressFromDetails(null);
-      return null;
-    }
-  };
-  unbindManagedLocalRuntimeStateChange =
-    subscribeManagedLocalRuntimeStateChange(() => {
-      void refreshLocalRuntimeStateSummary();
-    });
-  const prefsWindow = addon.data.prefs?.window as
-    | (Window & {
-        addEventListener?: (
-          type: string,
-          listener: EventListenerOrEventListenerObject,
-          options?: AddEventListenerOptions | boolean,
-        ) => void;
-      })
-    | undefined;
-  if (typeof prefsWindow?.addEventListener === "function") {
-    prefsWindow.addEventListener(
-      "unload",
-      () => {
-        if (unbindManagedLocalRuntimeStateChange) {
-          unbindManagedLocalRuntimeStateChange();
-          unbindManagedLocalRuntimeStateChange = null;
-        }
-      },
-      { once: true },
-    );
-  }
-
-  const runLocalRuntimeAction = async (
-    type: string,
-    payload?: Record<string, unknown>,
-    options?: {
-      workingKey?: string;
-    },
-  ) => {
-    setRuntimeActionButtonsDisabled(true);
-    const workingKey = String(options?.workingKey || "").trim();
-    setLocalRuntimeStatusText(
-      getString((workingKey || "pref-skillrunner-local-status-working") as any),
-    );
-    try {
-      const response = await addon.hooks.onPrefsEvent(type, {
-        window: addon.data.prefs?.window,
-        ...(payload || {}),
-      });
-      setLocalRuntimeStatusText(formatLocalRuntimeStatusMessage(response));
-      await refreshLocalRuntimeStateSummary();
-    } catch (error) {
-      setLocalRuntimeStatusText(
-        `${getString("pref-skillrunner-local-status-failed-prefix" as any)} ${String(error)}`,
-      );
-      await refreshLocalRuntimeStateSummary();
-    }
-  };
-
-  const openLocalRuntimeDebugConsole = async () => {
-    return addon.hooks.onPrefsEvent("openSkillRunnerLocalDeployDebugConsole", {
-      window: addon.data.prefs?.window,
-    });
-  };
-
   const confirmWithWindow = (message: string) => {
     const hostWindow = addon.data.prefs?.window as
       | (Window & { confirm?: (text: string) => boolean })
@@ -1573,281 +1178,6 @@ function bindPrefEvents() {
       );
     } finally {
       setButtonDisabled(synthesisDbResetButton, false);
-    }
-  };
-
-  const confirmDeployForPlan = (planDetails: Record<string, unknown>) => {
-    const layout = (planDetails.installLayout || {}) as {
-      paths?: Array<{ path?: unknown; purpose?: unknown }>;
-    };
-    const pathLines = Array.isArray(layout.paths)
-      ? layout.paths
-          .map((entry) => {
-            const path = String(entry.path || "").trim();
-            const purpose = String(entry.purpose || "").trim();
-            if (!path) {
-              return "";
-            }
-            return `- ${path}${purpose ? ` (${purpose})` : ""}`;
-          })
-          .filter(Boolean)
-      : [];
-    const message = [
-      getString("pref-skillrunner-local-deploy-confirm-message" as any),
-      "",
-      getString("pref-skillrunner-local-deploy-confirm-layout-title" as any),
-      ...pathLines,
-    ]
-      .filter(Boolean)
-      .join("\n");
-    return confirmWithWindow(message);
-  };
-
-  const hideUninstallOptionsDialog = () => {
-    if (!localRuntimeUninstallOptionsDialog) {
-      return;
-    }
-    localRuntimeUninstallOptionsDialog.classList.remove("is-visible");
-  };
-
-  const showUninstallOptionsDialog = () => {
-    if (
-      !localRuntimeUninstallOptionsDialog ||
-      !localRuntimeUninstallOptionClearData ||
-      !localRuntimeUninstallOptionClearAgentHome ||
-      !localRuntimeUninstallOptionsConfirmButton ||
-      !localRuntimeUninstallOptionsCancelButton
-    ) {
-      const clearData = confirmWithWindow(
-        getString("pref-skillrunner-local-uninstall-option-clear-data" as any),
-      );
-      const clearAgentHome = confirmWithWindow(
-        getString(
-          "pref-skillrunner-local-uninstall-option-clear-agent-home" as any,
-        ),
-      );
-      return Promise.resolve({
-        clearData,
-        clearAgentHome,
-      });
-    }
-    localRuntimeUninstallOptionClearData.checked = false;
-    localRuntimeUninstallOptionClearAgentHome.checked = false;
-    localRuntimeUninstallOptionsDialog.classList.add("is-visible");
-    return new Promise<{
-      clearData: boolean;
-      clearAgentHome: boolean;
-    } | null>((resolve) => {
-      const removeListener = (
-        target: XUL.Button,
-        listener: (event?: unknown) => void,
-      ) => {
-        const typed = target as unknown as {
-          removeEventListener?: (
-            type: string,
-            listener: (event?: unknown) => void,
-          ) => void;
-        };
-        if (typeof typed.removeEventListener === "function") {
-          typed.removeEventListener("command", listener);
-        }
-      };
-      const cleanup = () => {
-        removeListener(localRuntimeUninstallOptionsConfirmButton, onConfirm);
-        removeListener(localRuntimeUninstallOptionsCancelButton, onCancel);
-        hideUninstallOptionsDialog();
-      };
-      const onConfirm = () => {
-        const result = {
-          clearData: localRuntimeUninstallOptionClearData.checked === true,
-          clearAgentHome:
-            localRuntimeUninstallOptionClearAgentHome.checked === true,
-        };
-        cleanup();
-        resolve(result);
-      };
-      const onCancel = () => {
-        cleanup();
-        resolve(null);
-      };
-      localRuntimeUninstallOptionsConfirmButton.addEventListener(
-        "command",
-        onConfirm,
-      );
-      localRuntimeUninstallOptionsCancelButton.addEventListener(
-        "command",
-        onCancel,
-      );
-    });
-  };
-
-  const confirmUninstallPreview = (previewDetails: Record<string, unknown>) => {
-    const removableTargets = Array.isArray(previewDetails.removableTargets)
-      ? (previewDetails.removableTargets as Array<{
-          path?: unknown;
-          purpose?: unknown;
-        }>)
-      : [];
-    const preservedTargets = Array.isArray(previewDetails.preservedTargets)
-      ? (previewDetails.preservedTargets as Array<{
-          path?: unknown;
-          purpose?: unknown;
-        }>)
-      : [];
-    const removableLines = removableTargets
-      .map((entry) => {
-        const path = String(entry.path || "").trim();
-        const purpose = String(entry.purpose || "").trim();
-        if (!path) {
-          return "";
-        }
-        return `- ${path}${purpose ? ` (${purpose})` : ""}`;
-      })
-      .filter(Boolean);
-    const preservedLines = preservedTargets
-      .map((entry) => {
-        const path = String(entry.path || "").trim();
-        const purpose = String(entry.purpose || "").trim();
-        if (!path) {
-          return "";
-        }
-        return `- ${path}${purpose ? ` (${purpose})` : ""}`;
-      })
-      .filter(Boolean);
-    const message = [
-      getString(
-        "pref-skillrunner-local-uninstall-final-confirm-message" as any,
-      ),
-      "",
-      getString(
-        "pref-skillrunner-local-uninstall-final-confirm-remove-title" as any,
-      ),
-      ...removableLines,
-      "",
-      getString(
-        "pref-skillrunner-local-uninstall-final-confirm-preserve-title" as any,
-      ),
-      ...preservedLines,
-    ]
-      .filter((line) => typeof line === "string")
-      .join("\n");
-    return confirmWithWindow(message);
-  };
-
-  const runLocalRuntimeOneclick = async () => {
-    setRuntimeActionButtonsDisabled(true);
-    setLocalRuntimeStatusText(
-      getString("pref-skillrunner-local-status-working" as any),
-    );
-    try {
-      const planResponse = (await addon.hooks.onPrefsEvent(
-        "planSkillRunnerLocalRuntimeOneclick",
-        {
-          window: addon.data.prefs?.window,
-        },
-      )) as {
-        ok?: unknown;
-        message?: unknown;
-        details?: Record<string, unknown>;
-      };
-      if (planResponse.ok !== true) {
-        setLocalRuntimeStatusText(
-          formatLocalRuntimeStatusMessage(planResponse),
-        );
-        await refreshLocalRuntimeStateSummary();
-        return;
-      }
-      const plannedAction = String(planResponse.details?.plannedAction || "")
-        .trim()
-        .toLowerCase();
-      if (plannedAction === "deploy") {
-        const confirmed = confirmDeployForPlan(planResponse.details || {});
-        if (!confirmed) {
-          setLocalRuntimeStatusText(
-            getString("pref-skillrunner-local-status-cancelled" as any),
-          );
-          await refreshLocalRuntimeStateSummary();
-          return;
-        }
-        setLocalRuntimeStatusText(
-          getString("pref-skillrunner-local-status-working-deploy" as any),
-        );
-      } else {
-        setLocalRuntimeStatusText(
-          getString("pref-skillrunner-local-status-working-start" as any),
-        );
-      }
-      const response = await addon.hooks.onPrefsEvent(
-        "deploySkillRunnerLocalRuntime",
-        {
-          window: addon.data.prefs?.window,
-          forcedBranch: plannedAction === "start" ? "start" : "deploy",
-        },
-      );
-      setLocalRuntimeStatusText(formatLocalRuntimeStatusMessage(response));
-      await refreshLocalRuntimeStateSummary();
-    } catch (error) {
-      setLocalRuntimeStatusText(
-        `${getString("pref-skillrunner-local-status-failed-prefix" as any)} ${String(error)}`,
-      );
-      await refreshLocalRuntimeStateSummary();
-    }
-  };
-
-  const runLocalRuntimeUninstall = async () => {
-    setRuntimeActionButtonsDisabled(true);
-    setLocalRuntimeStatusText(
-      getString("pref-skillrunner-local-status-working-uninstall" as any),
-    );
-    try {
-      const options = await showUninstallOptionsDialog();
-      if (!options) {
-        setLocalRuntimeStatusText(
-          getString("pref-skillrunner-local-status-cancelled" as any),
-        );
-        await refreshLocalRuntimeStateSummary();
-        return;
-      }
-      const preview = (await addon.hooks.onPrefsEvent(
-        "previewSkillRunnerLocalRuntimeUninstall",
-        {
-          window: addon.data.prefs?.window,
-          clearData: options.clearData,
-          clearAgentHome: options.clearAgentHome,
-        },
-      )) as {
-        ok?: unknown;
-        message?: unknown;
-        details?: Record<string, unknown>;
-      };
-      if (preview.ok !== true) {
-        setLocalRuntimeStatusText(formatLocalRuntimeStatusMessage(preview));
-        await refreshLocalRuntimeStateSummary();
-        return;
-      }
-      const confirmed = confirmUninstallPreview(preview.details || {});
-      if (!confirmed) {
-        setLocalRuntimeStatusText(
-          getString("pref-skillrunner-local-status-cancelled" as any),
-        );
-        await refreshLocalRuntimeStateSummary();
-        return;
-      }
-      const response = await addon.hooks.onPrefsEvent(
-        "uninstallSkillRunnerLocalRuntime",
-        {
-          window: addon.data.prefs?.window,
-          clearData: options.clearData,
-          clearAgentHome: options.clearAgentHome,
-        },
-      );
-      setLocalRuntimeStatusText(formatLocalRuntimeStatusMessage(response));
-      await refreshLocalRuntimeStateSummary();
-    } catch (error) {
-      setLocalRuntimeStatusText(
-        `${getString("pref-skillrunner-local-status-failed-prefix" as any)} ${String(error)}`,
-      );
-      await refreshLocalRuntimeStateSummary();
     }
   };
 
@@ -2163,7 +1493,7 @@ function bindPrefEvents() {
       return false;
     }
 
-    const exists = await runtimeFileExists(candidate);
+    const exists = await runtimePathExists(candidate);
     return exists;
   };
 
@@ -2522,6 +1852,20 @@ function bindPrefEvents() {
     result?.compatible === true &&
     isInstallAction(effectiveContentAction(result));
 
+  const formatContentPackageDownloadDetail = (
+    progress: ContentPackageInstallProgress,
+  ) => {
+    const download = progress?.download;
+    if (!download || !(Number(download.totalBytes) > 0)) {
+      return "";
+    }
+    const megabytes = (bytes: number) =>
+      (Math.max(0, Number(bytes) || 0) / (1024 * 1024)).toFixed(1);
+    const attempt = Number(download.attempt) || 0;
+    const attempts = Number(download.attempts) || 0;
+    return ` · ${megabytes(download.receivedBytes)}/${megabytes(download.totalBytes)} MB · ${attempt}/${attempts}`;
+  };
+
   const setContentPackageProgress = (
     progress: ContentPackageInstallProgress | null,
   ) => {
@@ -2567,7 +1911,7 @@ function bindPrefEvents() {
       "Install progress",
     );
     contentPackageProgressText.textContent =
-      `${title} ${progress.current}/${progress.total} · ${stageLabel}`.trim();
+      `${title} ${progress.current}/${progress.total} · ${stageLabel}${formatContentPackageDownloadDetail(progress)}`.trim();
   };
 
   const formatContentPackageStatus = (status: any) => {
@@ -2634,7 +1978,14 @@ function bindPrefEvents() {
       : "stable";
   };
 
+  let contentPackageStatusRevision = 0;
+  let contentPackageActionPending = false;
+
   const refreshContentPackageStatus = () => {
+    if (contentPackageActionPending) {
+      return;
+    }
+    const revision = ++contentPackageStatusRevision;
     void (async () => {
       const status: any = await addon.hooks.onPrefsEvent(
         "stateContentPackage",
@@ -2642,6 +1993,9 @@ function bindPrefEvents() {
           window: addon.data.prefs?.window,
         },
       );
+      if (revision !== contentPackageStatusRevision) {
+        return;
+      }
       syncContentPackageChannelSelect(status);
       setContentPackageProgress(status?.actionProgress || null);
       setContentPackageStatus(formatContentPackageStatus(status));
@@ -2659,6 +2013,9 @@ function bindPrefEvents() {
   if (contentPackageChannelSelect) {
     syncContentPackageChannelSelect();
     const handleContentPackageChannelChange = () => {
+      if (contentPackageActionPending) {
+        return;
+      }
       const channel = String(contentPackageChannelSelect.value || "stable");
       setPref(
         "contentFeedChannel",
@@ -2681,7 +2038,13 @@ function bindPrefEvents() {
 
   if (contentPackageCheckButton) {
     contentPackageCheckButton.addEventListener("command", () => {
+      if (contentPackageActionPending) {
+        return;
+      }
+      contentPackageActionPending = true;
+      contentPackageStatusRevision += 1;
       void (async () => {
+        setButtonDisabled(contentPackageChannelSelect, true);
         setButtonDisabled(contentPackageCheckButton, true);
         setButtonDisabled(contentPackageInstallButton, true);
         setContentPackageStatus(
@@ -2775,7 +2138,25 @@ function bindPrefEvents() {
               canInstallFromStatus(result?.status) ? "install" : undefined,
             );
           }
+        } catch (error) {
+          contentPackageStatusRevision += 1;
+          setContentPackageStatus(
+            contentPackageString(
+              "pref-content-package-status-check-failed",
+              "Official Workflow package feed check failed: { $reason }",
+              {
+                reason: String(
+                  (error as { message?: string })?.message ||
+                    error ||
+                    "unknown error",
+                ),
+              },
+            ),
+          );
+          setContentPackageInstallEnabled(true);
         } finally {
+          contentPackageActionPending = false;
+          setButtonDisabled(contentPackageChannelSelect, false);
           setButtonDisabled(contentPackageCheckButton, false);
         }
       })();
@@ -2784,7 +2165,13 @@ function bindPrefEvents() {
 
   if (contentPackageInstallButton) {
     contentPackageInstallButton.addEventListener("command", () => {
+      if (contentPackageActionPending) {
+        return;
+      }
+      contentPackageActionPending = true;
+      contentPackageStatusRevision += 1;
       void (async () => {
+        setButtonDisabled(contentPackageChannelSelect, true);
         setButtonDisabled(contentPackageInstallButton, true);
         setButtonDisabled(contentPackageCheckButton, true);
         setContentPackageStatus(
@@ -2798,6 +2185,7 @@ function bindPrefEvents() {
             "installContentPackage",
             { window: addon.data.prefs?.window, source: "preferences" },
           );
+          contentPackageStatusRevision += 1;
           setContentPackageStatus(
             result?.ok
               ? formatContentPackageStatus(result.status)
@@ -2807,8 +2195,28 @@ function bindPrefEvents() {
                   { reason: String(result?.message || "unknown error") },
                 ),
           );
-          setContentPackageInstallEnabled(canInstallFromStatus(result?.status));
+          setContentPackageInstallEnabled(
+            result?.ok ? canInstallFromStatus(result?.status) : true,
+          );
+        } catch (error) {
+          contentPackageStatusRevision += 1;
+          setContentPackageStatus(
+            contentPackageString(
+              "pref-content-package-status-install-failed",
+              "Official Workflow package install failed: { $reason }",
+              {
+                reason: String(
+                  (error as { message?: string })?.message ||
+                    error ||
+                    "unknown error",
+                ),
+              },
+            ),
+          );
+          setContentPackageInstallEnabled(true);
         } finally {
+          contentPackageActionPending = false;
+          setButtonDisabled(contentPackageChannelSelect, false);
           setButtonDisabled(contentPackageCheckButton, false);
         }
       })();
@@ -3344,71 +2752,5 @@ function bindPrefEvents() {
   if (runtimeDataRoot || runtimeDataSummary || runtimeDataCategories) {
     renderRuntimeDataUsage(null);
     void refreshRuntimeDataUsage();
-  }
-
-  if (localRuntimeStatusText) {
-    setLocalRuntimeStatusText(
-      getString("pref-skillrunner-local-status-idle" as any),
-    );
-  }
-  updateLocalRuntimeIndicatorsFromResult({
-    details: {
-      runtimeState: "unknown",
-      hasRuntimeInfo: false,
-      autoStartPaused: true,
-    },
-  });
-  void refreshLocalRuntimeStateSummary();
-
-  if (localRuntimeDeployButton) {
-    localRuntimeDeployButton.addEventListener("command", () => {
-      void runLocalRuntimeOneclick();
-    });
-  }
-
-  if (localRuntimeStopButton) {
-    localRuntimeStopButton.addEventListener("command", () => {
-      void runLocalRuntimeAction("stopSkillRunnerLocalRuntime", undefined, {
-        workingKey: "pref-skillrunner-local-status-working-stop",
-      });
-    });
-  }
-
-  if (localRuntimeUninstallButton) {
-    localRuntimeUninstallButton.addEventListener("command", () => {
-      void runLocalRuntimeUninstall();
-    });
-  }
-
-  if (localRuntimeOpenDebugConsoleButton && debugModeEnabled) {
-    localRuntimeOpenDebugConsoleButton.addEventListener("command", () => {
-      void (async () => {
-        try {
-          await openLocalRuntimeDebugConsole();
-        } catch {
-          // keep debug-console action silent in status text to avoid polluting runtime action feedback
-        } finally {
-          await refreshLocalRuntimeStateSummary();
-        }
-      })();
-    });
-  }
-
-  if (localRuntimeOpenManagementButton) {
-    localRuntimeOpenManagementButton.addEventListener("command", () => {
-      void runLocalRuntimeAction("openSkillRunnerManagedBackendPage");
-    });
-  }
-
-  if (localRuntimeOpenSkillsFolderButton) {
-    localRuntimeOpenSkillsFolderButton.addEventListener("command", () => {
-      void runLocalRuntimeAction("openSkillRunnerManagedSkillsFolder");
-    });
-  }
-
-  if (localRuntimeRefreshModelCacheButton) {
-    localRuntimeRefreshModelCacheButton.addEventListener("command", () => {
-      void runLocalRuntimeAction("refreshSkillRunnerManagedModelCache");
-    });
   }
 }

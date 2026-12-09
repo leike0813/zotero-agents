@@ -117,7 +117,7 @@ The plugin release workflow SHALL verify restored Host Bridge CLI prebuilds agai
 
 #### Scenario: Manifest fingerprint is stale
 
-- **WHEN** `cli/zotero-bridge/release.json` records a build fingerprint different from current CLI build inputs
+- **WHEN** `releases/host-bridge/cli-release.json` records a build fingerprint different from current CLI build inputs
 - **THEN** the release workflow fails before `npm run test:gate:release`
 
 #### Scenario: Binary checksum is stale
@@ -381,7 +381,66 @@ validation, and artifact download.
 
 ### Requirement: Host Bridge publication SHALL validate governed Skill contracts
 The content gate SHALL structurally validate every Skill declared by the three surfaces before materialization and SHALL require semantic-surface review for minimum completeness, semantic-baseline parity, package-local uniqueness, reference coherence, and layer independence.
-
 #### Scenario: Invalid Skill blocks release preparation
+
 - **WHEN** a governed Skill has a long/missing trigger description, missing mandatory section, orphan reference, duplicated substantive prose, or generated target used as source
 - **THEN** Host Bridge content validation fails before release dispatch can be prepared
+
+### Requirement: Plugin release SHALL verify the matching complete Host Bridge release set
+
+A plugin release that bundles Host Bridge Skills and CLI assets SHALL require a complete Host Bridge receipt matching its source and release identities. The release SHALL verify the built XPI contains the exact manifest-declared seven-Skill inventory, byte digests, CLI identity, seven platform binaries, sidecars, and release manifest before publication.
+
+#### Scenario: Matching receipt is absent
+
+- **WHEN** plugin release preparation or publication cannot resolve a matching complete Host Bridge receipt
+- **THEN** the plugin release is blocked before publication
+
+#### Scenario: Built XPI drifts from the bundle manifest
+
+- **WHEN** the built XPI has a missing, extra, duplicate, digest-mismatched, traversal, or CLI-identity-mismatched Host Bridge asset
+- **THEN** the plugin release is blocked
+
+### Requirement: Host Bridge-only plugin changes SHALL not require Content Package release
+
+Changes confined to the plugin-owned Host Bridge Skill bundle or XPI verification SHALL be classified as plugin/Host Bridge release candidates and SHALL not independently require a Content Package release.
+
+#### Scenario: Change touches only bundled Host Bridge assets
+
+- **WHEN** release coordination evaluates a change limited to the addon Host Bridge bundle and its plugin-side consumers
+- **THEN** it requires the applicable plugin and Host Bridge gates but not Content Package publication
+
+### Requirement: Development releases have independent version counters
+Host Bridge SHALL maintain independent stable and dev CLI counters. Development versions SHALL have the form `X.Y.Z-dev.N`; a development iteration SHALL advance only its prerelease number. Stable preparation SHALL derive its version from the completed stable line, not accumulated development iterations.
+
+#### Scenario: Frequent development iterations
+- **WHEN** development versions advance from `0.5.2-dev.0` through `0.5.2-dev.20`
+- **THEN** the stable counter remains `0.5.1`
+- **AND** the next stable patch remains `0.5.2`.
+
+#### Scenario: Preparing the next line after stable release
+- **WHEN** stable `0.5.2` has been prepared and development preparation starts again
+- **THEN** its target is `0.5.3-dev.0`, not a prerelease below the stable version.
+
+### Requirement: Publication and recovery are channel isolated
+The coordinator SHALL accept stable publication only from `main` and dev publication only from `dev`. The CLI bundle SHALL have distinct stable/dev refs; Generic and Hermes SHALL use `main` and `dev` respectively. Release records, completion receipts, and source finalization SHALL belong to the selected channel. Publication SHALL remain explicitly dispatched and require the existing gates.
+
+#### Scenario: Publishing development surfaces
+- **WHEN** an authorized dev release passes all gates
+- **THEN** only development surface refs and development source finalization advance
+- **AND** stable release history and mutable refs remain unchanged.
+
+#### Scenario: Mismatched publication scope
+- **WHEN** a caller requests a dev release from main or a stable release from dev
+- **THEN** dispatch fails before any publication effect.
+
+#### Scenario: Resuming an interrupted release
+- **WHEN** an interrupted dev release is resumed
+- **THEN** the same release-set identity, channel, source, and immutable bytes are reused
+- **AND** a stable receipt cannot substitute for its recovery evidence.
+
+### Requirement: Prebuild freshness includes the embedded CLI version
+Prebuild selection SHALL bind exact CLI version as well as source fingerprint and seven-platform aggregate. A version-only channel transition SHALL require newly built binaries; manifests SHALL NOT relabel development executable bytes as stable.
+
+#### Scenario: Promoting identical source to stable
+- **WHEN** dev and stable candidates share source fingerprint but have different CLI versions
+- **THEN** stable preparation reports a required prebuild until the exact stable-version aggregate is available.

@@ -98,9 +98,26 @@ Gestiona todos los perfiles de backend:
 - Añadir/editar/eliminar backends
 - Cada backend se puede configurar con: ID, Base URL, Bearer Token, Timeout
 
+## Vector Retrieval {#vector-retrieval}
+
+Configura el servicio de embeddings que usa **Búsqueda vectorial** de Synthesis. La pestaña **Búsqueda vectorial** del Workbench y esta sección de Preferences guardan los ajustes mediante la misma ruta administrada por el Host.
+
+1. En **Conexiones**, añade una conexión o selecciona una existente y dale un nombre descriptivo. Activa **Enable vector retrieval**.
+2. Elige **Protocol**: compatible con OpenAI, Ollama, TEI, Cohere, Voyage o Gemini.
+3. Introduce **Service URL** y el **Model ID** exacto. **Buscar modelos** puede identificar modelos anunciados en el catálogo; el descubrimiento es opcional y sus indicaciones de dimensiones no establecen la dimensión real de salida.
+4. Elige la autenticación: ninguna, **Token Bearer** o **Cabecera personalizada** con el nombre de la cabecera. La clave de API se guarda cifrada.
+5. Expande **Advanced options** cuando sea necesario. Define **Vector dimensions** solo para servicios que requieran un tamaño de salida explícito. Configura **Query prefix**, **Document prefix** y los parámetros JSON `common` / `query` / `document` para los modelos que los esperen.
+6. Expande **Conexiones principal y de respaldo** para escoger una conexión principal y añadir suplentes en orden. Los suplentes se filtran por su identidad de codificación efectiva antes de enrutar.
+7. Selecciona **Item metadata**, **Attachment full text**, **Analysis content** e **Include topic sections**. Si desmarcas las tres casillas de fuentes de artículos y mantienes Topic sections seleccionada, se genera un índice solo de temas.
+8. Usa **Save** para guardar sin conexión. No realiza ninguna solicitud de red ni inicia indexación. Usa **Guardar y probar** para guardar el borrador y ejecutar la prueba sintética de consulta/documento.
+
+Una prueba correcta registra las dimensiones reales y la configuración de solicitud/codificación probada. Una prueba fallida deja la configuración guardada, pero marcada como verificada pendiente. Cambiar el endpoint o la credencial invalida la prueba anterior. Cambiar los prefijos u otras opciones efectivas de codificación modifica la identidad del índice y exige reconstruirlo antes de usar la nueva codificación.
+
+Los pasos siguientes se ejecutan en **Synthesis Workbench → Búsqueda vectorial**. Expande **Detalles y mantenimiento del índice** para **Crear índice**, **Actualizar índice** o **Reconstruir índice**; después usa **Búsqueda semántica** o inspecciona **Contenido del índice**. La secuencia completa de creación, mantenimiento y consulta está documentada en [Búsqueda vectorial](synthesis/index-and-citation#vector-search).
+
 ## WebDAV Sync
 
-Solución de sincronización multi-dispositivo para el Synthesis Workbench, que reemplaza al obsoleto Git Sync. Consulta [WebDAV Sync](synthesis/webdav-sync) para más detalles.
+Sincronización duradera entre dispositivos para Synthesis Workbench. Consulta [WebDAV Sync](synthesis/webdav-sync) para más detalles.
 
 | Configuración | Tipo | Predeterminado | Descripción |
 |---------------|------|----------------|-------------|
@@ -112,7 +129,7 @@ Solución de sincronización multi-dispositivo para el Synthesis Workbench, que 
 | **Auto Sync** | booleano | `false` | Dispara la sincronización automáticamente después de cada cambio |
 | **Auto Retry** | booleano | `false` | Reintenta automáticamente en caso de fallo |
 
-Botones de acción: Save Settings, Save Credential, Test Connection.
+Botones de acción: Save Settings, Save Credential, Test Connection. Las opciones ante conflictos dependen del valor `allowedActions` actual del servidor; consulta el procedimiento de conflictos en la página [WebDAV Sync](synthesis/webdav-sync#gestión-de-conflictos).
 
 ![Página de configuración de WebDAV Sync](/img/docs/preferences_WebDAV-sync.png)
 
@@ -120,12 +137,12 @@ Botones de acción: Save Settings, Save Credential, Test Connection.
 
 Muestra el directorio raíz de persistencia, el uso de ejecución y diagnósticos de integridad:
 
-- **Persistence Root**: `<Zotero Data>/zotero-agents/data/`
-- **Synthesis Canonical Store**: SQLite local + paquetes persistentes
-- **Tamaños de directorios**: data/, cache/, logs/, tmp/, etc.
-- **Panel de diagnósticos**: detecta problemas del sistema de archivos (por ejemplo, archivos WAL no limpiados)
+- **Persistence Root**: `<Zotero Data>/zotero-agents/`
+- **Árboles de estado y datos**: informa sobre la raíz de estado, `data/`, `runtime/`, caché, registros, almacenamiento temporal y problemas de integridad
+- **Tamaños de directorios**: muestra el uso actual de la raíz de persistencia y sus áreas de diagnóstico
+- **Panel de diagnósticos**: detecta problemas del sistema de archivos y de la base de datos, como archivos WAL conservados o fallos de integridad
 
-Nota: El Synthesis Canonical Store y las bases de datos de estado son solo para diagnóstico y no se pueden limpiar desde aquí.
+Las bases de datos de estado, incluida `<Zotero Data>/zotero-agents/state/synthesis.db`, y los árboles `current` de los temas aplicados solo son de diagnóstico en este panel y no se pueden limpiar desde aquí.
 
 ![Página de datos de ejecución y gestión de persistencia](/img/docs/preferences_storage-and-persistence.png)
 
@@ -151,6 +168,7 @@ Zotero → Settings → Zotero Agents
 │   └── Token Management
 ├── SkillRunner Local Backend
 ├── Backend Manager
+├── Vector Retrieval
 ├── WebDAV Sync
 ├── Runtime Data
 └── General Options
