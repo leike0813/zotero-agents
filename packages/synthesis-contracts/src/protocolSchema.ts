@@ -391,6 +391,20 @@ export function rebuildSynthesisProtocolDto<T>(args: {
   return value as T;
 }
 
+export function readSynthesisProtocolErrorIdentifier(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  try {
+    return rebuildSynthesisProtocolDto<string>({
+      schemaId: reverseHostSchema.$id,
+      definition: "ErrorIdentifier",
+      value,
+      direction: "result",
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 function registryLocation(schemaRef: string) {
   const [schemaPath, fragment] = schemaRef.split("#", 2);
   const schemaId = schemaIdsByRegistryPath.get(schemaPath);

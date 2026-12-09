@@ -155,6 +155,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Read Host Bridge CLI test toolchain
         id: host_bridge_recipe
         shell: bash
@@ -175,6 +177,12 @@ jobs:
         uses: ./.github/actions/setup-builtin-skill-python
       - name: Execute release gate (blocking)
         run: npm run test:gate:release
+      - name: Upload Node test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-node-test-failures
+          path: artifacts/test-diagnostics/node/**/failures.md
 
   zotero-compatibility-blocking:
     name: Zotero ${{ matrix.version }} / ${{ matrix.platform }} / ${{ matrix.mode }}

@@ -2054,6 +2054,24 @@ try {
       );
     });
 
+    it("uses repository skills in the isolated offline System E2E profile", function () {
+      const workflowDir = path.resolve("workflows_builtin");
+      const skillPref = `${pkg.config.prefsPrefix}.skillDir`;
+      const env = {
+        [SYSTEM_E2E_EVENT_URL_ENV]: "http://127.0.0.1:43210/events",
+        ZOTERO_TEST_WORKFLOW_DIR: workflowDir,
+      };
+      assert.equal(
+        resolveSystemE2ETestPrefs(env)[skillPref],
+        path.resolve("skills_builtin"),
+      );
+      assert.isUndefined(
+        resolveSystemE2ETestPrefs({ ...env, ZOTERO_WORKFLOW_E2E_MODE: "live" })[
+          skillPref
+        ],
+      );
+    });
+
     it("suppresses first-run UI and automatic updates in test profiles", function () {
       assert.isFalse(
         ZOTERO_TEST_FIRST_RUN_PREFS["extensions.zotero.firstRun2"],
