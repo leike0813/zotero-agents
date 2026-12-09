@@ -78,6 +78,8 @@ pub struct RetrievalFragmentRecord {
     pub vector: Vec<f32>,
 }
 
+pub type RetrievalFragmentBrowseRow = (String, String, String, i64, i64);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetrievalPromotion {
     pub publication_id: String,
@@ -184,7 +186,7 @@ impl Repository {
         identity: &str,
         after: &str,
         limit: usize,
-    ) -> Result<Vec<(String, String, String, i64, i64)>, String> {
+    ) -> Result<Vec<RetrievalFragmentBrowseRow>, String> {
         let mut stmt=self.connection()?.prepare("SELECT fragment_id,source_json,source_version,range_start,range_end
             FROM synt_retrieval_fragment WHERE publication_id=?1 AND item_identity=?2 AND fragment_id>?3
             ORDER BY fragment_id LIMIT ?4").map_err(map_sqlite_error)?;
