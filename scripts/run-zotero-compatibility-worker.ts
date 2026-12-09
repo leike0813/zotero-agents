@@ -79,6 +79,7 @@ export async function materializeCompatibilityTestWorkspace(
   for (const relative of [
     "tests/fixtures",
     "tests/helpers",
+    "tests/mock-skillrunner",
     "src",
     "scripts",
     "packages",
