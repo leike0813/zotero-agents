@@ -2,7 +2,14 @@ import { assert } from "chai";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { h, render } from "preact";
-import { ASSISTANT_WORKSPACE_ACTION_REGISTRY } from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
+import {
+  ASSISTANT_WORKSPACE_ACTION_REGISTRY,
+  createAcpChatWorkspaceOwner,
+  createAssistantWorkspaceUnownedScope,
+  createLoadingTranscriptRegion,
+  createReadyTranscriptRegion,
+} from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
+import { AssistantWorkspacePublicationCoordinator } from "../../src/modules/assistant/publication/assistantWorkspacePublicationCoordinator.js";
 import * as AssistantPanelModel from "../../src/sidebar/assistantPanelModel.js";
 import * as AssistantPanelRenderer from "../../src/sidebar/assistantPanelRenderer.js";
 import * as AssistantTranscriptRenderer from "../../src/sidebar/assistantTranscriptRenderer.js";
@@ -330,6 +337,71 @@ function emptyPanelLabels(source: "acp-chat" | "acp-skills") {
 describe("Assistant Workspace ACP UI v1", function () {
   after(function () {
     restoreSidebarDomGlobals();
+  });
+
+  it("renders a queued Chat transcript after an intervening status publication", function () {
+    const child = createAssistantWorkspaceAcpChildHarness("acp-chat");
+    try {
+      const selected = createAcpChatWorkspaceOwner(
+        "backend-a",
+        "conversation-a",
+      );
+      const coordinator = new AssistantWorkspacePublicationCoordinator({
+        scopeKey: "queued-chat-transcript",
+        getActiveOwner: () => selected,
+        post(publication) {
+          child.runtime.applyPublication(publication);
+          return true;
+        },
+      });
+      const loading = coordinator.publishTranscriptSnapshot({
+        owner: selected,
+        cause: "activation",
+        region: createLoadingTranscriptRegion(selected),
+      });
+      const transcript = child.document.querySelector(
+        '[data-role="transcript"]',
+      )!;
+      assert.isOk(
+        transcript.querySelector('[data-assistant-transcript-state="loading"]'),
+      );
+      coordinator.publishTranscriptSnapshot({
+        owner: selected,
+        cause: "activation",
+        region: createReadyTranscriptRegion(
+          selected,
+          assistantWorkspaceTestPage(selected),
+          0,
+        ),
+      });
+      const status = coordinator.publishRegion({
+        owner: createAssistantWorkspaceUnownedScope("acp-chat"),
+        publicationKind: "service-status",
+        cause: "steady-state",
+        payload: { items: [] },
+      });
+      assert.isDefined(status);
+      const toolbarButton = () =>
+        child.document.querySelector('[data-role="toolbar"] button');
+      const button = toolbarButton();
+      assert.isOk(button);
+
+      coordinator.acknowledge({
+        publicationId: loading!.publicationId,
+        stage: "render-complete",
+        outcome: "accepted",
+        reason: null,
+        failure: null,
+      });
+
+      assert.include(transcript.textContent, "hello");
+      assert.isNull(
+        transcript.querySelector('[data-assistant-transcript-state="loading"]'),
+      );
+      assert.isTrue(toolbarButton() === button);
+    } finally {
+      child.dispose();
+    }
   });
 
   function seedReplyChild(

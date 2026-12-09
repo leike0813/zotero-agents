@@ -517,7 +517,8 @@ describeZotero("managed note transaction in Zotero", function () {
         assert.isOk(candidate);
         assert.equal(candidate?.classification, "ready");
 
-        if (referencesStorageVersion === 2) {
+        let simulateUnloadedAttachments = referencesStorageVersion === 2;
+        if (simulateUnloadedAttachments) {
           db.executeTransaction = async function (
             work: () => Promise<unknown>,
             options?: unknown,
@@ -527,7 +528,10 @@ describeZotero("managed note transaction in Zotero", function () {
               work,
               options,
             );
-            for (const noteId of await queryChildIds(parent.id)) {
+            if (!simulateUnloadedAttachments) return transactionResult;
+            const childIds = await queryChildIds(parent.id);
+            if (!simulateUnloadedAttachments) return transactionResult;
+            for (const noteId of childIds) {
               const note = Zotero.Items.get(noteId);
               for (const attachmentId of note?.getAttachments?.() || []) {
                 if (sourceAttachmentIds.has(attachmentId)) continue;
@@ -565,6 +569,8 @@ describeZotero("managed note transaction in Zotero", function () {
             candidateIds: [candidate!.candidateId],
           });
         } finally {
+          // In-flight wrappers can resume after the original function is restored.
+          simulateUnloadedAttachments = false;
           attachments.getStorageDirectoryByLibraryAndKey = getStorageDirectory;
           db.executeTransaction = originalExecuteTransaction;
           // Cleanup transactions can replace the same attachment methods again.
@@ -578,6 +584,9 @@ describeZotero("managed note transaction in Zotero", function () {
         if (!result.ok) throw new Error("expected migration result");
         assert.equal(result.state, "completed");
         assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
+        if (referencesStorageVersion === 2) {
+          assert.isNotEmpty(poisonedAttachments, migrationCase.label);
+        }
 
         const control = getZoteroManagedNoteLocalControl(broker);
         const kinds = await Promise.all(
