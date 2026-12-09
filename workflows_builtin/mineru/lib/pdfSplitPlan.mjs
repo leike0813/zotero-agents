@@ -1,56 +1,84 @@
 const MAX_PAGES_PER_PART = 200;
 
-function isObject(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
 function normalizeString(value) {
   return String(value || "").trim();
+}
+
+export function portableItemRef(value) {
+  const source = value?.ref || value || {};
+  const libraryId = source.libraryId;
+  const key = String(source.key || "").trim();
+  if (
+    !Number.isSafeInteger(libraryId) ||
+    libraryId <= 0 ||
+    !key ||
+    Object.keys(source).some(
+      (entry) => entry !== "libraryId" && entry !== "key",
+    )
+  ) {
+    throw new Error("portable Zotero item ref is required");
+  }
+  return { libraryId, key };
+}
+
+export async function resolveAttachmentPath(attachmentRef, runtime) {
+  const ref = portableItemRef(attachmentRef);
+  const detail = await runtime?.hostApi?.library?.getItemDetail(ref);
+  if (detail?.kind !== "attachment" || !detail.item) {
+    throw new Error("workflow source attachment is unavailable");
+  }
+  if (detail.item.file?.state !== "available" || !detail.item.file.path) {
+    throw new Error("workflow source attachment file is unavailable");
+  }
+  return detail.item.file.path;
+}
+
+export async function readHostPages({
+  readPage,
+  getItems,
+  limit = 100,
+  operation = "host read",
+}) {
+  if (typeof readPage !== "function" || typeof getItems !== "function") {
+    throw new TypeError(`${operation} page reader is required`);
+  }
+  const items = [];
+  let cursor;
+  while (true) {
+    const page = await readPage({ limit, ...(cursor ? { cursor } : {}) });
+    items.push(...getItems(page));
+    if (page.hasMore !== true) return items;
+    const nextCursor = String(page.nextCursor || "").trim();
+    if (!nextCursor || nextCursor === cursor) {
+      throw new Error(`${operation} received hasMore without a new cursor`);
+    }
+    cursor = nextCursor;
+  }
 }
 
 function normalizePath(value) {
   return normalizeString(value).replace(/[\\/]+/g, "/");
 }
 
-function basenamePath(filePath) {
-  const parts = normalizePath(filePath).split("/").filter(Boolean);
-  return parts.length > 0 ? parts[parts.length - 1] : "";
-}
-
-function getAttachment(selectionContext) {
-  const selection = isObject(selectionContext) ? selectionContext : {};
-  const attachments = Array.isArray(selection.items?.attachments)
-    ? selection.items.attachments
-    : [];
-  return attachments[0] || null;
-}
-
 export function resolveSourceAttachment(selectionContext) {
-  const attachment = getAttachment(selectionContext);
-  const filePath = normalizeString(attachment?.filePath);
-  if (!filePath) {
-    return null;
-  }
+  const attachments = Array.isArray(selectionContext?.items)
+    ? selectionContext.items.filter((item) => item?.kind === "attachment")
+    : [];
+  const attachment = attachments[0];
+  if (!attachment?.ref) return null;
   return {
-    filePath,
-    fileName: basenamePath(filePath),
-    itemId: Number(attachment?.item?.id || 0) || null,
-    itemKey: normalizeString(attachment?.item?.key),
-    parentId:
-      Number(attachment?.parent?.id || attachment?.item?.parentItemID || 0) ||
-      null,
+    ref: attachment.ref,
+    parentRef: attachment.parentRef || null,
+    fileName: normalizeString(attachment.filename || attachment.title),
   };
 }
 
-async function readPdfBytes(filePath) {
-  const io = globalThis.IOUtils;
-  if (io?.read) {
-    const bytes = await io.read(filePath);
-    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+async function readPdfBytes(args) {
+  const reader = args.runtime?.hostApi?.file?.readBytes;
+  if (typeof reader !== "function") {
+    throw new Error("Workflow Host file.readBytes is unavailable");
   }
-  const dynamicImport = new Function("specifier", "return import(specifier)");
-  const fs = await dynamicImport("fs/promises");
-  const bytes = await fs.readFile(filePath);
+  const bytes = await reader(args.filePath);
   return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
 }
 
@@ -91,21 +119,8 @@ function normalizeOutlineEntries(value) {
 }
 
 async function readMetadataFromRuntimeHelper(args) {
-  const helpers = args.runtime?.helpers;
-  const reader =
-    helpers?.mineruReadPdfMetadata || helpers?.readPdfMetadataForWorkflow;
-  if (typeof reader !== "function") {
-    return null;
-  }
-  const value = await reader(args.filePath);
-  if (!isObject(value)) {
-    return null;
-  }
-  return {
-    pageCount: normalizePageCount(value.pageCount || value.numPages),
-    outline: normalizeOutlineEntries(value.outline),
-    source: "runtime-helper",
-  };
+  void args;
+  return null;
 }
 
 function getPdfJsFromModule(moduleValue) {
@@ -185,12 +200,12 @@ async function flattenPdfJsOutline(doc, entries, level = 1, output = []) {
   return output;
 }
 
-async function readMetadataFromPdfJs(filePath) {
+async function readMetadataFromPdfJs(args) {
   const pdfjs = await loadPdfJs();
   if (!pdfjs) {
     return null;
   }
-  const bytes = await readPdfBytes(filePath);
+  const bytes = await readPdfBytes(args);
   let loadingTask = null;
   let doc = null;
   try {
@@ -240,8 +255,8 @@ function estimatePageCountFromPdfText(text) {
   return maxCount;
 }
 
-async function readMetadataFromFallback(filePath) {
-  const bytes = await readPdfBytes(filePath);
+async function readMetadataFromFallback(args) {
+  const bytes = await readPdfBytes(args);
   const text = decodePdfBytes(bytes);
   const pageCount = estimatePageCountFromPdfText(text);
   if (pageCount <= 0) {
@@ -258,8 +273,8 @@ export async function readPdfSplitMetadata(args) {
   const diagnostics = [];
   const readers = [
     readMetadataFromRuntimeHelper,
-    ({ filePath }) => readMetadataFromPdfJs(filePath),
-    ({ filePath }) => readMetadataFromFallback(filePath),
+    readMetadataFromPdfJs,
+    readMetadataFromFallback,
   ];
   for (const reader of readers) {
     try {
@@ -382,7 +397,8 @@ export function buildPageRangePlan(args) {
 }
 
 export function buildAggregateId(source) {
-  const key = normalizeString(source?.itemKey) || normalizeString(source?.itemId);
+  const key =
+    normalizeString(source?.itemKey) || normalizeString(source?.itemId);
   const name = normalizeString(source?.fileName) || "pdf";
   return `mineru-${key || name}`.replace(/[^A-Za-z0-9._:-]+/g, "-");
 }

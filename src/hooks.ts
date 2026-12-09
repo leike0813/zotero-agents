@@ -5,18 +5,27 @@ import {
 } from "./modules/workflowExecution/feedbackSeam";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { getPref, setPref } from "./utils/prefs";
+import { isSystemE2ETestRun } from "./modules/systemE2ETestRun";
 import { createZToolkit } from "./utils/ztoolkit";
-import { registerSelectionSampleMenu } from "./modules/selectionSample";
-import { registerAcpBackendRefreshCacheDiagnosticMenu } from "./modules/acpBackendRefreshCacheDiagnostic";
+import { registerSelectionSampleMenu } from "./modules/workflow/ui/selectionSample";
+import { registerAcpBackendRefreshCacheDiagnosticMenu } from "./modules/acp/diagnostics/acpBackendRefreshCacheDiagnostic";
+import {
+  startAcpRuntimeDependencyWarmup,
+  stopAcpRuntimeDependencyWarmup,
+} from "./modules/acp/skillRun/acpRuntimeDependencyWarmup";
+import {
+  startAcpRuntimeDependencyPreparation,
+  shutdownAcpRuntimeDependencyPreparation,
+} from "./modules/acp/skillRun/acpRuntimeDependencyWrapper";
 import {
   ensureWorkflowMenuForWindow,
   refreshWorkflowMenus,
-} from "./modules/workflowMenu";
+} from "./modules/workflow/ui/workflowMenu";
 import {
   ensureDefaultWorkflowDirExistsOnStartup,
   rescanWorkflowRegistry,
-} from "./modules/workflowRuntime";
-import { setPluginSkillRegistryRuntimeRootURI } from "./modules/pluginSkillRegistry";
+} from "./modules/workflow/catalog/workflowRuntime";
+import { materializeHostBridgePluginSkillBundle } from "./modules/hostBridge/cli/hostBridgePluginSkillBundle";
 import {
   checkContentPackageUpdate,
   clearContentPackageInstallProgress,
@@ -28,20 +37,35 @@ import {
   installContentPackageFromFeed,
   type ContentPackageInstallResult,
   setContentPackageInstallProgress,
-} from "./modules/contentPackageSubscription";
-import { openBackendManagerDialog } from "./modules/backendManager";
-import { openTaskManagerDialog } from "./modules/taskManagerDialog";
+} from "./modules/workflow/catalog/contentPackageSubscription";
+import { openBackendManagerDialog } from "./modules/workflow/settings/backendManager";
+import { openTaskDashboard } from "./modules/dashboardHost";
 import {
   notifySynthesisWorkbenchLibraryItemsChanged,
   prewarmSynthesisWorkbenchSurfaces,
-} from "./modules/synthesisWorkbenchTab";
+} from "./modules/synthesis/workbench/synthesisWorkbenchTab";
 import { openZoteroSkillsWorkspaceTab } from "./modules/workspaceTab";
 import { openHelpCenterTab } from "./modules/helpCenterTab";
+import {
+  LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
+  getLiteratureArtifactMigrationActiveSnapshot,
+  getLiteratureArtifactMigrationService,
+  hasLiteratureArtifactMigrationPreview,
+  subscribeLiteratureArtifactMigrationChanges,
+} from "./modules/literatureArtifactMigration";
+import { resolveDashboardLiteratureMigrationService } from "./modules/dashboard/dashboardSnapshot";
+import { createLiteratureMigrationOnboardingCoordinator } from "./modules/literatureMigrationOnboarding";
+import { createReleaseAnnouncement } from "./modules/releaseAnnouncement";
+import {
+  currentReleaseAnnouncement,
+  localizeReleaseAnnouncement,
+} from "./modules/releaseAnnouncementContent";
+import { openReleaseAnnouncementDialog } from "./modules/releaseAnnouncementDialog";
 import { getDocsUrl } from "./utils/docsUrl";
-import { installWorkflowEditorHostBridge } from "./modules/workflowEditorHost";
-import { installWorkflowRuntimeBridge } from "./modules/workflowRuntimeBridge";
-import { enableWorkflowPackageDiagnosticsForDebugMode } from "./modules/workflowPackageDiagnostics";
-import { installWorkflowDebugProbeBridge } from "./modules/workflowDebugProbe";
+import { installWorkflowEditorHostBridge } from "./modules/workflow/ui/workflowEditorHost";
+import { installWorkflowRuntimeBridge } from "./modules/workflow/catalog/workflowRuntimeBridge";
+import { enableWorkflowPackageDiagnosticsForDebugMode } from "./modules/workflow/catalog/workflowPackageDiagnostics";
+import { installWorkflowDebugProbeBridge } from "./modules/workflow/ui/workflowDebugProbe";
 import {
   ensureDashboardToolbarButton,
   removeDashboardToolbarButton,
@@ -54,7 +78,9 @@ import {
   isLibraryArtifactsColumnInvalidationEvent,
   notifyLibraryArtifactsColumnItemsChanged,
   registerLibraryArtifactsColumn,
+  registerLibraryRatingColumn,
   unregisterLibraryArtifactsColumn,
+  unregisterLibraryRatingColumn,
 } from "./modules/libraryArtifactsColumn";
 import { resolveRuntimeToolkit } from "./utils/runtimeBridge";
 import { openFolderInSystemFileManager } from "./utils/fileSystem";
@@ -62,7 +88,7 @@ import { startSkillRunnerModelCacheAutoRefresh } from "./providers/skillrunner/m
 import {
   purgeSkillRunnerBackendReconcileState,
   startSkillRunnerTaskReconciler,
-} from "./modules/skillRunnerTaskReconciler";
+} from "./modules/skillRunner/run/skillRunnerTaskReconciler";
 import {
   deployAndConfigureLocalSkillRunner,
   getManagedLocalRuntimeStateSnapshot,
@@ -75,20 +101,20 @@ import {
   startManagedLocalRuntimeAutoEnsureLoop,
   stopLocalRuntime,
   uninstallLocalRuntime,
-} from "./modules/skillRunnerLocalRuntimeManager";
-import { openSkillRunnerLocalDeployDebugDialog } from "./modules/skillRunnerLocalDeployDebugDialog";
+} from "./modules/skillRunner/runtime/skillRunnerLocalRuntimeManager";
+import { openSkillRunnerLocalDeployDebugDialog } from "./modules/skillRunner/surface/skillRunnerLocalDeployDebugDialog";
 import { loadBackendsRegistry } from "./backends/registry";
 import { refreshSkillRunnerModelCacheForBackend } from "./providers/skillrunner/modelCache";
-import { MANAGED_LOCAL_BACKEND_ID } from "./modules/skillRunnerLocalRuntimeConstants";
+import { MANAGED_LOCAL_BACKEND_ID } from "./backends/identity";
 import { isDebugModeEnabled } from "./modules/debugMode";
 import { emitVerboseConsole } from "./modules/diagnosticVerbosity";
-import { untrackSkillRunnerBackendHealth } from "./modules/skillRunnerBackendHealthRegistry";
+import { untrackSkillRunnerBackendHealth } from "./modules/skillRunner/connection/skillRunnerBackendHealthRegistry";
 import { workflowSubmissionQueue } from "./jobQueue/workflowSubmissionQueue";
 import {
   startSkillRunnerBackendReachabilityCoordinator,
   stopSkillRunnerBackendReachabilityCoordinator,
-} from "./modules/skillRunnerBackendReachabilityCoordinator";
-import { shutdownSkillRunnerAsyncLifecycle } from "./modules/skillRunnerAsyncLifecycle";
+} from "./modules/skillRunner/connection/skillRunnerBackendReachabilityCoordinator";
+import { shutdownSkillRunnerAsyncLifecycle } from "./modules/skillRunner/runtime/skillRunnerAsyncLifecycle";
 import {
   appendRuntimeLog,
   flushRuntimeLogsPersistence,
@@ -101,32 +127,29 @@ import {
   openAssistantWorkspaceSidebar,
   removeAssistantWorkspaceSidebarShell,
   toggleAssistantWorkspaceSidebar,
-} from "./modules/assistantWorkspaceSidebar";
+} from "./modules/assistant/workspace/assistantWorkspaceSidebar";
 import {
   getAssistantExecutionDisplayMode,
   isAssistantExecutionDisplayMode,
   setAssistantExecutionDisplayMode,
-} from "./modules/assistantExecutionDisplayPolicy";
-import { shutdownAcpSessionManager } from "./modules/acpSessionManager";
-import { releaseAcpSkillRunAuditTrailWrites } from "./modules/acpSkillRunAuditTrail";
-import { initializeWorkflowProductStorage } from "./modules/workflowProductStore";
-import { shutdownAcpWebSocketBridgeService } from "./modules/acpWebSocketBridgeService";
-import {
-  reconcileAcpSkillRunWorkflowTasksOnStartup,
-  shutdownAcpSkillRunConversations,
-} from "./modules/acpSkillRunStore";
-import {
-  cleanupRuntimePersistenceRetention,
-  cleanupRuntimePersistenceCategory,
-  getRuntimePersistencePaths,
-  scanRuntimePersistenceUsage,
-  type RuntimePersistenceCategory,
-} from "./modules/runtimePersistence";
+} from "./modules/assistant/publication/assistantExecutionDisplayPolicy";
+import { shutdownAcpSessionManager } from "./modules/acp/chat/acpSessionManager";
+import { releaseAcpSkillRunAuditTrailWrites } from "./modules/acp/skillRun/acpSkillRunAuditTrail";
+import { initializeWorkflowProductStorage } from "./modules/workflow/catalog/workflowProductStore";
+import { shutdownAcpWebSocketBridgeService } from "./modules/acp/transport/acpWebSocketBridgeService";
+import { reconcileAcpSkillRunWorkflowTasksOnStartup } from "./modules/acp/skillRun/acpSkillRunStore";
+import { getRuntimePersistencePaths } from "./modules/runtimePersistence";
+import { recoverStoredAttachmentReplacements } from "./modules/zoteroHost/zoteroHostNativeMutations";
 import { shutdownRuntimeFileRangeReader } from "./modules/runtimeFileRangeReader";
+import { shutdownNativeAcquisition } from "./modules/zoteroHost/zoteroHostAcquisitionNative";
+import { shutdownWorkflowNoteImagePreparation } from "./workflows/workflowNoteImagePreparation";
 import {
-  cleanupPersistenceIssues,
-  scanPersistenceIntegrity,
-} from "./modules/persistenceIntegrity";
+  cleanupRuntimePersistenceCategory,
+  cleanupRuntimePersistenceIssues,
+  cleanupRuntimePersistenceRetention,
+  scanRuntimePersistenceGovernance,
+  type RuntimePersistenceCategory,
+} from "./modules/runtimePersistenceGovernance";
 import {
   ensureHostBridgeServer,
   buildHostBridgeRemoteCliProfileForCopy,
@@ -137,31 +160,27 @@ import {
   rotateHostBridgeToken,
   startHostBridgeSupervisor,
   stopHostBridgeSupervisor,
-} from "./modules/hostBridgeServer";
+} from "./modules/hostBridge/server/hostBridgeServer";
 import {
   ensureZoteroMcpServer,
   getZoteroMcpServerStatus,
   shutdownZoteroMcpServer,
-} from "./modules/zoteroMcpServer";
-import { installHostBridgeCli } from "./modules/hostBridgeCliInstaller";
+} from "./modules/hostBridge/mcp/zoteroMcpServer";
+import { installHostBridgeCli } from "./modules/hostBridge/cli/hostBridgeCliInstaller";
 import {
   promptHostBridgeCliInstallOnStartup,
   shouldRunHostBridgeCliStartupPrompt,
   type HostBridgeCliInstallPromptState,
-} from "./modules/hostBridgeCliInstallPrompt";
-import { writeHostBridgeWellKnownProfile } from "./modules/hostBridgeProfileStore";
+} from "./modules/hostBridge/cli/hostBridgeCliInstallPrompt";
+import { writeHostBridgeWellKnownProfile } from "./modules/hostBridge/cli/hostBridgeProfileStore";
 import { delay } from "./utils/runtimeCompatibility";
 import {
-  getDefaultSynthesisService,
-  invalidateDefaultSynthesisService,
-} from "./modules/synthesis/service";
-import {
-  clearGitSyncToken,
-  getGitSyncPrefsStatus,
-  saveGitSyncPrefs,
-  saveGitSyncToken,
-  testGitSyncConfiguration,
-} from "./modules/synthesis/gitSyncPrefs";
+  getDefaultSynthesisClient,
+  invalidateDefaultSynthesisClient,
+  shutdownDefaultSynthesisClient,
+} from "./modules/synthesisClient/defaultClient";
+import type { SynthesisClient } from "../packages/synthesis-contracts/src/index";
+import { cleanupRetiredSynthesisGitSyncRuntime } from "./modules/synthesis/syncRuntimeCleanup";
 import {
   clearWebDavSyncCredential,
   getWebDavSyncPrefsStatus,
@@ -169,6 +188,16 @@ import {
   saveWebDavSyncPrefs,
   testWebDavSyncConfiguration,
 } from "./modules/synthesis/webDavSyncPrefs";
+import {
+  clearSynthesisEmbeddingConnectionCredential,
+  getSynthesisEmbeddingPrefsStatus,
+  submitSynthesisEmbeddingSettings,
+  discoverSynthesisEmbeddingSettingsModels,
+  cancelSynthesisEmbeddingDiscovery,
+  inspectSynthesisEmbeddingSettingsModel,
+  saveSynthesisEmbeddingConnectionCredential,
+  testSynthesisEmbeddingConnection,
+} from "./modules/synthesis/synthesisEmbeddingPrefs";
 import {
   isSynthesisLibraryReadModelInvalidationEvent,
   recordSynthesisZoteroItemNotifications,
@@ -189,6 +218,16 @@ import {
   preflightRuntimeProcessControlOnStartup,
   type RuntimeProcessControlSnapshot,
 } from "./platform/processControl";
+import {
+  startDefaultSynthesisProductionOwner,
+  stopDefaultSynthesisProductionOwner,
+} from "./modules/synthesis/production/synthesisProductionOwner";
+import { advanceSynthesisReverseHostLibraryRevision } from "./modules/synthesis/reverseHost/synthesisReverseHostHandlers";
+import { shutdownAcpSkillRunConversations } from "./modules/acp/skillRun/acpSkillRunActions";
+import {
+  finishCitationGraphCrashJournal,
+  initializeCitationGraphCrashJournal,
+} from "./modules/synthesis/debug/citationGraphCrashJournal";
 
 const WORKFLOW_MENU_RETRY_INTERVAL_MS = 100;
 const WORKFLOW_MENU_RETRY_MAX_ATTEMPTS = 20;
@@ -197,6 +236,13 @@ const SYNTHESIS_WORKBENCH_PRELOAD_DELAY_MS = 1500;
 let startupOfficialWorkflowPackageUpdateCheckStarted = false;
 let startupHostBridgeCliInstallPromptStarted = false;
 let startupRuntimePreflightPromise: Promise<void> | null = null;
+let startupAddonVersion = "";
+let releaseAnnouncement:
+  | ReturnType<typeof createReleaseAnnouncement>
+  | undefined;
+let literatureMigrationOnboarding: ReturnType<
+  typeof createLiteratureMigrationOnboardingCoordinator
+> | null = null;
 let libraryArtifactsNotifierObserverToken: unknown;
 const STARTUP_SHELL_COMMANDS: RuntimeCommandName[] = ["pwsh", "powershell"];
 
@@ -386,7 +432,13 @@ function contentPackageProgressMessage(
     `content-package-install-progress-${progress.stage}`,
     fallback,
   );
-  return `[${progress.percent}%] ${label}`;
+  const download = progress.download;
+  if (!download || !(Number(download.totalBytes) > 0)) {
+    return `[${progress.percent}%] ${label}`;
+  }
+  const megabytes = (bytes: number) =>
+    (Math.max(0, Number(bytes) || 0) / (1024 * 1024)).toFixed(1);
+  return `[${progress.percent}%] ${label} ${megabytes(download.receivedBytes)}/${megabytes(download.totalBytes)} MB ${Number(download.attempt) || 0}/${Number(download.attempts) || 0}`;
 }
 
 function beginContentPackageInstallProgressToast(args?: {
@@ -401,7 +453,10 @@ function beginContentPackageInstallProgressToast(args?: {
           progress: initial.percent,
         });
   const publishProgress = (progress: ContentPackageInstallProgress) => {
-    const snapshot = setContentPackageInstallProgress(progress.stage);
+    const snapshot = setContentPackageInstallProgress(progress.stage, {
+      active: progress.active,
+      download: progress.download,
+    });
     if (!snapshot) {
       return;
     }
@@ -528,11 +583,23 @@ export async function promptOfficialWorkflowPackageUpdateOnStartup(args: {
     };
   }
 
-  const install = await installOfficialWorkflowPackageWithProgress({
-    install: args.install,
-    onInstalled: args.onInstalled,
-    showToast: true,
-  });
+  let install: ContentPackageInstallResult;
+  try {
+    install = await installOfficialWorkflowPackageWithProgress({
+      install: args.install,
+      onInstalled: args.onInstalled,
+      showToast: true,
+    });
+  } catch (error) {
+    install = {
+      ok: false,
+      code: "install_failed",
+      message: String(
+        (error as { message?: string })?.message || error || "unknown error",
+      ),
+      status: await getContentPackageStatus().catch(() => check.status),
+    };
+  }
   if (install.ok) {
     alertWindow(
       args.win,
@@ -567,7 +634,10 @@ export async function promptOfficialWorkflowPackageUpdateOnStartup(args: {
 }
 
 function scheduleOfficialWorkflowPackageUpdateCheck() {
-  if (startupOfficialWorkflowPackageUpdateCheckStarted) {
+  if (
+    startupOfficialWorkflowPackageUpdateCheckStarted ||
+    isSystemE2ETestRun()
+  ) {
     return;
   }
   startupOfficialWorkflowPackageUpdateCheckStarted = true;
@@ -588,22 +658,23 @@ function scheduleOfficialWorkflowPackageUpdateCheck() {
 function hostBridgeCliStartupPromptMessage(
   state: HostBridgeCliInstallPromptState,
 ) {
-  const statusLabel =
+  const statusLabel = localizedMessage(
+    `host-bridge-cli-startup-install-status-${state.status}`,
     state.status === "missing"
-      ? localizedMessage(
-          "host-bridge-cli-startup-install-status-missing",
-          "not installed",
-        )
-      : localizedMessage(
-          "host-bridge-cli-startup-install-status-stale",
-          "outdated",
-        );
+      ? "not installed"
+      : state.status === "stale"
+        ? "outdated"
+        : state.status === "channel-mismatch"
+          ? "on a different release channel than the bundled CLI"
+          : "a different or unverified build",
+  );
   return localizedMessage(
     "host-bridge-cli-startup-install-confirm",
     [
       `The Host Bridge CLI is ${statusLabel}.`,
       "",
       `Target: ${state.targetPath}`,
+      `Installed CLI version: ${state.installedVersion || "-"}`,
       `Bundled CLI version: ${state.bundledVersion}`,
       `Bundled CLI SHA-256: ${state.bundledSha256}`,
       "",
@@ -612,6 +683,7 @@ function hostBridgeCliStartupPromptMessage(
     {
       status: statusLabel,
       targetPath: state.targetPath,
+      installedVersion: state.installedVersion || "-",
       bundledVersion: state.bundledVersion,
       bundledSha256: state.bundledSha256,
     },
@@ -678,6 +750,7 @@ function registerPrefsPane() {
   const runtimeRootURI = resolveRuntimeRootURI();
   Zotero.PreferencePanes.register({
     pluginID: addon.data.config.addonID,
+    id: `zotero-prefpane-${addon.data.config.addonRef}`,
     src: runtimeRootURI + "content/preferences.xhtml",
     label: getString("prefs-title"),
     image: `chrome://${addon.data.config.addonRef}/content/icons/favicon.png`,
@@ -696,13 +769,6 @@ function prewarmSynthesisWorkbenchAfterStartup() {
 }
 
 function reconcileRecoveredRuntimeTasksOnStartup() {
-  try {
-    getDefaultSynthesisService().reconcileSynthesisRuntimeWorkStateOnStartup();
-  } catch (error) {
-    if (typeof console !== "undefined") {
-      console.warn("[startup-reconcile] synthesis runtime work failed", error);
-    }
-  }
   try {
     reconcileAcpSkillRunWorkflowTasksOnStartup();
     reconcileWorkflowTaskProjectionsOnStartup();
@@ -815,13 +881,18 @@ export async function ensureWorkflowRegistryAndMenu(
   }
 }
 
-async function onStartup() {
+async function onStartup(addonVersion?: string) {
+  startupAddonVersion = String(addonVersion || "").trim();
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
     Zotero.uiReadyPromise,
   ]);
   await initializeRuntimeLogsPersistence();
+  if (typeof __debug_mode__ !== "undefined" && __debug_mode__) {
+    await initializeCitationGraphCrashJournal();
+  }
+  await recoverStoredAttachmentReplacements();
 
   initLocale();
   installWorkflowEditorHostBridge();
@@ -831,24 +902,69 @@ async function onStartup() {
   installMarkdownAttachmentOpenProbe();
   registerZoteroPaneStylesheet();
 
-  const runtimeRootURI = resolveRuntimeRootURI();
-  setPluginSkillRegistryRuntimeRootURI(runtimeRootURI);
   await ensureStartupRuntimePreflight();
+  const synthesisProductionReady = startDefaultSynthesisProductionOwner();
+  void synthesisProductionReady.catch((error) => {
+    appendRuntimeLog({
+      level: "error",
+      scope: "system",
+      component: "synthesis-production",
+      operation: "startup",
+      stage: "failed",
+      message: "Synthesis production owner startup failed",
+      error,
+    });
+    emitVerboseConsole(
+      "warn",
+      "[synthesis-production] owner startup failed",
+      error,
+    );
+  });
+  await cleanupRetiredSynthesisGitSyncRuntime(
+    getRuntimePersistencePaths().runtimeRoot,
+  ).catch((error) => {
+    if (typeof console !== "undefined") {
+      console.warn(
+        "[synthesis-sync] retired Git runtime cleanup failed",
+        error,
+      );
+    }
+  });
   try {
     await initializeWorkflowProductStorage();
   } catch (error) {
     Zotero.logError(error instanceof Error ? error : new Error(String(error)));
   }
-  await initializeSynthesisBuiltinTagsOnStartup();
+  void synthesisProductionReady
+    .then(async () => {
+      await initializeSynthesisBuiltinTagsOnStartup();
+    })
+    .catch((error) => {
+      emitVerboseConsole(
+        "warn",
+        "[synthesis-production] post-readiness reconcile failed",
+        error,
+      );
+    });
 
   await ensureDefaultWorkflowDirExistsOnStartup();
+  const hostBridgeSkillBundle = await materializeHostBridgePluginSkillBundle();
+  if (!hostBridgeSkillBundle.ok) {
+    Zotero.logError(
+      new Error(
+        `[host-bridge-plugin-skill-bundle] ${hostBridgeSkillBundle.error}`,
+      ),
+    );
+  }
   await rescanWorkflowRegistry();
   reconcileRecoveredRuntimeTasksOnStartup();
   workflowSubmissionQueue.start();
   purgeSkillRunnerBackendReconcileState(LEGACY_REMOVED_SKILLRUNNER_BACKEND_ID);
   untrackSkillRunnerBackendHealth(LEGACY_REMOVED_SKILLRUNNER_BACKEND_ID);
   startSkillRunnerModelCacheAutoRefresh();
-  startSkillRunnerBackendReachabilityCoordinator();
+  startSkillRunnerBackendReachabilityCoordinator({
+    onBackendsChanged: refreshWorkflowMenus,
+  });
   startSkillRunnerTaskReconciler();
   void cleanupRuntimePersistenceRetention().catch((error) => {
     if (typeof console !== "undefined") {
@@ -862,13 +978,16 @@ async function onStartup() {
   startManagedLocalRuntimeAutoEnsureLoop();
   startHostBridgeSupervisor();
   if (getPref("mcpServer.enabled") !== false) {
-    void ensureZoteroMcpServer().catch((error) => {
-      emitVerboseConsole("warn", "[zotero-mcp] startup failed", error);
-    });
+    void ensureHostBridgeServer()
+      .then((hostBridgeStatus) => ensureZoteroMcpServer({ hostBridgeStatus }))
+      .catch((error) => {
+        emitVerboseConsole("warn", "[zotero-mcp] startup failed", error);
+      });
   }
 
   registerPrefsPane();
   await registerLibraryArtifactsColumn();
+  await registerLibraryRatingColumn();
   registerLibraryArtifactsNotifierObserver();
 
   await Promise.all(
@@ -878,20 +997,237 @@ async function onStartup() {
   // Mark initialized as true to confirm plugin loading status
   // outside of the plugin (e.g. scaffold testing process)
   addon.data.initialized = true;
+  startAcpRuntimeDependencyPreparation();
+  startAcpRuntimeDependencyWarmup();
   prewarmSynthesisWorkbenchAfterStartup();
-  scheduleOfficialWorkflowPackageUpdateCheck();
-  scheduleHostBridgeCliInstallPrompt();
+  scheduleStartupDialogs();
+}
+
+function seenReleaseAnnouncements(): string[] {
+  try {
+    const ids: unknown = JSON.parse(
+      String(getPref("seenReleaseAnnouncementsJson")),
+    );
+    if (Array.isArray(ids)) return ids.filter((id) => typeof id === "string");
+  } catch {
+    // A damaged marker must not hide the current announcement.
+  }
+  return [];
+}
+
+function openMigrationDashboard(runId?: string) {
+  void openZoteroSkillsWorkspaceTab({
+    window: Zotero.getMainWindow(),
+    initialView: "dashboard",
+    initialDashboardTabKey: "migrations",
+    initialDashboardLiteratureMigrationRunId: runId,
+  }).catch((error) => console.warn("[migration] open dashboard failed", error));
+}
+
+function scheduleStartupDialogs() {
+  if (!addon.data.initialized || releaseAnnouncement || !Zotero.getMainWindow())
+    return;
+  const content = currentReleaseAnnouncement;
+  const announcement = createReleaseAnnouncement({
+    id: content.id,
+    debug: isDebugModeEnabled(),
+    hasSeen: (id) => seenReleaseAnnouncements().includes(id),
+    markSeen: (id) =>
+      setPref(
+        "seenReleaseAnnouncementsJson",
+        JSON.stringify([...new Set([...seenReleaseAnnouncements(), id])]),
+      ),
+    openDialog: (events) =>
+      openReleaseAnnouncementDialog({
+        ...localizeReleaseAnnouncement(content),
+        ...events,
+      }),
+    openMigration: openMigrationDashboard,
+  });
+  releaseAnnouncement = announcement;
+  try {
+    announcement.start();
+  } catch (error) {
+    console.warn("[release-announcement] open failed", error);
+  }
+  void announcement.closed.then(() => {
+    if (announcement !== releaseAnnouncement) return;
+    scheduleOfficialWorkflowPackageUpdateCheck();
+    scheduleHostBridgeCliInstallPrompt();
+  });
+  scheduleLiteratureMigrationOnboarding();
+}
+
+function readLiteratureMigrationOnboardingMarker() {
+  try {
+    const value = JSON.parse(
+      String(getPref("literatureMigrationOnboardingMarkerJson") || ""),
+    );
+    if (
+      value &&
+      typeof value.addonVersion === "string" &&
+      Number.isSafeInteger(value.definitionVersion) &&
+      Number.isSafeInteger(value.libraryId)
+    ) {
+      return value as {
+        addonVersion: string;
+        definitionVersion: number;
+        libraryId: number;
+      };
+    }
+  } catch {
+    // An invalid preference is treated as no completed check.
+  }
+  return null;
+}
+
+function createLiteratureMigrationOnboardingProgress() {
+  const ProgressWindow = getRuntimeToolkit()?.ProgressWindow;
+  if (!ProgressWindow) {
+    return { update: () => undefined, close: () => undefined };
+  }
+  const popup = new ProgressWindow(addon.data.config.addonName, {
+    closeOnClick: true,
+    closeTime: -1,
+  })
+    .createLine({
+      text: localizedMessage(
+        "literature-migration-onboarding-progress",
+        "Checking your personal library for legacy literature artifacts",
+      ),
+      type: "default",
+      progress: -1,
+    })
+    .show();
+  return {
+    update: (progress: {
+      phase: "scanning" | "converting";
+      completed: number;
+      total: number | null;
+      candidateCount: number;
+    }) => {
+      const phaseText = localizedMessage(
+        progress.phase === "converting"
+          ? "literature-migration-onboarding-converting"
+          : "literature-migration-onboarding-scanning",
+        progress.phase === "converting"
+          ? "Reviewing legacy literature artifacts"
+          : "Scanning your personal library",
+      );
+      const progressValue =
+        progress.total && progress.total > 0
+          ? (progress.completed / progress.total) * 100
+          : -1;
+      popup.changeLine({
+        progress: progressValue,
+        text:
+          progress.total && progress.total > 0
+            ? `${phaseText} (${progress.completed}/${progress.total})`
+            : `${phaseText} (${progress.completed})`,
+      });
+    },
+    close: () => {
+      popup.startCloseTimer(0);
+    },
+  };
+}
+
+function showLiteratureMigrationOnboardingReminder(
+  choose: (choice: "open" | "later") => void,
+) {
+  const win = Zotero.getMainWindows?.()[0] as _ZoteroTypes.MainWindow | null;
+  const prompt = (globalThis as any).Services?.prompt;
+  if (!win || !prompt?.confirmEx) {
+    throw new Error("Native migration reminder dialog is unavailable");
+  }
+  const flags =
+    prompt.BUTTON_POS_0 * prompt.BUTTON_TITLE_IS_STRING +
+    prompt.BUTTON_POS_1 * prompt.BUTTON_TITLE_IS_STRING;
+  const choice = prompt.confirmEx(
+    win,
+    localizedMessage(
+      "literature-migration-onboarding-title",
+      "Literature migration is ready to review",
+    ),
+    localizedMessage(
+      "literature-migration-onboarding-message",
+      "Legacy literature artifacts were found. Open the migration review now, or choose Later. You can return from Dashboard → Migrations.",
+    ),
+    flags,
+    localizedMessage("literature-migration-onboarding-open", "Open migration"),
+    localizedMessage("literature-migration-onboarding-later", "Later"),
+    null,
+    null,
+    {},
+  );
+  choose(choice === 0 ? "open" : "later");
+}
+
+function scheduleLiteratureMigrationOnboarding() {
+  if (!startupAddonVersion || literatureMigrationOnboarding) return;
+  const libraryId = Number(Zotero.Libraries.userLibraryID);
+  if (!Number.isSafeInteger(libraryId) || libraryId <= 0) return;
+
+  const service = resolveDashboardLiteratureMigrationService();
+  if (!service) return;
+
+  literatureMigrationOnboarding =
+    createLiteratureMigrationOnboardingCoordinator({
+      addonVersion: startupAddonVersion,
+      definitionVersion: LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
+      libraryId,
+      getMarker: readLiteratureMigrationOnboardingMarker,
+      setMarker: (marker) =>
+        setPref(
+          "literatureMigrationOnboardingMarkerJson",
+          JSON.stringify(marker),
+        ),
+      isBusy: () =>
+        !!getLiteratureArtifactMigrationActiveSnapshot() ||
+        hasLiteratureArtifactMigrationPreview(),
+      subscribeToChanges: subscribeLiteratureArtifactMigrationChanges,
+      scan: (args) =>
+        service.scan({
+          libraryId: args.libraryId,
+          onProgress: (progress) =>
+            args.onProgress({
+              phase:
+                progress.phase === "converting" ? "converting" : "scanning",
+              completed: progress.completed,
+              total: progress.total,
+              candidateCount: progress.candidateCount,
+            }),
+        }),
+      stopActiveScan: () => {
+        const active = getLiteratureArtifactMigrationActiveSnapshot();
+        if (active) void service.stop({ runId: active.runId });
+      },
+      showProgress: createLiteratureMigrationOnboardingProgress,
+      showReminder: async ({ choose }) => {
+        const announcement = releaseAnnouncement;
+        if (announcement) {
+          if (
+            currentReleaseAnnouncement.migration &&
+            (await announcement.offerMigration(choose))
+          )
+            return;
+          await announcement.closed;
+          if (announcement !== releaseAnnouncement) return;
+        }
+        showLiteratureMigrationOnboardingReminder(choose);
+      },
+      openMigration: openMigrationDashboard,
+    });
+  literatureMigrationOnboarding.schedule();
 }
 
 export async function initializeSynthesisBuiltinTagsOnStartup(
-  service: Pick<
-    ReturnType<typeof getDefaultSynthesisService>,
-    "initializeBuiltinTagPolicy"
-  > = getDefaultSynthesisService(),
+  tags?: Pick<SynthesisClient["tags"], "initializeBuiltinTagPolicy">,
 ) {
   addon.data.startupError = undefined;
   try {
-    await service.initializeBuiltinTagPolicy();
+    const clientTags = tags || (await getDefaultSynthesisClient()).tags;
+    await clientTags.initializeBuiltinTagPolicy();
   } catch (error) {
     addon.data.initialized = false;
     addon.data.startupError = {
@@ -974,6 +1310,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
       text: getString("startup-finish"),
     });
     progressToast?.close();
+    scheduleStartupDialogs();
   } catch (error) {
     progressToast?.update({
       progress: 100,
@@ -1008,9 +1345,11 @@ function registerLibraryArtifactsNotifierObserver() {
           event: string,
           type: string,
           ids: Array<string | number>,
-          _extraData?: Record<string, unknown>,
+          extraData?: Record<string, unknown>,
         ) => {
-          handleLibraryArtifactsItemNotification(event, type, ids);
+          void onNotify(event, type, ids, extraData || {}).catch(
+            () => undefined,
+          );
         },
       },
       ["item"],
@@ -1051,8 +1390,12 @@ function handleLibraryArtifactsItemNotification(
   event: string,
   type: string,
   ids: Array<string | number>,
+  extraData: Record<string, unknown>,
 ) {
-  if (type !== "item" || !isLibraryArtifactsColumnInvalidationEvent(event)) {
+  if (
+    type !== "item" ||
+    !isLibraryArtifactsColumnInvalidationEvent({ event, type, ids, extraData })
+  ) {
     return;
   }
   notifyLibraryArtifactsColumnItemsChanged(ids);
@@ -1120,8 +1463,42 @@ async function runShutdownStepWithTimeout(
 }
 
 async function onShutdown(): Promise<void> {
+  const announcement = releaseAnnouncement;
+  releaseAnnouncement = undefined;
+  literatureMigrationOnboarding?.shutdown();
+  announcement?.close();
+  const migration = getLiteratureArtifactMigrationActiveSnapshot();
+  if (migration) {
+    getLiteratureArtifactMigrationService()?.stop({
+      runId: migration.runId,
+      reason: "host_shutdown",
+    });
+  }
+  await runShutdownStepWithTimeout(
+    "native-acquisition-shutdown",
+    shutdownNativeAcquisition,
+  );
+  shutdownWorkflowNoteImagePreparation();
+  literatureMigrationOnboarding = null;
+  await runShutdownStepWithTimeout(
+    "acp-dependency-preparation-stop",
+    async () => {
+      await Promise.all([
+        stopAcpRuntimeDependencyWarmup(),
+        shutdownAcpRuntimeDependencyPreparation(),
+      ]);
+    },
+  );
   await runShutdownStepWithTimeout("workflow-submission-queue-shutdown", () =>
     workflowSubmissionQueue.shutdown(),
+  );
+  await runShutdownStepWithTimeout(
+    "synthesis-client-dispose",
+    shutdownDefaultSynthesisClient,
+  );
+  await runShutdownStepWithTimeout(
+    "synthesis-production-owner-stop",
+    stopDefaultSynthesisProductionOwner,
   );
   await runShutdownStepWithTimeout(
     "reachability-coordinator-stop",
@@ -1165,7 +1542,7 @@ async function onShutdown(): Promise<void> {
       "acp-runtime-semantic-trace-recorder-shutdown",
       async () => {
         const { shutdownAcpRuntimeSemanticTraceRecorder } =
-          await import("./modules/acpRuntimeSemanticTraceRecorder");
+          await import("./modules/acp/diagnostics/acpRuntimeSemanticTraceRecorder");
         await shutdownAcpRuntimeSemanticTraceRecorder();
       },
     );
@@ -1180,7 +1557,7 @@ async function onShutdown(): Promise<void> {
       "acp-runtime-replay-controller-shutdown",
       async () => {
         const { shutdownAcpRuntimeReplayController } =
-          await import("./modules/acpRuntimeReplayController");
+          await import("./modules/acp/diagnostics/acpRuntimeReplayController");
         await shutdownAcpRuntimeReplayController();
       },
     );
@@ -1189,6 +1566,12 @@ async function onShutdown(): Promise<void> {
     "runtime-log-flush",
     flushRuntimeLogsPersistence,
   );
+  if (typeof __debug_mode__ !== "undefined" && __debug_mode__) {
+    await runShutdownStepWithTimeout(
+      "citation-graph-crash-journal-finish",
+      finishCitationGraphCrashJournal,
+    );
+  }
   await runShutdownStepWithTimeout("runtime-file-range-reader-shutdown", () => {
     shutdownRuntimeFileRangeReader();
   });
@@ -1200,6 +1583,7 @@ async function onShutdown(): Promise<void> {
   unregisterToolkitSafely();
   unregisterZoteroPaneStylesheet();
   unregisterLibraryArtifactsNotifierObserver();
+  await unregisterLibraryRatingColumn();
   await unregisterLibraryArtifactsColumn();
   uninstallMarkdownAttachmentOpenProbe();
   addon.data.dialog?.window?.close();
@@ -1220,7 +1604,7 @@ async function onNotify(
   extraData: { [key: string]: any },
 ) {
   getRuntimeToolkit()?.log?.("notify", event, type, ids, extraData);
-  handleLibraryArtifactsItemNotification(event, type, ids);
+  handleLibraryArtifactsItemNotification(event, type, ids, extraData);
   if (
     isSynthesisLibraryReadModelInvalidationEvent({
       event,
@@ -1229,6 +1613,7 @@ async function onNotify(
       extraData,
     })
   ) {
+    advanceSynthesisReverseHostLibraryRevision();
     notifySynthesisWorkbenchLibraryItemsChanged({
       event,
       type,
@@ -1241,7 +1626,25 @@ async function onNotify(
     type,
     ids,
     extraData,
-  }).catch(() => undefined);
+  })
+    .then(({ invalidation }) => {
+      if (
+        invalidation.unresolved ||
+        invalidation.failures > invalidation.unavailable
+      ) {
+        appendRuntimeLog({
+          level: "warn",
+          scope: "hook",
+          component: "retrieval",
+          operation: "invalidate-sources",
+          stage: "notify",
+          message:
+            "Some source changes could not invalidate their retrieval groups",
+          details: invalidation,
+        });
+      }
+    })
+    .catch(() => undefined);
   return;
 }
 
@@ -1321,7 +1724,7 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       });
       break;
     case "openWorkflowSettings":
-      await openTaskManagerDialog({
+      await openTaskDashboard({
         initialTabKey: "workflow-options",
         initialWorkflowId:
           typeof data.workflowId === "string" ? data.workflowId : undefined,
@@ -1335,9 +1738,6 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       }
       break;
     }
-    case "openTaskManager":
-      await openTaskManagerDialog();
-      break;
     case "openDashboard":
       await openZoteroSkillsWorkspaceTab({
         window: data.window,
@@ -1359,10 +1759,10 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
           ? Math.floor(data.limit)
           : 12;
       const limit = Math.max(1, Math.min(50, limitRaw));
-      const [activeTasks, acpSkillRuns, filter, displayName] =
+      const [activeTasks, acpSkillRunStore, filter, displayName] =
         await Promise.all([
           import("./modules/taskRuntime"),
-          import("./modules/acpSkillRunDashboardFacade"),
+          import("./modules/acp/skillRun/acpSkillRunStore"),
           import("./modules/dashboardActiveTasks"),
           import("./backends/displayName"),
         ]);
@@ -1377,7 +1777,7 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       return filter
         .projectDashboardActiveTasks({
           activeTasks: activeTasks.listActiveWorkflowTaskSummaries({ limit }),
-          acpSkillRuns: acpSkillRuns.listAcpSkillRunSummaries({
+          acpSkillRuns: acpSkillRunStore.listAcpSkillRunSummaries({
             activeOnly: true,
             limit,
           }),
@@ -1456,12 +1856,10 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       });
       break;
     case "openLogViewer":
-      await openTaskManagerDialog({
+      await openTaskDashboard({
         initialTabKey: "runtime-logs",
       });
       break;
-    case "scanRuntimePersistenceUsage":
-      return scanRuntimePersistenceUsage();
     case "cleanupRuntimePersistenceCategory":
       return cleanupRuntimePersistenceCategory(
         String(data.category || "") as RuntimePersistenceCategory,
@@ -1482,84 +1880,20 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
           console.warn("[runtime-persistence] progress callback failed", error);
         }
       };
-      let usageStepCount = 0;
-      let integrityStepCount = 0;
-      const usage = await scanRuntimePersistenceUsage({
-        onProgress: (progress) => {
-          usageStepCount = Math.max(usageStepCount, progress.total);
-          emitProgress({
-            ...progress,
-            percent: Math.floor((progress.percent || 0) / 2),
-          });
-        },
-      });
-      const integrity = await scanPersistenceIntegrity({
-        onProgress: (progress) => {
-          integrityStepCount = Math.max(integrityStepCount, progress.total);
-          const total = usageStepCount + progress.total;
-          emitProgress({
-            ...progress,
-            current: usageStepCount + progress.current,
-            total,
-            percent: 50 + Math.floor((progress.percent || 0) / 2),
-          });
-        },
-      });
-      emitProgress({
-        stage: "complete",
-        label: "Persistence scan complete",
-        current: Math.max(usageStepCount + integrityStepCount, 0),
-        total: Math.max(usageStepCount + integrityStepCount, 0),
-        percent: 100,
-      });
-      return { usage, integrity };
+      return scanRuntimePersistenceGovernance({ onProgress: emitProgress });
     }
     case "cleanupPersistenceGovernanceIssues": {
       const issueIds = Array.isArray(data.issueIds)
         ? data.issueIds.map((entry: unknown) => String(entry || "").trim())
         : [];
-      const cleanup = await cleanupPersistenceIssues({
+      return cleanupRuntimePersistenceIssues({
         issueIds: issueIds.filter(Boolean),
         dryRun: data.dryRun !== false,
       });
-      const [usage, integrity] = await Promise.all([
-        scanRuntimePersistenceUsage(),
-        scanPersistenceIntegrity(),
-      ]);
-      return { cleanup, usage, integrity };
     }
     case "resetSynthesisDatabase":
-      return getDefaultSynthesisService().resetSynthesisDatabase({
-        confirmationText: data.confirmationText,
-      });
-    case "getGitSyncPrefsStatus":
-      return getGitSyncPrefsStatus();
-    case "saveGitSyncPrefs": {
-      const result = saveGitSyncPrefs({
-        enabled: data.enabled,
-        remoteUrl: data.remoteUrl,
-        branch: data.branch,
-        autoSyncEnabled: data.autoSyncEnabled,
-        autoRetryEnabled: data.autoRetryEnabled,
-      });
-      if (result.ok) {
-        invalidateDefaultSynthesisService();
-      }
-      return result;
-    }
-    case "saveGitSyncToken": {
-      const result = await saveGitSyncToken(String(data.token || ""));
-      invalidateDefaultSynthesisService();
-      return result;
-    }
-    case "clearGitSyncToken": {
-      const result = await clearGitSyncToken();
-      invalidateDefaultSynthesisService();
-      return result;
-    }
-    case "testGitSyncConfiguration":
-      return testGitSyncConfiguration({
-        cwd: getRuntimePersistencePaths().dataDir,
+      return (await getDefaultSynthesisClient()).maintenance.resetDatabase({
+        confirmationText: String(data.confirmationText || ""),
       });
     case "getWebDavSyncPrefsStatus":
       return getWebDavSyncPrefsStatus();
@@ -1573,7 +1907,7 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
         autoRetryEnabled: data.autoRetryEnabled,
       });
       if (result.ok) {
-        invalidateDefaultSynthesisService();
+        invalidateDefaultSynthesisClient();
       }
       return result;
     }
@@ -1581,16 +1915,56 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       const result = await saveWebDavSyncCredential(
         String(data.credential || ""),
       );
-      invalidateDefaultSynthesisService();
+      invalidateDefaultSynthesisClient();
       return result;
     }
     case "clearWebDavSyncCredential": {
       const result = await clearWebDavSyncCredential();
-      invalidateDefaultSynthesisService();
+      invalidateDefaultSynthesisClient();
       return result;
     }
     case "testWebDavSyncConfiguration":
       return testWebDavSyncConfiguration();
+    case "getEmbeddingPrefsStatus":
+      return getSynthesisEmbeddingPrefsStatus();
+    case "saveEmbeddingPrefs": {
+      return submitSynthesisEmbeddingSettings(data);
+    }
+    case "discoverEmbeddingModels":
+      return discoverSynthesisEmbeddingSettingsModels(
+        {
+          connection: data.connection,
+          connectionId: data.connectionId,
+          credential: data.credential,
+        },
+        data.window || addon,
+      );
+    case "inspectEmbeddingModel":
+      return inspectSynthesisEmbeddingSettingsModel(
+        {
+          connection: data.connection,
+          connectionId: data.connectionId,
+          credential: data.credential,
+        },
+        data.window || addon,
+      );
+    case "cancelEmbeddingDiscovery":
+      cancelSynthesisEmbeddingDiscovery(data.window || addon);
+      return { ok: true };
+    case "testEmbeddingConnection":
+      return testSynthesisEmbeddingConnection({
+        connectionId:
+          typeof data.connectionId === "string" ? data.connectionId : undefined,
+      });
+    case "saveEmbeddingCredential":
+      return saveSynthesisEmbeddingConnectionCredential(
+        String(data.connectionId || ""),
+        String(data.credential || ""),
+      );
+    case "clearEmbeddingCredential":
+      return clearSynthesisEmbeddingConnectionCredential(
+        String(data.connectionId || ""),
+      );
     case "openRuntimePersistenceRoot":
       try {
         openFolderInSystemFileManager(getRuntimePersistencePaths().root, {
@@ -1628,7 +2002,8 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       setPref("mcpServer.enabled", enabled);
       if (enabled) {
         try {
-          await ensureZoteroMcpServer();
+          const hostBridgeStatus = await ensureHostBridgeServer();
+          await ensureZoteroMcpServer({ hostBridgeStatus });
         } catch {
           // The returned status carries the startup failure for the preferences UI.
         }

@@ -96,7 +96,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 
 - 基于 runtime update audit report 判断 cancel 或 continue。
 - continue 时设计只增不改的 resolver proposal。
-- 按 runtime 指定 workset 做 per-paper triage：relevance、quality、core_digest、caveats。
+- 按 runtime 指定 workset 做 per-paper triage：relevance、core_digest、caveats；质量使用 manifest 固化的 literature_quality。
 
 必须由脚本/runtime 完成：
 
@@ -121,7 +121,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 3. command stage 执行返回 JSON 的 `command` 字段。
 4. payload stage 先按返回 JSON 的 `required_reads` 获取材料，再写 `payload_path`，最后执行 `submit_command`。
 5. 每次 command 或 submit 成功后，都必须重新运行 gate。
-6. gate 返回 `stage: "completed"` 时，输出其中的 `output` 对象作为本技能结果。
+6. gate 返回 `stage: "completed"` 时，输出其中的 `output` 对象作为本技能结果，按最终输出契约附带完成信号并结束当前技能。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
 
 ## 严格执行顺序
 
@@ -175,7 +175,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 常见错误：
 
 - 不要在非 ACP run workspace 中尝试修补 Host Bridge artifact export。
-- 不要跳过 setup 直接写 Stage 10 payload。
+- 不要自行跳过 setup 或 gate 当前返回的 stage；Planned Topic 模式下 runtime 会自动完成定义与 resolver stages，并把 gate 推进到 Stage 30。
 
 ### stage_10_update_topic_context
 
@@ -196,13 +196,14 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 
 语义处理步骤：
 
-1. 先读取 `runtime/payloads/update-audit-report.json`；该文件由 Stage 00 runtime 从 get-context digest/audit 读取旧持久化关联文献和 saved triage，不执行 resolver。
+1. 先读取 `runtime/payloads/update-audit-report.json`；该文件由 Stage 00 runtime 从 get-context semantic/digest/audit 读取完整定义、scope、旧持久化关联文献、discovery 和 saved triage，不执行 resolver。
 2. 如果 audit report 显示本次无需更新，写 `update_decision.action: cancel`。
 3. 如果继续更新，执行 library index Host read command，必要时分页。
 4. 提交 resolver proposal 时使用简化 Host Bridge resolver payload：`tag`、`collection_key`、`paper_refs` 和可选 `combine`。
-5. 如果 audit report 中 current_resolver 已是简化格式，必须保留全部既有 selector 值，只能新增字段或数组元素；不要携带旧 `mode/query/include/exclude` DSL。
-6. 区分 current_linked_papers、saved_triage、source_materials 和后续 resolver diff：旧关联文献是已持久化 topic 的来源集合，saved_triage 是已有单篇判断覆盖，source_materials 只说明 digest/references/citation-analysis 等 source artifacts 可读。
-7. 把判断写入 `payload_path`，再使用 gate 返回的 submit command 提交。
+5. `paper_refs` 和 `collection_key` 是字符串数组，可省略或写 `[]`；空数组表示不启用该 selector。`tag` 是对象，可含 `and`、`or`、`not`；每个已提供的 operator 值必须是非空字符串数组。resolver 至少要有一个有效 selector：非空的 `paper_refs`、非空的 `collection_key`，或至少一个非空的 `tag` operator。
+6. 如果 audit report 中 current_resolver 已是简化格式，必须逐字段原样保留其每个字段和值，包括空数组与 `combine`；只能增加字段或数组元素。不要携带旧 `mode/query/include/exclude` DSL。
+7. 区分 current_linked_papers、saved_triage、source_materials 和后续 resolver diff：旧关联文献是已持久化 topic 的来源集合，saved_triage 是已有单篇判断覆盖，source_materials 只说明 digest/references/citation-analysis 等 source artifacts 可读。
+8. 把判断写入 `payload_path`，再使用 gate 返回的 submit command 提交。
 
 上下文获取方式：
 
@@ -221,7 +222,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 字段说明：
 
 - `update_decision`：`cancel` 表示 audit report 未显示需要继续更新；`continue` 表示提交 resolver proposal 并进入 resolver cascade。
-- `resolver`：Host Bridge raw resolver payload；使用 `tag`、`collection_key`、`paper_refs` 和可选 `combine`。`combine` 默认 `union` 扩大召回；需要收窄时用 `intersection` 或更精确的 `tag.and/not`。
+- `resolver`：Host Bridge raw resolver payload；`paper_refs`、`collection_key` 是字符串数组，可省略或写 `[]`（表示不启用该 selector）；`tag` 是 `and`/`or`/`not` 对象，每个已提供的 operator 值必须是非空字符串数组；resolver 至少有一个有效 selector。`combine` 可省略并默认 `union`。更新时必须原样保留 current resolver 的每个字段和值，包括空数组与已有 `combine`，只能增加。
 - `resolver_reasoning`：说明新增条件、边界和可能遗漏，不写跨文献结论。
 
 硬性约束：
@@ -229,8 +230,8 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 - 如果 Stage 00 已生成 canceled output，直接输出 gate completed result 中的 `topic_synthesis_canceled` 对象，不再写本 stage payload。
 - 如果 `update_decision.action` 是 `cancel`，不要附带 resolver。
 - 如果 `update_decision.action` 是 `continue`，必须附带 resolver 和 resolver_reasoning。
-- resolver proposal 删除或改写 current_resolver 既有简化 selector 内容时，gate 会拒绝提交。
-- 如果 continue 后 runtime 执行 updated resolver 得到的 `resolve_diff.added_refs` 为空，这是 update prepare 的 no-op 硬取消条件：直接输出 `topic_synthesis_canceled`，不进入 Stage 30。
+- resolver proposal 删除或改写 current_resolver 既有简化 selector 内容，或改变既有 `combine` 值时，gate 会拒绝提交。
+- continue 后即使 `resolve_diff.added_refs` 为空，也要保留该 diff 并继续；artifact、score、dependency 或已有 triage 缺口可以独立构成稳定更新理由。
 
 质量检查：
 
@@ -240,7 +241,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 常见错误：
 
 - 不要手写旧基线或 updated resolve；旧基线来自 current_linked_papers，updated resolve 只由本 stage submit 后 runtime 调 Host Bridge 生成。
-- 不要在 `added_refs=0` 时为了补旧 triage 覆盖而继续 Stage 30；最新规则是没有新增 resolved papers 就取消本次 update。
+- 不要把 `added_refs` 当作唯一更新信号；是否 continue 以 audit report 中稳定的 artifact、score、dependency、discovery 和 triage 状态为准。
 - 不要在本 stage 做 paper triage。
 
 Payload JSON 示例（可提交结构样例）：
@@ -280,7 +281,7 @@ Payload JSON 示例（可提交结构样例）：
 语义处理步骤：
 
 1. 先读取 `runtime/payloads/paper-artifacts-manifest-batch-1.json`。
-2. 按 manifest 中每篇 paper 的 `artifacts[].content_file` 读取 digest、references 和 citation-analysis；当前 artifact 文件通常位于 `runtime/payloads/artifacts/`。
+2. 按 manifest 中每篇 paper 的 `artifacts[].content_file` 读取 digest、references 和 citation-analysis；文献评分使用同一 paper row 中的 `literature_quality`快照；当前 artifact 文件通常位于 `runtime/payloads/artifacts/`。
 3. 逐篇阅读 digest、references 和 citation-analysis；每次判断只面向当前 paper。
 4. 如果使用 subagent，先按 paper_ref 分配 artifacts，收回 assessment row 草案后由主 agent 统一检查并合并。
 5. 按 gate 指令和 runtime audit 判断需要 triage 的 paper refs；create 通常覆盖所有 resolved papers，update 使用 gate 暴露的 `triage_required_refs`。
@@ -288,7 +289,7 @@ Payload JSON 示例（可提交结构样例）：
 7. 如果 update 没有可复用 triage，gate 会要求对 updated resolve 中全部 papers 写 assessment。
 8. 每条 assessment 判断只限该 paper 与 topic 的关系。
 9. 用 `core_digest` 提炼该 paper 对 topic window 的贡献。
-10. 提交后由 runtime 根据 triage、filtered digest、references、citation-analysis 和 citation graph metrics 生成 cross-paper context、external-literature context、context manifest、source evidence index 和 prepare handoff。
+10. 提交后由 runtime 根据 triage、四件套 artifact manifest、filtered digest、references、citation-analysis 和 citation graph metrics 生成 cross-paper context、external-literature context、context manifest、source evidence index 和 prepare handoff。
 
 上下文获取方式：
 
@@ -298,7 +299,7 @@ Payload JSON 示例（可提交结构样例）：
 材料使用说明：
 
 - `runtime/payloads/paper-artifacts-manifest-batch-1.json` 是 artifact 索引真源；具体文件以每条 artifact 的 `content_file` 为准。
-- `runtime/payloads/artifacts/` 中的 digest/references/citation-analysis 是判断依据；不要依赖大段附件路径。
+- `runtime/payloads/artifacts/` 中的 digest/references/citation-analysis 是 relevance、core_digest 和 caveats 的判断依据；文献内在质量只使用 manifest 固化的 `literature_quality`；不要依赖大段附件路径。
 - LLM 不手写 cross-paper context 或 external-literature context；这些 view 必须由 runtime 从已校验输入生成。
 - payload 路径：runtime/payloads/prepare-analysis-context.json
 - schema 文件：assets/schemas/stage-30-prepare-analysis-context.schema.json
@@ -308,15 +309,15 @@ Payload JSON 示例（可提交结构样例）：
 - `assessments`：一篇 resolved paper 一条 assessment，`paper_ref` 必须来自当前 workset。
 - `relevance_level`：`core` 是主题核心证据；`related` 是相关背景或变体；`external` 主要用于覆盖/补充判断；`irrelevant` 是误召回；`unknown` 是材料不足。
 - `relevance_reason`：说明该 paper 与 topic 边界的关系。
-- `paper_quality_level`：评价可用证据质量，不等于引用量排序。
-- `paper_quality_reason`：说明实验、方法、综述、benchmark 或证据完整性。
 - `core_digest`：一到三句说明该 paper 对 topic 的贡献，保持 paper-local。
 - `caveats`：记录训练效率、实验范围、artifact 缺失、适用边界等限制。
 
 硬性约束：
 
 - paper triage 必须由 LLM 逐篇阅读 runtime 导出的 paper artifacts 后手写判断；不得编写或运行脚本来批量抽取、归纳、评分或生成 `assessments`。
-- 脚本只能执行 gate 返回的 runtime command；Stage 30 payload 的 relevance、quality、core_digest 和 caveats 必须来自 LLM 对单篇材料的判断。
+- 脚本只能执行 gate 返回的 runtime command；Stage 30 payload 的 relevance、core_digest 和 caveats 必须来自 LLM 对单篇材料的判断。文献内在质量只读取 manifest 固化的 `literature_quality`。
+- 逐篇依据实际材料理解 Topic 的 must-have 与 exclude 条件：判断概念和适用范围，不按关键词出现与否筛选。确认不满足必需条件或属于排除范围时归入 `external` 或 `irrelevant`，并在 `relevance_reason` 中说明依据。
+- 材料不足以判断 relevance 或 must/exclude 时使用 `unknown`，在 `caveats` 中记录待核实问题；Discovery 候选保持 pending，仅 `core` 或 `related` 在成功 apply 后成为采用来源。
 
 Subagent 委派建议：
 
@@ -347,8 +348,6 @@ Subagent 委派建议：
 - paper_ref：必须使用分配给你的 paper_ref。
 - relevance_level：core / related / external / irrelevant / unknown。
 - relevance_reason：说明该 paper 与 topic 边界的关系。
-- paper_quality_level：high / medium / low / unknown。
-- paper_quality_reason：说明证据质量。
 - core_digest：一到三句 paper-local 贡献摘要。
 - caveats：数组，记录证据限制或适用边界。
 ```
@@ -372,8 +371,6 @@ Payload JSON 示例（可提交结构样例）：
       "paper_ref": "1:DETR2020",
       "relevance_level": "core",
       "relevance_reason": "该论文把 object-query set prediction 建立为本 topic 的基线公式。",
-      "paper_quality_level": "high",
-      "paper_quality_reason": "该论文给出模型公式，并提供支撑该路线的 benchmark evidence。",
       "core_digest": "提出面向目标检测的 transformer-based set prediction，使 object queries 与 bipartite matching 成为后续 DETR-family 工作的核心概念。",
       "caveats": ["训练效率限制会影响后续改进工作的解释方式。"]
     }
@@ -392,7 +389,7 @@ Payload JSON 示例（可提交结构样例）：
 
 ## 失败规则
 
-- 如果 gate 返回 error JSON，停止当前技能。
+- 如果 gate 返回 error JSON，保留错误码和诊断并停止当前技能；只有明确的新输入或外部状态修复后才重新运行，不在当前技能内扩展为自主根因调查。
 - 不要手动修改 SQLite。
 - 不要绕过 `gate.py` 调用内部 helper。
 - 只依据 gate JSON、当前 stage 指令和当前 runtime 文件判断恢复方式。

@@ -27,6 +27,42 @@
   --zs-icon-size: 20px;
 }
 
+.zs-icon-arrow-back {
+  -webkit-mask-image: url("../icons/material-symbols/keyboard_arrow_up.svg");
+  mask-image: url("../icons/material-symbols/keyboard_arrow_up.svg");
+  transform: rotate(-90deg);
+}
+
+.zs-icon-arrow-up {
+  -webkit-mask-image: url("../icons/material-symbols/keyboard_arrow_up.svg");
+  mask-image: url("../icons/material-symbols/keyboard_arrow_up.svg");
+}
+
+.zs-icon-arrow-down {
+  -webkit-mask-image: url("../icons/material-symbols/keyboard_arrow_down.svg");
+  mask-image: url("../icons/material-symbols/keyboard_arrow_down.svg");
+}
+
+.zs-icon-first-page {
+  -webkit-mask-image: url("../icons/material-symbols/first_page.svg");
+  mask-image: url("../icons/material-symbols/first_page.svg");
+}
+
+.zs-icon-last-page {
+  -webkit-mask-image: url("../icons/material-symbols/last_page.svg");
+  mask-image: url("../icons/material-symbols/last_page.svg");
+}
+
+.zs-icon-chevron-left {
+  -webkit-mask-image: url("../icons/material-symbols/chevron_left.svg");
+  mask-image: url("../icons/material-symbols/chevron_left.svg");
+}
+
+.zs-icon-chevron-right {
+  -webkit-mask-image: url("../icons/material-symbols/chevron_right.svg");
+  mask-image: url("../icons/material-symbols/chevron_right.svg");
+}
+
 .zs-icon-dashboard {
   -webkit-mask-image: url("../icons/material-symbols/dashboard.svg");
   mask-image: url("../icons/material-symbols/dashboard.svg");
@@ -181,4 +217,54 @@
 .zs-icon-product-table {
   -webkit-mask-image: url("../icons/material-symbols/table_chart.svg");
   mask-image: url("../icons/material-symbols/table_chart.svg");
+}
+
+.zs-icon-content-copy {
+  -webkit-mask-image: url("../icons/material-symbols/content_copy.svg");
+  mask-image: url("../icons/material-symbols/content_copy.svg");
+}
+
+.zs-icon-add {
+  -webkit-mask-image: url("../icons/material-symbols/add.svg");
+  mask-image: url("../icons/material-symbols/add.svg");
+}
+
+.zs-icon-link {
+  -webkit-mask-image: url("../icons/material-symbols/link.svg");
+  mask-image: url("../icons/material-symbols/link.svg");
+}
+
+.zs-icon-link-off {
+  -webkit-mask-image: url("../icons/material-symbols/link_off.svg");
+  mask-image: url("../icons/material-symbols/link_off.svg");
+}
+
+.zs-icon-key {
+  -webkit-mask-image: url("../icons/material-symbols/key.svg");
+  mask-image: url("../icons/material-symbols/key.svg");
+}
+
+.zs-icon-verified-user {
+  -webkit-mask-image: url("../icons/material-symbols/verified_user.svg");
+  mask-image: url("../icons/material-symbols/verified_user.svg");
+}
+
+.zs-icon-shield {
+  -webkit-mask-image: url("../icons/material-symbols/shield.svg");
+  mask-image: url("../icons/material-symbols/shield.svg");
+}
+
+.zs-icon-cancel {
+  -webkit-mask-image: url("../icons/material-symbols/cancel.svg");
+  mask-image: url("../icons/material-symbols/cancel.svg");
+}
+
+.zs-icon-lock {
+  -webkit-mask-image: url("../icons/material-symbols/lock.svg");
+  mask-image: url("../icons/material-symbols/lock.svg");
+}
+
+.zs-icon-check {
+  -webkit-mask-image: url("../icons/material-symbols/check.svg");
+  mask-image: url("../icons/material-symbols/check.svg");
 }

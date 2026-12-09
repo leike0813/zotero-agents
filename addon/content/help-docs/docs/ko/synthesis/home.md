@@ -1,6 +1,6 @@
 # 홈 대시보드
 
-홈은 Synthesis Workbench를 열 때 가장 먼저 보이는 페이지입니다. 라이브러리의 종합적인 개요, 동기화 상태 및 인기 토픽에 대한 빠른 접근을 제공합니다.
+홈에서는 라이브러리의 수록 범위, 동기화와 검색 서비스의 상태, 검토 대기 항목, 인기 토픽을 한눈에 볼 수 있습니다.
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/synthesis/home.webp" alt="Synthesis Home Dashboard" title="Synthesis Home Dashboard" loading="lazy" /><figcaption>Synthesis Home Dashboard</figcaption></figure>
 
@@ -14,32 +14,23 @@
 | **토픽 수** | 생성된 토픽 통합의 수 |
 | **그래프 노드** | 인용 그래프의 총 노드 수 (라이브러리 논문 + 외부 참고문헌) |
 | **그래프 엣지** | 인용 그래프의 총 인용 관계 수 |
-| **동기화 상태** | WebDAV/Git 동기화의 실행 상태 |
+| **동기화 상태** | 현재 WebDAV 동기화 대기열 상태 |
 
 이 지표를 통해 라이브러리의 구조화 수준과 통합 진행 상황을 빠르게 파악할 수 있습니다.
 
-## 동기화 패널
-
-[WebDAV 동기화](#doc/synthesis%2Fwebdav-sync)(권장) 또는 [Git 동기화](#doc/synthesis%2Fgit-sync)(사용 중단됨)가 구성된 경우, 홈 페이지에 동기화 상태 패널이 표시됩니다:
+## 동기화와 검색
 
 ### WebDAV 동기화
 
-- **동기화 상태**: idle / queued / syncing / blocked_conflict / failed
-- **마지막 동기화 시간**
-- **원격 HEAD 식별자**
-- **작업 버튼**: 수동 동기화, 일시 중지/재개, 재시도
+동기화 카드에 준비, 대기, 동기화 중, 일시 중지, 비활성, 미해결 충돌, 실패 등의 상태가 표시됩니다. 준비 상태는 알려진 대기 작업이 없다는 뜻이며 마지막 동기화의 성공 여부와는 별개입니다.
 
-충돌이 발생하면 패널에 충돌 상세 정보 및 작업 옵션(`keep_local`, `clear_after_manual_edit`)이 표시됩니다.
+서버가 반환한 `allowedActions`에 따라 ‘WebDAV 지금 동기화’, 일시 중지, 재개, 실패 후 재시도를 사용할 수 있습니다. 충돌이 있으면 ‘충돌 해결’에서 해당 자료를 확인하세요. 선택지별 처리 방법은 [충돌 처리](#doc/synthesis%2Fwebdav-sync#충돌-처리)를 참고하세요.
 
-WebDAV 동기화의 자세한 구성 및 사용 방법은 [WebDAV 동기화](#doc/synthesis%2Fwebdav-sync)를 참조하세요.
+자동 동기화와 자동 재시도는 기본적으로 꺼져 있습니다. 자동 동기화는 영구 데이터의 마지막 변경 후 5초 뒤에 시작합니다. 재시도 간격은 차례로 60초, 5분, 15분, 30분이며 재시작하면 타이머가 초기화됩니다.
 
-:::warning 자동 동기화 안내
-WebDAV 동기화의 자동 동기화 기능은 아직 충분히 테스트되지 않았습니다. 현재 단계에서는 **수동 동기화만 사용**하고, 향후 릴리스에서 개선된 후 자동 동기화를 활성화하는 것을 권장합니다.
-:::
+### 시맨틱 검색
 
-### Git 동기화 (사용 중단됨)
-
-역사적 참고를 위해 [Git 동기화](#doc/synthesis%2Fgit-sync)를 참조하세요.
+이 카드에는 검색 활성화 여부, 게시된 인덱스 유무, 사용 중인 모델과 적용 대기 중인 모델의 이름 및 차원, 게시 상태, 소스 그룹별 진행률, 누락 및 실패 건수가 표시됩니다. 카드의 설정 링크로 [임베딩 연결 설정](#doc/preferences#vector-retrieval)을 열 수 있습니다. 구축과 질의 절차는 [벡터 검색](#doc/synthesis%2Findex-and-citation#vector-search)을 참고하세요.
 
 ## 리뷰 항목 패널
 

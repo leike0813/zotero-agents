@@ -10,7 +10,7 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
@@ -92,7 +92,7 @@ Behind the scenes, three subsystems work in concert: a **pluggable Workflow engi
 - If using the ACP backend: corresponding Agent CLI tools installed locally (`npx` auto-install also works)
 - If using the Skill-Runner backend: a deployed [Skill-Runner](https://github.com/leike0813/Skill-Runner) instance
 
-> **About Zotero versions**: This plugin supports Zotero 7, 9, and 10. Zotero 10 is recommended.
+> **About Zotero versions**: The production manifest supports Zotero 7 through 10. The automated real-host matrix pins Zotero 7.0.32, 9.0.6, and 10.0.1 on Windows x64 and Linux x64; macOS Intel and Apple Silicon currently provide non-blocking Zotero 10 formal-XPI evidence. A representative-version result does not imply that every historical patch release was tested.
 
 ### Backend Types
 
@@ -284,6 +284,8 @@ The Workbench is a full Workspace Tab in Zotero, containing 8 Surfaces:
 | **Reader** | Topic deep reader: Overview / Taxonomy / Claims / Compare / Future Directions / Coverage / References / Report |
 
 The Workbench includes built-in **WebDAV sync**, which can synchronize structured data such as tag vocabularies, topic synthesis, and concept knowledge bases to a remote server via the WebDAV protocol, enabling lightweight cross-device sync and backup.
+
+Library maintenance such as reference refresh, graph/index rebuilds, and WebDAV synchronization returns a durable Public Maintenance Operation. The sidecar owns its admission, execution, cancel/retry/continue controls, progress, and terminal receipt. After a restart, pending work requires explicit continuation and work that may already have crossed an external-effect boundary is reported as failed rather than replayed automatically.
 
 <table>
 <tr>
@@ -565,7 +567,7 @@ For more architecture details, see [Documentation Site: Custom Workflows](https:
 
 | Limitation | Description | Plan |
 |------------|-------------|------|
-| **Synthesis heavy computation blocks UI** | Operations like refreshing the index, rebuilding the Citation Graph, and Advance Matching are computationally intensive; under Zotero's single host process architecture, they cause brief UI freezes. Please be patient during execution | Planned to be resolved in a future refactor |
+| **Native Synthesis retirement acceptance is not final** | Rust is the only production application, persistence, canonical-store, and compute owner. The plugin legacy owner and the external Node service/worker stack have been removed from the development source tree. Source-local contract, boundary, TypeScript, Rust, packaging, and representative process gates remain mandatory; a source-fresh seven-platform bundle/XPI inventory and Zotero 7/9 real-machine acceptance are still separate release evidence. | Complete `complete-synthesis-r9-stage1-acceptance` before treating the retirement lineage as release-ready |
 | **WebDAV sync not fully tested** | The auto-sync feature has not been thoroughly tested; if using it, stick to manual sync as much as possible | Will be improved in a future release |
 | **Large library performance** | Performance has not been sufficiently tested on large-scale libraries | To be addressed in future updates |
 
@@ -590,21 +592,23 @@ For more architecture details, see [Documentation Site: Custom Workflows](https:
 ```bash
 npm install          # Install dependencies
 npm start            # Start dev server
-npm test             # Run lite tests
-npm run test:full    # Run full tests
+npm test             # Run Node tests
+npm run test:full    # Zotero full incl. E2E
 npm run build        # Production build
 ```
+
+`package.json`'s `scriptComments` describe each script group. Maintainer entry points come first, followed by agent/internal entry points, in the same order as `scripts`.
 
 ### Documentation Index
 
 | Document | Description |
 |----------|-------------|
-| [Architecture Flow](doc/architecture-flow.md) | Execution pipeline overview (with Mermaid flowchart) |
-| [Development Guide](doc/dev_guide.md) | Core components, configuration model, execution chain |
-| [Workflow Components](doc/components/workflows.md) | Manifest schema, hooks, input filtering, execution semantics |
-| [Provider Components](doc/components/providers.md) | Provider contract system, request types |
-| [Testing Strategy](doc/testing-framework.md) | Dual runtime environments, lite/full modes, CI gates |
-| [Synthesis Layer](doc/synthesis-layer/README.md) | Internal design of knowledge graph, citation graph, and concept knowledge base |
+| [Architecture Flow](docs/architecture-flow.md) | Execution pipeline overview (with Mermaid flowchart) |
+| [Development Guide](docs/dev_guide.md) | Core components, configuration model, execution chain |
+| [Workflow Components](docs/components/workflows.md) | Manifest schema, hooks, input filtering, execution semantics |
+| [Provider Components](docs/components/providers.md) | Provider contract system, request types |
+| [Testing Strategy](docs/testing-framework.md) | Dual runtime environments, lite/full modes, CI gates |
+| [Synthesis Layer](docs/synthesis-layer/README.md) | Internal design of knowledge graph, citation graph, and concept knowledge base |
 
 </details>
 

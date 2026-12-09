@@ -1,17 +1,24 @@
 import { upsertLiteratureDigestGeneratedNotes } from "../../lib/literatureDigestNotes.mjs";
 import { applyLiteratureDigestSidecar } from "../../lib/literatureDigestSidecar.mjs";
 import { extractRepresentativeImageLocator } from "../../lib/representativeImage.mjs";
-import { parseGeneratedNoteKind } from "../../lib/referencesNote.mjs";
-import { filterReferencesForDigestApply } from "../../lib/referenceQualityGate.mjs";
 import {
   appendSkillDiagnosticsToResult,
   collectSkillOutputDiagnostics,
 } from "../../lib/resultOutput.mjs";
 import {
   measureWorkflowTestSpan,
+  portableItemRef,
   requireHostApi,
+  resolveAttachmentPath,
   withPackageRuntimeScope,
 } from "../../lib/runtime.mjs";
+import { collectStatusTransitionDiagnostics } from "../../lib/statusTransition.mjs";
+import { filterReferencesForDigestApply } from "../../lib/referenceQualityGate.mjs";
+import {
+  parseImportedReferencesArtifact,
+  parseImportedCitationArtifact,
+  parseImportedScoreArtifact,
+} from "../../lib/importSchemas.mjs";
 
 function normalizePathForCompare(targetPath) {
   const text = String(targetPath || "").trim();
@@ -93,9 +100,17 @@ function getResultArtifactPath(result, key) {
 }
 
 function resolveWorkflowParameter(args) {
+  const requestSteps = Array.isArray(args?.request?.steps)
+    ? args.request.steps
+    : [];
+  const nestedRequestSteps = Array.isArray(args?.request?.request?.json?.steps)
+    ? args.request.request.json.steps
+    : [];
   const candidates = [
     args?.request?.parameter,
+    requestSteps.find((step) => step?.id === "digest")?.parameter,
     args?.request?.request?.json?.parameter,
+    nestedRequestSteps.find((step) => step?.id === "digest")?.parameter,
     args?.runResult?.resultJson?.parameter,
   ];
   for (const candidate of candidates) {
@@ -111,16 +126,9 @@ function resolveWorkflowParameter(args) {
 }
 
 function findGeneratedNote(notes, targetKind) {
-  for (const note of Array.isArray(notes) ? notes : []) {
-    try {
-      if (parseGeneratedNoteKind(note?.getNote?.() || "") === targetKind) {
-        return note;
-      }
-    } catch {
-      // ignore malformed note objects and continue
-    }
-  }
-  return null;
+  return (Array.isArray(notes) ? notes : []).find(
+    (note) => note.kind === "managed" && note.noteKind === targetKind,
+  ) || null;
 }
 
 function findReferencesNote(notes) {
@@ -133,6 +141,10 @@ function findDigestNote(notes) {
 
 function findCitationAnalysisNote(notes) {
   return findGeneratedNote(notes, "citation-analysis");
+}
+
+function findLiteratureScoreNote(notes) {
+  return findGeneratedNote(notes, "literature-score");
 }
 
 const LITERATURE_MATCHING_METADATA_SCHEMA = "literature_matching_metadata.v1";
@@ -269,9 +281,6 @@ function appendRepresentativeImageApplyLog(args) {
     const failed = requested && status !== "embedded" && status !== "none";
     appendRuntimeLog({
       level: failed ? "warn" : "info",
-      scope: "job",
-      workflowId: "literature-analysis",
-      component: "literature-analysis-apply",
       operation: "representative-image",
       stage: `representative-image-${status || "unknown"}`,
       message:
@@ -284,7 +293,7 @@ function appendRepresentativeImageApplyLog(args) {
         reason,
         warning,
         locator: args.locator || null,
-        sourceAttachmentPaths: args.sourceAttachmentPaths || [],
+        sourceAttachmentRefs: args.sourceAttachmentRefs || [],
         digestNoteId: args.digestNote?.id || null,
         digestNoteKey: String(args.digestNote?.key || "").trim(),
         attachmentKey: String(args.result?.attachmentKey || "").trim(),
@@ -328,109 +337,31 @@ async function readArtifactText(args) {
   });
 }
 
-function collectSourceAttachmentPathsFromRequest(request) {
+function collectSourceAttachmentRefsFromRequest(request) {
   if (!request || typeof request !== "object") {
     return [];
   }
-
-  const typed = request;
-  const fromSource = Array.isArray(typed.sourceAttachmentPaths)
-    ? typed.sourceAttachmentPaths
+  const refs = Array.isArray(request.sourceAttachmentRefs)
+    ? request.sourceAttachmentRefs
     : [];
-  const fromUploadFiles = Array.isArray(typed.upload_files)
-    ? typed.upload_files.map((entry) => entry?.path)
-    : [];
-  const fromNestedUploadFiles = Array.isArray(
-    typed?.request?.json?.upload_files,
-  )
-    ? typed.request.json.upload_files.map((entry) => entry?.path)
-    : [];
-
-  return Array.from(
-    new Set(
-      [...fromSource, ...fromUploadFiles, ...fromNestedUploadFiles]
-        .map((entry) => String(entry || "").trim())
-        .filter(Boolean),
-    ),
-  );
+  const seen = new Set();
+  return refs.reduce((result, value) => {
+    try {
+      const ref = portableItemRef(value);
+      const identity = `${ref.libraryId}:${ref.key}`;
+      if (!seen.has(identity)) {
+        seen.add(identity);
+        result.push(ref);
+      }
+    } catch {
+      // Ignore malformed refs; the final source adapter reports no source.
+    }
+    return result;
+  }, []);
 }
 
-async function resolveSourceAttachmentItemKey({
-  parentItem,
-  request,
-  runtime,
-}) {
-  if (!parentItem) {
-    return "";
-  }
-
-  const sourcePaths = collectSourceAttachmentPathsFromRequest(request);
-  if (sourcePaths.length === 0) {
-    return "";
-  }
-
-  const sourcePathSet = new Set(
-    sourcePaths.map(normalizePathForCompare).filter(Boolean),
-  );
-  const sourcePathInsensitiveSet = new Set(
-    Array.from(sourcePathSet).map((entry) => entry.toLowerCase()),
-  );
-  const sourceBasenames = new Set(
-    sourcePaths.map(getBaseNameFromPath).filter(Boolean),
-  );
-
-  const basenameMatchKeys = new Set();
-  const attachmentRefs = parentItem.getAttachments?.() || [];
-  for (const attachmentRef of attachmentRefs) {
-    let attachment = null;
-    try {
-      attachment = runtime.helpers.resolveItemRef(attachmentRef);
-    } catch {
-      attachment = null;
-    }
-    if (!attachment) {
-      continue;
-    }
-
-    const attachmentKey = String(attachment.key || "").trim();
-    if (!attachmentKey) {
-      continue;
-    }
-
-    let attachmentPath = "";
-    try {
-      attachmentPath = String(
-        (await attachment.getFilePathAsync?.()) || "",
-      ).trim();
-    } catch {
-      attachmentPath = "";
-    }
-
-    if (!attachmentPath) {
-      attachmentPath = String(attachment.getField?.("path") || "").trim();
-    }
-
-    const normalizedAttachmentPath = normalizePathForCompare(attachmentPath);
-    if (
-      normalizedAttachmentPath &&
-      (sourcePathSet.has(normalizedAttachmentPath) ||
-        sourcePathInsensitiveSet.has(normalizedAttachmentPath.toLowerCase()))
-    ) {
-      return attachmentKey;
-    }
-
-    const attachmentBasename =
-      getBaseNameFromPath(attachmentPath) ||
-      getBaseNameFromPath(String(attachment.getField?.("title") || ""));
-    if (attachmentBasename && sourceBasenames.has(attachmentBasename)) {
-      basenameMatchKeys.add(attachmentKey);
-    }
-  }
-
-  if (basenameMatchKeys.size === 1) {
-    return Array.from(basenameMatchKeys)[0];
-  }
-  return "";
+function resolveSourceAttachmentItemKey(request) {
+  return collectSourceAttachmentRefsFromRequest(request)[0]?.key || "";
 }
 
 async function applyResultImpl({
@@ -441,17 +372,92 @@ async function applyResultImpl({
   runResult,
   runtime,
 }) {
-  const parentItem = runtime.helpers.resolveItemRef(parent);
-  const workflowParameter = resolveWorkflowParameter({ request, runResult });
   const result = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:readResultJson",
     {},
     () => readResultJson({ resultContext, bundleReader }),
   );
   const skillOutputDiagnostics = collectSkillOutputDiagnostics(result);
-  const sourceAttachmentPaths =
-    collectSourceAttachmentPathsFromRequest(request);
+  const skillError = skillOutputDiagnostics.skill_diagnostics?.error;
+  const code = typeof skillError?.code === "string" ? skillError.code.trim() : "";
+  const message =
+    typeof skillError?.message === "string" ? skillError.message.trim() : "";
+  if (code && message) {
+    throw Object.assign(new Error(`[${code}] ${message}`), { code });
+  }
+
+  const parentItem = (
+    await requireHostApi(runtime).library.getItemDetail(portableItemRef(parent))
+  ).item;
+  const workflowParameter = resolveWorkflowParameter({ request, runResult });
+  const scoreOnly = workflowParameter.score_only === true;
+  const sourceAttachmentRefs = collectSourceAttachmentRefsFromRequest(request);
+  if (sourceAttachmentRefs.length === 0) {
+    throw new Error(
+      "literature-analysis applyResult requires one source attachment ref",
+    );
+  }
+  const sourceAttachmentPaths = await Promise.all(
+    sourceAttachmentRefs.map((ref) => resolveAttachmentPath(ref, runtime)),
+  );
   const representativeImageLocator = extractRepresentativeImageLocator(result);
+
+  const literatureScoreResolved = await measureWorkflowTestSpan(
+    "executeApplyResult:literatureDigest:readLiteratureScoreArtifact",
+    {},
+    () =>
+      readArtifactText({
+        resultContext,
+        bundleReader,
+        fieldName: "literature_score_path",
+        rawPath: getResultArtifactPath(result, "literature_score_path"),
+        fallbackPath: "artifacts/literature_score.json",
+      }),
+  );
+  const literatureScorePayload = parseImportedScoreArtifact(
+    JSON.parse(literatureScoreResolved.text),
+  );
+
+  if (scoreOnly) {
+    const applied = await upsertLiteratureDigestGeneratedNotes({
+      runtime,
+      parentItem,
+      literatureScore: { payload: literatureScorePayload },
+    });
+    const statusWarnings = [];
+    let statusTransition;
+    try {
+      const transition = requireHostApi(runtime)?.statusTags?.transition;
+      if (typeof transition !== "function") {
+        throw new Error("literature-analysis statusTags API is unavailable");
+      }
+      statusTransition = await transition({
+        item: parentItem,
+        remove: ["need-analysis"],
+      });
+      statusWarnings.push(
+        ...collectStatusTransitionDiagnostics(
+          statusTransition,
+          "literature_analysis_status_transition_failed",
+        ),
+      );
+    } catch (error) {
+      statusWarnings.push({
+        code: "literature_analysis_status_transition_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return appendSkillDiagnosticsToResult(
+      {
+        ...applied,
+        mode: "score-only",
+        partial: statusWarnings.length > 0,
+        status_transition: statusTransition,
+        status_warnings: statusWarnings,
+      },
+      skillOutputDiagnostics,
+    );
+  }
 
   const digestResolved = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:readDigestArtifact",
@@ -501,44 +507,48 @@ async function applyResultImpl({
   );
 
   const referencesPayload = await measureWorkflowTestSpan(
-    "executeApplyResult:literatureDigest:normalizeReferencesPayload",
+    "executeApplyResult:literatureDigest:validateReferencesArtifact",
     {},
     async () => {
-      const normalizedReferences = runtime.helpers.normalizeReferencesPayload(
+      const parsed = parseImportedReferencesArtifact(
         JSON.parse(referencesResolved.text),
       );
-      const referenceQuality =
-        filterReferencesForDigestApply(normalizedReferences);
+      const quality = filterReferencesForDigestApply(parsed.references);
       return {
         payload: {
-          version: 1,
-          entry: referencesResolved.entryPath,
-          format: "json",
-          references: referenceQuality.accepted,
+          ...parsed,
+          references: quality.accepted,
         },
-        quality: referenceQuality.summary,
+        quality: quality.summary,
+        rejectedSourceReferenceIds: new Set(
+          quality.rejected.map((entry) => parsed.references[entry.index].sourceReferenceId),
+        ),
       };
     },
   );
   const citationPayload = await measureWorkflowTestSpan(
-    "executeApplyResult:literatureDigest:normalizeCitationPayload",
+    "executeApplyResult:literatureDigest:validateCitationArtifact",
     {},
-    async () => ({
-      version: 1,
-      entry: citationAnalysisResolved.entryPath,
-      format: "json",
-      citation_analysis: JSON.parse(citationAnalysisResolved.text) || {},
-    }),
+    async () => {
+      const parsed = parseImportedCitationArtifact(JSON.parse(citationAnalysisResolved.text));
+      const rejected = referencesPayload.rejectedSourceReferenceIds;
+      if (!rejected.size) return parsed;
+      return {
+        ...parsed,
+        items: parsed.items.filter((entry) => !rejected.has(entry.sourceReferenceId)),
+        timeline: Object.fromEntries(
+          Object.entries(parsed.timeline).map(([bucket, value]) => [bucket, {
+            ...value,
+            sourceReferenceIds: value.sourceReferenceIds.filter((id) => !rejected.has(id)),
+          }]),
+        ),
+      };
+    },
   );
   const sourceAttachmentItemKey = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:resolveSourceAttachment",
     {},
-    () =>
-      resolveSourceAttachmentItemKey({
-        parentItem,
-        request,
-        runtime,
-      }),
+    () => resolveSourceAttachmentItemKey(request),
   );
 
   const applied = await measureWorkflowTestSpan(
@@ -550,9 +560,6 @@ async function applyResultImpl({
         parentItem,
         digest: {
           payload: {
-            version: 1,
-            entry: digestResolved.entryPath,
-            format: "markdown",
             content: digestResolved.text,
           },
           literatureMatchingMetadata:
@@ -573,11 +580,15 @@ async function applyResultImpl({
         citationAnalysis: {
           payload: citationPayload,
         },
+        literatureScore: {
+          payload: literatureScorePayload,
+        },
       }),
   );
   const digestNote = findDigestNote(applied?.notes);
   const referencesNote = findReferencesNote(applied?.notes);
   const citationAnalysisNote = findCitationAnalysisNote(applied?.notes);
+  const literatureScoreNote = findLiteratureScoreNote(applied?.notes);
   const sidecarApply = await measureWorkflowTestSpan(
     "executeApplyResult:literatureDigest:applySidecar",
     {},
@@ -588,12 +599,14 @@ async function applyResultImpl({
         digestNote,
         referencesNote,
         citationAnalysisNote,
+        literatureScoreNote,
         digestText: digestResolved.text,
         digestEntryPath: digestResolved.entryPath,
         referencesEntryPath: referencesResolved.entryPath,
         citationAnalysisEntryPath: citationAnalysisResolved.entryPath,
         referencesPayload: referencesPayload.payload,
-        citationAnalysisPayload: citationPayload,
+        citationAnalysisPayload: citationAnalysisNote?.payload,
+        literatureScorePayload,
         literatureMatchingMetadata: literatureMatchingMetadataResolved.payload,
       }),
   );
@@ -604,7 +617,7 @@ async function applyResultImpl({
     runtime,
     locator: representativeImageLocator,
     result: representativeImage,
-    sourceAttachmentPaths,
+    sourceAttachmentRefs,
     digestNote,
   });
   const appliedWithRepresentativeImage = {
@@ -624,10 +637,10 @@ async function applyResultImpl({
       remove: ["need-analysis"],
     });
     statusWarnings.push(
-      ...(statusTransition?.warnings || []).map((warning) => ({
-        code: "literature_analysis_status_transition_failed",
-        ...warning,
-      })),
+      ...collectStatusTransitionDiagnostics(
+        statusTransition,
+        "literature_analysis_status_transition_failed",
+      ),
     );
   } catch (error) {
     statusWarnings.push({

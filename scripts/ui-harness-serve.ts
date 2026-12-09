@@ -9,18 +9,35 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  rebuildSynthesisRetrievalExplorerRequest,
+  SynthesisClientError,
+  type SynthesisClient,
+  type SynthesisRetrievalExplorerRequest,
+  type SynthesisRetrievalExplorerResult,
+} from "../packages/synthesis-contracts/src/index";
+import {
   applySynthesisUiAction,
   buildSynthesisUiSnapshot,
   createDefaultSynthesisUiState,
   mergeSynthesisUiSnapshotInput,
+  resolveSynthesisIndexPage,
+  synthesisWorkbenchReadSurface,
   type SynthesisUiActionOperation,
   type SynthesisUiSnapshotInput,
   type SynthesisUiState,
-  type SynthesisWorkbenchSurfaceName,
 } from "../src/modules/synthesis/uiModel";
 import { parseHarnessEnv } from "../src/modules/harness/env";
-import { createSynthesisReadonlyService } from "../src/modules/harness/synthesisReadonlyService";
+import { readHarnessIndexPage } from "../src/modules/harness/synthesisReadonlyIndex";
+import { unavailableReadonlyDigest } from "../src/modules/harness/synthesisReadonlyTopic";
+import type { SynthesisWorkbenchRetrievalSnapshot } from "../src/shared/synthesisWorkbenchWireContract";
+import { isTransientStorageBusyError } from "../src/modules/guardedSqlite";
+import { createSynthesisReadonlyClient } from "../src/modules/harness/synthesisReadonlyClient";
 import { buildHarnessSynthesisI18nEnvelope } from "../src/modules/harness/synthesisWorkbenchI18nEnvelope";
+import {
+  toSynthesisUiSnapshotInput,
+  toSynthesisWorkbenchPaperDigestReadRequest,
+  toSynthesisWorkbenchReadState,
+} from "../src/modules/synthesisClient/workbenchUiAdapter";
 import {
   installReadonlyZoteroPrefs,
   readZoteroPrefsStore,
@@ -46,9 +63,12 @@ type SynthesisRuntime = {
   state: SynthesisUiState;
   input: SynthesisUiSnapshotInput;
   warnings: SynthesisUiActionOperation[];
-  service?: Awaited<
-    ReturnType<typeof createSynthesisReadonlyService>
-  >["service"];
+};
+
+type HarnessResult = {
+  messages: HarnessMessage[];
+  actionLog: Record<string, unknown>[];
+  continuation?: number;
 };
 
 const diagnostics: string[] = [];
@@ -58,15 +78,20 @@ let dashboardModel: Awaited<
     typeof import("../src/modules/harness/dashboardReadonlyModel").createDashboardReadonlyModel
   >
 > | null = null;
-let assistantModel: Awaited<
+let assistantSession: Awaited<
   ReturnType<
-    typeof import("../src/modules/harness/assistantReadonlyModel").createAssistantReadonlyModel
+    typeof import("../src/modules/harness/assistantReadonlyPublication").createAssistantReadonlyPublicationSession
   >
 > | null = null;
-let synthesisRuntime: SynthesisRuntime | null = null;
+let synthesisSession: ReturnType<typeof createHarnessSynthesisSession> | null =
+  null;
 let closeSynthesis: (() => void) | undefined;
 let workspaceBundle: string | null = null;
 let synthesisBundle: string | null = null;
+let dashboardBundle: string | null = null;
+let assistantWorkspaceBundle: string | null = null;
+let acpChildBundle: string | null = null;
+let prototypeWorkspaceBundle: string | null = null;
 let bundleBuildError = "";
 let liveReloadSeq = 0;
 let liveReloadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,7 +221,10 @@ async function exists(filePath: string) {
   }
 }
 
-async function buildBrowserBundle(entryPoint: string) {
+async function buildBrowserBundle(
+  entryPoint: string,
+  options?: { jsx?: "automatic"; jsxImportSource?: string; target?: string[] },
+) {
   const esbuild = await import("esbuild");
   const result = await esbuild.build({
     entryPoints: [path.join(root, entryPoint)],
@@ -204,7 +232,9 @@ async function buildBrowserBundle(entryPoint: string) {
     write: false,
     format: "iife",
     platform: "browser",
-    target: ["es2022"],
+    target: options?.target || ["es2022"],
+    jsx: options?.jsx,
+    jsxImportSource: options?.jsxImportSource,
     logLevel: "silent",
   });
   return result.outputFiles[0].text;
@@ -225,14 +255,40 @@ function broadcastLiveReload(event: string, payload: Record<string, unknown>) {
   }
 }
 
-async function rebuildHarnessBundles(reason: string) {
+export async function rebuildHarnessBundles(reason: string) {
   try {
-    const [nextWorkspaceBundle, nextSynthesisBundle] = await Promise.all([
+    const sidebarOptions = {
+      jsx: "automatic" as const,
+      jsxImportSource: "preact",
+      target: ["firefox115"],
+    };
+    const [
+      nextWorkspaceBundle,
+      nextSynthesisBundle,
+      nextDashboardBundle,
+      nextAssistantWorkspaceBundle,
+      nextAcpChildBundle,
+      nextPrototypeWorkspaceBundle,
+    ] = await Promise.all([
       buildBrowserBundle("src/workspaceApp.ts"),
-      buildBrowserBundle("src/synthesisWorkbenchApp.ts"),
+      buildBrowserBundle("src/synthesisWorkbenchApp.ts", sidebarOptions),
+      buildBrowserBundle("src/dashboard/dashboardApp.ts", sidebarOptions),
+      buildBrowserBundle(
+        "src/sidebar/assistantWorkspaceApp.js",
+        sidebarOptions,
+      ),
+      buildBrowserBundle("src/sidebar/acpChildApp.js", sidebarOptions),
+      buildBrowserBundle(
+        "src/sidebar/prototypeWorkspaceApp.js",
+        sidebarOptions,
+      ),
     ]);
     workspaceBundle = nextWorkspaceBundle;
     synthesisBundle = nextSynthesisBundle;
+    dashboardBundle = nextDashboardBundle;
+    assistantWorkspaceBundle = nextAssistantWorkspaceBundle;
+    acpChildBundle = nextAcpChildBundle;
+    prototypeWorkspaceBundle = nextPrototypeWorkspaceBundle;
     bundleBuildError = "";
     console.log(`[harness] rebuilt browser bundles (${reason})`);
     return true;
@@ -392,122 +448,312 @@ function decorateSynthesisHarnessResult<
   };
 }
 
-function surfaceForTab(tab: string): SynthesisWorkbenchSurfaceName {
-  if (tab === "overview") return "home";
-  if (tab === "artifacts") return "topics";
-  if (tab === "registry") return "index";
-  if (tab === "reviews") return "review";
-  return tab as SynthesisWorkbenchSurfaceName;
-}
+type ReadonlyRetrieval = {
+  readState():
+    | Promise<SynthesisWorkbenchRetrievalSnapshot>
+    | SynthesisWorkbenchRetrievalSnapshot;
+  explore(
+    request: SynthesisRetrievalExplorerRequest,
+  ):
+    | Promise<SynthesisRetrievalExplorerResult>
+    | SynthesisRetrievalExplorerResult;
+};
 
-async function refreshSynthesisInput(
-  runtime: SynthesisRuntime,
-  surface: SynthesisWorkbenchSurfaceName,
+export function createHarnessSynthesisSession(
+  client: SynthesisClient,
+  retrieval?: ReadonlyRetrieval,
 ) {
-  if (!runtime.service) return;
-  const input = await runtime.service.getSynthesisWorkbenchSurfaceInput(
-    surface,
-    runtime.state,
-  );
-  runtime.input = mergeSynthesisUiSnapshotInput(runtime.input, input);
-}
+  const runtime: SynthesisRuntime = {
+    state: createDefaultSynthesisUiState(),
+    input: buildDefaultSnapshotInput(),
+    warnings: [],
+  };
+  let generation = 0;
+  let pageIndex = 0;
+  let indexQuery = "";
+  let indexTotal: number | null = null;
+  let cachedIndex: SynthesisUiSnapshotInput | undefined;
+  let pageRead: ReturnType<typeof readHarnessIndexPage> | undefined;
 
-async function handleSynthesisAction(
-  action: string,
-  payload: Record<string, unknown>,
-) {
-  const runtime = synthesisRuntime;
-  if (!runtime?.service) {
-    return {
-      messages: [
-        {
-          type: "synthesis:surface-error",
-          payload: {
-            surface: "home",
-            message:
-              diagnostics.join("\n") ||
-              "Synthesis readonly service unavailable.",
-          },
-        },
-      ],
-      actionLog: [],
-    };
-  }
-  const messages: HarnessMessage[] = [];
-  const result = applySynthesisUiAction(runtime.state, { action, payload });
-  runtime.state = result.state;
-  let surface = surfaceForTab(runtime.state.selectedTab);
+  const chrome = (): HarnessMessage => ({
+    type: "synthesis:chrome",
+    payload: snapshot(runtime),
+  });
+  const empty = (): HarnessResult => ({ messages: [], actionLog: [] });
 
-  if (action === "ready") {
-    const chrome = await runtime.service.getSynthesisWorkbenchChromeInput(
-      runtime.state,
-    );
-    runtime.input = mergeSynthesisUiSnapshotInput(runtime.input, chrome);
-    await refreshSynthesisInput(runtime, surface);
-    messages.push({ type: "synthesis:init", payload: snapshot(runtime) });
-    messages.push({ type: "synthesis:chrome", payload: snapshot(runtime) });
-    messages.push({
-      type: "synthesis:surface",
-      payload: { surface, snapshot: snapshot(runtime) },
-    });
-    return { messages, actionLog: [] };
-  }
-
-  const logEntries: Record<string, unknown>[] = [];
-  if (result.hostCommand) {
-    const command = result.hostCommand.command;
-    const args = result.hostCommand.args;
-    if (command === "openTopicArtifact") {
-      const topicId = String(args.topicId || args.id || "").trim();
-      if (topicId) {
-        const detail = await runtime.service.readTopicDetail({ topicId });
-        const reader = applySynthesisUiAction(runtime.state, {
+  async function dispatch(
+    action: string,
+    payload: Record<string, unknown>,
+  ): Promise<HarnessResult> {
+    const id = ++generation;
+    pageRead = undefined;
+    const result = applySynthesisUiAction(runtime.state, { action, payload });
+    runtime.state = result.state;
+    const reply = empty();
+    if (action === "ready") {
+      const projection = await client.workbench.readChrome({
+        state: toSynthesisWorkbenchReadState(runtime.state),
+      });
+      if (id !== generation) return reply;
+      runtime.input = mergeSynthesisUiSnapshotInput(
+        runtime.input,
+        toSynthesisUiSnapshotInput(projection),
+      );
+      reply.messages.push({
+        type: "synthesis:init",
+        payload: snapshot(runtime),
+      });
+    }
+    if (result.hostCommand) {
+      const { command, args } = result.hostCommand;
+      if (command === "openTopicArtifact") {
+        runtime.state = applySynthesisUiAction(runtime.state, {
           action: "showArtifactReader",
-          payload: { topicId },
+          payload: { ...args, topicId: args.topicId || args.id },
+        }).state;
+      } else if (command === "resolveTopicPaperDigest") {
+        let digest;
+        try {
+          digest = await client.workbench.readPaperDigest(
+            await toSynthesisWorkbenchPaperDigestReadRequest(args),
+          );
+        } catch (error) {
+          const paperRef = args.paper_ref ?? args.paperRef;
+          if (
+            !(error instanceof SynthesisClientError) ||
+            typeof paperRef !== "string" ||
+            !paperRef.trim()
+          )
+            throw error;
+          digest = unavailableReadonlyDigest(paperRef, error.code);
+        }
+        if (id === generation)
+          reply.messages.push({ type: "synthesis:digest", payload: digest });
+        return reply;
+      } else if (
+        command === "retrievalBrowseIndex" ||
+        command === "retrievalReadFragments" ||
+        command === "retrievalSemanticSearch"
+      ) {
+        if (runtime.state.selectedTab !== "retrieval") return reply;
+        const { requestId, ...input } = args;
+        if (
+          typeof requestId !== "number" ||
+          !Number.isSafeInteger(requestId) ||
+          requestId < 1
+        )
+          return reply;
+        const operation =
+          command === "retrievalBrowseIndex"
+            ? "browse"
+            : command === "retrievalReadFragments"
+              ? "fragments"
+              : "search";
+        const owner = JSON.stringify(input);
+        const explorer = (runtime.input.retrievalExplorer ??= {});
+        const previous =
+          explorer[operation]?.owner === owner
+            ? explorer[operation]?.result
+            : undefined;
+        try {
+          if (!retrieval || operation === "search")
+            throw new Error("vector_unavailable");
+          const result = await retrieval.explore(
+            rebuildSynthesisRetrievalExplorerRequest({ ...input, operation }),
+          );
+          if (id === generation)
+            explorer[operation] = { owner, requestId, status: "ready", result };
+        } catch (error) {
+          if (id === generation)
+            explorer[operation] = {
+              owner,
+              requestId,
+              status: "error",
+              result: previous,
+              error:
+                error instanceof SynthesisClientError
+                  ? String(error.details?.reason ?? error.code)
+                  : "vector_unavailable",
+            };
+        }
+        if (id === generation) reply.messages.push(chrome());
+        return reply;
+      } else {
+        const entry = logAction(
+          "synthesis",
+          command,
+          command === "retrievalSaveSettings" ||
+            command === "retrievalTestConnection"
+            ? {}
+            : args,
+          readonlyReasonForAction(command),
+        );
+        reply.actionLog.push(entry);
+        runtime.warnings.unshift({
+          key: entry.id,
+          command,
+          status: "failed",
+          label: command,
+          completed_at: entry.ts,
+          message: entry.message,
         });
-        runtime.state = reader.state;
-        surface = "reader";
-        await refreshSynthesisInput(runtime, "concepts").catch(() => undefined);
-        await refreshSynthesisInput(runtime, surface);
-        messages.push({
+        runtime.warnings.splice(8);
+      }
+    }
+    const surface = synthesisWorkbenchReadSurface(runtime.state.selectedTab);
+    if (
+      retrieval &&
+      (surface === null || surface === "home") &&
+      (action === "ready" || action === "refresh" || action === "selectTab")
+    ) {
+      const state = await retrieval.readState();
+      if (id !== generation) return empty();
+      runtime.input.retrieval = state;
+    }
+    if (
+      surface === "index" &&
+      runtime.state.registry.activeIndexTool === "none"
+    ) {
+      const { scope, search, artifactCoverage, bindingStatus } =
+        toSynthesisWorkbenchReadState(runtime.state).registry;
+      const key = JSON.stringify([
+        scope,
+        search,
+        artifactCoverage,
+        bindingStatus,
+      ]);
+      if (key !== indexQuery || action === "refresh") {
+        pageIndex = 0;
+        indexQuery = key;
+        indexTotal = null;
+        cachedIndex = undefined;
+      }
+      const window = runtime.input.registry?.window;
+      let target = pageIndex;
+      if (action === "navigateIndexWindow") {
+        if (!window || window.status !== "ready") return reply;
+        target = resolveSynthesisIndexPage(
+          pageIndex,
+          window.hasNext,
+          indexTotal,
+          payload,
+        );
+      }
+      const pageState =
+        target === pageIndex
+          ? runtime.state
+          : {
+              ...runtime.state,
+              registry: { ...runtime.state.registry, expandedSourceRefs: [] },
+            };
+      pageRead = readHarnessIndexPage(
+        client,
+        pageState,
+        target,
+        indexTotal,
+        () => id === generation,
+        cachedIndex?.registry?.window?.number === target + 1
+          ? cachedIndex
+          : undefined,
+      );
+    }
+    reply.messages.push(chrome());
+    if (surface) reply.continuation = id;
+    return reply;
+  }
+
+  async function readSurface(id: number): Promise<HarnessResult> {
+    const reply = empty();
+    const surface = synthesisWorkbenchReadSurface(runtime.state.selectedTab);
+    if (!surface || id !== generation) return reply;
+    const request = {
+      requestId: id,
+      surface,
+      selectedTabAtRequest: runtime.state.selectedTab,
+      refreshFromService: true,
+      libraryReadModelRevision: 0,
+      startedAt: nowIso(),
+    };
+    try {
+      let input: SynthesisUiSnapshotInput;
+      let detail;
+      if (surface === "index" && pageRead) {
+        const step = await pageRead.next();
+        if (id !== generation || step.done) return reply;
+        input = step.value;
+        const window = step.value.registry.window;
+        if (window.number !== pageIndex + 1)
+          runtime.state.registry.expandedSourceRefs = [];
+        pageIndex = window.number - 1;
+        indexTotal = window.total;
+        if (window.status === "loading" || window.queryStatus === "loading")
+          reply.continuation = id;
+        else cachedIndex = input;
+      } else if (surface === "reader") {
+        const reader = await client.workbench.readSurface({
+          surface: "reader",
+          state: toSynthesisWorkbenchReadState(runtime.state),
+        });
+        detail = reader.reader;
+        input = toSynthesisUiSnapshotInput(reader);
+      } else {
+        const response = await client.workbench.readSurface({
+          surface,
+          state: toSynthesisWorkbenchReadState(runtime.state),
+        });
+        input = toSynthesisUiSnapshotInput(response);
+      }
+      if (surface === "reader") {
+        const concepts = await client.workbench
+          .readSurface({
+            surface: "concepts",
+            state: toSynthesisWorkbenchReadState(runtime.state),
+          })
+          .catch(() => undefined);
+        if (concepts)
+          input = mergeSynthesisUiSnapshotInput(
+            input,
+            toSynthesisUiSnapshotInput(concepts),
+          );
+      }
+      if (id !== generation) return empty();
+      runtime.input = mergeSynthesisUiSnapshotInput(runtime.input, input);
+      reply.messages.push({
+        type: "synthesis:surface",
+        payload: {
+          surface,
+          request,
+          requestId: id,
+          snapshot: snapshot(runtime),
+        },
+      });
+      if (detail)
+        reply.messages.push({
           type: "synthesis:topic-detail",
           payload: detail,
         });
-      }
-    } else if (command === "resolveTopicPaperDigest") {
-      messages.push({
-        type: "synthesis:digest",
-        payload: await runtime.service.resolveTopicPaperDigest(args),
+    } catch (error) {
+      if (id !== generation) return empty();
+      reply.messages.push({
+        type: "synthesis:surface-error",
+        payload: {
+          surface,
+          request,
+          requestId: id,
+          transient: isTransientStorageBusyError(error),
+          code: isTransientStorageBusyError(error)
+            ? "storage_busy"
+            : "surface_refresh_failed",
+          message: error instanceof Error ? error.message : String(error),
+        },
       });
-    } else {
-      const entry = logAction(
-        "synthesis",
-        command,
-        args,
-        readonlyReasonForAction(command),
-      );
-      logEntries.push(entry);
-      runtime.warnings.unshift({
-        key: String(entry.id),
-        command,
-        status: "completed",
-        label: command,
-        completed_at: String(entry.ts),
-        message: "Readonly harness mocked this host command.",
-      });
-      runtime.warnings.splice(8);
     }
+    return reply;
   }
-
-  await refreshSynthesisInput(runtime, surface);
-  messages.push({
-    type: "synthesis:surface",
-    payload: { surface, snapshot: snapshot(runtime) },
-  });
-  return { messages, actionLog: logEntries };
+  return { runtime, dispatch, readSurface };
 }
 
-async function handleRequest(req: IncomingMessage, res: ServerResponse) {
+export async function handleRequest(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   try {
     if (url.pathname === "/" || url.pathname === "/content/harness/") {
@@ -521,6 +767,32 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (url.pathname === "/content/synthesis/app.bundle.js") {
       text(res, 200, synthesisBundle || "", "text/javascript; charset=utf-8");
+      return;
+    }
+    if (url.pathname === "/content/dashboard/app.js") {
+      text(res, 200, dashboardBundle || "", "text/javascript; charset=utf-8");
+      return;
+    }
+    if (url.pathname === "/content/sidebar/assistant-workspace.bundle.js") {
+      text(
+        res,
+        200,
+        assistantWorkspaceBundle || "",
+        "text/javascript; charset=utf-8",
+      );
+      return;
+    }
+    if (url.pathname === "/content/sidebar/acp-child.bundle.js") {
+      text(res, 200, acpChildBundle || "", "text/javascript; charset=utf-8");
+      return;
+    }
+    if (url.pathname === "/content/harness/prototype-workspace.bundle.js") {
+      text(
+        res,
+        200,
+        prototypeWorkspaceBundle || "",
+        "text/javascript; charset=utf-8",
+      );
       return;
     }
     if (url.pathname === "/api/harness/live") {
@@ -550,12 +822,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
               ? dashboardModel.diagnostics()
               : null,
           assistant:
-            assistantModel && "diagnostics" in assistantModel
-              ? assistantModel.diagnostics()
+            assistantSession && "diagnostics" in assistantSession
+              ? assistantSession.diagnostics()
               : null,
           synthesis: {
             canonicalRevisionProposals:
-              synthesisRuntime?.input.registry?.cleanupProposals?.filter(
+              synthesisSession?.runtime.input.registry?.cleanupProposals?.filter(
                 (proposal) =>
                   String(proposal.review_kind || proposal.kind || "") ===
                   "canonical_revision",
@@ -571,14 +843,40 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       });
       return;
     }
-    if (url.pathname === "/api/harness/assistant/snapshot") {
-      if (!assistantModel) {
+    if (url.pathname === "/api/harness/assistant/bootstrap") {
+      if (!assistantSession) {
         json(res, 503, {
-          error: diagnostics.join("\n") || "Assistant model unavailable.",
+          error: diagnostics.join("\n") || "Assistant session unavailable.",
         });
         return;
       }
-      json(res, 200, assistantModel.snapshot());
+      json(res, 200, await assistantSession.bootstrap());
+      return;
+    }
+    if (
+      req.method === "POST" &&
+      url.pathname === "/api/harness/assistant/message"
+    ) {
+      if (!assistantSession) {
+        json(res, 503, {
+          error: diagnostics.join("\n") || "Assistant session unavailable.",
+        });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const result = await assistantSession.handleMessage({
+        type: String(body.type || ""),
+        payload: body.payload ?? {},
+      });
+      const logEntry = result.mockAction
+        ? logAction(
+            "assistant",
+            result.mockAction.action,
+            result.mockAction.payload,
+            readonlyReasonForAction(result.mockAction.action),
+          )
+        : undefined;
+      json(res, 200, { publications: result.publications, logEntry });
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/harness/mock-action") {
@@ -605,20 +903,23 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       const body = await readJsonBody(req);
       const action = String(body.action || "");
-      const logEntry =
-        action === "select-tab" || action === "ready"
-          ? undefined
-          : logAction(
-              "dashboard",
-              action,
-              body.payload || {},
-              readonlyReasonForAction(action),
-            );
-      const snapshotPayload = await dashboardModel.handleAction(
+      const previous = dashboardModel.getLastBlockedAction();
+      const pendingSnapshot = dashboardModel.handleAction(
         action,
         body.payload || {},
+        localeFromRequest(req, body),
       );
-      json(res, 200, { snapshot: snapshotPayload, logEntry });
+      const blocked = dashboardModel.getLastBlockedAction();
+      const logEntry =
+        blocked && blocked !== previous
+          ? logAction(
+              "dashboard",
+              blocked.action,
+              blocked.payload,
+              blocked.readonlyReason || readonlyReasonForAction(action),
+            )
+          : undefined;
+      json(res, 200, { snapshot: await pendingSnapshot, logEntry });
       return;
     }
     if (
@@ -632,10 +933,27 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           ? (body as Record<string, unknown>)
           : {},
       );
-      const result = await handleSynthesisAction(
-        String(body.action || ""),
-        body.payload || {},
-      );
+      const result: HarnessResult = !synthesisSession
+        ? {
+            messages: [
+              {
+                type: "synthesis:surface-error",
+                payload: {
+                  surface: "home",
+                  message:
+                    diagnostics.join("\n") ||
+                    "Synthesis readonly client unavailable.",
+                },
+              },
+            ],
+            actionLog: [],
+          }
+        : body.continuation !== undefined
+          ? await synthesisSession.readSurface(body.continuation)
+          : await synthesisSession.dispatch(
+              String(body.action || ""),
+              body.payload || {},
+            );
       json(res, 200, decorateSynthesisHarnessResult(result, localeInput));
       return;
     }
@@ -699,8 +1017,8 @@ async function main() {
   if (pluginDbPath && (await exists(pluginDbPath))) {
     const { createDashboardReadonlyModel } =
       await import("../src/modules/harness/dashboardReadonlyModel");
-    const { createAssistantReadonlyModel } =
-      await import("../src/modules/harness/assistantReadonlyModel");
+    const { createAssistantReadonlyPublicationSession } =
+      await import("../src/modules/harness/assistantReadonlyPublication");
     const workflowsDir = String(
       (globalThis as any).Zotero?.Prefs?.get?.(
         "extensions.zotero.zotero-skills.workflowDir",
@@ -721,7 +1039,8 @@ async function main() {
       );
       return null;
     });
-    assistantModel = await createAssistantReadonlyModel(pluginDbPath, {
+    assistantSession = await createAssistantReadonlyPublicationSession({
+      pluginDbPath,
       workflowsDir,
       builtinWorkflowsDir: path.join(
         pluginRuntimeRoot,
@@ -730,7 +1049,7 @@ async function main() {
       ),
     }).catch((error) => {
       diagnostics.push(
-        `Assistant readonly model failed: ${
+        `Assistant readonly session failed: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -745,7 +1064,7 @@ async function main() {
     (await exists(pluginDbPath)) &&
     (await exists(synthesisDbPath))
   ) {
-    const serviceHandle = await createSynthesisReadonlyService({
+    const clientHandle = await createSynthesisReadonlyClient({
       zoteroDbPath,
       pluginDbPath,
       synthesisDbPath,
@@ -753,20 +1072,18 @@ async function main() {
       libraryId: 1,
     }).catch((error) => {
       diagnostics.push(
-        `Synthesis readonly service failed: ${
+        `Synthesis readonly client failed: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
       return null;
     });
-    if (serviceHandle) {
-      closeSynthesis = serviceHandle.close;
-      synthesisRuntime = {
-        state: createDefaultSynthesisUiState(),
-        input: buildDefaultSnapshotInput(),
-        warnings: [],
-        service: serviceHandle.service,
-      };
+    if (clientHandle) {
+      closeSynthesis = clientHandle.close;
+      synthesisSession = createHarnessSynthesisSession(
+        clientHandle.client,
+        clientHandle.retrieval,
+      );
     }
   }
 
@@ -779,17 +1096,20 @@ async function main() {
           bundles: {
             workspace: Boolean(workspaceBundle),
             synthesis: Boolean(synthesisBundle),
+            dashboard: Boolean(dashboardBundle),
+            assistantWorkspace: Boolean(assistantWorkspaceBundle),
+            acpChild: Boolean(acpChildBundle),
           },
           dashboard: Boolean(dashboardModel),
-          assistant: Boolean(assistantModel),
-          synthesis: Boolean(synthesisRuntime?.service),
+          assistant: Boolean(assistantSession),
+          synthesis: Boolean(synthesisSession),
         },
         null,
         2,
       ),
     );
     dashboardModel?.close();
-    assistantModel?.close();
+    assistantSession?.close();
     closeSynthesis?.();
     return;
   }
@@ -805,7 +1125,7 @@ async function main() {
     liveReloadClients.forEach((client) => client.end());
     liveReloadClients.clear();
     dashboardModel?.close();
-    assistantModel?.close();
+    assistantSession?.close();
     closeSynthesis?.();
     server.close();
   };
@@ -813,7 +1133,9 @@ async function main() {
   process.once("SIGTERM", close);
 }
 
-void main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  void main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

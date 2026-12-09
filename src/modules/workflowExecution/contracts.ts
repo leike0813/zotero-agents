@@ -1,11 +1,14 @@
 import type { JobQueueManager } from "../../jobQueue/manager";
-import type { LoadedWorkflow } from "../../workflows/types";
+import type {
+  LoadedWorkflow,
+  WorkflowRuntimeContext,
+} from "../../workflows/types";
 import type {
   PreparedWorkflowInputUnit,
   WorkflowScopedSelectionContext,
 } from "../../workflows/workflowInputPlanning";
-import type { WorkflowMessageFormatter } from "../workflowExecuteMessage";
-import type { resolveWorkflowExecutionContext } from "../workflowSettings";
+import type { WorkflowMessageFormatter } from "./workflowExecuteMessage";
+import type { resolveWorkflowExecutionContext } from "../workflow/settings/workflowSettings";
 
 export type WorkflowExecutionContext = Awaited<
   ReturnType<typeof resolveWorkflowExecutionContext>
@@ -36,10 +39,11 @@ export type PreparedWorkflowExecution = {
     workflowParams?: Record<string, unknown>;
     providerOptions?: Record<string, unknown>;
     runOptions?: import("../../workflows/zoteroHostAccessOptions").WorkflowRunOptions;
-    hostOptions?: import("../workflowSettingsDomain").WorkflowHostOptions;
+    hostOptions?: import("../workflow/settings/workflowSettingsDomain").WorkflowHostOptions;
   }>;
   candidateSkipped: number;
   executionContext: WorkflowExecutionContext;
+  runtime?: Partial<WorkflowRuntimeContext>;
 };
 
 export type BuiltPreparedWorkflowUnit = {
@@ -55,6 +59,8 @@ export type BuiltPreparedWorkflowUnit = {
     }
   >;
   executionContext: WorkflowExecutionContext;
+  executionOptions: PreparedWorkflowExecution["executionOptions"];
+  runtime?: Partial<WorkflowRuntimeContext>;
 };
 
 export type BuildPreparedWorkflowUnitResult =
@@ -81,7 +87,12 @@ export type WorkflowPreflightUnitMeta = {
 export type WorkflowPreflightShortCircuitApply = {
   index: number;
   taskLabel: string;
-  parent: Zotero.Item | number | string | null;
+  parent:
+    | import("../../workflows/types").PortableItemRef
+    | Zotero.Item
+    | number
+    | string
+    | null;
   request: unknown;
   runResult: {
     status: "succeeded";
@@ -129,6 +140,8 @@ export type WorkflowRunState = {
   totalJobs: number;
   idlePromise: Promise<void>;
   terminalPromise: Promise<void>;
+  runtime?: Partial<WorkflowRuntimeContext>;
+  executionOptions?: PreparedWorkflowExecution["executionOptions"];
 };
 
 export type WorkflowJobOutcome = {

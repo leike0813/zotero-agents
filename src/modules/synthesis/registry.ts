@@ -1,11 +1,27 @@
-import { listNotePayloadBlocks } from "../notePayloadCodec";
+import {
+  validateSourceReferenceArtifact,
+  validateCitationAnalysisArtifact,
+} from "../../../packages/synthesis-contracts/src/sourceReferenceArtifact";
 import { getRuntimePersistencePaths } from "../runtimePersistence";
+import {
+  parseLiteratureScore,
+  type LiteratureScoreSummary,
+} from "../../shared/literatureScore";
+import {
+  SYNTHESIS_PAPER_ARTIFACT_PAYLOAD_TYPES,
+  SYNTHESIS_PAPER_ARTIFACT_TYPES,
+  type SynthesisPaperArtifactType,
+} from "../../../packages/synthesis-contracts/src/literatureArtifacts";
+import type {
+  JsonValue,
+  ManagedNoteKind,
+  PortableItemRef,
+} from "../../workflows/types";
 import { hashCanonicalJson, hashMarkdown } from "./foundation";
 
-export type ReferenceSidecarArtifactType =
-  | "digest"
-  | "references"
-  | "citation_analysis";
+export const PAPER_ARTIFACT_TYPES = SYNTHESIS_PAPER_ARTIFACT_TYPES;
+
+export type PaperArtifactType = SynthesisPaperArtifactType;
 
 export type ReferenceSidecarArtifactStatus = "available" | "missing" | "error";
 
@@ -15,12 +31,12 @@ export type ReferenceSidecarDiagnostic = {
     | "payload_decode_failed"
     | "unsupported_payload_version"
     | "duplicate_payload_candidates";
-  artifact_type: ReferenceSidecarArtifactType;
+  artifact_type: PaperArtifactType;
   message: string;
 };
 
 export type ReferenceSidecarArtifact = {
-  type: ReferenceSidecarArtifactType;
+  type: PaperArtifactType;
   payload_type: string;
   status: ReferenceSidecarArtifactStatus;
   note_key?: string;
@@ -68,9 +84,19 @@ export type ReferenceSidecarMetadataFingerprintPayload = {
 export type ReferenceSidecarInputNote = {
   key: string;
   title?: string;
-  html: string;
   updatedAt?: string;
-  payloadBlocks?: ReturnType<typeof listNotePayloadBlocks>;
+  /** Semantic managed-note facts supplied by the Broker detail reader. */
+  noteKind: ManagedNoteKind | null;
+  payload: JsonValue | null;
+  issue?: string | null;
+  /**
+   * Runtime-only facts attached by the Broker detail reader.  These facts
+   * describe the managed note and never become part of its public payload.
+   */
+  provenance?: {
+    sourceRef?: PortableItemRef;
+    referencesBasis?: string;
+  };
 };
 
 export type ReferenceSidecarInput = {
@@ -89,6 +115,13 @@ export type ReferenceSidecarInput = {
   url?: string;
   citekey?: string;
   dateAdded?: string;
+  literatureAnalysisArtifacts?: {
+    digest: boolean;
+    references: boolean;
+    citationAnalysis: boolean;
+    literatureScore: "available" | "missing" | "invalid";
+  };
+  literatureScore?: LiteratureScoreSummary;
 };
 
 export type ReferenceSidecarIndexRow = {
@@ -100,19 +133,15 @@ export type ReferenceSidecarIndexRow = {
   item_type: string;
   tags: string[];
   collections: string[];
-  artifacts: Record<ReferenceSidecarArtifactType, ReferenceSidecarArtifact> & {
-    citation_analysis: ReferenceSidecarArtifact;
-  };
+  artifacts: Record<PaperArtifactType, ReferenceSidecarArtifact>;
   artifactCoverage: "complete" | "partial" | "missing";
   diagnostics: ReferenceSidecarDiagnostic[];
   facets: ReferenceSidecarFacets;
   row_hash: string;
 };
 
-const ARTIFACT_PAYLOAD_TYPES: Record<ReferenceSidecarArtifactType, string> = {
-  digest: "digest-markdown",
-  references: "references-json",
-  citation_analysis: "citation-analysis-json",
+export const PAPER_ARTIFACT_PAYLOAD_TYPES: Record<PaperArtifactType, string> = {
+  ...SYNTHESIS_PAPER_ARTIFACT_PAYLOAD_TYPES,
 };
 
 function normalizeString(value: unknown) {
@@ -204,15 +233,18 @@ export function buildReferenceSidecarMetadataFingerprintPayload(input: {
   };
 }
 
-function artifactLabel(type: ReferenceSidecarArtifactType) {
+function artifactLabel(type: PaperArtifactType) {
   if (type === "citation_analysis") {
     return "citation analysis";
+  }
+  if (type === "literature_score") {
+    return "literature score";
   }
   return type;
 }
 
 function missingDiagnostic(
-  type: ReferenceSidecarArtifactType,
+  type: PaperArtifactType,
 ): ReferenceSidecarDiagnostic {
   return {
     code: "payload_missing",
@@ -222,7 +254,7 @@ function missingDiagnostic(
 }
 
 function decodeFailedDiagnostic(
-  type: ReferenceSidecarArtifactType,
+  type: PaperArtifactType,
   message: string,
 ): ReferenceSidecarDiagnostic {
   return {
@@ -232,112 +264,89 @@ function decodeFailedDiagnostic(
   };
 }
 
-function unsupportedVersionDiagnostic(
-  type: ReferenceSidecarArtifactType,
-  version: string,
-): ReferenceSidecarDiagnostic {
-  return {
-    code: "unsupported_payload_version",
-    artifact_type: type,
-    message: `${artifactLabel(type)} payload version is unsupported: ${version}`,
-  };
-}
-
 function duplicateDiagnostic(
-  type: ReferenceSidecarArtifactType,
+  type: PaperArtifactType,
   count: number,
 ): ReferenceSidecarDiagnostic {
   return {
     code: "duplicate_payload_candidates",
     artifact_type: type,
-    message: `${count} valid candidates found for ${type}`,
+    message: `${count} candidates found for ${type}`,
   };
 }
 
-function hashPayload(block: ReturnType<typeof listNotePayloadBlocks>[number]) {
-  if (block.format === "markdown") {
-    return hashMarkdown(block.markdown || block.decodedText || "");
-  }
-  if (block.format === "json") {
-    return hashCanonicalJson(block.payload);
-  }
-  return hashMarkdown(block.decodedText || "");
-}
-
 function buildMissingArtifact(
-  type: ReferenceSidecarArtifactType,
+  type: PaperArtifactType,
 ): ReferenceSidecarArtifact {
   const diagnostic = missingDiagnostic(type);
   return {
     type,
-    payload_type: ARTIFACT_PAYLOAD_TYPES[type],
+    payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
     status: "missing",
     diagnostics: [diagnostic],
   };
 }
 
 function discoverArtifact(
-  type: ReferenceSidecarArtifactType,
+  type: PaperArtifactType,
   notes: ReferenceSidecarInputNote[],
 ): ReferenceSidecarArtifact {
-  const payloadType = ARTIFACT_PAYLOAD_TYPES[type];
-  const sortedNotes = [...notes].sort((left, right) =>
-    normalizeString(left.key).localeCompare(normalizeString(right.key)),
+  const payloadType = PAPER_ARTIFACT_PAYLOAD_TYPES[type];
+  const candidates = notes.filter(
+    (note) => note.noteKind === type.replaceAll("_", "-"),
   );
-  const validCandidates: Array<{
-    note: ReferenceSidecarInputNote;
-    block: ReturnType<typeof listNotePayloadBlocks>[number];
-  }> = [];
-  const diagnostics: ReferenceSidecarDiagnostic[] = [];
-
-  for (const note of sortedNotes) {
-    const blocks = (
-      note.payloadBlocks || listNotePayloadBlocks(note.html)
-    ).filter(
-      (entry) =>
-        entry.payloadType === payloadType &&
-        entry.source === "embedded-image-attachment",
-    );
-    for (const block of blocks) {
-      if (block.version !== "1") {
-        diagnostics.push(unsupportedVersionDiagnostic(type, block.version));
-        continue;
-      }
-      if (block.errors?.length) {
-        diagnostics.push(decodeFailedDiagnostic(type, block.errors.join("; ")));
-        continue;
-      }
-      validCandidates.push({ note, block });
-    }
-  }
-
-  if (validCandidates.length === 0) {
-    const missing = buildMissingArtifact(type);
+  if (!candidates.length) return buildMissingArtifact(type);
+  if (candidates.length > 1) {
     return {
-      ...missing,
-      diagnostics: [...diagnostics, ...missing.diagnostics],
+      type,
+      payload_type: payloadType,
+      status: "error",
+      diagnostics: [duplicateDiagnostic(type, candidates.length)],
     };
   }
-
-  if (validCandidates.length > 1) {
-    diagnostics.push(duplicateDiagnostic(type, validCandidates.length));
-  }
-
-  const selected = validCandidates[0];
+  const note = candidates[0];
+  const payload = note.payload;
+  const markdown =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? payload.markdown
+      : undefined;
+  const valid =
+    !note.issue &&
+    (type === "digest"
+      ? typeof markdown === "string" && !!markdown.trim()
+      : type === "references"
+        ? validateSourceReferenceArtifact(payload).ok
+        : type === "citation_analysis"
+          ? validateCitationAnalysisArtifact(payload).ok
+          : !!parseLiteratureScore(payload));
   return {
     type,
     payload_type: payloadType,
-    status: "available",
-    note_key: normalizeString(selected.note.key),
-    note_title: normalizeString(selected.note.title),
-    hash: hashPayload(selected.block),
-    updated_at: normalizeString(selected.note.updatedAt),
-    diagnostics,
+    status: valid ? "available" : "error",
+    note_key: note.key,
+    note_title: normalizeString(note.title),
+    ...(valid
+      ? {
+          hash:
+            type === "digest"
+              ? hashMarkdown(markdown as string)
+              : hashCanonicalJson(payload),
+        }
+      : {}),
+    updated_at: normalizeString(note.updatedAt),
+    diagnostics: valid
+      ? []
+      : [
+          decodeFailedDiagnostic(
+            type,
+            note.issue || "Canonical artifact validation failed",
+          ),
+        ],
   };
 }
 
 function artifactCoverageForArtifacts(
-  artifacts: Record<ReferenceSidecarArtifactType, ReferenceSidecarArtifact>,
+  artifacts: Record<PaperArtifactType, ReferenceSidecarArtifact>,
 ) {
   const statuses = Object.values(artifacts).map((entry) => entry.status);
   const available = statuses.filter((entry) => entry === "available").length;
@@ -378,7 +387,7 @@ function facetStatusFromCoverage(
 
 function buildRegistryFacets(args: {
   input: ReferenceSidecarInput;
-  artifacts: Record<ReferenceSidecarArtifactType, ReferenceSidecarArtifact>;
+  artifacts: Record<PaperArtifactType, ReferenceSidecarArtifact>;
   artifactCoverage: ReferenceSidecarIndexRow["artifactCoverage"];
 }) {
   const identity = {
@@ -443,11 +452,9 @@ export function buildReferenceSidecarIndexRow(
     throw new Error("itemKey must be non-empty");
   }
   const notes = input.notes || [];
-  const artifacts = {
-    digest: discoverArtifact("digest", notes),
-    references: discoverArtifact("references", notes),
-    citation_analysis: discoverArtifact("citation_analysis", notes),
-  };
+  const artifacts = Object.fromEntries(
+    PAPER_ARTIFACT_TYPES.map((type) => [type, discoverArtifact(type, notes)]),
+  ) as Record<PaperArtifactType, ReferenceSidecarArtifact>;
   const diagnostics = Object.values(artifacts).flatMap(
     (artifact) => artifact.diagnostics,
   );

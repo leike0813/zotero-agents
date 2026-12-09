@@ -1,9 +1,9 @@
-import type { SkillRunnerProviderState } from "../modules/skillRunnerProviderStateMachine";
+import type { SkillRunnerProviderState } from "../modules/skillRunner/run/skillRunnerProviderStateMachine";
 
 export type ProviderExecutionRequestMeta = {
-  targetParentID?: number;
+  targetParentRef?: { libraryId: number; key: string };
   taskName?: string;
-  sourceAttachmentPaths?: string[];
+  sourceAttachmentRefs?: { libraryId: number; key: string }[];
 };
 
 export type SkillRunnerHttpStepDefinition = {
@@ -59,6 +59,7 @@ export type SkillRunnerJobRequestV1 = ProviderExecutionRequestMeta & {
     env?: Record<string, string>;
     zotero_host_access?: {
       required?: boolean;
+      acquisition?: boolean;
       auto_approve_writes?: boolean;
     };
     [key: string]: unknown;
@@ -137,6 +138,7 @@ export type SkillRunnerSequenceRequestV1 = ProviderExecutionRequestMeta & {
     env?: Record<string, string>;
     zotero_host_access?: {
       required?: boolean;
+      acquisition?: boolean;
       auto_approve_writes?: boolean;
     };
     [key: string]: unknown;
@@ -214,6 +216,7 @@ export type AcpSkillRunRequestV1 = ProviderExecutionRequestMeta & {
     collect_skill_run_feedback?: boolean;
     zotero_host_access?: {
       required?: boolean;
+      acquisition?: boolean;
       auto_approve_writes?: boolean;
     };
     workspace?: {
@@ -250,6 +253,7 @@ export type ProviderExecutionSucceededResult = {
   sequence?: {
     workflow_run_id?: string;
     final_step_id?: string;
+    terminal_step_id?: string;
     short_circuited?: boolean;
     short_circuit_step_id?: string;
     declared_final_step_id?: string;

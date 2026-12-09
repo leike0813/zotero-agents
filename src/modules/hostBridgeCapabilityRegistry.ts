@@ -1,10 +1,50 @@
-import { getHostBridgeApprovalRequirement } from "./hostBridgePermissionManager";
+import { getHostBridgeApprovalRequirement } from "./hostBridge/permissions/hostBridgePermissionManager";
+import { createCancellationController } from "../utils/wait";
+import { ACQUISITION_SCHEMAS } from "../schemas/zoteroHostAcquisitionSchemas";
+import {
+  AcquisitionError,
+  bindAcquisitionParent,
+  hasAcquisitionGrant,
+  onAcquisitionGrantRevoked,
+  requireAcquisitionGrant,
+  type AcquisitionScope,
+} from "./zoteroHost/zoteroHostAcquisitionAuthority";
+import type { AcquisitionInputs } from "./zoteroHost/zoteroHostAcquisitionTypes";
+import {
+  executeHostBridgeCanonicalMutation,
+  HOST_BRIDGE_MUTATION_CALLER_SCOPE,
+} from "./hostBridge/server/hostBridgeMutationAdapter";
+import type {
+  AttachmentDetailDto,
+  JsonObject,
+  LibraryItemSearchRequestDto,
+  LibraryListItemsRequestDto,
+  MutationExecuteRequest,
+  MutationExecutionResult,
+  MutationPreviewResult,
+  MutationPreviewOperation,
+  MutationPreviewRequestByOperation,
+  MutationRequestByOperation,
+  MutationOperation,
+  SelectedItemsPageRequestDto,
+  WorkflowCallControl,
+} from "../workflows/types";
 import {
   registerHostBridgeFileHandle,
   registerHostBridgeFileHandlesInOrder,
   registerHostBridgeWorkflowArtifactFile,
+  acquireHostBridgeUploadedFileLease,
+  releaseHostBridgeUploadedFileLease,
   type HostBridgeFileDescriptor,
-} from "./hostBridgeFileRegistry";
+} from "./runtimeFileRegistry";
+import {
+  createCanonicalStoredAttachmentSource,
+  createStoredAttachmentCompleteSemanticInput,
+  createStoredAttachmentNonResourceSemanticInput,
+  createWorkflowPreparedStoredFiles,
+  type WorkflowStoredAttachmentPreparationRequest,
+} from "../workflows/workflowHostOwners";
+import { lookupTrustedStoredAttachmentMutation } from "./zoteroHostMutationAuthority";
 import {
   isDebugModeEnabled,
   isSkillRunnerConnectionAuditAvailable,
@@ -12,15 +52,15 @@ import {
 import {
   getRuntimePersistencePaths,
   readRuntimeBytes,
-  scanRuntimePersistenceUsage,
   writeRuntimeBytes,
 } from "./runtimePersistence";
 import { joinPath } from "../utils/path";
+import { ZoteroLibraryCursorError } from "./zoteroHost/zoteroLibraryPageQuery";
 import { createStoreZipBytes } from "./zipStore";
 import {
   chunkHostBridgeText,
   paginateHostBridgeRows,
-} from "./hostBridgePagination";
+} from "./hostBridge/server/hostBridgePagination";
 import {
   assertWorkflowProductStorageReady,
   exportWorkflowProductToDirectory,
@@ -32,47 +72,75 @@ import {
   WORKFLOW_PRODUCT_KIND_SKILL_RUN_FEEDBACK,
   type WorkflowProductAsset,
   type WorkflowProductRecord,
-} from "./workflowProductStore";
-import { scanPersistenceIntegrity } from "./persistenceIntegrity";
+} from "./workflow/catalog/workflowProductStore";
+import { scanRuntimePersistenceGovernance } from "./runtimePersistenceGovernance";
 import type {
   HostBridgeApprovalRequirement,
   HostBridgeCapabilityManifestEntry,
   HostBridgeConnectionMode,
   HostBridgeErrorCategory,
   HostBridgeStatusSnapshot,
-} from "./hostBridgeProtocol";
+} from "./hostBridge/server/hostBridgeProtocol";
 import {
-  createZoteroHostCapabilityBrokerApis,
+  resolveZoteroHostCapabilityBroker,
+  ZoteroHostCapabilityError,
+  type ZoteroHostCanonicalMutationControl,
+  type ZoteroHostCapabilityBroker,
+  type ZoteroHostCollectionRefInput,
   type ZoteroHostItemRefInput,
   type ZoteroHostLibraryListArgs,
-  type ZoteroHostMutationRequest,
-  type ZoteroHostNoteDetailArgs,
-  type ZoteroHostNotePayloadDetailArgs,
+  type ZoteroHostLibrarySyncSnapshotRequest,
   type ZoteroHostAttachmentDto,
 } from "./zoteroHostCapabilityBroker";
-import { getDefaultSynthesisService } from "./synthesis/service";
+import { resolveRuntimeZotero } from "../utils/runtimeBridge";
 import type {
-  SynthesisMcpService,
-  SynthesisMcpServiceMethod,
-} from "./synthesis/mcpService";
+  SynthesisClient,
+  SynthesisDeliveryContext,
+  SynthesisJsonObject,
+  SynthesisPaperArtifactsRequest,
+  SynthesisTopicReportRequest,
+} from "../../packages/synthesis-contracts/src/index";
+import {
+  rebuildSynthesisTopicContextRequest,
+  rebuildSynthesisTopicFindRequest,
+  rebuildSynthesisTopicListRequest,
+  rebuildSynthesisEvidenceSearchRequest,
+  rebuildSynthesisTopicSearchRequest,
+  rebuildSynthesisTopicResolverRequest,
+  rebuildSynthesisWorkbenchPaperDigestReadRequest,
+  rebuildSynthesisWorkflowReviewRequest,
+  rebuildSynthesisSemanticEvidenceSearchRequest,
+  rebuildSynthesisSemanticEvidenceContextRequest,
+} from "../../packages/synthesis-contracts/src/index";
+import { getDefaultSynthesisClient } from "./synthesisClient/defaultClient";
+import { loadPublicTopicInventory } from "./synthesisClient/hostTopicContextAdapter";
+import {
+  createDirectResearchBundleApplication,
+  type DirectResearchBundleApplication,
+} from "./hostBridge/workflow/researchBundleService";
 import {
   getHostBridgeCapabilityContract,
   listHostBridgeCapabilityContractEntries,
   validateHostBridgeCapabilityInput,
   validateHostBridgeCapabilityOutput,
   type HostBridgeContractViolation,
-} from "./hostBridgeCapabilityContract";
-
+} from "./hostBridge/server/hostBridgeCapabilityContract";
 export type HostBridgeCapabilityContext = {
+  acquisitionScope?: AcquisitionScope;
   getStatus: () => HostBridgeStatusSnapshot;
   connectionMode: HostBridgeConnectionMode;
-  resolveHostBridgeApis?: () => ZoteroHostCapabilityBrokerApis;
-  resolveSynthesisService?: () => SynthesisMcpService;
+  operationId?: string;
+  control?: WorkflowCallControl;
+  approveMutation?: (
+    preview: MutationPreviewResult<JsonObject>,
+  ) => Promise<void> | void;
+  canonicalMutationControl?: ZoteroHostCanonicalMutationControl;
+  resolveZoteroHostCapabilityBroker?: () => ZoteroHostCapabilityBroker;
+  resolveSynthesisClient?: () => SynthesisClient | Promise<SynthesisClient>;
+  resolveDirectResearchBundleApplication?: () =>
+    | DirectResearchBundleApplication
+    | Promise<DirectResearchBundleApplication>;
 };
-
-export type ZoteroHostCapabilityBrokerApis = ReturnType<
-  typeof createZoteroHostCapabilityBrokerApis
->;
 
 export type JsonSerializableValue =
   | null
@@ -146,6 +214,22 @@ function asObject(input: unknown): Record<string, unknown> {
   return isPlainObject(input) ? input : {};
 }
 
+function librarySnapshotArgsFromInput(
+  input: unknown,
+): ZoteroHostLibrarySyncSnapshotRequest {
+  const object = asObject(input);
+  return {
+    libraryId: Number(object.libraryId),
+    ...(object.batchSize === undefined
+      ? {}
+      : { batchSize: Number(object.batchSize) }),
+    ...(typeof object.snapshotId === "string"
+      ? { snapshotId: object.snapshotId }
+      : {}),
+    ...(typeof object.cursor === "string" ? { cursor: object.cursor } : {}),
+  };
+}
+
 function capabilityPageCriteria(
   input: Record<string, unknown>,
   pagingKeys: string[] = ["cursor", "limit"],
@@ -206,16 +290,189 @@ function paginateCapabilityRows<T>(args: {
   };
 }
 
+type HostBridgePortableRefKind = "item" | "note" | "collection";
+
+function resolveHostBridgeZotero() {
+  const zotero =
+    resolveRuntimeZotero() ||
+    (typeof Zotero !== "undefined" ? Zotero : undefined);
+  if (!zotero) {
+    throw new ZoteroHostCapabilityError(
+      "unavailable",
+      "Zotero runtime is unavailable",
+      { reason: "capability" },
+      true,
+    );
+  }
+  return zotero;
+}
+
+function refNotFound(kind: HostBridgePortableRefKind, key?: string): never {
+  throw new ZoteroHostCapabilityError("not_found", `${kind} not found`, {
+    kind,
+    ...(key ? { opaqueKey: key } : {}),
+  });
+}
+
+function invalidProjectionRef(
+  kind: HostBridgePortableRefKind,
+  reason: "invalid_shape" | "invalid_library_id" | "invalid_key",
+): never {
+  throw new ZoteroHostCapabilityError(
+    "invalid_ref",
+    `${kind} ref cannot be normalized to a portable ref`,
+    { kind, reason },
+  );
+}
+
+function objectForLegacyRef(input: unknown) {
+  const object = asObject(input);
+  return Object.prototype.hasOwnProperty.call(object, "ref")
+    ? asObject(object.ref)
+    : object;
+}
+
+export function normalizeHostBridgeItemRef(
+  input: unknown,
+  kind: "item" | "note" = "item",
+): ZoteroHostItemRefInput {
+  const wrapper = asObject(input);
+  const value = Object.prototype.hasOwnProperty.call(wrapper, "ref")
+    ? wrapper.ref
+    : input;
+  const candidate = objectForLegacyRef(input);
+  const scopedKey =
+    typeof value === "string"
+      ? value.trim().match(/^(\d+):([A-Z0-9]{8})$/)
+      : null;
+  if (scopedKey) {
+    return { libraryId: Number(scopedKey[1]), key: scopedKey[2] };
+  }
+
+  const key =
+    typeof value === "string"
+      ? value.trim()
+      : typeof candidate.key === "string"
+        ? candidate.key.trim()
+        : "";
+  const libraryId = Number(candidate.libraryId ?? candidate.libraryID);
+  if (key && Number.isSafeInteger(libraryId) && libraryId > 0) {
+    return { libraryId, key };
+  }
+
+  const idValue =
+    typeof value === "number" ||
+    (typeof value === "string" && /^\d+$/.test(value.trim()))
+      ? value
+      : candidate.id;
+  const id = Number(idValue);
+  const zotero = resolveHostBridgeZotero();
+  if (Number.isSafeInteger(id) && id > 0) {
+    const item = zotero.Items.get(id);
+    if (!item) refNotFound(kind);
+    const itemCandidate = item as unknown as {
+      key?: unknown;
+      libraryID?: unknown;
+      libraryId?: unknown;
+    };
+    const itemKey = String(itemCandidate.key || "").trim();
+    const itemLibraryId = Number(
+      itemCandidate.libraryID ?? itemCandidate.libraryId,
+    );
+    if (itemKey && Number.isSafeInteger(itemLibraryId) && itemLibraryId > 0) {
+      return { libraryId: itemLibraryId, key: itemKey };
+    }
+    invalidProjectionRef(kind, "invalid_shape");
+  }
+
+  if (key) {
+    const defaultLibraryId = Number(zotero.Libraries.userLibraryID);
+    if (!Number.isSafeInteger(defaultLibraryId) || defaultLibraryId <= 0) {
+      invalidProjectionRef(kind, "invalid_library_id");
+    }
+    return { libraryId: defaultLibraryId, key };
+  }
+  invalidProjectionRef(kind, key ? "invalid_key" : "invalid_shape");
+}
+
+export function normalizeHostBridgeCollectionRef(
+  input: unknown,
+): ZoteroHostCollectionRefInput {
+  const wrapper = asObject(input);
+  const value = Object.prototype.hasOwnProperty.call(wrapper, "ref")
+    ? wrapper.ref
+    : input;
+  const candidate = objectForLegacyRef(input);
+  const scopedKey =
+    typeof value === "string"
+      ? value.trim().match(/^(\d+):([A-Z0-9]{8})$/)
+      : null;
+  if (scopedKey) {
+    return { libraryId: Number(scopedKey[1]), key: scopedKey[2] };
+  }
+  const key =
+    typeof value === "string"
+      ? value.trim()
+      : typeof candidate.key === "string"
+        ? candidate.key.trim()
+        : "";
+  const libraryId = Number(candidate.libraryId ?? candidate.libraryID);
+  if (key && Number.isSafeInteger(libraryId) && libraryId > 0) {
+    return { libraryId, key };
+  }
+
+  const idValue =
+    typeof value === "number" ||
+    (typeof value === "string" && /^\d+$/.test(value.trim()))
+      ? value
+      : candidate.id;
+  const id = Number(idValue);
+  const zotero = resolveHostBridgeZotero();
+  if (Number.isSafeInteger(id) && id > 0) {
+    const collection = zotero.Collections?.get?.(id);
+    if (!collection) refNotFound("collection");
+    const collectionCandidate = collection as unknown as {
+      key?: unknown;
+      libraryID?: unknown;
+      libraryId?: unknown;
+    };
+    const collectionKey = String(collectionCandidate.key || "").trim();
+    const collectionLibraryId = Number(
+      collectionCandidate.libraryID ?? collectionCandidate.libraryId,
+    );
+    if (
+      collectionKey &&
+      Number.isSafeInteger(collectionLibraryId) &&
+      collectionLibraryId > 0
+    ) {
+      return { libraryId: collectionLibraryId, key: collectionKey };
+    }
+    invalidProjectionRef("collection", "invalid_shape");
+  }
+
+  if (key) {
+    const defaultLibraryId = Number(zotero.Libraries.userLibraryID);
+    if (!Number.isSafeInteger(defaultLibraryId) || defaultLibraryId <= 0) {
+      invalidProjectionRef("collection", "invalid_library_id");
+    }
+    return { libraryId: defaultLibraryId, key };
+  }
+  invalidProjectionRef("collection", key ? "invalid_key" : "invalid_shape");
+}
+
 function itemRefFromInput(input: unknown): ZoteroHostItemRefInput {
   const object = asObject(input);
   if (Object.prototype.hasOwnProperty.call(object, "ref")) {
-    return object.ref as ZoteroHostItemRefInput;
+    return normalizeHostBridgeItemRef(object.ref);
   }
-  return input as ZoteroHostItemRefInput;
+  return normalizeHostBridgeItemRef(input);
 }
 
 function libraryListArgsFromInput(input: unknown): ZoteroHostLibraryListArgs {
   const args = { ...asObject(input) } as ZoteroHostLibraryListArgs;
+  if (args.collection !== undefined) {
+    args.collection = normalizeHostBridgeCollectionRef(args.collection);
+  }
   const limit = Number(args.limit);
   if (Number.isFinite(limit) && limit > 200) {
     args.limit = 200;
@@ -223,8 +480,16 @@ function libraryListArgsFromInput(input: unknown): ZoteroHostLibraryListArgs {
   return args;
 }
 
+type BridgeAttachmentProjectionInput = Pick<
+  ZoteroHostAttachmentDto,
+  "key" | "libraryId" | "title" | "contentType" | "path" | "filename"
+> & {
+  errors?: ZoteroHostAttachmentDto["errors"];
+  parent?: Pick<NonNullable<ZoteroHostAttachmentDto["parent"]>, "key">;
+};
+
 function toBridgeAttachmentDescriptor(
-  attachment: ZoteroHostAttachmentDto,
+  attachment: BridgeAttachmentProjectionInput,
   file?: HostBridgeFileDescriptor,
 ) {
   const path = String(attachment.path || "").trim();
@@ -256,19 +521,188 @@ function toBridgeAttachmentDescriptor(
   };
 }
 
-function resolveHostBridgeApis(context: HostBridgeCapabilityContext) {
-  return (
-    context.resolveHostBridgeApis?.() || createZoteroHostCapabilityBrokerApis()
-  );
+function resolveCapabilityBroker(context: HostBridgeCapabilityContext) {
+  const broker = context.resolveZoteroHostCapabilityBroker
+    ? context.resolveZoteroHostCapabilityBroker()
+    : resolveZoteroHostCapabilityBroker();
+  if (!broker) {
+    throw new ZoteroHostCapabilityError("unavailable", "Broker unavailable", {
+      reason: "capability",
+    });
+  }
+  return broker;
 }
 
-async function toBridgeAttachmentDescriptorsWithContext(
+function bridgeCurrentView(context: HostBridgeCapabilityContext) {
+  const broker = resolveCapabilityBroker(context);
+  if (typeof broker.context?.getCurrentView !== "function") {
+    throw new ZoteroHostCapabilityError(
+      "unavailable",
+      "Broker current-view capability is unavailable",
+      { reason: "capability" },
+    );
+  }
+  return broker.context.getCurrentView();
+}
+
+function bridgeSelectedItems(
   input: unknown,
   context: HostBridgeCapabilityContext,
 ) {
-  const attachments = await resolveHostBridgeApis(
-    context,
-  ).library.getItemAttachments(itemRefFromInput(input));
+  const broker = resolveCapabilityBroker(context);
+  if (typeof broker.context?.getSelectedItems !== "function") {
+    throw new ZoteroHostCapabilityError(
+      "unavailable",
+      "Broker selected-items capability is unavailable",
+      { reason: "capability" },
+    );
+  }
+  return broker.context.getSelectedItems(
+    readPageRequest(input),
+    context.control,
+  );
+}
+
+function bridgeNavigation(
+  capabilityName: string,
+  input: unknown,
+  context: HostBridgeCapabilityContext,
+) {
+  const navigation = resolveCapabilityBroker(context).navigation;
+  switch (capabilityName) {
+    case "navigation.focus_zotero":
+      return navigation.focusZotero(context.control);
+    case "navigation.select_library_view":
+      return navigation.selectLibraryView(
+        asObject(input) as any,
+        context.control,
+      );
+    case "navigation.select_collection":
+      return navigation.selectCollection(
+        asObject(input) as any,
+        context.control,
+      );
+    case "navigation.select_saved_search":
+      return navigation.selectSavedSearch(
+        asObject(input) as any,
+        context.control,
+      );
+    case "navigation.reveal_items":
+      return navigation.revealItems(asObject(input) as any, context.control);
+    case "navigation.open_item":
+      return navigation.openItem(asObject(input) as any, context.control);
+    case "navigation.open_reader_location":
+      return navigation.openReaderLocation(
+        asObject(input) as any,
+        context.control,
+      );
+    default:
+      throw new ZoteroHostCapabilityError(
+        "unsupported_operation",
+        "Unknown navigation capability",
+        { memberOrOperation: capabilityName },
+      );
+  }
+}
+
+async function bridgeAcquisition(
+  name: keyof AcquisitionInputs,
+  input: unknown,
+  context: HostBridgeCapabilityContext,
+) {
+  try {
+    requireAcquisitionGrant(context.acquisitionScope);
+    const api = resolveCapabilityBroker(context).acquisition;
+    if (name === "profiles")
+      return await api.profiles(context.acquisitionScope!);
+    return await api[name](input as never, context.acquisitionScope!);
+  } catch (error) {
+    if (error instanceof AcquisitionError) {
+      if (error.code === "permission_denied")
+        throw new ZoteroHostCapabilityError(
+          "permission_denied",
+          error.message,
+          { reason: "authorization" },
+        );
+      if (error.code === "conflict")
+        throw new ZoteroHostCapabilityError("conflict", error.message, {
+          reason:
+            error.reason === "idempotency_conflict" ||
+            error.reason === "stale_target" ||
+            error.reason === "stale_cursor"
+              ? error.reason
+              : "revision_mismatch",
+        });
+      if (error.code === "invalid_request")
+        throw new ZoteroHostCapabilityError("invalid_request", error.message, {
+          reason: "invalid_value",
+        });
+      throw new ZoteroHostCapabilityError("unavailable", error.message, {
+        reason: "capability",
+      });
+    }
+    throw error;
+  }
+}
+
+function bridgeLibraryItems(
+  context: HostBridgeCapabilityContext,
+  args: ZoteroHostLibraryListArgs,
+) {
+  const input: LibraryListItemsRequestDto = {
+    ...readPageRequest(args),
+    ...(args.libraryId === undefined
+      ? {}
+      : { libraryId: Number(args.libraryId) }),
+    ...(args.tag === undefined ? {} : { tag: args.tag }),
+    ...(args.itemType === undefined ? {} : { itemType: args.itemType }),
+    ...(args.filter === undefined ? {} : { filter: args.filter }),
+  };
+  if (args.collection !== undefined) {
+    input.collectionRef = normalizeHostBridgeCollectionRef(args.collection);
+  } else if (
+    args.collectionKey !== undefined ||
+    args.collectionId !== undefined
+  ) {
+    input.collectionRef = normalizeHostBridgeCollectionRef({
+      key: args.collectionKey,
+      id: args.collectionId,
+      libraryId: args.collectionLibraryId ?? args.libraryId,
+    });
+  }
+  return resolveCapabilityBroker(context)
+    .library.listItems(input, context.control)
+    .catch((error) => {
+      throw mapBrokerLibraryCursorError(error);
+    });
+}
+
+function mapBrokerLibraryCursorError(error: unknown): Error {
+  if (
+    error instanceof ZoteroHostCapabilityError &&
+    error.code === "invalid_request" &&
+    (error.details as { field?: unknown }).field === "cursor"
+  ) {
+    const reason = (error.details as { reason?: unknown }).reason;
+    throw new ZoteroLibraryCursorError(error.message, {
+      reason: typeof reason === "string" ? reason : "invalid_value",
+    });
+  }
+  throw error;
+}
+
+function readPageRequest(input: unknown): SelectedItemsPageRequestDto {
+  const object = asObject(input);
+  return {
+    ...(object.limit === undefined ? {} : { limit: Number(object.limit) }),
+    ...(object.cursor === undefined ? {} : { cursor: String(object.cursor) }),
+  };
+}
+
+async function toBridgeAttachmentDescriptors(
+  attachments: BridgeAttachmentProjectionInput[],
+  capability: "library.get_item_attachments" | MutationOperation,
+) {
   const registerable = attachments.filter(
     (attachment) =>
       String(attachment.path || "").trim() && !attachment.errors?.length,
@@ -280,7 +714,7 @@ async function toBridgeAttachmentDescriptorsWithContext(
       displayName: attachment.filename || attachment.title,
       contentType: attachment.contentType,
       owner: {
-        capability: "library.get_item_attachments",
+        capability,
         itemKey: attachment.parent?.key || attachment.key,
         libraryId: attachment.libraryId,
       },
@@ -295,6 +729,685 @@ async function toBridgeAttachmentDescriptorsWithContext(
       canRegister ? files[fileIndex++] : undefined,
     );
   });
+}
+
+async function toBridgeAttachmentDescriptorsWithContext(
+  input: unknown,
+  context: HostBridgeCapabilityContext,
+) {
+  const ref = itemRefFromInput(input);
+  const page = await resolveCapabilityBroker(
+    context,
+  ).library.getItemAttachments(ref, readPageRequest(input), context.control);
+  return {
+    ...page,
+    attachments: await toBridgeCanonicalAttachmentDescriptors(page.attachments),
+  };
+}
+
+async function toBridgeCanonicalAttachmentDescriptors(
+  attachments: AttachmentDetailDto[],
+) {
+  const projected = await toBridgeAttachmentDescriptors(
+    attachments.map((attachment) => ({
+      key: attachment.ref.key,
+      libraryId: attachment.ref.libraryId,
+      title: attachment.title,
+      ...(attachment.parentRef
+        ? { parent: { key: attachment.parentRef.key } }
+        : {}),
+      filename: attachment.filename || "",
+      contentType: attachment.contentType || "",
+      path: attachment.file.state === "available" ? attachment.file.path : "",
+    })),
+    "library.get_item_attachments",
+  );
+  return attachments.map((attachment, index) => {
+    const { file, ...metadata } = attachment;
+    return {
+      ...metadata,
+      file:
+        file.state === "available"
+          ? {
+              state: file.state,
+              sizeBytes: file.sizeBytes,
+              modifiedAt: file.modifiedAt,
+            }
+          : file,
+      access: projected[index].access,
+    };
+  });
+}
+
+function isCanonicalAttachmentDetail(
+  value: unknown,
+): value is AttachmentDetailDto {
+  const attachment = asObject(value);
+  const ref = asObject(attachment.ref);
+  const file = asObject(attachment.file);
+  return (
+    typeof ref.libraryId === "number" &&
+    typeof ref.key === "string" &&
+    typeof attachment.revision === "string" &&
+    typeof attachment.title === "string" &&
+    (file.state === "missing" ||
+      file.state === "not_applicable" ||
+      (file.state === "available" &&
+        typeof file.path === "string" &&
+        typeof file.sizeBytes === "number"))
+  );
+}
+
+async function projectCanonicalMutationObservation(observation: unknown) {
+  const observationObject = asObject(observation);
+  if (observationObject.state !== "settled") return observation;
+  const execution = asObject(observationObject.result);
+  if (execution.outcome !== "committed" && execution.outcome !== "unchanged") {
+    return observation;
+  }
+  const result = asObject(execution.result);
+  if (!isCanonicalAttachmentDetail(result.attachment)) return observation;
+  const [attachment] = await toBridgeCanonicalAttachmentDescriptors([
+    result.attachment,
+  ]);
+  return {
+    ...observationObject,
+    result: {
+      ...execution,
+      result: { ...result, attachment },
+    },
+  };
+}
+
+async function executeMutationWithBridgeProjection(
+  operation: MutationOperation,
+  input: unknown,
+  context: HostBridgeCapabilityContext,
+) {
+  const request = asObject(input);
+  const {
+    dryRun = false,
+    operationId: requestedOperationId,
+    ...payload
+  } = request;
+  const operationId =
+    typeof requestedOperationId === "string" && requestedOperationId
+      ? requestedOperationId
+      : context.operationId ||
+        (dryRun ? undefined : generatedMutationOperationId());
+  const canonicalInput = {
+    ...payload,
+    operation,
+    ...(!dryRun && operationId ? { operationId } : {}),
+  };
+  const storedAttachmentIngress =
+    parseBridgeStoredAttachmentIngress(canonicalInput);
+  if (isBridgeStoredAttachmentExecuteIngress(storedAttachmentIngress)) {
+    return executeBridgeStoredAttachmentMutation(
+      storedAttachmentIngress,
+      context,
+    );
+  }
+  if (storedAttachmentIngress && dryRun) {
+    return previewBridgeStoredAttachmentMutation(
+      storedAttachmentIngress,
+      context,
+    );
+  }
+  if (dryRun) {
+    return resolveCapabilityBroker(context).mutations.preview(
+      canonicalInput as MutationPreviewRequestByOperation[MutationPreviewOperation],
+      HOST_BRIDGE_MUTATION_CALLER_SCOPE,
+    );
+  }
+  const response = await executeHostBridgeCanonicalMutation({
+    broker: resolveCapabilityBroker(context),
+    request: canonicalInput as MutationExecuteRequest,
+    control: context.control,
+    ...(context.approveMutation ? { approve: context.approveMutation } : {}),
+    ...(context.canonicalMutationControl
+      ? { mutationControl: context.canonicalMutationControl }
+      : {}),
+  });
+  if (
+    operation === "literature.ingest" &&
+    (response.outcome === "committed" || response.outcome === "unchanged") &&
+    hasAcquisitionGrant(context.acquisitionScope)
+  ) {
+    const item = asObject(asObject(response.result).item);
+    const ref = item.ref as PortableItemRef | undefined;
+    const paper = asObject(payload.paper);
+    const url = String(paper.landingUrl || asObject(paper.fields).url || "");
+    if (ref && /^https?:\/\//i.test(url))
+      bindAcquisitionParent(context.acquisitionScope!, ref, {
+        title: String(item.title || ""),
+        url,
+      });
+  }
+  return projectCanonicalMutationExecution(response);
+}
+
+function generatedMutationOperationId() {
+  const crypto = (globalThis as { crypto?: { randomUUID?: () => string } })
+    .crypto;
+  return (
+    crypto?.randomUUID?.() ||
+    `mutation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+}
+
+type BridgeStoredAttachmentOperation =
+  | "attachments.create"
+  | "attachments.replaceFile";
+
+type BridgeStoredAttachmentIngress = Readonly<{
+  operation: BridgeStoredAttachmentOperation;
+  operationId?: string;
+  fileId: string;
+  targetFilename?: string;
+  inputWithoutSource: Record<string, unknown>;
+}>;
+
+type BridgeStoredAttachmentExecuteIngress = BridgeStoredAttachmentIngress &
+  Readonly<{ operationId: string }>;
+
+function isBridgeStoredAttachmentExecuteIngress(
+  ingress: BridgeStoredAttachmentIngress | undefined,
+): ingress is BridgeStoredAttachmentExecuteIngress {
+  return typeof ingress?.operationId === "string" && ingress.operationId !== "";
+}
+
+type BridgeStoredAttachmentCanonicalExecuteInput =
+  | MutationRequestByOperation["attachments.create"]
+  | MutationRequestByOperation["attachments.replaceFile"];
+
+type BridgeStoredAttachmentCanonicalPreviewInput =
+  | MutationPreviewRequestByOperation["attachments.create"]
+  | MutationPreviewRequestByOperation["attachments.replaceFile"];
+
+type BridgeStoredAttachmentCanonicalInput =
+  | BridgeStoredAttachmentCanonicalExecuteInput
+  | BridgeStoredAttachmentCanonicalPreviewInput;
+
+function parseBridgeStoredAttachmentIngress(
+  input: unknown,
+): BridgeStoredAttachmentIngress | undefined {
+  const request = asObject(input);
+  const operation = request.operation;
+  if (
+    operation !== "attachments.create" &&
+    operation !== "attachments.replaceFile"
+  ) {
+    return undefined;
+  }
+  const source = asObject(request.source);
+  if (
+    source.kind !== "stored_file" ||
+    typeof source.fileId !== "string" ||
+    !source.fileId
+  ) {
+    return undefined;
+  }
+  const { source: _source, ...inputWithoutSource } = request;
+  return {
+    operation,
+    ...(typeof request.operationId === "string" && request.operationId
+      ? { operationId: request.operationId }
+      : {}),
+    fileId: source.fileId,
+    ...(typeof source.targetFilename === "string"
+      ? { targetFilename: source.targetFilename }
+      : {}),
+    inputWithoutSource,
+  };
+}
+
+function bridgeStoredAttachmentPreparation(
+  ingress: BridgeStoredAttachmentIngress,
+  path: string,
+  descriptor?: { displayName: string; contentType: string },
+): WorkflowStoredAttachmentPreparationRequest {
+  return {
+    main: {
+      ...(descriptor
+        ? {
+            defaultMetadata: {
+              title: descriptor.displayName,
+              contentType: descriptor.contentType,
+            },
+          }
+        : {}),
+      source: { kind: "local_path", path },
+      ...(ingress.targetFilename
+        ? { targetFilename: ingress.targetFilename }
+        : {}),
+    },
+  };
+}
+
+function bridgeStoredAttachmentNonResourceSemanticInput(
+  ingress: BridgeStoredAttachmentIngress,
+  source: WorkflowStoredAttachmentPreparationRequest,
+) {
+  if (ingress.operation === "attachments.create") {
+    return createStoredAttachmentNonResourceSemanticInput<"attachments.create">(
+      ingress.inputWithoutSource as Omit<
+        MutationRequestByOperation["attachments.create"],
+        "source"
+      >,
+      source,
+    );
+  }
+  return createStoredAttachmentNonResourceSemanticInput<"attachments.replaceFile">(
+    ingress.inputWithoutSource as Omit<
+      MutationRequestByOperation["attachments.replaceFile"],
+      "source"
+    >,
+    source,
+  );
+}
+
+function bridgeStoredAttachmentCanonicalInput(
+  ingress: BridgeStoredAttachmentIngress,
+  source: WorkflowStoredAttachmentPreparationRequest,
+  prepared: Awaited<
+    ReturnType<
+      ReturnType<
+        typeof createWorkflowPreparedStoredFiles
+      >["prepareStoredAttachment"]
+    >
+  >,
+): BridgeStoredAttachmentCanonicalInput {
+  const sourceWithContent = createCanonicalStoredAttachmentSource(
+    source,
+    prepared.snapshot,
+  );
+  const canonicalSource = {
+    ...sourceWithContent,
+    content: {
+      ...sourceWithContent.content,
+      main: {
+        ...sourceWithContent.content.main,
+        sha256: bridgeCanonicalSha256(sourceWithContent.content.main.sha256),
+      },
+      companions: sourceWithContent.content.companions.map((companion) => ({
+        ...companion,
+        sha256: bridgeCanonicalSha256(companion.sha256),
+      })),
+    },
+  };
+  if (ingress.operation === "attachments.create") {
+    return {
+      ...(ingress.inputWithoutSource as Omit<
+        MutationRequestByOperation["attachments.create"],
+        "source"
+      >),
+      source: canonicalSource,
+    };
+  }
+  return {
+    ...(ingress.inputWithoutSource as Omit<
+      MutationRequestByOperation["attachments.replaceFile"],
+      "source"
+    >),
+    source: canonicalSource,
+  };
+}
+
+function bridgeStoredAttachmentPreviewInput(
+  input: BridgeStoredAttachmentCanonicalInput,
+): BridgeStoredAttachmentCanonicalPreviewInput {
+  const {
+    copyFile: _copyFile,
+    removePath: _removePath,
+    ...source
+  } = input.source as typeof input.source & {
+    copyFile?: unknown;
+    removePath?: unknown;
+  };
+  return {
+    ...input,
+    source,
+  } as BridgeStoredAttachmentCanonicalPreviewInput;
+}
+
+type PreparedBridgeStoredAttachment = Readonly<{
+  canonicalInput: BridgeStoredAttachmentCanonicalInput;
+  preparedFile: Awaited<
+    ReturnType<
+      ReturnType<
+        typeof createWorkflowPreparedStoredFiles
+      >["prepareStoredAttachment"]
+    >
+  >;
+  preparedFiles: ReturnType<
+    typeof createWorkflowPreparedStoredFiles
+  >["preparedFiles"];
+  leaseId: string;
+}>;
+
+function acquisitionIngressParent(ingress: BridgeStoredAttachmentIngress) {
+  if (ingress.operation !== "attachments.create") return undefined;
+  const { placement } =
+    ingress.inputWithoutSource as MutationRequestByOperation["attachments.create"];
+  return placement.kind === "child" ? placement.parentRef : undefined;
+}
+
+async function stageBridgeStoredAttachmentIngress(
+  ingress: BridgeStoredAttachmentIngress,
+  context: HostBridgeCapabilityContext,
+): Promise<PreparedBridgeStoredAttachment> {
+  const lease = await acquireHostBridgeUploadedFileLease(
+    [ingress.fileId],
+    context.acquisitionScope
+      ? requireAcquisitionGrant(context.acquisitionScope)
+      : undefined,
+    acquisitionIngressParent(ingress),
+  );
+  const source = bridgeStoredAttachmentPreparation(
+    ingress,
+    lease.resolved[0].source.path,
+    lease.resolved[0].descriptor,
+  );
+  const files = createWorkflowPreparedStoredFiles();
+  try {
+    const preparedFile = await files.prepareStoredAttachment(source);
+    return {
+      canonicalInput: bridgeStoredAttachmentCanonicalInput(
+        ingress,
+        source,
+        preparedFile,
+      ),
+      preparedFile,
+      preparedFiles: files.preparedFiles,
+      leaseId: lease.leaseId,
+    };
+  } catch (error) {
+    try {
+      await files.preparedFiles.dispose();
+    } catch {
+      // Preserve the staging failure: no canonical execution was admitted.
+    }
+    await releaseHostBridgeUploadedFileLease(lease.leaseId, false);
+    throw error;
+  }
+}
+
+async function disposeBridgeStoredAttachmentIngress(
+  prepared: PreparedBridgeStoredAttachment,
+  consumeLease: boolean,
+) {
+  try {
+    await prepared.preparedFiles.dispose();
+  } finally {
+    await releaseHostBridgeUploadedFileLease(prepared.leaseId, consumeLease);
+  }
+}
+
+async function previewBridgeStoredAttachmentMutation(
+  ingress: BridgeStoredAttachmentIngress,
+  context: HostBridgeCapabilityContext,
+) {
+  const prepared = await stageBridgeStoredAttachmentIngress(ingress, context);
+  let result;
+  let hasPrimaryError = false;
+  let primaryError: unknown;
+  let cleanupError: unknown;
+  try {
+    result = await resolveCapabilityBroker(context).mutations.preview(
+      bridgeStoredAttachmentPreviewInput(prepared.canonicalInput),
+      HOST_BRIDGE_MUTATION_CALLER_SCOPE,
+    );
+  } catch (error) {
+    hasPrimaryError = true;
+    primaryError = error;
+  } finally {
+    try {
+      await disposeBridgeStoredAttachmentIngress(prepared, false);
+    } catch (error) {
+      cleanupError = error;
+    }
+  }
+  if (hasPrimaryError) throw primaryError;
+  if (cleanupError !== undefined) throw cleanupError;
+  return result!;
+}
+
+function bridgeCanonicalSha256(value: string) {
+  return value.startsWith("sha256:") ? value : `sha256:${value}`;
+}
+
+function bridgeStoredAttachmentCompleteSemanticInput(
+  ingress: BridgeStoredAttachmentIngress,
+  input: BridgeStoredAttachmentCanonicalInput,
+) {
+  if (ingress.operation === "attachments.create") {
+    return createStoredAttachmentCompleteSemanticInput<"attachments.create">(
+      ingress.inputWithoutSource as Omit<
+        MutationRequestByOperation["attachments.create"],
+        "source"
+      >,
+      input.source as Extract<
+        MutationRequestByOperation["attachments.create"]["source"],
+        { kind: "stored_file" }
+      >,
+    );
+  }
+  return createStoredAttachmentCompleteSemanticInput<"attachments.replaceFile">(
+    ingress.inputWithoutSource as Omit<
+      MutationRequestByOperation["attachments.replaceFile"],
+      "source"
+    >,
+    input.source as Extract<
+      MutationRequestByOperation["attachments.replaceFile"]["source"],
+      { kind: "stored_file" }
+    >,
+  );
+}
+
+function consumesBridgeUpload(result: MutationExecutionResult<JsonObject>) {
+  return result.outcome === "committed" || result.outcome === "unchanged";
+}
+
+async function executeBridgeStoredAttachmentMutation(
+  ingress: BridgeStoredAttachmentExecuteIngress,
+  context: HostBridgeCapabilityContext,
+) {
+  // A settled or tombstoned operation is authoritative before the ephemeral
+  // upload lease is acquired. The opaque file handle is transport-only.
+  const initialSource = bridgeStoredAttachmentPreparation(ingress, "");
+  const existing = await lookupTrustedStoredAttachmentMutation<JsonObject>({
+    scope: HOST_BRIDGE_MUTATION_CALLER_SCOPE,
+    operationId: ingress.operationId,
+    operation: ingress.operation,
+    nonResourceSemanticInput: bridgeStoredAttachmentNonResourceSemanticInput(
+      ingress,
+      initialSource,
+    ),
+  });
+  if (existing.state !== "missing") {
+    return projectCanonicalMutationExecution(existing.result);
+  }
+
+  const lease = await acquireHostBridgeUploadedFileLease(
+    [ingress.fileId],
+    context.acquisitionScope
+      ? requireAcquisitionGrant(context.acquisitionScope)
+      : undefined,
+    acquisitionIngressParent(ingress),
+  );
+  const source = bridgeStoredAttachmentPreparation(
+    ingress,
+    lease.resolved[0].source.path,
+    lease.resolved[0].descriptor,
+  );
+  const files = createWorkflowPreparedStoredFiles();
+  let adapterOwnsPreparedFiles = false;
+  let consumeLease = false;
+  let hasPrimaryError = false;
+  let cleanupError: unknown;
+  let primaryError: unknown;
+  let result;
+  const acquisitionAbort = context.acquisitionScope
+    ? createCancellationController()
+    : undefined;
+  const abortAcquisition = () => acquisitionAbort?.abort();
+  let unsubscribeGrant: (() => void) | undefined;
+  try {
+    if (context.acquisitionScope) {
+      unsubscribeGrant = onAcquisitionGrantRevoked(
+        context.acquisitionScope,
+        abortAcquisition,
+      );
+      context.control?.signal?.addEventListener("abort", abortAcquisition, {
+        once: true,
+      });
+      if (context.control?.signal?.aborted) abortAcquisition();
+    }
+    result = await (async () => {
+      const preparedFile = await files.prepareStoredAttachment(source);
+      const canonicalInput = bridgeStoredAttachmentCanonicalInput(
+        ingress,
+        source,
+        preparedFile,
+      ) as BridgeStoredAttachmentCanonicalExecuteInput;
+      const replay = await lookupTrustedStoredAttachmentMutation<JsonObject>({
+        scope: HOST_BRIDGE_MUTATION_CALLER_SCOPE,
+        operationId: ingress.operationId,
+        operation: ingress.operation,
+        nonResourceSemanticInput:
+          bridgeStoredAttachmentNonResourceSemanticInput(ingress, source),
+        completeSemanticInput: bridgeStoredAttachmentCompleteSemanticInput(
+          ingress,
+          canonicalInput,
+        ),
+      });
+      if (replay.state !== "missing") {
+        consumeLease = consumesBridgeUpload(replay.result);
+        return projectCanonicalMutationExecution(replay.result);
+      }
+
+      adapterOwnsPreparedFiles = true;
+      const response = await executeHostBridgeCanonicalMutation({
+        broker: resolveCapabilityBroker(context),
+        request: canonicalInput,
+        control: acquisitionAbort
+          ? { ...context.control, signal: acquisitionAbort.signal }
+          : context.control,
+        resources: {
+          deferredStoredAttachment: {
+            async prepare() {
+              if (context.acquisitionScope)
+                requireAcquisitionGrant(context.acquisitionScope);
+              await files.preparedFiles.resolveStoredAttachment(preparedFile);
+              if (context.acquisitionScope)
+                requireAcquisitionGrant(context.acquisitionScope);
+              return preparedFile;
+            },
+          },
+          preparedFiles: files.preparedFiles,
+        },
+        ...(context.approveMutation
+          ? { approve: context.approveMutation }
+          : {}),
+        ...(context.canonicalMutationControl
+          ? { mutationControl: context.canonicalMutationControl }
+          : {}),
+      });
+      consumeLease = consumesBridgeUpload(response);
+      return projectCanonicalMutationExecution(response);
+    })();
+  } catch (error) {
+    hasPrimaryError = true;
+    primaryError = error;
+  } finally {
+    unsubscribeGrant?.();
+    context.control?.signal?.removeEventListener("abort", abortAcquisition);
+    if (!adapterOwnsPreparedFiles) {
+      try {
+        await files.preparedFiles.dispose();
+      } catch (error) {
+        cleanupError = error;
+      }
+    }
+    await releaseHostBridgeUploadedFileLease(lease.leaseId, consumeLease);
+  }
+  if (hasPrimaryError) throw primaryError;
+  if (cleanupError !== undefined) throw cleanupError;
+  return result!;
+}
+
+async function projectCanonicalMutationExecution(
+  execution: MutationExecutionResult<Record<string, unknown>>,
+) {
+  if (execution.outcome !== "committed" && execution.outcome !== "unchanged") {
+    return execution;
+  }
+  const result = asObject(execution.result);
+  if (!isCanonicalAttachmentDetail(result.attachment)) return execution;
+  const [attachment] = await toBridgeCanonicalAttachmentDescriptors([
+    result.attachment,
+  ]);
+  return {
+    ...execution,
+    result: {
+      ...result,
+      attachment,
+    },
+  };
+}
+
+async function getCanonicalMutationOperation(
+  input: unknown,
+  context: HostBridgeCapabilityContext,
+) {
+  const observation = await resolveCapabilityBroker(
+    context,
+  ).mutations.getOperation(
+    { operationId: asObject(input).operationId as string },
+    HOST_BRIDGE_MUTATION_CALLER_SCOPE,
+  );
+  return projectCanonicalMutationObservation(observation);
+}
+
+export const CANONICAL_MUTATION_PROJECTION_NAMES = [
+  "item.create",
+  "item.updateMetadata",
+  "item.changeType",
+  "item.remove",
+  "item.updateTags",
+  "item.addRelated",
+  "item.removeRelated",
+  "collection.create",
+  "collection.update",
+  "collection.updateMembership",
+  "collection.remove",
+  "notes.create",
+  "notes.updateContent",
+  "notes.remove",
+  "notes.upsertPayload",
+  "attachments.create",
+  "attachments.updateMetadata",
+  "attachments.replaceFile",
+  "attachments.move",
+  "attachments.remove",
+  "statusTags.transition",
+  "trash.setItemsState",
+  "literature.ingest",
+  "managed_note.write_custom",
+  "managed_note.write_conversation",
+  "literature_artifact.upsert_digest",
+  "literature_artifact.upsert_references",
+  "literature_artifact.upsert_citation_analysis",
+  "literature_artifact.upsert_score",
+] as const satisfies readonly MutationOperation[];
+
+export function isCanonicalMutationProjectionCapability(
+  name: string,
+): name is MutationOperation {
+  return (CANONICAL_MUTATION_PROJECTION_NAMES as readonly string[]).includes(
+    name,
+  );
 }
 
 function capability(
@@ -697,12 +1810,30 @@ function normalizeSynthesisCapabilityInput(
   capabilityName: string,
   input: Record<string, unknown>,
 ) {
+  if (capabilityName === "resolvers.resolve") {
+    return {
+      ...input,
+      paper_refs: input.paper_refs ?? [],
+      collection_key: input.collection_key ?? [],
+      combine: input.combine ?? "union",
+      cursor: input.cursor === undefined ? 0 : Number(input.cursor),
+      limit: Math.max(1, Math.min(100, Math.floor(Number(input.limit) || 25))),
+    };
+  }
   if (!SYNTHESIS_CURSOR_CAPABILITIES.has(capabilityName)) {
     return input;
   }
   const requestedLimit = Math.floor(Number(input.limit) || 25);
   return {
     ...input,
+    ...(capabilityName === "topics.list"
+      ? {
+          cursor:
+            typeof input.cursor === "number"
+              ? String(input.cursor)
+              : (input.cursor ?? ""),
+        }
+      : {}),
     limit: Math.max(1, Math.min(100, requestedLimit)),
   };
 }
@@ -753,9 +1884,52 @@ async function applySynthesisOutputBoundary(
   if (capabilityName === "paper_artifacts.resolve_topic_digest") {
     return synthesisTextChunk(result, "digest_markdown", input);
   }
+  if (capabilityName === "topics.get_planning_context") {
+    const object = asObject(result);
+    const library = asObject(object.library);
+    const graph = asObject(object.topic_graph);
+    const papers = Array.isArray(library.papers) ? library.papers : [];
+    const topics = Array.isArray(object.topics) ? object.topics : [];
+    const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+    const edges = Array.isArray(graph.edges) ? graph.edges : [];
+    const previewLimit = Math.max(
+      1,
+      Math.min(5000, Math.floor(Number(input.limit) || 100)),
+    );
+    const displayName = "synthesis-topic-planning-context.json";
+    const file = await registerBoundedOutputFile({
+      capability: capabilityName,
+      displayName,
+      contentType: "application/json",
+      content: `${JSON.stringify(result, null, 2)}\n`,
+    });
+    return {
+      summary: {
+        totalPapers: Math.max(
+          papers.length,
+          Math.floor(Number(library.total_papers) || 0),
+        ),
+        totalTopics: topics.length,
+        graphNodes: nodes.length,
+        graphEdges: edges.length,
+        paperRefs: papers.slice(0, previewLimit).map((entry) => {
+          const paper = asObject(entry);
+          return paper.paper_ref || paper.paperRef || paper.key;
+        }),
+        previewTruncated: papers.length > previewLimit,
+      },
+      diagnostics: asObject(object.diagnostics),
+      delivery: {
+        mode: "bridge-download",
+        bundle: file,
+        downloadCommand: `zotero-bridge file download ${file.fileId} --output ${displayName}`,
+      },
+    };
+  }
   if (capabilityName === "topics.get_review_input") {
     const object = asObject(result);
     const topic = asObject(object.topic);
+    const registryRows = asObject(object.registry_artifact_coverage).rows;
     const file = await registerBoundedOutputFile({
       capability: capabilityName,
       displayName: `synthesis-review-input-${String(topic.topic_id || input.topicId || input.topic_id || "topic")}.json`,
@@ -768,9 +1942,7 @@ async function applySynthesisOutputBoundary(
         title: topic.title,
       },
       summary: {
-        registryRows: Array.isArray(object.registry_rows)
-          ? object.registry_rows.length
-          : 0,
+        registryRows: Array.isArray(registryRows) ? registryRows.length : 0,
         graphNodes: Array.isArray(asObject(object.citation_graph_slice).nodes)
           ? (asObject(object.citation_graph_slice).nodes as unknown[]).length
           : 0,
@@ -1118,12 +2290,12 @@ async function debugStatus(
   context: HostBridgeCapabilityContext,
 ) {
   const object = asObject(input);
-  const [taskRuntime, acpSkillRunDashboard] = await Promise.all([
+  const [taskRuntime, acpSkillRunStore] = await Promise.all([
     import("./taskRuntime"),
-    import("./acpSkillRunDashboardFacade"),
+    import("./acp/skillRun/acpSkillRunStore"),
   ]);
   const { listActiveWorkflowTaskSummaries, listWorkflowTasks } = taskRuntime;
-  const { listAcpSkillRunSummaries } = acpSkillRunDashboard;
+  const { listAcpSkillRunSummaries } = acpSkillRunStore;
   const tasks = listWorkflowTasks();
   const activeTasks = listActiveWorkflowTaskSummaries();
   const runs = listAcpSkillRunSummaries();
@@ -1161,10 +2333,7 @@ async function debugStatus(
 
 async function debugPersistenceSnapshot(input: unknown) {
   const object = asObject(input);
-  const [usage, integrity] = await Promise.all([
-    scanRuntimePersistenceUsage(),
-    scanPersistenceIntegrity(),
-  ]);
+  const { usage, integrity } = await scanRuntimePersistenceGovernance();
   return debugEnvelope("host_bridge.debug.persistence.snapshot.v1", object, {
     usage: redactLocalPaths(usage, object.includeLocalPaths === true),
     integrity: redactLocalPaths(integrity, object.includeLocalPaths === true),
@@ -1175,12 +2344,12 @@ async function debugPersistenceSnapshot(input: unknown) {
 async function debugTasksSnapshot(input: unknown) {
   const object = asObject(input);
   const limit = debugLimit(object);
-  const [taskRuntime, acpSkillRunDashboard] = await Promise.all([
+  const [taskRuntime, acpSkillRunStore] = await Promise.all([
     import("./taskRuntime"),
-    import("./acpSkillRunDashboardFacade"),
+    import("./acp/skillRun/acpSkillRunStore"),
   ]);
   const { listActiveWorkflowTaskSummaries, listWorkflowTasks } = taskRuntime;
-  const { listAcpSkillRunSummaries } = acpSkillRunDashboard;
+  const { listAcpSkillRunSummaries } = acpSkillRunStore;
   const tasks = listWorkflowTasks();
   const activeTasks = listActiveWorkflowTaskSummaries({ limit });
   const runs = listAcpSkillRunSummaries({ limit });
@@ -1205,7 +2374,7 @@ async function debugSkillRunnerConnectionsSnapshot(input: unknown) {
   ) {
     const object = asObject(input);
     const { getSkillRunnerConnectionGovernorSnapshot } =
-      await import("./skillRunnerConnectionAudit");
+      await import("./skillRunner/connection/skillRunnerConnectionAudit");
     return debugEnvelope(
       "host_bridge.debug.skillrunner.connections.snapshot.v1",
       object,
@@ -1218,44 +2387,332 @@ async function debugSkillRunnerConnectionsSnapshot(input: unknown) {
   throw new Error("SkillRunner connection audit is unavailable");
 }
 
+type SynthesisClientCapabilityMethod =
+  | "searchEvidence"
+  | "searchSemanticEvidence"
+  | "readSemanticContext"
+  | "searchTopics"
+  | "listTopics"
+  | "findTopicsByPaperRef"
+  | "getTopicContext"
+  | "getTopicPlanningContext"
+  | "getTopicReport"
+  | "getSchemas"
+  | "queryConceptKb"
+  | "queryCitationGraphCluster"
+  | "getLibraryIndex"
+  | "resolveResolver"
+  | "getReferenceSidecarIndex"
+  | "startReferenceSidecarRefresh"
+  | "getPublicMaintenanceOperation"
+  | "queryCitationGraph"
+  | "getCitationGraphSlice"
+  | "getCitationGraphLayout"
+  | "getCitationGraphMetrics"
+  | "rankExternalReferences"
+  | "rankLibraryPapers"
+  | "refreshCitationGraphMetricsNow"
+  | "startCitationGraphUpdate"
+  | "getPaperArtifactManifest"
+  | "readPaperArtifacts"
+  | "exportFilteredPaperArtifacts"
+  | "resolveTopicPaperDigest"
+  | "getReviewInput"
+  | "getAttentionQueue";
+
+function topicReportRequest(
+  input: SynthesisJsonObject,
+): SynthesisTopicReportRequest {
+  return {
+    topicId: String(input.topicId || input.topic_id || "").trim(),
+  };
+}
+
+function paperArtifactsRequest(
+  input: SynthesisJsonObject,
+): SynthesisPaperArtifactsRequest {
+  const refs = [
+    ...(Array.isArray(input.paper_refs) ? input.paper_refs : []),
+    ...(Array.isArray(input.paperRefs) ? input.paperRefs : []),
+    input.paper_ref,
+    input.paperRef,
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+  const artifactTypes = [
+    ...(Array.isArray(input.artifact_types) ? input.artifact_types : []),
+    ...(Array.isArray(input.artifactTypes) ? input.artifactTypes : []),
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+  return {
+    paper_refs: Array.from(new Set(refs)),
+    ...(artifactTypes.length
+      ? { artifact_types: Array.from(new Set(artifactTypes)) }
+      : {}),
+  };
+}
+
+function invokeSynthesisClientCapability(
+  client: SynthesisClient,
+  methodName: SynthesisClientCapabilityMethod,
+  input: SynthesisJsonObject,
+  delivery: SynthesisDeliveryContext,
+) {
+  switch (methodName) {
+    case "searchEvidence":
+      return client.searchEvidence(
+        rebuildSynthesisEvidenceSearchRequest(input),
+      );
+    case "searchSemanticEvidence":
+      return client.searchSemanticEvidence(
+        rebuildSynthesisSemanticEvidenceSearchRequest(input),
+      );
+    case "readSemanticContext":
+      return client.readSemanticContext(
+        rebuildSynthesisSemanticEvidenceContextRequest(input),
+      );
+    case "searchTopics":
+      return client.topics.search(rebuildSynthesisTopicSearchRequest(input));
+    case "listTopics":
+      return client.topics.list(rebuildSynthesisTopicListRequest(input));
+    case "findTopicsByPaperRef":
+      return client.topics.findByPaperRef(
+        rebuildSynthesisTopicFindRequest(input),
+      );
+    case "getTopicContext":
+      return client.topics.getContext(
+        rebuildSynthesisTopicContextRequest(input),
+        delivery,
+      );
+    case "getTopicPlanningContext":
+      return client.topics.getPlanningContext();
+    case "getTopicReport":
+      return client.topics.getTopicReport(topicReportRequest(input));
+    case "getSchemas":
+      return client.maintenance.getSchemas();
+    case "queryConceptKb":
+      return client.concepts.query(input);
+    case "queryCitationGraphCluster":
+      return client.graph.queryCluster(input);
+    case "getLibraryIndex":
+      return client.libraryIndex.getPage(input);
+    case "resolveResolver":
+      return client.topics.resolveResolver(
+        rebuildSynthesisTopicResolverRequest(input),
+      );
+    case "getReferenceSidecarIndex":
+      return client.references.getSidecarIndex(input);
+    case "startReferenceSidecarRefresh":
+      return client.references.startRefresh(input);
+    case "getPublicMaintenanceOperation":
+      return client.maintenance.getOperation(
+        input as unknown as
+          | { operation_id: string; operationId?: never }
+          | { operationId: string; operation_id?: never },
+      );
+    case "queryCitationGraph":
+      return client.graph.getOverview(input);
+    case "getCitationGraphSlice":
+      return client.graph.getSlice(input);
+    case "getCitationGraphLayout":
+      return client.graph.getPersistedLayout(input);
+    case "getCitationGraphMetrics":
+      return client.graph.getMetrics(input);
+    case "rankExternalReferences":
+      return client.references.rankExternalReferences(input);
+    case "rankLibraryPapers":
+      return client.graph.rankLibraryPapers(input);
+    case "refreshCitationGraphMetricsNow":
+      return client.graph.refreshMetricsNow(input);
+    case "startCitationGraphUpdate":
+      return client.graph.startUpdate(input);
+    case "getPaperArtifactManifest":
+      return client.artifacts.getManifest(input);
+    case "readPaperArtifacts":
+      return client.artifacts.readPaperArtifacts(paperArtifactsRequest(input));
+    case "exportFilteredPaperArtifacts":
+      return client.artifacts.exportFiltered(input, delivery);
+    case "resolveTopicPaperDigest":
+      return client.artifacts.resolveTopicPaperDigest(
+        rebuildSynthesisWorkbenchPaperDigestReadRequest(input),
+      );
+    case "getReviewInput":
+      return client.workflowReview.getInput(
+        rebuildSynthesisWorkflowReviewRequest(input),
+      );
+    case "getAttentionQueue":
+      return client.references.getAttentionQueue(input);
+  }
+}
+
 function synthesisCapability(
   name: string,
-  methodName: SynthesisMcpServiceMethod,
+  methodName: SynthesisClientCapabilityMethod,
 ): HostBridgeCapabilityDefinition {
   return capability(name, async (input, context) => {
-    const service =
-      context.resolveSynthesisService?.() ||
-      (getDefaultSynthesisService() as unknown as SynthesisMcpService);
-    const method = service?.[methodName];
-    if (typeof method !== "function") {
-      throw new Error(
-        `Synthesis service method is unavailable: ${String(methodName)}`,
-      );
-    }
     const normalizedInput = normalizeSynthesisCapabilityInput(
       name,
       asObject(input),
+    ) as SynthesisJsonObject;
+    if (name === "resolvers.resolve") {
+      rebuildSynthesisTopicResolverRequest(normalizedInput);
+    }
+    const client = await (context.resolveSynthesisClient?.() ||
+      getDefaultSynthesisClient());
+    if (name === "topics.list") {
+      const inventory = await loadPublicTopicInventory(
+        {
+          listPage: (request) => client.topics.list(request),
+          planningContext: () => client.topics.getPlanningContext(),
+        },
+        rebuildSynthesisTopicListRequest(normalizedInput),
+      );
+      return applySynthesisOutputBoundary(name, normalizedInput, inventory);
+    }
+    const result = await invokeSynthesisClientCapability(
+      client,
+      methodName,
+      normalizedInput,
+      { mode: context.connectionMode },
     );
-    const result = await method(normalizedInput, {
-      hostBridge: {
-        connectionMode: context.connectionMode,
+    return applySynthesisOutputBoundary(name, normalizedInput, result);
+  });
+}
+
+async function resolveDirectResearchBundleApplication(
+  context: HostBridgeCapabilityContext,
+) {
+  const injected = context.resolveDirectResearchBundleApplication?.();
+  if (injected) return injected;
+  const [client, broker] = await Promise.all([
+    context.resolveSynthesisClient?.() || getDefaultSynthesisClient(),
+    resolveCapabilityBroker(context),
+  ]);
+  return createDirectResearchBundleApplication({
+    client,
+    host: {
+      async resolveItems(selectors) {
+        const papers = [];
+        for (const selector of selectors) {
+          const detail = await broker.library.getItemDetail(
+            normalizeHostBridgeItemRef(selector),
+            context.control,
+          );
+          if (detail.kind !== "regular") {
+            throw new ZoteroHostCapabilityError(
+              "invalid_ref",
+              "Expected a regular item",
+              {
+                kind: "item",
+                reason: "wrong_kind",
+              },
+            );
+          }
+          const item = detail.item;
+          const attachments: AttachmentDetailDto[] = [];
+          let cursor: string | undefined;
+          do {
+            const page = await broker.library.getItemAttachments(
+              item.ref,
+              { limit: 100, ...(cursor ? { cursor } : {}) },
+              context.control,
+            );
+            attachments.push(...page.attachments);
+            cursor = page.hasMore ? (page.nextCursor ?? undefined) : undefined;
+          } while (cursor);
+          papers.push({
+            paperRef: `${item.ref.libraryId}:${item.ref.key}`,
+            libraryId: item.ref.libraryId,
+            itemKey: item.ref.key,
+            title: item.title,
+            metadata: item,
+            attachments: attachments.flatMap((attachment) =>
+              attachment.file.state === "available"
+                ? [
+                    {
+                      path: attachment.file.path,
+                      filename: attachment.filename || "",
+                      contentType: attachment.contentType || "",
+                    },
+                  ]
+                : [],
+            ),
+          });
+        }
+        return papers;
       },
+    },
+  });
+}
+
+function directResearchBundleCapability(
+  name: "items.export_research_bundle" | "topics.export_research_bundle",
+  method: "exportPapers" | "exportTopics",
+): HostBridgeCapabilityDefinition {
+  return capability(name, async (input, context) => {
+    const normalizedInput = normalizeSynthesisCapabilityInput(
+      name,
+      asObject(input),
+    ) as SynthesisJsonObject;
+    const application = await resolveDirectResearchBundleApplication(context);
+    const result = await application[method](normalizedInput, {
+      mode: context.connectionMode,
     });
     return applySynthesisOutputBoundary(name, normalizedInput, result);
   });
 }
 
-async function callSynthesisDebugService(methodName: string, input: unknown) {
+async function callSynthesisDebugClient(
+  context: HostBridgeCapabilityContext,
+  methodName: string,
+  input: unknown,
+) {
   const object = asObject(input);
-  const service = getDefaultSynthesisService() as unknown as Record<
-    string,
-    unknown
-  >;
-  const method = service[methodName];
-  if (typeof method !== "function") {
-    throw new Error(`Synthesis debug method is unavailable: ${methodName}`);
+  const client = await (context.resolveSynthesisClient?.() ||
+    getDefaultSynthesisClient());
+  const requiredString = (field: "paperRef" | "topicId") => {
+    const value = object[field];
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error(`Synthesis debug ${field} is required`);
+    }
+    return value;
+  };
+  let result: SynthesisJsonObject;
+  switch (methodName) {
+    case "debugSynthesisSnapshot":
+      result = await client.debug.snapshot(object as SynthesisJsonObject);
+      break;
+    case "debugSynthesisOperationsList":
+      result = await client.debug.listOperations(object as SynthesisJsonObject);
+      break;
+    case "debugSynthesisProfilerList":
+      result = await client.debug.listProfiler(object as SynthesisJsonObject);
+      break;
+    case "debugSynthesisPaperInspect":
+      result = await client.debug.inspectPaper({
+        paperRef: requiredString("paperRef"),
+      });
+      break;
+    case "debugSynthesisTopicInspect":
+      result = await client.debug.inspectTopic({
+        topicId: requiredString("topicId"),
+      });
+      break;
+    case "debugSynthesisDiff":
+      result = await client.debug.diff(object as SynthesisJsonObject);
+      break;
+    case "debugSynthesisCacheList":
+      result = await client.debug.listCache(object as SynthesisJsonObject);
+      break;
+    case "debugSynthesisCleanInstallReset":
+      result = await client.debug.cleanInstallReset(
+        object as SynthesisJsonObject,
+      );
+      break;
+    default:
+      throw new Error(`Synthesis debug method is unavailable: ${methodName}`);
   }
-  const result = await method(object);
   const includeFull =
     object.includeFull === true || object.include_full === true;
   const requiresFileDelivery =
@@ -1273,12 +2730,14 @@ async function callSynthesisDebugService(methodName: string, input: unknown) {
     return result;
   }
   const capability =
-    {
-      debugSynthesisSnapshot: "debug.synthesis.snapshot",
-      debugSynthesisProfilerList: "debug.synthesis.profiler.list",
-      debugSynthesisPaperInspect: "debug.synthesis.paper.inspect",
-      debugSynthesisTopicInspect: "debug.synthesis.topic.inspect",
-    }[methodName] || "debug.synthesis";
+    (
+      {
+        debugSynthesisSnapshot: "debug.synthesis.snapshot",
+        debugSynthesisProfilerList: "debug.synthesis.profiler.list",
+        debugSynthesisPaperInspect: "debug.synthesis.paper.inspect",
+        debugSynthesisTopicInspect: "debug.synthesis.topic.inspect",
+      } as Record<string, string>
+    )[methodName] || "debug.synthesis";
   const displayName = `${capability.replace(/[^A-Za-z0-9._-]+/g, "-")}.json`;
   const file = await registerBoundedOutputFile({
     capability,
@@ -1300,122 +2759,120 @@ async function callSynthesisDebugService(methodName: string, input: unknown) {
 
 const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
   capability("context.get_current_view", (_input, context) =>
-    resolveHostBridgeApis(context).context.getCurrentView(),
+    bridgeCurrentView(context),
   ),
-  capability("context.get_selected_items", (_input, context) => {
-    const items = resolveHostBridgeApis(context).context.getSelectedItems();
-    return {
-      items,
-      nextCursor: null,
-      hasMore: false,
-      returned: items.length,
-      total: items.length,
-      limit: items.length,
-    };
-  }),
-  capability("library.search_items", async (input, context) => {
-    const page = await resolveHostBridgeApis(context).library.listItems(
-      asObject(input) as {
-        query: string;
-        limit?: number | string;
-        libraryId?: number | string;
-      },
+  capability("context.get_selected_items", (input, context) =>
+    bridgeSelectedItems(input, context),
+  ),
+  capability("library.search_items", (input, context) => {
+    const library = resolveCapabilityBroker(context).library;
+    if (
+      !("searchItems" in library) ||
+      typeof library.searchItems !== "function"
+    ) {
+      throw new ZoteroHostCapabilityError(
+        "unavailable",
+        "Broker library search capability is unavailable",
+        { reason: "capability" },
+      );
+    }
+    return library.searchItems(
+      asObject(input) as LibraryItemSearchRequestDto,
+      context.control,
     );
-    return {
-      items: page.items,
-      truncated: page.hasMore,
-    };
   }),
   capability("library.list_items", (input, context) =>
-    resolveHostBridgeApis(context).library.listItems(
-      libraryListArgsFromInput(input),
-    ),
+    bridgeLibraryItems(context, libraryListArgsFromInput(input)),
   ),
   capability("library.sync_snapshot", (input, context) =>
-    resolveHostBridgeApis(context).library.syncSnapshot(
-      libraryListArgsFromInput(input),
+    resolveCapabilityBroker(context).library.syncSnapshot(
+      librarySnapshotArgsFromInput(input),
+      { ownerId: `host-bridge:${context.connectionMode}` },
+      context.control,
     ),
   ),
   capability("library.readiness_audit", (input, context) =>
-    resolveHostBridgeApis(context).library.readinessAudit(
+    resolveCapabilityBroker(context).library.readinessAudit(
       libraryListArgsFromInput(input),
+      context.control,
     ),
   ),
-  capability("library.get_item_detail", (input, context) =>
-    resolveHostBridgeApis(context).library.getItemDetail(
-      itemRefFromInput(input),
-    ),
-  ),
-  capability("library.get_item_notes", async (input, context) => {
+  capability("library.list_saved_searches", (input, context) => {
     const object = asObject(input);
-    const notes = [];
-    const sourceLimit = 100;
-    for (let cursor = 0; ; cursor += sourceLimit) {
-      const batch = await resolveHostBridgeApis(context).library.getItemNotes(
-        itemRefFromInput(input),
-        {
-          ...object,
-          cursor,
-          limit: sourceLimit,
-        },
-      );
-      notes.push(...batch);
-      if (batch.length < sourceLimit) break;
-    }
-    return paginateCapabilityRows({
-      scope: "library item notes",
-      section: "items",
-      input: object,
-      rows: notes,
-    });
+    return resolveCapabilityBroker(context).library.listSavedSearches(
+      {
+        ...readPageRequest(input),
+        ...(object.libraryId === undefined
+          ? {}
+          : { libraryId: Number(object.libraryId) }),
+      },
+      context.control,
+    );
   }),
-  capability("library.get_note_detail", (input, context) =>
-    resolveHostBridgeApis(context).library.getNoteDetail(
+  capability("library.get_item_detail", async (input, context) => {
+    const detail = await resolveCapabilityBroker(context).library.getItemDetail(
       itemRefFromInput(input),
-      asObject(input) as ZoteroHostNoteDetailArgs,
+      context.control,
+    );
+    return detail.kind === "attachment"
+      ? {
+          kind: detail.kind,
+          item: (
+            await toBridgeCanonicalAttachmentDescriptors([detail.item])
+          )[0],
+        }
+      : detail;
+  }),
+  capability("library.get_item_notes", (input, context) =>
+    resolveCapabilityBroker(context).library.getItemNotes(
+      itemRefFromInput(input),
+      readPageRequest(input),
+      context.control,
     ),
   ),
-  capability("library.list_note_payloads", async (input, context) =>
-    paginateCapabilityRows({
-      scope: "library note payloads",
-      section: "payloads",
-      input: asObject(input),
-      rows: await resolveHostBridgeApis(context).library.listNotePayloads(
-        itemRefFromInput(input),
-      ),
-    }),
+  capability("library.get_note_detail", async (input, context) => {
+    const object = asObject(input);
+    const detail = await resolveCapabilityBroker(context).library.getNoteDetail(
+      itemRefFromInput(input),
+      { format: object.format === "html" ? "html" : "text" },
+      context.control,
+    );
+    if (detail.kind === "managed") return detail;
+    const { text, ...window } = chunkHostBridgeText(detail.content, object);
+    return { ...detail, content: text, ...window };
+  }),
+  capability("library.list_note_payloads", (input, context) =>
+    resolveCapabilityBroker(context).library.listNotePayloads(
+      itemRefFromInput(input),
+      readPageRequest(input),
+      context.control,
+    ),
   ),
   capability("library.get_note_payload", (input, context) =>
-    resolveHostBridgeApis(context).library.getNotePayload(
+    resolveCapabilityBroker(context).library.getNotePayload(
       itemRefFromInput(input),
-      asObject(input) as ZoteroHostNotePayloadDetailArgs,
+      { payloadType: String(asObject(input).payloadType || "") },
+      context.control,
     ),
   ),
-  capability("library.get_item_attachments", async (input, context) =>
-    paginateCapabilityRows({
-      scope: "library item attachments",
-      section: "attachments",
-      input: asObject(input),
-      rows: await toBridgeAttachmentDescriptorsWithContext(input, context),
-    }),
+  capability("library.get_item_attachments", (input, context) =>
+    toBridgeAttachmentDescriptorsWithContext(input, context),
   ),
-  capability("library.list_annotations", async (input, context) =>
-    paginateCapabilityRows({
-      scope: "library annotation list",
-      section: "annotations",
-      input: asObject(input),
-      rows: await resolveHostBridgeApis(context).library.listAnnotations(
-        itemRefFromInput(input),
-      ),
-    }),
+  capability("library.list_annotations", (input, context) =>
+    resolveCapabilityBroker(context).library.listAnnotations(
+      itemRefFromInput(input),
+      readPageRequest(input),
+      context.control,
+    ),
   ),
   capability("library.export_annotations", async (input, context) => {
     const object = asObject(input);
-    const exported = await resolveHostBridgeApis(
+    const exported = await resolveCapabilityBroker(
       context,
     ).library.exportAnnotations(
       itemRefFromInput(input),
       object as { format?: string },
+      context.control,
     );
     const format = String(exported.format || "markdown");
     const content =
@@ -1497,16 +2954,12 @@ const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
     }
     return { productId: product.productId, removed: true };
   }),
-  capability("mutation.preview", (input, context) =>
-    resolveHostBridgeApis(context).mutations.preview(
-      asObject(input) as ZoteroHostMutationRequest,
+  ...CANONICAL_MUTATION_PROJECTION_NAMES.map((operation) =>
+    capability(operation, (input, context) =>
+      executeMutationWithBridgeProjection(operation, input, context),
     ),
   ),
-  capability("mutation.execute", (input, context) =>
-    resolveHostBridgeApis(context).mutations.execute(
-      asObject(input) as ZoteroHostMutationRequest,
-    ),
-  ),
+  capability("mutation.get_operation", getCanonicalMutationOperation),
   capability("diagnostic.get_status", (_input, context) => context.getStatus()),
   debugCapability("debug.status", debugStatus),
   debugCapability("debug.persistence.snapshot", debugPersistenceSnapshot),
@@ -1518,7 +2971,7 @@ const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
   debugCapability("debug.acpSkillRun.reapplyResult", async (input) => {
     const object = asObject(input);
     const { reapplyAcpSkillRunResult } =
-      await import("./acpSkillRunnerOrchestrator");
+      await import("./acp/skillRun/acpSkillRunnerOrchestrator");
     return reapplyAcpSkillRunResult({
       requestId: object.requestId as string | undefined,
       runId: object.runId as string | undefined,
@@ -1539,34 +2992,46 @@ const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
     });
   }),
   debugCapability("debug.zotero.eval", (input) => debugZoteroEval(input)),
-  debugCapability("debug.synthesis.snapshot", (input) =>
-    callSynthesisDebugService("debugSynthesisSnapshot", input),
+  debugCapability("debug.synthesis.snapshot", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisSnapshot", input),
   ),
-  debugCapability("debug.synthesis.operations.list", (input) =>
-    callSynthesisDebugService("debugSynthesisOperationsList", input),
+  debugCapability("debug.synthesis.operations.list", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisOperationsList", input),
   ),
-  debugCapability("debug.synthesis.profiler.list", (input) =>
-    callSynthesisDebugService("debugSynthesisProfilerList", input),
+  debugCapability("debug.synthesis.profiler.list", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisProfilerList", input),
   ),
-  debugCapability("debug.synthesis.paper.inspect", (input) =>
-    callSynthesisDebugService("debugSynthesisPaperInspect", input),
+  debugCapability("debug.synthesis.paper.inspect", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisPaperInspect", input),
   ),
-  debugCapability("debug.synthesis.topic.inspect", (input) =>
-    callSynthesisDebugService("debugSynthesisTopicInspect", input),
+  debugCapability("debug.synthesis.topic.inspect", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisTopicInspect", input),
   ),
-  debugCapability("debug.synthesis.diff", (input) =>
-    callSynthesisDebugService("debugSynthesisDiff", input),
+  debugCapability("debug.synthesis.diff", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisDiff", input),
   ),
-  debugCapability("debug.synthesis.cache.list", (input) =>
-    callSynthesisDebugService("debugSynthesisCacheList", input),
+  debugCapability("debug.synthesis.cache.list", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisCacheList", input),
   ),
-  debugCapability("debug.synthesis.cleanInstallReset", (input) =>
-    callSynthesisDebugService("debugSynthesisCleanInstallReset", input),
+  debugCapability("debug.synthesis.cleanInstallReset", (input, context) =>
+    callSynthesisDebugClient(context, "debugSynthesisCleanInstallReset", input),
   ),
+  synthesisCapability("synthesis.search_evidence", "searchEvidence"),
+  synthesisCapability(
+    "synthesis.search_semantic_evidence",
+    "searchSemanticEvidence",
+  ),
+  synthesisCapability("synthesis.read_semantic_context", "readSemanticContext"),
+  synthesisCapability("topics.search", "searchTopics"),
   synthesisCapability("topics.list", "listTopics"),
   synthesisCapability("topics.find_by_paper_ref", "findTopicsByPaperRef"),
   synthesisCapability("topics.get_context", "getTopicContext"),
+  synthesisCapability("topics.get_planning_context", "getTopicPlanningContext"),
   synthesisCapability("topics.get_report", "getTopicReport"),
+  directResearchBundleCapability(
+    "topics.export_research_bundle",
+    "exportTopics",
+  ),
   synthesisCapability("schemas.get", "getSchemas"),
   synthesisCapability("concepts.query", "queryConceptKb"),
   synthesisCapability(
@@ -1606,6 +3071,10 @@ const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
     "getPaperArtifactManifest",
   ),
   synthesisCapability("paper_artifacts.read", "readPaperArtifacts"),
+  directResearchBundleCapability(
+    "items.export_research_bundle",
+    "exportPapers",
+  ),
   synthesisCapability(
     "paper_artifacts.export_filtered",
     "exportFilteredPaperArtifacts",
@@ -1616,6 +3085,32 @@ const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
   ),
   synthesisCapability("topics.get_review_input", "getReviewInput"),
   synthesisCapability("insights.get_attention_queue", "getAttentionQueue"),
+  capability("navigation.focus_zotero", (input, context) =>
+    bridgeNavigation("navigation.focus_zotero", input, context),
+  ),
+  capability("navigation.select_library_view", (input, context) =>
+    bridgeNavigation("navigation.select_library_view", input, context),
+  ),
+  capability("navigation.select_collection", (input, context) =>
+    bridgeNavigation("navigation.select_collection", input, context),
+  ),
+  capability("navigation.select_saved_search", (input, context) =>
+    bridgeNavigation("navigation.select_saved_search", input, context),
+  ),
+  capability("navigation.reveal_items", (input, context) =>
+    bridgeNavigation("navigation.reveal_items", input, context),
+  ),
+  capability("navigation.open_item", (input, context) =>
+    bridgeNavigation("navigation.open_item", input, context),
+  ),
+  capability("navigation.open_reader_location", (input, context) =>
+    bridgeNavigation("navigation.open_reader_location", input, context),
+  ),
+  ...Object.keys(ACQUISITION_SCHEMAS).map((name) =>
+    capability(`acquisition.${name}`, (input, context) =>
+      bridgeAcquisition(name as keyof AcquisitionInputs, input, context),
+    ),
+  ),
 ];
 
 const CAPABILITY_BY_NAME = new Map<string, HostBridgeCapabilityDefinition>(
@@ -1746,3 +3241,4 @@ export async function executeHostBridgeCapability(
   }
   return data;
 }
+import type { PortableItemRef } from "../workflows/types";

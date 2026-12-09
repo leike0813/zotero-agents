@@ -1,128 +1,125 @@
-# Topic Synthesis
+# Síntesis temática
 
-## Purpose
+## Objetivo
 
-Create a Topic Synthesis through a three-step automated pipeline, performing systematic analysis and synthesis of a group of related papers.
+Este flujo analiza de forma sistemática un conjunto de artículos relacionados y sintetiza sus resultados en tres pasos automáticos. Sigue el mismo proceso de creación de temas que el banco de trabajo de síntesis, desde la descripción inicial del tema hasta el informe de análisis completo.
 
-Corresponding to the Topic creation flow in the Synthesis Workbench, this workflow provides end-to-end processing from topic seed to a complete analysis report.
+## Cuándo utilizarlo
 
-## Use Cases
+- Para elaborar un análisis de conjunto sobre una línea de investigación.
+- Para construir automáticamente una taxonomía y una cronología, extraer las afirmaciones principales e identificar futuras líneas de investigación.
+- Para generar un informe de síntesis estructurado.
 
-- Creating a comprehensive topic analysis around a research direction
-- Automatically building a taxonomy, key claims, timeline, and future directions
-- Generating a structured synthesis analysis report
+## Requisitos de entrada
 
-## Input Constraints
-
-| Constraint Type | Description |
+| Requisito | Descripción |
 |---------|------|
-| Input Unit | workflow (no items need to be selected) |
-| Trigger Method | Run from Dashboard, or triggered in the Synthesis Workbench |
+| Unidad de entrada | `workflow` (puede ejecutarse sin seleccionar elementos) |
+| Inicio | Desde el panel de control o el banco de trabajo de síntesis |
 
-## Execution Flow
+## Etapas de ejecución
 
-This workflow consists of **3 sequentially executed skills** that automatically hand off to each other:
+El flujo encadena **tres habilidades**. Cada una entrega automáticamente sus resultados a la siguiente.
 
 ```
 1. create-topic-synthesis-prepare
-   └── Receive topic seed
-       └── Create topic intent
-       └── Build paper workset
-       └── Prepare analysis context
+   └── Recibir la descripción inicial del tema
+       └── Definir el objetivo del tema
+       └── Reunir los artículos que se van a analizar
+       └── Preparar el contexto del análisis
 
 2. topic-synthesis-core-enrichment
-   └── Core enrichment
-       └── Write Taxonomy (classification system)
-       └── Build Timeline
-       └── Extract Claims
-       └── Analyze Future Directions
-       └── Generate Review Outline
-       └── Knowledge graph completion
+   └── Desarrollar el análisis principal
+       └── Elaborar la taxonomía (sistema de clasificación)
+       └── Construir la cronología
+       └── Extraer las afirmaciones
+       └── Analizar futuras líneas de investigación
+       └── Generar un esquema para la revisión de la literatura
+       └── Completar el grafo de conocimiento
 
 3. topic-synthesis-finalize
-   └── Coverage determination
-       └── Generate external context summary
-       └── Curation suggestions
-       └── Generate final analysis summary
+   └── Determinar la cobertura
+       └── Resumir el contexto externo
+       └── Proponer mejoras para la selección y organización del material
+       └── Generar el resumen final del análisis
 ```
 
-## Outputs
+## Resultados
 
-After execution completes, the topic synthesis results are written to the Synthesis system's persistent storage and reflected in the Topics and Graph views of the Synthesis Workbench.
+Al finalizar, el sistema de síntesis guarda los resultados de forma persistente. Puedes consultarlos en las vistas de temas y de grafo del banco de trabajo de síntesis.
 
-Specific outputs include:
+- **Metadatos del tema**: nombre, descripción y fecha y hora de creación.
+- **Taxonomía**: clasificación jerárquica del tema.
+- **Cronología**: acontecimientos relevantes ordenados por fecha.
+- **Afirmaciones**: afirmaciones principales extraídas de los artículos y las evidencias que las respaldan.
+- **Comparaciones**: análisis comparativo según varias dimensiones.
+- **Líneas futuras**: propuestas para investigaciones posteriores.
+- **Cobertura**: análisis de la bibliografía que abarca la síntesis.
+- **Informe**: informe del análisis de síntesis.
 
-- **Topic Metadata**: Name, description, creation time
-- **Taxonomy**: Hierarchical topic classification system
-- **Timeline Events**: Important events organized chronologically
-- **Claims**: Extracted key claims and their evidence
-- **Comparisons**: Multi-dimensional comparative analysis
-- **Future Directions**: Future research direction suggestions
-- **Coverage**: Literature coverage analysis
-- **Report**: Synthesis analysis report
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_overview.webp" alt="Vista general de la síntesis temática" title="Vista general de la síntesis temática" loading="lazy" /><figcaption>Vista general de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_overview.webp" alt="Topic Synthesis Overview Page" title="Topic Synthesis Overview Page" loading="lazy" /><figcaption>Topic Synthesis Overview Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_taxonomy.webp" alt="Taxonomía de la síntesis temática" title="Taxonomía de la síntesis temática" loading="lazy" /><figcaption>Taxonomía de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_taxonomy.webp" alt="Topic Synthesis Taxonomy Page" title="Topic Synthesis Taxonomy Page" loading="lazy" /><figcaption>Topic Synthesis Taxonomy Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_claims.webp" alt="Afirmaciones de la síntesis temática" title="Afirmaciones de la síntesis temática" loading="lazy" /><figcaption>Afirmaciones de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_claims.webp" alt="Topic Synthesis Claims Page" title="Topic Synthesis Claims Page" loading="lazy" /><figcaption>Topic Synthesis Claims Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_compare.webp" alt="Comparaciones de la síntesis temática" title="Comparaciones de la síntesis temática" loading="lazy" /><figcaption>Comparaciones de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_compare.webp" alt="Topic Synthesis Compare Page" title="Topic Synthesis Compare Page" loading="lazy" /><figcaption>Topic Synthesis Compare Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_future-directions.webp" alt="Líneas futuras de la síntesis temática" title="Líneas futuras de la síntesis temática" loading="lazy" /><figcaption>Líneas futuras de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_future-directions.webp" alt="Topic Synthesis Future Directions Page" title="Topic Synthesis Future Directions Page" loading="lazy" /><figcaption>Topic Synthesis Future Directions Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_coverage.webp" alt="Cobertura de la síntesis temática" title="Cobertura de la síntesis temática" loading="lazy" /><figcaption>Cobertura de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_coverage.webp" alt="Topic Synthesis Coverage Page" title="Topic Synthesis Coverage Page" loading="lazy" /><figcaption>Topic Synthesis Coverage Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_report.webp" alt="Informe de la síntesis temática" title="Informe de la síntesis temática" loading="lazy" /><figcaption>Informe de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_report.webp" alt="Topic Synthesis Report Page" title="Topic Synthesis Report Page" loading="lazy" /><figcaption>Topic Synthesis Report Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_references.webp" alt="Referencias de la síntesis temática" title="Referencias de la síntesis temática" loading="lazy" /><figcaption>Referencias de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_references.webp" alt="Topic Synthesis References Page" title="Topic Synthesis References Page" loading="lazy" /><figcaption>Topic Synthesis References Page</figcaption></figure>
+<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_subgraph.webp" alt="Subgrafo de artículos de la síntesis temática" title="Subgrafo de artículos de la síntesis temática" loading="lazy" /><figcaption>Subgrafo de artículos de la síntesis temática</figcaption></figure>
 
-<figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/topic-synthesis_subgraph.webp" alt="Topic Synthesis Paper Subgraph" title="Topic Synthesis Paper Subgraph" loading="lazy" /><figcaption>Topic Synthesis Paper Subgraph</figcaption></figure>
+## Parámetros
 
-## Parameters
-
-| Parameter | Type | Description | Default |
+| Parámetro | Tipo | Descripción | Valor predeterminado |
 |------|------|------|--------|
-| `topicSeed` | string | Topic seed describing the topic to create | — |
-| `language` | string | Output language | `auto` |
+| `topicSeed` | string | Descripción inicial del tema que se quiere crear | — |
+| `language` | string | Idioma de salida | `auto` |
 
-### language Description
+### Valores de language
 
-- `auto`: Automatically detect (typically uses the plugin UI language)
-- `zh-CN`: Chinese
-- `en-US`: English
+- `auto`: detección automática. Normalmente se utiliza el idioma de la interfaz del complemento.
+- `zh-CN`: chino.
+- `en-US`: inglés.
 
-## Dependencies
+## Dependencias
 
-- **Backend**: ACP backend
-- **Synthesis System**: Requires the Synthesis Workbench to be initialized
-- **Library Papers**: It is recommended to have a sufficient number of related paper items already in the library
+- **Backend**: un backend ACP.
+- **Sistema de síntesis**: el banco de trabajo de síntesis debe estar inicializado.
+- **Artículos de la biblioteca**: conviene que la biblioteca ya contenga suficientes artículos relacionados.
 
-:::tip Recommended Preparation
-Before creating a Topic, it is recommended to:
-1. Ensure all related papers have been run through [Literature Analysis](#doc/workflows%2Fliterature-analysis)
-2. Ensure related papers have been run through [Tag Regulator](#doc/workflows%2Ftag-regulator)
-3. Run **Advance Matching** (advanced citation matching deduplication) on the Index page of the Synthesis Workbench
-4. Handle all approval items on the Review page (remember to "Apply" pending decisions)
+:::tip Preparación recomendada
+Antes de crear un tema:
 
-Accurate citation graph relationships directly affect the quality of paper importance calculation in Topic Synthesis (PageRank, frontier score, etc.), thereby improving the overall quality of the Topic overview.
+1. Comprueba que has ejecutado el [análisis de literatura](#doc/workflows%2Fliterature-analysis) en todos los artículos relacionados.
+2. Comprueba que también has ejecutado el [regulador de etiquetas](#doc/workflows%2Ftag-regulator) en esos artículos.
+3. En la página de índice del banco de trabajo de síntesis, ejecuta **Advance Matching** para cotejar citas y eliminar duplicados.
+4. Revisa todos los elementos pendientes de aprobación en la página de revisión y pulsa «Apply» para aplicar las decisiones pendientes.
+
+La precisión de las relaciones del grafo de citas influye directamente en el cálculo de la importancia de los artículos (PageRank, puntuación de frontera, etc.). Cuanto más fiables sean esas relaciones, mejor será la vista general del tema.
 :::
 
-## Estimated Duration
+## Duración estimada
 
-| Topic Size | Estimated Time |
+| Tamaño del tema | Tiempo estimado |
 |---------|---------|
-| Small topic (≤10 papers) | 8-12 minutes |
-| Medium topic (10-30 papers) | 12-18 minutes |
-| Large topic (30+ papers) | 18-25 minutes |
+| Pequeño (≤10 artículos) | De 8 a 12 minutos |
+| Mediano (10–30 artículos) | De 12 a 18 minutos |
+| Grande (30 artículos o más) | De 18 a 25 minutos |
 
-If there are many papers, it is recommended to use the update feature for incremental iteration instead.
+Si hay muchos artículos, conviene utilizar la función de actualización para ampliar la síntesis de forma incremental.
 
-## Model Recommendation
+## Modelo recomendado
 
-🔴 Models with **strong text comprehension + long context** are recommended. Topic Synthesis requires comprehensive analysis of a large number of paper digests, citation relationships, tags, and conceptual knowledge, making it a compute-intensive task. If the backend supports subagent delegation, the multi-step pipeline can be executed more efficiently.
+🔴 Se recomienda un modelo con **buena comprensión de textos y una ventana de contexto amplia**. La síntesis exige analizar en conjunto numerosos resúmenes de artículos, relaciones entre citas, etiquetas y conceptos, por lo que requiere bastante capacidad de cómputo. Si el backend admite la delegación en subagentes, el flujo puede ejecutar sus etapas con mayor eficiencia.
 
-## Related Workflows
+## Flujos de trabajo relacionados
 
-- [Synthesis Workbench Overview](#doc/synthesis%2Findex) — Guide to using the Synthesis Workbench
-- [Manuscript Literature Framing](#doc/workflows%2Fmanuscript-literature-framing) — Write paper introductions based on Topic Synthesis results
+- [Introducción al banco de trabajo de síntesis](#doc/synthesis%2Findex) — Guía de uso del banco de trabajo.
+- [Cómo situar un manuscrito en la literatura](#doc/workflows%2Fmanuscript-literature-framing) — Redacta la introducción de un artículo a partir de una síntesis temática.

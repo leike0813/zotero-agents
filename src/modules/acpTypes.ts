@@ -1,7 +1,7 @@
 import type { BackendInstance } from "../backends/types";
-import type { HostBridgeStatusSnapshot } from "./hostBridgeProtocol";
-import type { AcpPermissionOptionKind } from "./acpPermissionOptions";
-import type { AssistantMessageCountsSnapshot } from "./assistantMessageCounts";
+import type { HostBridgeStatusSnapshot } from "./hostBridge/server/hostBridgeProtocol";
+import type { AcpPermissionOptionKind } from "./acp/transport/acpPermissionOptions";
+import type { AssistantMessageCountsSnapshot } from "./assistant/publication/assistantMessageCounts";
 
 export type AcpConnectionStatus =
   | "idle"
@@ -68,14 +68,13 @@ export type AcpMcpServerSnapshot = {
   lastError: string;
   requestCount: number;
   toolCallCount: number;
-  queuePolicy: {
-    runningLimit: number;
-    pendingLimit: number;
-    queueTimeoutMs: number;
+  admissionPolicy: {
+    inflightLimit: number;
+    runningTimeoutMs: number;
   };
-  queueState: {
-    running: number;
-    pending: number;
+  admissionState: {
+    inflight: number;
+    limit: number;
   };
   recentRuntimeLogs: AcpMcpRuntimeLogSummary[];
   recentRequests: Array<{
@@ -98,14 +97,11 @@ export type AcpMcpServerSnapshot = {
     responseProtocolVersion: string;
     responseToolCount: number;
     responseError: string;
-    queuePolicy: {
-      runningLimit: number;
-      pendingLimit: number;
-      queueTimeoutMs: number;
+    admissionPolicy: {
+      inflightLimit: number;
+      runningTimeoutMs: number;
     };
-    queueDepthAtAccept: number;
-    queuePosition: number;
-    queueWaitMs: number;
+    inflightAtAccept: number;
     durationMs: number;
     limitReason: string;
     toolOutcome: "" | "success" | "error" | "notification";
@@ -143,8 +139,9 @@ export type AcpMcpHealthSnapshot = {
   clientHandshakeSeen: boolean;
   toolsListSeen: boolean;
   toolCallSeen: boolean;
-  queueDepth: number;
-  activeTool: string;
+  inflightCount: number;
+  inflightLimit: number;
+  activeTools: string[];
   openCircuitCount: number;
   lastError: string;
   lastLogStage?: string;
@@ -165,10 +162,10 @@ export type AcpRemoteSessionRestoreStatus =
 
 export type AcpHostContext = {
   target: AcpSidebarTarget;
+  libraryIds?: string[];
   libraryId?: string;
   selectionEmpty: boolean;
   currentItem?: {
-    id?: number;
     key?: string;
     title?: string;
   };
@@ -184,6 +181,9 @@ export type AcpSelectableOption = {
   id: string;
   label: string;
   description?: string;
+  providerId?: string;
+  providerLabel?: string;
+  modelIdentifier?: string;
 };
 
 export type AcpAvailableCommand = {
@@ -263,7 +263,7 @@ export type AcpConversationThoughtItem = AcpConversationItemBase & {
 export type AcpConversationToolCallItem = AcpConversationItemBase & {
   kind: "tool_call";
   toolCallId: string;
-  title: string;
+  title?: string;
   toolKind?: string;
   toolName?: string;
   inputSummary?: string;
@@ -546,6 +546,11 @@ export function cloneAcpSelectableOption(
     id: value.id,
     label: value.label,
     description: value.description,
+    ...(value.providerId ? { providerId: value.providerId } : {}),
+    ...(value.providerLabel ? { providerLabel: value.providerLabel } : {}),
+    ...(value.modelIdentifier
+      ? { modelIdentifier: value.modelIdentifier }
+      : {}),
   } satisfies AcpSelectableOption;
 }
 

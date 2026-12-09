@@ -10,7 +10,7 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
@@ -79,7 +79,7 @@ Im Hintergrund wirken drei zusammenarbeitende Teilsysteme: eine **plug-in-fähig
 - Bei Verwendung des ACP-Backends: Das passende Agent-CLI-Tool muss lokal installiert sein (automatische Installation über `npx` ist ebenfalls möglich)
 - Bei Verwendung des Skill-Runner-Backends: Eine [Skill-Runner](https://github.com/leike0813/Skill-Runner)-Instanz muss bereitgestellt sein
 
-> **Hinweis zu Zotero-Versionen**: Dieses Plugin unterstützt Zotero 7, 9 und 10.
+> **Hinweis zu Zotero-Versionen**: Dieses Plugin unterstützt Zotero 7, 9 und 10. Unter Windows und Linux werden die repräsentativen Versionen 7.0.32, 9.0.6 und 10.0.1 getestet. Für Zotero 10 unter macOS liegt derzeit ein nicht blockierender formaler XPI-Smoke-Test vor; dies ist keine Aussage über alle früheren Patch-Versionen.
 
 ### Backend-Typen
 
@@ -582,12 +582,12 @@ npm run build        # Produktions-Build
 
 | Dokumentation | Beschreibung |
 |------|------|
-| [Architekturablauf](doc/architecture-flow.md) | Überblick über die Ausführungspipeline (inkl. Mermaid-Flussdiagramm) |
-| [Entwicklerleitfaden](doc/dev_guide.md) | Kernkomponenten, Konfigurationsmodell, Ausführungskette |
-| [Workflow-Komponenten](doc/components/workflows.md) | Manifest-Schema, Hooks, Eingabefilterung, Ausführungssyntax |
-| [Provider-Komponenten](doc/components/providers.md) | Provider-Vertragssystem, Anfragetypen |
-| [Teststrategie](doc/testing-framework.md) | Zwei Laufzeitumgebungen, Lite/Full-Modi, CI-Schwellen |
-| [Synthesis-Schicht](doc/synthesis-layer/README.md) | Internes Design von Wissensgraph, Zitationsgraph und Konzept-Wissensbasis |
+| [Architekturablauf](docs/architecture-flow.md) | Überblick über die Ausführungspipeline (inkl. Mermaid-Flussdiagramm) |
+| [Entwicklerleitfaden](docs/dev_guide.md) | Kernkomponenten, Konfigurationsmodell, Ausführungskette |
+| [Workflow-Komponenten](docs/components/workflows.md) | Manifest-Schema, Hooks, Eingabefilterung, Ausführungssyntax |
+| [Provider-Komponenten](docs/components/providers.md) | Provider-Vertragssystem, Anfragetypen |
+| [Teststrategie](docs/testing-framework.md) | Zwei Laufzeitumgebungen, Lite/Full-Modi, CI-Schwellen |
+| [Synthesis-Schicht](docs/synthesis-layer/README.md) | Internes Design von Wissensgraph, Zitationsgraph und Konzept-Wissensbasis |
 
 </details>
 

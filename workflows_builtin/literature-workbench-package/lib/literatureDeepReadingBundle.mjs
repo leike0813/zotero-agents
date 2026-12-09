@@ -1,7 +1,22 @@
-import { parsePayloadBlock, parseWorkbenchNoteKind } from "./noteCodecs.mjs";
-import { resolveWorkbenchEmbeddedPayloadBlock } from "./embeddedPayloadAttachments.mjs";
+import {
+  parseImportedReferencesArtifact,
+  parseImportedCitationArtifact,
+} from "./importSchemas.mjs";
 import { getBaseName, joinPath, sanitizeFileNameSegment } from "./path.mjs";
-import { asUint8Array, createStoreZipBytes } from "./zipStore.mjs";
+import {
+  portableItemRef,
+  readHostPages,
+  resolveAttachmentDescriptor,
+} from "./runtime.mjs";
+
+function asUint8Array(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return new Uint8Array(0);
+}
 
 function normalizeString(value) {
   return String(value || "").trim();
@@ -158,8 +173,8 @@ function extractMarkdownImageReferences(markdown) {
     const trailingTrimmed = src.length;
     src = src.trim();
     if (src) {
-      const trimLeft = rawDestination.slice(srcOffset).match(/^\s*/)?.[0]
-        ?.length || 0;
+      const trimLeft =
+        rawDestination.slice(srcOffset).match(/^\s*/)?.[0]?.length || 0;
       const start = destinationStart + srcOffset + trimLeft;
       refs.push({
         kind: "markdown",
@@ -266,12 +281,12 @@ async function rewriteMarkdownImages({
           source: rawSrc,
           source_path: resolvedPath,
         });
-      imageManifest.push({
-        id: `img-${String(copiedCount + 1).padStart(3, "0")}`,
-        source: rawSrc,
-        original_src: rawSrc,
-        source_path: resolvedPath,
-        bundle_path: "",
+        imageManifest.push({
+          id: `img-${String(copiedCount + 1).padStart(3, "0")}`,
+          source: rawSrc,
+          original_src: rawSrc,
+          source_path: resolvedPath,
+          bundle_path: "",
           status: "corrupt",
           bytes: 0,
           sha256: "",
@@ -286,7 +301,7 @@ async function rewriteMarkdownImages({
       copiedBySourcePath.set(sourceKey, bundlePath);
       entries.push({
         name: bundlePath,
-        bytes,
+        content: { kind: "bytes", bytes },
       });
       replacements.push({
         start: ref.start,
@@ -327,34 +342,43 @@ async function rewriteMarkdownImages({
   };
 }
 
-function getAttachmentFileName(entry, runtime) {
-  const viaHelper = runtime?.helpers?.getAttachmentFileName?.(entry);
+function getAttachmentFileName(entry) {
   return (
-    normalizeString(viaHelper) ||
-    normalizeString(entry?.item?.getField?.("title")) ||
-    getBaseName(normalizeString(entry?.filePath || entry?.path || ""))
+    normalizeString(entry?.filename) ||
+    normalizeString(entry?.title) ||
+    getBaseName(normalizeString(entry?.ref?.key || ""))
   );
 }
 
 async function resolveAttachmentFilePath(entry, runtime) {
-  const viaHelper = runtime?.helpers?.getAttachmentFilePath?.(entry);
-  const direct = entry?.filePath || entry?.path || entry?.item?.filePath;
-  const fromItem = await entry?.item?.getFilePathAsync?.();
-  const resolved = normalizeString(viaHelper || direct || fromItem);
-  if (!resolved) {
+  if (!entry?.ref) {
     throw new Error(
-      "literature-deep-reading cannot resolve source attachment path",
+      "literature-deep-reading source attachment ref is required",
     );
   }
-  return resolved;
+  const descriptor = await resolveAttachmentDescriptor(entry.ref, runtime);
+  if (descriptor.file?.state !== "available" || !descriptor.file.path) {
+    throw new Error(
+      "literature-deep-reading source attachment file is unavailable",
+    );
+  }
+  return descriptor.file.path;
 }
 
 function readParentField(parentItem, fieldName) {
-  return normalizeString(parentItem?.getField?.(fieldName));
+  return normalizeString(
+    parentItem?.getField?.(fieldName) ??
+      parentItem?.fields?.[fieldName] ??
+      parentItem?.data?.[fieldName] ??
+      parentItem?.[fieldName],
+  );
 }
 
 function readParentCreators(parentItem) {
-  const creators = parentItem?.getCreators?.();
+  const creators =
+    parentItem?.getCreators?.() ||
+    parentItem?.creators ||
+    parentItem?.data?.creators;
   if (!Array.isArray(creators)) {
     return [];
   }
@@ -375,11 +399,12 @@ function readParentCreators(parentItem) {
 }
 
 function normalizePaperRef(parentItem) {
-  const itemKey = normalizeString(parentItem?.key);
-  if (!itemKey) {
+  try {
+    const ref = portableItemRef(parentItem);
+    return `${ref.libraryId}:${ref.key}`;
+  } catch {
     return "";
   }
-  return `1:${itemKey}`;
 }
 
 function normalizeArtifactKind(kind) {
@@ -416,41 +441,18 @@ function sidecarBundlePath(kind, payloadType = "") {
 }
 
 function payloadTextFromHostArtifact(artifact, kind) {
-  const payloadType = normalizeString(
-    artifact?.payload_type || artifact?.payloadType,
+  if (kind === "digest") {
+    if (typeof artifact.markdown !== "string")
+      throw new Error("Digest Markdown is unavailable");
+    return artifact.markdown;
+  }
+  return JSON.stringify(
+    kind === "references"
+      ? parseImportedReferencesArtifact(artifact.payload)
+      : parseImportedCitationArtifact(artifact.payload),
+    null,
+    2,
   );
-  const normalizedKind = normalizeArtifactKind(kind);
-  if (normalizedKind === "digest") {
-    return normalizeString(
-      artifact?.markdown || artifact?.decoded_text || artifact?.decodedText,
-    );
-  }
-  if (normalizedKind === "references") {
-    const payload = artifact?.payload;
-    if (payload && typeof payload === "object") {
-      return JSON.stringify(payload, null, 2);
-    }
-    return normalizeString(artifact?.decoded_text || artifact?.decodedText);
-  }
-  if (normalizedKind === "citation-analysis") {
-    const markdown = normalizeString(
-      artifact?.markdown || artifact?.decoded_text || artifact?.decodedText,
-    );
-    if (markdown) {
-      return markdown;
-    }
-    const payload = artifact?.payload;
-    if (payload && typeof payload === "object") {
-      const reportMarkdown = normalizeString(
-        payload.report_md || payload.reportMarkdown || payload.markdown,
-      );
-      return reportMarkdown || JSON.stringify(payload, null, 2);
-    }
-    return payloadType.includes("json")
-      ? normalizeString(artifact?.decoded_text || artifact?.decodedText)
-      : "";
-  }
-  return "";
 }
 
 async function addArtifactEntry({
@@ -475,7 +477,7 @@ async function addArtifactEntry({
       `${payloadType || normalizedKind} payload decoded to empty content`,
     );
   }
-  entries.push({ name: destination, text });
+  entries.push({ name: destination, content: { kind: "text", text } });
   const hash = await sha256Hex(bytes);
   const row = {
     type: normalizedKind,
@@ -487,80 +489,11 @@ async function addArtifactEntry({
     source,
   };
   if (sourceNote) {
-    row.source_note_key = normalizeString(sourceNote.key);
-    row.source_note_id = sourceNote.id || null;
+    row.source_note_ref = sourceNote.ref;
   }
   artifactEntries[normalizedKind] = row;
   artifactManifest.push(row);
   return true;
-}
-
-async function resolveNotePayload(noteItem, noteContent, kind, runtime) {
-  const normalizedKind =
-    kind === "citation_analysis" ? "citation-analysis" : kind;
-  if (normalizedKind === "digest") {
-    const embedded = await resolveWorkbenchEmbeddedPayloadBlock({
-      runtime,
-      noteItem,
-      payloadType: "digest-markdown",
-    });
-    return {
-      name: "artifacts/digest.md",
-      payloadType: "digest-markdown",
-      payloadFormat: "text",
-      payload:
-        embedded?.markdown ??
-        embedded?.decodedText ??
-        parsePayloadBlock(noteContent, "digest-markdown", runtime, {
-          payloadFormat: "text",
-        }).payload,
-    };
-  }
-  if (normalizedKind === "references") {
-    const embedded = await resolveWorkbenchEmbeddedPayloadBlock({
-      runtime,
-      noteItem,
-      payloadType: "references-json",
-    });
-    return {
-      name: "artifacts/references.json",
-      payloadType: "references-json",
-      payloadFormat: "json",
-      payload:
-        embedded?.payload ??
-        parsePayloadBlock(noteContent, "references-json", runtime).payload,
-    };
-  }
-  if (normalizedKind === "citation-analysis") {
-    const embeddedJson = await resolveWorkbenchEmbeddedPayloadBlock({
-      runtime,
-      noteItem,
-      payloadType: "citation-analysis-json",
-    });
-    const embeddedMarkdown = await resolveWorkbenchEmbeddedPayloadBlock({
-      runtime,
-      noteItem,
-      payloadType: "citation-analysis-markdown",
-    });
-    if (embeddedMarkdown?.decodedText || embeddedMarkdown?.markdown) {
-      return {
-        name: "artifacts/citation-analysis.md",
-        payloadType: "citation-analysis-markdown",
-        payloadFormat: "text",
-        payload: embeddedMarkdown.markdown || embeddedMarkdown.decodedText,
-      };
-    }
-    return {
-      name: "artifacts/citation_analysis.json",
-      payloadType: "citation-analysis-json",
-      payloadFormat: "json",
-      payload:
-        embeddedJson?.payload ??
-        parsePayloadBlock(noteContent, "citation-analysis-json", runtime)
-          .payload,
-    };
-  }
-  return null;
 }
 
 async function collectSidecarArtifacts({
@@ -577,26 +510,27 @@ async function collectSidecarArtifacts({
     references: 0,
     "citation-analysis": 0,
   };
-  const noteIds = parentItem?.getNotes?.() || [];
+  const host = runtime.hostApi;
+  const parentRef = portableItemRef(parentItem);
   const paperRef = normalizePaperRef(parentItem);
 
   if (
     paperRef &&
     runtime?.hostApi?.synthesis &&
-    typeof runtime.hostApi.synthesis.readPaperArtifacts === "function"
+    typeof runtime.hostApi.synthesis.artifacts?.readPaperArtifacts ===
+      "function"
   ) {
     try {
-      const result = await runtime.hostApi.synthesis.readPaperArtifacts({
-        paper_refs: [paperRef],
-        artifact_types: ["digest", "references", "citation_analysis"],
-      });
+      const result =
+        await runtime.hostApi.synthesis.artifacts.readPaperArtifacts({
+          paper_refs: [paperRef],
+          artifact_types: ["digest", "references", "citation_analysis"],
+        });
       const artifacts = Array.isArray(result?.artifacts)
         ? result.artifacts
         : [];
       for (const artifact of artifacts) {
-        const kind = normalizeArtifactKind(
-          artifact?.artifact_type || artifact?.artifactType,
-        );
+        const kind = normalizeArtifactKind(artifact?.artifact_type);
         if (!kinds.has(kind) || artifactEntries[kind]) {
           continue;
         }
@@ -605,18 +539,16 @@ async function collectSidecarArtifacts({
             level: "info",
             code: "sidecar_artifact_host_unavailable",
             message:
-              normalizeString(
-                artifact?.missing_reason || artifact?.missingReason,
-              ) || `${kind} artifact is not available from Host.`,
+              normalizeString(artifact?.missing_reason) ||
+              `${kind} artifact is not available from Host.`,
             artifact_type: kind,
             status: normalizeString(artifact?.status),
           });
           continue;
         }
         try {
-          const payloadType = normalizeString(
-            artifact?.payload_type || artifact?.payloadType,
-          );
+          const payloadType =
+            kind === "digest" ? "digest-markdown" : `${kind}-json`;
           const content = payloadTextFromHostArtifact(artifact, kind);
           await addArtifactEntry({
             kind,
@@ -658,41 +590,45 @@ async function collectSidecarArtifacts({
     });
   }
 
-  for (const noteRef of noteIds) {
-    let noteItem = null;
-    try {
-      noteItem = runtime.helpers.resolveItemRef(noteRef);
-    } catch {
-      noteItem = null;
-    }
-    if (!noteItem) {
-      continue;
-    }
-    const noteContent = noteItem.getNote?.() || "";
-    const kind = parseWorkbenchNoteKind(noteContent);
-    if (!kinds.has(kind) || artifactEntries[kind]) {
+  const missingKinds = new Set(
+    [...kinds].filter((kind) => !artifactEntries[kind]),
+  );
+  const notes =
+    missingKinds.size === 0
+      ? []
+      : await readHostPages({
+          readPage: (page) => host.library.getItemNotes(parentRef, page),
+          getItems: (page) => page.notes,
+          operation: "deep-reading note read",
+        });
+  for (const note of notes) {
+    const noteItem = await host.library.getNoteDetail(note.ref, {
+      format: "html",
+    });
+    const kind = noteItem.kind === "managed" ? noteItem.noteKind : null;
+    if (!missingKinds.has(kind)) {
       continue;
     }
     attemptedByKind[kind] += 1;
-    try {
-      const decoded = await resolveNotePayload(
-        noteItem,
-        noteContent,
-        kind,
-        runtime,
+    if (attemptedByKind[kind] > 1) {
+      const error = new Error(
+        `Multiple ${kind} notes require explicit resolution`,
       );
-      if (!decoded) {
-        continue;
-      }
+      error.code = "conflict";
+      throw error;
+    }
+    try {
+      const payloadType =
+        kind === "digest" ? "digest-markdown" : `${kind}-json`;
       const content =
-        decoded.payloadFormat === "text"
-          ? String(decoded.payload || "")
-          : JSON.stringify(decoded.payload, null, 2);
+        kind === "digest"
+          ? noteItem.payload.markdown
+          : JSON.stringify(noteItem.payload, null, 2);
       await addArtifactEntry({
         kind,
-        payloadType: decoded.payloadType,
+        payloadType,
         content,
-        source: "note_payload_fallback",
+        source: "managed_note",
         sourceNote: noteItem,
         entries,
         artifactEntries,
@@ -734,13 +670,16 @@ async function collectSidecarArtifacts({
 
   entries.push({
     name: "artifacts/artifact-manifest.json",
-    text: JSON.stringify(
-      {
-        artifacts: artifactManifest,
-      },
-      null,
-      2,
-    ),
+    content: {
+      kind: "text",
+      text: JSON.stringify(
+        {
+          artifacts: artifactManifest,
+        },
+        null,
+        2,
+      ),
+    },
   });
   return artifactEntries;
 }
@@ -758,9 +697,9 @@ export async function buildLiteratureDeepReadingSourceBundle(args) {
   const sourcePath = await resolveAttachmentFilePath(sourceEntry, runtime);
   const diagnostics = [];
   const entries = [];
-  const sourceFileName = getAttachmentFileName(sourceEntry, runtime);
-  const sourceIsMarkdown = runtime.helpers.isMarkdownAttachment(sourceEntry);
-  const sourceIsPdf = runtime.helpers.isPdfAttachment(sourceEntry);
+  const sourceFileName = getAttachmentFileName(sourceEntry);
+  const sourceIsMarkdown = /\.(?:md|markdown|mmd)$/i.test(sourcePath);
+  const sourceIsPdf = /\.pdf$/i.test(sourcePath);
 
   let sourceMarkdownStatus = "unavailable";
   let imageManifest = [];
@@ -777,13 +716,13 @@ export async function buildLiteratureDeepReadingSourceBundle(args) {
     imageManifest = rewritten.imageManifest;
     entries.push({
       name: "source.md",
-      text: rewritten.markdown,
+      content: { kind: "text", text: rewritten.markdown },
     });
   } else if (sourceIsPdf) {
     const bytes = asUint8Array(await hostFile.readBytes(sourcePath));
     entries.push({
       name: "original.pdf",
-      bytes,
+      content: { kind: "bytes", bytes },
     });
     diagnostics.push({
       level: "info",
@@ -823,7 +762,7 @@ export async function buildLiteratureDeepReadingSourceBundle(args) {
       ) {
         entries.push({
           name: "translator/alignment.json",
-          text: alignmentText,
+          content: { kind: "text", text: alignmentText },
         });
         translatorAlignment = {
           status: "available",
@@ -878,8 +817,6 @@ export async function buildLiteratureDeepReadingSourceBundle(args) {
       original_pdf_path: sourceIsPdf ? "original.pdf" : "",
     },
     paper: {
-      item_id: parentItem?.id || null,
-      item_key: normalizeString(parentItem?.key),
       paper_ref: normalizePaperRef(parentItem),
       title: readParentField(parentItem, "title"),
       creators: readParentCreators(parentItem),
@@ -900,21 +837,46 @@ export async function buildLiteratureDeepReadingSourceBundle(args) {
 
   entries.push({
     name: "source-manifest.json",
-    text: JSON.stringify(sourceManifest, null, 2),
+    content: { kind: "text", text: JSON.stringify(sourceManifest, null, 2) },
   });
 
   if (typeof hostFile.materializeWorkflowInputFile !== "function") {
     throw new Error("hostApi.file.materializeWorkflowInputFile is required");
   }
-  const materialized = await hostFile.materializeWorkflowInputFile({
-    workflowId,
-    key: "source_bundle_path",
-    fileName: `source-bundle-parent-${String(parentItem?.id || "unknown")}.zip`,
-    bytes: createStoreZipBytes(entries),
-  });
+  const hostArchive = runtime.hostApi.archive;
+  if (typeof hostArchive?.writeZipAtomic !== "function") {
+    throw new Error("hostApi.archive.writeZipAtomic is required");
+  }
+  const temporaryRoot = await hostFile.getTempDirectoryPath();
+  const temporaryPath = joinPath(
+    temporaryRoot,
+    `literature-deep-reading-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`,
+  );
+  let materialized;
+  try {
+    await hostArchive.writeZipAtomic({
+      targetPath: temporaryPath,
+      entries,
+    });
+    materialized = await hostFile.materializeWorkflowInputFile({
+      key: "source_bundle_path",
+      fileName: `source-bundle-parent-${String(parentItem?.ref?.key || "unknown")}.zip`,
+      content: {
+        kind: "bytes",
+        bytes: await hostFile.readBytes(temporaryPath),
+      },
+    });
+  } finally {
+    await hostFile.remove({
+      path: temporaryPath,
+      missing: "ignore",
+    });
+  }
   const bundlePath = String(materialized?.path || "").trim();
   if (!bundlePath) {
-    throw new Error("hostApi.file.materializeWorkflowInputFile returned empty path");
+    throw new Error(
+      "hostApi.file.materializeWorkflowInputFile returned empty path",
+    );
   }
 
   return {

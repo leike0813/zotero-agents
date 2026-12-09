@@ -3,34 +3,41 @@ import {
   resetManagedLocalRuntimeLoopsForTests,
   resetManagedLocalRuntimeStateChangeListenersForTests,
   resetLocalRuntimeToastStateForTests,
-} from "./skillRunnerLocalRuntimeManager";
+} from "./skillRunner/runtime/skillRunnerLocalRuntimeManager";
 import { stopSkillRunnerModelCacheAutoRefresh } from "../providers/skillrunner/modelCache";
-import { resetSkillRunnerBackendHealthRegistryForTests } from "./skillRunnerBackendHealthRegistry";
-import { stopSkillRunnerBackendReachabilityCoordinator } from "./skillRunnerBackendReachabilityCoordinator";
+import { resetSkillRunnerBackendHealthRegistryForTests } from "./skillRunner/connection/skillRunnerBackendHealthRegistry";
+import { stopSkillRunnerBackendReachabilityCoordinator } from "./skillRunner/connection/skillRunnerBackendReachabilityCoordinator";
 import { resetPluginStateStoreForTests } from "./pluginStateStore";
 import {
   resetSkillRunnerTaskReconcilerForTests,
   setSkillRunnerBackendReconcileFailureToastEmitterForTests,
   setSkillRunnerTaskLifecycleToastEmitterForTests,
-} from "./skillRunnerTaskReconciler";
+} from "./skillRunner/run/skillRunnerTaskReconciler";
 import { resetWorkflowTasks } from "./taskRuntime";
-import { resetSkillRunnerSessionSyncForTests } from "./skillRunnerSessionSyncManager";
-import { resetSkillRunnerRunDialogForTests } from "./skillRunnerRunDialog";
-import { resetSkillRunnerAutoReplyObserverForTests } from "./skillRunnerAutoReplyObserver";
-import { resetTaskManagerDialogRuntimeForTests } from "./taskManagerDialog";
-import { resetWorkflowSettingsReadDiagnosticsForTests } from "./workflowSettings";
+import { resetSkillRunnerSessionSyncForTests } from "./skillRunner/run/skillRunnerSessionSyncManager";
+import { resetSkillRunnerRunDialogForTests } from "./skillRunner/surface/skillRunnerRunDialog";
+import { resetSkillRunnerAutoReplyObserverForTests } from "./skillRunner/run/skillRunnerAutoReplyObserver";
+import { resetTaskDashboardHostForTests } from "./dashboardHost";
+import { resetWorkflowSettingsReadDiagnosticsForTests } from "./workflow/settings/workflowSettings";
 import { resetTestPerformanceProbeHooksForTests } from "./testPerformanceProbeBridge";
 import { resetWorkflowHostApiForTests } from "../workflows/hostApi";
 import { clearPackageHookBundleCacheForTests } from "../workflows/packageHookBundler";
 import { resetWorkflowToastStateForTests } from "./workflowExecution/feedbackSeam";
-import { clearWorkflowRuntimeBridgeForTests } from "./workflowRuntimeBridge";
+import { clearWorkflowRuntimeBridgeForTests } from "./workflow/catalog/workflowRuntimeBridge";
 import { setDebugModeOverrideForTests } from "./debugMode";
 import { setDiagnosticVerboseOverrideForTests } from "./diagnosticVerbosity";
-import { setSkillRunnerInteractiveAutoReplyEnabledForTests } from "./skillRunnerInteractiveAutoReply";
-import { resetWorkflowRuntimeForTests } from "./workflowRuntime";
+import { setSkillRunnerInteractiveAutoReplyEnabledForTests } from "./skillRunner/run/skillRunnerInteractiveAutoReply";
+import { resetWorkflowRuntimeForTests } from "./workflow/catalog/workflowRuntime";
+import { resetSynthesisSidecarRuntimeSupervisorForTests } from "./synthesis/sidecar/synthesisSidecarRuntimeSupervisor";
+import {
+  resetDefaultSynthesisClientForTests,
+  setDefaultSynthesisClientCompositionFactoryForTests,
+} from "./synthesisClient/defaultClient";
 import { workflowSubmissionQueue } from "../jobQueue/workflowSubmissionQueue";
 
 type CleanupDeps = {
+  setDefaultSynthesisClientCompositionFactoryForTests: () => void;
+  resetDefaultSynthesisClientForTests: () => void | Promise<void>;
   stopSkillRunnerModelCacheAutoRefresh: () => void;
   stopSkillRunnerBackendReachabilityCoordinator: () => void;
   resetManagedLocalRuntimeLoopsForTests: () => void;
@@ -46,7 +53,7 @@ type CleanupDeps = {
   resetSkillRunnerTaskReconcilerForTests: () => void | Promise<void>;
   resetSkillRunnerRunDialogForTests: () => void | Promise<void>;
   resetSkillRunnerAutoReplyObserverForTests: () => void;
-  resetTaskManagerDialogRuntimeForTests: () => void | Promise<void>;
+  resetTaskDashboardHostForTests: () => void | Promise<void>;
   resetWorkflowSettingsReadDiagnosticsForTests: () => void;
   resetTestPerformanceProbeHooksForTests: () => void;
   resetWorkflowHostApiForTests: () => void;
@@ -57,10 +64,14 @@ type CleanupDeps = {
   setDiagnosticVerboseOverrideForTests: () => void;
   setSkillRunnerInteractiveAutoReplyEnabledForTests: () => void;
   resetWorkflowRuntimeForTests: () => void;
+  resetSynthesisSidecarRuntimeSupervisorForTests: () => void | Promise<void>;
   resetWorkflowSubmissionQueueForTests: () => void;
 };
 
 const defaultCleanupDeps: CleanupDeps = {
+  setDefaultSynthesisClientCompositionFactoryForTests: () =>
+    setDefaultSynthesisClientCompositionFactoryForTests(null),
+  resetDefaultSynthesisClientForTests,
   stopSkillRunnerModelCacheAutoRefresh,
   stopSkillRunnerBackendReachabilityCoordinator,
   resetManagedLocalRuntimeLoopsForTests,
@@ -76,7 +87,7 @@ const defaultCleanupDeps: CleanupDeps = {
   resetSkillRunnerTaskReconcilerForTests,
   resetSkillRunnerRunDialogForTests,
   resetSkillRunnerAutoReplyObserverForTests,
-  resetTaskManagerDialogRuntimeForTests,
+  resetTaskDashboardHostForTests,
   resetWorkflowSettingsReadDiagnosticsForTests,
   resetTestPerformanceProbeHooksForTests,
   resetWorkflowHostApiForTests,
@@ -87,6 +98,7 @@ const defaultCleanupDeps: CleanupDeps = {
   setDiagnosticVerboseOverrideForTests,
   setSkillRunnerInteractiveAutoReplyEnabledForTests,
   resetWorkflowRuntimeForTests,
+  resetSynthesisSidecarRuntimeSupervisorForTests,
   resetWorkflowSubmissionQueueForTests: () =>
     workflowSubmissionQueue.resetForTests(),
 };
@@ -104,10 +116,17 @@ export function setBackgroundRuntimeCleanupDepsForTests(
     : defaultCleanupDeps;
 }
 
-export async function cleanupBackgroundRuntimeForZoteroTests() {
+export async function cleanupBackgroundRuntimeForZoteroTests(
+  options: { preserveRuntimeLogs?: boolean } = {},
+) {
+  cleanupDeps.setDefaultSynthesisClientCompositionFactoryForTests();
+  await Promise.resolve(cleanupDeps.resetDefaultSynthesisClientForTests());
+  await Promise.resolve(
+    cleanupDeps.resetSynthesisSidecarRuntimeSupervisorForTests(),
+  );
   await Promise.resolve(cleanupDeps.resetSkillRunnerRunDialogForTests());
   cleanupDeps.resetSkillRunnerAutoReplyObserverForTests();
-  await Promise.resolve(cleanupDeps.resetTaskManagerDialogRuntimeForTests());
+  await Promise.resolve(cleanupDeps.resetTaskDashboardHostForTests());
   await Promise.resolve(cleanupDeps.resetSkillRunnerTaskReconcilerForTests());
   await Promise.resolve(cleanupDeps.resetSkillRunnerSessionSyncForTests());
   cleanupDeps.stopSkillRunnerModelCacheAutoRefresh();
@@ -120,7 +139,9 @@ export async function cleanupBackgroundRuntimeForZoteroTests() {
   cleanupDeps.setSkillRunnerBackendReconcileFailureToastEmitterForTests();
   cleanupDeps.setSkillRunnerTaskLifecycleToastEmitterForTests();
   cleanupDeps.resetWorkflowTasks();
-  await Promise.resolve(cleanupDeps.clearRuntimeLogs());
+  if (!options.preserveRuntimeLogs) {
+    await Promise.resolve(cleanupDeps.clearRuntimeLogs());
+  }
   cleanupDeps.resetWorkflowSettingsReadDiagnosticsForTests();
   cleanupDeps.resetTestPerformanceProbeHooksForTests();
   cleanupDeps.resetWorkflowHostApiForTests();

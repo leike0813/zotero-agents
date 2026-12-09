@@ -17,12 +17,12 @@ npx tsx tools/synthesis-index-harness/cli.ts snapshot `
 npx tsx tools/synthesis-index-harness/cli.ts run `
   --zotero-db "D:/Workspace/Artifact/Zotero-Skills/Zotero_data/zotero.sqlite" `
   --plugin-db "D:/Workspace/Artifact/Zotero-Skills/Zotero_data/zotero-agents/state/zotero-agents.db" `
-  --debug-db "artifact/synthesis-index-harness/debug.sqlite"
+  --debug-db "artifacts/synthesis-index-harness/debug.sqlite"
 
 npx tsx tools/synthesis-index-harness/cli.ts serve `
   --zotero-db "D:/Workspace/Artifact/Zotero-Skills/Zotero_data/zotero.sqlite" `
   --plugin-db "D:/Workspace/Artifact/Zotero-Skills/Zotero_data/zotero-agents/state/zotero-agents.db" `
-  --debug-db "artifact/synthesis-index-harness/debug.sqlite" `
+  --debug-db "artifacts/synthesis-index-harness/debug.sqlite" `
   --port 8765
 ```
 
@@ -53,7 +53,7 @@ the debug database.
 ## Scope
 
 This harness runs `dedupeCanonicalReferencesClustered()` from
-`src/modules/synthesis/referenceMatcher.ts`, the same canonical external dedupe
+`packages/synthesis-engine/src/referenceMatcher.ts`, the same canonical external dedupe
 algorithm used by production `runAdvancedReferenceMatchingNow()`. Harness runs
 still do not call production services, do not modify Workbench Review UI, and do
 not write real `synt_reference_match_proposal` or redirect rows.

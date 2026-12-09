@@ -1,20 +1,98 @@
-import { getAllRegularZoteroItems } from "../zoteroHostCapabilityBroker";
-import { listNotePayloadBlocksForItem } from "../zoteroNotePayloadResolver";
+import { summarizeLibraryGeneratedArtifacts } from "../zoteroHost/libraryArtifactReadiness";
 import {
-  listNotePayloadBlocks,
-  type ZoteroNotePayloadBlock,
-} from "../notePayloadCodec";
+  queryZoteroLibraryPage,
+  ZoteroLibraryCursorError,
+} from "../zoteroHost/zoteroLibraryPageQuery";
+import {
+  SYNTHESIS_HOST_READ_PAGE_LIMIT_DEFAULT,
+  SYNTHESIS_HOST_READ_PAGE_LIMIT_MAX,
+  SYNTHESIS_HOST_READ_REF_LIMIT_MAX,
+  SynthesisClientError,
+  toSynthesisJsonValue,
+  type SynthesisHostArtifactReadPort,
+  type SynthesisHostArtifactDescriptor,
+  type SynthesisHostArtifactReadinessRequest,
+  type SynthesisHostArtifactReadinessResult,
+  type SynthesisHostArtifactStatus,
+  type SynthesisHostArtifactType,
+  type SynthesisHostLibraryItemSummary,
+  type SynthesisHostReadPort,
+  type SynthesisWorkbenchPaperDigestReadRequest,
+} from "../../../packages/synthesis-contracts/src/index";
+import {
+  createZoteroHostCapabilityBroker,
+  getZoteroHostEvidenceSourceControl,
+  ZoteroHostCapabilityError,
+  type ZoteroHostCapabilityBroker,
+} from "../zoteroHostCapabilityBroker";
+import type { ManagedNoteKind, PortableItemRef } from "../../workflows/types";
+import {
+  parseCitationAnalysisArtifact,
+  parseSourceReferenceArtifact,
+} from "../../../packages/synthesis-contracts/src/sourceReferenceArtifact";
 import type {
   CitationGraphPaperInput,
   CitationGraphReferenceInput,
 } from "./citationGraph";
 import { hashCanonicalJson, hashMarkdown } from "./foundation";
 import type {
-  ReferenceSidecarArtifactType,
+  PaperArtifactType,
   ReferenceSidecarInput,
   ReferenceSidecarInputNote,
 } from "./registry";
-import { buildReferenceSidecarMetadataFingerprintPayload } from "./registry";
+import {
+  buildReferenceSidecarMetadataFingerprintPayload,
+  PAPER_ARTIFACT_PAYLOAD_TYPES,
+  PAPER_ARTIFACT_TYPES,
+} from "./registry";
+import {
+  buildLiteratureQualitySnapshot,
+  LITERATURE_SCORE_SCHEMA,
+  literatureQualityPrior,
+  parseLiteratureScore,
+} from "../../shared/literatureScore";
+import { yieldToEventLoop } from "../../utils/runtimeCompatibility";
+import {
+  BoundedWaitError,
+  createCancellationController,
+  waitForBoundedPromise,
+  type CancellationSignal,
+} from "../../utils/wait";
+
+/** Runtime control for a Host read; never part of the wire payload. */
+export type SynthesisHostReadControl = {
+  deadlineAtMs?: number;
+  signal?: CancellationSignal;
+};
+
+export type SynthesisHostArtifactReadPortWithControl = Omit<
+  SynthesisHostArtifactReadPort,
+  "readiness"
+> & {
+  readiness(
+    request: SynthesisHostArtifactReadinessRequest,
+    control?: SynthesisHostReadControl,
+  ): Promise<SynthesisHostArtifactReadinessResult>;
+};
+
+export type SynthesisHostReadPortWithControl = Omit<
+  SynthesisHostReadPort,
+  "artifacts"
+> & {
+  artifacts: SynthesisHostArtifactReadPortWithControl;
+};
+
+function hostReadinessInterruption(reason: "canceled" | "timed-out"): never {
+  throw reason === "timed-out"
+    ? new SynthesisClientError("timeout", "Host artifact readiness timed out", {
+        reason: "request_timeout",
+      })
+    : new SynthesisClientError(
+        "timeout",
+        "Host artifact readiness was canceled",
+        { reason: "request_canceled" },
+      );
+}
 
 export type SynthesisLibraryIndexPaper = {
   paper_ref: string;
@@ -49,11 +127,6 @@ export type SynthesisLibraryIndex = {
   page_hash?: string;
 };
 
-export type SynthesisTagUsageCount = {
-  tag: string;
-  count: number;
-};
-
 export type SynthesisRegistryMetadataFingerprint = {
   library_id: number;
   item_key: string;
@@ -68,13 +141,13 @@ export type PaperArtifactReadRequest = {
   paperRefs?: string[];
   paper_ref?: string;
   paperRef?: string;
-  artifact_types?: ReferenceSidecarArtifactType[];
-  artifactTypes?: ReferenceSidecarArtifactType[];
+  artifact_types?: PaperArtifactType[];
+  artifactTypes?: PaperArtifactType[];
 };
 
 export type PaperArtifactReadResult = {
   paper_ref: string;
-  artifact_type: ReferenceSidecarArtifactType;
+  artifact_type: PaperArtifactType;
   status: "available" | "missing" | "decode_error" | "unsupported";
   payload_type: string;
   probe_source?: string;
@@ -87,6 +160,8 @@ export type PaperArtifactReadResult = {
   hash?: string;
   payload_hash?: string;
   payload?: unknown;
+  /** Runtime-only Citation provenance; never part of canonical Citation JSON. */
+  referencesBasis?: string;
   markdown?: string;
   decoded_text?: string;
   missing_reason?: string;
@@ -99,45 +174,7 @@ export type ReferenceSidecarArtifactScanResult = {
   sourceItems?: ReferenceSidecarInput[];
 };
 
-export type SynthesisLibraryAdapter = {
-  getRegistryInputs: () => Promise<ReferenceSidecarInput[]>;
-  getRegistryInputsPage?: (args?: {
-    libraryId?: number;
-    limit?: number;
-  }) => Promise<ReferenceSidecarInput[]>;
-  getRegistryInputForItem?: (args: {
-    libraryId?: number;
-    itemKey: string;
-  }) => Promise<ReferenceSidecarInput | null>;
-  getRegistryInputSummaryForItem?: (args: {
-    libraryId?: number;
-    itemKey: string;
-  }) => Promise<ReferenceSidecarInput | null>;
-  getTagUsageCounts?: (args?: {
-    libraryId?: number;
-  }) => Promise<SynthesisTagUsageCount[]>;
-  getRegistryMetadataFingerprints?: (args?: {
-    libraryId?: number;
-    limit?: number;
-  }) => Promise<SynthesisRegistryMetadataFingerprint[]>;
-  getLibraryIndex: () => Promise<SynthesisLibraryIndex>;
-  getCitationGraphInputs: () => Promise<CitationGraphPaperInput[]>;
-  scanArtifactSidecars?: (args?: {
-    sourceRefs?: string[];
-    artifactTypes?: ReferenceSidecarArtifactType[];
-  }) => Promise<ReferenceSidecarArtifactScanResult>;
-  readPaperArtifacts: (
-    args: PaperArtifactReadRequest,
-  ) => Promise<{ artifacts: PaperArtifactReadResult[]; diagnostics: string[] }>;
-};
-
-const PAYLOAD_TYPES: Record<ReferenceSidecarArtifactType, string> = {
-  digest: "digest-markdown",
-  references: "references-json",
-  citation_analysis: "citation-analysis-json",
-};
-
-const ARTIFACT_TYPE_ALIASES: Record<string, ReferenceSidecarArtifactType> = {
+const ARTIFACT_TYPE_ALIASES: Record<string, PaperArtifactType> = {
   digest: "digest",
   "digest-markdown": "digest",
   references: "references",
@@ -147,16 +184,25 @@ const ARTIFACT_TYPE_ALIASES: Record<string, ReferenceSidecarArtifactType> = {
   citationAnalysis: "citation_analysis",
   "citation-analysis": "citation_analysis",
   "citation-analysis-json": "citation_analysis",
+  literature_score: "literature_score",
+  literatureScore: "literature_score",
+  "literature-score": "literature_score",
+  "literature-score-json": "literature_score",
 };
-
-const DEFAULT_ARTIFACT_TYPES: ReferenceSidecarArtifactType[] = [
-  "digest",
-  "references",
-  "citation_analysis",
-];
 
 function cleanString(value: unknown) {
   return String(value || "").trim();
+}
+
+function managedNoteKind(value: unknown): ManagedNoteKind | null {
+  return value === "custom" ||
+    value === "conversation-note" ||
+    value === "digest" ||
+    value === "references" ||
+    value === "citation-analysis" ||
+    value === "literature-score"
+    ? value
+    : null;
 }
 
 function normalizeLibraryId(value: unknown, fallback = 1) {
@@ -263,10 +309,6 @@ function collectionRefs(item: any) {
   }
 }
 
-function noteTitle(note: any) {
-  return readField(note, "title") || cleanString(note?.getDisplayTitle?.());
-}
-
 function zoteroRuntime() {
   const zotero = (globalThis as { Zotero?: any }).Zotero;
   if (!zotero) {
@@ -277,26 +319,135 @@ function zoteroRuntime() {
   return zotero;
 }
 
-async function childNotes(item: any): Promise<ReferenceSidecarInputNote[]> {
-  const zotero = zoteroRuntime();
-  let ids: unknown[] = [];
-  try {
-    ids = item?.getNotes?.() || [];
-  } catch {
-    ids = [];
-  }
-  const notes = ids
-    .map((id) => zotero.Items?.get?.(Number(id)))
-    .filter(Boolean);
-  const rows = [];
-  for (const note of notes) {
-    rows.push({
-      key: cleanString(note.key),
-      title: noteTitle(note),
-      html: cleanString(note.getNote?.()),
-      updatedAt: cleanString(note.dateModified || note.dateAdded),
-      payloadBlocks: await listNotePayloadBlocksForItem(note),
+const SYNTHESIS_CANONICAL_PAGE_LIMIT = 100;
+
+type CanonicalPageContinuation = {
+  hasMore: boolean;
+  nextCursor: string | null;
+};
+
+async function readCanonicalPages<
+  TPage extends CanonicalPageContinuation,
+  TRow,
+>(
+  readPage: (request: { limit: number; cursor?: string }) => Promise<TPage>,
+  rowsFromPage: (page: TPage) => readonly TRow[],
+  resource: string,
+) {
+  const rows: TRow[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await readPage({
+      limit: SYNTHESIS_CANONICAL_PAGE_LIMIT,
+      ...(cursor ? { cursor } : {}),
     });
+    rows.push(...rowsFromPage(page));
+    if (!page.hasMore) {
+      return rows;
+    }
+    const nextCursor = cleanString(page.nextCursor);
+    if (!nextCursor || nextCursor === cursor) {
+      throw new Error(`${resource} page cursor did not advance`);
+    }
+    cursor = nextCursor;
+    await yieldToEventLoop();
+  }
+}
+
+async function childNotes(
+  item: any,
+  broker: ZoteroHostCapabilityBroker,
+  noteKey?: string,
+): Promise<ReferenceSidecarInputNote[]> {
+  const parentRef: PortableItemRef = {
+    libraryId: normalizeLibraryId(item?.libraryID),
+    key: cleanString(item?.key),
+  };
+  if (!parentRef.key) {
+    return [];
+  }
+  const notes = noteKey
+    ? [
+        {
+          ref: { libraryId: parentRef.libraryId, key: noteKey },
+          title: "",
+          revision: "",
+        },
+      ]
+    : await readCanonicalPages(
+        (page) => broker.library.getItemNotes(parentRef, page),
+        (page) => page.notes,
+        "item notes",
+      );
+  const rows: ReferenceSidecarInputNote[] = [];
+  for (const note of notes) {
+    try {
+      const detail = await broker.library.getNoteDetail(note.ref, {
+        format: "text",
+      });
+      if (
+        noteKey &&
+        (detail.parentRef?.key !== parentRef.key ||
+          detail.parentRef.libraryId !== parentRef.libraryId)
+      ) {
+        continue;
+      }
+      const issue =
+        detail.kind === "managed" &&
+        detail.noteKind === "citation-analysis" &&
+        detail.health?.state === "stale"
+          ? "references_basis_mismatch"
+          : null;
+      rows.push({
+        key: cleanString(note.ref.key),
+        title: cleanString(note.title || detail.title),
+        updatedAt: cleanString(note.revision || detail.revision),
+        noteKind: detail.kind === "managed" ? detail.noteKind : null,
+        payload: detail.kind === "managed" ? detail.payload : null,
+        ...(detail.kind === "managed" && detail.provenance
+          ? { provenance: detail.provenance }
+          : {}),
+        issue,
+      });
+    } catch (error) {
+      const code =
+        typeof error === "object" && error && "code" in error
+          ? cleanString((error as { code?: unknown }).code)
+          : "";
+      const details =
+        typeof error === "object" && error && "details" in error
+          ? (error as { details?: unknown }).details
+          : undefined;
+      const ambiguousNote =
+        code === "conflict" &&
+        details !== null &&
+        typeof details === "object" &&
+        !Array.isArray(details) &&
+        (details as { reason?: unknown }).reason === "ambiguous_state" &&
+        (details as { kind?: unknown }).kind === "note";
+      if (noteKey && (code === "not_found" || code === "invalid_ref")) continue;
+      if (
+        code !== "invalid_artifact" &&
+        code !== "legacy_artifact_requires_migration" &&
+        code !== "resource_limited" &&
+        !ambiguousNote
+      ) {
+        throw error;
+      }
+      const diagnosticNoteKind =
+        details && typeof details === "object" && !Array.isArray(details)
+          ? managedNoteKind((details as { noteKind?: unknown }).noteKind) ||
+            managedNoteKind((details as { managedType?: unknown }).managedType)
+          : null;
+      rows.push({
+        key: cleanString(note.ref.key),
+        title: cleanString(note.title),
+        updatedAt: cleanString(note.revision),
+        noteKind: diagnosticNoteKind,
+        payload: null,
+        issue: ambiguousNote ? "ambiguous_state" : code,
+      });
+    }
   }
   return rows.filter((note) => note.key);
 }
@@ -304,7 +455,32 @@ async function childNotes(item: any): Promise<ReferenceSidecarInputNote[]> {
 async function paperInputFromItem(
   item: any,
   fallbackLibraryId: number,
+  broker: ZoteroHostCapabilityBroker,
+  noteKey?: string,
 ): Promise<ReferenceSidecarInput> {
+  const libraryId = normalizeLibraryId(item?.libraryID, fallbackLibraryId);
+  const notes = await childNotes(item, broker, noteKey);
+  return {
+    libraryId,
+    itemKey: cleanString(item?.key),
+    title: getTitle(item),
+    year: getYear(item),
+    itemType: cleanString(item?.itemType),
+    tags: getTags(item),
+    collections: collectionRefs(item),
+    notes,
+    creators: getCreators(item),
+    doi: readField(item, "DOI"),
+    arxiv: readField(item, "arXiv"),
+    isbn: readField(item, "ISBN"),
+    url: readField(item, "url"),
+    citekey: getCitekey(item),
+    dateAdded: cleanString(item?.dateAdded),
+    ...(await literatureAnalysisSummaryFromNotes(notes)),
+  };
+}
+
+async function paperInputSummaryFromItem(item: any, fallbackLibraryId: number) {
   const libraryId = normalizeLibraryId(item?.libraryID, fallbackLibraryId);
   return {
     libraryId,
@@ -314,9 +490,9 @@ async function paperInputFromItem(
     itemType: cleanString(item?.itemType),
     tags: getTags(item),
     collections: collectionRefs(item),
-    notes: await childNotes(item),
     creators: getCreators(item),
     doi: readField(item, "DOI"),
+    arxiv: readField(item, "arXiv"),
     isbn: readField(item, "ISBN"),
     url: readField(item, "url"),
     citekey: getCitekey(item),
@@ -324,25 +500,29 @@ async function paperInputFromItem(
   };
 }
 
-function paperInputSummaryFromItem(
-  item: any,
-  fallbackLibraryId: number,
-): ReferenceSidecarInput {
-  const libraryId = normalizeLibraryId(item?.libraryID, fallbackLibraryId);
+async function literatureAnalysisSummaryFromNotes(
+  notes: ReferenceSidecarInputNote[],
+) {
+  const readiness = await summarizeLibraryGeneratedArtifacts(
+    notes.map((note) => ({
+      key: note.key,
+      title: note.title || "",
+      updatedAt: note.updatedAt || "",
+      noteKind: note.noteKind ?? null,
+      payload: note.payload ?? null,
+      issue: note.issue ?? null,
+      ...(note.provenance ? { provenance: note.provenance } : {}),
+    })),
+  );
+  const score = readiness.score;
   return {
-    libraryId,
-    itemKey: cleanString(item?.key),
-    title: getTitle(item),
-    year: getYear(item),
-    itemType: cleanString(item?.itemType),
-    tags: getTags(item),
-    collections: collectionRefs(item),
-    creators: getCreators(item),
-    doi: readField(item, "DOI"),
-    isbn: readField(item, "ISBN"),
-    url: readField(item, "url"),
-    citekey: getCitekey(item),
-    dateAdded: cleanString(item?.dateAdded),
+    literatureAnalysisArtifacts: {
+      digest: readiness.artifacts.has("digest"),
+      references: readiness.artifacts.has("references"),
+      citationAnalysis: readiness.artifacts.has("citation-analysis"),
+      literatureScore: readiness.scoreStatus,
+    },
+    literatureScore: score || undefined,
   };
 }
 
@@ -397,176 +577,9 @@ function isVisibleTopLevelRegular(item: any) {
   return regular && topLevel && !deleted;
 }
 
-async function registryInputsFromZotero(libraryId: number) {
-  const items = await getAllRegularZoteroItems(libraryId);
-  const rows = await Promise.all(
-    items
-      .filter(isVisibleTopLevelRegular)
-      .filter(
-        (item: any) =>
-          normalizeLibraryId(item?.libraryID, libraryId) === libraryId,
-      )
-      .map((item) => paperInputFromItem(item, libraryId)),
-  );
-  return rows
-    .filter((input) => input.itemKey)
-    .sort((left, right) => left.itemKey.localeCompare(right.itemKey));
-}
-
-async function tagUsageCountsFromZotero(
-  libraryId: number,
-): Promise<SynthesisTagUsageCount[]> {
-  const counts = new Map<string, number>();
-  const items = await getAllRegularZoteroItems(libraryId);
-  for (const item of items) {
-    if (!isVisibleTopLevelRegular(item)) {
-      continue;
-    }
-    if (normalizeLibraryId(item?.libraryID, libraryId) !== libraryId) {
-      continue;
-    }
-    for (const tag of getTags(item)) {
-      counts.set(tag, (counts.get(tag) || 0) + 1);
-    }
-  }
-  return [...counts.entries()]
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((left, right) => left.tag.localeCompare(right.tag));
-}
-
 function itemByLibraryAndKey(libraryId: number, itemKey: string) {
   const zotero = zoteroRuntime();
   return zotero.Items?.getByLibraryAndKey?.(libraryId, itemKey) || null;
-}
-
-function itemById(itemId: number) {
-  const zotero = zoteroRuntime();
-  return zotero.Items?.get?.(itemId) || null;
-}
-
-function itemIdFromQueryRow(row: unknown) {
-  if (typeof row === "number") {
-    return Math.max(0, Math.floor(row));
-  }
-  if (!row || typeof row !== "object") {
-    return 0;
-  }
-  const record = row as Record<string, unknown>;
-  return Math.max(
-    0,
-    Math.floor(
-      Number(
-        record.itemID || record.itemId || record.item_id || record.id || 0,
-      ) || 0,
-    ),
-  );
-}
-
-async function queryVisibleTopLevelRegularItemIds(args: {
-  libraryId: number;
-  limit: number;
-}) {
-  const zotero = zoteroRuntime();
-  const queryAsync = zotero.DB?.queryAsync;
-  if (typeof queryAsync !== "function") {
-    return null;
-  }
-  const limit = Math.max(1, Math.floor(Number(args.limit) || 1));
-  const baseParams = [args.libraryId, limit];
-  const queries = [
-    `
-      SELECT I.itemID
-      FROM items I
-      LEFT JOIN itemNotes N ON N.itemID = I.itemID
-      LEFT JOIN itemAttachments A ON A.itemID = I.itemID
-      LEFT JOIN deletedItems D ON D.itemID = I.itemID
-      WHERE I.libraryID = ?
-        AND N.itemID IS NULL
-        AND A.itemID IS NULL
-        AND D.itemID IS NULL
-      ORDER BY I.key ASC
-      LIMIT ?
-    `,
-    `
-      SELECT I.itemID
-      FROM items I
-      LEFT JOIN itemNotes N ON N.itemID = I.itemID
-      LEFT JOIN itemAttachments A ON A.itemID = I.itemID
-      WHERE I.libraryID = ?
-        AND N.itemID IS NULL
-        AND A.itemID IS NULL
-      ORDER BY I.key ASC
-      LIMIT ?
-    `,
-  ];
-  for (const sql of queries) {
-    try {
-      const rows = await queryAsync.call(zotero.DB, sql, baseParams);
-      return (Array.isArray(rows) ? rows : [])
-        .map(itemIdFromQueryRow)
-        .filter(Boolean);
-    } catch {
-      // Try the next schema-compatible query or fall back to a bounded scan.
-    }
-  }
-  return null;
-}
-
-function boundedVisibleTopLevelRegularItems(args: {
-  libraryId: number;
-  limit: number;
-}) {
-  const limit = Math.max(1, Math.floor(Number(args.limit) || 1));
-  const rows = [];
-  let misses = 0;
-  for (let id = 1; id <= 50000 && rows.length < limit; id += 1) {
-    const item = itemById(id);
-    if (!item) {
-      misses += 1;
-      if (misses >= 500) {
-        break;
-      }
-      continue;
-    }
-    misses = 0;
-    if (
-      isVisibleTopLevelRegular(item) &&
-      normalizeLibraryId(item?.libraryID, args.libraryId) === args.libraryId
-    ) {
-      rows.push(item);
-    }
-  }
-  return rows;
-}
-
-async function visibleTopLevelRegularItemsPage(args: {
-  libraryId: number;
-  limit: number;
-}) {
-  const requestedLimit = Math.max(1, Math.floor(Number(args.limit) || 1));
-  const ids = await queryVisibleTopLevelRegularItemIds({
-    libraryId: args.libraryId,
-    limit: requestedLimit,
-  });
-  if (ids) {
-    return ids
-      .map((id) => itemById(id))
-      .filter(isVisibleTopLevelRegular)
-      .filter(
-        (item: any) =>
-          normalizeLibraryId(item?.libraryID, args.libraryId) ===
-          args.libraryId,
-      )
-      .sort((left: any, right: any) =>
-        cleanString(left?.key).localeCompare(cleanString(right?.key)),
-      );
-  }
-  return boundedVisibleTopLevelRegularItems({
-    libraryId: args.libraryId,
-    limit: requestedLimit,
-  }).sort((left: any, right: any) =>
-    cleanString(left?.key).localeCompare(cleanString(right?.key)),
-  );
 }
 
 function resolveCollection(ref: string, libraryId: number) {
@@ -640,21 +653,19 @@ export function buildLibraryIndexFromRegistryInputs(
   };
 }
 
-function normalizeArtifactType(
-  value: unknown,
-): ReferenceSidecarArtifactType | null {
+function normalizeArtifactType(value: unknown): PaperArtifactType | null {
   const text = cleanString(value);
   return ARTIFACT_TYPE_ALIASES[text] || null;
 }
 
-function normalizeArtifactTypes(
+export function normalizeReferenceSidecarArtifactTypes(
   values: unknown,
-): ReferenceSidecarArtifactType[] {
+): PaperArtifactType[] {
   const rawValues = Array.isArray(values) ? values : [];
   const normalized = rawValues
     .map(normalizeArtifactType)
-    .filter((entry): entry is ReferenceSidecarArtifactType => !!entry);
-  const source = normalized.length ? normalized : DEFAULT_ARTIFACT_TYPES;
+    .filter((entry): entry is PaperArtifactType => !!entry);
+  const source = normalized.length ? normalized : PAPER_ARTIFACT_TYPES;
   return Array.from(new Set(source));
 }
 
@@ -662,15 +673,75 @@ function payloadBlocksForInput(input: ReferenceSidecarInput) {
   const noteRows = [...(input.notes || [])].sort((left, right) =>
     cleanString(left.key).localeCompare(cleanString(right.key)),
   );
+  type RegistryPayloadBlock = {
+    source: string;
+    payloadType: string;
+    format: "markdown" | "json" | "text";
+    payload?: unknown;
+    markdown?: string;
+    decodedText?: string;
+    errors?: string[];
+  };
   const rows: Array<{
     note: ReferenceSidecarInputNote;
-    block: ZoteroNotePayloadBlock;
+    block: RegistryPayloadBlock;
   }> = [];
   const payloadTypesSeen: string[] = [];
   const decodeErrors: string[] = [];
+  const untypedDecodeErrors: string[] = [];
+  const managedArtifactTypes: Partial<
+    Record<ManagedNoteKind, PaperArtifactType>
+  > = {
+    digest: "digest",
+    references: "references",
+    "citation-analysis": "citation_analysis",
+    "literature-score": "literature_score",
+  };
   for (const note of noteRows) {
-    for (const block of note.payloadBlocks ||
-      listNotePayloadBlocks(note.html)) {
+    const directType = note.noteKind
+      ? managedArtifactTypes[note.noteKind]
+      : undefined;
+    const digestMarkdown =
+      directType === "digest" &&
+      note.payload &&
+      typeof note.payload === "object" &&
+      !Array.isArray(note.payload) &&
+      typeof note.payload.markdown === "string"
+        ? note.payload.markdown
+        : undefined;
+    const digestText =
+      typeof note.payload === "string" ? note.payload : digestMarkdown;
+    const digestErrors =
+      directType === "digest" && !digestText?.trim()
+        ? ["digest markdown representation is invalid"]
+        : undefined;
+    const directBlocks: RegistryPayloadBlock[] = directType
+      ? [
+          {
+            source: "managed-note-detail",
+            payloadType: PAPER_ARTIFACT_PAYLOAD_TYPES[directType],
+            format: directType === "digest" ? "markdown" : "json",
+            payload: note.payload ?? undefined,
+            ...(directType === "digest" && typeof note.payload === "string"
+              ? { markdown: note.payload, decodedText: note.payload }
+              : digestMarkdown !== undefined
+                ? { markdown: digestMarkdown, decodedText: digestMarkdown }
+                : {}),
+            ...(note.issue
+              ? { errors: [note.issue] }
+              : digestErrors
+                ? { errors: digestErrors }
+                : {}),
+          },
+        ]
+      : [];
+    const blocks = directBlocks;
+    if (note.issue && !directType) {
+      const issue = `${cleanString(note.key) || "unknown-note"}:unknown:${note.issue}`;
+      decodeErrors.push(issue);
+      untypedDecodeErrors.push(issue);
+    }
+    for (const block of blocks) {
       const payloadType = cleanString(block.payloadType);
       if (payloadType) {
         payloadTypesSeen.push(payloadType);
@@ -691,6 +762,7 @@ function payloadBlocksForInput(input: ReferenceSidecarInput) {
       (left, right) => left.localeCompare(right),
     ),
     decodeErrors,
+    untypedDecodeErrors,
   };
 }
 
@@ -712,16 +784,13 @@ function payloadProbeFields(args: {
 function firstPayloadBlock(args: {
   input: ReferenceSidecarInput;
   scan: ReturnType<typeof payloadBlocksForInput>;
-  artifactType: ReferenceSidecarArtifactType;
+  artifactType: PaperArtifactType;
 }) {
-  const payloadType = PAYLOAD_TYPES[args.artifactType];
-  const acceptedSources = new Set([
-    "embedded-image-attachment",
-    "html-payload-block",
-  ]);
+  const payloadType = PAPER_ARTIFACT_PAYLOAD_TYPES[args.artifactType];
+  const acceptedSources = new Set(["managed-note-detail"]);
   let decodeError: {
     note: ReferenceSidecarInputNote;
-    block: ZoteroNotePayloadBlock;
+    block: ReturnType<typeof payloadBlocksForInput>["rows"][number]["block"];
   } | null = null;
   for (const row of args.scan.rows) {
     if (row.block.payloadType !== payloadType) {
@@ -738,54 +807,19 @@ function firstPayloadBlock(args: {
   return decodeError ? { ...decodeError, decodeError: true } : null;
 }
 
-function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function asStringOrArray(value: unknown): unknown[] {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return cleanString(value) ? [value] : [];
-}
-
-function normalizeRoles(value: unknown) {
-  if (Array.isArray(value)) {
-    return value.map(cleanString).filter(Boolean);
-  }
-  const role = cleanString(value);
-  return role ? [role] : [];
-}
-
-function referenceTitleKey(value: unknown) {
-  return cleanString(value).toLowerCase().replace(/\s+/g, " ");
-}
-
 function rolesByReference(payload: unknown) {
-  const byIndex = new Map<number, string[]>();
-  const byTitle = new Map<string, string[]>();
-  const citations = asArray((payload as any)?.citations);
-  for (const citation of citations) {
-    const roles = normalizeRoles(
-      (citation as any)?.roles || (citation as any)?.role,
-    );
-    if (!roles.length) {
-      continue;
+  const bySourceReferenceId = new Map<string, string[]>();
+  try {
+    const citation = parseCitationAnalysisArtifact(payload);
+    for (const item of citation.items) {
+      if (!item.function) continue;
+      bySourceReferenceId.set(item.sourceReferenceId, [item.function]);
     }
-    const rawIndex =
-      (citation as any)?.reference_index ?? (citation as any)?.index;
-    const index = Number(rawIndex);
-    if (Number.isFinite(index) && index >= 0) {
-      byIndex.set(index, [...(byIndex.get(index) || []), ...roles]);
-    }
-    const title = referenceTitleKey(
-      (citation as any)?.title || (citation as any)?.reference_title,
-    );
-    if (title) {
-      byTitle.set(title, [...(byTitle.get(title) || []), ...roles]);
-    }
+  } catch {
+    // The host read reports the artifact as unavailable; it must not invent
+    // positional or title-based linkage for an invalid Citation artifact.
   }
-  return { byIndex, byTitle };
+  return bySourceReferenceId;
 }
 
 function extractReferences(
@@ -805,43 +839,31 @@ function extractReferences(
     scan,
     artifactType: "citation_analysis",
   });
+  let references: ReturnType<typeof parseSourceReferenceArtifact>["references"];
+  try {
+    references = parseSourceReferenceArtifact(
+      referencesBlock.block.payload,
+    ).references;
+  } catch {
+    return [];
+  }
   const roleMaps = rolesByReference(citationBlock?.block.payload);
-  const payload = referencesBlock.block.payload as any;
-  const references = asArray(payload?.references || payload?.items || payload);
-  return references.map((entry, index): CitationGraphReferenceInput => {
-    const source = entry as any;
-    const title = cleanString(
-      source.title || source.paper_title || source.raw_title,
-    );
-    const raw = cleanString(
-      source.rawText || source.raw || source.reference || source.text,
-    );
-    const roles = [
-      ...normalizeRoles(source.roles || source.role),
-      ...(roleMaps.byIndex.get(index) || []),
-      ...(roleMaps.byTitle.get(referenceTitleKey(title)) || []),
-    ];
+  return references.map((entry): CitationGraphReferenceInput => {
+    const title = cleanString(entry.bibliography.title);
+    const raw = cleanString(entry.extraction?.raw);
+    const roles = roleMaps.get(entry.sourceReferenceId) || [];
     return {
-      citekey: cleanString(
-        source.citekey || source.citeKey || source.citationKey,
-      ),
-      doi: cleanString(source.doi || source.DOI),
-      arxiv: cleanString(source.arxiv || source.arXiv),
-      isbn: cleanString(source.isbn || source.ISBN),
-      url: cleanString(source.url),
+      sourceReferenceId: entry.sourceReferenceId,
+      citekey: cleanString(entry.matching.citekey),
+      doi: cleanString(entry.matching.DOI),
+      isbn: cleanString(entry.matching.ISBN),
+      url: cleanString(entry.matching.url),
       title,
-      year: cleanString(source.year || source.date),
-      authors: asStringOrArray(
-        source.author || source.authors || source.creators,
-      )
-        .map((author) =>
-          typeof author === "string"
-            ? cleanString(author)
-            : cleanString((author as any)?.name || (author as any)?.lastName),
-        )
-        .filter(Boolean),
+      year:
+        entry.bibliography.year === null ? "" : String(entry.bibliography.year),
+      authors: entry.bibliography.authors.map(cleanString).filter(Boolean),
       raw,
-      roles: Array.from(new Set(roles)).sort((left, right) =>
+      roles: [...new Set(roles)].sort((left, right) =>
         left.localeCompare(right),
       ),
     };
@@ -867,11 +889,27 @@ export function buildCitationGraphInputsFromRegistryInputs(
   }));
 }
 
-function artifactHash(block: ZoteroNotePayloadBlock) {
+function artifactHash(block: {
+  format: "json" | "markdown" | "text";
+  payload?: unknown;
+  markdown?: string;
+  decodedText?: string;
+}) {
   if (block.format === "json") {
     return hashCanonicalJson(block.payload);
   }
   return hashMarkdown(block.markdown || block.decodedText || "");
+}
+
+function validateCanonicalArtifactPayload(
+  type: PaperArtifactType,
+  payload: unknown,
+) {
+  if (type === "references") {
+    parseSourceReferenceArtifact(payload);
+  } else if (type === "citation_analysis") {
+    parseCitationAnalysisArtifact(payload);
+  }
 }
 
 export function readArtifactsFromRegistryInputs(
@@ -888,7 +926,7 @@ export function readArtifactsFromRegistryInputs(
       .map(cleanString)
       .filter(Boolean),
   );
-  const requestedTypes = normalizeArtifactTypes(
+  const requestedTypes = normalizeReferenceSidecarArtifactTypes(
     args.artifact_types || args.artifactTypes,
   );
   const artifacts: PaperArtifactReadResult[] = [];
@@ -917,16 +955,30 @@ export function readArtifactsFromRegistryInputs(
     for (const type of requestedTypes) {
       const found = firstPayloadBlock({ input, scan, artifactType: type });
       if (!found) {
-        diagnostics.push(`${paperRef}:${PAYLOAD_TYPES[type]}:missing`);
+        if (scan.untypedDecodeErrors.length) {
+          artifacts.push({
+            ...baseProbe,
+            paper_ref: paperRef,
+            artifact_type: type,
+            status: "decode_error",
+            payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
+            missing_reason: "payload_decode_error",
+            diagnostics: [...scan.untypedDecodeErrors],
+          });
+          continue;
+        }
+        diagnostics.push(
+          `${paperRef}:${PAPER_ARTIFACT_PAYLOAD_TYPES[type]}:missing`,
+        );
         artifacts.push({
           ...baseProbe,
           paper_ref: paperRef,
           artifact_type: type,
           status: "missing",
-          payload_type: PAYLOAD_TYPES[type],
+          payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
           missing_reason: "payload_not_found",
           diagnostics: [
-            `${paperRef}:${PAYLOAD_TYPES[type]}:missing`,
+            `${paperRef}:${PAPER_ARTIFACT_PAYLOAD_TYPES[type]}:missing`,
             `child_note_count=${scan.childNoteCount}`,
             `payload_types_seen=${scan.payloadTypesSeen.join(",") || "none"}`,
           ],
@@ -936,14 +988,14 @@ export function readArtifactsFromRegistryInputs(
       if (found.decodeError) {
         const errors = found.block.errors || ["decode_error"];
         diagnostics.push(
-          `${paperRef}:${PAYLOAD_TYPES[type]}:decode_error:${errors.join("; ")}`,
+          `${paperRef}:${PAPER_ARTIFACT_PAYLOAD_TYPES[type]}:decode_error:${errors.join("; ")}`,
         );
         artifacts.push({
           ...baseProbe,
           paper_ref: paperRef,
           artifact_type: type,
           status: "decode_error",
-          payload_type: PAYLOAD_TYPES[type],
+          payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
           note_key: found.note.key,
           note_title: cleanString(found.note.title),
           missing_reason: "payload_decode_error",
@@ -951,18 +1003,78 @@ export function readArtifactsFromRegistryInputs(
         });
         continue;
       }
+      if (
+        type === "literature_score" &&
+        !parseLiteratureScore(found.block.payload)
+      ) {
+        const error = "literature_score schema validation failed";
+        const payloadHash = artifactHash(found.block);
+        diagnostics.push(
+          `${paperRef}:${PAPER_ARTIFACT_PAYLOAD_TYPES[type]}:decode_error:${error}`,
+        );
+        artifacts.push({
+          ...baseProbe,
+          paper_ref: paperRef,
+          artifact_type: type,
+          status: "decode_error",
+          payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
+          note_key: found.note.key,
+          note_title: cleanString(found.note.title),
+          hash: payloadHash,
+          payload_hash: payloadHash,
+          missing_reason: "payload_decode_error",
+          diagnostics: [error],
+        });
+        continue;
+      }
+      if (type === "references" || type === "citation_analysis") {
+        try {
+          validateCanonicalArtifactPayload(type, found.block.payload);
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : "canonical artifact schema validation failed";
+          const payloadHash = artifactHash(found.block);
+          diagnostics.push(
+            `${paperRef}:${PAPER_ARTIFACT_PAYLOAD_TYPES[type]}:decode_error:${message}`,
+          );
+          artifacts.push({
+            ...baseProbe,
+            paper_ref: paperRef,
+            artifact_type: type,
+            status: "decode_error",
+            payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
+            note_key: found.note.key,
+            note_title: cleanString(found.note.title),
+            hash: payloadHash,
+            payload_hash: payloadHash,
+            missing_reason: "payload_decode_error",
+            diagnostics: [message],
+          });
+          continue;
+        }
+      }
       const payloadHash = artifactHash(found.block);
       artifacts.push({
         ...baseProbe,
         paper_ref: paperRef,
         artifact_type: type,
         status: "available",
-        payload_type: PAYLOAD_TYPES[type],
+        payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
         note_key: found.note.key,
         note_title: cleanString(found.note.title),
         hash: payloadHash,
         payload_hash: payloadHash,
         payload: found.block.payload,
+        ...(type === "citation_analysis" &&
+        cleanString(found.note.provenance?.referencesBasis)
+          ? {
+              referencesBasis: cleanString(
+                found.note.provenance?.referencesBasis,
+              ),
+            }
+          : {}),
         markdown: found.block.markdown,
         decoded_text: found.block.decodedText,
         diagnostics: [],
@@ -980,7 +1092,7 @@ export function readArtifactsFromRegistryInputs(
         paper_ref: ref,
         artifact_type: type,
         status: "missing",
-        payload_type: PAYLOAD_TYPES[type],
+        payload_type: PAPER_ARTIFACT_PAYLOAD_TYPES[type],
         missing_reason: "paper_not_found",
         diagnostics: [`${ref}:paper_not_found`],
       });
@@ -989,115 +1101,686 @@ export function readArtifactsFromRegistryInputs(
   return { artifacts, diagnostics, sourceItems: inputs };
 }
 
-export function createZoteroSynthesisLibraryAdapter(
-  args: {
-    libraryId?: number;
-  } = {},
-): SynthesisLibraryAdapter {
-  const libraryId =
+const HOST_ARTIFACT_LOCATOR_PREFIX = "synthesis-artifact:v1:";
+
+function invalidHostRead(
+  message: string,
+  details: Record<string, unknown> = {},
+): never {
+  throw new SynthesisClientError(
+    "invalid_request",
+    message,
+    toSynthesisJsonValue(details) as Record<
+      string,
+      import("../../../packages/synthesis-contracts/src/index").SynthesisJsonValue
+    >,
+  );
+}
+
+function validateHostLibraryId(value: unknown) {
+  const libraryId = Number(value);
+  if (!Number.isInteger(libraryId) || libraryId <= 0) {
+    invalidHostRead("Host libraryId must be a positive integer", {
+      libraryId: Number.isFinite(libraryId) ? libraryId : String(value),
+    });
+  }
+  return libraryId;
+}
+
+function validateHostPageLimit(value: unknown) {
+  if (value === undefined) {
+    return SYNTHESIS_HOST_READ_PAGE_LIMIT_DEFAULT;
+  }
+  const limit = Number(value);
+  if (
+    !Number.isInteger(limit) ||
+    limit <= 0 ||
+    limit > SYNTHESIS_HOST_READ_PAGE_LIMIT_MAX
+  ) {
+    invalidHostRead("Host read page limit is invalid", {
+      limit: Number.isFinite(limit) ? limit : String(value),
+      maxLimit: SYNTHESIS_HOST_READ_PAGE_LIMIT_MAX,
+    });
+  }
+  return limit;
+}
+
+function hostPaperRef(libraryId: number, itemKey: string) {
+  return `${libraryId}:${itemKey}`;
+}
+
+function parseHostPaperRef(value: unknown, expectedLibraryId: number) {
+  const normalized = cleanString(value);
+  const match = normalized.match(/^(\d+):([^:\s]+)$/);
+  if (!match) {
+    invalidHostRead("Host paper ref is invalid", { paperRef: normalized });
+  }
+  const libraryId = Number(match?.[1]);
+  const itemKey = cleanString(match?.[2]);
+  if (libraryId !== expectedLibraryId || !itemKey) {
+    return null;
+  }
+  return { libraryId, itemKey, paperRef: normalized };
+}
+
+async function hostItemSummary(
+  item: any,
+  fallbackLibraryId: number,
+): Promise<SynthesisHostLibraryItemSummary> {
+  const input = await paperInputSummaryFromItem(item, fallbackLibraryId);
+  const date = readField(item, "date");
+  const paperRef = hostPaperRef(input.libraryId, input.itemKey);
+  return {
+    paperRef,
+    libraryId: input.libraryId,
+    itemKey: input.itemKey,
+    itemType: cleanString(input.itemType),
+    title: cleanString(input.title),
+    year: cleanString(input.year),
+    date,
+    creators: [...(input.creators || [])],
+    tags: [...(input.tags || [])],
+    collections: [...(input.collections || [])],
+    doi: cleanString(input.doi),
+    arxiv: cleanString(input.arxiv),
+    isbn: cleanString(input.isbn),
+    url: cleanString(input.url),
+    citekey: cleanString(input.citekey),
+    dateAdded: cleanString(input.dateAdded),
+    updatedAt: cleanString(item?.dateModified || item?.dateAdded) || undefined,
+    metadataHash: metadataFingerprintFromItem(item, fallbackLibraryId).hash,
+  };
+}
+
+async function mapHostLibraryReadItems<T, R>(
+  items: T[],
+  read: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(4, items.length) },
+    async () => {
+      for (;;) {
+        const index = nextIndex;
+        nextIndex += 1;
+        if (index >= items.length) return;
+        results[index] = await read(items[index]);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return results;
+}
+
+function encodeArtifactLocator(args: {
+  libraryId: number;
+  itemKey: string;
+  noteKey: string;
+  artifactType: SynthesisHostArtifactType;
+}) {
+  return `${HOST_ARTIFACT_LOCATOR_PREFIX}${[
+    String(args.libraryId),
+    args.itemKey,
+    args.noteKey,
+    args.artifactType,
+  ]
+    .map((part) => encodeURIComponent(part))
+    .join(":")}`;
+}
+
+function decodeArtifactLocator(locator: unknown): {
+  libraryId: number;
+  itemKey: string;
+  noteKey: string;
+  artifactType: SynthesisHostArtifactType;
+} {
+  const value = cleanString(locator);
+  if (!value.startsWith(HOST_ARTIFACT_LOCATOR_PREFIX)) {
+    invalidHostRead("Host artifact locator is invalid");
+  }
+  const parts = value.slice(HOST_ARTIFACT_LOCATOR_PREFIX.length).split(":");
+  if (parts.length !== 4) {
+    invalidHostRead("Host artifact locator is invalid");
+  }
+  try {
+    const [libraryRaw, itemRaw, noteRaw, typeRaw] = parts.map((part) =>
+      decodeURIComponent(part),
+    );
+    const libraryId = validateHostLibraryId(libraryRaw);
+    const itemKey = cleanString(itemRaw);
+    const noteKey = cleanString(noteRaw);
+    const artifactType = cleanString(typeRaw) as SynthesisHostArtifactType;
+    if (!itemKey || !noteKey || !PAPER_ARTIFACT_TYPES.includes(artifactType)) {
+      invalidHostRead("Host artifact locator is invalid");
+    }
+    return { libraryId, itemKey, noteKey, artifactType };
+  } catch (error) {
+    if (error instanceof SynthesisClientError) {
+      throw error;
+    }
+    invalidHostRead("Host artifact locator is invalid");
+  }
+}
+
+function hostArtifactDescriptor(
+  artifact: PaperArtifactReadResult,
+): SynthesisHostArtifactDescriptor {
+  const parsed = parseHostPaperRef(
+    artifact.paper_ref,
+    artifact.paper_ref ? Number(String(artifact.paper_ref).split(":")[0]) : 0,
+  );
+  const libraryId = parsed?.libraryId || 0;
+  const itemKey = parsed?.itemKey || "";
+  const artifactType = artifact.artifact_type;
+  const locator =
+    artifact.status === "available" && artifact.note_key && itemKey
+      ? encodeArtifactLocator({
+          libraryId,
+          itemKey,
+          noteKey: artifact.note_key,
+          artifactType,
+        })
+      : undefined;
+  const descriptor = {
+    paperRef: artifact.paper_ref,
+    payloadType: artifact.payload_type,
+    status: artifact.status,
+    ...(locator ? { locator } : {}),
+    ...(artifact.payload_hash || artifact.hash
+      ? { payloadHash: cleanString(artifact.payload_hash || artifact.hash) }
+      : {}),
+    ...(artifact.note_key ? { noteKey: artifact.note_key } : {}),
+    ...(artifact.note_title ? { noteTitle: artifact.note_title } : {}),
+    ...(artifact.missing_reason
+      ? { missingReason: artifact.missing_reason }
+      : {}),
+    ...(artifact.status === "available"
+      ? {
+          estimatedSize: new TextEncoder().encode(
+            JSON.stringify(hostArtifactContent(artifact, artifactType)),
+          ).byteLength,
+        }
+      : {}),
+    diagnostics: [...(artifact.diagnostics || [])],
+  };
+  if (artifactType === "literature_score") {
+    return {
+      ...descriptor,
+      artifactType,
+      literatureQuality: buildLiteratureQualitySnapshot({
+        payload: artifact.payload,
+        payloadHash: cleanString(artifact.payload_hash || artifact.hash),
+        missing: artifact.status === "missing",
+      }),
+    };
+  }
+  return { ...descriptor, artifactType };
+}
+
+function hostArtifactContent(
+  artifact: PaperArtifactReadResult,
+  artifactType: SynthesisHostArtifactType,
+) {
+  return artifactType === "digest"
+    ? {
+        kind: "text" as const,
+        text: cleanString(artifact.markdown || artifact.decoded_text),
+        mediaType: "text/markdown" as const,
+      }
+    : {
+        kind: "json" as const,
+        value: toSynthesisJsonValue(artifact.payload),
+      };
+}
+
+async function readHostArtifactNote(
+  locator: ReturnType<typeof decodeArtifactLocator>,
+  broker: ZoteroHostCapabilityBroker,
+) {
+  const item = itemByLibraryAndKey(locator.libraryId, locator.itemKey);
+  if (!isVisibleTopLevelRegular(item)) return undefined;
+  const note = itemByLibraryAndKey(locator.libraryId, locator.noteKey);
+  const noteIsChild =
+    note?.isNote?.() &&
+    !note.deleted &&
+    Number(note.parentItemID || note.parentID) === Number(item.id);
+  if (!noteIsChild) {
+    return {
+      status: "missing" as const,
+      diagnostics: ["artifact_note_not_found"],
+    };
+  }
+  const input = await paperInputFromItem(
+    item,
+    locator.libraryId,
+    broker,
+    locator.noteKey,
+  );
+  return readArtifactsFromRegistryInputs([input], {
+    artifact_types: [locator.artifactType],
+  }).artifacts[0];
+}
+
+export async function resolveZoteroSynthesisTopicDigestRef(
+  paperRef: string,
+  noteKey: string,
+  libraryId?: number,
+): Promise<SynthesisWorkbenchPaperDigestReadRequest["digestRef"]> {
+  const paper = parseHostPaperRef(
+    paperRef,
+    validateHostLibraryId(libraryId ?? paperRef.split(":", 1)[0]),
+  );
+  if (!paper) invalidHostRead("Host paper ref request is invalid");
+  const target = {
+    libraryId: paper.libraryId,
+    itemKey: paper.itemKey,
+    noteKey,
+    artifactType: "digest" as const,
+  };
+  const artifact = await readHostArtifactNote(
+    target,
+    createZoteroHostCapabilityBroker(),
+  );
+  if (artifact?.status !== "available" || !artifact.payload_hash) return;
+  return {
+    paperRef,
+    locator: encodeArtifactLocator(target),
+    payloadHash: artifact.payload_hash,
+    libraryId: target.libraryId,
+    noteKey,
+  };
+}
+
+export function createZoteroSynthesisHostReadPort(
+  args: { libraryId?: number } = {},
+): SynthesisHostReadPortWithControl {
+  const configuredLibraryId =
     normalizeLibraryId(args.libraryId, 0) ||
     normalizeLibraryId(zoteroRuntime().Libraries?.userLibraryID, 1);
-  async function inputs() {
-    return registryInputsFromZotero(libraryId);
+  const snapshotBroker = createZoteroHostCapabilityBroker();
+  const evidenceSourceControl =
+    getZoteroHostEvidenceSourceControl(snapshotBroker);
+  const snapshotOwner = {
+    ownerId: `synthesis-host-read:${configuredLibraryId}`,
+  };
+
+  async function readArtifactReadiness(
+    refs: { libraryId: number; key: string }[],
+    control?: SynthesisHostReadControl,
+  ) {
+    const remaining =
+      control?.deadlineAtMs === undefined
+        ? undefined
+        : control.deadlineAtMs - Date.now();
+    if (remaining !== undefined && remaining <= 0) {
+      hostReadinessInterruption("timed-out");
+    }
+    // The deadline aborts the same signal the Host gate observes, so an
+    // expired read stops its native slices instead of running in background.
+    const cancellation = createCancellationController();
+    let interruption: "canceled" | "timed-out" | null = null;
+    const abort = () => {
+      interruption = interruption ?? "canceled";
+      cancellation.abort();
+    };
+    if (control?.signal?.aborted) {
+      abort();
+    } else {
+      control?.signal?.addEventListener("abort", abort, { once: true });
+    }
+    const timer =
+      remaining === undefined
+        ? undefined
+        : setTimeout(() => {
+            interruption = interruption ?? "timed-out";
+            cancellation.abort();
+          }, remaining);
+    try {
+      const readiness = await waitForBoundedPromise(
+        snapshotBroker.library.getArtifactReadiness(
+          refs,
+          { signal: cancellation.signal },
+          { generatedOnly: true },
+        ),
+        {
+          phase: "host_artifact_readiness",
+          ...(remaining === undefined ? {} : { timeoutMs: remaining }),
+          signal: cancellation.signal,
+        },
+      );
+      if (interruption) hostReadinessInterruption(interruption);
+      return readiness;
+    } catch (error) {
+      if (interruption) hostReadinessInterruption(interruption);
+      if (error instanceof BoundedWaitError) {
+        hostReadinessInterruption("timed-out");
+      }
+      if (
+        error instanceof ZoteroHostCapabilityError &&
+        error.code === "canceled"
+      ) {
+        hostReadinessInterruption("canceled");
+      }
+      throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      control?.signal?.removeEventListener("abort", abort);
+    }
   }
+
+  async function syncSnapshot(request: {
+    libraryId: number;
+    batchSize?: number;
+    snapshotId?: string;
+    cursor?: string;
+  }) {
+    const libraryId = validateHostLibraryId(request.libraryId);
+    if (libraryId !== configuredLibraryId) {
+      invalidHostRead("Host libraryId is outside the configured scope", {
+        libraryId,
+      });
+    }
+    return snapshotBroker.library.syncSnapshot(request, snapshotOwner);
+  }
+
+  async function listItemsPage(request: {
+    libraryId: number;
+    cursor?: string;
+    limit?: number;
+  }) {
+    const libraryId = validateHostLibraryId(request.libraryId);
+    if (libraryId !== configuredLibraryId) {
+      invalidHostRead("Host libraryId is outside the configured scope", {
+        libraryId,
+      });
+    }
+    const limit = validateHostPageLimit(request.limit);
+    const cursor = cleanString(request.cursor);
+    let page: Awaited<ReturnType<typeof queryZoteroLibraryPage>>;
+    try {
+      page = await queryZoteroLibraryPage(
+        {
+          libraryId,
+          limit,
+          cursor: cursor || undefined,
+        },
+        {
+          defaultLibraryId: configuredLibraryId,
+          defaultLimit: limit,
+          maxLimit: SYNTHESIS_HOST_READ_PAGE_LIMIT_MAX,
+        },
+      );
+    } catch (error) {
+      if (error instanceof ZoteroLibraryCursorError) {
+        invalidHostRead("Host read cursor is invalid");
+      }
+      throw error;
+    }
+    return {
+      items: await mapHostLibraryReadItems(page.items, (item) =>
+        hostItemSummary(item, libraryId),
+      ),
+      cursor,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+      returned: page.items.length,
+      limit,
+      total: page.total,
+    };
+  }
+
+  async function getItemsByRef(request: {
+    libraryId: number;
+    paperRefs: string[];
+  }) {
+    const libraryId = validateHostLibraryId(request.libraryId);
+    if (libraryId !== configuredLibraryId) {
+      invalidHostRead("Host libraryId is outside the configured scope", {
+        libraryId,
+      });
+    }
+    if (
+      !Array.isArray(request.paperRefs) ||
+      request.paperRefs.length > SYNTHESIS_HOST_READ_REF_LIMIT_MAX
+    ) {
+      invalidHostRead("Host paper ref request is invalid", {
+        maxRefs: SYNTHESIS_HOST_READ_REF_LIMIT_MAX,
+      });
+    }
+    const items: SynthesisHostLibraryItemSummary[] = [];
+    const missingPaperRefs: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of request.paperRefs) {
+      const parsed = parseHostPaperRef(raw, libraryId);
+      const paperRef = cleanString(raw);
+      if (seen.has(paperRef)) {
+        continue;
+      }
+      seen.add(paperRef);
+      const item = parsed
+        ? itemByLibraryAndKey(parsed.libraryId, parsed.itemKey)
+        : null;
+      if (!item || !isVisibleTopLevelRegular(item)) {
+        missingPaperRefs.push(paperRef);
+        continue;
+      }
+      items.push(await hostItemSummary(item, libraryId));
+    }
+    return { items, missingPaperRefs };
+  }
+
   return {
-    getRegistryInputs: inputs,
-    async getRegistryInputsPage(request = {}) {
-      const requestedLibraryId = normalizeLibraryId(
-        request.libraryId,
-        libraryId,
-      );
-      const limit = Math.max(0, Math.floor(Number(request.limit) || 0));
-      const page = await visibleTopLevelRegularItemsPage({
-        libraryId: requestedLibraryId,
-        limit: limit > 0 ? limit : 250,
-      });
-      return page
-        .map((item: any) => paperInputSummaryFromItem(item, requestedLibraryId))
-        .filter((input) => input.itemKey);
+    library: {
+      syncSnapshot,
+      listItemsPage,
+      getItemsByRef,
     },
-    async getRegistryInputForItem(request) {
-      const requestedLibraryId = normalizeLibraryId(
-        request.libraryId,
-        libraryId,
-      );
-      const itemKey = cleanString(request.itemKey);
-      if (!itemKey) {
-        return null;
-      }
-      const item = itemByLibraryAndKey(requestedLibraryId, itemKey);
-      if (!item || !isVisibleTopLevelRegular(item)) {
-        return null;
-      }
-      return paperInputFromItem(item, requestedLibraryId);
+    evidence: {
+      listSources: (request) => evidenceSourceControl.listSources(request),
+      readSource: (request) => evidenceSourceControl.readSource(request),
     },
-    async getRegistryInputSummaryForItem(request) {
-      const requestedLibraryId = normalizeLibraryId(
-        request.libraryId,
-        libraryId,
-      );
-      const itemKey = cleanString(request.itemKey);
-      if (!itemKey) {
-        return null;
-      }
-      const item = itemByLibraryAndKey(requestedLibraryId, itemKey);
-      if (!item || !isVisibleTopLevelRegular(item)) {
-        return null;
-      }
-      return paperInputSummaryFromItem(item, requestedLibraryId);
-    },
-    async getTagUsageCounts(request = {}) {
-      const requestedLibraryId = normalizeLibraryId(
-        request.libraryId,
-        libraryId,
-      );
-      return tagUsageCountsFromZotero(requestedLibraryId);
-    },
-    async getRegistryMetadataFingerprints(request = {}) {
-      const requestedLibraryId = normalizeLibraryId(
-        request.libraryId,
-        libraryId,
-      );
-      const limit = Math.max(0, Math.floor(Number(request.limit) || 0));
-      const items = await getAllRegularZoteroItems(requestedLibraryId);
-      const rows = items
-        .filter((item: any) => {
-          const regular =
-            typeof item?.isRegularItem === "function"
-              ? item.isRegularItem()
-              : !item?.isNote?.() && !item?.isAttachment?.();
-          const topLevel =
-            typeof item?.isTopLevelItem === "function"
-              ? item.isTopLevelItem()
-              : !Number(item?.parentItemID || item?.parentID || 0);
-          return (
-            regular &&
-            topLevel &&
-            normalizeLibraryId(item?.libraryID, requestedLibraryId) ===
-              requestedLibraryId
-          );
-        })
-        .map((item: any) =>
-          metadataFingerprintFromItem(item, requestedLibraryId),
-        )
-        .filter((entry) => entry.item_key)
-        .sort((left, right) => left.item_key.localeCompare(right.item_key));
-      return limit > 0 ? rows.slice(0, limit) : rows;
-    },
-    async getLibraryIndex() {
-      return buildLibraryIndexFromRegistryInputs(libraryId, await inputs());
-    },
-    async getCitationGraphInputs() {
-      return buildCitationGraphInputsFromRegistryInputs(await inputs());
-    },
-    async scanArtifactSidecars(args = {}) {
-      return readArtifactsFromRegistryInputs(await inputs(), {
-        paper_refs: args.sourceRefs,
-        artifact_types: args.artifactTypes || DEFAULT_ARTIFACT_TYPES,
-      });
-    },
-    async readPaperArtifacts(args) {
-      return readArtifactsFromRegistryInputs(await inputs(), args);
+    artifacts: {
+      async readiness(request, control) {
+        const libraryId = validateHostLibraryId(request.libraryId);
+        if (libraryId !== configuredLibraryId) {
+          invalidHostRead("Host libraryId is outside the configured scope", {
+            libraryId,
+          });
+        }
+        const artifactTypes = request.artifactTypes?.length
+          ? request.artifactTypes
+          : [...PAPER_ARTIFACT_TYPES];
+        if (
+          !Array.isArray(request.paperRefs) ||
+          request.paperRefs.length === 0 ||
+          request.paperRefs.length > SYNTHESIS_HOST_READ_REF_LIMIT_MAX ||
+          artifactTypes.some((type) => !PAPER_ARTIFACT_TYPES.includes(type))
+        ) {
+          invalidHostRead("Host artifact readiness request is invalid");
+        }
+        const refs = request.paperRefs.map((paperRef) => {
+          const parsed = parseHostPaperRef(paperRef, libraryId);
+          if (!parsed || parsed.libraryId !== libraryId) {
+            invalidHostRead("Host paper ref request is invalid");
+          }
+          return { libraryId: parsed.libraryId, key: parsed.itemKey };
+        });
+        const readiness = await readArtifactReadiness(refs, control);
+        return {
+          artifacts: readiness.flatMap((item, index) => {
+            const paperRef = request.paperRefs[index];
+            const available = new Set<SynthesisHostArtifactType>(
+              item.artifacts.flatMap((kind) =>
+                kind === "source-markdown"
+                  ? []
+                  : [
+                      kind === "citation-analysis"
+                        ? "citation_analysis"
+                        : kind === "literature-score"
+                          ? "literature_score"
+                          : kind,
+                    ],
+              ),
+            );
+            return artifactTypes.map(
+              (artifactType): SynthesisHostArtifactDescriptor => {
+                const summary = item.literatureScore.summary;
+                const scoreStatus = item.literatureScore.status;
+                const status: SynthesisHostArtifactStatus =
+                  artifactType === "literature_score" &&
+                  scoreStatus === "invalid"
+                    ? "decode_error"
+                    : available.has(artifactType)
+                      ? "available"
+                      : "missing";
+                const descriptor = {
+                  paperRef,
+                  artifactType,
+                  payloadType: PAPER_ARTIFACT_PAYLOAD_TYPES[artifactType],
+                  status,
+                  diagnostics:
+                    artifactType === "literature_score" &&
+                    scoreStatus === "invalid"
+                      ? ["literature_score_invalid"]
+                      : [],
+                };
+                if (artifactType === "literature_score") {
+                  return {
+                    ...descriptor,
+                    artifactType,
+                    literatureQuality:
+                      scoreStatus === "available" && summary
+                        ? {
+                            status: "available" as const,
+                            schema: summary.schema,
+                            rubric_id: summary.rubricId,
+                            ...(summary.schema === LITERATURE_SCORE_SCHEMA
+                              ? { paper_type: summary.paperType }
+                              : {}),
+                            overall_score: summary.overallScore,
+                            confidence: summary.confidence,
+                            confidence_adjusted_score:
+                              summary.confidenceAdjustedScore,
+                            quality_prior: literatureQualityPrior(
+                              summary.overallScore,
+                              summary.confidence,
+                            ),
+                            diagnostics: [],
+                          }
+                        : {
+                            status: scoreStatus,
+                            quality_prior: 0.5,
+                            diagnostics: [
+                              scoreStatus === "invalid"
+                                ? "literature_score_invalid"
+                                : "literature_score_missing",
+                            ],
+                          },
+                  };
+                }
+                return { ...descriptor, artifactType };
+              },
+            );
+          }),
+        };
+      },
+      async scanPage(request) {
+        const libraryId = validateHostLibraryId(request.libraryId);
+        const limit = validateHostPageLimit(request.limit);
+        const artifactTypes = request.artifactTypes?.length
+          ? request.artifactTypes
+          : [...PAPER_ARTIFACT_TYPES];
+        if (
+          artifactTypes.some((type) => !PAPER_ARTIFACT_TYPES.includes(type))
+        ) {
+          invalidHostRead("Host artifact type is invalid");
+        }
+        let summaries: SynthesisHostLibraryItemSummary[];
+        let cursor = cleanString(request.cursor);
+        let nextCursor = "";
+        let hasMore = false;
+        if (request.paperRefs?.length) {
+          const lookup = await getItemsByRef({
+            libraryId,
+            paperRefs: request.paperRefs,
+          });
+          summaries = lookup.items.slice(0, limit);
+        } else {
+          const page = await listItemsPage(request);
+          summaries = page.items;
+          cursor = page.cursor;
+          nextCursor = page.nextCursor;
+          hasMore = page.hasMore;
+        }
+        const inputs = await mapHostLibraryReadItems(
+          summaries,
+          async (summary) => {
+            const item = itemByLibraryAndKey(
+              summary.libraryId,
+              summary.itemKey,
+            );
+            return item
+              ? paperInputFromItem(item, summary.libraryId, snapshotBroker)
+              : null;
+          },
+        );
+        const scan = readArtifactsFromRegistryInputs(
+          inputs.filter((input): input is ReferenceSidecarInput =>
+            Boolean(input),
+          ),
+          { artifact_types: artifactTypes },
+        );
+        return {
+          artifacts: scan.artifacts.map(hostArtifactDescriptor),
+          cursor,
+          nextCursor,
+          hasMore,
+          returned: summaries.length,
+          limit,
+        };
+      },
+      async read(request) {
+        const locator = decodeArtifactLocator(request.locator);
+        const expectedHash = cleanString(request.expectedHash);
+        if (!expectedHash) {
+          invalidHostRead("Host artifact expectedHash is required");
+        }
+        const artifact = await readHostArtifactNote(locator, snapshotBroker);
+        if (!artifact) {
+          return {
+            status: "missing" as const,
+            diagnostics: ["paper_not_found"],
+          };
+        }
+        if (artifact.status !== "available") {
+          return {
+            status: (artifact.status === "decode_error"
+              ? "decode_error"
+              : "missing") as "decode_error" | "missing",
+            diagnostics: [...(artifact.diagnostics || [])],
+          };
+        }
+        const currentHash = cleanString(artifact.payload_hash || artifact.hash);
+        if (currentHash !== expectedHash) {
+          return {
+            status: "stale" as const,
+            currentHash,
+            diagnostics: ["artifact_hash_changed"],
+          };
+        }
+        const content = hostArtifactContent(artifact, locator.artifactType);
+        return {
+          status: "available" as const,
+          payloadHash: currentHash,
+          content,
+          ...(locator.artifactType === "citation_analysis" &&
+          cleanString(artifact.referencesBasis)
+            ? { referencesBasis: cleanString(artifact.referencesBasis) }
+            : {}),
+          diagnostics: [...(artifact.diagnostics || [])],
+        };
+      },
     },
   };
 }

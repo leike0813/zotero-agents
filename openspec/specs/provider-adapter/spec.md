@@ -111,7 +111,7 @@ SkillRunner provider/client/reconciler 全链路 SHALL 复用同一个插件侧�
 - **THEN** 插件 SHALL 立即对该托管后端执行一次后台对账
 - **AND** 插件启动阶段 SHALL NOT 对托管本地后端执行该一次性启动对账
 
-### Requirement: SkillRunner provider dispatch MUST not fabricate terminal failed after request creation
+### Requirement: SkillRunner post-create local failures MUST remain recoverable
 
 SkillRunner provider/queue integration MUST treat post-create local failure as a
 recoverable plugin-side diagnostic instead of terminal backend failure.
@@ -152,33 +152,34 @@ launched by `skillrunner.sequence.v1`.
   foreground ACP path
 - **AND** ACP apply state SHALL be written only for ACP skill-run request ids
 
-### Requirement: SkillRunner provider dispatch MUST not fabricate terminal failed after request creation
+### Requirement: SkillRunner dispatch failures MUST respect readiness and run scope
 
-SkillRunner provider/queue integration MUST treat post-create transport or backend availability failures as recoverable plugin-side diagnostics, but MUST NOT recover terminal run-level client errors for a known request.
+SkillRunner execution MUST classify failures using request readiness and run scope. Pre-ready failures SHALL terminate submission; post-ready transport or availability failures SHALL preserve recovery ownership, while terminal run-level client errors SHALL remain terminal.
 
-#### Scenario: request-created transport failure stays pending for reconciler
+#### Scenario: request-ready transport failure stays pending for recovery
 
 - **GIVEN** provider dispatch targets a SkillRunner backend
-- **WHEN** provider dispatch has already created backend `requestId`
-- **AND** a later upload, polling, or result request fails due to network error, timeout, `429`, or `5xx`
-- **THEN** foreground execution MUST keep that request pending for reconciler
+- **WHEN** the request has reached `request-ready`
+- **AND** a later polling or result request fails due to network error, timeout, `429`, or `5xx`
+- **THEN** foreground execution MUST preserve the request for recovery-owned settlement
 - **AND** plugin MUST preserve request context and request ledger ownership
 
-#### Scenario: upload-backed request-created does not start observation
+#### Scenario: upload-backed request-created does not start recovery
 
 - **GIVEN** provider dispatch targets a SkillRunner backend and the request requires upload
 - **WHEN** provider dispatch emits `request-created`
 - **THEN** plugin MUST record the `requestId` for dispatch ownership
-- **AND** plugin MUST NOT create recoverable observation context, open run UI, or start run polling for that request yet
-- **WHEN** the upload step succeeds and provider emits `request-ready`
-- **THEN** plugin MAY start the normal SkillRunner workspace observation and recoverable context flow
+- **AND** plugin MUST NOT treat that identity alone as evidence of request readiness or start recoverable polling
+- **WHEN** upload succeeds and provider emits `request-ready`
+- **THEN** the request SHALL be eligible for recoverable observation
+- **AND** local submission progress SHALL remain visible through its existing run identity throughout submission
 
 #### Scenario: request-created run-level client failure settles failed
 
 - **GIVEN** provider dispatch has already created SkillRunner `requestId`
 - **WHEN** upload, initial state fetch, polling, or result fetch returns `400`, `404`, `410`, or `422` for that request
 - **THEN** provider execution MUST mark the local job/request as failed
-- **AND** job queue MUST NOT coerce it back to `running`
+- **AND** settlement MUST NOT coerce it back to `running`
 - **AND** plugin MUST NOT preserve or create recoverable context for that failed request
 - **AND** plugin MUST NOT mark the backend unreachable solely because of that run-level client error
 
@@ -187,22 +188,26 @@ SkillRunner provider/queue integration MUST treat post-create transport or backe
 - **GIVEN** provider dispatch has already created SkillRunner `requestId`
 - **WHEN** backend state for that request is terminal `failed` or `canceled`
 - **THEN** foreground execution MUST preserve the terminal job result
-- **AND** job queue MUST NOT convert it into recoverable pending state
+- **AND** settlement MUST NOT convert it into recoverable pending state
 
-### Requirement: SkillRunner sequence terminal apply MUST be reconciler-owned
+### Requirement: SkillRunner sequence terminal apply MUST follow execution ownership
 
-SkillRunner sequence steps MUST use the same terminal apply ownership model as
-ordinary SkillRunner auto jobs.
+SkillRunner sequence steps MUST use the same foreground-versus-recovery ownership model as ordinary SkillRunner jobs. Each step's declared apply SHALL finish before continuation to the next step.
 
-#### Scenario: Reconciler applies terminal SkillRunner sequence step
+#### Scenario: Foreground applies terminal SkillRunner sequence step
 
-- **GIVEN** a SkillRunner sequence step request is tracked by recoverable context
+- **GIVEN** a SkillRunner sequence step remains foreground-owned
+- **WHEN** its provider returns terminal success
+- **THEN** foreground orchestration SHALL resolve the step result from the SkillRunner result namespace
+- **AND** SHALL execute its declared `apply_result` before continuing to the next step
+
+#### Scenario: Reconciler applies recovery-owned SkillRunner sequence step
+
+- **GIVEN** a SkillRunner sequence step is tracked by recovery-owned context
 - **WHEN** the backend reports terminal success for that request
-- **THEN** the SkillRunner reconciler SHALL fetch the terminal result material
-- **AND** SHALL resolve the step result JSON from the SkillRunner result
-  namespace
-- **AND** SHALL execute the step's declared `apply_result` workflow before
-  continuing to the next step
+- **THEN** the reconciler SHALL fetch terminal result material and resolve the step result JSON from the SkillRunner result namespace
+- **AND** SHALL execute the declared `apply_result` before continuing to the next step
+- **AND** settlement SHALL NOT duplicate foreground apply
 
 ### Requirement: ACP and SkillRunner run state MUST use separated persistent stores
 
@@ -295,35 +300,30 @@ frame boundaries.
   stream to close
 - **AND** aborting the stream SHALL release the governed connection slot
 
-### Requirement: SkillRunner provider dispatch MUST stop at request-ready
+### Requirement: SkillRunner provider dispatch MUST preserve foreground execution after request-ready
 
-SkillRunner provider execution SHALL create and initialize the backend request,
-then hand post-ready work to reconciler-owned settlement.
+SkillRunner provider execution SHALL create and initialize its request, then continue foreground observation and result retrieval. Waiting SHALL retain the existing continuation owner; recovery-owned settlement SHALL handle detached foreground observation.
 
-#### Scenario: upload success returns deferred without foreground polling
+#### Scenario: upload success continues foreground polling
 
-- **WHEN** `/v1/jobs` returns a request id
-- **AND** the upload or initialization request succeeds
-- **THEN** the provider SHALL record a `request-ready` SkillRunner run
-- **AND** it SHALL return a deferred provider result
-- **AND** it SHALL NOT poll `/v1/jobs/{requestId}`
-- **AND** it SHALL NOT fetch `/result` or `/bundle`
+- **WHEN** `/v1/jobs` returns a request id and upload or initialization succeeds
+- **THEN** the provider SHALL record `request-ready` and continue polling
+- **AND** terminal success SHALL fetch the requested result or bundle
+- **AND** waiting for user input or authentication SHALL return a deferred result with foreground continuation
 
 #### Scenario: pre-ready failure remains foreground terminal
 
 - **WHEN** create, upload, or initialization fails before `request-ready`
-- **THEN** the provider SHALL fail the workflow dispatch
-- **AND** no user-visible SkillRunner run projection SHALL be created
-- **AND** runtime diagnostics SHALL include the stage and request id when one
-  exists
+- **THEN** the provider SHALL fail workflow dispatch and retain local submission failure visibility
+- **AND** no recoverable observation SHALL be created merely because a request id exists
+- **AND** runtime diagnostics SHALL include the stage and request id when one exists
 
-#### Scenario: request-ready run is registered for settlement
+#### Scenario: request-ready run retains execution ownership
 
 - **WHEN** a SkillRunner request reaches `request-ready`
-- **THEN** plugin SHALL register the run for reconciler-owned terminal
-  settlement
-- **AND** foreground provider code SHALL NOT own apply, retry, or sequence
-  continuation for that run
+- **THEN** its run identity SHALL be registered for observation
+- **AND** normal foreground result retrieval, apply and sequence continuation SHALL retain their existing owners
+- **AND** detached recoverable observation SHALL transfer to recovery-owned settlement
 
 ### Requirement: SkillRunner post-ready errors MUST be classified by run scope
 
@@ -467,7 +467,7 @@ settlement after `request-ready`.
 - **AND** the deferred result SHALL NOT include a separate `frontendStatus`
   request-ready marker.
 
-### Requirement: Pre-ready failures are terminal local failures
+### Requirement: Pre-ready create and upload failures are terminal local failures
 
 Failures before `request-ready` SHALL fail the local workflow job instead of
 creating background reconciler ownership.
@@ -620,7 +620,7 @@ A SkillRunner step inside a sequence workflow MUST use the same provider executi
 - **THEN** the provider adapter MUST NOT delete or replace the SkillRunner run
   projection through a synthetic step job.
 
-### Requirement: Pre-ready failures are terminal local failures
+### Requirement: Pre-ready failure settlement MUST close run-store and observation ownership
 
 Failures before `request-ready` SHALL fail the local workflow job instead of creating background reconciler ownership.
 
@@ -684,3 +684,49 @@ When initialize cannot complete, the adapter SHALL choose its error cause in thi
 - **WHEN** initialize closes without a receive-loop error or stderr
 - **AND** the process exit code is nonzero
 - **THEN** adapter initialization SHALL report the nonzero exit code before falling back to a generic close message
+
+### Requirement: SkillRunner run store SHALL use one event write seam
+
+SkillRunner run state writers SHALL submit `SkillRunnerRunEvent` values to
+`applySkillRunnerRunEvent`. The store reducer SHALL atomically update the
+materialized run record, append one audit event, and notify subscribers.
+Callers SHALL NOT append audit events directly or mutate run records through
+per-field write functions.
+
+#### Scenario: One event produces one record transition and one audit event
+
+- **WHEN** a run event is applied
+- **THEN** the run record SHALL transition exactly once
+- **AND** one audit event SHALL be appended with the same event type and payload
+- **AND** subscribers SHALL be notified once
+
+#### Scenario: Missing run events preserve null behavior
+
+- **WHEN** a non-create run event references a missing runKey
+- **THEN** `applySkillRunnerRunEvent` SHALL return null
+- **AND** SHALL NOT fabricate a run record or audit event
+
+#### Scenario: Terminal guard remains authoritative
+
+- **WHEN** a run reached a terminal status
+- **THEN** a later non-terminal event SHALL NOT move the record backwards
+- **AND** the audit event SHALL still be appended
+
+### Requirement: SkillRunner run lifecycle events SHALL use the event seam
+
+Archive and delete SHALL be submitted as `run.archived` and `run.deleted`
+events. Archive SHALL keep the run record with archival timestamps. Delete
+SHALL remove the run record and its event history.
+
+#### Scenario: Archive event preserves runKey and request identity
+
+- **WHEN** a run is archived through the event seam
+- **THEN** the run record SHALL remain readable with its original runKey and
+  request identity
+- **AND** `archivedAt` SHALL be set
+
+#### Scenario: Delete event removes the run and its audit history
+
+- **WHEN** a run is deleted through the event seam
+- **THEN** the run record SHALL be removed
+- **AND** its event history SHALL be removed with it

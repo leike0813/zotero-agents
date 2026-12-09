@@ -98,9 +98,25 @@ Zotero Agents 설정은 **Zotero → 설정 → Zotero Agents**(Windows/Linux) �
 - 백엔드 추가/편집/삭제
 - 각 백엔드는 다음을 구성할 수 있습니다: ID, Base URL, Bearer Token, Timeout
 
+## 벡터 검색 설정(Vector Retrieval) {#vector-retrieval}
+
+Synthesis에서 사용할 임베딩 연결을 설정합니다. 여기서 저장한 설정은 워크벤치에도 적용됩니다.
+
+1. Zotero 설정에서 **Zotero Agents → Vector Retrieval**을 열고 벡터 검색을 활성화합니다. ‘연결’에서 연결을 추가하거나 선택하고 서비스와 모델을 알아볼 수 있는 이름을 지정합니다.
+2. OpenAI 호환, Ollama, TEI, Cohere, Voyage, Gemini 중 프로토콜을 선택하고 서비스 URL과 정확한 모델 ID를 입력합니다. ‘모델 검색’로 서비스가 제공하는 모델을 조회할 수 있습니다. 실제 출력 차원은 연결 테스트로 확인합니다.
+3. 인증 없음, Bearer 토큰, 이름을 지정한 사용자 정의 헤더 한 개 중에서 선택합니다. 자격 증명은 설정과 별도로 암호화해 저장합니다.
+4. **Advanced options**에서 서비스가 출력 크기를 요구할 때만 차원을 지정합니다. 모델에 맞게 질의·문서 접두사와 `common`, `query`, `document` JSON 매개변수를 입력할 수 있습니다.
+5. ‘기본 및 대체 연결’에서 기본 연결과 대체 연결의 순서를 정합니다. 실제 인코딩 조건이 호환되는 대체 연결만 사용됩니다.
+6. 색인에 포함할 항목 메타데이터, 첨부 파일 전문, 분석 내용, 토픽 섹션을 선택합니다. 토픽만 색인하려면 논문 소스 세 개를 모두 해제하고 토픽 섹션만 선택합니다.
+7. **Save**는 네트워크 요청 없이 저장합니다. ‘저장 및 테스트’는 저장 후 고정된 테스트 질의와 문서를 인코딩합니다. 어느 쪽도 색인 작업을 시작하지 않습니다.
+
+테스트에 성공하면 서비스 주소, 인증 구성, 모델, 실제 차원, 접두사, 적용된 인코딩 옵션을 기록합니다. 실패해도 설정은 저장되며 미검증 상태로 표시됩니다. 주소나 자격 증명이 바뀌면 다시 테스트하세요. 접두사 등 실제 인코딩 옵션이 달라지면 새 설정을 사용하기 전에 인덱스를 명시적으로 재구축해야 합니다.
+
+[벡터 검색](#doc/synthesis%2Findex-and-citation#vector-search)의 ‘색인 상세 정보 및 관리’에서 인덱스를 구축·업데이트·재구축합니다. 게시 후 ‘의미 검색’로 질의하거나 ‘색인 내용’에서 수록 자료를 확인할 수 있습니다.
+
 ## WebDAV 동기화
 
-Synthesis Workbench를 위한 교차 디바이스 동기화 솔루션으로, 더 이상 사용되지 않는 Git Sync를 대체합니다. 자세한 내용은 [WebDAV 동기화](#doc/synthesis%2Fwebdav-sync)를 참조하세요.
+Synthesis Workbench의 교차 디바이스 영구 데이터 동기화 기능입니다. 자세한 내용은 [WebDAV 동기화](#doc/synthesis%2Fwebdav-sync)를 참조하세요. 충돌 시 가능한 작업은 서버의 `allowedActions`에 따라 결정됩니다. [충돌 처리](#doc/synthesis%2Fwebdav-sync#충돌-처리)를 참고하세요.
 
 | 설정 | 유형 | 기본값 | 설명 |
 |------|------|--------|------|
@@ -118,14 +134,9 @@ Synthesis Workbench를 위한 교차 디바이스 동기화 솔루션으로, 더
 
 ## 런타임 데이터
 
-지속성 루트 디렉토리, 런타임 사용량 및 무결성 진단을 표시합니다.
+- **지속성 루트**: `<Zotero Data>/zotero-agents/`
 
-- **지속성 루트**: `<Zotero Data>/zotero-agents/data/`
-- **Synthesis 표준 저장소**: 로컬 SQLite + 영구 패키지
-- **디렉토리 크기**: data/, cache/, logs/, tmp/ 등
-- **진단 패널**: 파일시스템 문제 감지 (예: WAL 파일이 정리되지 않음)
-
-참고: Synthesis 표준 저장소 및 상태 데이터베이스는 진단 전용이며 여기에서 정리할 수 없습니다.
+상태 파일, `data/`, `runtime/`, 캐시, 로그, 임시 파일의 사용량과 무결성을 확인할 수 있습니다. `state/synthesis.db` 등 상태 데이터베이스와 토픽의 `current` 디렉터리는 진단 전용이므로 이 화면에서 정리할 수 없습니다.
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/preferences_storage-and-persistence.webp" alt="Runtime Data and Persistence Management Page" title="Runtime Data and Persistence Management Page" loading="lazy" /><figcaption>Runtime Data and Persistence Management Page</figcaption></figure>
 
@@ -151,6 +162,7 @@ Zotero → 설정 → Zotero Agents
 │   └── 토큰 관리
 ├── SkillRunner 로컬 백엔드
 ├── 백엔드 매니저
+├── Vector Retrieval
 ├── WebDAV 동기화
 ├── 런타임 데이터
 └── 일반 옵션

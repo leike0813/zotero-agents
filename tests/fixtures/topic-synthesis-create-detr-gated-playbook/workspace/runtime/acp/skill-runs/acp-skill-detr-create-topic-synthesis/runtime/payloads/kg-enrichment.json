@@ -1,0 +1,76 @@
+{
+  "concept_details": [
+    {
+      "label": "DETR",
+      "aliases": [
+        "Detection Transformer"
+      ],
+      "concept_type": "topic_root",
+      "definition": "End-to-end object detection with transformers.",
+      "topic_relevance": "Defines the central model family covered by this synthesis topic."
+    },
+    {
+      "label": "object queries",
+      "aliases": [
+        "object query"
+      ],
+      "concept_type": "method_concept",
+      "definition": "Decoder queries representing predicted objects.",
+      "topic_relevance": "Captures the query-based set prediction mechanism shared across DETR-family models."
+    },
+    {
+      "label": "deformable attention",
+      "aliases": [],
+      "concept_type": "method_concept",
+      "definition": "Sparse multi-scale attention used by Deformable DETR.",
+      "topic_relevance": "Represents a major DETR-family mechanism for improving multi-scale feature sampling and convergence."
+    },
+    {
+      "label": "denoising training",
+      "aliases": [],
+      "concept_type": "training_strategy",
+      "definition": "DINO-style auxiliary denoising to stabilize DETR training.",
+      "topic_relevance": "Identifies a training strategy used by later DETR variants to accelerate and stabilize optimization."
+    }
+  ],
+  "existing_topic_relation_proposals": [
+    {
+      "target_topic_id": "deformable-detr",
+      "target_topic_title": "Deformable DETR",
+      "relation_type": "related_topic_candidate",
+      "confidence": 0.8,
+      "rationale": "Deformable DETR is a representative DETR-family variant focused on sparse multi-scale attention.",
+      "source_paper_refs": [
+        "1:5HBHAWIV"
+      ]
+    }
+  ],
+  "prospective_topic_relation_proposals": [
+    {
+      "target_topic_seed": "3D object detection transformers",
+      "relation_type": "related_topic_candidate"
+    }
+  ],
+  "topic_matching_terms": {
+    "exclude_terms": [
+      "DINOv3 feature encoder",
+      "generic ViT classification"
+    ],
+    "include_terms": [
+      "DETR",
+      "Detection Transformer",
+      "DETR-family",
+      "end-to-end object detection"
+    ],
+    "methods": [
+      "set prediction",
+      "object queries",
+      "Hungarian matching",
+      "deformable attention",
+      "denoising training"
+    ],
+    "must_have_terms": [
+      "DETR"
+    ]
+  }
+}

@@ -31,7 +31,7 @@ semantics it simulates.
 
 #### Scenario: 提交 mock 行为变更
 
-- **WHEN** 变更涉及 `test/setup/zotero-mock.ts` 或相关 mock helper
+- **WHEN** 变更涉及 `tests/setup/zotero-mock.ts` 或相关 mock helper
 - **THEN** 提交 MUST 同步包含对应 parity 测试更新
 - **AND** 测试必须覆盖高风险语义（如路径解析、deleted/只读字段、关键运行时调用）
 
@@ -48,3 +48,18 @@ semantics it simulates.
 - **THEN** the mock SHALL preserve POSIX path semantics independent of Windows
   fixture tests.
 
+### Requirement: Mock reset SHALL isolate shared prototype changes
+
+Resetting the Node Zotero mock SHALL restore the initial behavior and property descriptors of shared mock prototypes. Toolkit hooks and test mutations SHALL NOT affect subsequent tests or accumulate across resets.
+
+#### Scenario: Toolkit field hooks are reset
+
+- **WHEN** a test installs toolkit field hooks and resets the mock
+- **THEN** newly created items SHALL use the original field read and write behavior
+- **AND** repeated resets SHALL NOT retain earlier hooks
+
+#### Scenario: Prototype members are added, removed, or replaced
+
+- **WHEN** a test changes shared prototype methods or accessors, removes an existing member, or adds string or symbol members
+- **AND** the mock is reset
+- **THEN** original descriptors SHALL be restored and added members SHALL be absent

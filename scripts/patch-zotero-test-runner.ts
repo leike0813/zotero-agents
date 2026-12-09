@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "fs/promises";
 import path from "path";
+import { ZOTERO_TEST_REPORT_EVENT_URL_ENV } from "./zotero-test-report";
 
 const DIAGNOSTIC_MARKER = "ZOTERO_SKILLS_DIAGNOSTIC_PATCH_V1";
 const MOCHA_CONTAINER_ANCHOR = `<div id="mocha"></div>`;
@@ -51,8 +52,75 @@ function escapeInlineScriptForXml(source: string) {
   return source.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 }
 
-function buildTransportBlock(port: string) {
-  return escapeInlineScriptForXml(`async function sendBlocking(data) {
+function normalizeSystemE2EEventUrl(value: string | undefined) {
+  const url = String(value || "").trim();
+  if (!url) return "";
+  if (!/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/events$/.test(url)) {
+    throw new Error("Invalid System E2E event URL");
+  }
+  return url;
+}
+
+function normalizeReportEventUrl(value: string | undefined) {
+  const url = String(value || "").trim();
+  if (!url) return "";
+  if (!/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/events$/.test(url)) {
+    throw new Error("Invalid Zotero test report event URL");
+  }
+  return url;
+}
+
+function buildTransportBlock(
+  port: string,
+  systemE2EEventUrl: string,
+  reportEventUrl: string,
+) {
+  return escapeInlineScriptForXml(`Services.prefs.setStringPref(
+  "extensions.zotero-agents.test.systemE2EEventUrl",
+  ${JSON.stringify(systemE2EEventUrl)},
+);
+
+async function __zsMirrorSystemE2EEvent(data) {
+  const endpoint = ${JSON.stringify(systemE2EEventUrl)};
+  if (!endpoint) {
+    return;
+  }
+  const mirrored = await Zotero.HTTP.request("POST", endpoint, {
+    body: JSON.stringify(data),
+  });
+  if (mirrored.status !== 200) {
+    throw new Error("System E2E event sink rejected reporter event");
+  }
+}
+
+async function __zsMirrorReportEvent(data) {
+  const endpoint = ${JSON.stringify(reportEventUrl)};
+  if (!endpoint) {
+    return;
+  }
+  const payload = __zsReportIncomplete
+    ? Object.assign({}, data, { reportIncomplete: true })
+    : data;
+  try {
+    const mirrored = await Zotero.HTTP.request("POST", endpoint, {
+      body: JSON.stringify(payload),
+    });
+    if (mirrored.status !== 200) {
+      throw new Error("Zotero test report sink rejected reporter event");
+    }
+  } catch (_error) {
+    // A lost report event leaves the evidence stream incomplete. The flag rides
+    // with every later event so the reader cannot report a clean pass, while
+    // the E2E semantics stay unchanged.
+    __zsReportIncomplete = true;
+  }
+}
+
+let __zsReportIncomplete = false;
+
+async function sendBlocking(data) {
+  await __zsMirrorSystemE2EEvent(data);
+  await __zsMirrorReportEvent(data);
   const req = await Zotero.HTTP.request(
     "POST",
     "http://localhost:${port}/update",
@@ -73,35 +141,27 @@ function send(data) {
 }
 
 const __zsProgressEventQueue = [];
-let __zsProgressDrainActive = false;
+let __zsProgressDrain;
 
-async function __zsDrainProgressEvents() {
-  if (__zsProgressDrainActive) {
-    return;
-  }
-  __zsProgressDrainActive = true;
-  try {
-    while (__zsProgressEventQueue.length > 0) {
-      const payload = __zsProgressEventQueue.shift();
-      try {
-        await sendBlocking(payload);
-      } catch (_error) {
-        // swallow non-critical progress reporter failures
+function __zsDrainProgressEvents() {
+  if (!__zsProgressDrain) {
+    __zsProgressDrain = (async () => {
+      while (__zsProgressEventQueue.length > 0) {
+        const payload = __zsProgressEventQueue.shift();
+        try {
+          await sendBlocking(payload);
+        } catch (_error) {
+          // Missing progress evidence leaves System E2E incomplete.
+        }
       }
-    }
-  } finally {
-    __zsProgressDrainActive = false;
-    if (__zsProgressEventQueue.length > 0) {
-      void __zsDrainProgressEvents();
-    }
+    })().finally(() => { __zsProgressDrain = undefined; });
   }
+  return __zsProgressDrain;
 }
 
 function __zsScheduleProgressEvent(data) {
   __zsProgressEventQueue.push(data);
-  if (!__zsProgressDrainActive) {
-    void __zsDrainProgressEvents();
-  }
+  void __zsDrainProgressEvents();
 }`);
 }
 
@@ -228,12 +288,19 @@ if (!window.__zsGlobalErrorBridgeInstalled) {
 }
 
 function buildFailDebugBlock() {
-  return escapeInlineScriptForXml(`    await sendBlocking({
+  // Mocha does not await async listeners; end must drain failure events too.
+  return escapeInlineScriptForXml(`    const __zsFailureTiming = __zsFinish(
+      test,
+      test.type === "hook" ? "hook" : "test",
+      "failed",
+    );
+    __zsScheduleProgressEvent(__zsEvent({
       type: "debug",
       data: {
         kind: "zotero-test-fail-detail",
         title: test.title,
         fullTitle: test.fullTitle(),
+        caseId: test.systemE2ECase && test.systemE2ECase.caseId,
         message: String(error && error.message ? error.message : error),
         name: String((error && error.name) || "Error"),
         stack:
@@ -242,8 +309,11 @@ function buildFailDebugBlock() {
         actual: error ? error.actual : undefined,
         showDiff: Boolean(error && error.showDiff),
       },
-    });
-    await sendBlocking({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error, indents: indents + 1 } });`);
+    }));
+    __zsScheduleProgressEvent(__zsEvent(
+      { type: "fail", data: { title: test.title, fulltest: test.fullTitle(), caseId: test.systemE2ECase && test.systemE2ECase.caseId, duration: test.duration, error, indents: indents + 1 } },
+      __zsFailureTiming,
+    ));`);
 }
 
 function resolvePortFromHtml(html: string) {
@@ -262,11 +332,23 @@ function requireAnchor(html: string, anchor: string, message: string) {
   }
 }
 
-export function patchZoteroTestRunnerHtml(html: string) {
+export function patchZoteroTestRunnerHtml(
+  html: string,
+  options: { systemE2EEventUrl?: string; reportEventUrl?: string } = {},
+) {
   if (html.includes(DIAGNOSTIC_MARKER)) {
     return html;
   }
   const port = resolvePortFromHtml(html);
+  const systemE2EEventUrl = normalizeSystemE2EEventUrl(
+    options.systemE2EEventUrl,
+  );
+  const reportEventUrl = normalizeReportEventUrl(options.reportEventUrl);
+  if (reportEventUrl && reportEventUrl === systemE2EEventUrl) {
+    throw new Error(
+      "Zotero test report event URL must differ from the System E2E event URL",
+    );
+  }
   const sendAnchor = SEND_FUNCTION_ANCHOR.replace("__PORT__", port);
 
   requireAnchor(
@@ -297,8 +379,77 @@ export function patchZoteroTestRunnerHtml(html: string) {
 
   return html
     .replace(MOCHA_CONTAINER_ANCHOR, MOCHA_CONTAINER_PATCH)
-    .replace(sendAnchor, buildTransportBlock(port))
+    .replace(
+      sendAnchor,
+      buildTransportBlock(port, systemE2EEventUrl, reportEventUrl),
+    )
     .replace(DEBUG_ANCHOR, buildDiagnosticBridgeBlock())
+    .replace(
+      "function Reporter(runner) {",
+      `function Reporter(runner) {
+  let __zsSelection = Promise.resolve();
+  const __zsRunStartedAt = performance.now();
+  const __zsSessionId =
+    "zs-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+  const __zsStartedAt = new WeakMap();
+
+  function __zsBegin(item) {
+    __zsStartedAt.set(item, performance.now());
+  }
+
+  function __zsFinish(item, kind, status) {
+    const startedAt = __zsStartedAt.get(item);
+    if (startedAt === undefined) return undefined;
+    __zsStartedAt.delete(item);
+    const durationMs = kind === "test" ? (item.duration || 0) : Math.max(0, performance.now() - startedAt);
+    return {
+      clock: "performance",
+      kind,
+      status,
+      startMs: kind === "test" ? performance.now() - durationMs : startedAt,
+      durationMs,
+    };
+  }
+
+  function __zsEvent(event, timing) {
+    return {
+      ...event,
+      sessionId: __zsSessionId,
+      timeOrigin: performance.timeOrigin,
+      ...(timing ? { timing } : {}),
+    };
+  }
+
+  function __zsTiming(kind, status, startedAt) {
+    const startMs = startedAt ?? __zsRunStartedAt;
+    return {
+      clock: "performance",
+      kind,
+      status,
+      startMs,
+      durationMs: Math.max(0, performance.now() - startMs),
+    };
+  }
+
+  runner.on("test", __zsBegin);
+  runner.on("pending", __zsBegin);
+  runner.on("hook", __zsBegin);
+  runner.on("hook end", function (hook) {
+    __zsScheduleProgressEvent(__zsEvent(
+      {
+        type: "debug",
+        data: {
+          kind: "zotero-test-hook-timing",
+          title: hook.title,
+          fullTitle: hook.fullTitle(),
+          caseId: hook.systemE2ECase?.caseId,
+          status: hook.state || (hook.err ? "failed" : "passed"),
+        },
+      },
+      __zsFinish(hook, "hook", hook.state || (hook.err ? "failed" : "passed")),
+    ));
+  });`,
+    )
     .replace(DUMP_LINE_ANCHOR, `    __zsAppendMochaOutput(str);`)
     .replaceAll(`${START_LOG_ANCHOR}\n`, "")
     .replaceAll(`${SUITE_LOG_ANCHOR}\n`, "")
@@ -309,31 +460,53 @@ export function patchZoteroTestRunnerHtml(html: string) {
     .replaceAll(`${END_LOG_ANCHOR}\n`, "")
     .replace(
       START_SEND_ANCHOR,
-      `    __zsScheduleProgressEvent({ type: "start", data: { indents } });`,
+      `    try {
+      __zsSelection = window.__zsPrepareSystemE2ECases
+        ? window.__zsPrepareSystemE2ECases(runner, __zsMirrorSystemE2EEvent)
+        : Promise.resolve();
+    } catch (error) {
+      runner.suite.beforeAll("System E2E selection failed", function () { throw error; });
+    }
+    __zsScheduleProgressEvent(__zsEvent(
+      { type: "start", data: { indents } },
+      __zsTiming("run", "running"),
+    ));`,
     )
     .replace(
       SUITE_SEND_ANCHOR,
-      `    __zsScheduleProgressEvent({ type: "suite", data: { title: suite.title, root: suite.root, indents } });`,
+      `    __zsScheduleProgressEvent(__zsEvent({ type: "suite", data: { title: suite.title, root: suite.root, indents } }));`,
     )
     .replace(
       SUITE_END_SEND_ANCHOR,
-      `    __zsScheduleProgressEvent({ type: "suite end", data: { title: suite.title, root: suite.root, indents } });`,
+      `    __zsScheduleProgressEvent(__zsEvent({ type: "suite end", data: { title: suite.title, root: suite.root, indents } }));`,
     )
     .replace(
       PENDING_SEND_ANCHOR,
-      `    __zsScheduleProgressEvent({ type: "pending", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, indents: indents + 1 } });`,
+      escapeInlineScriptForXml(
+        `    __zsScheduleProgressEvent(__zsEvent(
+      { type: "pending", data: { title: test.title, fulltest: test.fullTitle(), caseId: test.systemE2ECase && test.systemE2ECase.caseId, skipReason: test.systemE2ECase && test.systemE2ECase.allowedSkip, duration: test.duration, indents: indents + 1 } },
+      __zsFinish(test, "test", "pending"),
+    ));`,
+      ),
     )
     .replace(
       PASS_SEND_ANCHOR,
-      `    __zsScheduleProgressEvent({ type: "pass", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, indents: indents + 1 } });`,
+      escapeInlineScriptForXml(
+        `    __zsScheduleProgressEvent(__zsEvent(
+      { type: "pass", data: { title: test.title, fulltest: test.fullTitle(), caseId: test.systemE2ECase && test.systemE2ECase.caseId, duration: test.duration, indents: indents + 1 } },
+      __zsFinish(test, "test", "passed"),
+    ));`,
+      ),
     )
     .replace(FAIL_SEND_ANCHOR, buildFailDebugBlock())
     .replace(
       END_SEND_ANCHOR,
-      `    await sendBlocking({
+      `    await __zsSelection.catch(() => {});
+    await __zsDrainProgressEvents();
+    await sendBlocking(__zsEvent({
       type: "end",
       data: { passed: passed, failed: failed, aborted: aborted, str, indents },
-    });`,
+    }, __zsTiming("run", failed || aborted ? "failed" : "passed")));`,
     );
 }
 
@@ -351,9 +524,25 @@ export function resolveGeneratedZoteroTestRunnerPath(rootDir = process.cwd()) {
 export async function patchGeneratedZoteroTestRunner(rootDir = process.cwd()) {
   const runnerPath = resolveGeneratedZoteroTestRunnerPath(rootDir);
   const original = await readFile(runnerPath, "utf8");
-  const patched = patchZoteroTestRunnerHtml(original);
+  const patched = patchZoteroTestRunnerHtml(original, {
+    systemE2EEventUrl: process.env.ZOTERO_SYSTEM_E2E_EVENT_URL,
+    reportEventUrl: process.env[ZOTERO_TEST_REPORT_EVENT_URL_ENV],
+  });
   if (patched !== original) {
     await writeFile(runnerPath, patched, "utf8");
   }
   return runnerPath;
+}
+
+export async function preserveZoteroStartupBudget(rootDir = process.cwd()) {
+  const file = path.join(rootDir, ".scaffold/test/resource/bootstrap.js");
+  const original = await readFile(file, "utf8");
+  const anchor =
+    "function waitUtilAsync(condition, interval = 100, timeout = 1e4)";
+  const replacement =
+    "function waitUtilAsync(condition, interval = 100, timeout = 4e4)";
+  if (original.includes(replacement)) return;
+  if (!original.includes(anchor))
+    throw new Error("zotero_startup_wait_anchor_missing");
+  await writeFile(file, original.replace(anchor, replacement), "utf8");
 }

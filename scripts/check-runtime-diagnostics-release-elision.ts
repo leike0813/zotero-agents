@@ -1,10 +1,14 @@
 import { build } from "esbuild";
 import { promises as fs } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { runtimeDiagnosticsSideEffectsPlugin } from "./runtime-diagnostics-esbuild";
+import {
+  dashboardSynthesisSidecarRegionElisionPlugin,
+  runtimeDiagnosticsSideEffectsPlugin,
+} from "./runtime-diagnostics-esbuild";
 import {
   forbiddenProductionRuntimeMarkers,
   forbiddenRuntimeMarkers,
+  productionRuntimeContractMarkers,
   runtimeDiagnosticsExclusiveModules,
   runtimeDiagnosticsFeatureGroups,
   runtimeDiagnosticsStaticAllowanceMarkers,
@@ -18,6 +22,7 @@ type Switches = {
   recorder: boolean;
   replay: boolean;
   skillRunnerAudit: boolean;
+  synthesisSidecar: boolean;
 };
 
 async function bundle(switches: Switches) {
@@ -41,8 +46,53 @@ async function bundle(switches: Switches) {
       __skillrunner_connection_audit_enabled__: String(
         switches.skillRunnerAudit,
       ),
+      __synthesis_sidecar_diagnostics_enabled__: String(
+        switches.synthesisSidecar,
+      ),
       __env__: '"test"',
     },
+    logLevel: "silent",
+  });
+}
+
+async function bundleDashboard(
+  switches: Pick<Switches, "debug" | "synthesisSidecar">,
+) {
+  return build({
+    entryPoints: ["src/dashboard/dashboardApp.ts"],
+    bundle: true,
+    minifySyntax: true,
+    write: false,
+    target: "firefox115",
+    platform: "browser",
+    format: "iife",
+    jsx: "automatic",
+    jsxImportSource: "preact",
+    plugins: [dashboardSynthesisSidecarRegionElisionPlugin],
+    define: {
+      __debug_mode__: String(switches.debug),
+      __synthesis_sidecar_diagnostics_enabled__: String(
+        switches.synthesisSidecar,
+      ),
+    },
+    logLevel: "silent",
+  });
+}
+
+async function bundleSynthesisWorkbench(debug: boolean) {
+  return build({
+    entryPoints: ["src/synthesisWorkbenchApp.ts"],
+    bundle: true,
+    minifySyntax: true,
+    write: false,
+    metafile: true,
+    target: "firefox115",
+    platform: "browser",
+    format: "iife",
+    jsx: "automatic",
+    jsxImportSource: "preact",
+    plugins: [runtimeDiagnosticsSideEffectsPlugin],
+    define: { __debug_mode__: String(debug) },
     logLevel: "silent",
   });
 }
@@ -103,6 +153,7 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
     recorder: true,
     replay: true,
     skillRunnerAudit: true,
+    synthesisSidecar: true,
   };
   const [
     release,
@@ -112,6 +163,12 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
     recorderDisabled,
     replayDisabled,
     skillRunnerAuditDisabled,
+    synthesisSidecarDisabled,
+    releaseDashboard,
+    debugDashboard,
+    sourceDisabledDashboard,
+    releaseSynthesisWorkbench,
+    debugSynthesisWorkbench,
   ] = await Promise.all([
     bundle({ ...enabled, debug: false }),
     bundle({ ...enabled, debug: false, replay: false }),
@@ -120,12 +177,23 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
     bundle({ ...enabled, recorder: false }),
     bundle({ ...enabled, replay: false }),
     bundle({ ...enabled, skillRunnerAudit: false }),
+    bundle({ ...enabled, synthesisSidecar: false }),
+    bundleDashboard({ debug: false, synthesisSidecar: true }),
+    bundleDashboard({ debug: true, synthesisSidecar: true }),
+    bundleDashboard({ debug: true, synthesisSidecar: false }),
+    bundleSynthesisWorkbench(false),
+    bundleSynthesisWorkbench(true),
   ]);
   const releaseBytes = {
     profiler: assertAbsent("profiler", release),
     recorder: assertAbsent("recorder", release),
     replay: assertAbsent("replay", release),
     skillRunnerAudit: assertAbsent("skillRunnerAudit", release),
+    synthesisSidecar: assertAbsent("synthesisSidecar", release),
+    citationGraphCrashJournal: assertAbsent(
+      "citationGraphCrashJournal",
+      release,
+    ),
   };
   const releaseExclusiveBytes = groupBytes(
     release,
@@ -145,6 +213,16 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
       `release bundle retained runtime diagnostic markers: ${retainedProductionMarkers.join(",")}`,
     );
   }
+  const retainedProductionContractMarkers =
+    productionRuntimeContractMarkers.filter((marker) =>
+      releaseOutput.includes(marker),
+    );
+  if (
+    retainedProductionContractMarkers.length !==
+    productionRuntimeContractMarkers.length
+  ) {
+    throw new Error("release bundle omitted a production protocol marker");
+  }
   const sourceDisabledBytes = {
     profiler: assertAbsent("profiler", profilerDisabled),
     recorder: assertAbsent("recorder", recorderDisabled),
@@ -152,6 +230,14 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
     skillRunnerAudit: assertAbsent(
       "skillRunnerAudit",
       skillRunnerAuditDisabled,
+    ),
+    synthesisSidecar: assertAbsent(
+      "synthesisSidecar",
+      synthesisSidecarDisabled,
+    ),
+    citationGraphCrashJournal: assertAbsent(
+      "citationGraphCrashJournal",
+      release,
     ),
   };
   const debugBytes = {
@@ -170,6 +256,15 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
     skillRunnerAudit: groupBytes(
       debug,
       runtimeDiagnosticsFeatureGroups.skillRunnerAudit.exclusiveModules,
+    ),
+    synthesisSidecar: groupBytes(
+      debug,
+      runtimeDiagnosticsFeatureGroups.synthesisSidecar.exclusiveModules,
+    ),
+    citationGraphCrashJournal: groupBytes(
+      debug,
+      runtimeDiagnosticsFeatureGroups.citationGraphCrashJournal
+        .exclusiveModules,
     ),
   };
   for (const [name, bytes] of Object.entries(debugBytes)) {
@@ -190,12 +285,48 @@ export async function checkRuntimeDiagnosticsReleaseElision() {
   ) {
     throw new Error("allowlisted static diagnostic Dashboard markers missing");
   }
+  const dashboardMarkers = [
+    "Synthesis Sidecar",
+    "synthesis-sidecar-span-table",
+  ];
+  const releaseDashboardText = outputText(releaseDashboard);
+  const sourceDisabledDashboardText = outputText(sourceDisabledDashboard);
+  const debugDashboardText = outputText(debugDashboard);
+  for (const marker of dashboardMarkers) {
+    if (
+      releaseDashboardText.includes(marker) ||
+      sourceDisabledDashboardText.includes(marker)
+    ) {
+      throw new Error(
+        `disabled Dashboard retained Synthesis diagnostic marker: ${marker}`,
+      );
+    }
+    if (!debugDashboardText.includes(marker)) {
+      throw new Error(`debug Dashboard did not retain marker: ${marker}`);
+    }
+  }
+  const crashJournalMarkers =
+    runtimeDiagnosticsFeatureGroups.citationGraphCrashJournal
+      .forbiddenRuntimeMarkers;
+  for (const marker of crashJournalMarkers) {
+    if (outputText(releaseSynthesisWorkbench).includes(marker)) {
+      throw new Error(
+        `release Synthesis Workbench retained crash journal marker: ${marker}`,
+      );
+    }
+  }
+  if (!outputText(debugSynthesisWorkbench).includes("sigma-destroy-start")) {
+    throw new Error("debug Synthesis Workbench did not retain crash reporter");
+  }
   return {
     releaseBytes,
     releaseExclusiveBytes,
     debugBytes,
     sourceDisabledBytes,
     retainedStaticMarkers,
+    retainedProductionContractMarkers,
+    dashboardMarkers,
+    crashJournalMarkers,
     releaseReplayOutputEqual:
       outputText(release) === outputText(releaseReplayDisabled),
   };

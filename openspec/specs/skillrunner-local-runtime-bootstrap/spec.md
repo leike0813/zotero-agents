@@ -14,8 +14,8 @@ TBD - created by archiving change add-skillrunner-oneclick-local-deploy. Update 
 
 #### Scenario: Reference directory is not executable runtime dependency
 - **WHEN** 插件执行本地一键部署
-- **THEN** 插件 MUST NOT 调用 `reference/Skill-Runner/scripts/*` 作为执行入口
-- **AND** `reference/Skill-Runner` 仅作为文档与参考源码
+- **THEN** 插件 MUST NOT 调用 `references/Skill-Runner/scripts/*` 作为执行入口
+- **AND** `references/Skill-Runner` 仅作为文档与参考源码
 
 #### Scenario: Deploy requires bootstrap report contract
 - **WHEN** `ctl bootstrap` 成功但响应缺失 `details.bootstrap_report_file`，或该路径文件不存在/不可解析
@@ -102,3 +102,27 @@ TBD - created by archiving change add-skillrunner-oneclick-local-deploy. Update 
 - **WHEN** 维护 bootstrap spec 的运行时行为描述
 - **THEN** bootstrap spec SHALL 仅保留入口链路与能力边界
 - **AND** SHALL NOT 复制状态机转移矩阵或按钮门禁细则
+
+### Requirement: Release replacement SHALL preserve the previous install on failure
+
+The installer SHALL extract and validate a release in a sibling staging directory before replacing an existing version. Promotion failure SHALL attempt to restore the previous directory without overwriting another target. Failed restoration SHALL retain the backup and report its location with the primary failure.
+
+#### Scenario: Extraction or validation fails during same-version reinstall
+
+- **WHEN** the new archive partially extracts or lacks required artifacts
+- **THEN** the existing install retains its original contents
+
+#### Scenario: Promotion fails and another target is present
+
+- **WHEN** the staged directory cannot be promoted and the final path already exists
+- **THEN** restoration does not overwrite that path
+- **AND** the previous install remains in the reported backup
+
+### Requirement: Temporary release artifacts SHALL follow outcome-specific retention
+
+The installer SHALL select temporary artifact retention from the final outcome for both normal returns and exceptions.
+
+#### Scenario: A failure returns before the exception handler
+
+- **WHEN** download, checksum, extraction or validation returns a failure
+- **THEN** keepTempOnFailure determines artifact retention independently of keepTempOnSuccess

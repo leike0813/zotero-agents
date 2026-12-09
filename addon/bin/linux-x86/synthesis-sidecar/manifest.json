@@ -1,0 +1,58 @@
+{
+  "schema": "synthesis-sidecar-runtime-bundle.v3",
+  "bundleId": "316d2a83567e414bc46648146306cb4f7eb42654c0484e697235432d312e5b49",
+  "implementation": "rust-native",
+  "serviceVersion": "0.1.0",
+  "protocolVersion": "synthesis-sidecar.v1",
+  "target": "linux-x86",
+  "targetTriple": "i686-unknown-linux-gnu",
+  "executable": "synthesis-sidecar",
+  "buildFingerprint": "9bb070b672b14e5ae91230cc1718eb09f2000b401c9fddef652990e91ba56daf",
+  "capabilities": [
+    "system.handshake",
+    "system.shutdown",
+    "workbench.chrome.read",
+    "topics.canonical.inspect",
+    "library.lexical.execute",
+    "library.retrieval.execute",
+    "transfer.content",
+    "compute.citation_graph_layout",
+    "compute.citation_graph_metrics",
+    "compute.citation_graph_build",
+    "compute.citation_graph_build_transfer"
+  ],
+  "createdAt": "2026-12-06T02:37:48.000Z",
+  "expiresAt": null,
+  "provenance": {
+    "sourceFingerprint": "b5c1882da31c94d42adb7333dc20af238e892eaf4a26cf54659dbe8fda04a552",
+    "toolchain": "nightly-2026-07-25",
+    "cargoLockSha256": "b2f9614678d25ae66df48e7b5b05e27ac777ca8d0400bb386c264eba14d614f3",
+    "licenseInventory": "licenses.json"
+  },
+  "files": [
+    {
+      "path": "LICENSE-AGPL-3.0.txt",
+      "bytes": 34520,
+      "sha256": "76a97c878c9c7a8321bb395c2b44d3fe2f8d81314d219b20138ed0e2dddd5182",
+      "executable": false
+    },
+    {
+      "path": "licenses.json",
+      "bytes": 7210,
+      "sha256": "fbcf1981d66700145476ed20bcca4d2569742809349ead76f528099e7bdeb718",
+      "executable": false
+    },
+    {
+      "path": "provenance.json",
+      "bytes": 380,
+      "sha256": "5a779690911c5ea661fa08bbf6b324a90f44bf27d7a1ed7d0c96043ac8c97bb4",
+      "executable": false
+    },
+    {
+      "path": "synthesis-sidecar",
+      "bytes": 10387812,
+      "sha256": "d3d5056861e00acd44c06f77dc4e26629bcf75ebecbaf62fbdad5ec7ac22312c",
+      "executable": true
+    }
+  ]
+}

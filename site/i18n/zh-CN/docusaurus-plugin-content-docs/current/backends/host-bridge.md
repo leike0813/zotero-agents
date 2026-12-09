@@ -12,7 +12,7 @@ Zotero Plugin Process
 ├── Host Bridge HTTP Server (loopback: 127.0.0.1:<port>)
 │     ├── Bearer Token auth (every request)
 │     ├── Write Approval Gate (per-operation)
-│     └── Capability Router (30+ capabilities)
+│     └── Capability Router (60+ capabilities)
 │
 └── zotero-bridge CLI (companion binary)
       ├── Semantic commands (context, library, mutation, synthesis)
@@ -20,7 +20,7 @@ Zotero Plugin Process
       └── Stdin/pipe mode (for ACP agent integration)
 ```
 
-Protocol version: `host-bridge.v1`. All endpoints except `GET /bridge/v1/health` require Bearer Token authentication.
+Protocol version: `host-bridge.v2`. All endpoints except `GET /bridge/v2/health` require Bearer Token authentication. Capability contracts use `host-bridge.capabilities.v2`.
 
 ## Configuration
 
@@ -91,51 +91,201 @@ Use the "Install CLI" button in preferences. ACP runs use the plugin-bundled bin
 
 ### Semantic Commands
 
+<details>
+<summary>All 125 canonical commands</summary>
+
+#### surface — Agent Surface
 ```
-zotero-bridge status                           # Health check (no auth)
-zotero-bridge manifest                         # Full capability manifest
-zotero-bridge call <capability> [--input]      # Raw capability call
-zotero-bridge item search --query <text>
-zotero-bridge item get --key <key>
-zotero-bridge item notes --key <key>
-zotero-bridge item attachments --key <key>
-zotero-bridge note get --key <key>
-zotero-bridge note payloads --key <key>
-zotero-bridge note payload --key <key>
-zotero-bridge library list --input '{"limit":50}'
-zotero-bridge library snapshot --input '{"limit":200,"cursor":"0"}'
-zotero-bridge topics list
-zotero-bridge topics get-context --input <JSON>
-zotero-bridge topics get-report --input <JSON>
-zotero-bridge schemas get
-zotero-bridge concepts query --input <JSON>
-zotero-bridge citation-graph query-cluster --input <JSON>
-zotero-bridge citation-graph get-overview
-zotero-bridge library-index get
-zotero-bridge resolvers resolve --input <JSON>
-zotero-bridge reference-index get
-zotero-bridge paper-artifacts get-manifest --input <JSON>
-zotero-bridge paper-artifacts read --input <JSON>
-zotero-bridge insights get-attention-queue
-zotero-bridge literature ingest --input <JSON>
-zotero-bridge workflow list
-zotero-bridge workflow describe --workflow <id>
-zotero-bridge workflow submit --workflow <id> (--input <JSON> | --none)
-zotero-bridge workflow agent-run --workflow <id> (--input <JSON> | --none) --output-dir <DIR>
-zotero-bridge workflow run <runId>
-zotero-bridge task list [--workflow <id>] [--active-only]
-zotero-bridge file download <fileId> --output <path>
+zotero-bridge surface identity --json
+zotero-bridge surface describe <command...> --json
+zotero-bridge surface search --intent <text>
 ```
 
+#### bridge — Server Status & Profile
+```
+zotero-bridge bridge status
+zotero-bridge bridge manifest
+zotero-bridge bridge profile inspect
+zotero-bridge bridge profile diagnose
+zotero-bridge bridge backend list
+zotero-bridge bridge backend status
+zotero-bridge call <capability> [--input <json>]
+```
+
+#### library — Reading the Library
+```
+zotero-bridge library items list [--cursor <c>]
+zotero-bridge library item search --query <text>
+zotero-bridge library item get --key <key>
+zotero-bridge library item notes --key <key>
+zotero-bridge library item attachments --key <key>
+zotero-bridge library note get --key <key>
+zotero-bridge library note payloads --key <key>
+zotero-bridge library note payload --key <key> --payload-id <id>
+zotero-bridge library annotation list --key <key>
+zotero-bridge library annotation export --key <key> --format json|markdown
+zotero-bridge library snapshot --input <json>
+zotero-bridge library readiness audit --input <json>
+zotero-bridge library readiness missing-pdf --input <json>
+zotero-bridge library readiness missing-markdown --input <json>
+zotero-bridge library readiness missing-analysis --input <json>
+```
+
+#### context — UI Context & Navigation
+```
+zotero-bridge context current
+zotero-bridge context selection get
+zotero-bridge context selection open
+zotero-bridge context item open --key <key>
+zotero-bridge context note open --key <key>
+zotero-bridge context collection open --key <key>
+```
+
+#### synthesis — Synthesis Layer
+```
+zotero-bridge synthesis topic list --input <json>
+zotero-bridge synthesis topic find-by-paper-ref --input <json>
+zotero-bridge synthesis topic get-context --input <json>
+zotero-bridge synthesis topic get-report --input <json>
+zotero-bridge synthesis topic get-review-input --input <json>
+zotero-bridge synthesis schema get
+zotero-bridge synthesis concept query --input <json>
+zotero-bridge synthesis graph overview --input <json>
+zotero-bridge synthesis graph query-cluster --input <json>
+zotero-bridge synthesis graph get-slice --input <json>
+zotero-bridge synthesis graph get-layout --input <json>
+zotero-bridge synthesis graph get-metrics --input <json>
+zotero-bridge synthesis graph rank-external-references --input <json>
+zotero-bridge synthesis graph rank-library-papers --input <json>
+zotero-bridge synthesis graph refresh-metrics --input <json>
+zotero-bridge synthesis graph update --input <json>
+zotero-bridge synthesis index status
+zotero-bridge synthesis index library get --input <json>
+zotero-bridge synthesis index reference get --input <json>
+zotero-bridge synthesis cache status
+zotero-bridge synthesis cache refresh-reference-sidecar --input <json>
+zotero-bridge synthesis cache invalidate --input <json>
+zotero-bridge synthesis resolver resolve --input <json>
+zotero-bridge synthesis artifact manifest --input <json>
+zotero-bridge synthesis artifact read --input <json>
+zotero-bridge synthesis artifact export-filtered --input <json>
+zotero-bridge synthesis artifact resolve-topic-digest --input <json>
+zotero-bridge synthesis insight attention-queue
+```
+
+#### mutation — Write Operations
+```
+zotero-bridge mutation preview --input <json>
+zotero-bridge mutation apply --input <json>
+zotero-bridge mutation literature-ingest --input <json>
+zotero-bridge mutation tag add --input <json>
+zotero-bridge mutation tag remove --input <json>
+zotero-bridge mutation collection create --input <json>
+zotero-bridge mutation collection add-items --input <json>
+zotero-bridge mutation collection remove-items --input <json>
+zotero-bridge mutation item update --input <json>
+zotero-bridge mutation item attach-file --input <json>
+zotero-bridge mutation note create --input <json>
+zotero-bridge mutation note update --input <json>
+zotero-bridge mutation note upsert-payload --input <json>
+```
+
+#### workflow — Workflow Management
+```
+zotero-bridge workflow list
+zotero-bridge workflow submit --workflow <id> (--input <json> | --none)
+zotero-bridge workflow queue list [--workflow <id>]
+zotero-bridge workflow queue cancel --submission-id <id>
+zotero-bridge workflow submission get --submission-id <id>
+zotero-bridge workflow describe --workflow <id> [--json]
+zotero-bridge workflow validate --input <json>
+zotero-bridge workflow requirements --workflow <id> --input <json>
+zotero-bridge workflow profile list
+zotero-bridge workflow profile describe --profile <id>
+zotero-bridge workflow profile validate --profile <id>
+zotero-bridge workflow agent-run --workflow <id> (--input <json> | --none) --output-dir <dir>
+zotero-bridge workflow agent-bundle inspect --path <path>
+zotero-bridge workflow agent-result validate --input <json>
+zotero-bridge workflow agent-apply --run-id <id> --input <json>
+zotero-bridge workflow agent-apply-status --run-id <id>
+zotero-bridge workflow agent-renew --run-id <id>
+zotero-bridge workflow agent-abandon --run-id <id>
+```
+
+#### run — Runtime Observation
+```
+zotero-bridge run get --run-id <id>
+zotero-bridge run cancel --run-id <id>
+zotero-bridge run list [--workflow <id>]
+zotero-bridge run active
+zotero-bridge run recent
+zotero-bridge run workflow recent
+zotero-bridge run skill get --run-id <id>
+zotero-bridge run skill reply --run-id <id> --input <json>
+zotero-bridge run skill connect --run-id <id>
+zotero-bridge run skill recent
+zotero-bridge run skill events --run-id <id>
+zotero-bridge run notification list [--limit <n>]
+zotero-bridge run notification wait [--timeout-ms <ms>]
+zotero-bridge run notification ack --notification-id <id>
+zotero-bridge run permission pending
+zotero-bridge run permission get --request-id <id>
+```
+
+#### file — File Transfers
+```
+zotero-bridge file download <fileId> --output <path>
+zotero-bridge file upload --path <path>
+```
+
+### 已存储附件与上传文件
+
+`file upload` 会为附件变更创建一个临时上传句柄。`attachments.create`
+导入该上传文件时，附件标题默认取可读的显示名称。存入 Zotero 的物理文件名
+单独决定：显式目标文件名优先；未指定时，将显示名称规范化为跨平台安全文件名。
+不透明传输 ID 不会成为默认存储文件名。附件创建支持已存储文件和 `linked_url`
+网址附件，不支持创建 `linked_file`。已存储文件及其 companion 文件会复制到
+Zotero 存储目录。
+
+上传文件可能在保留期后过期。审批和执行期间，mutation lease 会保护上传字节。
+过期或成功消费只会清理上传注册表拥有的临时字节，不会删除已注册的 Zotero
+附件或工作流产物。
+
+旧 #57 工作流创建的部分附件可能是指向临时上传目录的 `linked_file`；插件不会
+自动迁移它们，引用文件也可能已经缺失。若文件缺失，先从备份或原始位置找回，
+再用 Zotero 原生的定位操作重新关联。随后使用 **工具（Tools）→ 管理附件
+（Manage Attachments）→ 转换已链接文件为已存储文件…（Convert Linked Files to
+Stored Files…）** 创建存储副本。Zotero 原生转换会分配新的附件 key、搬迁子批注
+和嵌入图片附件，并复制条目关系后移除旧条目。其他指向旧 key 的引用不保证在
+所有上下文中继续有效。转换后的文件是否同步、何时同步，取决于用户的 Zotero
+文件同步与 WebDAV 设置。
+
+#### product — Dashboard Products
+```
+zotero-bridge product list [--limit <n>]
+zotero-bridge product get --product-id <id>
+zotero-bridge product download --product-id <id> --output <path>
+zotero-bridge product remove --product-id <id>
+```
+
+#### operation — Persistent Operations
+```
+zotero-bridge operation get --operation-id <id>
+```
+
+</details>
+
 Input accepts: inline JSON, JSON file path, `@file` syntax, `-` (stdin).
+
+For the complete, up-to-date command catalog, run `zotero-bridge surface identity --json` to see the current `commandCatalogChecksum`, then `zotero-bridge surface describe <command...>` for any specific command's contract.
 
 ### Output Contract
 
 stdout always emits exactly one JSON object:
 
 ```json
-{ "ok": true, "data": {...}, "meta": { "cli": "zotero-bridge", "schema": "zotero-bridge.cli.v1" } }
-{ "ok": false, "error": {...}, "meta": { "cli": "zotero-bridge", "schema": "zotero-bridge.cli.v1" } }
+{ "ok": true, "data": {...}, "meta": { "cliSchema": "zotero-bridge.cli.v5" } }
+{ "ok": false, "error": {...}, "meta": { "cliSchema": "zotero-bridge.cli.v5" } }
 ```
 
 Error exit codes:
@@ -167,8 +317,8 @@ Well-known profile locations:
 ```json
 {
   "schema": "zotero-bridge.profile.v1",
-  "protocol": "host-bridge.v1",
-  "endpoint": "http://127.0.0.1:26570/bridge/v1",
+  "protocol": "host-bridge.v2",
+  "endpoint": "http://127.0.0.1:26570/bridge/v2",
   "connectionMode": "local",
   "auth": { "type": "bearer", "tokenEnv": "ZOTERO_BRIDGE_TOKEN" }
 }
@@ -195,7 +345,7 @@ Injected environment variables:
 ## Available Capabilities
 
 <details>
-<summary>All 30+ capabilities</summary>
+<summary>All 60+ capabilities</summary>
 
 ### Context
 
@@ -217,6 +367,9 @@ Injected environment variables:
 | `library.list_note_payloads` | List note payloads |
 | `library.get_note_payload` | Get a specific payload |
 | `library.get_item_attachments` | List attachments |
+| `library.list_annotations` | List reader annotations |
+| `library.export_annotations` | Export reader annotations as markdown or JSON |
+| `library.readiness_audit` | Paginated read-only library readiness audit |
 
 ### Mutation
 
@@ -225,36 +378,91 @@ Injected environment variables:
 | `mutation.preview` | Preview a write operation (no execute) |
 | `mutation.execute` | Execute a write operation (requires approval) |
 
-### Synthesis
+### Workflow Products
+
+| Capability | Description |
+|-----------|-------------|
+| `workflow_products.list` | List normal Dashboard Products |
+| `workflow_products.get` | Return public metadata for one product |
+| `workflow_products.read_asset` | Register one product asset for download |
+| `workflow_products.export` | Export one or all product assets |
+| `workflow_products.remove` | Remove one product record |
+
+### Synthesis — Topics
 
 | Capability | Description |
 |-----------|-------------|
 | `topics.list` | List all topics |
+| `topics.find_by_paper_ref` | Find topics by paper reference |
 | `topics.get_context` | Get topic context |
 | `topics.get_report` | Get topic report |
 | `topics.get_review_input` | Assemble topic review package |
-| `schemas.get` | Get schema definitions |
-| `concepts.query` | Query concept knowledge base |
+
+### Synthesis — Citation Graph
+
+| Capability | Description |
+|-----------|-------------|
 | `citation_graph.query_cluster` | Query citation cluster |
 | `citation_graph.get_overview` | Get graph overview |
 | `citation_graph.get_slice` | Extract subgraph slice |
 | `citation_graph.get_metrics` | Compute graph metrics |
+| `citation_graph.get_layout` | Get persisted layout coordinates |
 | `citation_graph.rank_external_references` | Rank external references |
 | `citation_graph.rank_library_papers` | Rank library papers |
+| `citation_graph.refresh_metrics` | Diagnostic: refresh persisted metrics |
+| `citation_graph.update` | Start atomic citation-graph update |
+
+### Synthesis — Concepts, Schemas, Resolvers
+
+| Capability | Description |
+|-----------|-------------|
+| `concepts.query` | Query concept knowledge base |
+| `schemas.get` | Get schema definitions |
+| `resolvers.resolve` | Resolve reference/topic resolvers |
+
+### Synthesis — Paper Artifacts
+
+| Capability | Description |
+|-----------|-------------|
 | `paper_artifacts.get_manifest` | Get artifact manifest |
 | `paper_artifacts.read` | Read artifact content |
 | `paper_artifacts.export_filtered` | Export filtered artifacts |
 | `paper_artifacts.resolve_topic_digest` | Resolve topic digest |
-| `insights.get_attention_queue` | Get attention queue |
-| `resolvers.resolve` | Resolve reference/topic resolvers |
+
+### Synthesis — Indexes & Insights
+
+| Capability | Description |
+|-----------|-------------|
 | `reference_index.get` | Get reference index |
+| `reference_sidecar.refresh` | Start reference sidecar refresh |
 | `library_index.get` | Get library index |
+| `insights.get_attention_queue` | Get attention queue |
+| `synthesis.operation.get` | Read persistent synthesis operation receipt |
 
 ### Diagnostic
 
 | Capability | Description |
 |-----------|-------------|
 | `diagnostic.get_status` | Get service status |
+
+### Debug (debug mode only)
+
+| Capability | Description |
+|-----------|-------------|
+| `debug.status` | Debug Host Bridge status snapshot |
+| `debug.persistence.snapshot` | Runtime persistence snapshot |
+| `debug.tasks.snapshot` | Workflow task and ACP run diagnostics |
+| `debug.zotero.eval` | Execute approved JavaScript in Zotero context |
+| `debug.acpSkillRun.reapplyResult` | Re-run applyResult for an ACP skill run |
+| `debug.skillrunner.connections.snapshot` | SkillRunner connection governor diagnostics |
+| `debug.synthesis.snapshot` | Synthesis operation and cache snapshot |
+| `debug.synthesis.diff` | Compare Zotero payloads vs repository caches |
+| `debug.synthesis.cache.list` | List synthesis sidecar cache rows |
+| `debug.synthesis.operations.list` | List synthesis operations |
+| `debug.synthesis.paper.inspect` | Inspect one paper across caches |
+| `debug.synthesis.topic.inspect` | Inspect one topic across artifacts |
+| `debug.synthesis.profiler.list` | Synthesis profiler runs |
+| `debug.synthesis.cleanInstallReset` | Dangerous: reset synthesis DB state |
 
 </details>
 
@@ -291,8 +499,8 @@ Scope routing:
 2. Pin a port or note the current port
 3. Create / copy a **Master Token**
 4. Click **Copy Remote CLI Profile** for the full connection config
-5. On the remote machine, configure `endpoint` (`http://<LAN_IP>:<port>/bridge/v1`) and token
-6. Test: `zotero-bridge status --endpoint http://<LAN_IP>:<port>/bridge/v1`
+5. On the remote machine, configure `endpoint` (`http://<LAN_IP>:<port>/bridge/v2`) and token
+6. Test: `zotero-bridge status --endpoint http://<LAN_IP>:<port>/bridge/v2`
 
 **Important:** LAN mode bypasses loopback protection. Use only on trusted local networks.
 

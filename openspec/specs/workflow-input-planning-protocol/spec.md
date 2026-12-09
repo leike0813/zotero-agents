@@ -22,7 +22,7 @@ The system SHALL plan workflow input by applying the empty-selection trigger gat
 ### Requirement: Candidate and unit models SHALL be ordered and immutable
 Each candidate SHALL expose a kind, stable identity, label, scoped selection context, and optional parent identity. Each prepared unit SHALL expose ordered members and member identities, member count, merged scoped context, a safe label, and an optional shared target parent.
 
-Atomic parent, attachment, child, and note candidates SHALL scope the top-level selection items to the current member only. The matching item array SHALL contain that member, the other top-level item arrays SHALL be empty, and the selection type and summary SHALL describe the atomic member.
+Atomic parent, attachment, child, and note candidates SHALL scope the top-level selection items to the current member only. The ordered canonical item array SHALL contain that member only; parent identity SHALL use a portable ref. It SHALL NOT contain a raw grouped selection tree, native item ID, or source filesystem path.
 
 #### Scenario: Admission follows confirmed planning
 - **WHEN** a confirmed plan has been admitted for execution
@@ -59,10 +59,48 @@ Host queue admission SHALL occur only after the Host has produced a confirmed In
 
 #### Scenario: Remote client submits workflow input
 - **WHEN** a Host Bridge client submits a workflow
-- **THEN** the client SHALL provide explicit raw `selection`
+- **THEN** the client SHALL provide explicit `selection` containing only complete portable refs
 - **AND** the Host SHALL reject client-supplied candidates, input plans, prepared units, or grouping results
 
 #### Scenario: Prepared unit reaches admission
 - **WHEN** an allowed prepared unit enters the submission seam
 - **THEN** its member order, member count, group identity, scoped context, and task label SHALL remain immutable
 - **AND** downstream execution SHALL NOT rerun raw-selection requirements or grouping
+
+### Requirement: Named source policies SHALL preserve task semantics
+Literature selection SHALL emit at most one available source per paper with parent-over-direct precedence, Markdown preference, earliest-PDF basename match and earliest Markdown/PDF fallback. MinerU SHALL process only directly selected PDFs or all eligible PDFs of a selected parent. Metadata selection SHALL resolve regular parents and deduplicate parent refs. Note export SHALL expand generated notes of parents while retaining directly selected notes. Digest-image selection SHALL resolve one unique digest note. Bundle selection SHALL accept only ordered top-level regular refs. These transformations SHALL occur in input planning.
+
+#### Scenario: A direct PDF has sibling PDFs
+- **WHEN** MinerU receives only that direct PDF
+- **THEN** it SHALL emit only that PDF as an input unit.
+
+#### Scenario: Same paper has multiple Markdown sources
+- **WHEN** the literature selector chooses among available attachments
+- **THEN** creation time, PDF stem matching, filename and stable input ordering SHALL preserve the declared source preference.
+
+#### Scenario: The preferred source file is missing
+- **WHEN** a paper has a missing Markdown file and an available PDF
+- **THEN** the selector SHALL choose the available PDF
+- **AND** a paper without an available source SHALL emit no candidate.
+
+### Requirement: Workflow file sources SHALL resolve only at the local adapter
+Workflow selection, task and durable input DTOs SHALL carry source attachment refs rather than source paths. Final local preparation SHALL use the canonical attachment descriptor to supply provider input and SHALL fail on unavailable files without guessing paths.
+
+#### Scenario: File disappears after selection
+- **WHEN** the final adapter reads a missing attachment descriptor
+- **THEN** source preparation fails without replacing the locked ref or using a native-ID fallback
+
+### Requirement: Typed artifact rejections SHALL be isolated to the affected workflow input
+
+Availability and confirmed planning SHALL exclude managed notes with typed artifact rejections from eligible note inputs and existing-artifact readiness. Planning SHALL continue evaluating the remaining candidates in order. Literature Analysis request preparation SHALL use canonical note detail as the evidence for an existing managed artifact.
+
+#### Scenario: A failed migration leaves an invalid artifact among valid siblings
+
+- **WHEN** a parent or direct note selection includes a legacy or damaged artifact whose canonical read is rejected
+- **THEN** the rejected artifact SHALL be excluded from note export, digest-image targeting, and available-artifact readiness
+- **AND** sibling candidates with eligible inputs SHALL remain available.
+
+#### Scenario: An alternate payload read can decode a rejected artifact
+
+- **WHEN** canonical detail rejects an artifact and an isolated payload read could still decode a value
+- **THEN** Literature Analysis preparation SHALL exclude that artifact from its existing-artifact readiness decision.

@@ -12,13 +12,13 @@ The first layer of capability is **pluggable workflows**. Researchers can break 
 
 The second layer is the **Assistant Sidebar**. It provides a coding-agent-style conversational interaction experience, supporting connections to various agent backends via the ACP protocol, as well as executing specific workflows through the Skill-Runner backend. You can ask agents to answer questions, analyze papers, search for related work, add references to your library based on the current item, selected literature, or the entire library, and continue conversations, confirmations, corrections, and progress tracking during long-running tasks.
 
-The third layer is the **Synthesis Workbench**. It targets library-level, long-term knowledge building, consolidating digests, references, citation semantics, tags, concepts, and topic relationships generated from individual paper analyses into a unified knowledge platform. Researchers can manage reference networks here, review citation matches, explore citation graphs, organize literature around topics, and use Topic Synthesis to梳理 the foundational literature, cutting-edge work, key arguments, methodological disagreements, coverage gaps, and future directions of a research area. Its goal is to transform extensive reading into structured material suitable for reviews, thesis proposals, paper introductions, and research roadmap design.
+In the **Synthesis Workbench**, you can review citation matches, explore the citation graph, and organize papers by topic. Topic Synthesis brings together the findings, methods, and disagreements in those papers so you can trace a claim to its source or identify a gap in your reading.
 
 The fourth layer is the **Host Bridge**. Through the `zotero-bridge` CLI and MCP service, external agents can directly interact with the Zotero library: read literature context, search items, add new references, invoke analysis tasks, and write back structured results. With agent workflows like OpenClaw and Hermes, you can delegate literature search, filtering, analysis, summarization, and review drafting, allowing long-running research tasks to progress continuously in the background.
 
 The core value of Zotero Agents is making the Zotero library a research environment where agents can genuinely work. Every reading, analysis, review, and writing preparation step can be accumulated as knowledge for the next phase of research.
 
-> **Supported Zotero Versions**: This plugin supports Zotero 7, 9, and 10.
+> **Supported Zotero Versions**: The production manifest supports Zotero 7 through 10. Automated real-host gates use fixed representative releases—7.0.32, 9.0.6, and 10.0.1—on Windows x64 and Linux x64. Zotero 10 formal-XPI smoke also runs on macOS Intel and Apple Silicon as non-blocking evidence. This policy verifies those exact builds rather than every historical patch release.
 
 :::tip Tip
 The plugin ships with **no built-in business logic**. All workflows are provided through separate **official workflow packages** that users must download and install after installing the plugin. See the [Installation Guide](/installation) for details.

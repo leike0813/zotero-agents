@@ -11,41 +11,52 @@ Synthesis Workbench è una piattaforma di analisi approfondita della letteratura
 
 ## Tutte le superfici (pagine)
 
-Synthesis Workbench è composto da 8 superfici, ognuna delle quali fornisce una diversa vista funzionale:
+Synthesis Workbench offre otto superfici di navigazione:
 
 | Superficie | Funzione | Documentazione |
 |------------|----------|----------------|
-| **Home** | Dashboard panoramica della libreria: informazioni sulla libreria (articoli registrati / numero di argomenti / nodi del grafo), pannello di stato della sincronizzazione Git, elenco di card degli argomenti di tendenza | [Dettagli](home) |
+| **Home** | Dashboard panoramica della libreria: indicatori della libreria, stato della sincronizzazione WebDAV e card degli argomenti di tendenza | [Dettagli](home) |
 | **Topics** | Elenco e gestione degli argomenti: 3 modalità di visualizzazione (grafo / griglia / elenco), creazione e aggiornamento degli argomenti, ricerca e ordinamento degli argomenti | [Dettagli](topic-synthesis) |
-| **Index** | Indice dei riferimenti canonici: vista registro degli articoli (elenco articoli + righe di citazione + stato di associazione), vista riferimenti canonici (ricerca / unione / reindirizzamento / deduplicazione) | [Dettagli](index-and-citation) |
-| **Review** | Hub di revisione: 3 sotto-schede — revisione delle corrispondenze di citazione (accetta/rifiuta proposte di associazione), revisione dei concetti, revisione delle relazioni del grafo degli argomenti | [Dettagli](review) |
-| **Graph** | Visualizzazione del grafo delle citazioni (forza-diretto / radiale / componenti — 3 layout), con filtraggio per argomento e interazione con nodi/archi | [Dettagli](index-and-citation) |
-| **Tags** | Gestione del vocabolario controllato dei tag + approvazione dei suggerimenti di tag automatici | [Dettagli](tags) |
 | **Concepts** | Gestione della base di conoscenza dei concetti: struttura a quattro livelli di concetti / sensi / alias / relazioni, sovrapponibile al grafo degli argomenti e al lettore | [Dettagli](concepts) |
-| **Reader** | Lettore degli argomenti: pagina completa di dettaglio dell'argomento con 8 sotto-pagine (Panoramica, Tassonomia, Affermazioni, Confronto, Direzioni future, Copertura, Riferimenti, Report) | [Dettagli](topic-synthesis) |
+| **Graph** | Visualizzazione del grafo delle citazioni (forza-diretto / radiale / componenti — 3 layout), con filtraggio per argomento e interazione con nodi/archi | [Dettagli](index-and-citation) |
+| **Index** | Indice dei riferimenti canonici: vista registro degli articoli (elenco articoli + righe di citazione + stato di associazione), vista riferimenti canonici (ricerca / unione / reindirizzamento / deduplicazione) | [Dettagli](index-and-citation) |
+| **Ricerca vettoriale** | Ricerca semantica: ricerca di articoli e sezioni degli argomenti, ispezione del contenuto dell'indice pubblicato e mantenimento dell'indice | [Dettagli](index-and-citation#vector-search) |
+| **Tags** | Gestione del vocabolario controllato dei tag + approvazione dei suggerimenti di tag automatici | [Dettagli](tags) |
+| **Review** | Hub di revisione: proposte per corrispondenze di citazioni, concetti e relazioni del grafo degli argomenti | [Dettagli](review) |
+
+Il Reader è la superficie di dettaglio di un argomento, aperta da Topics. Contiene le sezioni Overview, Taxonomy, Claims, Compare, Future Directions, Coverage, References e Report.
 
 ## Concetti fondamentali
 
-### Canonical Store
+### Stato persistente
 
-Il Canonical Store è l'archivio sottostante del grafo della conoscenza per il sistema Synthesis. Memorizza file JSON indirizzabili per contenuto nella directory dei dati di Zotero.
+La libreria Zotero resta la fonte autorevole per elementi, metadati, tag, collezioni, note, allegati e relazioni native. Synthesis conserva gli indici derivati e lo stato di revisione in un database SQLite ausiliario, mentre il contenuto applicato di ogni argomento risiede in directory versionate.
 
-**Posizione di archiviazione:** `<directory dati Zotero>/zotero-agents/data/synthesis/`
+**Radice della persistenza:** `<Zotero Data>/zotero-agents/`
 
-**Struttura delle directory:**
-
+```text
+zotero-agents/
+├── state/
+│   ├── zotero-agents.db
+│   ├── synthesis.db          # Database SQLite attivo di Synthesis
+│   ├── synthesis.lock
+│   └── native-webdav-state.json
+├── data/
+│   └── synthesis/
+│       ├── topics/<topicPathId>/current/**  # Fonte di riferimento dell'argomento applicato
+│       ├── sidecar/**                        # File legacy, di migrazione, sincronizzazione o diagnostica
+│       └── deleted/<deletedPathId>/current/**
+└── runtime/
+    └── synthesis/
+        ├── webdav-sync/**
+        └── service-runtime/current/**
 ```
-synthesis/
-├── topics/             # Artifact strutturati per la sintesi degli argomenti
-├── concepts/           # Base di conoscenza dei concetti
-├── topic-graph/        # Nodi e archi del grafo degli argomenti
-├── citation-graph/     # Snapshot del grafo delle citazioni
-├── tags/               # Vocabolario controllato dei tag
-├── sync/               # Working tree per la sincronizzazione Git
-└── state/              # Stato runtime (transazioni, ricevute, cache, ecc.)
-```
 
-Ogni file utilizza un formato a busta JSON (CanonicalEnvelope) che include un ID schema, un numero di versione, un timestamp e un corpo dati validato secondo lo schema. Le operazioni di scrittura utilizzano semantica transazionale: i dati vengono prima predisposti nella directory delle transazioni, promossi alla posizione canonica dopo la validazione riuscita, e ripristinati automaticamente in caso di fallimento.
+`state/synthesis.db` contiene le righe ausiliarie degli artifact di Synthesis, i riferimenti canonici e le associazioni, le cache del grafo, le decisioni di revisione e gli altri stati di esecuzione derivati. Un albero `data/synthesis/topics/<topicPathId>/current` valido è l'unica autorità di esecuzione per il contenuto applicato di tale argomento. Se un albero `current` non è valido, diventa indisponibile solo quell'argomento; gli altri continuano in modo indipendente.
+
+I file in `data/synthesis/sidecar/` servono per migrazioni legacy, esportazioni esplicite, preparazione della sincronizzazione o diagnostica. Non sono l'archivio normale di lettura e scrittura del Workbench. WebDAV scambia risorse durevoli e non replica il database SQLite attivo.
+
+Per un backup locale completo, chiudi Zotero e copia la directory dei dati, inclusa la cartella `zotero-agents` con il database e i file dei Topic. Salva separatamente gli allegati collegati che si trovano fuori dalla directory dei dati.
 
 ### Reference Sidecar
 
@@ -69,7 +80,7 @@ I dati del sidecar fungono da input principale per l'Indice dei Riferimenti Cano
 
 ### Flusso dei dati
 
-```
+```text
 Libreria Zotero
     │
     ├──→ Esecuzione Workflow (Analisi letteratura / Lettura approfondita)
@@ -78,34 +89,34 @@ Libreria Zotero
     │   Note Artifact (Riassunto / Riferimenti / Analisi citazioni)
     │         │
     │         ↓
-    │   Reference Sidecar ← Scansione stato artifact
+    │   Scansione del Reference Sidecar
     │         │
-    │         ├──→ Indice Riferimenti Canonici
-    │         │         │
-    │         │         ├──→ Associazione Citazioni (Associazione a elementi Zotero)
-    │         │         └──→ Grafo delle Citazioni
-    │         │
-    │         └──→ Sintesi degli Argomenti
-    │                   │
-    │                   ├──→ Grafo degli Argomenti (Relazioni tra argomenti)
-    │                   └──→ Associazioni Concetti (Base di conoscenza concetti)
+    │   state/synthesis.db
+    │         ├──→ Indice dei Riferimenti Canonici e associazioni
+    │         ├──→ Proiezioni del grafo delle citazioni e stato di revisione
+    │         └──→ Proiezioni di concetti, grafo degli argomenti e tag
     │
-    └──→ Git Sync ←→ Repository Remoto (Controllo versione e backup)
+    ├──→ Applicazione degli argomenti
+    │         └──→ data/synthesis/topics/<id>/current/**
+    │                   └──→ Topics e Reader
+    │
+    ├──→ Indice Vector Search (derivato dalle fonti selezionate di articoli e argomenti)
+    │
+    └──→ Scambio durevole WebDAV ←→ raccolta WebDAV remota
 ```
 
 ## Prerequisiti
 
-L'utilizzo di Synthesis Workbench richiede:
-
-- Un backend [Skill-Runner](../backends/skill-runner) configurato (per eseguire i workflow di sintesi)
-- Elementi articolo già presenti nella libreria
+Apri il Workbench per consultare la biblioteca. Per eseguire un workflow di sintesi, installa il [pacchetto ufficiale](../installation) e seleziona un backend compatibile nelle impostazioni del workflow. La ricerca vettoriale usa una propria connessione per gli embedding e un indice dedicato.
 
 ## Prossimi passi
 
-- [Dashboard Home](home) — Visualizzare la panoramica della libreria e lo stato della sincronizzazione
+- [Dashboard Home](home) — Visualizzare la panoramica della libreria, lo stato della sincronizzazione e la ricerca semantica
+- [Ricerca vettoriale](index-and-citation#vector-search) — Configurare il servizio di embedding, creare l'indice ed eseguire ricerche semantiche
+- [Preferenze](../preferences#vector-retrieval) — Configurare le connessioni per la ricerca vettoriale e le fonti dell'indice
 - [Gestione Tag](tags) — Gestire il vocabolario controllato dei tag
 - [Indice e Grafo delle Citazioni](index-and-citation) — Conoscere l'indicizzazione dei riferimenti e le reti di citazioni
 - [Creare una Sintesi di Argomento](topic-synthesis) — Creare analisi per argomento
 - [Hub di Revisione](review) — Revisionare le corrispondenze di citazione, i concetti e le proposte del grafo degli argomenti
 - [Base di Conoscenza dei Concetti](concepts) — Gestire i concetti fondamentali
-- [Git Sync](git-sync) — Configurare la sincronizzazione e il backup dei dati
+- [WebDAV Sync](webdav-sync) — Configurare la sincronizzazione durevole
