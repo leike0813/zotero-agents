@@ -6849,9 +6849,8 @@ describe("zotero host broker capability api", function () {
     const broker = createZoteroHostCapabilityBroker();
     try {
       const storedDetail = await broker.library.getItemDetail(storedRef);
-      const unavailableDetail = await broker.library.getItemDetail(
-        unavailableRef,
-      );
+      const unavailableDetail =
+        await broker.library.getItemDetail(unavailableRef);
       const linkedDetail = await broker.library.getItemDetail(linkedRef);
       assert.strictEqual(storedDetail.kind, "attachment");
       assert.strictEqual(unavailableDetail.kind, "attachment");
@@ -6869,14 +6868,14 @@ describe("zotero host broker capability api", function () {
       assert.deepEqual(unavailableDetail.item.file, { state: "missing" });
       assert.deepEqual(linkedDetail.item.file, { state: "not_applicable" });
 
-      const fileStates: Record<string, (typeof storedDetail.item.file)> = {};
+      const fileStates: Record<string, typeof storedDetail.item.file> = {};
       let cursor: string | undefined;
       let returned = 0;
       do {
-        const page = await broker.library.getItemAttachments(
-          parentRef,
-          { limit: 1, ...(cursor ? { cursor } : {}) },
-        );
+        const page = await broker.library.getItemAttachments(parentRef, {
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        });
         assert.strictEqual(page.returned, page.attachments.length);
         assert.strictEqual(page.total, 3);
         returned += page.returned;

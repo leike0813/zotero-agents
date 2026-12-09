@@ -50,9 +50,7 @@ function indicatorLedClass(toneValue: unknown): string {
 
 function isActionDisabled(action: PanelActionRecord): boolean {
   return (
-    action.busy === true ||
-    action.enabled === false ||
-    action.disabled === true
+    action.busy === true || action.enabled === false || action.disabled === true
   );
 }
 
@@ -663,32 +661,32 @@ export const BannerRegion = memo(
     const connectionState = safeText(lifecycle.connectionState);
     const disconnectEnabled = Boolean(
       disconnectAction &&
-        disconnectAction.enabled !== false &&
-        disconnectAction.disabled !== true,
+      disconnectAction.enabled !== false &&
+      disconnectAction.disabled !== true,
     );
     const useDisconnect = Boolean(
       disconnectAction &&
-        (disconnectEnabled ||
-          connectionState === "connected" ||
-          connectionState === "disconnecting"),
+      (disconnectEnabled ||
+        connectionState === "connected" ||
+        connectionState === "disconnecting"),
     );
     const connectionAction = useDisconnect
       ? disconnectAction
       : connectAction || disconnectAction || null;
     const connectionBusy = Boolean(
       connectionAction &&
-        (connectionAction.busy === true ||
-          connectionState === "connecting" ||
-          connectionState === "disconnecting"),
+      (connectionAction.busy === true ||
+        connectionState === "connecting" ||
+        connectionState === "disconnecting"),
     );
 
     const hasInlineActions = Boolean(
       newConversationAction ||
-        connectionAction ||
-        authenticateAction ||
-        cancelRunAction ||
-        switchAction ||
-        otherActions.length > 0,
+      connectionAction ||
+      authenticateAction ||
+      cancelRunAction ||
+      switchAction ||
+      otherActions.length > 0,
     );
 
     // In ACP Chat, the main status badge already represents connection state,
@@ -829,10 +827,7 @@ export const BannerRegion = memo(
         </div>
 
         {/* Expanded View: Structured 3-Line Layout with Labels (Zero Wrapping) */}
-        <div
-          class="assistant-banner-expanded-view"
-          data-banner-view="expanded"
-        >
+        <div class="assistant-banner-expanded-view" data-banner-view="expanded">
           {/* Row 1: Context Pickers or Task Header */}
           <div
             class={

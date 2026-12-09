@@ -211,13 +211,17 @@ async function verifyEvidenceReferenceContext(
   evidenceRef: SignedEvidenceRef,
 ) {
   const context = await composition.client.readSemanticContext({ evidenceRef });
-  assert.isNotEmpty(context.results, "signed evidence context must be readable");
+  assert.isNotEmpty(
+    context.results,
+    "signed evidence context must be readable",
+  );
   assert.isTrue(
-    context.results.some((passage) =>
-      passage.evidenceRef.publication === evidenceRef.publication &&
-      passage.evidenceRef.identity === evidenceRef.identity &&
-      passage.evidenceRef.fragmentId === evidenceRef.fragmentId &&
-      passage.evidenceRef.sourceVersion === evidenceRef.sourceVersion,
+    context.results.some(
+      (passage) =>
+        passage.evidenceRef.publication === evidenceRef.publication &&
+        passage.evidenceRef.identity === evidenceRef.identity &&
+        passage.evidenceRef.fragmentId === evidenceRef.fragmentId &&
+        passage.evidenceRef.sourceVersion === evidenceRef.sourceVersion,
     ),
     "semantic context must return the requested signed evidence ref",
   );
@@ -576,11 +580,10 @@ async function runSemanticSearchBursts(
 function bindTestDefaultSynthesisClient(
   connection: Awaited<ReturnType<typeof readSystemE2ESidecarConnection>>,
 ) {
-  setDefaultSynthesisClientCompositionFactoryForTests(
-    () =>
-      createNativeSynthesisClientComposition({
-        getReadyConnection: () => connection,
-      }),
+  setDefaultSynthesisClientCompositionFactoryForTests(() =>
+    createNativeSynthesisClientComposition({
+      getReadyConnection: () => connection,
+    }),
   );
   return () => setDefaultSynthesisClientCompositionFactoryForTests(null);
 }
@@ -1040,7 +1043,8 @@ describe("Synthesis E2E gold library", function () {
         const retrieval = createNativeSynthesisRetrievalPort({
           getReadyConnection: () => connectionInfo,
         });
-        const previousPublicationBasis = (await retrieval.getState()).publication;
+        const previousPublicationBasis = (await retrieval.getState())
+          .publication;
         const topicRequest = syntheticTopicApplyRequest({
           name: "2k",
           paperRefs: [`${items[0].libraryID}:${items[0].key}`],
@@ -1184,7 +1188,7 @@ describe("Synthesis E2E gold library", function () {
         let acpConversationId = "";
         const ownsAcpBridge = Zotero.isWin && !getAcpWebSocketBridgeSnapshot();
         let acpWorkspaceDir = "";
-        let acpSearchBursts: Array<{
+        const acpSearchBursts: Array<{
           size: number;
           temperature: "cold" | "warm";
           elapsedMs: number;
@@ -1325,10 +1329,7 @@ describe("Synthesis E2E gold library", function () {
               for (const ref of call.evidenceRefs) {
                 if (!publicationRef.value) {
                   publicationRef.value = ref.publication;
-                  await verifyEvidenceReferenceContext(
-                    topicClient,
-                    ref,
-                  );
+                  await verifyEvidenceReferenceContext(topicClient, ref);
                 }
                 assert.equal(ref.publication, publicationRef.value);
                 assert.equal(
@@ -1667,7 +1668,11 @@ describe("Synthesis E2E gold library", function () {
           frame.addEventListener("message", observe);
           try {
             submit.click();
-            await waitUntilBounded(() => settled, 65_000, "workbench-search-settled");
+            await waitUntilBounded(
+              () => settled,
+              65_000,
+              "workbench-search-settled",
+            );
           } finally {
             frame.removeEventListener("message", observe);
           }
@@ -1855,7 +1860,8 @@ describe("Synthesis E2E gold library", function () {
         }
       } finally {
         if (!liveOllama) {
-          if (previousTimeout === undefined) Services.prefs.clearUserPref(networkTimeout);
+          if (previousTimeout === undefined)
+            Services.prefs.clearUserPref(networkTimeout);
           else Services.prefs.setIntPref(networkTimeout, previousTimeout);
         }
         for (const [key, value] of oldPrefs) {

@@ -1484,7 +1484,10 @@ export function buildDashboardSnapshotLabels(
       "task-dashboard-home-filter-all-status",
       "All",
     ),
-    homeFilterWaiting: localize("task-dashboard-home-filter-waiting", "Waiting"),
+    homeFilterWaiting: localize(
+      "task-dashboard-home-filter-waiting",
+      "Waiting",
+    ),
     homeFilterAllBackends: localize(
       "task-dashboard-home-filter-all-backends",
       "All backends",

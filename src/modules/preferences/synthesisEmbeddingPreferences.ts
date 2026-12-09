@@ -55,11 +55,8 @@ const PROTOCOLS: SynthesisRetrievalProtocol[] = [
   "voyage",
   "gemini",
 ];
-const LOCAL = (
-  key: string,
-  fallback: string,
-  args?: Record<string, unknown>,
-) => getStringOrFallback(key, fallback, { args });
+const LOCAL = (key: string, fallback: string, args?: Record<string, unknown>) =>
+  getStringOrFallback(key, fallback, { args });
 
 const defaultAuth = (protocol: SynthesisRetrievalProtocol) =>
   protocol === "gemini"
@@ -608,9 +605,13 @@ export function bindSynthesisEmbeddingPreferences(window: Window) {
                       firstSuccess: measures.firstQuery.successCount,
                       warm: Math.round(measures.warmQuery.latencyMs),
                       warmSuccess: measures.warmQuery.successCount,
-                      pairOne: Math.round(measures.pairRounds[0]?.latencyMs ?? 0),
+                      pairOne: Math.round(
+                        measures.pairRounds[0]?.latencyMs ?? 0,
+                      ),
                       pairOneSuccess: measures.pairRounds[0]?.successCount ?? 0,
-                      pairTwo: Math.round(measures.pairRounds[1]?.latencyMs ?? 0),
+                      pairTwo: Math.round(
+                        measures.pairRounds[1]?.latencyMs ?? 0,
+                      ),
                       pairTwoSuccess: measures.pairRounds[1]?.successCount ?? 0,
                       slowest: Math.round(measures.slowestPairMs),
                       documents: Math.round(measures.documentBatch.latencyMs),

@@ -182,9 +182,7 @@ function AuditMetricCard(props: {
 }) {
   const { metric, index } = props;
   return (
-    <div
-      class={`audit-metric${auditMetricToneClass(index, metric.value)}`}
-    >
+    <div class={`audit-metric${auditMetricToneClass(index, metric.value)}`}>
       <span class="audit-metric-label" title={metric.label}>
         {metric.label}
       </span>

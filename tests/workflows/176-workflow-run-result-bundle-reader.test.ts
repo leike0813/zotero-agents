@@ -75,10 +75,7 @@ function installFailingRemoval(
 }
 
 function assertCleanupDiagnostic(requestId: string) {
-  assert.isAtLeast(
-    listRuntimeLogs({ requestId, levels: ["warn"] }).length,
-    1,
-  );
+  assert.isAtLeast(listRuntimeLogs({ requestId, levels: ["warn"] }).length, 1);
 }
 
 describe("workflow run result bundle reader", function () {
@@ -212,7 +209,9 @@ describe("workflow run result bundle reader", function () {
       await assertPathMissing(handle.bundlePath);
       assert.equal(await fs.readFile(residualPath, "utf8"), "residual");
       await withRuntimeTemporaryCleanup(async () => undefined);
-      assert.isEmpty(listRuntimeLogs({ requestId: "request-staging-residual" }));
+      assert.isEmpty(
+        listRuntimeLogs({ requestId: "request-staging-residual" }),
+      );
     } finally {
       await handle.dispose().catch(() => undefined);
       await fs.rm(stagingRoot, { recursive: true, force: true });
@@ -227,7 +226,9 @@ describe("workflow run result bundle reader", function () {
       "s".repeat(90),
       "t".repeat(40),
     ].join("\\");
-    let handle: Awaited<ReturnType<typeof openRunResultBundleReader>> | undefined;
+    let handle:
+      | Awaited<ReturnType<typeof openRunResultBundleReader>>
+      | undefined;
     let stagingRoot = "";
     try {
       handle = await openRunResultBundleReader({
@@ -241,7 +242,9 @@ describe("workflow run result bundle reader", function () {
       await assertPathMissing(handle.bundlePath);
       assert.isTrue(await pathExists(ownerPath));
       await withRuntimeTemporaryCleanup(async () => undefined);
-      assert.isEmpty(listRuntimeLogs({ requestId: "request-staging-owner-marker" }));
+      assert.isEmpty(
+        listRuntimeLogs({ requestId: "request-staging-owner-marker" }),
+      );
     } finally {
       await handle?.dispose().catch(() => undefined);
       if (stagingRoot) {
@@ -284,7 +287,7 @@ describe("workflow run result bundle reader", function () {
     }
   });
 
-  it("records a staging-root removal failure without rejecting and releases ownership", async function (this: Mocha.Context) {
+  it("records a staging-root removal failure without rejecting and releases ownership", async function () {
     this.timeout(20_000);
     const handle = await openRunResultBundleReader({
       result: { bundleBytes: new Uint8Array([16, 17, 18]) },
@@ -305,16 +308,19 @@ describe("workflow run result bundle reader", function () {
     }
   });
 
-  it("does not replace an original workflow failure with a staging cleanup failure", async function (this: Mocha.Context) {
+  it("does not replace an original workflow failure with a staging cleanup failure", async function () {
     this.timeout(20_000);
     const handle = await openRunResultBundleReader({
       result: { bundleBytes: new Uint8Array([19, 20, 21]) },
       requestId: "request-original-error",
     });
     const stagingRoot = path.dirname(handle.bundlePath);
-    const originalError = Object.assign(new Error("original workflow failure"), {
-      code: "workflow_original_failure",
-    });
+    const originalError = Object.assign(
+      new Error("original workflow failure"),
+      {
+        code: "workflow_original_failure",
+      },
+    );
     const restore = installFailingRemoval(stagingRoot);
     let caught: unknown;
     try {
@@ -334,7 +340,7 @@ describe("workflow run result bundle reader", function () {
     assertCleanupDiagnostic("request-original-error");
   });
 
-  it("keeps recursive extraction cleanup semantics and releases its lease on failure", async function (this: Mocha.Context) {
+  it("keeps recursive extraction cleanup semantics and releases its lease on failure", async function () {
     this.timeout(20_000);
     const handle = await openRunResultBundleReader({
       result: {

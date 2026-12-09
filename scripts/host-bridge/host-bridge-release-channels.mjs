@@ -25,7 +25,8 @@ export function hostBridgeChannelForVersion(version) {
     parsed.prerelease.length === 2 &&
     parsed.prerelease[0] === "dev" &&
     typeof parsed.prerelease[1] === "number"
-  ) return "dev";
+  )
+    return "dev";
   throw new Error(`Host Bridge dev version must be X.Y.Z-dev.N: ${version}`);
 }
 
@@ -50,10 +51,16 @@ export function hostBridgePublicationTargets(channel = "stable") {
 }
 
 export function readHostBridgeVersions(root = process.cwd()) {
-  const versions = JSON.parse(readFileSync(join(root, HOST_BRIDGE_VERSIONS_PATH), "utf8"));
-  if (hostBridgeChannelForVersion(versions.version) !== "stable" ||
-      hostBridgeChannelForVersion(versions.dev_version) !== "dev") {
-    throw new Error("Host Bridge counters must contain stable version and dev_version");
+  const versions = JSON.parse(
+    readFileSync(join(root, HOST_BRIDGE_VERSIONS_PATH), "utf8"),
+  );
+  if (
+    hostBridgeChannelForVersion(versions.version) !== "stable" ||
+    hostBridgeChannelForVersion(versions.dev_version) !== "dev"
+  ) {
+    throw new Error(
+      "Host Bridge counters must contain stable version and dev_version",
+    );
   }
   return versions;
 }
@@ -62,7 +69,9 @@ export function resolveHostBridgeCliVersion(versions, channel = "stable") {
   const selected = resolveHostBridgeChannel(channel);
   const version = versions[selected === "dev" ? "dev_version" : "version"];
   if (hostBridgeChannelForVersion(version) !== selected) {
-    throw new Error(`Host Bridge ${selected} counter has the wrong version: ${version}`);
+    throw new Error(
+      `Host Bridge ${selected} counter has the wrong version: ${version}`,
+    );
   }
   return selected === "dev" && !semver.gt(version, versions.version)
     ? `${semver.inc(versions.version, "patch")}-dev.0`
@@ -73,22 +82,39 @@ export function assertHostBridgePublicationScope(channel, ref, releaseSet) {
   const selected = resolveHostBridgeChannel(channel);
   const targets = hostBridgePublicationTargets(selected);
   if (ref !== targets.ref) {
-    throw new Error(`Host Bridge ${selected} publication must use ref ${targets.ref}`);
+    throw new Error(
+      `Host Bridge ${selected} publication must use ref ${targets.ref}`,
+    );
   }
-  if (releaseSet.channel !== selected || hostBridgeChannelForVersion(releaseSet.cli.version) !== selected) {
-    throw new Error("Host Bridge release-set channel does not match publication channel");
+  if (
+    releaseSet.channel !== selected ||
+    hostBridgeChannelForVersion(releaseSet.cli.version) !== selected
+  ) {
+    throw new Error(
+      "Host Bridge release-set channel does not match publication channel",
+    );
   }
   for (const name of ["cliBundle", "libraryAgent", "librarianProfile"]) {
     const surface = releaseSet.surfaces[name];
-    if (surface.mutableRef !== targets[name] || hostBridgeChannelForVersion(surface.version) !== selected) {
-      throw new Error(`Host Bridge ${name} version or mutable ref crosses release channels`);
+    if (
+      surface.mutableRef !== targets[name] ||
+      hostBridgeChannelForVersion(surface.version) !== selected
+    ) {
+      throw new Error(
+        `Host Bridge ${name} version or mutable ref crosses release channels`,
+      );
     }
-    if (selected === "dev" && (
-      semver.prerelease(surface.version).join(".") !== semver.prerelease(releaseSet.cli.version).join(".") ||
-      semver.major(surface.version) !== semver.major(releaseSet.cli.version) ||
-      semver.minor(surface.version) !== semver.minor(releaseSet.cli.version)
-    )) {
-      throw new Error(`Host Bridge ${name} prerelease identity differs from the CLI`);
+    if (
+      selected === "dev" &&
+      (semver.prerelease(surface.version).join(".") !==
+        semver.prerelease(releaseSet.cli.version).join(".") ||
+        semver.major(surface.version) !==
+          semver.major(releaseSet.cli.version) ||
+        semver.minor(surface.version) !== semver.minor(releaseSet.cli.version))
+    ) {
+      throw new Error(
+        `Host Bridge ${name} prerelease identity differs from the CLI`,
+      );
     }
   }
   return targets;

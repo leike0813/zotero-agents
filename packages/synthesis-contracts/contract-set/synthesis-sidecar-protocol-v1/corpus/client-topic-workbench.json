@@ -12571,15 +12571,9 @@
             "title": "Synthetic fixture paper two",
             "year": "2024",
             "date": "2024-06-01",
-            "creators": [
-              "Synthetic Author Two"
-            ],
-            "tags": [
-              "synthetic:fixture"
-            ],
-            "collections": [
-              "SYNTHCOLL1"
-            ],
+            "creators": ["Synthetic Author Two"],
+            "tags": ["synthetic:fixture"],
+            "collections": ["SYNTHCOLL1"],
             "doi": "",
             "arxiv": "",
             "isbn": "",
@@ -12595,9 +12589,7 @@
               "schema": "literature_score.v2",
               "rubric_id": "default.v1",
               "literature_classification": {
-                "disciplines": [
-                  "synthetic history"
-                ],
+                "disciplines": ["synthetic history"],
                 "profile_id": "interpretive_historical",
                 "confidence": "high",
                 "reason": "Synthetic historical source interpretation."

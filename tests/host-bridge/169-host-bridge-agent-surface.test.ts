@@ -518,13 +518,10 @@ describe("Host Bridge agent surface contract", function () {
     const validate = new Ajv({ strict: false });
     for (const { command, schemaId, extra } of cases) {
       const schema = registry.commands[command].resultSchema;
-      const branches = schema.oneOf as
-        | Array<Record<string, any>>
-        | undefined;
+      const branches = schema.oneOf as Array<Record<string, any>> | undefined;
       const statusSchema =
-        branches?.find((branch) =>
-          branch.required?.includes("schema"),
-        ) || schema;
+        branches?.find((branch) => branch.required?.includes("schema")) ||
+        schema;
       assert.deepEqual(statusSchema.required, [
         "schema",
         "generatedAt",

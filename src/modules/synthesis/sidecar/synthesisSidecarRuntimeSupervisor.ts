@@ -829,8 +829,7 @@ export function createSynthesisProductionRuntimeSupervisor(
 
   const checkHealth = (current: Session, launchGeneration: number) => {
     if (current.healthCheck) return current.healthCheck;
-    let check!: Promise<void>;
-    check = (async () => {
+    const check = (async () => {
       if (!current.connection || !ownsSession(current, launchGeneration)) {
         return;
       }
