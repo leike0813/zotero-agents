@@ -1,0 +1,50 @@
+{
+  "schema": "synthesis-sidecar-runtime-prebuild-set.v1",
+  "aggregate": "40164fc96c37667c67bb61d17d75e760fda382ade6ddb7bf5deb81e83c3178e7",
+  "buildFingerprint": "61981362b644aa5af54a233c17b00c92530574d3fbefd1a9e91ea7611760671d",
+  "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
+  "archives": [
+    {
+      "target": "darwin-arm64",
+      "file": "synthesis-sidecar-runtime-darwin-arm64.tar.gz",
+      "sha256": "d43ac53a106ab815f2d79035e076972c23a56e420581a11e7eeaa4fc791700c3",
+      "bytes": 3548552
+    },
+    {
+      "target": "darwin-x64",
+      "file": "synthesis-sidecar-runtime-darwin-x64.tar.gz",
+      "sha256": "d1cc5708d4e94e70485d192a18692956345d6461929c07adb81c08d9bb039145",
+      "bytes": 3882201
+    },
+    {
+      "target": "linux-arm",
+      "file": "synthesis-sidecar-runtime-linux-arm.tar.gz",
+      "sha256": "e1f5afc5f8d9927015e0560894d3c771a284addc47b1d0a71df91b7ac32d67c0",
+      "bytes": 4071505
+    },
+    {
+      "target": "linux-arm64",
+      "file": "synthesis-sidecar-runtime-linux-arm64.tar.gz",
+      "sha256": "fb8126cebea9727f676fa30600e0ec9a31558146cd8907c5ac928f182112f0c9",
+      "bytes": 3928336
+    },
+    {
+      "target": "linux-x64",
+      "file": "synthesis-sidecar-runtime-linux-x64.tar.gz",
+      "sha256": "a185f08666a820ba9501ebc178c2fef7c9e4b228d1b60f8b72bde188341becbc",
+      "bytes": 4231211
+    },
+    {
+      "target": "linux-x86",
+      "file": "synthesis-sidecar-runtime-linux-x86.tar.gz",
+      "sha256": "f7e22229c5b3ef91ae69b6d81eb426a11078a344246e868d9e91459fdac25620",
+      "bytes": 4395563
+    },
+    {
+      "target": "win32-x64",
+      "file": "synthesis-sidecar-runtime-win32-x64.tar.gz",
+      "sha256": "973707cbc27aeb3609fd258350066d3ce13265afe5516af0667460d4c22d478c",
+      "bytes": 3827315
+    }
+  ]
+}
