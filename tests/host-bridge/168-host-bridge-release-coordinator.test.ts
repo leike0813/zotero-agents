@@ -482,7 +482,7 @@ describe("Host Bridge release coordinator", function () {
     );
   });
 
-  it("plans one explicit minor release without writing version state", function () {
+  it("plans an explicit minor release or reuses the prepared version without writing state", function () {
     const paths = [
       "releases/host-bridge/cli-release.json",
       "skills_src/zotero-bridge-cli/runner.json",
@@ -493,12 +493,17 @@ describe("Host Bridge release coordinator", function () {
       createHash("sha256").update(readFileSync(path)).digest("hex"),
     );
     const plan = createHostBridgeReleasePlan(process.cwd(), "minor");
+    const bump = plan.alreadyPrepared ? "none" : "minor";
     assert.deepEqual(plan.versionBumps, {
-      cli: "minor",
-      cliBundle: "minor",
-      libraryAgent: "minor",
-      librarianProfile: "minor",
+      cli: bump,
+      cliBundle: bump,
+      libraryAgent: bump,
+      librarianProfile: bump,
     });
+    if (plan.alreadyPrepared) {
+      const { version } = JSON.parse(readFileSync(paths[0], "utf8"));
+      assert.equal(plan.targetCliVersion, version);
+    }
     const after = paths.map((path) =>
       createHash("sha256").update(readFileSync(path)).digest("hex"),
     );
