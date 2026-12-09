@@ -8535,6 +8535,7 @@ describe("zotero host broker capability api", function () {
 
   it("normalizes Host file paths and keeps exists a total boolean probe", async function () {
     const runtime = globalThis as {
+      Zotero: { isWin?: boolean; isMac?: boolean; isLinux?: boolean };
       IOUtils?: {
         exists?: (path: string) => Promise<boolean>;
         stat?: (path: string) => Promise<{
@@ -8544,6 +8545,11 @@ describe("zotero host broker capability api", function () {
         }>;
         readUTF8?: (path: string) => Promise<string>;
       };
+    };
+    const previousZoteroPlatformFlags = {
+      isWin: runtime.Zotero.isWin,
+      isMac: runtime.Zotero.isMac,
+      isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
     const probed: string[] = [];
@@ -8566,8 +8572,12 @@ describe("zotero host broker capability api", function () {
         return "content";
       },
     };
-    resetWorkflowHostApiForTests();
     try {
+      runtime.Zotero.isWin = true;
+      runtime.Zotero.isMac = false;
+      runtime.Zotero.isLinux = false;
+      resetWorkflowHostApiForTests();
+
       const hostApi = createWorkflowHostApi();
       assert.isTrue(await hostApi.file.exists("E:/research/a b.md"));
       assert.isFalse(await hostApi.file.exists("E:/research/broken.md"));
@@ -8590,6 +8600,9 @@ describe("zotero host broker capability api", function () {
       assert.deepEqual(stated, ["E:\\research\\a b.md"]);
       assert.deepEqual(read, ["E:\\research\\a b.md"]);
     } finally {
+      runtime.Zotero.isWin = previousZoteroPlatformFlags.isWin;
+      runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
+      runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       if (previousIOUtils === undefined) {
         delete runtime.IOUtils;
       } else {

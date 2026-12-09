@@ -1387,6 +1387,16 @@ describe("Research Bundle service", function () {
   });
 
   it("materializes Windows Markdown images through native Host paths", async function () {
+    const zotero = (
+      globalThis as typeof globalThis & {
+        Zotero: { isWin?: boolean; isMac?: boolean; isLinux?: boolean };
+      }
+    ).Zotero;
+    const previousZoteroPlatformFlags = {
+      isWin: zotero.isWin,
+      isMac: zotero.isMac,
+      isLinux: zotero.isLinux,
+    };
     const observedPaths: string[] = [];
     const markdown = [
       "![relative](figures/a%20b.png)",
@@ -1413,48 +1423,58 @@ describe("Research Bundle service", function () {
       },
     });
 
-    const result = await materializeResearchBundlePapers({
-      papers: [
-        {
-          paperRef: "1:ABCDEF12",
-          libraryId: 1,
-          itemKey: "ABCDEF12",
-          title: "Windows paths",
-          metadata: {},
-          attachments: [
-            {
-              path: "E:/research/paper.md",
-              filename: "paper.md",
-              contentType: "text/markdown",
-            },
-          ],
-        },
-      ],
-      readArtifacts: async () => ({ artifacts: [] }),
-      includeSource: true,
-    });
+    try {
+      zotero.isWin = true;
+      zotero.isMac = false;
+      zotero.isLinux = false;
 
-    const source = result.entries.find((entry) =>
-      entry.path.endsWith("/source.md"),
-    );
-    const relativeImage = result.entries.find((entry) =>
-      entry.path.endsWith("/figures/a b.png"),
-    );
-    const fileUrlImage = result.entries.find((entry) =>
-      entry.path.endsWith("/figures/b.png"),
-    );
+      const result = await materializeResearchBundlePapers({
+        papers: [
+          {
+            paperRef: "1:ABCDEF12",
+            libraryId: 1,
+            itemKey: "ABCDEF12",
+            title: "Windows paths",
+            metadata: {},
+            attachments: [
+              {
+                path: "E:/research/paper.md",
+                filename: "paper.md",
+                contentType: "text/markdown",
+              },
+            ],
+          },
+        ],
+        readArtifacts: async () => ({ artifacts: [] }),
+        includeSource: true,
+      });
 
-    assert.ok(source?.text?.includes("figures/a%20b.png"));
-    assert.ok(source?.text?.includes("figures/b.png"));
-    assert.equal(relativeImage?.sourcePath, "E:\\research\\figures\\a b.png");
-    assert.equal(fileUrlImage?.sourcePath, "E:\\research\\figures\\b.png");
-    assert.ok(observedPaths.includes("E:\\research\\paper.md"));
-    assert.ok(observedPaths.includes("E:\\research\\figures\\a b.png"));
-    assert.ok(observedPaths.includes("E:\\research\\figures\\b.png"));
-    assert.ok(
-      result.entries.every((entry) => !entry.path.includes("\\")),
-      "bundle paths stay portable",
-    );
+      const source = result.entries.find((entry) =>
+        entry.path.endsWith("/source.md"),
+      );
+      const relativeImage = result.entries.find((entry) =>
+        entry.path.endsWith("/figures/a b.png"),
+      );
+      const fileUrlImage = result.entries.find((entry) =>
+        entry.path.endsWith("/figures/b.png"),
+      );
+
+      assert.ok(source?.text?.includes("figures/a%20b.png"));
+      assert.ok(source?.text?.includes("figures/b.png"));
+      assert.equal(relativeImage?.sourcePath, "E:\\research\\figures\\a b.png");
+      assert.equal(fileUrlImage?.sourcePath, "E:\\research\\figures\\b.png");
+      assert.ok(observedPaths.includes("E:\\research\\paper.md"));
+      assert.ok(observedPaths.includes("E:\\research\\figures\\a b.png"));
+      assert.ok(observedPaths.includes("E:\\research\\figures\\b.png"));
+      assert.ok(
+        result.entries.every((entry) => !entry.path.includes("\\")),
+        "bundle paths stay portable",
+      );
+    } finally {
+      zotero.isWin = previousZoteroPlatformFlags.isWin;
+      zotero.isMac = previousZoteroPlatformFlags.isMac;
+      zotero.isLinux = previousZoteroPlatformFlags.isLinux;
+    }
   });
 
   it("delivers Markdown image bytes in a remote direct bundle", async function () {

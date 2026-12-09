@@ -175,6 +175,8 @@ jobs:
           toolchain: nightly-2026-07-25
       - name: Prepare builtin Skill Python runtime
         uses: ./.github/actions/setup-builtin-skill-python
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
       - name: Execute release gate (blocking)
         run: npm run test:gate:release
       - name: Upload Node test failures
