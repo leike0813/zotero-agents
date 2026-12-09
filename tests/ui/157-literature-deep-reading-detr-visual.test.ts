@@ -658,7 +658,7 @@ async function assertLongTimelineReaderLayout(page: Page, host: string) {
     await page.setViewportSize(viewport);
     await page
       .locator(".topic-detail-tabs")
-      .getByRole("button", { name: "Overview", exact: true })
+      .getByRole("tab", { name: "Overview", exact: true })
       .click();
     await assertLongTimelineReaderAtViewport(
       page,
@@ -730,7 +730,7 @@ async function assertLongTimelineReaderAtViewport(page: Page, host: string) {
 
   await page
     .locator(".topic-detail-tabs")
-    .getByRole("button", { name: "Claims", exact: true })
+    .getByRole("tab", { name: "Claims", exact: true })
     .click();
   const claim = reader.getByText(LONG_TIMELINE_CLAIM, { exact: true });
   await claim.waitFor();
@@ -1758,7 +1758,7 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
       assert.isAtLeast(readerBounds!.width, rootBounds!.width * 0.9);
       await exported
         .locator(".topic-detail-tabs")
-        .getByRole("button", { name: "Report", exact: true })
+        .getByRole("tab", { name: "Report", exact: true })
         .click();
       assert.include(
         await exported.locator(".topic-reading-surface").innerText(),
@@ -1807,12 +1807,12 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
       );
       await exported
         .locator(".topic-detail-tabs")
-        .getByRole("button", { name: "Citation Graph", exact: true })
+        .getByRole("tab", { name: "Citation Graph", exact: true })
         .click();
       await exported.waitForSelector(".sigma-stage canvas");
       await exported
         .locator(".topic-detail-tabs")
-        .getByRole("button", { name: "Overview", exact: true })
+        .getByRole("tab", { name: "Overview", exact: true })
         .click();
       assert.equal(await exported.locator(".sigma-stage canvas").count(), 0);
       assert.deepEqual(errors, []);

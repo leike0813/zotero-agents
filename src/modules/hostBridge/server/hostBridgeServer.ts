@@ -1530,6 +1530,7 @@ function listen(serverSocket: any, generation: number) {
 
 async function publishWellKnownProfileAfterListen(args: {
   config: HostBridgeStartConfig;
+  generation: number;
   port: number;
   portMode: HostBridgePortMode;
   token: string;
@@ -1546,8 +1547,17 @@ async function publishWellKnownProfileAfterListen(args: {
     endpoint: buildLocalProfileEndpoint(args.config.bindMode, args.port),
     token: args.token,
     updatedAt: state.updatedAt,
-  });
-  if (!result.ok) {
+  }).catch((error: unknown) => ({
+    ok: false as const,
+    reason:
+      redactHostBridgeDiagnosticText(errorMessage(error)) ||
+      "profile_write_failed",
+  }));
+  if (
+    !result.ok &&
+    args.generation === serverGeneration &&
+    state.status === "running"
+  ) {
     updateState({
       lastError: `Host Bridge well-known profile was not written: ${result.reason}`,
     });
@@ -1594,6 +1604,7 @@ async function startServer() {
     });
     await publishWellKnownProfileAfterListen({
       config,
+      generation,
       port,
       portMode: mode,
       token,
