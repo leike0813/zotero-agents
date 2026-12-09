@@ -73,6 +73,7 @@ permissions:
 env:
   NODE_VERSION: "24.18.0"
   RUST_TOOLCHAIN: "nightly-2026-07-25"
+  ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR: .scaffold/test/synthesis-protocol
 
 jobs:
   linux:
@@ -107,7 +108,10 @@ jobs:
       - name: Build synthesis sidecar binary
         run: cargo +${{ env.RUST_TOOLCHAIN }} build --locked --manifest-path rust/synthesis-sidecar/Cargo.toml -p synthesis-sidecar
       - name: Run synthesis production route tests
-        run: npx tsx scripts/run-node-test-shards.ts --suite synthesis-native-stage1
+        shell: bash
+        run: |
+          mkdir -p "$ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR"
+          npx tsx scripts/run-node-test-shards.ts --suite synthesis-native-stage1
       - name: Run shared contract and license gates
         shell: bash
         env:
@@ -126,8 +130,8 @@ jobs:
           include-hidden-files: true
           path: |
             .scaffold/test/synthesis-protocol-coverage.json
-            .scaffold/test/synthesis-protocol-execution/
-            .scaffold/test/synthesis-protocol-observations/
+            ${{ env.ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR }}/
+            artifacts/test-diagnostics/node/*/failures.md
 
   windows:
     runs-on: windows-2025
@@ -155,7 +159,10 @@ jobs:
       - name: Build synthesis sidecar binary
         run: cargo +${{ env.RUST_TOOLCHAIN }} build --locked --manifest-path rust/synthesis-sidecar/Cargo.toml -p synthesis-sidecar
       - name: Run synthesis production route tests
-        run: npx tsx scripts/run-node-test-shards.ts --suite synthesis-native-stage1
+        shell: bash
+        run: |
+          mkdir -p "$ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR"
+          npx tsx scripts/run-node-test-shards.ts --suite synthesis-native-stage1
       - name: Run shared contract and license gates
         shell: bash
         env:
@@ -174,8 +181,8 @@ jobs:
           include-hidden-files: true
           path: |
             .scaffold/test/synthesis-protocol-coverage.json
-            .scaffold/test/synthesis-protocol-execution/
-            .scaffold/test/synthesis-protocol-observations/
+            ${{ env.ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR }}/
+            artifacts/test-diagnostics/node/*/failures.md
 
   macos:
     runs-on: macos-15
@@ -212,7 +219,10 @@ jobs:
       - name: Build synthesis sidecar binary
         run: cargo +${{ env.RUST_TOOLCHAIN }} build --locked --manifest-path rust/synthesis-sidecar/Cargo.toml -p synthesis-sidecar
       - name: Run synthesis production route tests
-        run: npx tsx scripts/run-node-test-shards.ts --suite synthesis-native-stage1
+        shell: bash
+        run: |
+          mkdir -p "$ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR"
+          npx tsx scripts/run-node-test-shards.ts --suite synthesis-native-stage1
       - name: Run shared contract and license gates
         shell: bash
         env:
@@ -231,8 +241,8 @@ jobs:
           include-hidden-files: true
           path: |
             .scaffold/test/synthesis-protocol-coverage.json
-            .scaffold/test/synthesis-protocol-execution/
-            .scaffold/test/synthesis-protocol-observations/
+            ${{ env.ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR }}/
+            artifacts/test-diagnostics/node/*/failures.md
 
   receipt:
     if: ${{ github.event_name != 'pull_request' }}
