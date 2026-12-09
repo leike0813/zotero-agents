@@ -1,15 +1,16 @@
 {
   "schema": "host-bridge.release-receipt.v2",
+  "channel": "stable",
   "status": "complete",
-  "releaseSetId": "hbrs-8c6de08010d459a0e87e74f2",
-  "sourceCommit": "a0fe8e324834e2fcfd1b513552f9013e9be4b491",
-  "workflowRun": "https://github.com/leike0813/zotero-agents/actions/runs/30361889018",
-  "pipelineRevision": "c9254d988b314726801e526d2905ea92947f0bad",
-  "updatedAt": "2026-07-28T13:11:02.348Z",
-  "payloadDigest": "sha256:8c6de08010d459a0e87e74f22e242479404f2725c999f89497b8e2042640f49c",
+  "releaseSetId": "hbrs-4941ab678f4af83ec61ecda8",
+  "sourceCommit": "ad5dfb629d9494142c214d67427298be9317184d",
+  "workflowRun": "https://github.com/leike0813/zotero-agents/actions/runs/48325820089",
+  "pipelineRevision": "ed25b87605600e3c16842ee2afa3f32eb6c69891",
+  "updatedAt": "2026-12-09T14:46:26.174Z",
+  "payloadDigest": "sha256:4941ab678f4af83ec61ecda8dea7dc1310fa17abcad8b22a085127e6899d04c0",
   "prebuild": {
     "branch": "host-bridge-cli-prebuilds",
-    "commit": "73055a0949e8ea5252a9617261f162c65e69c275",
+    "commit": "1b520ba175be528b899f67ac595c1ffe7026f661",
     "verified": true
   },
   "steps": {
@@ -24,18 +25,18 @@
   "surfaces": {
     "cliBundle": {
       "status": "verified",
-      "commit": "1242d335c37c1adefff49c3b6588c0eaafec2187",
-      "contentDigest": "014cb89a1493762094e5cc6d221ffe270d7a9df1c5ac269b612e19ad7db5f2b7"
+      "commit": "274f3852a4139d1a09245a1a30b46335ebf3d80c",
+      "contentDigest": "da2974300c61bf2321b40f7a6f56321b06895e18955b63d1741fffbf02c2ee36"
     },
     "libraryAgent": {
       "status": "verified",
-      "commit": "ff1475eea7d3fb6cb07dbdd872e3c7603e7f1a19",
-      "contentDigest": "c94d8c084a3de308e970ba65fbfd78a7ffbf25858c5c2cc9a870bdb4a8a6881c"
+      "commit": "ab2b3a7132e6192275aeb3816ab8d66738f53886",
+      "contentDigest": "b6db48e41ea693eec610b82e88676f7c0ce3e73aa5c87762b908463c7f154bee"
     },
     "librarianProfile": {
       "status": "verified",
-      "commit": "9a6f9207a6f543d78e98b371dde41ed452768245",
-      "contentDigest": "1e6817288b37011ed98cf1b6e26a7b39bb2aee993739daaf879b93e2fe04cbe5"
+      "commit": "7273b1dd896e3dcdfa72a8272e2cf085a49ed665",
+      "contentDigest": "09823439e877a8c77f9de53a26793ec711c75f03729a54609fa35b64b03108b1"
     }
   }
 }
