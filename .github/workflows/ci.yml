@@ -41,6 +41,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Initialize pinned builtin skills
         run: git submodule update --init --checkout --depth 1 -- skills_builtin/literature-analysis skills_builtin/literature-explainer skills_builtin/literature-translator
       - name: Run Build
