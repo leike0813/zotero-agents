@@ -1,7 +1,7 @@
 {
   "schema": "host-bridge.review-mirror.v2",
-  "generatedAt": "2026-12-09T14:05:41.179Z",
-  "sourceCommit": "d14d26c80905251ce13a79983fe47590e5e226ab",
+  "generatedAt": "2026-12-09T14:47:50.583Z",
+  "sourceCommit": "bf27e8be8dbe984b3b3082fe2cecb8e4cb10b74c",
   "surfaceDefinitions": {
     "path": "contracts/host-bridge/surfaces.json",
     "schema": "host-bridge.surface-definitions.v1",
@@ -12,14 +12,14 @@
     "status": "planned",
     "releaseSetId": "hbrs-4941ab678f4af83ec61ecda8",
     "payloadDigest": "sha256:4941ab678f4af83ec61ecda8dea7dc1310fa17abcad8b22a085127e6899d04c0",
-    "sourceCommit": "d14d26c80905251ce13a79983fe47590e5e226ab"
+    "sourceCommit": "ad5dfb629d9494142c214d67427298be9317184d"
   },
   "latestCompleteRelease": {
     "schema": "host-bridge.release-receipt.v2",
     "status": "complete",
-    "releaseSetId": "hbrs-8c6de08010d459a0e87e74f2",
-    "payloadDigest": "sha256:8c6de08010d459a0e87e74f22e242479404f2725c999f89497b8e2042640f49c",
-    "sourceCommit": "a0fe8e324834e2fcfd1b513552f9013e9be4b491"
+    "releaseSetId": "hbrs-4941ab678f4af83ec61ecda8",
+    "payloadDigest": "sha256:4941ab678f4af83ec61ecda8dea7dc1310fa17abcad8b22a085127e6899d04c0",
+    "sourceCommit": "ad5dfb629d9494142c214d67427298be9317184d"
   },
   "fileCount": 167,
   "surfaces": [
