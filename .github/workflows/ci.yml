@@ -64,6 +64,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Setup Synthesis sidecar toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
