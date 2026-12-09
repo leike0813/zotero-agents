@@ -99,6 +99,12 @@ jobs:
         uses: ./.github/actions/setup-builtin-skill-python
       - name: Execute release gate
         run: npm run test:gate:release
+      - name: Upload Node test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-node-test-failures
+          path: artifacts/test-diagnostics/node/**/failures.md
 
       - name: Verify content package release
         run: npm run check:content-package-release

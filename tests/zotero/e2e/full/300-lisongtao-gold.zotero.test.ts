@@ -1160,7 +1160,6 @@ describe("Synthesis E2E gold library", function () {
           limit: 8,
         };
         const previousBackendsConfig = getPref("backendsConfigJson");
-        const previousSkillDir = getPref("skillDir");
         const configuredBackends = await loadBackendsRegistry();
         const workflowDir = readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR");
         const acpFixturePath = PathUtils.join(
@@ -1216,10 +1215,6 @@ describe("Synthesis E2E gold library", function () {
           assert.isTrue(
             skillBundle.ok,
             skillBundle.ok ? undefined : skillBundle.error,
-          );
-          setPref(
-            "skillDir",
-            PathUtils.join(PathUtils.parent(workflowDir), "skills_builtin"),
           );
           setPref(
             "backendsConfigJson",
@@ -1511,7 +1506,6 @@ describe("Synthesis E2E gold library", function () {
               try {
                 restoreHostBridgeSynthesisResolver?.();
               } finally {
-                setPref("skillDir", previousSkillDir);
                 if (previousBackendsConfig == null)
                   clearPref("backendsConfigJson");
                 else setPref("backendsConfigJson", previousBackendsConfig);
