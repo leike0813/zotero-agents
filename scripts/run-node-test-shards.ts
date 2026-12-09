@@ -48,6 +48,7 @@ type ShardId =
   | "tooling-runtime"
   | "tooling-content-release"
   | "tooling-deep-reading"
+  | "ui-webgl"
   | "ui"
   | "workflow-engine"
   | "workflow-host"
@@ -97,6 +98,8 @@ type ShardRunResult = {
 
 const PROJECT_ROOT = process.cwd();
 const TEST_SETUP_FILE = "tests/setup/zotero-mock.ts";
+const WEBGL_UI_TEST =
+  "tests/ui/157-literature-deep-reading-detr-visual.test.ts";
 const priorDurations = new Map<string, number>();
 for (const root of ["npm-test", "node"]) {
   try {
@@ -321,11 +324,19 @@ const SHARDS: ShardDefinition[] = [
       ),
   },
   {
+    id: "ui-webgl",
+    domain: "ui",
+    label: "WebGL UI lifecycle",
+    select: (filePath) => filePath === WEBGL_UI_TEST,
+  },
+  {
     id: "ui",
     domain: "ui",
     label: "UI tests",
     select: (filePath) =>
-      filePath.startsWith("tests/ui/") && filePath.endsWith(".test.ts"),
+      filePath.startsWith("tests/ui/") &&
+      filePath.endsWith(".test.ts") &&
+      filePath !== WEBGL_UI_TEST,
   },
   {
     id: "shared",
