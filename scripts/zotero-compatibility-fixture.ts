@@ -996,6 +996,7 @@ function installedVersionPath(
       "Zotero.app",
       "Contents",
       "Resources",
+      "app",
       "application.ini",
     );
   }

@@ -1894,39 +1894,48 @@ describe("Zotero compatibility fixture contracts", function () {
       await second.release();
     });
 
-    it("launches from a run-local host copy without mutating the cache baseline", async function () {
-      const manifest = await loadCompatibilityManifest(MATRIX_PATH);
-      const target = resolveCompatibilityTarget(manifest, "zotero-7-linux-x64");
-      const installRoot = path.join(tempRoot, "host-cache");
-      const binaryPath = path.join(installRoot, target.expectedBinary);
-      const versionPath = path.join(
-        path.dirname(binaryPath),
-        "app",
-        "application.ini",
-      );
-      await fs.mkdir(path.dirname(versionPath), { recursive: true });
-      await fs.writeFile(binaryPath, "host-binary", { mode: 0o755 });
-      await fs.writeFile(versionPath, "[App]\nVersion=7.0.32\n", "utf8");
-      const runRoot = path.join(tempRoot, "run");
-      await fs.mkdir(runRoot);
+    for (const [targetId, appDir] of [
+      ["zotero-7-linux-x64", "Zotero_linux-x86_64/app"],
+      ["zotero-10-macos-arm64", "Zotero.app/Contents/Resources/app"],
+    ]) {
+      it(`reads ${targetId} version from a run-local host copy`, async function () {
+        const manifest = await loadCompatibilityManifest(MATRIX_PATH);
+        const target = resolveCompatibilityTarget(manifest, targetId);
+        const installRoot = path.join(tempRoot, "host-cache");
+        const binaryPath = path.join(installRoot, target.expectedBinary);
+        const versionPath = path.join(installRoot, appDir, "application.ini");
+        await fs.mkdir(path.dirname(versionPath), { recursive: true });
+        await fs.mkdir(path.dirname(binaryPath), { recursive: true });
+        await fs.writeFile(binaryPath, "host-binary", { mode: 0o755 });
+        await fs.writeFile(
+          versionPath,
+          `[App]\nVersion=${target.version}\n`,
+          "utf8",
+        );
+        const runRoot = path.join(tempRoot, "run");
+        await fs.mkdir(runRoot);
 
-      const materialized = await materializeZoteroHostForRun(
-        {
-          target,
-          archivePath: path.join(tempRoot, "archive"),
-          archiveCacheHit: true,
-          installRoot,
-          binaryPath,
-          effectiveUrl: target.downloadUrl,
-        },
-        runRoot,
-      );
-      await fs.writeFile(materialized.binaryPath, "updated-host", "utf8");
+        const materialized = await materializeZoteroHostForRun(
+          {
+            target,
+            archivePath: path.join(tempRoot, "archive"),
+            archiveCacheHit: true,
+            installRoot,
+            binaryPath,
+            effectiveUrl: target.downloadUrl,
+          },
+          runRoot,
+        );
+        await fs.writeFile(materialized.binaryPath, "updated-host", "utf8");
 
-      assert.strictEqual(materialized.observedVersion, "7.0.32");
-      assert.strictEqual(await fs.readFile(binaryPath, "utf8"), "host-binary");
-      assert.notStrictEqual(materialized.binaryPath, binaryPath);
-    });
+        assert.strictEqual(materialized.observedVersion, target.version);
+        assert.strictEqual(
+          await fs.readFile(binaryPath, "utf8"),
+          "host-binary",
+        );
+        assert.notStrictEqual(materialized.binaryPath, binaryPath);
+      });
+    }
 
     it("writes a failure receipt without requiring observed host facts", async function () {
       const layout = await createRunLayout(tempRoot, "launch-failure");
