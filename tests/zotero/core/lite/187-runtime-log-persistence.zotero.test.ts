@@ -12,8 +12,7 @@ import {
 } from "../../../../src/modules/runtimeLogManager";
 import {
   readRuntimeTextFile,
-  removeRuntimePath,
-  runtimePathExists,
+  reserveRuntimeTemporaryDirectory,
   writeRuntimeTextFile,
 } from "../../../../src/modules/runtimePersistence";
 
@@ -40,10 +39,14 @@ describe("runtime log persistence in Zotero", function () {
 
   it("hydrates, drains one writer, and atomically replaces a chunked JSON document", async function () {
     this.timeout(120000);
-    const logPath = getRuntimeLogPersistenceStateForTests().path;
-    const hadOriginal = await runtimePathExists(logPath);
-    const original = hadOriginal ? await readRuntimeTextFile(logPath) : "";
+    const fixture = await reserveRuntimeTemporaryDirectory({
+      category: "log-test",
+      relativePaths: [{ path: "logs.json" }],
+      policy: "native",
+    });
+    const logPath = PathUtils.join(fixture.path, "logs.json");
     let releaseFirst: (() => void) | undefined;
+    resetRuntimeLogHydrationForTests(logPath);
     try {
       await writeRuntimeTextFile(
         logPath,
@@ -78,7 +81,6 @@ describe("runtime log persistence in Zotero", function () {
           },
         }),
       );
-      resetRuntimeLogHydrationForTests();
       await initializeRuntimeLogsPersistence();
       assert.equal(listRuntimeLogs()[0]?.stage, "zotero-hydration");
       assert.deepEqual(
@@ -160,14 +162,10 @@ describe("runtime log persistence in Zotero", function () {
       assert.isFalse(getRuntimeLogPersistenceStateForTests().dirty);
     } finally {
       releaseFirst?.();
+      await flushRuntimeLogsPersistence();
       setRuntimeLogPersistenceWriterForTests(null);
-      if (hadOriginal) {
-        await writeRuntimeTextFile(logPath, original);
-      } else {
-        await removeRuntimePath(logPath);
-      }
       resetRuntimeLogHydrationForTests();
-      await initializeRuntimeLogsPersistence();
+      await fixture.cleanup();
     }
   });
 });
