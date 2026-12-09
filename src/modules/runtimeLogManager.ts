@@ -407,6 +407,7 @@ let filePersistenceFailureCount = 0;
 let entrySerializationCount = 0;
 let legacyMigrationRevision: number | null = null;
 let persistenceWriterForTests: RuntimeLogPersistenceWriter | null = null;
+let persistencePathForTests: string | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -871,6 +872,10 @@ function captureRuntimeLogPersistenceDocument() {
   };
 }
 
+function getRuntimeLogPath() {
+  return persistencePathForTests ?? getRuntimePersistencePaths().runtimeLogPath;
+}
+
 async function writeRuntimeLogPersistenceDocument(args: {
   path: string;
   fragments: Iterable<string>;
@@ -930,7 +935,7 @@ async function drainRuntimeLogPersistence() {
           : 0;
       try {
         await writeRuntimeLogPersistenceDocument({
-          path: getRuntimePersistencePaths().runtimeLogPath,
+          path: getRuntimeLogPath(),
           fragments: document.fragments,
         });
       } catch {
@@ -1153,9 +1158,7 @@ export async function initializeRuntimeLogsPersistence() {
   hydrationPromise = (async () => {
     let fileRaw = "";
     try {
-      fileRaw = await readRuntimeTextFile(
-        getRuntimePersistencePaths().runtimeLogPath,
-      );
+      fileRaw = await readRuntimeTextFile(getRuntimeLogPath());
     } catch {
       resetRuntimeLogMemory();
       filePersistenceFailureCount += 1;
@@ -1486,12 +1489,13 @@ export function getRuntimeLogPersistenceStateForTests() {
     flushCount: persistenceFlushCount,
     fileFailureCount: filePersistenceFailureCount,
     entrySerializationCount,
-    path: getRuntimePersistencePaths().runtimeLogPath,
+    path: getRuntimeLogPath(),
   };
 }
 
-export function resetRuntimeLogHydrationForTests() {
+export function resetRuntimeLogHydrationForTests(path?: string) {
   clearPersistTimers();
+  persistencePathForTests = path;
   hydrated = false;
   hydrationPromise = null;
   resetRuntimeLogMemory();
