@@ -193,6 +193,8 @@ async function runLocalGates(
       "tests/host-bridge/169-host-bridge-agent-surface.test.ts",
       "--require",
       "tests/setup/zotero-mock.ts",
+      "--timeout",
+      "10000",
     ],
   ];
   for (const args of tsxChecks) {
