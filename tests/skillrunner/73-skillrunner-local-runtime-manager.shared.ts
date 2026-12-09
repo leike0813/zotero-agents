@@ -359,13 +359,23 @@ function registerSkillRunnerDeployLifecycleSegmentOne() {
         }) as any,
     );
 
-    const result = await deployAndConfigureLocalSkillRunner({
-      version: DEFAULT_LOCAL_RUNTIME_VERSION,
-    });
+    const previousLocalAppData = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = "C:\\Users\\tester\\AppData\\Local";
+    try {
+      const result = await deployAndConfigureLocalSkillRunner({
+        version: DEFAULT_LOCAL_RUNTIME_VERSION,
+      });
 
-    assert.isTrue(result.ok, JSON.stringify(result));
-    assert.equal(result.stage, "deploy-complete");
-    assert.equal(commands[0], "preflight");
+      assert.isTrue(result.ok, JSON.stringify(result));
+      assert.equal(result.stage, "deploy-complete");
+      assert.equal(commands[0], "preflight");
+    } finally {
+      if (previousLocalAppData === undefined) {
+        delete process.env.LOCALAPPDATA;
+      } else {
+        process.env.LOCALAPPDATA = previousLocalAppData;
+      }
+    }
   });
 }
 
