@@ -1160,6 +1160,7 @@ describe("Synthesis E2E gold library", function () {
           limit: 8,
         };
         const previousBackendsConfig = getPref("backendsConfigJson");
+        const previousSkillDir = getPref("skillDir");
         const configuredBackends = await loadBackendsRegistry();
         const workflowDir = readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR");
         const acpFixturePath = PathUtils.join(
@@ -1217,6 +1218,10 @@ describe("Synthesis E2E gold library", function () {
             skillBundle.ok ? undefined : skillBundle.error,
           );
           setPref(
+            "skillDir",
+            PathUtils.join(PathUtils.parent(workflowDir), "skills_builtin"),
+          );
+          setPref(
             "backendsConfigJson",
             JSON.stringify(
               createBackendsPrefsDocument([
@@ -1238,7 +1243,20 @@ describe("Synthesis E2E gold library", function () {
           ) as
             | { raw?: { targetDirsBySkill?: Record<string, string[]> } }
             | undefined;
-          assert.isOk(injected, "ACP Chat must report injected Skill targets");
+          assert.isOk(
+            injected,
+            `ACP Chat must report injected Skill targets: ${JSON.stringify(
+              acpSnapshot.diagnostics
+                .filter((entry) =>
+                  entry.kind.startsWith("acp_chat_injected_skill"),
+                )
+                .map(({ kind, message, detail }) => ({
+                  kind,
+                  message,
+                  detail,
+                })),
+            )}`,
+          );
           const skillId = "zotero-bridge-cli";
           const skillDir = injected!.raw?.targetDirsBySkill?.[skillId]?.[0];
           assert.isNotEmpty(skillDir, "current ACP Chat Skill copy is missing");
@@ -1493,6 +1511,7 @@ describe("Synthesis E2E gold library", function () {
               try {
                 restoreHostBridgeSynthesisResolver?.();
               } finally {
+                setPref("skillDir", previousSkillDir);
                 if (previousBackendsConfig == null)
                   clearPref("backendsConfigJson");
                 else setPref("backendsConfigJson", previousBackendsConfig);

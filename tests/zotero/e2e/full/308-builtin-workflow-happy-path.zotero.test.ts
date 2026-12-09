@@ -172,6 +172,7 @@ async function importPrivateSource(
           channel: getPref("contentFeedChannel"),
           mirror: getPref("contentDevFeedMirrorUrl"),
           workflowDir: getPref("workflowDir"),
+          skillDir: getPref("skillDir"),
         };
         const priorRuns = new Set(
           listAcpSkillRuns().map((run) => run.requestId),
@@ -307,12 +308,19 @@ async function importPrivateSource(
                   readDiagnosticsEnv("ZOTERO_TEST_CONTENT_VERSION"),
                 );
               }
-              setPref(
-                "workflowDir",
-                live
-                  ? getDefaultWorkflowDir()
-                  : readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR"),
-              );
+              const workflowDir = live
+                ? getDefaultWorkflowDir()
+                : readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR");
+              setPref("workflowDir", workflowDir);
+              if (!live) {
+                setPref(
+                  "skillDir",
+                  PathUtils.join(
+                    PathUtils.parent(workflowDir),
+                    "skills_builtin",
+                  ),
+                );
+              }
               await rescanWorkflowRegistry();
               const workflows = getLoadedWorkflowEntries();
               const devContentRoot = readDiagnosticsEnv(
@@ -1410,6 +1418,7 @@ async function importPrivateSource(
               setPref("contentFeedChannel", original.channel);
               setPref("contentDevFeedMirrorUrl", original.mirror);
               setPref("workflowDir", original.workflowDir);
+              setPref("skillDir", original.skillDir);
               await resetDefaultSynthesisClientForTests();
               setDefaultSynthesisClientCompositionFactoryForTests(null);
               setDebugModeOverrideForTests();
