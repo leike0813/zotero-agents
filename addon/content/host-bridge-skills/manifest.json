@@ -1,57 +1,57 @@
 {
   "schema": "host-bridge.plugin-skill-bundle.v1",
   "cli": {
-    "version": "0.5.2-dev.7",
-    "buildFingerprint": "dc6ba403f7ed627427117a98242508225b9cedbc80980728a87260d4702ea354",
+    "version": "0.5.2",
+    "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
     "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
   },
   "surfaces": [
     {
       "id": "zotero-bridge-cli",
       "kind": "minimum-core",
-      "version": "0.5.4-dev.7"
+      "version": "0.5.3"
     },
     {
       "id": "zotero-library-agent",
       "kind": "generic-agent",
-      "version": "0.5.5-dev.7"
+      "version": "0.5.3"
     }
   ],
   "skills": [
     {
       "id": "zotero-bridge-cli",
       "mount": "skills/zotero-bridge-cli",
-      "runnerVersion": "0.5.4-dev.7"
+      "runnerVersion": "0.5.3"
     },
     {
       "id": "zotero-library-agent",
       "mount": "skills/zotero-library-agent",
-      "runnerVersion": "0.5.5-dev.7"
+      "runnerVersion": "0.5.3"
     },
     {
       "id": "zotero-library-query",
       "mount": "skills/zotero-library-query",
-      "runnerVersion": "0.5.5-dev.7"
+      "runnerVersion": "0.5.3"
     },
     {
       "id": "zotero-literature-acquisition",
       "mount": "skills/zotero-literature-acquisition",
-      "runnerVersion": "0.5.5-dev.7"
+      "runnerVersion": "0.5.3"
     },
     {
       "id": "zotero-literature-analysis",
       "mount": "skills/zotero-literature-analysis",
-      "runnerVersion": "0.5.5-dev.7"
+      "runnerVersion": "0.5.3"
     },
     {
       "id": "zotero-research-synthesis",
       "mount": "skills/zotero-research-synthesis",
-      "runnerVersion": "0.5.5-dev.7"
+      "runnerVersion": "0.5.3"
     },
     {
       "id": "zotero-library-curation",
       "mount": "skills/zotero-library-curation",
-      "runnerVersion": "0.5.5-dev.7"
+      "runnerVersion": "0.5.3"
     }
   ],
   "files": [
@@ -72,8 +72,8 @@
     },
     {
       "path": "zotero-bridge-cli/assets/runner.json",
-      "bytes": 702,
-      "sha256": "886becd6b2b7881158ca4d7f3da1c88038e0db8487eb977d88a17d31028c48d5"
+      "bytes": 696,
+      "sha256": "1d3629fa4364200d44a04d0d82104d5806426bb84c289b549447e9c11b2611fc"
     },
     {
       "path": "zotero-bridge-cli/references/command-catalog.md",
@@ -827,8 +827,8 @@
     },
     {
       "path": "zotero-library-agent/assets/runner.json",
-      "bytes": 778,
-      "sha256": "831f7deafd29eb38f06cc90b1770e33402677aca52464ddbaf002186ca1487d5"
+      "bytes": 772,
+      "sha256": "ffb5ad187641fb82761546cc8c236b9bd869609cbfe6e2bfc4d398432b62f2f0"
     },
     {
       "path": "zotero-library-agent/references/research-task-model.md",
@@ -852,8 +852,8 @@
     },
     {
       "path": "zotero-library-curation/assets/runner.json",
-      "bytes": 1111,
-      "sha256": "6392ca3fb2a9defa0a942b4d3ab1418d29ea4328de523a9ead17f0629adbe86f"
+      "bytes": 1105,
+      "sha256": "376b1072413c65f788a804d88de5dd4421718d40a6d97bdc0d396cc4534e3255"
     },
     {
       "path": "zotero-library-curation/references/playbook.md",
@@ -872,8 +872,8 @@
     },
     {
       "path": "zotero-library-query/assets/runner.json",
-      "bytes": 1109,
-      "sha256": "8743ecf6be97a2492f480a0fa84c4779e6777595bb883f16e45fc9160b48ac77"
+      "bytes": 1103,
+      "sha256": "3f9a5a7e5632b4d657b9d265192c7a98edb46dbccf05d8f65e21cece1fc20a08"
     },
     {
       "path": "zotero-library-query/references/playbook.md",
@@ -892,8 +892,8 @@
     },
     {
       "path": "zotero-literature-acquisition/assets/runner.json",
-      "bytes": 1116,
-      "sha256": "cbbc0df756df63801d71ebf6bf0b495335cc28c23face7d618124d9e3552f32f"
+      "bytes": 1110,
+      "sha256": "d0c72017da5eb13f82ee06d45da3938f15a9a93e21b3ea7869e61696fc10e929"
     },
     {
       "path": "zotero-literature-acquisition/references/playbook.md",
@@ -912,8 +912,8 @@
     },
     {
       "path": "zotero-literature-analysis/assets/runner.json",
-      "bytes": 1144,
-      "sha256": "1448bed37ddc7db33be6b95a95058c276858063f26434005bd89868fc0456afe"
+      "bytes": 1138,
+      "sha256": "f9ee0945c117aafa0887bdf7560465d8486f1313ae38fd5f6c0dcbfa4082045d"
     },
     {
       "path": "zotero-literature-analysis/references/playbook.md",
@@ -932,8 +932,8 @@
     },
     {
       "path": "zotero-research-synthesis/assets/runner.json",
-      "bytes": 1121,
-      "sha256": "5b31932cda5439a1777f3564ad90a50d2693b796235192f68a649942d686afdf"
+      "bytes": 1115,
+      "sha256": "936173f01dedaf931b7073039d99b784a33564615a767063e3bb18b62319ec31"
     },
     {
       "path": "zotero-research-synthesis/references/playbook.md",
@@ -946,5 +946,5 @@
       "sha256": "80856d3847f4bb62b41f0384394bc3cfc59691c8490b2b2a683aaa1b42ae4136"
     }
   ],
-  "aggregateSha256": "6ad2bd93e4821b34a3710ba519a21f0e82d70a89862fbf42dd184b4a12cbf778"
+  "aggregateSha256": "7b8b60608f6fa5d812c934d8a878c8584d873c614ebe41c939d13b31c81fd360"
 }

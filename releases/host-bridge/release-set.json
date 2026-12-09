@@ -1,126 +1,126 @@
 {
   "schema": "host-bridge.release-set.v4",
-  "channel": "dev",
-  "releaseSetId": "hbrs-4fb7e8be09468c75b489c8d8",
+  "channel": "stable",
+  "releaseSetId": "hbrs-4941ab678f4af83ec61ecda8",
   "status": "planned",
-  "payloadDigest": "sha256:4fb7e8be09468c75b489c8d84c466c60566ba8867dc818e99cdb8be3485ef1b2",
+  "payloadDigest": "sha256:4941ab678f4af83ec61ecda8dea7dc1310fa17abcad8b22a085127e6899d04c0",
   "source": {
     "repository": "leike0813/zotero-agents",
-    "commit": "60a6358a75c1d053156affc3a1bfafb23e95b382"
+    "commit": "d14d26c80905251ce13a79983fe47590e5e226ab"
   },
   "protocol": "host-bridge.v2",
   "cliSchema": "zotero-bridge.cli.v5",
   "cli": {
     "schema": "zotero-bridge-cli-release.v1",
-    "version": "0.5.2-dev.2",
-    "binariesVersion": "0.5.2-dev.2",
-    "buildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-    "binariesBuildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-    "commandCatalogChecksum": "68a4f3402f06cab508b261a737f48e422ab58cf066a27f35c053d9697c2f85cb",
-    "binaryAggregateSha256": "a8eeea3d5c603dca4c9b67aa492224da14c47384fed5834658f8abf1ceab8832",
+    "version": "0.5.2",
+    "binariesVersion": "0.5.2",
+    "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+    "binariesBuildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+    "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e",
+    "binaryAggregateSha256": "6d33f3b6b3cd6405f87275c73379a3c51b70c47ce7a47a23dffa5897da1ac82f",
     "binaries": [
       {
         "platform": "win32-x64",
         "binary": "zotero-bridge.exe",
-        "sha256": "6d5bab6ef9bb0ab6aaf77c751aa7dea001f7266cfe8668701ccfd90c15d641dd",
-        "bytes": 10452480
+        "sha256": "cdea5d902c2d233aa692f778914acd0403596ea3f74e4b6a3b7d9ae3560cca2c",
+        "bytes": 10511360
       },
       {
         "platform": "darwin-x64",
         "binary": "zotero-bridge",
-        "sha256": "558916651386b8ce8dd270517a5410f00fa5342c61a43b379ae42fc620c7be82",
-        "bytes": 10593628
+        "sha256": "3c741f93188becf2b5f7fa017ae7e2e323a1b0a8d4e307f6c1f64a95fb417cda",
+        "bytes": 10650932
       },
       {
         "platform": "darwin-arm64",
         "binary": "zotero-bridge",
-        "sha256": "6c08127881de6e0d9214a327b1afb942202947c35469fcf6e54ee4e4365ce148",
-        "bytes": 10020720
+        "sha256": "769306cde92cc5de2262c61082d090052be76916444e7b30d7afde97aa510d2e",
+        "bytes": 10070288
       },
       {
         "platform": "linux-x86",
         "binary": "zotero-bridge",
-        "sha256": "599a7c4a735bd1d5a009c99a55149fa87e5cf71ec091878e9440b7dc5dc6568e",
-        "bytes": 10446404
+        "sha256": "ed5e88c029040908b58ac1aa0c35bb8ea81d02c66a378dc1155a2cc52ce99b7b",
+        "bytes": 10497820
       },
       {
         "platform": "linux-x64",
         "binary": "zotero-bridge",
-        "sha256": "3f3d2101a90135a7b5dfa1c7a18747160598cc20788905a7237ca290c20cdc96",
-        "bytes": 10118416
+        "sha256": "2ef042e18d4a14ad03d7cc9b14ec3c3bac37183c01ba96b1471f09766e0ab121",
+        "bytes": 10173544
       },
       {
         "platform": "linux-arm",
         "binary": "zotero-bridge",
-        "sha256": "5728dca5826e291c1bff9f4bc3bf03f931033c3beea969b32c9707300ac9933e",
-        "bytes": 8572788
+        "sha256": "dc54e3108cc2cc18b5d5a0101dc9db1b2a10961e518edfd028d9ee7ff8616ff6",
+        "bytes": 8617740
       },
       {
         "platform": "linux-arm64",
         "binary": "zotero-bridge",
-        "sha256": "cb3bcf1e23a5a1d5ae306e89ade80d6aa01be1a164677a800e7418cdc69dd079",
-        "bytes": 9106424
+        "sha256": "b15c342a0b1ba05762fc7a7cd664fd9add2b20f5c4780bc16ff2fadd12c59c47",
+        "bytes": 9154376
       }
     ],
     "identity": {
       "schema": "host-bridge.surface-identity.v6",
       "protocol": "host-bridge.v2",
       "cliSchema": "zotero-bridge.cli.v5",
-      "version": "0.5.2-dev.2",
-      "buildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-      "commandCatalogChecksum": "68a4f3402f06cab508b261a737f48e422ab58cf066a27f35c053d9697c2f85cb"
+      "version": "0.5.2",
+      "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+      "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
     },
     "prebuild": {
       "verified": true,
       "branch": "host-bridge-cli-prebuilds",
-      "buildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-      "binaryAggregateSha256": "a8eeea3d5c603dca4c9b67aa492224da14c47384fed5834658f8abf1ceab8832"
+      "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+      "binaryAggregateSha256": "6d33f3b6b3cd6405f87275c73379a3c51b70c47ce7a47a23dffa5897da1ac82f"
     }
   },
   "surfaces": {
     "cliBundle": {
-      "version": "0.5.4-dev.2",
-      "contentDigest": "4d7b1c1669f387a76713f14ac28686f845238b397f6b6a84057304c630294c05",
+      "version": "0.5.3",
+      "contentDigest": "da2974300c61bf2321b40f7a6f56321b06895e18955b63d1741fffbf02c2ee36",
       "repository": "leike0813/zotero-agents",
-      "mutableRef": "host-bridge/zotero-bridge-cli-bundle-dev",
-      "immutableTag": "host-bridge/hbrs-4fb7e8be09468c75b489c8d8",
+      "mutableRef": "host-bridge/zotero-bridge-cli-bundle",
+      "immutableTag": "host-bridge/hbrs-4941ab678f4af83ec61ecda8",
       "cliIdentity": {
         "schema": "host-bridge.surface-identity.v6",
         "protocol": "host-bridge.v2",
         "cliSchema": "zotero-bridge.cli.v5",
-        "version": "0.5.2-dev.2",
-        "buildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-        "commandCatalogChecksum": "68a4f3402f06cab508b261a737f48e422ab58cf066a27f35c053d9697c2f85cb"
+        "version": "0.5.2",
+        "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+        "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
       }
     },
     "libraryAgent": {
-      "version": "0.5.5-dev.2",
-      "contentDigest": "da99fad0ee0385b2de0f223a8d0aab5001b4045efbd654950617bcf0f4cb6988",
+      "version": "0.5.3",
+      "contentDigest": "b6db48e41ea693eec610b82e88676f7c0ce3e73aa5c87762b908463c7f154bee",
       "repository": "leike0813/zotero-library-agent-bundle",
-      "mutableRef": "dev",
-      "immutableTag": "host-bridge/hbrs-4fb7e8be09468c75b489c8d8",
+      "mutableRef": "main",
+      "immutableTag": "host-bridge/hbrs-4941ab678f4af83ec61ecda8",
       "cliIdentity": {
         "schema": "host-bridge.surface-identity.v6",
         "protocol": "host-bridge.v2",
         "cliSchema": "zotero-bridge.cli.v5",
-        "version": "0.5.2-dev.2",
-        "buildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-        "commandCatalogChecksum": "68a4f3402f06cab508b261a737f48e422ab58cf066a27f35c053d9697c2f85cb"
+        "version": "0.5.2",
+        "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+        "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
       }
     },
     "librarianProfile": {
-      "version": "0.5.5-dev.2",
-      "contentDigest": "578d69c592510a4be6302b73387db73c831e6a10ef37716873ddfcc3bd8373a0",
+      "version": "0.5.3",
+      "contentDigest": "09823439e877a8c77f9de53a26793ec711c75f03729a54609fa35b64b03108b1",
       "repository": "leike0813/zotero-librarian-profile",
-      "mutableRef": "dev",
-      "immutableTag": "host-bridge/hbrs-4fb7e8be09468c75b489c8d8",
+      "mutableRef": "main",
+      "immutableTag": "host-bridge/hbrs-4941ab678f4af83ec61ecda8",
       "cliIdentity": {
         "schema": "host-bridge.surface-identity.v6",
         "protocol": "host-bridge.v2",
         "cliSchema": "zotero-bridge.cli.v5",
-        "version": "0.5.2-dev.2",
-        "buildFingerprint": "5f84a11dbcd1bb803aa294f816da53a24167f44ecce0feba01963b4b6b9a41c8",
-        "commandCatalogChecksum": "68a4f3402f06cab508b261a737f48e422ab58cf066a27f35c053d9697c2f85cb"
+        "version": "0.5.2",
+        "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+        "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
       }
     }
   }
