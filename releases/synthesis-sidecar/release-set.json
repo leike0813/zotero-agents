@@ -1,96 +1,96 @@
 {
   "schema": "synthesis-sidecar-runtime-release-set.v2",
-  "releaseSetId": "ssrs-33dc9b504b92455e4e66",
-  "sourceCommit": "d14d26c80905251ce13a79983fe47590e5e226ab",
-  "releasePipelineRevision": "54f1e942f87f722f1152cacce9ba57baae277a339108df00b4088b099dc15e33",
+  "releaseSetId": "ssrs-3fa1ac9d44cfe5e7c358",
+  "sourceCommit": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+  "releasePipelineRevision": "38bfe871b51e980698d462b7d17d6fc3f735e3a7f9450810d0330abbe9720fd9",
   "prebuild": {
     "schema": "synthesis-sidecar-runtime-prebuild-result.v4",
     "repository": "leike0813/zotero-agents",
     "workflow": "prebuild-synthesis-sidecar-runtime.yml",
-    "runId": 48316896739,
-    "requestId": "ssdp-c4aa1ee1-3bc5-455b-8439-432ff8461c1c",
-    "sourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
+    "runId": 48328478685,
+    "requestId": "ssdp-2521ef5e-ba98-4d72-94ad-808f99da07d5",
+    "sourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
     "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
     "buildFingerprint": "61981362b644aa5af54a233c17b00c92530574d3fbefd1a9e91ea7611760671d",
     "prebuildPipelineRevision": "05ad1895e291cf1f4c757b63d62b2e42d0c5df6cb89880da0a26741bb0866f50",
-    "aggregate": "ed5e3d07eb40bc909ebf921619434d37b15aa24cefd5bcde050ed9a27f3cb71c",
+    "aggregate": "40164fc96c37667c67bb61d17d75e760fda382ade6ddb7bf5deb81e83c3178e7",
     "prebuildBranch": "synthesis-sidecar-runtime-prebuilds",
-    "prebuildCommit": "99867d986da408f466743e1bd947e6cd2cee6b09",
-    "setPath": "sets/ed5e3d07eb40bc909ebf921619434d37b15aa24cefd5bcde050ed9a27f3cb71c",
+    "prebuildCommit": "ce56291b5ae9328d5ae24c1d9ada4188ab6e69a0",
+    "setPath": "sets/40164fc96c37667c67bb61d17d75e760fda382ade6ddb7bf5deb81e83c3178e7",
     "targets": {
       "win32-x64": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "0b6d29d9d6c85ef067b7badcea969d8155f818c00659ddcff47e0b1e7c6d0832",
-        "archiveBytes": 3827313,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "973707cbc27aeb3609fd258350066d3ce13265afe5516af0667460d4c22d478c",
+        "archiveBytes": 3827315,
         "smoke": {
           "status": "passed",
-          "runId": 48316896739
+          "runId": 48328478685
         }
       },
       "darwin-x64": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "cc7cd5e45fab059566096523f6cbf5ceb19ce97eac0385a4868182c2ba98c3ce",
-        "archiveBytes": 3882194,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "d1cc5708d4e94e70485d192a18692956345d6461929c07adb81c08d9bb039145",
+        "archiveBytes": 3882201,
         "smoke": {
           "status": "passed",
-          "runId": 48316896739
+          "runId": 48328478685
         }
       },
       "darwin-arm64": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "4aa492c833fd98838056575a25fd194324d5aa7e4229869ef3db5f412d685d4d",
-        "archiveBytes": 3548558,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "d43ac53a106ab815f2d79035e076972c23a56e420581a11e7eeaa4fc791700c3",
+        "archiveBytes": 3548552,
         "smoke": {
           "status": "passed",
-          "runId": 48316896739
+          "runId": 48328478685
         }
       },
       "linux-x86": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "33c28748898207f0a87167996383eab86e8dab4cfcd015fcdde6ea0822efb7a8",
-        "archiveBytes": 4395564,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "f7e22229c5b3ef91ae69b6d81eb426a11078a344246e868d9e91459fdac25620",
+        "archiveBytes": 4395563,
         "smoke": {
           "status": "not_applicable"
         }
       },
       "linux-x64": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "a0555db2124ed4dfb6a5390b206255891f2ce14512e37f1fa6e4d2f44ec14361",
-        "archiveBytes": 4231217,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "a185f08666a820ba9501ebc178c2fef7c9e4b228d1b60f8b72bde188341becbc",
+        "archiveBytes": 4231211,
         "smoke": {
           "status": "passed",
-          "runId": 48316896739
+          "runId": 48328478685
         }
       },
       "linux-arm": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "549231f7a5c50ae7131cf2a2e6e7035790d4ffc9b15c862ed83446fbbad6e6ed",
-        "archiveBytes": 4071506,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "e1f5afc5f8d9927015e0560894d3c771a284addc47b1d0a71df91b7ac32d67c0",
+        "archiveBytes": 4071505,
         "smoke": {
           "status": "not_applicable"
         }
       },
       "linux-arm64": {
         "mode": "built",
-        "artifactRunId": 48316896739,
-        "artifactSourceSha": "d14d26c80905251ce13a79983fe47590e5e226ab",
-        "archiveSha256": "4ff9df1545c9d4f29eecfb44033b1b3babd318f6b2e1a61ceccf50eb3c6c65a9",
-        "archiveBytes": 3928335,
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "fb8126cebea9727f676fa30600e0ec9a31558146cd8907c5ac928f182112f0c9",
+        "archiveBytes": 3928336,
         "smoke": {
           "status": "passed",
-          "runId": 48316896739
+          "runId": 48328478685
         }
       }
     }
