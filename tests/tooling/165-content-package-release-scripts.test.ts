@@ -1199,7 +1199,7 @@ describe("content package release scripts", function () {
     });
   });
 
-  it("verifies independent channel versions and published metadata without requiring the current HEAD", async function () {
+  it("verifies independent channel versions and falls back to the raw feed on HTTP 403", async function () {
     const versionFile = path.join(tempRoot, "content-package.version.json");
     await fs.writeFile(
       versionFile,
@@ -1222,10 +1222,18 @@ describe("content package release scripts", function () {
           url === entry.feed.packages[0].artifact.url ||
           url === `${entry.feed.packages[0].artifact.url}.sha256`,
       )!;
-      if (url.includes("api.github.com"))
+      if (url.includes("api.github.com")) {
+        if (built.feed.channel === "stable") {
+          return response("forbidden", 403);
+        }
         return response(githubContent(built.feed));
-      if (url.endsWith(".sha256"))
+      }
+      if (url.includes("raw.githubusercontent.com")) {
+        return response(built.feed);
+      }
+      if (url.endsWith(".sha256")) {
         return response(`${built.digest}  ${built.fileName}`);
+      }
       return response(built.bytes);
     }) as typeof fetch;
     await verifyContentPackageRelease({
