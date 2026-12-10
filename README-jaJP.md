@@ -10,310 +10,382 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub リリース" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Rust-Native_Sidecar_%26_CLI-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <a href="README-zhCN.md">简体中文</a> · <a href="README-zhTW.md">繁體中文</a> · <strong>日本語</strong> · <a href="README-frFR.md">Français</a> · <a href="README-de.md">Deutsch</a> · <a href="README-esES.md">Español</a> · <a href="README-ptBR.md">Português</a> · <a href="README-koKR.md">한국어</a> · <a href="README-itIT.md">Italiano</a> · <a href="README-ruRU.md">Русский</a> · <a href="https://leike0813.github.io/zotero-agents/">📖 ドキュメント</a> · <a href="https://github.com/leike0813/zotero-agents">GitHub</a> · <a href="https://gitee.com/leike0813/zotero-agents">Gitee</a>
+  <a href="README.md">English</a> ·
+  <a href="README-zhCN.md">简体中文</a> ·
+  <a href="README-zhTW.md">繁體中文</a> ·
+  <strong>日本語</strong> ·
+  <a href="README-frFR.md">Français</a> ·
+  <a href="README-de.md">Deutsch</a> ·
+  <a href="README-esES.md">Español</a> ·
+  <a href="README-ptBR.md">Português</a> ·
+  <a href="README-koKR.md">한국어</a> ·
+  <a href="README-itIT.md">Italiano</a> ·
+  <a href="README-ruRU.md">Русский</a> ·
+  <a href="https://leike0813.github.io/zotero-agents/">ドキュメント</a> ·
+  <a href="https://github.com/leike0813/zotero-agents">GitHub</a> ·
+  <a href="https://gitee.com/leike0813/zotero-agents">Gitee</a>
 </p>
 
-> **リポジトリ履歴:** Zotero Agents は以前 **Zotero Skills** という名称でした。旧リポジトリは履歴リリースと移行記録のため https://github.com/leike0813/Zotero-Skills に残しています。
+> **リポジトリ履歴:** Zotero Agents は以前 **Zotero Skills** という名称でした。旧リポジトリは履歴リリースと移行記録のため https://github.com/leike0813/Zotero-Skills に残っています。
 
 ---
 
 <p align="center">
-  <strong>あなたの Zotero 文献ライブラリが、AI Agent によって駆動されます。</strong><br/>
-  <sub>文献の検索、分析、管理、統合、執筆準備を、審査可能で追跡可能かつ再利用可能な研究知識として蓄積します。</sub>
+  <strong>AI Agent が動かす、あなたの Zotero ライブラリ。</strong><br/>
+  <sub>文献の検索、読解、整理、統合、執筆準備を、監査可能で再利用可能な研究知識に変えます。</sub>
 </p>
 
 <p align="center">
   <a href="https://leike0813.github.io/zotero-agents/getting-started">
-    <img src="https://img.shields.io/badge/🚀_快速开始-3_步上手-2ea44f?style=for-the-badge" alt="快速开始" />
+    <img src="https://img.shields.io/badge/クイックスタート-4_ステップ-2ea44f?style=for-the-badge" alt="クイックスタート" />
   </a>
   &nbsp;
   <a href="https://github.com/leike0813/zotero-agents/releases">
-    <img src="https://img.shields.io/badge/⬇_下载安装-最新_Release-0366d6?style=for-the-badge" alt="下载" />
+    <img src="https://img.shields.io/badge/ダウンロード-最新_リリース-0366d6?style=for-the-badge" alt="ダウンロード" />
   </a>
 </p>
 
 ---
 
-Zotero Agents は、Zotero 文献ライブラリのための**オールインワン Agent ワークベンチ**です。一問一答型のチャットアシスタントではなく、AI Agent があなたの文献ライブラリ内で直接作業し、論文を「読んだら忘れる PDF」から**探索可能、審査可能、蓄積可能な研究知識ネットワーク**へと変換します。
+Zotero Agents は AI Agent を Zotero に直接組み込み、エンドツーエンドの研究ワークベンチにします。論文はもはや孤立した PDF ではありません。精読のたびに、引用の突き合わせ、タグの判断、トピックのレビューが、構造化され検査可能なエビデンスとしてライブラリ内に蓄積されていきます。
 
-**文献は Agent に任せ、あなたは意思決定だけ行えばよい。** 文献分析 — AI が要約、参考文献、引用意見を自動抽出し、1回の実行で3つの構造化ノートを作成。文献検索と取り込み — Agent がウェブ検索で候補を絞り込み、あなたの確認を経て1件ずつライブラリに登録。タグ正規化 — あなたが定義した統制語彙に基づいてタグを自動整理・推測。深読 — あなたの文献ライブラリの知識を重ね合わせた、美しい HTML の精読ドキュメントを生成。トピック統合 — ある研究方向をめぐる基礎文献、最先端の研究、重要な論点、方法論的分岐を整理し、再利用可能な綜説レポートを作成。
+研究上の判断はあなたが握ったまま、面倒な作業は Agent が引き受けます。**文献分析**を実行すれば、構造化ダイジェスト、参考文献表、引用分析、論文スコアを 1 回のパスで生成します。**文献検索取り込み**では、候補論文の発見・絞り込み・追加をあなたの承認後に進めます。タグを正規化し、ライブラリのルールに照らして書誌メタデータを修復します。**文献の深読み**を開けばインタラクティブな HTML 精読ビューが得られ、**トピックプランナー**と**トピック総説**で基礎研究、競合する手法、未解決のギャップを構造化レポートとプレゼンテーションスライドにまとめられます。
 
-背景には3つの連携するサブシステムがあります。**プラガブルワークフローエンジン**（すべてのビジネスロジックは独立したパッケージとして公開・インストールされ、プラグイン自体は完全に分離）、**Synthesis Workbench**（引用グラフ、概念ナレッジベース、トピックマップ — 個別の分析を長期的な知識層に集約）、そして **Host Bridge**（CLI + MCP により、外部エージェントがあなたの Zotero ライブラリを読み書きし、研究タスクをバックグラウンドで持続実行される自動化パイプラインに委譲）。
-
----
+4 つのサブシステムがこのプラグインを支えています:
 
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
-| **プラガブルワークフロー** | **アシスタントサイドバー** | **Synthesis Workbench** | **Host Bridge** |
-| 論文解析、深読、タグ正規化、トピック統合 — 拡張可能なワークフローとして整理 | ACP 経由でエージェントに接続し、文献・項目・ライブラリについて対話的に協業 | 引用ネットワーク、概念、タグ、トピック統合を管理し、知識層を継続的に構築 | CLI + MCP により、外部エージェントが Zotero コンテキストの読み取りと分析結果の書き込みを行う |
+| **プラガブルワークフロー** | **Assistant サイドバーとワークスペース** | **Synthesis Workbench** | **Host Bridge エコシステム** |
+| プラグインシェルから独立してインストールされる疎結合なワークフローパッケージ。ACP、Skill-Runner、HTTP、ローカルステップに対応 | ACP 経由でライブなライブラリコンテキストを相手に Agent とチャットし、スキル実行を監視し、グループ化されたモデルを切り替え、書き込み操作を承認 | 引用グラフ、正規参考文献、概念、タグ、トピックレポート/スライド、任意のベクトル検索を担う Rust ベースのネイティブ Sidecar | `zotero-bridge` CLI、MCP Server、同梱の Library Agent スキル、外部自動化向け Hermes Librarian プロファイル |
 
 ---
 
 ## クイックナビゲーション
 
-| あなたは…                           | ここからどうぞ                                                     |
-| ------------------------------- | ------------------------------------------------------------- |
-| 🔰 新規ユーザーで、できることを知りたい       | → [3ステップクイックスタート](#3ステップクイックスタート)                                  |
-| 📄 論文を素早く処理したい（要約、解説） | → [コアワークフロー](#コアワークフロー)                                      |
-| 📊 文献レビューに取り組んでいて、体系的な知識が必要 | → [文献統合ワークベンチ](#文献統合ワークベンチ)                              |
-| 💬 AI と文献について対話したい         | → [AI インタラクションパネル](#ai-インタラクションパネル)                                  |
-| 💰 AI コストとエンジン選択に関心がある       | → [AI エンジンとコスト](#ai-エンジンとコスト)                               |
-| 🔌 外部統合でエージェントにライブラリを読み取らせたい  | → [Host Bridge と MCP](#host-bridge--mcp-server)               |
-| 🛠 拡張や貢献を考え中の開発者         | → [アーキテクチャ概要](#アーキテクチャ概要) · [開発者ドキュメント](#開発者ドキュメント)              |
-| 📚 完全なマニュアルが必要             | → [ドキュメントサイト](https://leike0813.github.io/zotero-agents/)     |
+| 目的 | ここから始める |
+| --- | --- |
+| インストールして最初のワークフローを実行したい | → [4 ステップクイックスタート](#4-ステップクイックスタート) |
+| 論文を処理したい（ダイジェスト、スコア、翻訳、深読み） | → [コアワークフロー](#コアワークフロー) · [公式ワークフロー完全カタログ](#公式ワークフロー完全カタログ) |
+| 引用グラフ、概念、ベクトル検索、トピックレビューを構築したい | → [Synthesis Workbench](#synthesis-workbench) |
+| Zotero 内で Agent とライブラリについてチャットしたい | → [Assistant ワークスペースとサイドバー](#assistant-ワークスペースとサイドバー) |
+| 外部 Agent（CLI、MCP、Library Agent、Hermes）を接続したい | → [Host Bridge、MCP と外部 Agent](#host-bridgemcp-と外部-agent) |
+| Agent エンジンと Token コストを比較したい | → [AI エンジンとコスト](#ai-エンジンとコスト) |
+| アーキテクチャを理解したい、または貢献したい | → [アーキテクチャ概要](#アーキテクチャ概要) · [開発者ドキュメント](#開発者ドキュメント) |
+| 完全なユーザーマニュアル（9 言語）を読みたい | → [ドキュメントサイト](https://leike0813.github.io/zotero-agents/) |
 
 ---
 
-## インストールと設定
+## インストールとシステム要件
 
 ### システム要件
 
-- [Zotero 10](https://www.zotero.org/download/)、[Zotero 9](https://www.zotero.org/download/)、または [Zotero 7](https://www.zotero.org/download/)（バージョン ≥ 7.0）
-- ACP バックエンドを使用する場合：対応する Agent CLI ツールがローカルにインストールされていること（`npx` による自動インストールも可）
-- Skill-Runner バックエンドを使用する場合：[Skill-Runner](https://github.com/leike0813/Skill-Runner) インスタンスがデプロイされていること
+- [Zotero 7、9、または 10](https://www.zotero.org/download/)（`≥ 7.0`）
+- **ACP バックエンド（推奨）**: ローカルにインストールされた任意の ACP 対応 Agent CLI、または `npx` 起動プリセット用の Node.js/npm
+- **Skill-Runner バックエンド（任意）**: 実行中の [Skill-Runner](https://github.com/leike0813/Skill-Runner) インスタンス（Docker 推奨）
+- **MinerU PDF 解析（任意）**: [MinerU](https://mineru.net) の API トークン（またはセルフホストの互換 HTTP エンドポイント）
 
-> **Zotero バージョンについて**：本プラグインは Zotero 7、9、10 をサポートします。Windows と Linux では代表バージョン 7.0.32、9.0.6、10.0.1 をテストしています。macOS 上の Zotero 10 は、現時点では非ブロッキングの正式 XPI スモークテストが証拠であり、過去のすべてのパッチ版を網羅するものではありません。
+> **Zotero バージョンのサポート:** 本番マニフェストは Zotero 7 から 10 を対象としています。自動実機ゲートでは、固定された代表リリース — **7.0.32**、**9.0.6**、**10.0.1** — を Windows x64 と Linux x64 で検証します。macOS Intel と Apple Silicon では、正式 XPI による Zotero 10 のスモークチェックを非ブロッキングのエビデンスとして実行します。代表バージョンのゲートは、過去のすべてのパッチリリースではなく、それらの正確なビルドを検証します。
 
 ### バックエンドの種類
 
-| バックエンドの種類 | おすすめ度 | 用途 | 設定方法 |
-|---------|--------|------|---------|
-| **ACP** | 🥇 第一選択 | Agent CLI（Codex、OpenCode、Claude Code、Gemini CLI、Qwen Code）に直接接続、設定不要 | Backend Manager でプリセットから追加 |
-| **Skill-Runner (Docker)** | 🥈 推奨 | 常駐サービス、Zotero の起動状態に依存せず、LAN 共有にも対応 | Docker compose up の後、Backend Manager で URL を入力 |
-| **Skill-Runner (ワンクリックデプロイ)** | 🥉 緊急用 | プラグインの起動に連動、Zotero を閉じると全タスクが終了 | 設定画面からワンクリック Deploy |
+| バックエンドの種類 | 推奨度 | ユースケース | セットアップ |
+| --- | --- | --- | --- |
+| **ACP** | 🥇 第一選択 | **38 個の組み込みプリセット**（OpenCode、Codex、Claude Code、Gemini CLI、Hermes、Qwen Code、Copilot、Kilo、Cursor など）を介してローカル Agent CLI に直接接続。任意で `npx` 管理キャッシュと分離環境を利用可能 | バックエンドマネージャー → ACP → **プリセットからACPプロファイルを追加** |
+| **Skill-Runner (Docker)** | 🥈 推奨 | Zotero のライフサイクルから切り離された常駐バックグラウンドサービス。LAN 共有に対応 | Docker Compose でデプロイし、バックエンドマネージャーに Base URL を追加 |
+| **Skill-Runner (ローカルワンクリック)** | 🥉 フォールバック | Zotero とともに起動・停止し、Zotero を閉じると実行中のジョブも終了 | 設定でワンクリックデプロイ |
 
-> さらに、**Generic HTTP**（任意の HTTP API、例：MinerU サービスを呼び出す）と **Pass-Through**（ノートエクスポート/インポートなどのローカル操作のみ）の2種類の組み込みバックエンドがあり、特定のワークフローで自動的に使用されるため、通常は意識する必要はありません。
+> 最小限またはゼロのセットアップで使える組み込みバックエンドがほかに 2 種類あります。**Generic HTTP**（**MinerU** などの HTTP API ワークフローで使用され、`MinerU Official` プリセットを同梱）と **Pass-Through**（ノートのエクスポート/インポート、バンドル転送、タグ監査などの純粋なローカル操作）です。
 
 ---
 
-## 3ステップクイックスタート
+## 4 ステップクイックスタート
 
 ### 1️⃣ プラグインのインストール
 
-[Releases](https://github.com/leike0813/zotero-agents/releases) から `.xpi` ファイルをダウンロード → Zotero `ツール` → `アドオン` → ⚙️ → `ファイルからアドオンをインストール…` → Zotero を再起動。
+[Releases](https://github.com/leike0813/zotero-agents/releases) から `.xpi` ファイルをダウンロード → Zotero `ツール` → `アドオン` → ⚙️ → `ファイルからアドオンをインストール…` → Zotero を再起動します。
 
-### 2️⃣ AI バックエンドの設定
+### 2️⃣ 公式ワークフローパッケージのインストール
 
-> 🥇 **ACP を推奨** — ローカルに Codex / OpenCode / Claude Code などの ACP 対応 Agent ツールがあれば、設定なしで直接使用できます。
+プラグインはビジネスロジックをハードコードしない実行シェルとして提供されます。セットアップ直後に公式ワークフローパッケージをインストールしてください:
 
-**方法 A — ACP Agent に直接接続（推奨）**
+- Zotero の任意のアイテムを右クリック → `Zotero Agents` → **公式 Workflow パッケージをインストール**
+- または `Zotero → 設定 → Zotero Agents` からいつでもインストール/更新できます
 
-`ツール` → `Backend Manager` → ACP タブ → **Add from Preset** から Agent ツールを選択 → 保存。パラメータの入力は不要です。
+公式パッケージは 3 つのリリースチャンネル（`stable` / `beta` / `dev`）で独立して配布され、プラグインは起動時にパッケージ更新を自動的に確認します。
 
-**方法 B — Docker で Skill-Runner をデプロイ（常時バックグラウンドで動作させる場合）**
+### 3️⃣ バックエンドの設定
 
-マシンに [Skill-Runner を Docker デプロイ](https://leike0813.github.io/zotero-agents/backends/skill-runner#推荐docker-常驻部署)し、Backend Manager で SkillRunner インスタンスを追加して Base URL を入力します。
+**オプション A — ACP Agent を接続（推奨）**
 
-> 注：ローカルバックエンドのワンクリックデプロイは、Agent / Docker を全くインストールできないユーザー向けです。Zotero を閉じると全タスクが終了します。
+`ツール` → `バックエンドマネージャー` → **ACP** タブ → **プリセットからACPプロファイルを追加** → Agent を選択（例: OpenCode、Codex、Claude Code、Gemini CLI、Kilo Code）→ 必要に応じて `Use npx` または `Isolated environment` を切り替え → **保存**。
 
-### 3️⃣ 右クリックで実行
+**オプション B — PDF → Markdown 用に MinerU を設定（任意、推奨）**
 
-Zotero の文献一覧で**論文を右クリック**し、`Zotero Agents` → `文献分析` を選択します。数分で、ノートパネルに AI が生成した要約、参考文献リスト、引用分析が確認できます。
+[mineru.net](https://mineru.net) で登録して API トークンを取得 → `ツール` → `バックエンドマネージャー` → **Generic HTTP** タブ → **プリセットから Generic HTTP Profile を追加** → `MinerU Official` を選択 → トークンを貼り付け → **保存**。
 
-> 詳細な設定と使用方法は [ドキュメントサイト](https://leike0813.github.io/zotero-agents/) をご覧ください。
+**オプション C — Docker Skill-Runner（常駐バックグラウンド実行向け）**
+
+[Docker 常駐デプロイガイド](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment) に従ってデプロイし、バックエンドマネージャーの **SkillRunner** タブでインスタンスの Base URL を追加します。
+
+### 4️⃣ 右クリックで実行
+
+論文（またはその Markdown 添付ファイル）を右クリック → `Zotero Agents` → **文献分析**。実行が完了すると、アイテムの下に 4 つの構造化ノートが現れます: **要約**、**参考文献**、**引用分析**、**論文スコア**。
+
+> オンボーディングの完全なウォークスルー: [はじめにガイド](https://leike0813.github.io/zotero-agents/getting-started)。
 
 ---
 
 ## コアワークフロー
 
-日常的に使う機能です。論文を右クリックするだけで起動できます。
+日常的なワークフローは、Zotero のコンテキストメニューまたは Dashboard から起動します:
 
-| 機能 | 説明 | 起動方法 |
-|------|------|----------|
-| 📊 **文献分析** | AI が論文の要約を自動生成し、参考文献を抽出、引用分析レポートを出力します。タグ正規化を連続実行可能 | 論文を右クリック → `文献分析` |
-| 💬 **インタラクティブ文献解説** | 対話型のやりとりで論文を深く理解。AI の回答は検証ゲートを通過し、不確かな回答には明示的に警告が表示されるため、幻覚の心配はありません。対話記録は学習ノートとして生成可能 | 論文を右クリック → `文献解説` |
-| 📖 **深読** | 構造化された精読ビューを生成し、多段翻訳と概念解析に対応 | 論文を右クリック → `深読` |
-| 🌱 **タグ語彙の初期化** | AI と対話しながら研究分野の統制タグ語彙を作成。文献分析の前に初期化することをお勧めします | Dashboard → `Tag Bootstrapper` |
-| 🏷️ **タグ正規化** | 統制語彙に基づいてタグを自動整理し、AI が新タグを推測して審査待ちとなります | 項目を右クリック → `タグ正規化` |
-| 🔎 **文献検索と取り込み** | Agent が文献ライブラリの素早い拡充をサポート：検索、フィルタリング、確認後に直接取り込み | Dashboard → `文献検索と取り込み` |
-| 📋 **PDF 解析** | PDF を Markdown に変換（MinerU サービスを呼び出し） | PDF を右クリック → `MinerU` |
-| 📤 **ノートのエクスポート/インポート** | 要約やノートを Markdown として一括エクスポート、または外部ノートをインポート | 選択項目を右クリック → エクスポート/インポート |
+| ワークフロー | 機能 | トリガー |
+| --- | --- | --- |
+| **文献分析** ⭐ | **要約**、**参考文献**、**引用分析**、**論文スコア**のノートを生成し、タグ正規化へカスケード可能 | 論文 / `.md` を右クリック → `文献分析` |
+| **文献解説** | 原文エビデンス、インライン引用、明示的な不確実性フラグに裏付けられたマルチターンの論文 Q&A。リクエストに応じて学習ノートを保存 | 論文を右クリック → `文献解説` |
+| **文献の深読み** | セクション分析、概念、引用、任意のライブラリ補強を備えた、独立したインタラクティブ HTML 精読ドキュメントを生成 | 論文を右クリック → `文献の深読み` |
+| **文献翻訳** | 用語集の制御と品質ゲートを伴い、構造を保ちながら学術論文を翻訳 | 論文を右クリック → `文献翻訳` |
+| **文献メタデータ修正** | 識別子と学術検索エビデンスを用いて書誌メタデータを監査・修復 | アイテムを右クリック → `文献メタデータ修正` |
+| **文献検索取り込み** | 学術ソースを検索し、あなたのレビューで候補を絞り込み、承認された論文を Zotero に取り込む | Dashboard → `文献検索取り込み` |
+| **タグ初期化 / タグ正規化 / タグ監査** | 統制タグ語彙を構築し、アイテムごとにタグを推論・正規化し、ライブラリ全体のタグ準拠状況を監査 | Dashboard / アイテムを右クリック |
+| **トピックプランナー & トピック総説** | ライブラリのトピックを増分的に計画し、3 ステップの統合パイプライン（準備 → コア強化 → 最終化）を実行し、論文の変化に応じてトピックを更新 | Dashboard → `トピックプランナー` / `トピック総説の作成` または `トピック総説の更新` |
+| **原稿文献フレーミング & 研究バンドル** | Introduction / Related Work の LaTeX ドラフトを生成、またはレポート、出典、エビデンスをまとめたポータブルな研究パッケージをエクスポート | Dashboard → `原稿文献フレーミング` / `研究バンドルをエクスポート` |
+| **MinerU PDF 解析** | PDF 添付ファイルを構造化 Markdown と抽出画像に変換 | PDF を右クリック → `MinerU` |
+| **ノート & 文献バンドル転送** | 編集可能な Markdown ノートをエクスポート/インポート、または親アイテム、添付ファイル、ノート、ペイロードを ZIP 経由で Zotero インスタンス間で移動 | アイテムを右クリック / Workflow メニュー |
 
-> **💡 成果物ノートについて**：文献分析の成果物（要約、参考文献、引用分析）は Note 添付ファイルとして親項目に追加されます。ノートに表示される内容はバックエンドデータから**レンダリング**されたもので、ノートを直接編集してもバックエンドデータは変更されません。編集する場合は、「ノートをエクスポート」で書き出し → 修正 → 「ノートをインポート」で再取り込みしてください。
+> **生成ノートについて:** 文献分析のノートは、アイテムと一緒に保存された構造化ペイロードからレンダリングされます。ノートの HTML を直接編集しても基盤のペイロードは更新されません。両者を同期させるには **ノートのエクスポート** → Markdown を編集 → **ノートのインポート** を使用してください。
 
 <p align="center">
 <table>
 <tr>
-<td width="33%" align="center"><img src="assets/literature-analysis_digest.png" alt="要約ノート" width="100%" /><br/><sub>Digest — 文献要約</sub></td>
-<td width="33%" align="center"><img src="assets/literature-analysis_references.png" alt="参考文献ノート" width="100%" /><br/><sub>References — 参考文献</sub></td>
-<td width="33%" align="center"><img src="assets/literature-analysis_citation-analysis.png" alt="引用分析ノート" width="100%" /><br/><sub>Citation Analysis — 引用分析</sub></td>
+<td width="33%" align="center"><img src="assets/literature-analysis_digest.png" alt="要約ノート" width="100%" /><br/><sub>要約 — 論文要旨</sub></td>
+<td width="33%" align="center"><img src="assets/literature-analysis_references.png" alt="参考文献ノート" width="100%" /><br/><sub>参考文献 — 文献目録</sub></td>
+<td width="33%" align="center"><img src="assets/literature-analysis_citation-analysis.png" alt="引用分析ノート" width="100%" /><br/><sub>引用分析 — 引用インサイト</sub></td>
 </tr>
 </table>
 </p>
 
 ---
 
-## 推奨ワークフロー
+## 推奨研究フロー
 
-ゼロから文献レビューを執筆するまで、以下の順序で進めることをお勧めします。
+生の PDF から構造化されたレビューへ進むには、次のステップを順番に実行します:
 
-### 📋 ステップ1：タグ語彙の構築
+### 1. 統制語彙の定義
 
-文献分析を始める前に、まず **Tag Bootstrapper** で研究分野の統制タグ語彙を初期化することをお勧めします。これにより、以降の文献分析で各論文のタグが自動的に整理されます。
+後続の分析実行を一貫した分類体系に揃えるため、まず **タグ初期化** から始めます:
 
+```text
+Dashboard → タグ初期化 → Agent と対話しながら研究領域の統制タグ語彙を定義
 ```
-Dashboard → Tag Bootstrapper → AI と対話しながら研究分野のタグ体系を定義
-```
 
-### 📥 ステップ2：取り込みと分析
+### 2. 論文の取り込み、クレンジング、分析
 
-**Literature Analysis は Agent 駆動の文献管理の中核** — ライブラリに取り込んだ文献は、すべて一度は実行すべきです。
+**文献分析** は、下流のあらゆる統合機能に供給される構造化アーティファクトを構築します:
 
-```
-論文の PDF を入手
-  → PDF を右クリック → MinerU（Markdown に変換、最高品質）
+```text
+PDF を追加（または文献検索取り込みで一括発見）
+  → アイテムを右クリック → 文献メタデータ修正（任意のメタデータクレンジング）
+  → PDF を右クリック → MinerU（最高の抽出品質のため PDF → Markdown）
   → 論文を右クリック → 文献分析
-     └── AI が要約 + 参考文献 + 引用分析を自動生成
-     └── タグ正規化も同時に自動実行（デフォルト有効、維持を推奨）
+     ├── 要約 + 参考文献 + 引用分析 + 論文スコア
+     └── 有効時はタグ正規化が自動実行される
 ```
 
-> **💡 文献ライブラリの拡充**：関連文献を大量に素早く補充したい場合は、**Literature Search & Ingest** を使って、Agent に検索・フィルタリング・一括取り込みを任せましょう。
+### 3. 引用の解決と引用グラフの構築
 
-### 🔗 ステップ3：引用の重複排除とグラフ
+一連の論文を分析し終えたら:
 
-文献ライブラリがある程度の規模になり、すべて Analysis を実行した後：
-
-```
-Synthesis Workbench → Index ページを開く
-  → Advance Matching を実行（高度なマッチングアルゴリズムで引用文献の重複排除）
-  → Review ページで承認待ち項目を処理（不確かなマッチは手動確認が必要）
-  → ⚠️ 保留中の判断を「適用」するのを忘れずに！
-  → Graph ページを開く → 完全で正確な引用グラフが確認できます ✨
+```text
+Synthesis Workbench → インデックス
+  → Reference Sidecar を更新し、Advance Matching を実行（引用の重複排除）
+  → レビューを開いて不確実なマッチを承認または却下し、判断を適用
+  → グラフを開いて引用ネットワーク、PageRank、フロンティアスコアを確認
 ```
 
-> グラフの関係が正確であることは、各文献の重要度（PageRank、frontier score など）の計算に役立ち、以降のトピック統合の品質に直接影響します。
+### 4. トピックの計画と統合
 
-### 📊 ステップ4：トピック統合の作成
+分析済みコーパスをトピックに整理し、深い統合レポートを生成します:
 
-文献が十分に揃い、すべて Analysis と Advance Matching を完了したと思ったら：
-
-```
-Dashboard → Create Topic Synthesis → トピックシードを入力
-  → Agent が3段階パイプラインを自動実行（準備 → コア強化 → 最終化）
-  → Synthesis Workbench → Topics ページを開く
-  → 専門的で詳細、美しいトピックoverviewを閲覧 ✨
+```text
+Dashboard → トピックプランナー（任意: ライブラリを計画トピックとトピックグラフ関係にクラスタリング）
+  → Dashboard → トピック総説の作成（新しい論文が届いたらトピック総説の更新）
+  → Agent が 準備 → コア強化 → 最終化 を実行
+  → Synthesis Workbench → トピック → リーダー / Topic Slides
 ```
 
 <p align="center">
-  <img src="assets/topic-synthesis_overview.png" alt="トピック統合 — 概要ページ" width="640" />
+  <img src="assets/topic-synthesis_overview.png" alt="トピック総説 — 概要ページ" width="640" />
 </p>
 
-### ✍️ ステップ5：文献レビューの生成
+### 5. 研究成果の起草またはパッケージ化
 
-研究アイデアがあり、関連分野の研究動向を把握・要約したい場合：
-
-```
-文献を収集して取り込み → 文献分析を実行 → いくつかのトピックを作成
-  → Dashboard → Manuscript Literature Framing
-  → Agent と対話しながら論文の位置づけと文体を決定
-  → Introduction + Related Work の LaTeX 下書きを生成
-  → 成果物は Dashboard の成果物エリアからダウンロード
-  → LaTeX 原稿に直接組み込むか、エクスポートしてさらに加工
+```text
+分析済みの論文とトピックを選択
+  → Dashboard → 原稿文献フレーミング → LaTeX の Introduction と Related Work ドラフトを生成
+  → または 研究バンドルをエクスポート → レポート、メタデータ、原文エビデンスの自己完結バンドルをエクスポート
 ```
 
-### 💡 その他の活用例
+### その他のシナリオ
 
 <details>
-<summary><b>論文について質問がある場合は？インタラクティブな文献解説</b></summary>
+<summary><b>1 本の論文について深く問い続ける — 文献解説</b></summary>
 
-論文を右クリック → `文献解説` → Dashboard で AI と対話的に討論します。幻覚の心配は無用です — AI の回答は**検証ゲート**を通過する必要があり、不確かな回答には明示的に警告が表示されます。対話終了後、Q&A 記録を学習ノートとして生成し、Note 添付ファイルとして保存できます。
+論文を右クリック → `文献解説`。サイドバーにインタラクティブなセッションが開き、回答は原文エビデンスに基づいて構成され、不確かな点には明示的なフラグが付きます。終了時に、セッションを学習ノートとして保存するよう Agent に依頼できます。
 
 </details>
 
 <details>
-<summary><b>文献をコンテキストに AI と自由に会話</b></summary>
+<summary><b>ライブなライブラリコンテキストで自由にチャット — ACP Chat</b></summary>
 
-論文を選択 → サイドバーの ACP Chat を開く → バックエンドを選択 → 論文の内容について自由に会話。Host Bridge が自動的に文献コンテキストを提供し、モデル/モードの切り替えに対応しています。
-
-</details>
-
-<details>
-<summary><b>引用の系譜追跡とグラフ分析</b></summary>
-
-Synthesis Workbench → Graph ページを開く → 重要な論文を検索 → Radial レイアウトに切り替えてその論文を中心に展開 → 引用/被引用関係、PageRank、frontier score の各指標を確認。
+1 つ以上のアイテムを選択 → サイドバーの **ACP Chat** タブを開く → 設定済みの任意の ACP バックエンドとモデルを選択 → 選択したアイテム群またはより広いライブラリについて質問します。Host Bridge が構造化コンテキストを自動的に提供します。
 
 </details>
 
 <details>
-<summary><b>チームでのタグ運用</b></summary>
+<summary><b>論文とトピックをまたぐセマンティック & ハイブリッド検索 — ベクトル検索</b></summary>
 
-Tag Bootstrapper で語彙を初期化 → 論文をまとめて選択 → タグ正規化を実行 → AI が提案したタグは Staged 審査を経て語彙に追加 → 語彙は WebDAV 経由でチームメンバーに同期。
+`設定 → Zotero Agents` で埋め込みプロバイダーを設定（OpenAI 互換サービスやローカル Qwen3 モデルを含む 6 プロトコル、13 プリセット）→ `Synthesis Workbench → ベクトル検索` を開く → ベクトルインデックスを構築し、論文やトピックセクションをセマンティックに検索します。
+
+</details>
+
+<details>
+<summary><b>コレクションのキュレーションとタグ準拠の監査</b></summary>
+
+**コレクション収集** を使い、ライブラリの論文をコレクションの意味的スコープに照らして人手レビュー付きでマッチングします。**タグ監査** はいつでも実行でき、メタデータを変更せずにライブラリ全体の語彙準拠状況を検査します。
 
 </details>
 
 ---
 
-## 文献統合ワークベンチ
+## 公式ワークフロー完全カタログ
 
-ばらばらの論文を**探索可能な知識ネットワーク**に変換します。これが、本プラグインを他の Zotero AI ツールと根本的に分かつ特徴です。
+<details>
+<summary>公式ワークフロー 21 個 + Debug Probe を展開</summary>
 
-> コアワークフローは論文を**読む**ためのもの、文献統合ワークベンチは知識を**体系化**するためのものです。
+Skill-Runner 契約を使用するすべてのワークフローは、**ACP または Skill-Runner のどちらのバックエンドでも**実行できます — 送信前にワークフロー実行設定でバックエンド、モデル、モードを選択してください。
 
-ワークベンチは、Zotero 内の完全な Workspace タブで、8 つの Surface で構成されます。
+### 文献処理
 
-| Surface | 機能 |
-|---------|------|
-| **Home** | 文献ライブラリの概要ダッシュボード：ライブラリインサイトカード、同期状態パネル、審査項目サマリー、人気トピックへの入口 |
-| **Topics** | トピック管理（作成/更新/閲覧）、グラフ/グリッド/リストの3つのビューに対応 |
-| **Index** | 正規化参考文献インデックス：論文レジストリ + 引用バインディング + マージ/重複排除/リダイレクト |
-| **Review** | 審査センター：引用マッチング、概念、トピックグラフ関係の審査（承認/却下/一括操作） |
-| **Graph** | 引用グラフの可視化（Force-Directed/Radial/Component レイアウト）、トピックフィルタリングとメトリクス分析に対応 |
-| **Tags** | 統制タグ語彙の管理 + AI によるタグ提案の審査（Promote/Discard） |
-| **Concepts** | 概念ナレッジベース：概念/義項/エイリアス/関係の4層構造、トピックグラフやリーダーに重畳可能 |
-| **Reader** | トピック詳細リーダー：Overview / Taxonomy / Claims / Compare / Future Directions / Coverage / References / Report |
+| ワークフロー | バックエンド | 説明 |
+| --- | --- | --- |
+| **文献分析** ⭐ | `ACP / Skill-Runner` | 要約、参考文献、引用分析、論文スコアのノートを生成し、任意でタグ正規化へカスケード |
+| **文献解説** | `ACP / Skill-Runner` | エビデンス検証と学習ノート生成を備えたステートフルなマルチターン Q&A |
+| **文献の深読み** | `ACP / Skill-Runner` | 概念、引用、任意のライブラリ補強を備えた独立したインタラクティブ HTML 精読ドキュメントを生成 |
+| **文献翻訳** | `ACP / Skill-Runner` | 用語集管理と構造保持を備えた学術文献の翻訳 |
+| **文献メタデータ修正** | `ACP / Skill-Runner` | 識別子と学術検索エビデンスを用いた書誌メタデータの監査と修復 |
+| **文献検索取り込み** | `ACP / Skill-Runner` | 学術ソースを検索し、候補をレビューし、承認された論文を調査して Zotero に取り込む |
+| **MinerU** | `Generic HTTP` | PDF 添付ファイルを構造化 Markdown と画像アーティファクトに変換 |
 
-ワークベンチには **WebDAV 同期**機能が組み込まれており、タグ語彙、トピック統合、概念ナレッジベースなどの構造化データを WebDAV プロトコルでリモートに同期し、軽量なクロスデバイス同期とバックアップを実現します。
+### 統合と執筆
+
+| ワークフロー | バックエンド | 説明 |
+| --- | --- | --- |
+| **トピックプランナー** | `ACP / Skill-Runner` | ライブラリ文献を計画トピックとトピックグラフ関係に増分的に整理 |
+| **トピック総説の作成** | `ACP / Skill-Runner` | 3 ステップシーケンス（準備 → コア強化 → 最終化）で構造化トピック総説を作成 |
+| **トピック総説の更新** | `ACP / Skill-Runner` | 現在のスコープとライブラリの変化から既存のトピック総説を増分的に更新 |
+| **原稿文献フレーミング** | `ACP / Skill-Runner` | 選択したトピックとエビデンスから Introduction と Related Work の LaTeX ドラフトを対話的に生成 |
+| **研究バンドルのエクスポート** | `ACP / Skill-Runner` | トピックレポート、メタデータ、コアソース、分析ペイロードをポータブルな研究パッケージにまとめる |
+
+### キュレーションとユーティリティ
+
+| ワークフロー | バックエンド | 説明 |
+| --- | --- | --- |
+| **タグ初期化** | `ACP / Skill-Runner` | ライブラリのエビデンスから統制タグ語彙を対話的に作成 |
+| **タグ正規化** | `ACP / Skill-Runner` | 既存タグを統制語彙に照らして正規化し、レビュー用の新規タグを提案 |
+| **タグ監査** | `Pass-Through` | メタデータを変更せずにライブラリのタグを統制語彙と照合して監査 |
+| **コレクション収集** | `ACP / Skill-Runner` | コレクションの意味に合致するライブラリ論文を検索し、承認されたものをコレクションに追加 |
+| **ダイジェスト代表画像の追加** | `Pass-Through` | 分析済み文献から画像を選び、要約の代表図として添付 |
+| **ノートのエクスポート** | `Pass-Through` | 生成された Zotero 分析ノートを編集可能な外部 Markdown ファイルにエクスポート |
+| **ノートのインポート** | `Pass-Through` | 編集済みの外部分析ファイルをインポートし、生成された Zotero ノートを upsert |
+| **文献バンドルのエクスポート** | `Pass-Through` | 選択した親アイテム、コレクション、またはライブラリを子グラフとペイロードごと 1 つのポータブル ZIP にエクスポート |
+| **文献バンドルのインポート** | `Pass-Through` | 文献バンドル ZIP を検証し、アイテム、添付ファイル、ノートを対象ライブラリに調整して取り込む |
+
+### 診断
+
+| ワークフロー | バックエンド | 説明 |
+| --- | --- | --- |
+| **Debug Probe** | 複数 | シーケンスのハンドオフ、apply 契約、インタラクティブな選択、Host Queue、Host Bridge の接続性を検証する診断プローブ群 |
+
+</details>
+
+---
+
+## Synthesis Workbench
+
+コアワークフローは個々の論文の分析を助けますが、**Synthesis Workbench** はそれらの出力を永続的でクエリ可能な知識レイヤーに組織化します。
+
+内部的には、Synthesis は 7 つのプラットフォーム向けのユニバーサル XPI に直接バンドルされた**ネイティブ Rust Sidecar** 上で動作します。重い処理 — 参考文献スキャン、グラフ再構築、ベクトルインデックス作成、WebDAV 同期 — は Zotero の UI スレッド外で、明示的な進捗、キャンセル、再試行、リカバリ制御を備えた永続的な **Public Maintenance Operation** として実行されます。再起動後、保留中の作業は外部の副作用を盲目的に再生するのではなく、明示的な継続を待ちます。
+
+ワークベンチは完全な Workspace タブとして開き、**8 つのナビゲーションサーフェス**と **Topic Reader** を備えます:
+
+| サーフェス | 機能 |
+| --- | --- |
+| **ホーム** | ライブラリ概要: インサイトカード、同期とメンテナンスの状態、レビューサマリー、アクティブなトピック |
+| **トピック** | グラフ、グリッド、リストの各ビューでのトピック管理（作成 / 更新 / 閲覧 / 検索） |
+| **概念** | 4 層の概念ナレッジベース（概念 / 義項 / エイリアス / 関係）。トピックグラフとリーダーに重ねて表示可能 |
+| **グラフ** | 引用グラフの可視化（フォース / ラジアル / 連結成分レイアウト）。トピックフィルタ、中心性/フロンティア指標、スタンドアロン HTML エクスポート |
+| **インデックス** | 正規参考文献インデックス: 論文レジストリ、引用バインディング、グローバル検索、マージ/重複排除/リダイレクト |
+| **ベクトル検索** | 論文とトピックセクションをまたぐ任意のセマンティック & ハイブリッド検索。設定可能な埋め込み接続（ローカル Qwen3 モデルを含む 6 プロトコル、13 プリセット）に支えられる |
+| **タグ** | 統制タグ語彙の管理と AI タグ提案の承認（昇格 / 破棄） |
+| **レビュー** | 引用マッチ、概念提案、トピックグラフ関係の統合レビューキュー（承認 / 却下 / 一括適用） |
+
+任意のトピックを開くと **Topic Reader** に入り、8 つの構造化セクション（*概要*、*分類*、*主張*、*比較*、*将来方向*、*カバレッジ*、*参考文献*、*レポート*）、**Topic Slides** プレゼンテーションモード、Zotero 外で共有するための**スタンドアロン HTML / Slides エクスポート**を利用できます。
+
+ワークベンチには **WebDAV による永続バンドル同期** も組み込まれており、ライブの SQLite データベースを複製することなく、決定的な構造化アセット（タグ語彙、トピック総説、概念ナレッジベース、承認済みバインディング）をデバイス間で交換します。
 
 <table>
 <tr>
-<td width="50%"><img src="assets/home.png" alt="Synthesis ワークベンチホーム" width="100%" /></td>
+<td width="50%"><img src="assets/home.png" alt="Synthesis Workbench ホーム" width="100%" /></td>
 <td width="50%"><img src="assets/citation-graph.png" alt="引用グラフ" width="100%" /></td>
 </tr>
 </table>
 
 ---
 
-## AI インタラクションパネル
+## Assistant ワークスペースとサイドバー
 
-v0.5.0 では、完全な AI インタラクションサイドバーが追加され、3 つのインタラクションモードを提供します。
+Zotero から離れることなく、3 つの統合インタラクションモードで Agent と協働できます。**バックエンドごとのお気に入りを備えたグループ化・検索可能なモデルピッカー**、**サイレント実行モード**、折りたたみ可能なステータスヘッダー、構造化された書き込み権限の承認を備えています:
 
 <table>
 <tr>
-<td width="33%" align="center"><img src="assets/acp-chat.png" alt="ACP Chat" width="100%" /><br/><sub>💬 ACP Chat — 文献ライブラリをコンテキストとする継続的な対話</sub></td>
-<td width="33%" align="center"><img src="assets/acp-skills.png" alt="ACP Skills" width="100%" /><br/><sub>⚙️ ACP Skills — ACP プロトコルでローカルエージェントを接続しワークフローを実行</sub></td>
-<td width="33%" align="center"><img src="assets/skillrunner-tab.png" alt="SkillRunner" width="100%" /><br/><sub>🔧 SkillRunner — ホスト型の Skill-Runner サービスバックエンドと通信</sub></td>
+<td width="33%" align="center"><img src="assets/acp-chat.png" alt="ACP Chat" width="100%" /><br/><sub>💬 ACP Chat — ライブなライブラリコンテキストとの永続的な会話</sub></td>
+<td width="33%" align="center"><img src="assets/acp-skills.png" alt="ACP Skills" width="100%" /><br/><sub>⚙️ ACP Skills — トランスクリプトと承認を備えたエンドツーエンドのローカル Agent ワークフロー実行</sub></td>
+<td width="33%" align="center"><img src="assets/skillrunner-tab.png" alt="SkillRunner" width="100%" /><br/><sub>🔧 SkillRunner — ホストされた Skill-Runner 実行の監視と対話</sub></td>
 </tr>
 </table>
 
 ---
 
-## Host Bridge & MCP Server
+## Host Bridge、MCP と外部 Agent
 
-Zotero の起動時に、プラグインは自動的にローカルの Host Bridge サービスを実行します。外部 AI ツール（Codex、OpenCode など）が**あなたの Zotero 文献ライブラリに直接アクセス** — 論文の読み取り、項目の検索、タグの管理、さらにはワークフローのトリガーまで。
+Zotero の起動時、プラグインはローカルの **Host Bridge** サービスをホストします。これにより外部 Agent（Codex、OpenCode、Claude Code、Hermes、カスタムスクリプト、自動化ランナー）が、ライブラリの読み取り、Synthesis インデックスの照会、ワークフローのトリガーを安全に行えます。
 
 | 機能 | 説明 |
-|------|------|
-| 🔌 **ライブラリアクセス** | 外部エージェントが Zotero の項目、ノート、添付ファイル、タグ、コレクションを直接読み取り |
-| ⚡ **ワークフローのトリガー** | Bridge API 経由で AI ワークフローの実行をリモートトリガー |
-| 📊 **Synthesis 照会** | 引用グラフ、トピック、概念ナレッジベース、参考文献インデックスの照会 |
-| 🖥 **MCP ツール** | 組み込み MCP サーバーが ACP エージェントに構造化された Zotero 操作ツールを提供 |
-| 🔒 **セキュリティ** | トークン認証 + 書き込み操作の承認、データはローカルから外出しない |
+| --- | --- |
+| **ライブラリと全文へのアクセス** | アイテム、ノート、添付ファイル、タグ、コレクションの読み取り、字句検索、許可された全文取得 |
+| **ワークフローとキューの制御** | ネイティブ Host Queue を通じた Zotero ワークフローの発見、検証、トリガー、監視 |
+| **Synthesis クエリ** | 引用グラフ、正規参考文献、概念、トピック、タグ、字句/セマンティックエビデンスの照会 |
+| **MCP Server** | ACP および MCP クライアント向けに **100 個の公開ケイパビリティ**を構造化ツールとしてミラーする組み込み MCP Server |
+| **ネイティブ CLI（`zotero-bridge`）** | 7 プラットフォーム向けのビルド済み Rust バイナリとして提供される **146 個のサブコマンド**（`win32-x64`、`darwin-x64`、`darwin-arm64`、`linux-x86`、`linux-x64`、`linux-arm`、`linux-arm64`） |
+| **ローカルセキュリティ** | トークン認証 + Zotero 側の書き込み承認 + スコープ付きハンドル。ライブラリはローカルに留まります |
 
 ```mermaid
 graph TD
-    Agent([外部エージェント <br/> Claude Code / Codex / CLI / 外部サービス]) <-->|"zotero-bridge CLI / HTTP (Auth + Token)"| HB[Host Bridge <br/> localhost:port]
-    
+    Agent([外部 Agent <br/> Codex / Claude Code / OpenCode / Hermes / CLI]) <-->|"zotero-bridge CLI / HTTP / MCP (トークン + 承認)"| HB[Host Bridge <br/> localhost:port]
+
     subgraph Zotero [Zotero ホストプロセス]
-        HB --> API[文献ライブラリ API <br/> items / notes / attachments / tags]
-        HB --> Synth[Synthesis API <br/> citation graph / concepts / topics]
-        HB --> MCP[MCP プロトコル <br/> 40+ MCP ツール]
+        HB --> API[ライブラリ & キュー API <br/> アイテム / ノート / 添付ファイル / ワークフロー]
+        HB --> Synth[Synthesis ネイティブ Sidecar <br/> グラフ / 参考文献 / 概念 / トピック / 検索]
+        HB --> MCP[MCP Server <br/> 100 個の公開ケイパビリティをミラー]
     end
 
     style Agent fill:#f9f,stroke:#333,stroke-width:2px
@@ -321,42 +393,47 @@ graph TD
     style Zotero fill:#f5f5f5,stroke:#999,stroke-width:1px,stroke-dasharray: 5 5
 ```
 
-Host Bridge CLI (`zotero-bridge`) は 20+ のサブコマンドを提供し、Windows / macOS / Linux（ARM 含む）に対応しています。
+### エージェント向け三層サーフェス
+
+Host Bridge はレイヤー化されたスキルアーキテクチャを公開し、外部 Agent が望む自律性のレベルで正確に統合できるようにします:
+
+| レイヤー | サーフェス | 役割 |
+| --- | --- | --- |
+| **Minimum** | [`zotero-bridge-cli`](https://leike0813.github.io/zotero-agents/backends/host-bridge) | ネイティブ `zotero-bridge` CLI + オフラインの機械可読コマンド契約（`surface describe` / `surface search`） |
+| **Generic** | [`zotero-library-agent`](https://leike0813.github.io/zotero-agents/backends/zotero-library-agent) | XPI に同梱された 6 つのタスクスキル（`library-agent` コーディネーター + `query`、`acquisition`、`analysis`、`synthesis`、`curation`） |
+| **Hosted** | [`zotero-librarian`](https://leike0813.github.io/zotero-agents/backends/hermes-profiles) | ローカルキャッシュ/ジャーナル、実行監視、通知、定期メンテナンスを備えた常駐 Hermes プロファイル |
 
 ---
 
-## プラグブルワークフローエンジン
+## プラガブルワークフローエンジン
 
-プラグイン自体には具体的なビジネスロジックは含まれていません — すべての AI 機能は**外部ワークフローパッケージ**経由で取り込まれます。
+プラグイン自体は**汎用実行シェル**であり、すべてのドメインワークフローは外部パッケージとして提供されます:
 
-- 📦 **プラグアンドプレイ**：ワークフローパッケージをディレクトリに配置するだけで、再構築なしに即座に使用可能
-- 📝 **宣言的な定義**：`workflow.json` マニフェストと少数のフックスクリプトで「何を」を記述
-- 🔗 **シーケンスオーケストレーション**：複数の Skill を順次連結、handoff、ワークスペース分離、早期終了に対応
-- 🌐 **マルチバックエンドルーティング**：同じワークフローを Skill-Runner、ACP、HTTP など異なるバックエンドで実行可能
-- 🌍 **多言語対応**：ワークフローは i18n を内蔵、UI テキストは Zotero の言語設定に応じて自動切替
-- ✅ **宣言的な入力検証**：`validateSelection` — JS を書かずに入力条件を制約
+- **疎結合コンテンツパッケージ**: プラグインのリリースを待たずに、公式ワークフローを `stable`、`beta`、`dev` チャンネルでインストール・更新
+- **宣言的マニフェストとフック**: `workflow.json` と軽量 JS モジュールで、メタデータ、パラメータ、`validateSelection` ルール、`preflight`、`buildRequest`、`applyResult` フックを定義
+- **シーケンスオーケストレーション**: ファイルハンドオフ、ワークスペース分離、リカバリを備えた複数スキルの連鎖
+- **マルチバックエンドルーティング**: 同じ Skill-Runner 契約ワークフローを ACP または Skill-Runner で実行。Generic HTTP と Pass-Through ワークフローも併存
+- **11 言語ローカライズ**: 組み込み UI と公式ワークフローパッケージは `en-US`、`zh-CN`、`zh-TW`、`fr-FR`、`ja-JP`、`de`、`es-ES`、`pt-BR`、`ko-KR`、`it-IT`、`ru-RU` で提供
 
-> カスタムワークフロー開発の完全なガイドは[ドキュメントサイト](https://leike0813.github.io/zotero-agents/workflows/custom/)をご覧ください。
+> カスタムワークフローのガイド: [カスタム Workflow ドキュメント](https://leike0813.github.io/zotero-agents/workflows/custom/)。
 
 ---
 
 ## 組み込み Markdown リーダー
 
-プラグインには軽量な Markdown リーダーが組み込まれています。Zotero 内で**任意の `.md` 添付ファイルをダブルクリック**するだけで、内蔵リーダーで開き、外部アプリケーションに切り替える必要はありません。
+Zotero 内の任意の `.md` 添付ファイルを**ダブルクリック**すると、外部エディタに切り替えることなく Zotero 内で直接読めます。
 
 | 機能 | 説明 |
-|------|------|
-| 📑 **アウトラインナビゲーション** | 見出し階層（h1–h4）を自動解析、左サイドバーにジャンプ可能なアウトラインを表示 |
-| 🔍 **検索** | フルテキストキーワード検索、一致箇所をハイライト |
-| 📐 **数式** | KaTeX により LaTeX 数式をレンダリング、インラインおよびブロック数式に対応 |
-| 💻 **コードハイライト** | highlight.js による構文ハイライト、主要プログラミング言語に対応 |
-| 🔤 **フォントサイズ調整** | 12px–24px まで調整可能、さまざまな画面と閲覧習慣に対応 |
-| 📏 **幅の切替** | ナロー（860px）とワイド（1160px）の2つの閲覧幅に対応 |
-| 📋 **コピー** | Markdown 原文のクリップボードへのコピー、ファイルパスのコピーに対応 |
-| 📂 **システムで開く** | ワンクリックでシステムのデフォルトアプリケーションでファイルを開く |
-| 🌗 **自動テーマ** | Zotero のライト/ダークテーマに自動適応、手動切替不要 |
+| --- | --- |
+| **アウトラインナビゲーション** | 見出し階層（`h1`–`h4`）を解析し、クリック可能な左サイドバーのアウトラインを生成 |
+| **全文検索** | 一致箇所をハイライトするキーワード検索 |
+| **数式** | インラインおよびブロックの LaTeX 数式を KaTeX でレンダリング |
+| **コードハイライト** | 主要言語に対応した `highlight.js` 構文ハイライト |
+| **表示調整** | フォントサイズ（`12px`–`24px`）の調整と、ナロー（`860px`）/ ワイド（`1160px`）幅の切り替え |
+| **クイックアクション** | Markdown ソースまたはファイルパスのコピー、システムの既定アプリで開く |
+| **自動テーマ** | Zotero のライト/ダークテーマに自動追従 |
 
-リーダーは `markdown-it` でレンダリングされ、組み込みの HTML サニタイザーにより安全な描画を保証します。設定でこの機能を無効にして、システムのデフォルトの開き方に戻すこともできます。
+`markdown-it` でレンダリングし、HTML サニタイズを適用します。組み込みリーダーは設定でいつでも無効化でき、OS の既定アプリに戻せます。
 
 <p align="center">
   <img src="assets/markdown-reader.png" alt="組み込み Markdown リーダー" width="640" />
@@ -364,128 +441,48 @@ Host Bridge CLI (`zotero-bridge`) は 20+ のサブコマンドを提供し、Wi
 
 ---
 
-## v0.5.0 の主な変更点
-
-> v0.4.0 から v0.5.0 にかけて **42 コミット**を積み重ね、「Skill-Runner フロントエンド」から「汎用 Agent 実行フレームワーク」への全面的な進化を遂げました。
-
-<table>
-<tr>
-<td width="50%">
-
-### ✨ 新機能
-
-- **ACP バックエンド** — Codex、OpenCode、Claude Code、Gemini CLI、Qwen Code などの Agent CLI に直接接続
-- **ACP Chat パネル** — 文献をコンテキストとする継続的な対話、モデル/モード切替、Token 使用量の可視化に対応
-- **ACP Skill Runs パネル** — スキル実行の全過程を監視、トランスクリプト、権限承認、出力プレビューを含む
-- **文献統合ワークベンチ** — 8 つの Surface を備えた完全な Synthesis Workbench
-- **引用グラフ** — Force-Directed/Radial/Component レイアウト、トピックフィルタリングとメトリクス計算に対応
-- **概念ナレッジベース** — 概念/義項/エイリアス/関係の4層構造、トピックグラフに重畳可能
-- **深読** — 概念カバレッジと引用コンテキストを備えた構造化精読ビュー
-- **Host Bridge + MCP Server** — Zotero をプログラム可能なサービスに進化
-- **組み込み Markdown リーダー** — `.md` 添付ファイルをダブルクリックで内蔵リーダー起動、アウトラインナビゲーション、検索、数式、コードハイライトに対応
-- **シーケンス実行** — 複数の Skill を順次連結、中間結果の受け渡しに対応
-- **Backend Manager ダイアログ** — すべてのバックエンド設定を一括管理
-- **WebDAV 同期** — 軽量な Synthesis データのクロスデバイス同期
-
-</td>
-<td width="50%">
-
-### ♻️ 改善
-
-- **Dashboard の全面的再設計** — バックエンドビュー、成果物ブラウザ、Skill Feedback、ログ診断エクスポートを追加
-- **宣言的な選択検証** — `validateSelection` が命令型の `filterInputs` に代わり、JS ゼロで入力制約を定義
-- **SkillRunner 接続ガバナンス** — 接続密度の最適化、プリリクエスト状態の可視化、障害回復の強化
-- **多言語 UI** — Synthesis Workbench と Workflow システムが英/中/仏/独に対応
-- **クロスプラットフォーム CLI** — Host Bridge CLI に Linux ARM/ARM64/x86 のプリコンパイルバイナリを追加
-- **ランタイムデータ管理** — 設定画面でストレージ使用量の確認、各種キャッシュデータのクリーンアップが可能に
-- **Skill Run Feedback** — 実行成功後に AI フィードバックレポートを自動収集
-
-</td>
-</tr>
-</table>
-
----
-
-## 公式ワークフロー
-
-<details>
-<summary>ワークフロー一覧を展開</summary>
-
-### 文献処理
-
-| ワークフロー | バックエンド | 説明 |
-|----------|------|------|
-| **文献分析** ⭐ | `skillrunner` | 要約 + 参考文献 + 引用分析ノートを生成。タグ正規化を連続実行可能（デフォルト有効） |
-| **文献解説** | `skillrunner` | 多輪対話型の文献理解、回答は検証ゲートにより幻覚を防止。記録は学習ノートとして保存可能 |
-| **深読** | `acp` | 概念カバレッジと引用コンテキストを備えた構造化精読ビュー（HTML） |
-| **文献検索と取り込み** | `acp` | Agent が文献を検索・フィルタリング、確認後に直接ライブラリに取り込み |
-| **MinerU** | `generic-http` | PDF → Markdown 変換（MinerU サービスを呼び出し） |
-
-### 統合と整理
-
-| ワークフロー | バックエンド | 説明 |
-|----------|------|------|
-| **トピック統合** | `acp` | 3段階シーケンス：準備 → コア強化 → 最終化。Agent が全自动で処理 |
-| ** manuscript 文献フレームワーク** | `acp` | Introduction + Related Work の LaTeX 下書きを対話的に生成 |
-| **タグ語彙の初期化** | `skillrunner` | AI と対話しながら研究分野の統制タグ語彙を作成。最初に実行することを推奨 |
-| **タグ正規化** | `skillrunner` | LLM 駆動のタグ推論 + 統制語彙による整理 |
-
-### ツール
-
-| ワークフロー | バックエンド | 説明 |
-|----------|------|------|
-| **ノートエクスポート** | `pass-through` | 要約/ノートを Markdown として一括エクスポート（修正後に再インポート可能） |
-| **ノートインポート** | `pass-through` | 外部 Markdown を Zotero ノートとしてインポート |
-| **Debug Probe** | 複数 | 13 種のデバッグプローブで、シーケンス実行、apply 契約、Host Bridge 接続などを検証 |
-
-</details>
-
----
-
 ## AI エンジンとコスト
 
-本プラグインは、いかなる AI サービスプロバイダーにも依存しません。ご自身のサブスクリプション、Coding Plan、または API キーでバックエンドに直接接続 — **仲介者はなく、トークンごとの上乗せもありません**。
+Zotero Agents は特定のモデルベンダーに縛りません。お使いの Agent サブスクリプション、Coding Plan、無料枠、API キーを直接接続できます — **中間業者なし、トークン課金の上乗せなし**。バックエンドマネージャーには、主要な Coding Agent と CLI をカバーする **38 個の組み込み ACP プリセット**があります。
 
-### トークンコストが心配？
+### Token コストが気になりますか
 
-朗報です：本プロジェクトのすべての Skill は慎重に設計されており、**控えめなモデル（あるいはローカルで動作するモデル！）でも素晴らしい実行結果を実現できます**。最高価なモデルを使わずとも、優れた結果が得られます。
+すべての公式スキルは構造化契約と検証ゲートを備えて設計されており、**小型モデルやローカル配備のモデルでも信頼できる結果**を出せます。日常の論文処理に最も高価なフロンティアモデルは必要ありません。
 
-### コスト目安
+### コストの目安
 
-| 方法 | コスト | 説明 |
-|------|------|------|
-| **DeepSeek V4 Flash** | 約 ￥2/編 | 従量課金。文献1件あたりの Literature Analysis は約 ￥2 以下 |
-| **Coding Plan** | 月額固定 | 回数制の Coding Plan（百炼、智譜など）を入手できれば、安価に文献を一括処理 — Coding Agent 経由で呼び出すため**完全に規約準拠** |
-| **[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW)** | \$10/月（初月 \$5） | DeepSeek V4 Flash をほぼ無制限に利用可能。[このリンク](https://opencode.ai/go?ref=SZDFT9GZKW)から購読すると、あなたと著者に各 $5 の控除 |
-| **Kilo Code Auto Free** | 無料 | 組み込みの Auto Free モードが各リクエストを適切な無料モデルに自動ルーティング。APIキーやアカウント不要 |
-| **OpenCode Zen / OpenRouter 無料** | 無料 | OpenCode Zen は組み込みの無料モデルを提供；OpenRouter も無料ティアのモデル（Gemini 2.5 Flash、DeepSeek V3 など）を提供。レート制限ありだがコストゼロ |
+| 選択肢 | コスト | 説明 |
+| --- | --- | --- |
+| **Kilo Code Auto Free** | 無料 | 組み込みの Auto Free モードが、API キーなしで各リクエストを利用可能な無料モデルにルーティング |
+| **OpenCode Zen / OpenRouter Free** | 無料 | OpenCode Zen の組み込み無料モデル、または OpenRouter 経由の無料枠モデル（レート制限あり、コストゼロ） |
+| **DeepSeek V4 Flash** | 約 ￥2 / 論文 | 従量課金。文献分析のフル実行は 1 論文あたり ￥2 未満 |
+| **Coding Plan** | 月額固定 | 使用量ベースの Coding Plan（例: Bailian、Zhipu）を Coding Agent 経由で呼び出すと、バッチ処理が安価に |
+| **[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW)** | $10/月（初月 $5） | 大量の DeepSeek V4 Flash クォータ。[このリンク](https://opencode.ai/go?ref=SZDFT9GZKW)から購読すると、あなたと作者の双方に $5 のクレジット |
 
-### 無料版の制限事項
+### 無料枠の制限
 
-無料モデルは始めるのに最適ですが、以下のトレードオフがあります：
+| 制限 | 想定される動作 |
+| --- | --- |
+| **レート制限** | プロバイダーの負荷に応じておよそ 5–20 リクエスト/分に制限され、バッチ実行はその分遅くなる |
+| **同時実行** | 通常は同時 1 リクエストに制限され、同時に走らせたワークフローはキューに入るか失敗する可能性 |
+| **モデルの可用性** | ピーク時間帯には無料プールが枯渇することがある（`model unavailable` / `capacity exceeded`） |
+| **モデルのローテーション** | プロバイダーが予告なくバックエンドモデルを切り替え、実行ごとに品質が変動することがある |
+| **SLA なし** | 無料エンドポイントには稼働保証がない |
 
-| 制限 | 内容 |
-|------|------|
-| **レート制限** | プロバイダーの負荷に応じて毎分5〜20リクエストに制限されることがあります。複数論文のバッチ処理は大幅に遅くなる可能性があります |
-| **並列処理** | 通常は単一の同時リクエストのみ。複数のワークフローを同時に送信するとキューに入るか失敗します |
-| **モデルの可用性** | ピーク時には無料モデルのプールが枯渇することがあります。「モデルが利用不可」または「容量超過」エラーが発生する可能性があります |
-| **モデルの変更** | プロバイダーが無料モデルを通知なしに静かに切り替える（アップグレードまたはダウングレード）ことがあります。出力品質が実行ごとに変動する可能性があります |
-| **SLAなし** | 無料ティアには稼働保証がありません。サービスが一時的に利用できなくなったり、提供が終了したりする可能性があります |
+> 信頼できるバッチ処理には、低コストの有料プラン（OpenCode Go や Coding Plan）が、節約できる時間で十分に元が取れます。
 
-> 信頼性の高いバッチ処理や本番利用が必要な場合は、有料プラン（OpenCode Go または Coding Plan）を検討ください。論文1本あたりのコストは、節約できる時間に比べてごくわずかです。
+### 主要エンジンの比較
 
-### エンジン比較
+| エンジン | 最適な用途 | コスト | 推奨度 |
+| --- | --- | --- | --- |
+| **Codex** | 速度と分析品質のバランスに優れ、思考ストリーム表示に対応 | 無料枠（制限付き）/ 有料 | ⭐⭐⭐ 第一選択 |
+| **Kilo Code** | 組み込み Auto Free モードと XDG 分離設定。有料 API キーにも対応 | **無料**（Auto Free）/ 有料 | ⭐⭐⭐ 無料の最有力 |
+| **OpenCode** | Qwen3.5-Plus / Kimi-K2.5 / GLM-5 で文献処理に強く、Zen 無料枠、OpenRouter、[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW) に対応 | 無料（Zen / OpenRouter）または低コスト（Go） | ⭐⭐⭐ 強く推奨 |
+| **Qwen Code** | Alibaba エコシステムのユーザーに最適。Bailian Coding Plan との組み合わせ | プラン次第 | ⭐⭐ オプション |
+| **Gemini CLI** | 軽量タスクや探索的タスク | 無料枠あり | ⭐ 一般的 |
+| **Claude Code** | 指示追従の精度が高いが、大規模バッチでは遅く高コスト | 有料 | 必要に応じて |
 
-| エンジン | 推奨用途 | コスト | おすすめ度 |
-|------|---------|------|--------|
-| **Codex** | 総合最適、速度と品質を両立。思考のストリーミング表示に対応 | 無料版で利用可能（モデル制限あり） | ⭐⭐⭐ 第一選択 |
-| **Kilo Code** | 組み込みの Auto Free モード — 利用可能な無料モデルに自動ルーティング、設定不要。XDG 環境変数による設定分離に対応。有料 API キーでも動作 | **無料** (Auto Free) | ⭐⭐⭐ 優れた無料オプション |
-| **Opencode** | Qwen3.5-Plus / Kimi-K2.5 / GLM-5 などのモデルが文献タスクで優れた性能を発揮。[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW) は低価格のクォータを提供；Zen エディションは組み込みの無料モデルを含む；OpenRouter の無料モデルも使用可能 | 無料 (Zen / OpenRouter) または低コスト (Go) | ⭐⭐⭐ 強く推奨 |
-| **Qwen Code** | Alibaba エコシステムのユーザー、百炼 Coding Plan と組み合わせ | 無料枠は終了、Plan への依存 | ⭐⭐ 選択肢 |
-| **Gemini CLI** | 簡単なタスク向け | 無料版で利用可能 | ⭐ 普通 |
-| **Claude Code** | 指示実行の品質は高いが、効率は劣る | 有料 | 必要に応じて |
-
-> 各エンジンの詳細なデプロイガイドは[ドキュメントサイト](https://leike0813.github.io/zotero-agents/backends/skill-runner#引擎系统)をご覧ください。
+> 38 個のプリセットの完全な説明は [ACP バックエンド設定](https://leike0813.github.io/zotero-agents/backends/acp)、ホスト型エンジンのセットアップは [Skill-Runner エンジンシステム](https://leike0813.github.io/zotero-agents/backends/skill-runner#engine-system) を参照してください。
 
 ---
 
@@ -496,98 +493,102 @@ Host Bridge CLI (`zotero-bridge`) は 20+ のサブコマンドを提供し、Wi
 
 ```mermaid
 flowchart TD
-    Trigger([ユーザー操作: 右クリックメニュー / Dashboard / サイドバー]) --> Context[選択コンテキスト]
-    Context --> Validate[validateSelection による入力検証]
+    Trigger([ユーザー / 外部トリガー: メニュー · Dashboard · サイドバー · Host Bridge]) --> Context[選択コンテキスト]
+    Context --> Validate[validateSelection + preflight]
     Validate --> Engine[ワークフローエンジン]
-    
-    subgraph Metadata [メタデータと設定]
+
+    subgraph Metadata [疎結合コンテンツパッケージ]
         Manifest[workflow.json + フックスクリプト]
-        Config[バックエンド設定解決: マルチバックエンドルーティング]
+        Config[バックエンドルーティング: ACP · Skill-Runner · HTTP · Pass-Through]
     end
-    
+
     Engine --> Manifest
     ProviderReg[プロバイダーレジストリ] --> Config
-    
-    Manifest --> BuildReq[リクエスト構築]
-    Config --> ResolveProv[プロバイダー解決]
-    
+    Manifest --> BuildReq[buildRequest]
+    Config --> ResolveProv[プロバイダーを解決]
     BuildReq --> ResolveProv
-    ResolveProv --> Queue[(タスクキュー <br/> FIFO + 並列制御)]
-    
+    ResolveProv --> Queue[(タスクキュー <br/> FIFO + 同時実行制御)]
+
     Queue --> RunType{実行タイプ}
-    
-    RunType -->|Single| Single[Single Run]
-    RunType -->|Sequence| Seq[Sequence Run]
+    RunType -->|単一| Single[単一実行]
+    RunType -->|シーケンス| Seq[シーケンス実行]
     RunType -->|Pass-Through| Pass[Pass-Through]
-    
-    Single --> ApplyHook[applyResult hook]
+
+    Single --> ApplyHook[applyResult フック]
     Seq --> ApplyHook
-    
-    ApplyHook --> Handlers[Zotero ハンドラー <br/> ノート / タグ / 添付ファイル / 項目]
+    ApplyHook --> Handlers[Zotero ホストハンドラー <br/> ノート · タグ · 添付ファイル · アイテム]
     Pass --> Handlers
-    
+
+    Handlers --> Sidecar[Rust Synthesis Sidecar <br/> SQLite · 引用グラフ · トピック · ベクトルインデックス]
+
     style Trigger fill:#f9f,stroke:#333,stroke-width:2px
     style Handlers fill:#bbf,stroke:#333,stroke-width:2px
+    style Sidecar fill:#d4f4dd,stroke:#333,stroke-width:2px
     style Queue fill:#ffd27f,stroke:#333,stroke-width:2px
     style Metadata fill:#fdfdfd,stroke:#ccc,stroke-width:1px,stroke-dasharray: 5 5
 ```
 
-中核となる設計思想：プラグイン自体は**実行シェル**であり、具体的なビジネスロジックは含まれていません。宣言的な `workflow.json` マニフェストとフックスクリプトで「何を」を定義し、プラグインが「どう実行するか」を担当します。
+**設計原則:** Zotero ライブラリはライブラリに関する事実の唯一の情報源であり続けます。ワークフローパッケージがドメインロジックを宣言し、プラグインが実行と承認をオーケストレーションし、同梱の Rust Sidecar が Synthesis の永続化と重い計算を担います。
 
 </details>
 
-アーキテクチャの詳細は[ドキュメントサイト：カスタムワークフロー](https://leike0813.github.io/zotero-agents/workflows/custom/)をご覧ください。
-
 ---
 
-## 移行バージョンについて
+## 現在のスコープと注意事項
 
-> **v0.5.0 は「Zotero Agents」への名称変更後初の重要なマイルストーンです。** v0.4.0（純粋な Skill-Runner フロントエンド）から、v0.5.0 では汎用 Agent 実行フレームワークへの全面的な移行を達成 — ACP バックエンド、文献統合ワークベンチ、引用グラフ、概念ナレッジベース、Host Bridge、MCP Server などの主要機能を追加し、日常の研究で安定して使用できる段階にあります。
+| 領域 | 現在のステータス |
+| --- | --- |
+| **Zotero プラットフォームマトリクス** | ブロッキングな実機 CI は Windows x64 と Linux x64 上の Zotero 7.0.32、9.0.6、10.0.1 をカバー。macOS Intel/Apple Silicon の Zotero 10 は正式 XPI スモークチェックを非ブロッキングエビデンスとして実行 |
+| **ベクトル検索（任意）** | 埋め込み設定（6 プロトコル、13 プリセット）、ローカルベクトルインデックス、ハイブリッド検索は実装済みで、設定するまで無効。実際のプロバイダーベンチマークと大規模ライブラリのコールドディスクレイテンシプロファイルは引き続き収集中 |
+| **WebDAV 同期** | ライブの SQLite ファイルをコピーせずに決定的な永続アセットを交換。手動同期と `<Zotero Data>/zotero-agents/` の定期的なローカルバックアップを推奨 |
+| **大規模ライブラリ** | Rust Sidecar へのオフロードで UI の応答性を維持しつつ、1 万件超のアイテムを対象とした正式なベンチマーク調整は継続中 |
 
-### ⚠️ 既知の制限
-
-| 制限 | 説明 | 予定 |
-|------|------|------|
-| **Synthesis の重い再計算が UI をブロッキング** | インデックス更新、Citation Graph 再構築、Advance Matching などは計算負荷が高く、Zotero の単一ホストプロセス構成下で UI が一時的に固まることがあります。実行中はお待ちください | 今後のリファクタリングで対処予定 |
-| **WebDAV 同期は未検証** | 自動同期は十分なテストを経ていないため、使用する場合は手動同期のみにしてください | 次期バージョンで整備 |
-| **大規模ライブラリのパフォーマンス** | 大規模文献ライブラリでの十分な性能テストは未実施 | 次期アップデートで対応予定 |
-
-### 今後の予定
-
-- 多言語サポートとユーザーオンボーディングの充実
-- クロスバックエンド間の一貫性向上
-- Synthesis 再計算中の UI 応答性の最適化
-- 安定性とパフォーマンスの継続的な改善
-
-> 問題に遭遇した場合は、[Issues](https://github.com/leike0813/zotero-agents/issues) からご報告ください。
+> バグやエッジケースを見つけた場合は、[GitHub Issues](https://github.com/leike0813/zotero-agents/issues) で issue を作成してください。
 
 ---
 
 ## 開発者ドキュメント
 
 <details>
-<summary>開発ガイドを展開</summary>
+<summary>ローカル開発ガイドとドキュメント索引を展開</summary>
 
-### ローカル開発
+### 前提条件
+
+- **Node.js ≥ 24**（`package.json` の `engines.node`）
+- **Rust ツールチェーン**（Synthesis Sidecar、`zotero-bridge` CLI、Windows ACP WebSocket ブリッジをローカルでビルドする場合に必要）
+- `.env` に設定されたローカル Zotero インストール（実機ホスト開発と Zotero E2E テスト用）
+
+### よく使うコマンド
 
 ```bash
-npm install          # 依存関係のインストール
-npm start            # 開発サーバーの起動
-npm test             # lite テストの実行
-npm run test:full    # 全テストの実行
-npm run build        # 本番ビルド
+npm install               # ワークスペースの依存関係をインストール
+npm start                 # ウォッチ付き開発サーブ + 自動管理 Mock Skill-Runner + Zotero 起動
+npm run start:direct      # ビルド済みプラグインで Zotero を直接起動（ウォッチ/モックなし）
+npm run harness:ui        # 読み取り専用ブラウザ UI Harness（http://127.0.0.1:5177、Zotero 不要）
+npm run lint:check        # Prettier + ESLint チェック
+npm run test:node         # シャード化された Node 単体 & 契約テスト（高速なローカルループ）
+npm run test:lite         # 実際の Zotero lite 回帰（core / ui / workflow）
+npm run test:full         # 完全な Zotero 回帰 + System E2E
+npm test                  # 完全な定例ゲート（ガバナンス + native stage1 + Node + Rust + Zotero full/E2E）
+npm run build             # フレッシュネスチェック + ヘルプドキュメント + プラグイン/XPI ビルド + 型チェック
 ```
 
-### ドキュメントインデックス
+グループ化された完全なコマンドカタログは [package.json](package.json) の `scriptComments` を参照してください（メンテナ向けコマンドが先頭、続いてエージェント/内部スクリプト）。
+
+### ドキュメント索引
 
 | ドキュメント | 説明 |
-|------|------|
-| [アーキテクチャフロー](docs/architecture-flow.md) | 実行パイプラインの概要（Mermaid フロー図付き） |
-| [開発ガイド](docs/dev_guide.md) | コアコンポーネント、設定モデル、実行チェーン |
-| [ワークフローコンポーネント](docs/components/workflows.md) | マニフェストスキーマ、フック、入力フィルタリング、実行セマンティクス |
-| [プロバイダーコンポーネント](docs/components/providers.md) | プロバイダー契約システム、リクエストタイプ |
-| [テスト戦略](docs/testing-framework.md) | 二つの実行環境、lite/full モード、CI ゲート |
-| [Synthesis レイヤー](docs/synthesis-layer/README.md) | ナレッジグラフ、引用グラフ、概念ナレッジベースの内部設計 |
+| --- | --- |
+| [アーキテクチャフロー](docs/architecture-flow.md) | エンドツーエンドの実行パイプライン概要 |
+| [開発ガイド](docs/dev_guide.md) | コアモジュール、設定モデル、実行チェーン |
+| [ワークフローコンポーネント](docs/components/workflows.md) | マニフェストスキーマ、フック、`validateSelection`、実行セマンティクス |
+| [プロバイダーコンポーネント](docs/components/providers.md) | プロバイダー契約とリクエストタイプ |
+| [ACP バックエンドプリセット](docs/components/acp-backend-presets.md) | 38 個の ACP プリセット、管理された `npx` キャッシュ、分離ルール |
+| [Host Bridge CLI マニュアル](docs/host-bridge-cli.md) | 接続、コマンド、ハンドル、承認、プロトコル |
+| [Host Bridge Agent サーフェス](docs/components/host-bridge-agent-surfaces.md) | 三層のエージェント向けアーキテクチャとガバナンス |
+| [Synthesis レイヤー](docs/synthesis-layer/README.md) | Rust ネイティブ Sidecar、ドメインモデル、引用グラフ、概念、ベクトル検索、WebDAV |
+| [テストフレームワーク](docs/testing-framework.md) | デュアルランタイムスイート、Node シャード、詳細なストレスプローブ、CI ゲート |
+| [Zotero E2E ガイド](docs/dev/zotero-e2e.md) | 実機 E2E セットアップ、ストレステスト、ネイティブクラッシュ診断 |
 
 </details>
 
@@ -595,9 +596,9 @@ npm run build        # 本番ビルド
 
 ## ユーザードキュメント
 
-完全なマニュアルはオンラインドキュメントサイトをご覧ください：[https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/)
+完全なユーザーマニュアルは [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/) で公開されています（9 言語で利用可能）。
 
-インストール、バックエンド設定、Backend Manager、ワークフロー実行、Dashboard、サイドバー（ACP Chat / ACP Skills / SkillRunner）、Synthesis Workbench、WebDAV 同期、設定、カスタムワークフロー開発など、全機能を解説しています。
+インストール、公式ワークフローパッケージ、ACP / Skill-Runner / Generic HTTP バックエンドのセットアップ、バックエンドマネージャー、すべての公式ワークフロー、Dashboard、Assistant サイドバー、Synthesis Workbench、ベクトル検索、WebDAV 同期、Host Bridge / MCP / Hermes Librarian、設定、カスタムワークフロー開発をカバーしています。
 
 ---
 
@@ -609,4 +610,4 @@ npm run build        # 本番ビルド
 
 - [Zotero Plugin Template](https://github.com/windingwind/zotero-plugin-template) をベースに構築
 - [zotero-plugin-toolkit](https://github.com/windingwind/zotero-plugin-toolkit) を使用
-- [@windingwind](https://github.com/windingwind) によるプラグインエコシステムのサポート
+- [@windingwind](https://github.com/windingwind) によるプラグインエコシステムのサポートを受けています
