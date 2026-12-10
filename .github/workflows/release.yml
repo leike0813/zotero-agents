@@ -99,6 +99,13 @@ jobs:
         uses: ./.github/actions/setup-builtin-skill-python
       - name: Install Chromium for browser tests
         run: npx playwright install --with-deps chromium
+      - name: Acquire the pinned Linux Zotero test host
+        shell: bash
+        run: |
+          host="$(npx --no-install tsx scripts/run-zotero-compatibility-matrix.ts acquire --target zotero-10-linux-x64)"
+          binary_path="$(jq -er .binaryPath <<< "$host")"
+          printf 'ZOTERO_PLUGIN_ZOTERO_BIN_PATH=%s\n' "$binary_path" >> "$GITHUB_ENV"
+          jq -r '.target.version' <<< "$host"
       - name: Execute release gate
         run: npm run test:gate:release
       - name: Upload Node test failures
