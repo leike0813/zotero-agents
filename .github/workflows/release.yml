@@ -187,9 +187,7 @@ jobs:
       - name: Prepare current-source sidecar once
         env:
           ZOTERO_COMPAT_LANE: release
-        run: >-
-          npm run test:zotero:compatibility:prepare --
-          --build-root "$GITHUB_WORKSPACE/.scaffold/build"
+        run: npm run test:zotero:compatibility:prepare
       - name: Upload platform E2E candidate
         uses: actions/upload-artifact@v4
         with:
