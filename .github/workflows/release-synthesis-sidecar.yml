@@ -27,6 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -55,7 +56,19 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           test "$(jq -r .releaseSetId releases/synthesis-sidecar/release-set.json)" = "${{ inputs.release_set_id }}"
           test "$(jq -r .sourceCommit releases/synthesis-sidecar/release-set.json)" = "${{ inputs.source_sha }}"
-          npx tsx -e 'import { createSynthesisSidecarRuntimeReleaseSet, readSynthesisSidecarRuntimeReleaseSet } from "./scripts/synthesis/synthesis-sidecar-runtime-release-set.ts"; import { computeSynthesisSidecarRuntimeIdentities } from "./scripts/synthesis/synthesis-sidecar-runtime-release-governance.ts"; const set=await readSynthesisSidecarRuntimeReleaseSet(); const rebuilt=createSynthesisSidecarRuntimeReleaseSet({sourceCommit:set.sourceCommit,prebuildResult:set.prebuild,verificationResult:set.verification,identities:await computeSynthesisSidecarRuntimeIdentities()}); if(rebuilt.releaseSetId!==set.releaseSetId) throw new Error("release set identity mismatch")'
+          node --import tsx --input-type=module <<'JS'
+          import { createSynthesisSidecarRuntimeReleaseSet, readSynthesisSidecarRuntimeReleaseSet } from "./scripts/synthesis/synthesis-sidecar-runtime-release-set.ts";
+          import { computeSynthesisSidecarRuntimeIdentities } from "./scripts/synthesis/synthesis-sidecar-runtime-release-governance.ts";
+
+          const set = await readSynthesisSidecarRuntimeReleaseSet();
+          const rebuilt = createSynthesisSidecarRuntimeReleaseSet({
+            sourceCommit: set.sourceCommit,
+            prebuildResult: set.prebuild,
+            verificationResult: set.verification,
+            identities: await computeSynthesisSidecarRuntimeIdentities(),
+          });
+          if (rebuilt.releaseSetId !== set.releaseSetId) throw new Error("release set identity mismatch");
+          JS
           jq '.verification' releases/synthesis-sidecar/release-set.json > verification-result.json
           npx tsx scripts/synthesis/resolve-synthesis-sidecar-verification.ts --repo="$GITHUB_REPOSITORY" --receipt=verification-result.json
       - name: Restore exact verified content-addressed set

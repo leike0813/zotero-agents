@@ -61,6 +61,8 @@ rust/*/target/
 !.agents/skills/synthesis-sidecar-release-pipeline/**
 !.agents/skills/zotero-agents-build-preflight/
 !.agents/skills/zotero-agents-build-preflight/**
+!.agents/skills/ui-annotation-pages/
+!.agents/skills/ui-annotation-pages/**
 
 .pnpmfile.cjs
 

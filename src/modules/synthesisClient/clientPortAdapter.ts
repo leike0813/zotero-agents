@@ -39,7 +39,6 @@ import {
   rebuildSynthesisWorkbenchReadState,
   rebuildSynthesisWorkbenchSurfaceResult,
   rebuildSynthesisWorkbenchPaperDigestReadRequest,
-  rebuildSynthesisWorkbenchPaperDigestResult,
   rebuildSynthesisWorkbenchTopicDetailResult,
   rebuildSynthesisWorkflowReviewRequest,
   rebuildSynthesisWorkflowReviewResult,
@@ -2247,7 +2246,8 @@ export function createSynthesisClientFromPort(
       },
       async resolveTopicPaperDigest(request) {
         return runClientPort(async () =>
-          rebuildSynthesisWorkbenchPaperDigestResult(
+          rebuildSynthesisArtifactCapabilityResult(
+            "client.resolveTopicPaperDigest",
             await requireClientPort(
               port.resolveTopicPaperDigest,
               "artifacts.resolveTopicPaperDigest",
@@ -2743,7 +2743,8 @@ export function createSynthesisClientFromPort(
       },
       async readPaperDigest(request) {
         return runClientPort(async () =>
-          rebuildSynthesisWorkbenchPaperDigestResult(
+          rebuildSynthesisArtifactCapabilityResult(
+            "client.resolveTopicPaperDigest",
             await requireClientPort(
               port.resolveTopicPaperDigest,
               "workbench.readPaperDigest",

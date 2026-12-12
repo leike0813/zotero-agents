@@ -101,7 +101,7 @@ Disabling **Use npx** launches the preset's named executable, which must already
 
 Install Antigravity CLI 1.5.0 or newer and sign in with `agy` or `agy acp --login`. Create the Google Antigravity preset in Backend Manager. If Zotero cannot find `agy`, set **Command** to the absolute path of the executable and keep `acp` as the first argument. For an explicitly configured HTTP MCP server, add `--process-per-session` after `acp`. [Google ACP setup](https://antigravity.google/docs/ide/extensions/acp)
 
-ACP Chat and interactive ACP Skills can show structured questions from agents as forms. Review your answers before submitting, or use **Decline** or **Cancel**.
+ACP Chat and interactive ACP Skills show structured agent questions as forms. **Review form** opens the validation drawer, **Submit** sends the current values only after validation, **Decline** explicitly refuses without values, and **Cancel** or Escape withdraws the request without values.
 
 You can still manually modify any field after selecting a preset. Adding either OpenCode preset creates a new profile; existing saved profiles are unchanged.
 

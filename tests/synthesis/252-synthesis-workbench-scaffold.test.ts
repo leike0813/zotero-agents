@@ -417,6 +417,7 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
       }),
     );
     assert.ok(root.querySelector('[data-region-content="synthesis-home"]'));
+    assert.isTrue(root.classList.contains("sidebar-expanded"));
     page.dispose();
     window.dispatchEvent(
       new window.MessageEvent("message", {
@@ -474,6 +475,16 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     const { root } = renderPanelIntoRoot(projectHosted(makeSnapshot()));
     const shell = root.querySelector('[data-role="synthesis-shell"]');
     assert.ok(shell, "shell container exists");
+    const brandIcon = shell!.querySelector<HTMLImageElement>(
+      ".zs-sidebar-header .zs-sidebar-brand-icon",
+    );
+    assert.ok(brandIcon, "synthesis sidebar renders the plugin brand icon");
+    assert.equal(brandIcon!.getAttribute("src"), "../icons/favicon.png");
+    const brandTitle = shell!.querySelector(
+      ".zs-sidebar-header .zs-sidebar-brand-title",
+    )?.textContent;
+    assert.equal(brandTitle, "Synthesis Workbench");
+    assert.notInclude(brandTitle || "", "Library");
     const buttons = shell!.querySelectorAll("button[data-synthesis-tab]");
     assert.equal(buttons.length, 8);
     const tabs = Array.from(buttons).map((button) =>
@@ -491,12 +502,139 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     ]);
     assert.notInclude(tabs, "reader");
     assert.ok(buttons[0].classList.contains("active"), "home tab is active");
+    assert.equal(buttons[0].getAttribute("aria-current"), "page");
     assert.include(
       shell!
         .querySelector<HTMLButtonElement>('[data-synthesis-tab="registry"]')!
         .querySelector(".zs-icon")!.className,
       "zs-icon-format-list-bulleted",
     );
+
+    const groups = Array.from(shell!.querySelectorAll("[data-nav-group]")).map(
+      (group) => ({
+        key: group.getAttribute("data-nav-group"),
+        label: group.querySelector(".nav-group-label")?.textContent,
+        tabs: Array.from(
+          group.querySelectorAll("button[data-synthesis-tab]"),
+        ).map((button) => button.getAttribute("data-synthesis-tab")),
+      }),
+    );
+    assert.deepEqual(groups, [
+      {
+        key: "knowledge",
+        label: "Knowledge Synthesis",
+        tabs: ["overview", "artifacts", "concepts", "graph"],
+      },
+      {
+        key: "governance",
+        label: "Retrieval & Governance",
+        tabs: ["registry", "retrieval", "tags", "reviews"],
+      },
+    ]);
+  });
+
+  it("renders a read-only Review count badge from cached snapshots without extra host reads and preserves shell isolation", function () {
+    const { deps, actions, panels } = makeControllerDeps();
+    const { root, renderer } = renderPanelIntoRoot(null);
+    const collectPanel = deps.renderPanel;
+    deps.renderPanel = (panel) => {
+      collectPanel(panel);
+      renderer.renderPanel(panel);
+    };
+    const controller = createSynthesisWorkbenchController(deps);
+
+    const initial = makeSnapshot({ selectedTab: "overview" });
+    controller.handleHostMessage({
+      type: "synthesis:snapshot",
+      payload: initial,
+    });
+    assert.isNull(
+      root.querySelector('[data-nav-badge="reviews"]'),
+      "zero open reviews omits the badge",
+    );
+    assert.isEmpty(actions, "rendering shell does not issue host reads");
+
+    // Deliver a cached Home surface with 7 open reviews.
+    const homeWithReviews = makeSnapshot({
+      selectedTab: "overview",
+      reviews: {
+        ...initial.reviews,
+        summary: {
+          openCount: 7,
+          indexCount: 3,
+          referenceMatchingCount: 2,
+          conceptCount: 1,
+          topicGraphCount: 1,
+        },
+      },
+    });
+    controller.handleHostMessage(surfaceMessage("home", 1, homeWithReviews));
+    assert.equal(
+      root.querySelector('[data-nav-badge="reviews"]')?.textContent,
+      "7",
+    );
+    assert.isEmpty(actions, "badge derivation stays strictly read-only");
+
+    // Switching to another tab whose snapshot has zeroed summary still uses
+    // the cached Home surface review count for the same library.
+    controller.dispatch("selectTab", { tab: "tags" });
+    controller.handleHostMessage(
+      surfaceMessage("tags", 2, makeSnapshot({ selectedTab: "tags" })),
+    );
+    assert.equal(
+      root.querySelector('[data-nav-badge="reviews"]')?.textContent,
+      "7",
+    );
+
+    // Capturing region subtrees: unrelated surface payload churn on Tags must
+    // not rebuild the ShellRegion DOM subtree.
+    const regions = {
+      shell: root.querySelector('[data-region-mount="shell"]')!,
+      topbar: root.querySelector('[data-region-mount="topbar"]')!,
+      sidecar: root.querySelector('[data-region-mount="sidecar"]')!,
+      chrome: root.querySelector('[data-region-mount="chrome"]')!,
+    };
+    const captured = captureRegionSubtrees(regions);
+    const updatedTags = makeSnapshot({ selectedTab: "tags" });
+    updatedTags.tags.rows = [{ tag: "transformers" } as never];
+    updatedTags.tags.visibleRows = updatedTags.tags.rows;
+    controller.handleHostMessage(surfaceMessage("tags", 3, updatedTags));
+    assertRegionSubtreesPreserved(regions, captured);
+
+    // Switching to Review and receiving a newer Review surface snapshot
+    // supersedes the older cached Home count and caps values above 99 to "99+".
+    controller.dispatch("selectTab", { tab: "reviews" });
+    const reviewHeavy = makeSnapshot({
+      selectedTab: "reviews",
+      reviews: {
+        ...initial.reviews,
+        summary: {
+          openCount: 142,
+          indexCount: 100,
+          referenceMatchingCount: 20,
+          conceptCount: 12,
+          topicGraphCount: 10,
+        },
+      },
+    });
+    controller.handleHostMessage(surfaceMessage("review", 4, reviewHeavy));
+    assert.equal(
+      root.querySelector('[data-nav-badge="reviews"]')?.textContent,
+      "99+",
+    );
+    assert.equal(
+      panels.at(-1)?.shell?.tabs.find((tab) => tab.tab === "reviews")
+        ?.badgeCount,
+      142,
+    );
+
+    // Clearing all open reviews on Review removes the badge even though the
+    // older cached Home snapshot still had 7.
+    controller.handleHostMessage(
+      surfaceMessage("review", 5, makeSnapshot({ selectedTab: "reviews" })),
+    );
+    assert.isNull(root.querySelector('[data-nav-badge="reviews"]'));
+    renderer.renderPanel(null);
   });
 
   for (const sidebarExpanded of [false, true]) {
@@ -817,6 +955,102 @@ describe("synthesis workbench scaffold (src/synthesis)", function () {
     assert.isNull(graphPanel!.topbar);
     assert.isNull(graphPanel!.chrome);
     assert.isNull(graphPanel!.surface);
+  });
+
+  it("reopens a Topic Digest when the Host sends the same result again", async function () {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const { deps, actions } = makeControllerDeps();
+    const renderer = createSynthesisWorkbenchChromeRenderer({
+      root,
+      sendAction: deps.sendAction,
+      dispatchAction: (action, payload) => controller.dispatch(action, payload),
+    });
+    const controller = createSynthesisWorkbenchController({
+      ...deps,
+      renderPanel: renderer.renderPanel,
+    });
+    const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const paperRef = "1:DIGEST01";
+    const digestResult = {
+      ok: false,
+      status: "unavailable",
+      paper_ref: paperRef,
+      digest_markdown: "",
+      recorded_hash: "",
+      current_hash: "",
+      source_changed: false,
+      diagnostics: [],
+    };
+    const modal = () => root.querySelector(".paper-digest-modal");
+    try {
+      controller.handleHostMessage({
+        type: "synthesis:snapshot",
+        payload: makeSnapshot({
+          selectedTab: "reader",
+          reader: {
+            topicId: "topic:digest",
+            previousTab: "artifacts",
+            section: "claims",
+          },
+        }),
+      });
+      controller.handleHostMessage({
+        type: "synthesis:topic-detail",
+        payload: {
+          topicId: "topic:digest",
+          title: "Synthetic Topic",
+          claims: [
+            {
+              id: "C1",
+              text: "Synthetic claim",
+              source_paper_refs: [paperRef],
+            },
+          ],
+          source_papers: [{ paper_ref: paperRef, title: "Synthetic paper" }],
+        },
+      });
+      await flush();
+      root.querySelector<HTMLButtonElement>(".mini-evidence-card")!.click();
+      await flush();
+      for (const response of [
+        digestResult,
+        digestResult,
+        {
+          ...digestResult,
+          ok: true,
+          status: "available",
+          digest_markdown: "Digest body",
+        },
+      ]) {
+        root
+          .querySelector<HTMLButtonElement>(
+            ".selected-evidence-card button.primary",
+          )!
+          .click();
+        await flush();
+        assert.include(modal()?.textContent, "Loading digest artifact");
+        controller.handleHostMessage({
+          type: "synthesis:digest",
+          payload: response,
+        });
+        await flush();
+        assert.notInclude(modal()?.textContent, "Loading digest artifact");
+        if (response.ok) assert.include(modal()?.textContent, "Digest body");
+        modal()!
+          .querySelector<HTMLButtonElement>(".paper-digest-header button")!
+          .click();
+        await flush();
+      }
+      assert.lengthOf(
+        actions.filter(
+          ({ payload }) => payload.command === "resolveTopicPaperDigest",
+        ),
+        3,
+      );
+    } finally {
+      renderer.renderPanel(null);
+    }
   });
 
   it("retains the Index table, expansion and scroll across tab returns", async function () {

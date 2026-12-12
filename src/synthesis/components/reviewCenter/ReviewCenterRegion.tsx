@@ -493,12 +493,16 @@ function ReviewLocalButton(props: {
   label: string;
   active?: boolean;
   disabled?: boolean;
+  className?: string;
   onClick: (event: MouseEvent) => void;
 }) {
+  const className = [props.active ? "active" : "", props.className || ""]
+    .filter(Boolean)
+    .join(" ");
   return (
     <button
       type="button"
-      class={props.active ? "active" : ""}
+      class={className}
       disabled={props.disabled === true}
       onClick={(event) => {
         event.preventDefault();
@@ -537,6 +541,8 @@ const REVIEW_TABS: SynthesisReviewCenterActiveTab[] = [
   "topic_graph",
 ];
 
+const REVIEW_STATUS_PILLS = ["open", "accepted", "all"] as const;
+
 function ReviewCenterToolbar(props: {
   filters: SynthesisReviewCenterFiltersView;
   t: SynthesisReviewCenterText;
@@ -546,16 +552,35 @@ function ReviewCenterToolbar(props: {
   const setReviewFilters = (patch: Record<string, unknown>) =>
     onAction("setFilters", { reviews: patch });
   return (
-    <div class="filters review-center-toolbar">
-      <div class="segmented">
+    <div class="filters review-center-toolbar zs-panel-header">
+      <div class="segmented syn-seg-control" role="tablist">
         {REVIEW_TABS.map((tab) => (
           <button
             key={tab}
             type="button"
+            role="tab"
+            aria-selected={filters.activeTab === tab ? "true" : "false"}
             class={filters.activeTab === tab ? "active" : ""}
             onClick={() => setReviewFilters({ activeTab: tab })}
           >
             {reviewCenterEnumLabel(t, "review-tab", tab)}
+          </button>
+        ))}
+      </div>
+      <div
+        class="review-status-pills"
+        role="group"
+        aria-label={t("synthesis-filter-status")}
+      >
+        {REVIEW_STATUS_PILLS.map((status) => (
+          <button
+            key={status}
+            type="button"
+            class={`syn-filter-pill${filters.status === status ? " active" : ""}`}
+            aria-pressed={filters.status === status ? "true" : "false"}
+            onClick={() => setReviewFilters({ status })}
+          >
+            {reviewCenterEnumLabel(t, "status", status)}
           </button>
         ))}
       </div>
@@ -710,11 +735,17 @@ function ReferencePendingControls(props: {
   onClear: () => void;
 }) {
   const { t } = props;
+  const applyClass = [
+    props.pendingCount ? "primary" : "",
+    props.submitting ? "is-busy" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div class="reference-review-pending-controls">
       <button
         type="button"
-        class={props.submitting ? "is-busy" : ""}
+        class={applyClass}
         disabled={props.pendingCount === 0 || props.submitting}
         {...(props.submitting
           ? {
@@ -742,6 +773,7 @@ function ReferencePendingControls(props: {
       {props.pendingCount ? (
         <ReviewLocalButton
           label={t("synthesis-action-clear-pending")}
+          className="ghost"
           onClick={props.onClear}
         />
       ) : null}
@@ -766,7 +798,11 @@ function ReferenceBulkActions(props: {
 }) {
   const { statusFilter: status, t } = props;
   return (
-    <div class="reference-review-bulk-actions">
+    <div
+      class={`reference-review-bulk-actions${
+        props.pendingCount ? " has-pending" : ""
+      }`}
+    >
       <ReferencePendingControls
         pendingCount={props.pendingCount}
         submitting={props.submitting}
@@ -811,6 +847,7 @@ function ReferenceBulkActions(props: {
       {props.selectedCount ? (
         <ReviewLocalButton
           label={t("synthesis-action-clear-selection")}
+          className="ghost"
           onClick={props.onClearSelection}
         />
       ) : null}
@@ -1562,7 +1599,7 @@ export const ReviewCenterRegion = memo(
             />
           ) : (
             <div
-              class="table-wrap review-center-table-wrap"
+              class="table-wrap review-center-table-wrap syn-table-frame"
               data-synthesis-surface="reference-review-table"
             >
               {rows.length ? (
@@ -1592,7 +1629,7 @@ export const ReviewCenterRegion = memo(
                   }}
                 />
               ) : null}
-              <table class="registry-table review-center-table review-index-table">
+              <table class="registry-table review-center-table review-index-table syn-table">
                 <thead>
                   <tr>
                     <th class="review-selection-cell">
@@ -1729,8 +1766,8 @@ export const ReviewCenterRegion = memo(
               message={t("synthesis-review-empty-message")}
             />
           ) : (
-            <div class="table-wrap review-center-table-wrap">
-              <table class="registry-table review-center-table review-concepts-table">
+            <div class="table-wrap review-center-table-wrap syn-table-frame">
+              <table class="registry-table review-center-table review-concepts-table syn-table">
                 <thead>
                   <tr>
                     <ReviewTableHeaders headers={CONCEPT_TABLE_HEADERS} t={t} />
@@ -1794,8 +1831,8 @@ export const ReviewCenterRegion = memo(
             message={t("synthesis-review-empty-message")}
           />
         ) : (
-          <div class="table-wrap review-center-table-wrap">
-            <table class="registry-table review-center-table review-topic-graph-table">
+          <div class="table-wrap review-center-table-wrap syn-table-frame">
+            <table class="registry-table review-center-table review-topic-graph-table syn-table">
               <thead>
                 <tr>
                   <ReviewTableHeaders

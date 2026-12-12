@@ -1,71 +1,71 @@
 # Debug Probe
 
-## Purpose
+## Propósito
 
-The debug probe package is primarily used for Workflow system development testing and problem diagnosis. It contains multiple debug-only workflows covering `applyResult` contract, Sequence Orchestration, interactive execution, and Host Bridge connectivity scenarios.
+El paquete Debug Probe se utiliza principalmente para probar el desarrollo del sistema Workflow y diagnosticar problemas. Incluye varios workflows exclusivos de depuración que cubren el contrato de `applyResult`, la orquestación de secuencias, la ejecución interactiva y los escenarios de conectividad de Host Bridge.
 
-All debug workflows are marked with `debug_only: true` and are only visible in debug mode.
+Todos los workflows de depuración están marcados con `debug_only: true` y solo aparecen en el modo de depuración.
 
-## Included Debug Workflows
+## Flujos de depuración incluidos
 
-### Apply Contract Debugging
+### Depuración del contrato Apply
 
-Verify various invocation combinations of `buildRequest` / `applyResult` hooks:
+Verificar diversas combinaciones de invocación de los hooks `buildRequest` / `applyResult`:
 
-| Workflow | Description |
+| Workflow | Descripción |
 |---------|------|
-| Debug: Apply Single Result | Single job + result retrieval method |
-| Debug: Apply Single Bundle | Single job + bundle retrieval method |
-| Debug: Apply Sequence Result | Multi-step sequence + result retrieval |
-| Debug: Apply Sequence Bundle | Multi-step sequence + bundle retrieval |
-| Debug: Apply Bundle Then Result | Bundle followed by result combined invocation |
-| Debug: Apply Result Then Bundle | Result followed by bundle combined invocation |
+| Debug: Apply Single Result | Un solo trabajo + método de recuperación del resultado |
+| Debug: Apply Single Bundle | Un solo trabajo + método de recuperación del paquete |
+| Debug: Apply Sequence Result | Secuencia de varios pasos + recuperación del resultado |
+| Debug: Apply Sequence Bundle | Secuencia de varios pasos + recuperación del paquete |
+| Debug: Apply Bundle Then Result | Invocación combinada: primero el paquete, después el resultado |
+| Debug: Apply Result Then Bundle | Invocación combinada: primero el resultado, después el paquete |
 
-### Sequence Debugging
+### Depuración de secuencias
 
-Verify the multi-step coordination mechanism of Sequence Orchestration:
+Verificar el mecanismo de coordinación de varios pasos de la orquestación de secuencias:
 
-| Workflow | Description |
+| Workflow | Descripción |
 |---------|------|
-| Debug Sequence Linear Probe | Verify serial execution and default relay handoff (pass_through) |
-| Debug Sequence Workspace Reuse Probe | Verify cross-step workspace reuse (workspace: reuse-workflow) |
-| Debug Sequence Context Isolation Probe | Verify explicit relay filtering and isolated workspace (workspace: new + handoff selective mapping) |
+| Debug Sequence Linear Probe | Verificar la ejecución en serie y el traspaso predeterminado de retransmisión (`pass_through`) |
+| Debug Sequence Workspace Reuse Probe | Verificar la reutilización del espacio de trabajo entre pasos (`workspace: reuse-workflow`) |
+| Debug Sequence Context Isolation Probe | Verificar el filtrado explícito de retransmisión y el espacio de trabajo aislado (`workspace: new` + mapeo selectivo de `handoff`) |
 
-### Interactive Debugging
+### Depuración interactiva
 
-Verify interactive workflows that require user replies:
+Verificar workflows interactivos que requieren respuestas del usuario:
 
-| Workflow | Description |
+| Workflow | Descripción |
 |---------|------|
-| Debug: Interactive Choice Probe | Verify the interactive choice flow |
-| Debug: Interactive Then Result | Interactive execution followed by result retrieval |
+| Debug: Interactive Choice Probe | Verificar el flujo de selección interactiva |
+| Debug: Interactive Then Result | Ejecución interactiva seguida de recuperación del resultado |
 
-### Host Bridge Debugging
+### Depuración de Host Bridge
 
-| Workflow | Description |
+| Workflow | Descripción |
 |---------|------|
-| Debug: Host Bridge Connectivity Probe | Verify Host Bridge connectivity and permissions |
+| Debug: Host Bridge Connectivity Probe | Verificar la conectividad y los permisos de Host Bridge |
 
 ### General
 
-| Workflow | Description |
+| Workflow | Descripción |
 |---------|------|
-| Workflow Debug Probe | Check Workflow pre-execution state and open the diagnostics panel |
+| Workflow Debug Probe | Comprobar el estado de Workflow antes de la ejecución y abrir el panel de diagnóstico |
 
-## When to Use
+## Cuándo usarlos
 
-- Verify behavior after developing or modifying the Workflow system
-- Troubleshoot abnormal Workflow execution issues
-- Verify the relay mechanism of Sequence Orchestration
-- Verify whether the `applyResult` hook contract meets expectations
-- Verify Host Bridge connectivity and permission configuration
+- Verificar el comportamiento después de desarrollar o modificar el sistema Workflow
+- Solucionar anomalías en la ejecución de Workflow
+- Verificar el mecanismo de retransmisión de la orquestación de secuencias
+- Verificar si el contrato del hook `applyResult` cumple lo esperado
+- Verificar la conectividad de Host Bridge y la configuración de permisos
 
-## Dependencies
+## Dependencias
 
-- **Backend**: Skill-Runner service
-- All marked as `debug_only`, only appear in debug mode
+- **Backend**: servicio Skill-Runner
+- Todos están marcados como `debug_only` y solo aparecen en modo de depuración
 
-## Next Steps
+## Próximos pasos
 
-- [Debugging & Testing](custom/debugging) — Debugging methods for custom Workflows
-- [Hook System](custom/hooks) — Hook API signatures and usage
+- [Depuración y pruebas](custom/debugging) — Métodos de depuración para workflows personalizados
+- [Sistema de Hooks](custom/hooks) — Firmas de la API de hooks y su uso

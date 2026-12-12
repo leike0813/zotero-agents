@@ -101,6 +101,10 @@ export type DashboardRuntimeLogsSelection = {
   contextChips: DashboardRuntimeLogsContextChip[];
   clearContextLabel: string;
   budgetText: string;
+  budgetFillPercent?: number;
+  totalEntries?: number;
+  actionsMenuLabel?: string;
+  searchPlaceholder?: string;
   copySelectedLabel: string;
   copyVisibleNdjsonLabel: string;
   copyDiagnosticBundleLabel: string;
@@ -198,43 +202,6 @@ function formatCopySuccess(template: string, count: number): string {
 // reverts after a short window. The timer is cleaned up on unmount.
 const COPY_FEEDBACK_REVERT_MS = 900;
 
-function LogsCopyButton(props: {
-  label: string;
-  copiedLabel: string;
-  disabled: boolean;
-  onCopy: () => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-    },
-    [],
-  );
-  return (
-    <button
-      class="btn"
-      disabled={props.disabled}
-      onClick={() => {
-        props.onCopy();
-        setCopied(true);
-        if (timerRef.current !== null) {
-          clearTimeout(timerRef.current);
-        }
-        timerRef.current = setTimeout(() => {
-          timerRef.current = null;
-          setCopied(false);
-        }, COPY_FEEDBACK_REVERT_MS);
-      }}
-    >
-      {copied ? props.copiedLabel : props.label}
-    </button>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Log table + detail pane island
 // ---------------------------------------------------------------------------
@@ -296,6 +263,7 @@ class RuntimeLogsTableIsland {
     listPane.appendChild(this.tableWrap);
     this.detailPane = document.createElement("div");
     this.detailPane.className = "logs-detail-pane";
+    this.detailPane.hidden = true;
     container.appendChild(listPane);
     container.appendChild(this.detailPane);
   }
@@ -524,6 +492,7 @@ class RuntimeLogsTableIsland {
     this.detailScrollTop = 0;
     this.detailPane.replaceChildren();
     this.detailPane.classList.remove("visible");
+    this.detailPane.hidden = true;
     const active = this.tbody.querySelector("tr.reading");
     if (active) {
       active.classList.remove("reading");
@@ -569,12 +538,14 @@ class RuntimeLogsTableIsland {
     this.detailPane.replaceChildren();
     if (!row) {
       this.detailPane.classList.remove("visible");
+      this.detailPane.hidden = true;
       const empty = document.createElement("div");
       empty.className = "logs-detail-empty";
       empty.textContent = view.selectToViewText;
       this.detailPane.appendChild(empty);
       return;
     }
+    this.detailPane.hidden = false;
     this.detailPane.classList.add("visible");
 
     const header = document.createElement("div");
@@ -794,20 +765,250 @@ export const RuntimeLogsRegion = memo(
       }
     };
 
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState("");
+    const menuRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+      if (!menuOpen) return;
+      const doc =
+        menuRef.current?.ownerDocument ||
+        (typeof document !== "undefined" ? document : null);
+      if (!doc) return;
+      const handlePointerDown = (event: MouseEvent) => {
+        if (
+          menuRef.current &&
+          event.target &&
+          typeof (menuRef.current as Node).contains === "function" &&
+          !menuRef.current.contains(event.target as Node)
+        ) {
+          setMenuOpen(false);
+        }
+      };
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          setMenuOpen(false);
+        }
+      };
+      doc.addEventListener("mousedown", handlePointerDown);
+      doc.addEventListener("keydown", handleKeyDown);
+      return () => {
+        doc.removeEventListener("mousedown", handlePointerDown);
+        doc.removeEventListener("keydown", handleKeyDown);
+      };
+    }, [menuOpen]);
+
+    const searchNeedle = searchQuery.trim().toLowerCase();
+    const visibleRows = searchNeedle
+      ? selection.rows.filter(
+          (row) =>
+            row.message.toLowerCase().includes(searchNeedle) ||
+            row.scope.toLowerCase().includes(searchNeedle) ||
+            row.stage.toLowerCase().includes(searchNeedle) ||
+            row.level.toLowerCase().includes(searchNeedle) ||
+            row.detailPayloadJson.toLowerCase().includes(searchNeedle),
+        )
+      : selection.rows;
+
+    const tableSelection = searchNeedle
+      ? { ...selection, rows: visibleRows }
+      : selection;
+
+    const levelCounts: Record<string, number> = {};
+    for (const row of selection.rows) {
+      const key = String(row.level || "").toLowerCase();
+      levelCounts[key] = (levelCounts[key] || 0) + 1;
+    }
+
+    const totalCount =
+      typeof selection.totalEntries === "number"
+        ? selection.totalEntries
+        : selection.rows.length;
+    const budgetPercent =
+      typeof selection.budgetFillPercent === "number"
+        ? Math.max(0, Math.min(100, selection.budgetFillPercent))
+        : 0;
+
     return (
       <div
         class="dashboard-runtime-logs"
         data-region-content="dashboard-runtime-logs"
       >
-        <h2 class="page-title">{selection.pageTitle}</h2>
-        <div class="toolbar logs-toolbar">
-          <div class="logs-filter-wrap">
+        <header class="dash-view-header">
+          <div class="dash-view-title-group">
+            <h2 class="page-title">{selection.pageTitle}</h2>
+            <span class="dash-view-sub mono">
+              {`${visibleRows.length} / ${totalCount}`}
+            </span>
+          </div>
+          <div class="dash-view-actions">
+            <div
+              class="quota-meter"
+              data-runtime-log-budget="true"
+              title={selection.budgetText}
+            >
+              <span class="mono">{selection.budgetText}</span>
+              <span class="quota-bar" aria-hidden="true">
+                <span
+                  class="quota-fill"
+                  style={{ width: `${budgetPercent}%` }}
+                />
+              </span>
+            </div>
+            <label class="dash-switch" data-role="runtime-logs-diagnostic">
+              <input
+                type="checkbox"
+                checked={selection.diagnosticMode}
+                onChange={(event) =>
+                  onAction("runtime-logs-toggle-diagnostic", {
+                    enabled: event.currentTarget.checked,
+                  })
+                }
+              />
+              <span class="dash-switch-track" aria-hidden="true" />
+              <span>{selection.diagnosticModeLabel}</span>
+            </label>
+            <div class="dash-menu-anchor" ref={menuRef}>
+              <button
+                type="button"
+                class="btn sm"
+                data-role="runtime-logs-actions-toggle"
+                aria-expanded={menuOpen ? "true" : "false"}
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <span>{selection.actionsMenuLabel || "Export & Actions"}</span>
+                <span
+                  class="zs-icon zs-icon-sm zs-icon-arrow-down"
+                  aria-hidden="true"
+                />
+              </button>
+              {menuOpen ? (
+                <div
+                  class="dash-dropdown-menu"
+                  data-role="runtime-logs-actions-menu"
+                  role="menu"
+                >
+                  <button
+                    type="button"
+                    class="dash-dropdown-item"
+                    role="menuitem"
+                    disabled={selectedCount === 0}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      copySelected();
+                    }}
+                  >
+                    <span
+                      class="zs-icon zs-icon-sm zs-icon-content-copy"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {selectedCount > 0
+                        ? `${selection.copySelectedLabel} (${selectedCount})`
+                        : selection.copySelectedLabel}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    class="dash-dropdown-item"
+                    role="menuitem"
+                    disabled={!hasLogs}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      copyVisibleNdjson();
+                    }}
+                  >
+                    <span
+                      class="zs-icon zs-icon-sm zs-icon-content-copy"
+                      aria-hidden="true"
+                    />
+                    <span>{selection.copyVisibleNdjsonLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="dash-dropdown-item"
+                    role="menuitem"
+                    disabled={!hasLogs}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onAction("runtime-logs-copy-issue-summary", {});
+                      onToast(selection.copySuccessIssueText);
+                    }}
+                  >
+                    <span
+                      class="zs-icon zs-icon-sm zs-icon-content-copy"
+                      aria-hidden="true"
+                    />
+                    <span>{selection.copyIssueSummaryLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="dash-dropdown-item"
+                    role="menuitem"
+                    disabled={!hasLogs}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onAction("runtime-logs-copy-diagnostic-bundle", {});
+                      onToast(selection.copySuccessBundleText);
+                    }}
+                  >
+                    <span
+                      class="zs-icon zs-icon-sm zs-icon-archive"
+                      aria-hidden="true"
+                    />
+                    <span>{selection.copyDiagnosticBundleLabel}</span>
+                  </button>
+                  <div class="dash-dropdown-sep" />
+                  <button
+                    type="button"
+                    class="dash-dropdown-item danger"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      clearLogs();
+                    }}
+                  >
+                    <span
+                      class="zs-icon zs-icon-sm zs-icon-close"
+                      aria-hidden="true"
+                    />
+                    <span>{selection.clearLabel}</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </header>
+
+        <div class="logs-toolbar">
+          <div class="logs-filter-levels">
+            {selection.levelOptions.map((option) => {
+              const active =
+                selection.activeLevels.indexOf(option.value) !== -1;
+              const count = levelCounts[option.value] || 0;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  class={`dash-filter-pill lvl-${option.value}`}
+                  data-log-level={option.value}
+                  aria-pressed={active ? "true" : "false"}
+                  onClick={() => toggleLevel(option.value, !active)}
+                >
+                  <span>{option.title}</span>
+                  <span class="mono">{String(count)}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div class="dash-toolbar-group">
             {!(
               selection.filters.requestId ||
               selection.filters.jobId ||
               selection.filters.runId
             ) && (
               <select
+                class="dash-select dash-select-sm"
                 aria-label={`${selection.timeRangeCurrentLabel} / ${selection.timeRangeHistoryLabel}`}
                 value={selection.filters.timeRange ?? "current"}
                 onChange={(event) =>
@@ -827,23 +1028,6 @@ export const RuntimeLogsRegion = memo(
                 </option>
               </select>
             )}
-            <div class="logs-filter-levels">
-              {selection.levelOptions.map((option) => (
-                <label key={option.value} class="logs-filter-checkbox-label">
-                  <input
-                    type="checkbox"
-                    value={option.value}
-                    checked={
-                      selection.activeLevels.indexOf(option.value) !== -1
-                    }
-                    onChange={(event) =>
-                      toggleLevel(option.value, event.currentTarget.checked)
-                    }
-                  />
-                  <span class="logs-filter-text">{option.title}</span>
-                </label>
-              ))}
-            </div>
             {selection.backendOptions.length > 0 ? (
               <div class="logs-filter-dropdown-wrap">
                 <span class="logs-filter-label">
@@ -884,86 +1068,46 @@ export const RuntimeLogsRegion = memo(
                 />
               </div>
             ) : null}
-            <div class="logs-filter-diagnostic">
-              <label class="logs-filter-checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={selection.diagnosticMode}
-                  onChange={(event) =>
-                    onAction("runtime-logs-toggle-diagnostic", {
-                      enabled: event.currentTarget.checked,
-                    })
-                  }
-                />
-                <span class="logs-filter-text">
-                  {selection.diagnosticModeLabel}
-                </span>
-              </label>
-            </div>
-          </div>
-          <div class="logs-context-wrap">
-            {selection.contextChips.length > 0 ? (
-              <>
-                <span class="logs-context-label">
-                  {selection.contextScopeLabel}
-                </span>
-                {selection.contextChips.map((chip) => (
-                  <span key={chip.key} class="logs-context-badge mono">
-                    {chip.key}={chip.value}
-                  </span>
-                ))}
-                <button
-                  class="btn clear"
-                  onClick={() => onAction("runtime-logs-clear-context", {})}
-                >
-                  {selection.clearContextLabel}
-                </button>
-              </>
-            ) : null}
-          </div>
-          <div class="logs-budget-status" data-runtime-log-budget="true">
-            {selection.budgetText}
-          </div>
-          <div class="logs-action-wrap">
-            <div class="logs-copy-group">
-              <LogsCopyButton
-                label={selection.copySelectedLabel}
-                copiedLabel={selection.copiedLabel}
-                disabled={selectedCount === 0}
-                onCopy={copySelected}
-              />
-              <LogsCopyButton
-                label={selection.copyVisibleNdjsonLabel}
-                copiedLabel={selection.copiedLabel}
-                disabled={!hasLogs}
-                onCopy={copyVisibleNdjson}
-              />
-              <LogsCopyButton
-                label={selection.copyDiagnosticBundleLabel}
-                copiedLabel={selection.copiedLabel}
-                disabled={!hasLogs}
-                onCopy={() => {
-                  onAction("runtime-logs-copy-diagnostic-bundle", {});
-                  onToast(selection.copySuccessBundleText);
-                }}
-              />
-              <LogsCopyButton
-                label={selection.copyIssueSummaryLabel}
-                copiedLabel={selection.copiedLabel}
-                disabled={!hasLogs}
-                onCopy={() => {
-                  onAction("runtime-logs-copy-issue-summary", {});
-                  onToast(selection.copySuccessIssueText);
-                }}
-              />
-            </div>
-            <button class="btn clear" onClick={clearLogs}>
-              {selection.clearLabel}
-            </button>
+            <input
+              type="search"
+              class="dash-input dash-input-sm"
+              data-role="runtime-logs-search"
+              value={searchQuery}
+              placeholder={
+                selection.searchPlaceholder || "Search messages / Request ID..."
+              }
+              aria-label={
+                selection.searchPlaceholder || "Search messages / Request ID..."
+              }
+              onInput={(event) =>
+                setSearchQuery((event.currentTarget as HTMLInputElement).value)
+              }
+            />
           </div>
         </div>
+
+        {selection.contextChips.length > 0 ? (
+          <div class="logs-context-strip">
+            <div class="logs-context-wrap">
+              <span>{selection.contextScopeLabel}</span>
+              {selection.contextChips.map((chip) => (
+                <span key={chip.key} class="logs-context-badge mono">
+                  {chip.key}={chip.value}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              class="btn xs"
+              onClick={() => onAction("runtime-logs-clear-context", {})}
+            >
+              {selection.clearContextLabel}
+            </button>
+          </div>
+        ) : null}
+
         <LogsTableIsland
-          selection={selection}
+          selection={tableSelection}
           onAction={onAction}
           onToast={onToast}
         />

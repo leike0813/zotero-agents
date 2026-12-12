@@ -22,7 +22,11 @@ import { ConceptsRegion } from "./components/ConceptsRegion";
 import { TagsRegion } from "./components/TagsRegion";
 import { RegistryRegion } from "./components/registry/RegistryRegion";
 import { ReviewCenterRegion } from "./components/reviewCenter/ReviewCenterRegion";
-import { ReaderRegion } from "./components/reader/ReaderRegion";
+import {
+  ReaderRegion,
+  type ReaderSlidesHostProps,
+} from "./components/reader/ReaderRegion";
+import { TopicSlidesView } from "./components/reader/slides/TopicSlidesView";
 import { GraphRegion } from "./components/graph/GraphRegion";
 import type { CitationGraphVendors } from "./components/graph/sigmaIsland";
 import type { SynthesisGraphRegionSelection } from "./components/graph/GraphRegion";
@@ -248,6 +252,10 @@ function setPersistentSurfaceActive(
     mount.style.visibility = "hidden";
     mount.style.pointerEvents = "none";
   }
+}
+
+function renderHostedTopicSlides(props: ReaderSlidesHostProps) {
+  return h(TopicSlidesView, props);
 }
 
 export function createSynthesisWorkbenchChromeRenderer(
@@ -509,6 +517,10 @@ export function createSynthesisWorkbenchChromeRenderer(
           content = h(ReaderRegion, {
             ...common,
             selection: business.selection,
+            renderSlidesView:
+              panel?.hostShape === "hosted"
+                ? renderHostedTopicSlides
+                : undefined,
           });
           break;
         case "graph":

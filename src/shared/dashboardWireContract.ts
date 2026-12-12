@@ -626,12 +626,19 @@ export type DashboardRuntimeLogFilters = {
   runId?: string;
 };
 
+export type DashboardBackendHealth = "online" | "degraded" | "offline";
+
 export type DashboardTabDescriptor = {
   key: string;
   label: string;
+  displayName?: string;
   group: "system" | "backend";
   backendId?: string;
   backendType?: string;
+  health?: DashboardBackendHealth;
+  activeCount?: number;
+  badgeCount?: number;
+  badgeTone?: "accent" | "warn" | "danger";
   disabled?: boolean;
   disabledReason?: string;
 };
@@ -647,6 +654,7 @@ export type DashboardTaskSummary = {
 export type DashboardHomeWorkflowEntry = {
   workflowId: string;
   workflowLabel: string;
+  description?: string;
   providerId: string;
   configurable: boolean;
   official: boolean;
@@ -668,6 +676,9 @@ export type DashboardBackendView = {
   backendId: string;
   backendType: string;
   backendBaseUrl: string;
+  backendEndpoint?: string;
+  backendHealth?: DashboardBackendHealth;
+  activeCount?: number;
   selectedSubview?: "runs" | "management";
   managementUiUrl?: string;
   title: string;

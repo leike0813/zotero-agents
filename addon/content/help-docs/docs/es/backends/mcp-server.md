@@ -12,22 +12,22 @@ Zotero → Configuración → Zotero Agents → Host Bridge → **Habilitar MCP 
 
 Una única casilla activa o desactiva el servidor. Habilitado por defecto.
 
-### Valores predeterminados no configurables
+### Configuración de red y solicitudes
 
 | Configuración | Valor | Razón |
 |---------------|-------|-------|
-| Dirección de escucha | `127.0.0.1` | Seguridad: solo loopback |
-| Validación de origen | Estricta | Solo `127.0.0.1`, `localhost`, `[::1]` |
+| Dirección de escucha | Dirección de Host Bridge | Loopback por defecto; el modo LAN expone la dirección de enlace de Host Bridge |
+| Validación de origen | Estricta por defecto | Sin modo LAN, solo se aceptan orígenes loopback |
 | Límite de tamaño de solicitud | 1 MB | Protección de memoria |
 | Protección de escritura | Habilitada | Todas las operaciones de escritura requieren aprobación |
 
 ## Seguridad
 
-- **Autenticación Bearer Token**: comparte el mismo token de sesión/maestro que Host Bridge
-- **Solo loopback**: no es posible el acceso remoto
-- **Validación de origen**: las solicitudes de origen cruzado se rechazan (403)
+- **Autenticación Bearer Token**: acepta el token de sesión activo de Host Bridge o el token maestro
+- **Loopback por defecto**: el acceso remoto sigue la configuración **Activar acceso LAN** de Host Bridge
+- **Validación de origen**: los orígenes no loopback se rechazan con 403 en el modo loopback predeterminado
 - **Límite de 1 MB**: las solicitudes de mayor tamaño se rechazan con 413
-- **Cola monohilo**: 1 en ejecución + 8 en cola, 45s de tiempo de ejecución, 30s de tiempo de espera en cola
+- **Admisión concurrente**: se ejecutan hasta 9 controladores de herramientas a la vez, con un tiempo de ejecución de 45 s; las llamadas que superan el límite se rechazan inmediatamente sin esperar en una cola
 - **Circuit breakers**: 3 fallos en 5 minutos → herramienta pausada durante 60s
 
 ## Conexión de clientes MCP
@@ -38,7 +38,7 @@ Una única casilla activa o desactiva el servidor. Habilitado por defecto.
 http://127.0.0.1:<puerto>/mcp
 ```
 
-El puerto se asigna automáticamente (rango 26370-26569). Consulta el endpoint de Host Bridge en las preferencias para conocer el puerto real.
+Por defecto, el puerto se asigna aleatoriamente entre 26570 y 26769. El modo LAN requiere un puerto fijo. Si el puerto fijo está habilitado, usa el puerto configurado en Host Bridge. Consulta la dirección y el puerto reales en el endpoint de Host Bridge dentro de Preferencias.
 
 ### Ejemplo de configuración para Claude Desktop
 
@@ -47,7 +47,7 @@ El puerto se asigna automáticamente (rango 26370-26569). Consulta el endpoint d
   "mcpServers": {
     "zotero-skills": {
       "type": "http",
-      "url": "http://127.0.0.1:26370/mcp",
+      "url": "http://127.0.0.1:26570/mcp",
       "headers": {
         "Authorization": "Bearer <tu-token>"
       }
@@ -56,7 +56,7 @@ El puerto se asigna automáticamente (rango 26370-26569). Consulta el endpoint d
 }
 ```
 
-Obtén el token en Preferencias → Host Bridge → **Copiar token maestro**.
+Este ejemplo usa 26570, el valor predeterminado del ajuste de puerto fijo. Activa **Usar puerto fijo** en Preferencias y sustituye la URL por el endpoint real que se muestra allí. Puedes obtener un token persistente en Preferencias → Host Bridge → **Copiar token maestro** o usar el token de sesión activo de Host Bridge.
 
 ### Detalles del protocolo
 

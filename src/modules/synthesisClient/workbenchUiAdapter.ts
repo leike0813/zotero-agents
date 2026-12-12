@@ -14,6 +14,7 @@ import type {
   SynthesisUiSnapshotInput,
   SynthesisUiState,
 } from "../synthesis/uiModel";
+import type { resolveZoteroSynthesisTopicDigestRef } from "../synthesis/libraryAdapter";
 
 export type SynthesisWorkbenchGraphLayoutFailure = {
   graphHash: string;
@@ -261,9 +262,10 @@ export function toSynthesisUiSnapshotInput(
   return projection as unknown as SynthesisUiSnapshotInput;
 }
 
-export function toSynthesisWorkbenchPaperDigestReadRequest(
+export async function toSynthesisWorkbenchPaperDigestReadRequest(
   args: Record<string, unknown>,
-): SynthesisWorkbenchPaperDigestReadRequest {
+  resolveDigestRef?: typeof resolveZoteroSynthesisTopicDigestRef,
+): Promise<SynthesisWorkbenchPaperDigestReadRequest> {
   const topicId = typeof args.topicId === "string" ? args.topicId.trim() : "";
   const paperRefValue = args.paper_ref ?? args.paperRef;
   const paperRef =
@@ -284,10 +286,30 @@ export function toSynthesisWorkbenchPaperDigestReadRequest(
 
   let digestRef: SynthesisWorkbenchPaperDigestReadRequest["digestRef"];
   if (digestRefValue !== undefined) {
-    const source = toSynthesisJsonObject(
-      digestRefValue,
-      "$.workbench.digestRef",
-    );
+    let localRef = digestRefValue;
+    if (digestRefValue && typeof digestRefValue === "object") {
+      const prototype = Object.getPrototypeOf(digestRefValue);
+      if (
+        prototype &&
+        prototype !== Object.prototype &&
+        Object.getPrototypeOf(prototype) === null
+      ) {
+        const constructor = Object.getOwnPropertyDescriptor(
+          prototype,
+          "constructor",
+        )?.value;
+        if (
+          typeof constructor === "function" &&
+          constructor.prototype === prototype &&
+          Function.prototype.toString.call(constructor) ===
+            Function.prototype.toString.call(Object)
+        ) {
+          // The direct Workbench bridge passes the page's plain object by reference.
+          localRef = { ...digestRefValue };
+        }
+      }
+    }
+    const source = toSynthesisJsonObject(localRef, "$.workbench.digestRef");
     const digestPaperRef = source.paper_ref ?? source.paperRef;
     const payloadHash = source.payload_hash ?? source.payloadHash;
     const locator = source.locator;
@@ -296,8 +318,8 @@ export function toSynthesisWorkbenchPaperDigestReadRequest(
     if (
       typeof digestPaperRef !== "string" ||
       digestPaperRef.trim() !== paperRef ||
-      typeof payloadHash !== "string" ||
-      !payloadHash.trim() ||
+      (payloadHash !== undefined &&
+        (typeof payloadHash !== "string" || !payloadHash.trim())) ||
       (locator !== undefined &&
         (typeof locator !== "string" || !locator.trim())) ||
       (libraryId !== undefined &&
@@ -313,13 +335,24 @@ export function toSynthesisWorkbenchPaperDigestReadRequest(
         { field: "digestRef" },
       );
     }
-    digestRef = {
-      paperRef,
-      payloadHash: payloadHash.trim(),
-      ...(typeof locator === "string" ? { locator: locator.trim() } : {}),
-      ...(typeof libraryId === "number" ? { libraryId } : {}),
-      ...(typeof noteKey === "string" ? { noteKey: noteKey.trim() } : {}),
-    };
+    if (typeof locator === "string" && typeof payloadHash === "string") {
+      digestRef = {
+        paperRef,
+        locator: locator.trim(),
+        payloadHash: payloadHash.trim(),
+        ...(typeof libraryId === "number" ? { libraryId } : {}),
+        ...(typeof noteKey === "string" ? { noteKey: noteKey.trim() } : {}),
+      };
+    } else if (resolveDigestRef && typeof noteKey === "string") {
+      digestRef = await resolveDigestRef(
+        paperRef,
+        noteKey.trim(),
+        typeof libraryId === "number" ? libraryId : undefined,
+      );
+      if (digestRef && typeof payloadHash === "string") {
+        digestRef.payloadHash = payloadHash.trim();
+      }
+    }
   }
 
   return {

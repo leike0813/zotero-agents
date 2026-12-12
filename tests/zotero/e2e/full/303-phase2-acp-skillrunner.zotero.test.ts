@@ -24,6 +24,7 @@ import {
   listSkillRunnerRunRecords,
   listSkillRunnerRunEvents,
   getSkillRunnerRunProjection,
+  type SkillRunnerRunRecord,
 } from "../../../../src/modules/skillRunner/run/skillRunnerRunStore";
 import { deletePluginRunStoreEntry } from "../../../../src/modules/pluginStateStore";
 import { probeAcpBackendRuntimeOptions } from "../../../../src/modules/acp/transport/acpBackendProbe";
@@ -33,7 +34,10 @@ import {
 } from "../../../../src/platform/windowsStdioBridgeService";
 import { createWorkflowHostApi } from "../../../../src/workflows/hostApi";
 import { getPref, setPref } from "../../../../src/utils/prefs";
-import { setDebugModeOverrideForTests } from "../../../../src/modules/debugMode";
+import {
+  setDebugModeOverrideForTests,
+  setSkillRunnerConnectionAuditSourceOverrideForTests,
+} from "../../../../src/modules/debugMode";
 import { listRuntimeLogs } from "../../../../src/modules/runtimeLogManager";
 import {
   readRuntimeTextFile,
@@ -72,6 +76,7 @@ import {
 } from "../../../../src/modules/skillRunner/run/skillRunnerTaskReconciler";
 import { resolveRuntimeHostCapabilities } from "../../../../src/utils/runtimeBridge";
 import { defaultSkillRunnerConnectionGovernor } from "../../../../src/modules/skillRunner/connection/skillRunnerConnectionGovernor";
+import { readSkillRunnerConnectionAudit } from "../../../../src/modules/skillRunner/connection/skillRunnerConnectionAuditStore";
 import { SkillRunnerManagementClient } from "../../../../src/providers/skillrunner/managementClient";
 import {
   getSkillRunnerWorkspaceReadModel,
@@ -238,11 +243,48 @@ async function refreshLiveSkillRunnerChrome() {
   throw new Error("SkillRunner chrome frame did not become ready");
 }
 
+async function setMockSkillRunnerJobHold(endpoint: string, enabled: boolean) {
+  const { fetch } = resolveRuntimeHostCapabilities();
+  const response = await fetch(`${endpoint}/__test/hold-jobs`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  assert.equal(response.status, 200);
+}
+
+function waitForSkillRunnerRequest(
+  findRun: () => SkillRunnerRunRecord | undefined,
+  getExecutionError: () => string,
+) {
+  return waitUntil(
+    () => {
+      const run = findRun();
+      const failure = getExecutionError() || run?.error;
+      if (failure) throw new Error(failure);
+      if (run?.requestId && run.submitPhase === "request_ready") return run;
+    },
+    60_000,
+    "SkillRunner request ready",
+  );
+}
+
 describe("System E2E Phase 2 ACP and SkillRunner", function () {
   this.timeout(240_000);
 
   before(function () {
     assert.isTrue(isSystemE2ERun());
+  });
+
+  after(async function () {
+    const bridgePid = getAcpWebSocketBridgeSnapshot()?.pid;
+    await shutdownAcpWebSocketBridgeService();
+    if (bridgePid) {
+      assert.isFalse(
+        await processIsAlive(bridgePid),
+        "ACP test bridge must exit",
+      );
+    }
   });
 
   // prettier-ignore
@@ -1835,8 +1877,13 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     );
     const endpoint = readDiagnosticsEnv("ZOTERO_TEST_SKILLRUNNER_ENDPOINT");
     const workflowDir = readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR");
-    const ownedRunKeys: string[] = [];
-    const ownedParents: Zotero.Item[] = [];
+    const backendId = "system-e2e-sr-03";
+    let firstRunKey = "";
+    let pending: Promise<unknown> | undefined;
+    const findOwnedRuns = () =>
+      listSkillRunnerRunRecords({ backendId }).filter(
+        (run) => !previousRunKeys.has(run.runKey),
+      );
     let caseError = "";
     const result = await runFamilyLifecycle({
       declaration: {
@@ -1862,7 +1909,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
           assert.isOk(workflow);
           const configured = await loadBackendsRegistry();
           const backend: BackendInstance = {
-            id: "system-e2e-sr-03",
+            id: backendId,
             displayName: "System E2E SkillRunner restart",
             type: "skillrunner",
             baseUrl: endpoint,
@@ -1874,15 +1921,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
               createBackendsPrefsDocument([...configured.backends, backend]),
             ),
           );
-          const held = await resolveRuntimeHostCapabilities().fetch(
-            `${endpoint}/__test/hold-jobs`,
-            {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ enabled: true }),
-            },
-          );
-          assert.equal(held.status, 200);
+          await setMockSkillRunnerJobHold(endpoint, true);
           const firstTableResponse =
             await resolveRuntimeHostCapabilities().fetch(
               `${endpoint}/__test/jobs`,
@@ -1892,7 +1931,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             instanceId: string;
           };
           let executionError = "";
-          const pending = executeWorkflowFromCurrentSelection({
+          pending = executeWorkflowFromCurrentSelection({
             win: Zotero.getMainWindow() as _ZoteroTypes.MainWindow,
             workflow: workflow!,
             executionOptionsOverride: { backendId: backend.id },
@@ -1900,29 +1939,16 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             executionError =
               error instanceof Error ? error.message : String(error);
           });
-          let first = listSkillRunnerRunRecords().find(
-            (run) =>
-              run.backendId === backend.id && !previousRunKeys.has(run.runKey),
+          const first = await waitForSkillRunnerRequest(
+            () => findOwnedRuns()[0],
+            () => executionError,
           );
-          for (let attempt = 0; attempt < 200; attempt += 1) {
-            if (first?.requestId && first.submitPhase === "request_ready")
-              break;
-            await new Promise((resolve) => setTimeout(resolve, 20));
-            first = listSkillRunnerRunRecords().find(
-              (run) =>
-                run.backendId === backend.id &&
-                !previousRunKeys.has(run.runKey),
-            );
-          }
-          assert.isOk(first, executionError);
-          assert.isNotEmpty(first!.requestId, first!.error);
-          assert.equal(first!.submitPhase, "request_ready");
           assert.notEqual(
             first!.status,
             "succeeded",
             "restart must precede terminal completion",
           );
-          ownedRunKeys.push(first!.runKey);
+          firstRunKey = first.runKey;
           const parentRef = (
             first!.requestPayload as {
               targetParentRef?: { libraryId: number; key: string };
@@ -1934,7 +1960,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             parentRef!.key,
           );
           assert.isOk(parent);
-          ownedParents.push(parent!);
           await emitZoteroTestDebug({
             kind: "system-e2e-peer-restart-request",
             caseId: "SR-03",
@@ -2027,19 +2052,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
               !previousRunKeys.has(run.runKey),
           );
           assert.isOk(followUp);
-          ownedRunKeys.push(followUp!.runKey);
-          const nextParentRef = (
-            followUp!.requestPayload as {
-              targetParentRef?: { libraryId: number; key: string };
-            }
-          )?.targetParentRef;
-          if (nextParentRef) {
-            const nextParent = Zotero.Items.getByLibraryAndKey(
-              nextParentRef.libraryId,
-              nextParentRef.key,
-            );
-            if (nextParent) ownedParents.push(nextParent);
-          }
           assert.equal(followUp!.status, "succeeded", followUp!.error);
           assert.equal(followUp!.apply.state, "succeeded");
         } catch (error) {
@@ -2048,12 +2060,27 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
         }
       },
       cleanup: async () => {
+        await setMockSkillRunnerJobHold(endpoint, false);
+        await pending;
         setDebugModeOverrideForTests();
         setPref("backendsConfigJson", previousBackendConfig);
-        for (const runKey of ownedRunKeys)
-          deletePluginRunStoreEntry("skillrunner", runKey);
-        for (const parent of ownedParents) await parent.eraseTx();
-        return ownedRunKeys.length === 2 ? "passed" : "indeterminate";
+        const ownedRuns = findOwnedRuns();
+        for (const run of ownedRuns) {
+          deletePluginRunStoreEntry("skillrunner", run.runKey);
+          const parentRef = (
+            run.requestPayload as {
+              targetParentRef?: { libraryId: number; key: string };
+            }
+          )?.targetParentRef;
+          if (parentRef) {
+            const parent = Zotero.Items.getByLibraryAndKey(
+              parentRef.libraryId,
+              parentRef.key,
+            );
+            await parent?.eraseTx();
+          }
+        }
+        return ownedRuns.length === 2 ? "passed" : "indeterminate";
       },
       healthGate: () => observeSystemE2EHealth(),
     });
@@ -2073,7 +2100,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             ? phase2Evidence(
                 "skillrunner-run",
                 "failed-missing-request",
-                ownedRunKeys[0],
+                firstRunKey,
               )
             : [],
         lifecycle: result.transitions.map((checkpoint) => ({
@@ -2101,17 +2128,13 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     let parent: Zotero.Item | undefined;
     let workspaceDir = "";
     let caseError = "";
-    const setDelay = async (delayMs: number) => {
-      const response = await resolveRuntimeHostCapabilities().fetch(
-        `${endpoint}/__test/handshake-delay`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ delayMs }),
-        },
-      );
-      assert.equal(response.status, 200);
-    };
+    const { fetch } = resolveRuntimeHostCapabilities();
+    let releaseHealth!: () => void;
+    const holdHealth = new Promise<void>((resolve) => {
+      releaseHealth = resolve;
+    });
+    let health: Promise<unknown> | undefined;
+    let pending: Promise<unknown> | undefined;
     const result = await runFamilyLifecycle({
       declaration: {
         familyId: "SR",
@@ -2127,6 +2150,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
       execute: async () => {
         try {
           setDebugModeOverrideForTests(true);
+          setSkillRunnerConnectionAuditSourceOverrideForTests(true);
           const workflow = (
             await loadWorkflowManifests(
               readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR"),
@@ -2149,55 +2173,48 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
               createBackendsPrefsDocument([...configured.backends, backend]),
             ),
           );
-          await setDelay(1800);
-          const health = new SkillRunnerManagementClient({
+          health = new SkillRunnerManagementClient({
             baseUrl: endpoint,
             backendId,
-          }).handshake({ lane: "health" });
-          for (let attempt = 0; attempt < 50; attempt += 1) {
-            if (
-              defaultSkillRunnerConnectionGovernor
-                .getCoreSnapshot()
-                .active.some(
-                  (entry) =>
-                    entry.backendId === backendId && entry.lane === "health",
-                )
-            )
-              break;
-            await new Promise((resolve) => setTimeout(resolve, 10));
-          }
-          assert.isTrue(
+            fetchImpl: async (url, init) => {
+              const response = await fetch(url, init);
+              await holdHealth;
+              return response;
+            },
+          }).handshake({ lane: "health", timeoutMs: 65_000 });
+          void health.catch(() => {});
+          const healthActive = () =>
             defaultSkillRunnerConnectionGovernor
               .getCoreSnapshot()
               .active.some(
                 (entry) =>
-                  entry.backendId === backendId && entry.lane === "health",
-              ),
-          );
-          const pending = executeWorkflowFromCurrentSelection({
+                  entry.backendId === backendId &&
+                  entry.lane === "health" &&
+                  entry.operation === "POST /v1/system/handshake",
+              );
+          await waitUntil(healthActive, 5_000, "SkillRunner health handshake");
+          pending = executeWorkflowFromCurrentSelection({
             win: Zotero.getMainWindow() as _ZoteroTypes.MainWindow,
             workflow: workflow!,
             executionOptionsOverride: { backendId },
           });
-          let sawSubmitHandshake = false;
-          for (let attempt = 0; attempt < 250; attempt += 1) {
-            sawSubmitHandshake = defaultSkillRunnerConnectionGovernor
-              .getCoreSnapshot()
-              .active.some(
-                (entry) =>
-                  entry.backendId === backendId &&
-                  entry.lane === "submit" &&
-                  entry.operation === "POST /v1/system/handshake",
-              );
-            if (sawSubmitHandshake) break;
-            await new Promise((resolve) => setTimeout(resolve, 10));
-          }
-          assert.isTrue(
-            sawSubmitHandshake,
-            "execution preflight must use the submit lane",
+          void pending.catch(() => {});
+          await waitUntil(
+            () =>
+              readSkillRunnerConnectionAudit(defaultSkillRunnerConnectionGovernor)
+                .events.some(
+                  (entry) =>
+                    entry.type === "started" &&
+                    entry.backendId === backendId &&
+                    entry.lane === "submit" &&
+                    entry.operation === "POST /v1/system/handshake",
+                ),
+            60_000,
+            "SkillRunner submit handshake",
           );
-          await health;
-          await pending;
+          assert.isTrue(healthActive(), "health handshake must still be active");
+          releaseHealth();
+          await Promise.all([health, pending]);
           const runs = listSkillRunnerRunRecords().filter(
             (run) =>
               run.backendId === backendId && !previousRunKeys.has(run.runKey),
@@ -2226,7 +2243,9 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
         }
       },
       cleanup: async () => {
-        await setDelay(0);
+        releaseHealth();
+        await Promise.allSettled([health, pending]);
+        setSkillRunnerConnectionAuditSourceOverrideForTests();
         setDebugModeOverrideForTests();
         setPref("backendsConfigJson", previousBackendConfig);
         if (runKey) deletePluginRunStoreEntry("skillrunner", runKey);
@@ -2276,7 +2295,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
     );
     const endpoint = readDiagnosticsEnv("ZOTERO_TEST_SKILLRUNNER_ENDPOINT");
     const workflowDir = readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR");
-    const fetchRuntime = resolveRuntimeHostCapabilities().fetch;
     let pending: Promise<unknown> | null = null;
     let runKey = "";
     let workspaceDir = "";
@@ -2319,16 +2337,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
               createBackendsPrefsDocument([...configured.backends, backend]),
             ),
           );
-          assert.equal(
-            (
-              await fetchRuntime(`${endpoint}/__test/hold-jobs`, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ enabled: true }),
-              })
-            ).status,
-            200,
-          );
+          await setMockSkillRunnerJobHold(endpoint, true);
           let executionError = "";
           pending = executeWorkflowFromCurrentSelection({
             win: Zotero.getMainWindow() as _ZoteroTypes.MainWindow,
@@ -2338,23 +2347,13 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             executionError =
               error instanceof Error ? error.message : String(error);
           });
-          let run = listSkillRunnerRunRecords().find(
-            (entry) =>
-              entry.backendId === backend.id &&
-              !previousRunKeys.has(entry.runKey),
+          const run = await waitForSkillRunnerRequest(
+            () =>
+              listSkillRunnerRunRecords({ backendId: backend.id }).find(
+                (entry) => !previousRunKeys.has(entry.runKey),
+              ),
+            () => executionError,
           );
-          for (let attempt = 0; attempt < 200; attempt += 1) {
-            if (run?.requestId && run.submitPhase === "request_ready") break;
-            await new Promise((resolve) => setTimeout(resolve, 20));
-            run = listSkillRunnerRunRecords().find(
-              (entry) =>
-                entry.backendId === backend.id &&
-                !previousRunKeys.has(entry.runKey),
-            );
-          }
-          assert.isOk(run, executionError);
-          assert.isNotEmpty(run!.requestId);
-          assert.equal(run!.submitPhase, "request_ready");
           assert.notEqual(run!.status, "succeeded");
           runKey = run!.runKey;
           const projection = getSkillRunnerRunProjection(runKey);
@@ -2470,24 +2469,15 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
             '[data-role="toolbar"]',
           )?.firstElementChild;
           assert.isOk(toolbar);
-          assert.equal(
-            (
-              await fetchRuntime(`${endpoint}/__test/hold-jobs`, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ enabled: false }),
-              })
-            ).status,
-            200,
-          );
+          await setMockSkillRunnerJobHold(endpoint, false);
           await pending;
           assert.isEmpty(executionError);
-          run = listSkillRunnerRunRecords().find(
+          const terminalRun = listSkillRunnerRunRecords().find(
             (entry) => entry.runKey === runKey,
           );
-          assert.isOk(run);
-          assert.equal(run!.status, "succeeded", run!.error);
-          workspaceDir = run!.result?.workspaceDir || "";
+          assert.isOk(terminalRun);
+          assert.equal(terminalRun!.status, "succeeded", terminalRun!.error);
+          workspaceDir = terminalRun!.result?.workspaceDir || "";
           const terminal = await waitForAssistantTranscriptRow(
             "skillrunner",
             "System E2E SkillRunner completed transcript",
@@ -2508,11 +2498,7 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
       },
       cleanup: async () => {
         closeAssistantWorkspaceSidebar();
-        await fetchRuntime(`${endpoint}/__test/hold-jobs`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ enabled: false }),
-        });
+        await setMockSkillRunnerJobHold(endpoint, false);
         if (pending) await pending;
         setDebugModeOverrideForTests();
         setPref("backendsConfigJson", previousBackendConfig);

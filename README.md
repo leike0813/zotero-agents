@@ -10,10 +10,11 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Rust-Native_Sidecar_%26_CLI-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
 </p>
 
 <p align="center">
@@ -28,129 +29,139 @@
   <a href="README-koKR.md">한국어</a> ·
   <a href="README-itIT.md">Italiano</a> ·
   <a href="README-ruRU.md">Русский</a> ·
-  <a href="https://leike0813.github.io/zotero-agents/">📖 Docs</a> ·
+  <a href="https://leike0813.github.io/zotero-agents/">Docs</a> ·
   <a href="https://github.com/leike0813/zotero-agents">GitHub</a> ·
   <a href="https://gitee.com/leike0813/zotero-agents">Gitee</a>
 </p>
 
-> **Repository history:** Zotero Agents was formerly named **Zotero Skills**. The old repository is kept at https://github.com/leike0813/Zotero-Skills for historical releases and migration records.
+> **Repository history:** Zotero Agents was formerly named **Zotero Skills**. The old repository remains at https://github.com/leike0813/Zotero-Skills for historical releases and migration records.
 
 ---
 
 <p align="center">
-  <strong>Your Zotero library, now powered by AI Agents.</strong><br/>
-  <sub>Turn literature search, analysis, management, synthesis, and writing preparation into auditable, traceable, and reusable research knowledge.</sub>
+  <strong>Your Zotero library, powered by AI Agents.</strong><br/>
+  <sub>Turn literature search, reading, curation, synthesis, and writing preparation into auditable, reusable research knowledge.</sub>
 </p>
 
 <p align="center">
   <a href="https://leike0813.github.io/zotero-agents/getting-started">
-    <img src="https://img.shields.io/badge/🚀_Quick_Start-3_steps-2ea44f?style=for-the-badge" alt="Quick Start" />
+    <img src="https://img.shields.io/badge/Quick_Start-4_steps-2ea44f?style=for-the-badge" alt="Quick Start" />
   </a>
   &nbsp;
   <a href="https://github.com/leike0813/zotero-agents/releases">
-    <img src="https://img.shields.io/badge/⬇_Download-Latest_Release-0366d6?style=for-the-badge" alt="Download" />
+    <img src="https://img.shields.io/badge/Download-Latest_Release-0366d6?style=for-the-badge" alt="Download" />
   </a>
 </p>
 
 ---
 
-Zotero Agents is an **all-in-one agentic workbench** for your Zotero library — not a chatbot that trades Q&A with you, but AI Agents that work directly inside your library, transforming papers from "PDFs you read and forget" into an **explorable, auditable, and accumulable research knowledge network**.
+Zotero Agents brings AI Agents directly into Zotero as an end-to-end research workbench. Papers stop sitting as disconnected PDFs: each reading pass, citation match, tag decision, and topic review accumulates inside your library as structured, inspectable evidence.
 
-**Hand your literature to the Agents — you just make decisions.** Literature Analysis — AI automatically extracts abstracts, references, and citation insights, producing three structured notes in a single run; Literature Search & Ingest — Agents search the web, filter candidates, and add papers to your library one by one after your confirmation; Tag Normalization — automatically organizes and infers tags based on your controlled vocabulary; Deep Reading — generates beautifully formatted HTML close-reading documents enriched with your library's knowledge; Topic Synthesis — focusing on a research direction, maps out foundational literature, cutting-edge work, key arguments, and methodological disputes, producing a once-and-for-all review report.
+You stay in charge of research judgment while Agents handle the heavy lifting. Run **Literature Analysis** to generate a structured digest, reference table, citation analysis, and paper score in one pass; use **Literature Search & Ingest** to discover, filter, and add candidate papers after your approval; normalize tags and repair bibliographic metadata against library rules; open **Deep Reading** for interactive HTML close-reading views; and run **Topic Planner** plus **Topic Synthesis** to map foundational work, competing methods, and open gaps into structured reports and presentation slides.
 
-Behind the scenes, three subsystems work in concert: a **pluggable Workflow engine** (all business logic ships as independent packages with zero coupling in the plugin itself), the **Synthesis Workbench** (citation graph, concept knowledge base, topic graph — aggregating per-paper analysis into a long-term knowledge layer), and **Host Bridge** (CLI + MCP let external Agents read and write your Zotero library, delegating research tasks to automation pipelines that run in the background).
-
----
+Four subsystems power the plugin:
 
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
-| **Pluggable Workflows** | **Assistant Sidebar** | **Synthesis Workbench** | **Host Bridge** |
-| Paper parsing, deep reading, tag normalization, topic synthesis — organized as extensible flows | Connect to Agents via ACP; collaborate on literature, items, and library through conversation | Manage citation networks, concepts, tags, and topic synthesis; knowledge layer accumulates over time | CLI + MCP let external Agents read Zotero context and write analysis results back |
+| **Pluggable Workflows** | **Assistant Sidebar & Workspace** | **Synthesis Workbench** | **Host Bridge Ecosystem** |
+| Decoupled workflow packages installed independently from the plugin shell, supporting ACP, Skill-Runner, HTTP, and local steps | Chat with Agents over live library context via ACP, monitor skill runs, switch grouped models, and approve write actions | Rust-backed native sidecar for citation graphs, canonical references, concepts, tags, topic reports/slides, and optional vector search | `zotero-bridge` CLI, MCP server, bundled Library Agent skills, and Hermes Librarian profile for external automation |
 
 ---
 
 ## Quick Navigation
 
-| I am...                                | Start here                                                       |
-| -------------------------------------- | ---------------------------------------------------------------- |
-| 🔰 A new user exploring what's possible | → [3-Step Quick Start](#3-step-quick-start)                      |
-| 📄 Processing papers (abstracts, interpretations) | → [Core Workflows](#core-workflows)                     |
-| 📊 Doing a literature review, need systematic knowledge | → [Synthesis Workbench](#synthesis-workbench)     |
-| 💬 Want to converse with AI about literature | → [AI Interaction Panels](#ai-interaction-panels)           |
-| 💰 Care about AI costs and engine choice | → [AI Engines & Costs](#ai-engines--costs)                      |
-| 🔌 External integration, let Agents read your library | → [Host Bridge & MCP](#host-bridge--mcp-server)    |
-| 🛠 A developer wanting to extend or contribute | → [Architecture Overview](#architecture-overview) · [Developer Docs](#developer-docs) |
-| 📚 Need the full user manual          | → [Documentation Site](https://leike0813.github.io/zotero-agents/) |
+| I want to... | Start here |
+| --- | --- |
+| Install and run my first workflow | → [4-Step Quick Start](#4-step-quick-start) |
+| Process papers (digests, scores, translation, deep reading) | → [Core Workflows](#core-workflows) · [Complete Official Workflow Catalog](#complete-official-workflow-catalog) |
+| Build citation graphs, concepts, vector search, and topic reviews | → [Synthesis Workbench](#synthesis-workbench) |
+| Chat with Agents about my library inside Zotero | → [Assistant Workspace & Sidebar](#assistant-workspace--sidebar) |
+| Connect external Agents (CLI, MCP, Library Agent, Hermes) | → [Host Bridge, MCP & External Agents](#host-bridge-mcp--external-agents) |
+| Compare Agent engines and token costs | → [AI Engines & Costs](#ai-engines--costs) |
+| Understand the architecture or contribute | → [Architecture Overview](#architecture-overview) · [Developer Docs](#developer-docs) |
+| Read the full user manual (9 languages) | → [Documentation Site](https://leike0813.github.io/zotero-agents/) |
 
 ---
 
-## Installation & Configuration
+## Installation & System Requirements
 
 ### System Requirements
 
-- [Zotero 7, 9, or 10](https://www.zotero.org/download/) (version ≥ 7.0)
-- If using the ACP backend: corresponding Agent CLI tools installed locally (`npx` auto-install also works)
-- If using the Skill-Runner backend: a deployed [Skill-Runner](https://github.com/leike0813/Skill-Runner) instance
+- [Zotero 7, 9, or 10](https://www.zotero.org/download/) (`≥ 7.0`)
+- **ACP backend (recommended)**: Any locally installed ACP-compatible Agent CLI, or Node.js/npm for `npx`-launched presets
+- **Skill-Runner backend (optional)**: A running [Skill-Runner](https://github.com/leike0813/Skill-Runner) instance (Docker recommended)
+- **MinerU PDF parsing (optional)**: A [MinerU](https://mineru.net) API token (or self-hosted compatible HTTP endpoint)
 
-> **About Zotero versions**: The production manifest supports Zotero 7 through 10. The automated real-host matrix pins Zotero 7.0.32, 9.0.6, and 10.0.1 on Windows x64 and Linux x64; macOS Intel and Apple Silicon currently provide non-blocking Zotero 10 formal-XPI evidence. A representative-version result does not imply that every historical patch release was tested.
+> **Zotero version support:** The production manifest targets Zotero 7 through 10. Automated real-host gates verify pinned representative releases — **7.0.32**, **9.0.6**, and **10.0.1** — on Windows x64 and Linux x64. macOS Intel and Apple Silicon run formal-XPI Zotero 10 smoke checks as non-blocking evidence. Representative-version gates verify those exact builds rather than every historical patch release.
 
 ### Backend Types
 
-| Backend Type | Recommendation | Use Case | Configuration |
-|--------------|----------------|----------|---------------|
-| **ACP** | 🥇 First choice | Direct connection to Agent CLI (Codex, OpenCode, Claude Code, Gemini CLI, Qwen Code), zero-config overhead | Add from preset in Backend Manager |
-| **Skill-Runner (Docker)** | 🥈 Recommended | Persistent service, independent of Zotero's lifecycle, supports LAN sharing | Docker compose up, then fill in URL in Backend Manager |
-| **Skill-Runner (One-click Deploy)** | 🥉 Emergency | Starts/stops with the plugin; closing Zotero terminates all tasks | One-click Deploy in Preferences |
+| Backend Type | Recommendation | Use Case | Setup |
+| --- | --- | --- | --- |
+| **ACP** | 🥇 First choice | Direct connection to local Agent CLIs via **38 built-in presets** (OpenCode, Codex, Claude Code, Gemini CLI, Hermes, Qwen Code, Copilot, Kilo, Cursor, etc.), with optional `npx` managed cache and isolated environments | Backend Manager → ACP → **Add from Preset** |
+| **Skill-Runner (Docker)** | 🥈 Recommended | Persistent background service decoupled from Zotero's lifecycle; supports LAN sharing | Deploy via Docker Compose, then add Base URL in Backend Manager |
+| **Skill-Runner (One-click Local)** | 🥉 Fallback | Starts and stops with Zotero; closing Zotero terminates running jobs | One-click Deploy in Preferences |
 
-> Additionally, the plugin includes two built-in backend types — **Generic HTTP** (calls any HTTP API, such as the MinerU service) and **Pass-Through** (purely local operations, such as note export/import) — which are used automatically by specific Workflows and require no extra attention.
+> Two additional built-in backend types require minimal or zero setup: **Generic HTTP** (used by HTTP API workflows such as **MinerU**, with a built-in `MinerU Official` preset) and **Pass-Through** (pure local operations such as note export/import, bundle transfer, and tag auditing).
 
 ---
 
-## 3-Step Quick Start
+## 4-Step Quick Start
 
 ### 1️⃣ Install the Plugin
 
-Download the `.xpi` file from [Releases](https://github.com/leike0813/zotero-agents/releases) → Zotero `Tools` → `Add-ons` → ⚙️ → `Install Add-on From File…` → Restart Zotero.
+Download the `.xpi` file from [Releases](https://github.com/leike0813/zotero-agents/releases) → Zotero `Tools` → `Add-ons` → ⚙️ → `Install Add-on From File…` → restart Zotero.
 
-### 2️⃣ Configure the AI Backend
+### 2️⃣ Install Official Workflow Packages
 
-> 🥇 **ACP First** — As long as you have an ACP-compatible Agent tool installed locally (Codex / OpenCode / Claude Code, etc.), use it directly with zero configuration.
+The plugin ships as an execution shell with no hardcoded business logic. Install the official workflow package right after setup:
 
-**Option A — Direct ACP Agent Connection (Recommended)**
+- Right-click any item in Zotero → `Zotero Agents` → **Install Official Workflow Packages**
+- Or install/update anytime from `Zotero → Settings → Zotero Agents`
 
-`Tools` → `Backend Manager` → ACP Tab → Select your Agent tool from **Add from Preset** → Save. No parameters needed.
+Official packages are distributed independently across three release channels (`stable` / `beta` / `dev`), and the plugin checks for package updates automatically on startup.
 
-**Option B — Docker-Deployed Skill-Runner (For persistent background service)**
+### 3️⃣ Configure a Backend
 
-[Deploy Skill-Runner via Docker](https://leike0813.github.io/zotero-agents/backends/skill-runner#推荐docker-常驻部署) on your machine, then add a SkillRunner instance in Backend Manager and fill in the Base URL.
+**Option A — Connect an ACP Agent (Recommended)**
 
-> Note: The one-click local backend deployment is only suitable for users who cannot install Agent / Docker. Closing Zotero will terminate all tasks.
+Open `Tools` → `Backend Manager` → **ACP** tab → **Add from Preset** → pick your Agent (for example OpenCode, Codex, Claude Code, Gemini CLI, or Kilo Code) → toggle `Use npx` or `Isolated environment` if desired → **Save**.
 
-### 3️⃣ Right-Click to Run
+**Option B — Configure MinerU for PDF → Markdown (Optional, Recommended)**
 
-In the Zotero literature list, **right-click a paper** and select `Zotero Agents` → `Literature Analysis`. In a few minutes, you'll see AI-generated abstracts, reference lists, and citation analysis in the notes pane.
+Register at [mineru.net](https://mineru.net) to get an API token → `Tools` → `Backend Manager` → **Generic HTTP** tab → **Add Generic HTTP Profile from Preset** → select `MinerU Official` → paste your token → **Save**.
 
-> For detailed configuration and usage instructions, visit the [Documentation Site](https://leike0813.github.io/zotero-agents/).
+**Option C — Docker Skill-Runner (For persistent background execution)**
+
+Follow the [Docker Persistent Deployment guide](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment), then add the instance Base URL under the **SkillRunner** tab in Backend Manager.
+
+### 4️⃣ Right-Click and Run
+
+Right-click a paper (or its Markdown attachment) → `Zotero Agents` → **Literature Analysis**. When the run finishes, four structured notes appear under the item: **Digest**, **References**, **Citation Analysis**, and **Literature Score**.
+
+> Full onboarding walkthrough: [Getting Started Guide](https://leike0813.github.io/zotero-agents/getting-started).
 
 ---
 
 ## Core Workflows
 
-The features you'll use every day — triggered by right-clicking a paper.
+Everyday workflows triggered from the Zotero context menu or Dashboard:
 
-| Feature | Description | Trigger |
-|---------|-------------|---------|
-| 📊 **Literature Analysis** | AI automatically generates paper abstracts, extracts references, and produces citation analysis reports. Can cascade into Tag Normalization | Right-click paper → `Literature Analysis` |
-| 💬 **Interactive Literature Explainer** | Multi-turn conversation for deep paper comprehension. AI answers go through a verification gate; uncertain answers are explicitly flagged — no hallucination worries. Conversation logs can be exported as study notes | Right-click paper → `Literature Explainer` |
-| 📖 **Deep Reading** | Generates a structured close-reading view with multi-segment translation and concept explanation | Right-click paper → `Deep Reading` |
-| 🌱 **Tag Vocabulary Initialization** | Interactively create a controlled tag vocabulary for your research domain with AI. Recommended before starting Literature Analysis | Dashboard → `Tag Bootstrapper` |
-| 🏷️ **Tag Normalization** | Automatically organizes tags based on controlled vocabulary; AI infers new tags pending review | Right-click item → `Tag Normalization` |
-| 🔎 **Literature Search & Ingest** | Let the Agent help you quickly expand your library: search, filter, confirm, and ingest directly | Dashboard → `Literature Search & Ingest` |
-| 📋 **PDF Parsing** | Convert PDF to Markdown (calls the MinerU service) | Right-click PDF → `MinerU` |
-| 📤 **Note Export/Import** | Batch export abstracts and notes as Markdown, or import external notes | Right-click selected items → Export/Import |
-| 📦 **Literature Bundle Export/Import** | Move literature items, attachments, notes, analysis payloads, and Markdown images between Zotero instances | Export from selected parent items; import from the workflow menu |
+| Workflow | What It Does | Trigger |
+| --- | --- | --- |
+| **Literature Analysis** ⭐ | Generates **Digest**, **References**, **Citation Analysis**, and **Literature Score** notes; can cascade into Tag Regulator | Right-click paper / `.md` → `Literature Analysis` |
+| **Literature Explainer** | Multi-turn paper Q&A backed by source evidence, inline citations, and explicit uncertainty flags; saves study notes on request | Right-click paper → `Literature Explainer` |
+| **Literature Deep Reading** | Produces a standalone interactive HTML close-reading document with section analysis, concepts, citations, and optional library enrichment | Right-click paper → `Deep Reading` |
+| **Literature Translator** | Translates academic papers with glossary controls and quality gates while preserving structure | Right-click paper → `Literature Translator` |
+| **Literature Metadata Curator** | Audits and repairs bibliographic metadata using identifiers and scholarly search evidence | Right-click item → `Literature Metadata Curator` |
+| **Literature Search & Ingest** | Searches scholarly sources, filters candidates with your review, and ingests approved papers into Zotero | Dashboard → `Literature Search & Ingest` |
+| **Tag Bootstrapper / Regulator / Auditor** | Builds a controlled tag vocabulary, infers/normalizes tags per item, and audits library-wide tag compliance | Dashboard / Right-click item |
+| **Topic Planner & Topic Synthesis** | Incrementally plans library topics, runs the 3-step synthesis pipeline (Prepare → Core Enrichment → Finalize), and updates topics as papers change | Dashboard → `Topic Planner` / `Create` or `Update Topic Synthesis` |
+| **Manuscript Literature Framing & Research Bundle** | Generates Introduction / Related Work LaTeX drafts or exports a portable research package of reports, sources, and evidence | Dashboard → `Manuscript Literature Framing` / `Export Research Bundle` |
+| **MinerU PDF Parsing** | Converts PDF attachments into structured Markdown + extracted images | Right-click PDF → `MinerU` |
+| **Note & Literature Bundle Transfer** | Exports/imports editable Markdown notes or moves complete parent items, attachments, notes, and payloads between Zotero instances via ZIP | Right-click items / Workflow menu |
 
-> **💡 About artifact notes**: The outputs of Literature Analysis (abstract, references, citation analysis) are added as Note attachments to the parent item. The content displayed in notes is **rendered** from backend data — directly editing the note content won't change the backend data. To edit, use "Export Notes" to export → modify → then "Import Notes" to re-import.
+> **About generated notes:** Literature Analysis notes are rendered from structured payloads stored alongside the item. Editing the note HTML directly does not update the underlying payload — use **Export Notes** → edit Markdown → **Import Notes** to keep both in sync.
 
 <p align="center">
 <table>
@@ -164,101 +175,145 @@ The features you'll use every day — triggered by right-clicking a paper.
 
 ---
 
-## Recommended Workflow
+## Recommended Research Flow
 
-From scratch to writing a literature review, follow these steps in order:
+To go from raw PDFs to a structured review, run the steps in order:
 
-### 📋 Step 1: Build a Tag Vocabulary
+### 1. Define Your Controlled Vocabulary
 
-Before starting Literature Analysis, it's recommended to use **Tag Bootstrapper** to initialize a controlled tag vocabulary for your research domain. This way, subsequent Literature Analysis runs can automatically organize tags for each paper.
+Start with **Tag Bootstrapper** so subsequent analysis runs map papers onto a consistent taxonomy:
 
+```text
+Dashboard → Tag Bootstrapper → Interactively define your domain tag vocabulary with the Agent
 ```
-Dashboard → Tag Bootstrapper → Interactively define your research domain tag taxonomy with AI
-```
 
-### 📥 Step 2: Ingest & Analyze
+### 2. Ingest, Clean, and Analyze Papers
 
-**Literature Analysis is the core of agentic literature management** — every ingested paper should go through it.
+**Literature Analysis** builds the structured artifacts that feed every downstream synthesis feature:
 
-```
-Get the original PDF
-  → Right-click PDF → MinerU (convert to Markdown for best results)
+```text
+Add PDFs (or batch-discover via Literature Search & Ingest)
+  → Right-click items → Literature Metadata Curator (optional metadata cleanup)
+  → Right-click PDF → MinerU (PDF → Markdown for best extraction quality)
   → Right-click paper → Literature Analysis
-     └── AI automatically generates abstract + references + citation analysis
-     └── Tag Normalization runs automatically (enabled by default, recommended to keep on)
+     ├── Digest + References + Citation Analysis + Literature Score
+     └── Tag Regulator runs automatically when enabled
 ```
 
-> **💡 Expanding your library**: Need to quickly gather a large number of related papers? Use **Literature Search & Ingest** to let the Agent search, filter, and batch-ingest papers for you.
+### 3. Resolve Citations & Build the Citation Graph
 
-### 🔗 Step 3: Citation Deduplication & Graph
+Once a batch of papers has been analyzed:
 
-Once your library has grown and all papers have been analyzed:
-
-```
-Open Synthesis Workbench → Index page
-  → Run Advance Matching (advanced matching algorithm for citation deduplication)
-  → Go to the Review page to handle approval items (uncertain matches need your manual confirmation)
-  → ⚠️ Don't forget to "Apply" pending decisions!
-  → Open the Graph page → You'll see a complete, accurate citation graph ✨
+```text
+Synthesis Workbench → Index
+  → Refresh Reference Sidecar & run Advance Matching (citation deduplication)
+  → Open Review to approve or reject uncertain matches, then apply decisions
+  → Open Graph to inspect the citation network, PageRank, and frontier scores
 ```
 
-> Accurate graph relationships help calculate each paper's importance (PageRank, frontier score, etc.), which directly affects the quality of subsequent Topic Synthesis.
+### 4. Plan and Synthesize Topics
 
-### 📊 Step 4: Create Topic Synthesis
+Organize your analyzed corpus into topics and generate deep synthesis reports:
 
-When you feel the literature volume is sufficient and all papers have been analyzed and matched:
-
-```
-Dashboard → Create Topic Synthesis → Enter a topic seed
-  → Agent automatically runs the 3-step pipeline (Prepare → Core Enhancement → Finalize)
-  → Open Synthesis Workbench → Topics page
-  → View the professional, detailed, and beautifully crafted Topic overview ✨
+```text
+Dashboard → Topic Planner (optional: cluster library into Planned Topics & Topic Graph relations)
+  → Dashboard → Create Topic Synthesis (or Update Topic Synthesis when new papers arrive)
+  → Agent runs Prepare → Core Enrichment → Finalize
+  → Open Synthesis Workbench → Topics → Reader / Topic Slides
 ```
 
 <p align="center">
   <img src="assets/topic-synthesis_overview.png" alt="Topic Synthesis — Overview page" width="640" />
 </p>
 
-### ✍️ Step 5: Generate Literature Review
+### 5. Draft or Package Research Outputs
 
-When you have a research idea and want to understand and summarize related work:
-
-```
-Collect and ingest literature → Run Literature Analysis → Create several Topics
-  → Dashboard → Manuscript Literature Framing
-  → Interactively determine paper positioning and writing style with the Agent
-  → Generate LaTeX drafts for Introduction + Related Work
-  → Download artifacts from the Dashboard artifact area
-  → Drop directly into your LaTeX manuscript, or export for further processing
+```text
+Select analyzed papers & Topics
+  → Dashboard → Manuscript Literature Framing → Generate LaTeX Introduction & Related Work drafts
+  → Or run Export Research Bundle → Export a self-contained bundle of reports, metadata, and source evidence
 ```
 
-### 💡 More Scenarios
+### More Scenarios
 
 <details>
-<summary><b>Have questions about a paper? Interactive Literature Explainer</b></summary>
+<summary><b>Ask deep questions about one paper — Literature Explainer</b></summary>
 
-Right-click paper → `Literature Explainer` → Discuss interactively with AI in the Dashboard. Don't worry about hallucinations — AI answers must pass a **verification gate**, and uncertain answers are explicitly flagged. After the conversation ends, generate study notes from the Q&A log, saved as a Note attachment.
+Right-click a paper → `Literature Explainer`. The sidebar opens an interactive session whose answers are grounded in source evidence with explicit uncertainty flags. Ask the Agent to save the session as a study note when you finish.
 
 </details>
 
 <details>
-<summary><b>Chat freely with AI using literature as context</b></summary>
+<summary><b>Free-form chat with live library context — ACP Chat</b></summary>
 
-Select a paper → Open the sidebar ACP Chat → Choose a backend → Chat freely about the paper content. Host Bridge automatically provides literature context, with support for model/mode switching.
-
-</details>
-
-<details>
-<summary><b>Citation tracing and graph analysis</b></summary>
-
-Open Synthesis Workbench → Graph page → Search for key papers → Switch to Radial layout to expand around that paper → View citation/cited-by relationships, PageRank, and frontier score metrics.
+Select one or more items → open the sidebar **ACP Chat** tab → pick any configured ACP backend and model → ask questions across selected items or the broader library. Host Bridge supplies structured context automatically.
 
 </details>
 
 <details>
-<summary><b>Team tag standardization</b></summary>
+<summary><b>Semantic & hybrid search across papers and topics — Vector Search</b></summary>
 
-Tag Bootstrapper initializes the vocabulary → Select a batch of papers → Tag Normalization → AI-suggested tags join the vocabulary after Staged review → Vocabulary is synced to team members via WebDAV.
+Configure an embedding provider in `Settings → Zotero Agents` (6 protocols, 13 presets including OpenAI-compatible services and local Qwen3 models) → open `Synthesis Workbench → Vector Search` → build the vector index and search papers or Topic sections semantically.
+
+</details>
+
+<details>
+<summary><b>Curate collections and audit tag compliance</b></summary>
+
+Use **Collection Collector** to match library papers to a collection's semantic scope with human review, and run **Tag Auditor** anytime to inspect vocabulary compliance across your library without modifying metadata.
+
+</details>
+
+---
+
+## Complete Official Workflow Catalog
+
+<details>
+<summary>Expand all 21 official workflows + Debug Probe</summary>
+
+All workflows using the Skill-Runner contract run on **either ACP or Skill-Runner backends** — pick the backend, model, and mode in workflow run settings before submitting.
+
+### Literature Processing
+
+| Workflow | Backend | Description |
+| --- | --- | --- |
+| **Literature Analysis** ⭐ | `ACP / Skill-Runner` | Generates Digest, References, Citation Analysis, and Literature Score notes; optionally cascades into Tag Regulator |
+| **Literature Explainer** | `ACP / Skill-Runner` | Stateful multi-turn Q&A with evidence verification and study-note generation |
+| **Literature Deep Reading** | `ACP / Skill-Runner` | Produces a standalone interactive HTML close-reading document with concepts, citations, and optional library enrichment |
+| **Literature Translator** | `ACP / Skill-Runner` | Translates academic literature with glossary management and structure preservation |
+| **Literature Metadata Curator** | `ACP / Skill-Runner` | Audits and repairs bibliographic metadata using identifiers and scholarly search evidence |
+| **Literature Search & Ingest** | `ACP / Skill-Runner` | Searches scholarly sources, reviews candidates, researches approved papers, and ingests them into Zotero |
+| **MinerU** | `Generic HTTP` | Converts PDF attachments into structured Markdown and image artifacts |
+
+### Synthesis & Writing
+
+| Workflow | Backend | Description |
+| --- | --- | --- |
+| **Topic Planner** | `ACP / Skill-Runner` | Incrementally organizes library literature into Planned Topics and Topic Graph relations |
+| **Create Topic Synthesis** | `ACP / Skill-Runner` | 3-step sequence (Prepare → Core Enrichment → Finalize) creating a structured Topic Synthesis |
+| **Update Topic Synthesis** | `ACP / Skill-Runner` | Incrementally updates an existing Topic Synthesis from current scope and library changes |
+| **Manuscript Literature Framing** | `ACP / Skill-Runner` | Interactively generates Introduction and Related Work LaTeX drafts from selected topics and evidence |
+| **Export Research Bundle** | `ACP / Skill-Runner` | Assembles a portable research package of topic reports, metadata, core sources, and analysis payloads |
+
+### Curation & Utilities
+
+| Workflow | Backend | Description |
+| --- | --- | --- |
+| **Tag Bootstrapper** | `ACP / Skill-Runner` | Interactively creates a controlled tag vocabulary from library evidence |
+| **Tag Regulator** | `ACP / Skill-Runner` | Normalizes existing tags against the controlled vocabulary and proposes new tags for review |
+| **Tag Auditor** | `Pass-Through` | Audits library tags against the controlled vocabulary without modifying metadata |
+| **Collection Collector** | `ACP / Skill-Runner` | Finds library papers matching a collection's meaning and adds approved matches to that collection |
+| **Add Digest Representative Image** | `Pass-Through` | Picks an image from analyzed literature and attaches it as the digest's representative figure |
+| **Note Export** | `Pass-Through` | Exports generated Zotero analysis notes to editable external Markdown files |
+| **Note Import** | `Pass-Through` | Imports edited external analysis files and upserts their generated Zotero notes |
+| **Literature Bundle Export** | `Pass-Through` | Exports selected parent items, collections, or libraries with child graphs and payloads into one portable ZIP |
+| **Literature Bundle Import** | `Pass-Through` | Validates a literature bundle ZIP and reconciles its items, attachments, and notes into the target library |
+
+### Diagnostics
+
+| Workflow | Backend | Description |
+| --- | --- | --- |
+| **Debug Probe** | Multiple | Suite of diagnostic probes verifying sequence handoffs, apply contracts, interactive choices, Host Queue, and Host Bridge connectivity |
 
 </details>
 
@@ -266,26 +321,26 @@ Tag Bootstrapper initializes the vocabulary → Select a batch of papers → Tag
 
 ## Synthesis Workbench
 
-Turn scattered papers into an **explorable knowledge network**. This is what fundamentally sets this plugin apart from other Zotero AI tools.
+Core workflows help you analyze individual papers; **Synthesis Workbench** organizes those outputs into a persistent, queryable knowledge layer.
 
-> Core Workflows help you **read** papers; the Synthesis Workbench helps you **organize** knowledge.
+Under the hood, Synthesis runs on a **native Rust sidecar** bundled directly in the universal XPI across seven platforms. Heavy operations — reference scans, graph rebuilds, vector indexing, and WebDAV sync — run outside Zotero's UI thread as durable **Public Maintenance Operations** with explicit progress, cancellation, retry, and recovery controls. After a restart, pending work waits for explicit continuation instead of replaying external side effects blindly.
 
-The Workbench is a full Workspace Tab in Zotero, containing 8 Surfaces:
+The Workbench opens as a full Workspace Tab with **8 navigation surfaces** plus the **Topic Reader**:
 
 | Surface | Function |
-|---------|----------|
-| **Home** | Library overview dashboard: library insight cards, sync status panel, review item summary, hot topic entries |
-| **Topics** | Topic management (create/update/browse), supporting graph/grid/list views |
-| **Index** | Canonical reference index: paper registry + citation binding + merge/deduplicate/redirect |
-| **Review** | Review center: citation match review, concept review, topic graph relation review (accept/reject/batch operations) |
-| **Graph** | Citation graph visualization (force-directed/radial/component layouts), with topic filtering and metric analysis |
-| **Tags** | Controlled tag vocabulary management + AI tag suggestion approval (Promote/Discard) |
-| **Concepts** | Concept knowledge base: concept/sense/alias/relation four-layer structure, overlayable on topic graphs and the reader |
-| **Reader** | Topic deep reader: Overview / Taxonomy / Claims / Compare / Future Directions / Coverage / References / Report |
+| --- | --- |
+| **Home** | Library overview: insight cards, sync & maintenance status, review summary, and active topics |
+| **Topics** | Topic management (create / update / browse / search) across graph, grid, and list views |
+| **Concepts** | Four-layer concept knowledge base (concept / sense / alias / relation), overlayable on topic graphs and the reader |
+| **Graph** | Citation graph visualization (force-directed / radial / component layouts) with topic filtering, centrality/frontier metrics, and standalone HTML export |
+| **Index** | Canonical reference index: paper registry, citation bindings, global search, merge/deduplicate/redirect |
+| **Vector Search** | Optional semantic & hybrid retrieval across papers and Topic sections, backed by configurable embedding connections (6 protocols, 13 presets including local Qwen3 models) |
+| **Tags** | Controlled tag vocabulary management and AI tag proposal approval (Promote / Discard) |
+| **Review** | Unified review queue for citation matches, concept proposals, and topic graph relations (accept / reject / batch apply) |
 
-The Workbench includes built-in **WebDAV sync**, which can synchronize structured data such as tag vocabularies, topic synthesis, and concept knowledge bases to a remote server via the WebDAV protocol, enabling lightweight cross-device sync and backup.
+Opening any topic enters the **Topic Reader**, offering 8 structured sections (*Overview*, *Taxonomy*, *Claims*, *Compare*, *Future Directions*, *Coverage*, *References*, *Report*), a **Topic Slides** presentation mode, and **standalone HTML / Slides exports** for sharing outside Zotero.
 
-Library maintenance such as reference refresh, graph/index rebuilds, and WebDAV synchronization returns a durable Public Maintenance Operation. The sidecar owns its admission, execution, cancel/retry/continue controls, progress, and terminal receipt. After a restart, pending work requires explicit continuation and work that may already have crossed an external-effect boundary is reported as failed rather than replayed automatically.
+The Workbench also includes **WebDAV durable bundle sync**, exchanging deterministic structured assets (tag vocabularies, topic syntheses, concept knowledge bases, approved bindings) across devices without replicating the live SQLite database.
 
 <table>
 <tr>
@@ -296,40 +351,41 @@ Library maintenance such as reference refresh, graph/index rebuilds, and WebDAV 
 
 ---
 
-## AI Interaction Panels
+## Assistant Workspace & Sidebar
 
-v0.5.0 introduces a complete AI interaction sidebar with three interaction modes:
+Collaborate with Agents without leaving Zotero through three unified interaction modes, featuring a **grouped searchable model picker with per-backend favorites**, **silent execution mode**, collapsible status headers, and structured write-permission approvals:
 
 <table>
 <tr>
-<td width="33%" align="center"><img src="assets/acp-chat.png" alt="ACP Chat" width="100%" /><br/><sub>💬 ACP Chat — Persistent conversation with library context</sub></td>
-<td width="33%" align="center"><img src="assets/acp-skills.png" alt="ACP Skills" width="100%" /><br/><sub>⚙️ ACP Skills — Connect to local Agents via ACP protocol to run workflows</sub></td>
-<td width="33%" align="center"><img src="assets/skillrunner-tab.png" alt="SkillRunner" width="100%" /><br/><sub>🔧 SkillRunner — Communicate with the hosted Skill-Runner service backend</sub></td>
+<td width="33%" align="center"><img src="assets/acp-chat.png" alt="ACP Chat" width="100%" /><br/><sub>💬 ACP Chat — Persistent conversation with live library context</sub></td>
+<td width="33%" align="center"><img src="assets/acp-skills.png" alt="ACP Skills" width="100%" /><br/><sub>⚙️ ACP Skills — End-to-end local Agent workflow runs with transcripts and approvals</sub></td>
+<td width="33%" align="center"><img src="assets/skillrunner-tab.png" alt="SkillRunner" width="100%" /><br/><sub>🔧 SkillRunner — Monitor and interact with hosted Skill-Runner runs</sub></td>
 </tr>
 </table>
 
 ---
 
-## Host Bridge & MCP Server
+## Host Bridge, MCP & External Agents
 
-When Zotero starts, the plugin automatically runs a local Host Bridge service. External AI tools (Codex, OpenCode, etc.) can **directly access your Zotero library** — read papers, search items, manage tags, and even trigger workflows.
+When Zotero starts, the plugin hosts a local **Host Bridge** service so external Agents (Codex, OpenCode, Claude Code, Hermes, custom scripts, or automation runners) can read your library, query Synthesis indexes, and trigger workflows safely.
 
 | Capability | Description |
-|------------|-------------|
-| 🔌 **Library Access** | External Agents directly read Zotero items, notes, attachments, tags, and collections |
-| ⚡ **Workflow Triggering** | Remotely trigger AI workflow execution via the Bridge API |
-| 📊 **Synthesis Queries** | Query the citation graph, topics, concept knowledge base, and reference index |
-| 🖥 **MCP Tools** | Built-in MCP Server providing structured Zotero operation tools for ACP Agents |
-| 🔒 **Security** | Token authentication + write operation approval; data never leaves your machine |
+| --- | --- |
+| **Library & Full-Text Access** | Read items, notes, attachments, tags, collections, lexical search, and authorized full-text acquisition |
+| **Workflow & Queue Control** | Discover, validate, trigger, and monitor Zotero workflows through the native Host Queue |
+| **Synthesis Queries** | Query citation graphs, canonical references, concepts, topics, tags, and lexical/semantic evidence |
+| **MCP Server** | Built-in MCP server mirroring **100 public capabilities** as structured tools for ACP and MCP clients |
+| **Native CLI (`zotero-bridge`)** | **146 subcommands** shipped as prebuilt Rust binaries for 7 platforms (`win32-x64`, `darwin-x64`, `darwin-arm64`, `linux-x86`, `linux-x64`, `linux-arm`, `linux-arm64`) |
+| **Local Security** | Token authentication + Zotero-side write approval + scoped handles; your library stays local |
 
 ```mermaid
 graph TD
-    Agent([External Agent <br/> Claude Code / Codex / CLI / External Services]) <-->|"zotero-bridge CLI / HTTP (Auth + Token)"| HB[Host Bridge <br/> localhost:port]
-    
+    Agent([External Agents <br/> Codex / Claude Code / OpenCode / Hermes / CLI]) <-->|"zotero-bridge CLI / HTTP / MCP (Token + Approval)"| HB[Host Bridge <br/> localhost:port]
+
     subgraph Zotero [Zotero Host Process]
-        HB --> API[Library API <br/> items / notes / attachments / tags]
-        HB --> Synth[Synthesis API <br/> citation graph / concepts / topics]
-        HB --> MCP[MCP Protocol <br/> 40+ MCP tools]
+        HB --> API[Library & Queue API <br/> items / notes / attachments / workflows]
+        HB --> Synth[Synthesis Native Sidecar <br/> graph / references / concepts / topics / search]
+        HB --> MCP[MCP Server <br/> 100 mirrored public capabilities]
     end
 
     style Agent fill:#f9f,stroke:#333,stroke-width:2px
@@ -337,42 +393,47 @@ graph TD
     style Zotero fill:#f5f5f5,stroke:#999,stroke-width:1px,stroke-dasharray: 5 5
 ```
 
-The Host Bridge CLI (`zotero-bridge`) provides 20+ subcommands, supporting Windows / macOS / Linux (including ARM).
+### Three-Layer Agent-Facing Surfaces
+
+Host Bridge publishes a layered skill architecture so external Agents can integrate at the exact level of autonomy you want:
+
+| Layer | Surface | Role |
+| --- | --- | --- |
+| **Minimum** | [`zotero-bridge-cli`](https://leike0813.github.io/zotero-agents/backends/host-bridge) | Native `zotero-bridge` CLI + offline machine-readable command contracts (`surface describe` / `surface search`) |
+| **Generic** | [`zotero-library-agent`](https://leike0813.github.io/zotero-agents/backends/zotero-library-agent) | Six task skills bundled inside the XPI (`library-agent` coordinator + `query`, `acquisition`, `analysis`, `synthesis`, `curation`) |
+| **Hosted** | [`zotero-librarian`](https://leike0813.github.io/zotero-agents/backends/hermes-profiles) | Resident Hermes profile with local cache/journal, watched-run monitoring, notifications, and scheduled maintenance |
 
 ---
 
 ## Pluggable Workflow Engine
 
-The plugin itself contains no concrete business logic — all AI capabilities are accessed through **external Workflow packages**.
+The plugin itself is a **generic execution shell** — all domain workflows ship in external packages:
 
-- 📦 **Plug & Play**: Drop workflow packages into the directory, instantly available, no rebuild needed
-- 📝 **Declarative Definition**: Describe "what to do" via `workflow.json` manifest + minimal hook scripts
-- 🔗 **Sequence Orchestration**: Chain multiple Skills in order, with handoff, workspace isolation, and early termination support
-- 🌐 **Multi-backend Routing**: The same workflow can execute on Skill-Runner, ACP, HTTP, and other backends
-- 🌍 **Multilingual**: Workflows include built-in i18n support; UI text switches automatically based on Zotero's language
-- ✅ **Declarative Input Validation**: `validateSelection` — constrain input conditions without writing JS
+- **Decoupled Content Packages**: Install and update official workflows across `stable`, `beta`, and `dev` channels without waiting for a plugin release
+- **Declarative Manifests & Hooks**: Define metadata, parameters, `validateSelection` rules, `preflight`, `buildRequest`, and `applyResult` hooks in `workflow.json` + lightweight JS modules
+- **Sequence Orchestration**: Chain multiple skills with file handoff, workspace isolation, and recovery
+- **Multi-Backend Routing**: Run the same Skill-Runner contract workflow on ACP or Skill-Runner, alongside Generic HTTP and Pass-Through workflows
+- **11-Language Localization**: Built-in UI and official workflow packages ship in `en-US`, `zh-CN`, `zh-TW`, `fr-FR`, `ja-JP`, `de`, `es-ES`, `pt-BR`, `ko-KR`, `it-IT`, and `ru-RU`
 
-> For the complete custom Workflow development guide, see the [Documentation Site](https://leike0813.github.io/zotero-agents/workflows/custom/).
+> Custom workflow guide: [Custom Workflows Documentation](https://leike0813.github.io/zotero-agents/workflows/custom/).
 
 ---
 
 ## Built-in Markdown Reader
 
-The plugin includes a lightweight Markdown reader. **Double-click any `.md` attachment** in Zotero to open it in the built-in reader — no need to jump to an external application.
+**Double-click any `.md` attachment** in Zotero to read it directly inside Zotero without switching to an external editor.
 
 | Feature | Description |
-|---------|-------------|
-| 📑 **Outline Navigation** | Automatically parses heading hierarchy (h1–h4), with a jumpable outline in the left sidebar |
-| 🔍 **Search** | Full-text keyword search with highlighted matches |
-| 📐 **Math Formulas** | KaTeX renders LaTeX formulas, supporting both inline and block-level equations |
-| 💻 **Code Highlighting** | highlight.js syntax highlighting for major programming languages |
-| 🔤 **Font Size Adjustment** | Adjustable from 12px to 24px, suitable for different screens and reading habits |
-| 📏 **Width Toggle** | Supports narrow (860px) and wide (1160px) reading widths |
-| 📋 **Copy** | Copy Markdown source to clipboard, as well as file path |
-| 📂 **Open in System** | One-click open with the system default application |
-| 🌗 **Auto Theme** | Adapts to Zotero's light/dark theme automatically, no manual switching needed |
+| --- | --- |
+| **Outline Navigation** | Parses heading hierarchy (`h1`–`h4`) into a clickable left sidebar outline |
+| **Full-Text Search** | Keyword search with highlighted matches |
+| **Math Formulas** | KaTeX rendering for inline and block LaTeX equations |
+| **Code Highlighting** | `highlight.js` syntax highlighting across mainstream languages |
+| **Reading Controls** | Adjustable font size (`12px`–`24px`) and narrow (`860px`) / wide (`1160px`) width toggle |
+| **Quick Actions** | Copy Markdown source or file path, or open in the system default app |
+| **Auto Theme** | Follows Zotero's light and dark themes automatically |
 
-The reader is powered by `markdown-it` for rendering, with a built-in HTML sanitizer to ensure safe rendering. You can disable this feature in Preferences to revert to the system default opener.
+Rendered via `markdown-it` with HTML sanitization. You can disable the built-in reader anytime in Preferences to revert to your OS default opener.
 
 <p align="center">
   <img src="assets/markdown-reader.png" alt="Built-in Markdown Reader" width="640" />
@@ -380,131 +441,48 @@ The reader is powered by `markdown-it` for rendering, with a built-in HTML sanit
 
 ---
 
-## Major Changes in v0.5.0
-
-> From v0.4.0 to v0.5.0 spans **42 commits**, marking a comprehensive evolution from "Skill-Runner frontend" to "general-purpose Agent execution framework."
-
-<table>
-<tr>
-<td width="50%">
-
-### ✨ New
-
-- **ACP Backend** — Direct connection to Codex, OpenCode, Claude Code, Gemini CLI, Qwen Code, and other Agent CLIs
-- **ACP Chat Panel** — Persistent literature-context conversations with model/mode switching and Token usage visualization
-- **ACP Skill Runs Panel** — Monitor skill runs end-to-end, with transcripts, permission approval, and output preview
-- **Synthesis Workbench** — Complete Synthesis Workbench with 8 Surfaces
-- **Citation Graph** — Force-directed / radial / component layouts, with topic filtering and metric computation
-- **Concept Knowledge Base** — Concept/sense/alias/relation four-layer structure, overlayable on topic graphs
-- **Deep Reading** — Structured close-reading view with concept coverage and citation context
-- **Host Bridge + MCP Server** — Turn Zotero into a programmable service
-- **Built-in Markdown Reader** — Double-click `.md` attachments to open in the built-in reader, with outline navigation, search, math formulas, and code highlighting
-- **Sequence Execution** — Chain multiple Skills in order, with intermediate result passing
-- **Backend Manager Dialog** — Unified management of all backend configurations
-- **WebDAV Sync** — Lightweight cross-device sync for Synthesis data
-
-</td>
-<td width="50%">
-
-### ♻️ Improvements
-
-- **Dashboard Full Overhaul** — New backend views, artifact browser, Skill Feedback, and log diagnostic export
-- **Declarative Selection Validation** — `validateSelection` replaces imperative `filterInputs`, defining input constraints with zero JS
-- **SkillRunner Connection Governance** — Connection density optimization, pre-request status visualization, and enhanced fault recovery
-- **Multilingual UI** — Synthesis Workbench and Workflow system support Chinese / English / French / Japanese
-- **Cross-platform CLI** — Host Bridge CLI adds prebuilt binaries for Linux ARM/ARM64/x86
-- **Runtime Data Management** — View storage usage and clean up various cached data in Preferences
-- **Skill Run Feedback** — Automatically collect AI feedback reports after successful runs
-
-</td>
-</tr>
-</table>
-
----
-
-## Official Workflows
-
-<details>
-<summary>Expand full Workflow list</summary>
-
-### Literature Processing
-
-| Workflow | Backend | Description |
-|----------|---------|-------------|
-| **Literature Analysis** ⭐ | `skillrunner` | Generates abstract + references + citation analysis notes. Can cascade into Tag Normalization (enabled by default) |
-| **Literature Explainer** | `skillrunner` | Multi-turn conversational literature comprehension; answers verified by gate to prevent hallucinations. Logs can be saved as study notes |
-| **Deep Reading** | `acp` | Structured close-reading view (HTML) with concept coverage and citation context |
-| **Literature Search & Ingest** | `acp` | Let the Agent search, filter, and ingest literature after confirmation |
-| **MinerU** | `generic-http` | PDF → Markdown conversion (calls the MinerU service) |
-
-### Synthesis & Organization
-
-| Workflow | Backend | Description |
-|----------|---------|-------------|
-| **Topic Synthesis** | `acp` | 3-step Sequence: Prepare → Core Enhancement → Finalize. Fully automated by Agent |
-| **Manuscript Literature Framing** | `acp` | Interactively generate LaTeX drafts for Introduction + Related Work |
-| **Export Research Bundle** | `skillrunner` | Select related topics and papers from manuscript intent, then register reports, metadata, core sources, and analysis payloads in Dashboard Products |
-| **Tag Vocabulary Initialization** | `skillrunner` | Interactively create a controlled tag vocabulary for your research domain with AI. Recommended to run first |
-| **Tag Normalization** | `skillrunner` | LLM-powered tag inference + controlled vocabulary organization |
-
-### Utilities
-
-| Workflow | Backend | Description |
-|----------|---------|-------------|
-| **Note Export** | `pass-through` | Batch export abstracts/notes as Markdown (can be re-imported after editing) |
-| **Note Import** | `pass-through` | Import external Markdown as Zotero notes |
-| **Literature Bundle Export** | `pass-through` | Export selected parent items and their complete portable child graph to one ZIP |
-| **Literature Bundle Import** | `pass-through` | Validate a bundle ZIP and import every parent as a new item in the current library/collection |
-| **Debug Probe** | Multiple | 13 debug probes to verify sequence execution, apply contracts, Host Bridge connectivity, etc. |
-
-</details>
-
----
-
 ## AI Engines & Costs
 
-This plugin is not tied to any AI service provider. You use your own subscription quota, Coding Plan, or API Key to connect directly to backends — **no middlemen, no per-token markup**.
+Zotero Agents does not lock you into any model vendor. Connect your own Agent subscription, Coding Plan, free tier, or API key directly — **no middleman and no token markup**. Backend Manager includes **38 built-in ACP presets** covering major Coding Agents and CLIs.
 
 ### Worried about Token costs?
 
-Good news: every Skill in this project has been carefully designed so that **even weaker models (and even locally deployed models!) deliver impressive results**. You don't need the most expensive model to get excellent output.
+Every official skill is engineered with structured contracts and verification gates so **smaller or locally deployed models still produce reliable results**. You do not need the priciest frontier model for routine paper processing.
 
 ### Cost Reference
 
 | Option | Cost | Description |
-|--------|------|-------------|
-| **Kilo Code Auto Free** | Free | Built-in Auto Free mode automatically routes each request to a suitable free model. No API key or account required |
-| **OpenCode Zen / OpenRouter Free** | Free | OpenCode Zen provides built-in free models; OpenRouter also offers free-tier models (e.g., Gemini 2.5 Flash, DeepSeek V3). Rate-limited but zero cost |
-| **DeepSeek V4 Flash** | ~￥2/paper | Pay-as-you-go. Literature Analysis for each paper costs less than ￥2 |
-| **Coding Plan** | Fixed monthly price | If you're lucky enough to grab a usage-based Coding Plan (Bailian, Zhipu, etc.), you can process literature cheaply and in bulk — we call through Coding Agents, **fully compliant** |
-| **[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW)** | $10/month ($5 first month) | Nearly unlimited DeepSeek V4 Flash quota. Subscribe via [this link](https://opencode.ai/go?ref=SZDFT9GZKW) — both you and the author get $5 credit |
+| --- | --- | --- |
+| **Kilo Code Auto Free** | Free | Built-in Auto Free mode routes each request to an available free model with no API key required |
+| **OpenCode Zen / OpenRouter Free** | Free | Built-in free models in OpenCode Zen or free-tier models via OpenRouter (rate-limited, zero cost) |
+| **DeepSeek V4 Flash** | ~￥2 / paper | Pay-as-you-go; a full Literature Analysis run costs under ￥2 per paper |
+| **Coding Plan** | Fixed monthly price | Usage-based Coding Plans (e.g., Bailian, Zhipu) invoked through Coding Agents make batch processing inexpensive |
+| **[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW)** | $10/month ($5 first month) | High-volume DeepSeek V4 Flash quota; subscribing via [this link](https://opencode.ai/go?ref=SZDFT9GZKW) grants $5 credit to both you and the author |
 
 ### Free Tier Limitations
 
-Free models are a great way to get started, but they come with trade-offs:
-
 | Limitation | What to Expect |
-|------------|---------------|
-| **Rate Limiting** | Requests may be throttled — expect 5–20 requests per minute depending on provider load. Running multiple papers in batch might slow down significantly |
-| **Concurrency** | Usually single concurrent request. Submitting multiple workflows simultaneously may queue or fail |
-| **Model Availability** | Free model pools can be depleted during peak hours. You may see "model unavailable" or "capacity exceeded" errors |
-| **Model Rotation** | Providers may silently swap free models (e.g., upgrade or downgrade) without advance notice. Output quality may vary between runs |
-| **No SLA** | Free tiers offer no uptime guarantee. Services may be temporarily unavailable or discontinued |
+| --- | --- |
+| **Rate Limiting** | Throttled to roughly 5–20 requests/minute depending on provider load; batch runs slow down accordingly |
+| **Concurrency** | Usually limited to a single concurrent request; simultaneous workflows may queue or fail |
+| **Model Availability** | Free pools can run out during peak hours (`model unavailable` / `capacity exceeded`) |
+| **Model Rotation** | Providers may rotate backing models without notice, causing quality variation across runs |
+| **No SLA** | Free endpoints offer no uptime guarantee |
 
-> If you need reliability for batch processing or production use, consider a paid plan (OpenCode Go or a Coding Plan) — the cost per paper is negligible compared to the time saved.
+> For reliable batch processing, a low-cost paid plan (OpenCode Go or a Coding Plan) usually pays for itself in saved time.
 
-### Engine Comparison
+### Popular Engine Comparison
 
 | Engine | Best For | Cost | Recommendation |
-|--------|----------|------|----------------|
-| **Codex** | Best overall — speed and quality combined. Supports thinking-stream display | Free tier available (limited models) | ⭐⭐⭐ First choice |
-| **Kilo Code** | Built-in Auto Free mode — automatically routes to available free models with zero setup. Supports configuration isolation via XDG env vars. Also works with paid API keys | **Free** (Auto Free mode) | ⭐⭐⭐ Excellent free option |
-| **Opencode** | Qwen3.5-Plus / Kimi-K2.5 / GLM-5 and other models excel at literature tasks. [OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW) offers cheap quota; Zen edition includes built-in free models; can also use OpenRouter's free models | Free (Zen / OpenRouter) or low cost (Go) | ⭐⭐⭐ Strongly recommended |
-| **Qwen Code** | Alibaba ecosystem users, paired with Bailian Coding Plan | Included quota ended; depends on Plan | ⭐⭐ Optional |
-| **Gemini CLI** | Simple tasks | Free tier available | ⭐ Average |
-| **Claude Code** | High instruction-following quality, but less efficient | Paid | As needed |
+| --- | --- | --- | --- |
+| **Codex** | Strong balance of speed and analytical quality, with thinking-stream display | Free tier (limited) / Paid | ⭐⭐⭐ First choice |
+| **Kilo Code** | Built-in Auto Free mode and XDG-isolated configuration; also supports paid API keys | **Free** (Auto Free) / Paid | ⭐⭐⭐ Top free option |
+| **OpenCode** | Strong literature performance with Qwen3.5-Plus / Kimi-K2.5 / GLM-5; supports Zen free tier, OpenRouter, and [OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW) | Free (Zen / OpenRouter) or low cost (Go) | ⭐⭐⭐ Strongly recommended |
+| **Qwen Code** | Alibaba ecosystem users paired with Bailian Coding Plan | Depends on plan | ⭐⭐ Optional |
+| **Gemini CLI** | Lightweight or exploratory tasks | Free tier available | ⭐ General |
+| **Claude Code** | High instruction-following fidelity, slower/costlier for large batches | Paid | As needed |
 
-> For detailed deployment guides for each engine, see the [Documentation Site](https://leike0813.github.io/zotero-agents/backends/skill-runner#引擎系统).
+> See [ACP Backend Configuration](https://leike0813.github.io/zotero-agents/backends/acp) for all 38 presets and [Skill-Runner Engine System](https://leike0813.github.io/zotero-agents/backends/skill-runner#engine-system) for hosted engine setup.
 
 ---
 
@@ -515,100 +493,102 @@ Free models are a great way to get started, but they come with trade-offs:
 
 ```mermaid
 flowchart TD
-    Trigger([User Trigger: Context Menu / Dashboard / Sidebar]) --> Context[Selection Context]
-    Context --> Validate[validateSelection Input Validation]
+    Trigger([User / External Trigger: Menu · Dashboard · Sidebar · Host Bridge]) --> Context[Selection Context]
+    Context --> Validate[validateSelection + preflight]
     Validate --> Engine[Workflow Engine]
-    
-    subgraph Metadata [Metadata & Configuration]
+
+    subgraph Metadata [Decoupled Content Packages]
         Manifest[workflow.json + hook scripts]
-        Config[Backend Config Resolution: Multi-backend Routing]
+        Config[Backend Routing: ACP · Skill-Runner · HTTP · Pass-Through]
     end
-    
+
     Engine --> Manifest
     ProviderReg[Provider Registry] --> Config
-    
-    Manifest --> BuildReq[Build Request]
+    Manifest --> BuildReq[buildRequest]
     Config --> ResolveProv[Resolve Provider]
-    
     BuildReq --> ResolveProv
     ResolveProv --> Queue[(Task Queue <br/> FIFO + Concurrency Control)]
-    
+
     Queue --> RunType{Execution Type}
-    
     RunType -->|Single| Single[Single Run]
     RunType -->|Sequence| Seq[Sequence Run]
     RunType -->|Pass-Through| Pass[Pass-Through]
-    
-    Single --> ApplyHook[applyResult hook]
+
+    Single --> ApplyHook[applyResult Hook]
     Seq --> ApplyHook
-    
-    ApplyHook --> Handlers[Zotero Handlers <br/> Notes / Tags / Attachments / Items]
+    ApplyHook --> Handlers[Zotero Host Handlers <br/> Notes · Tags · Attachments · Items]
     Pass --> Handlers
-    
+
+    Handlers --> Sidecar[Rust Synthesis Sidecar <br/> SQLite · Citation Graph · Topics · Vector Index]
+
     style Trigger fill:#f9f,stroke:#333,stroke-width:2px
     style Handlers fill:#bbf,stroke:#333,stroke-width:2px
+    style Sidecar fill:#d4f4dd,stroke:#333,stroke-width:2px
     style Queue fill:#ffd27f,stroke:#333,stroke-width:2px
     style Metadata fill:#fdfdfd,stroke:#ccc,stroke-width:1px,stroke-dasharray: 5 5
 ```
 
-Core design philosophy: the plugin itself is an **execution shell** containing no concrete business logic. It defines "what to do" through declarative `workflow.json` manifests and hook scripts; the plugin handles "how to execute."
+**Design principle:** Zotero Library remains the source of truth for library facts; workflow packages declare domain logic; the plugin orchestrates execution and approvals; the bundled Rust sidecar owns Synthesis persistence and heavy computation.
 
 </details>
 
-For more architecture details, see [Documentation Site: Custom Workflows](https://leike0813.github.io/zotero-agents/workflows/custom/).
-
 ---
 
-## Transition Release Notes
+## Current Scope & Notes
 
-> **v0.5.0 is the first major milestone after renaming to "Zotero Agents."** Compared to v0.4.0 (pure Skill-Runner frontend), v0.5.0 completes the full transformation into a general-purpose Agent execution framework — adding ACP backend support, Synthesis Workbench, citation graph, concept knowledge base, Host Bridge, MCP Server, and other core capabilities, and is now stable enough for daily research use.
+| Area | Current Status |
+| --- | --- |
+| **Zotero platform matrix** | Blocking real-host CI covers Zotero 7.0.32, 9.0.6, and 10.0.1 on Windows x64 and Linux x64; macOS Intel/Apple Silicon Zotero 10 runs formal-XPI smoke checks as non-blocking evidence |
+| **Vector Retrieval (Optional)** | Embedding configuration (6 protocols, 13 presets), local vector index, and hybrid search are implemented and disabled until configured; live provider benchmarks and large-library cold-disk latency profiles are still being gathered |
+| **WebDAV Sync** | Exchanges deterministic durable assets without copying live SQLite files; manual sync with periodic local backups of `<Zotero Data>/zotero-agents/` is recommended |
+| **Large-scale Libraries** | Rust sidecar offload keeps UI responsive, while formal 10k+ item benchmark tuning remains ongoing |
 
-### ⚠️ Known Limitations
-
-| Limitation | Description | Plan |
-|------------|-------------|------|
-| **Native Synthesis retirement acceptance is not final** | Rust is the only production application, persistence, canonical-store, and compute owner. The plugin legacy owner and the external Node service/worker stack have been removed from the development source tree. Source-local contract, boundary, TypeScript, Rust, packaging, and representative process gates remain mandatory; a source-fresh seven-platform bundle/XPI inventory and Zotero 7/9 real-machine acceptance are still separate release evidence. | Complete `complete-synthesis-r9-stage1-acceptance` before treating the retirement lineage as release-ready |
-| **WebDAV sync not fully tested** | The auto-sync feature has not been thoroughly tested; if using it, stick to manual sync as much as possible | Will be improved in a future release |
-| **Large library performance** | Performance has not been sufficiently tested on large-scale libraries | To be addressed in future updates |
-
-### Roadmap
-
-- Improve multilingual support and user onboarding
-- Enhance cross-backend consistency
-- Optimize UI responsiveness during Synthesis recomputation
-- Continuously refine stability and performance
-
-> If you encounter issues, please report them on [Issues](https://github.com/leike0813/zotero-agents/issues).
+> Found a bug or edge case? Please open an issue on [GitHub Issues](https://github.com/leike0813/zotero-agents/issues).
 
 ---
 
 ## Developer Docs
 
 <details>
-<summary>Expand development guide</summary>
+<summary>Expand local development guide & documentation index</summary>
 
-### Local Development
+### Prerequisites
+
+- **Node.js ≥ 24** (`package.json` `engines.node`)
+- **Rust toolchain** (required when building the Synthesis sidecar, `zotero-bridge` CLI, or Windows ACP WebSocket bridge locally)
+- Local Zotero installation configured in `.env` (for live host development and Zotero E2E tests)
+
+### Common Commands
 
 ```bash
-npm install          # Install dependencies
-npm start            # Start dev server
-npm test             # Run Node tests
-npm run test:full    # Zotero full incl. E2E
-npm run build        # Production build
+npm install               # Install workspace dependencies
+npm start                 # Dev serve with watch + auto-managed Mock Skill-Runner + Zotero launch
+npm run start:direct      # Launch Zotero with built plugin directly (no watch/mock)
+npm run harness:ui        # Read-only browser UI Harness (http://127.0.0.1:5177, no Zotero needed)
+npm run lint:check        # Prettier + ESLint check
+npm run test:node         # Sharded Node unit & contract tests (fast local loop)
+npm run test:lite         # Real Zotero lite regression (core / ui / workflow)
+npm run test:full         # Full Zotero regression + System E2E
+npm test                  # Full routine gate (governance + native stage1 + Node + Rust + Zotero full/E2E)
+npm run build             # Freshness checks + help docs + plugin/XPI build + typechecks
 ```
 
-`package.json`'s `scriptComments` describe each script group. Maintainer entry points come first, followed by agent/internal entry points, in the same order as `scripts`.
+See `scriptComments` in [package.json](package.json) for the complete grouped command catalog (maintainer commands first, followed by agent/internal scripts).
 
 ### Documentation Index
 
 | Document | Description |
-|----------|-------------|
-| [Architecture Flow](docs/architecture-flow.md) | Execution pipeline overview (with Mermaid flowchart) |
-| [Development Guide](docs/dev_guide.md) | Core components, configuration model, execution chain |
-| [Workflow Components](docs/components/workflows.md) | Manifest schema, hooks, input filtering, execution semantics |
-| [Provider Components](docs/components/providers.md) | Provider contract system, request types |
-| [Testing Strategy](docs/testing-framework.md) | Dual runtime environments, lite/full modes, CI gates |
-| [Synthesis Layer](docs/synthesis-layer/README.md) | Internal design of knowledge graph, citation graph, and concept knowledge base |
+| --- | --- |
+| [Architecture Flow](docs/architecture-flow.md) | End-to-end execution pipeline overview |
+| [Development Guide](docs/dev_guide.md) | Core modules, configuration model, and execution chain |
+| [Workflow Components](docs/components/workflows.md) | Manifest schema, hooks, `validateSelection`, execution semantics |
+| [Provider Components](docs/components/providers.md) | Provider contracts and request types |
+| [ACP Backend Presets](docs/components/acp-backend-presets.md) | 38 ACP presets, managed `npx` cache, and isolation rules |
+| [Host Bridge CLI Manual](docs/host-bridge-cli.md) | Connection, commands, handles, approvals, and protocol |
+| [Host Bridge Agent Surfaces](docs/components/host-bridge-agent-surfaces.md) | Three-layer agent-facing architecture and governance |
+| [Synthesis Layer](docs/synthesis-layer/README.md) | Rust native sidecar, domain model, citation graph, concepts, vector retrieval, WebDAV |
+| [Testing Framework](docs/testing-framework.md) | Dual-runtime suites, Node shards, deep stress probes, CI gates |
+| [Zotero E2E Guide](docs/dev/zotero-e2e.md) | Real-host E2E setup, stress tests, and native crash diagnostics |
 
 </details>
 
@@ -616,9 +596,9 @@ npm run build        # Production build
 
 ## User Documentation
 
-The full user manual is available at the documentation site: [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/)
+The complete user manual is hosted at [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/) (available in 9 languages).
 
-Covering: installation, backend configuration, Backend Manager, Workflow invocation, Dashboard, sidebar (ACP Chat / ACP Skills / SkillRunner), Synthesis Workbench, WebDAV sync, Preferences, custom Workflow development, and all other features.
+It covers installation, official workflow packages, ACP / Skill-Runner / Generic HTTP backend setup, Backend Manager, every official workflow, Dashboard, Assistant Sidebar, Synthesis Workbench, Vector Search, WebDAV sync, Host Bridge / MCP / Hermes Librarian, Preferences, and custom workflow development.
 
 ---
 

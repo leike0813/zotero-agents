@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { runInNewContext } from "node:vm";
 import {
   hasSynthesisEmbeddingCredential,
   storeSynthesisEmbeddingCredential,
@@ -7,6 +8,7 @@ import fs from "fs/promises";
 import { JSDOM } from "jsdom";
 import {
   SynthesisClientError,
+  type SynthesisWorkbenchPaperDigestResult,
   type SynthesisWorkbenchSidecarStatus,
 } from "../../packages/synthesis-contracts/src/index";
 import {
@@ -39,6 +41,18 @@ import {
   recordSynthesisZoteroItemNotifications,
 } from "../../src/modules/synthesis/itemObserver";
 import { isTransientStorageBusyError } from "../../src/modules/guardedSqlite";
+import {
+  setDebugModeOverrideForTests,
+  setSynthesisSidecarDiagnosticsSourceOverrideForTests,
+} from "../../src/modules/debugMode";
+import {
+  clearRuntimeLogs,
+  listRuntimeLogs,
+} from "../../src/modules/runtimeLogManager";
+import {
+  readSynthesisSidecarTraceSnapshot,
+  resetSynthesisSidecarTraceForTests,
+} from "../../src/modules/synthesis/sidecar/synthesisSidecarTrace";
 import { getSynthesisEmbeddingPrefsConfig } from "../../src/modules/synthesis/synthesisEmbeddingPrefs";
 import { setPref } from "../../src/utils/prefs";
 import {
@@ -222,7 +236,162 @@ function alertFeedbackFor(messagePart: string) {
   }).notifications;
 }
 
+function makeTopicDigestArgs(paperRef: string) {
+  return {
+    topicId: "topic:digest",
+    paper_ref: paperRef,
+    digest_ref: {
+      paper_ref: paperRef,
+      payload_hash: "sha256:digest",
+      payload_type: "digest-markdown",
+      locator: "fixture:private-digest-locator",
+      library_id: 1,
+      note_key: "NOTE1234",
+    },
+    include_representative_image: true,
+  };
+}
+
 describe("Synthesis tab UI model", function () {
+  it("reads a cross-window Topic Digest and ignores a superseded result", async function () {
+    const oldRequest = deferred<void>();
+    const requests: Parameters<
+      NonNullable<SynthesisClientPort["resolveTopicPaperDigest"]>
+    >[0][] = [];
+    const workbench = await mountTestWorkbench({
+      async resolveTopicPaperDigest(request) {
+        requests.push(request);
+        if (request.paper_ref === "1:OLDPAPER") await oldRequest.promise;
+        return {
+          ok: true,
+          status: "available",
+          paper_ref: request.paper_ref,
+          digest_markdown: `# Digest for ${request.paper_ref}`,
+          recorded_hash: "sha256:digest",
+          current_hash: "sha256:digest",
+          source_changed: false,
+          diagnostics: [],
+        } satisfies SynthesisWorkbenchPaperDigestResult;
+      },
+    });
+    const openFromPage = (paperRef: string) =>
+      workbench.bridge.postMessage(
+        "hostCommand",
+        runInNewContext("JSON.parse(payload)", {
+          payload: JSON.stringify({
+            command: "resolveTopicPaperDigest",
+            args: makeTopicDigestArgs(paperRef),
+          }),
+        }),
+      );
+    const results = () =>
+      workbench.messages.filter(
+        (message) => message.type === "synthesis:digest",
+      );
+    try {
+      await openFromPage("1:OLDPAPER");
+      await waitUntil(
+        () =>
+          requests.length > 0 ||
+          alertFeedbackFor("$.workbench.digestRef").length > 0,
+      );
+      assert.lengthOf(requests, 1, "the older request reached the Client");
+      await openFromPage("1:NEWPAPER");
+      await waitUntil(() => results().length > 0);
+      assert.deepInclude(results()[0].payload, {
+        ok: true,
+        paper_ref: "1:NEWPAPER",
+        digest_markdown: "# Digest for 1:NEWPAPER",
+      });
+      assert.deepEqual(requests[1], {
+        topic_id: "topic:digest",
+        paper_ref: "1:NEWPAPER",
+        digest_ref: {
+          paper_ref: "1:NEWPAPER",
+          payload_hash: "sha256:digest",
+          locator: "fixture:private-digest-locator",
+          library_id: 1,
+          note_key: "NOTE1234",
+        },
+        include_representative_image: true,
+      });
+      oldRequest.resolve();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.lengthOf(results(), 1);
+    } finally {
+      oldRequest.resolve();
+      await workbench.cleanup();
+    }
+  });
+
+  it("returns an unavailable Topic Digest and audits invalid input before dispatch", async function () {
+    await clearRuntimeLogs();
+    resetSynthesisSidecarTraceForTests();
+    setSynthesisSidecarDiagnosticsSourceOverrideForTests(true);
+    const operation = "client.resolveTopicPaperDigest";
+    let reads = 0;
+    const workbench = await mountTestWorkbench({
+      async resolveTopicPaperDigest() {
+        reads += 1;
+        throw new Error("unexpected digest read");
+      },
+    });
+    try {
+      for (const [index, debug] of [false, true].entries()) {
+        setDebugModeOverrideForTests(debug);
+        const args = makeTopicDigestArgs("1:DIGEST01");
+        const digestRef = debug
+          ? { ...args.digest_ref, paper_ref: "1:DIFFERENT" }
+          : Object.assign(new Date(), args.digest_ref);
+        await workbench.bridge.postMessage("hostCommand", {
+          command: "resolveTopicPaperDigest",
+          args: { ...args, digest_ref: digestRef },
+        });
+        const results = () =>
+          workbench.messages.filter(
+            (message) => message.type === "synthesis:digest",
+          );
+        await waitUntil(() => results().length > index);
+        assert.deepInclude(results()[index].payload, {
+          ok: false,
+          status: "unavailable",
+          paper_ref: args.paper_ref,
+        });
+        const errors = listRuntimeLogs({
+          component: "synthesis-sidecar-business",
+          operation,
+          levels: ["error"],
+        });
+        assert.lengthOf(errors, index + 1);
+        assert.include(errors.at(-1)?.details, {
+          errorCode: "invalid_request",
+        });
+        const events = readSynthesisSidecarTraceSnapshot()
+          .traces.flatMap((trace) => trace.events)
+          .filter((event) => event.identities?.operation === operation);
+        assert.lengthOf(events, debug ? 1 : 0);
+        if (debug) {
+          assert.include(events[0], {
+            outcome: "failed",
+            code: "invalid_request",
+            source: "host",
+          });
+        }
+        assert.notInclude(
+          JSON.stringify({ errors, events }),
+          digestRef.locator,
+        );
+      }
+      assert.equal(reads, 0);
+    } finally {
+      await workbench.cleanup();
+      setDebugModeOverrideForTests(undefined);
+      setSynthesisSidecarDiagnosticsSourceOverrideForTests(undefined);
+      resetSynthesisSidecarTraceForTests();
+      await clearRuntimeLogs();
+    }
+  });
+
   it("opens the vector search tab and dispatches its private reads", function () {
     const { state } = applySynthesisUiAction(createDefaultSynthesisUiState(), {
       action: "selectTab",
@@ -250,7 +419,6 @@ describe("Synthesis tab UI model", function () {
       key: "registry",
       list: "rows",
       visibleList: "visibleRows",
-      expectedVisibleCount: 1,
     },
     {
       surface: "concepts",
@@ -259,7 +427,6 @@ describe("Synthesis tab UI model", function () {
       key: "concepts",
       list: "concepts",
       visibleList: "visibleRows",
-      expectedVisibleCount: 1,
     },
     {
       surface: "topics",
@@ -268,7 +435,6 @@ describe("Synthesis tab UI model", function () {
       key: "topicGraph",
       list: "nodes",
       visibleList: "visibleNodes",
-      expectedVisibleCount: 2,
     },
   ] as const) {
     it(`preserves cached ${scenario.surface} rows across Review round trips`, async function () {
@@ -319,6 +485,7 @@ describe("Synthesis tab UI model", function () {
           : fixture(
               `workbench-${scenario.surface}-surface-snake-case-positive`,
             );
+      const expectedRows = own[scenario.key][scenario.list].length;
       const review = {
         libraryId: 1,
         [scenario.key]:
@@ -384,10 +551,11 @@ describe("Synthesis tab UI model", function () {
           messages(scenario.surface).some(
             (message) =>
               message.payload?.snapshot?.[scenario.key]?.[scenario.visibleList]
-                ?.length === scenario.expectedVisibleCount,
+                ?.length === expectedRows,
           ),
         );
-        assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);
+        const initialRows = visibleRows();
+        assert.isAbove(initialRows.length, 0);
         const firstMessageCount = messages(scenario.surface).length;
         for (let round = 0; round < 2; round += 1) {
           const reviewMessageCount = messages("review").length;
@@ -401,7 +569,7 @@ describe("Synthesis tab UI model", function () {
               messages(scenario.surface).length >=
               firstMessageCount + round + 1,
           );
-          assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);
+          assert.deepEqual(visibleRows(), initialRows);
         }
         assert.deepEqual(
           reads,
@@ -422,7 +590,7 @@ describe("Synthesis tab UI model", function () {
             reads.filter((surface) => surface === scenario.surface).length ===
             (scenario.surface === "index" ? 4 : 2),
         );
-        assert.lengthOf(visibleRows(), scenario.expectedVisibleCount);
+        assert.deepEqual(visibleRows(), initialRows);
         assert.deepEqual(
           reads,
           scenario.surface === "index"
@@ -4708,6 +4876,47 @@ describe("Synthesis tab UI model", function () {
       "() => exportTopicDetailHtml(runtime, topicId, outputPath)",
     );
     assert.notInclude(source, "{ topicId, outputPath }");
+
+    // Independent slides export stays isolated from standard Topic HTML export.
+    assert.include(source, 'command === "exportTopicSlidesHtml"');
+    const detailAssetsBlock = extractFunctionBlock(
+      source,
+      "readSynthesisExportAssets",
+    );
+    assert.notInclude(detailAssetsBlock, "content/synthesis/slides.css");
+    assert.notInclude(
+      detailAssetsBlock,
+      "content/synthesis/topic-slides-export.bundle.js",
+    );
+
+    const slidesAssetsBlock = extractFunctionBlock(
+      source,
+      "readSynthesisSlidesExportAssets",
+    );
+    assert.include(slidesAssetsBlock, "content/synthesis/slides.css");
+    assert.include(
+      slidesAssetsBlock,
+      "content/synthesis/topic-slides-export.bundle.js",
+    );
+    assert.notInclude(slidesAssetsBlock, "content/synthesis/styles.css");
+    assert.notInclude(
+      slidesAssetsBlock,
+      "content/synthesis/topic-export.bundle.js",
+    );
+
+    const slidesPickerIndex = source.indexOf(
+      "const outputPath = await pickTopicSlidesHtmlExportPath",
+    );
+    const slidesRunIndex = source.indexOf(
+      'runWorkbenchCommandOnce(\n        runtime,\n        "exportTopicSlidesHtml"',
+    );
+    assert.isAtLeast(slidesPickerIndex, 0);
+    assert.isAtLeast(slidesRunIndex, 0);
+    assert.isBelow(
+      slidesPickerIndex,
+      slidesRunIndex,
+      "standalone slides export should ask for the save path before entering the pending operation",
+    );
   });
   it("hides Git Sync from Preferences while keeping WebDAV preferences visible", async function () {
     const preferences = await fs.readFile(
@@ -4871,14 +5080,16 @@ describe("Synthesis tab UI model", function () {
     assert.include(index, "../shared/theme.js");
     assert.include(index, "../shared/theme.css?ui=20260520-controls-v7");
     assert.include(index, "../shared/icons.css?ui=20260614-icons-v1");
-    assert.include(index, "./styles.css?ui=20260520-controls-v7");
+    assert.include(index, "./styles.css?ui=20261205-workspace-shell-v8");
     assert.include(css, ".toolbar .icon-button");
     assert.include(css, "appearance: none");
     assert.include(css, "-moz-appearance: none");
-    assert.include(css, "--workspace-control-bg");
-    assert.include(css, "--workspace-control-bg: #dbeafe");
-    assert.include(css, "background: var(--workspace-control-bg)");
-    assert.include(css, "box-shadow: var(--workspace-control-shadow)");
+    assert.include(css, "--ws-header-bg");
+    assert.include(css, "color-mix(in srgb, var(--zs-bg)");
+    assert.notInclude(css, "--workspace-control-bg");
+    assert.include(css, "min-height: 44px");
+    assert.include(css, "padding: 0;");
+    assert.include(css, "border: 0;");
     assert.include(css, ".toolbar-icon");
     assert.notInclude(css, ".refresh-icon::before");
     assert.notInclude(css, ".sidebar-icon::before");
@@ -4910,7 +5121,7 @@ describe("Synthesis tab UI model", function () {
     assert.match(host, /client\.workbench\s*\.readPaperDigest/);
     assert.notInclude(host, ".getSynthesisWorkbenchChromeInput");
     assert.notInclude(host, ".getSynthesisWorkbenchSurfaceInput");
-    assert.notInclude(host, ".resolveTopicPaperDigest");
+    assert.notMatch(host, /\.resolveTopicPaperDigest\s*\(/);
     assert.notInclude(host, ".warmSynthesisWorkbenchSurfaces");
     const chromeBlock = extractFunctionBlock(host, "sendChrome");
     assert.match(chromeBlock, /client\.workbench\s*\.readChrome/);
@@ -6515,6 +6726,168 @@ describe("Synthesis tab UI model", function () {
         ),
       );
     };
+
+    it("keeps an exact 100-result Index on its only page while the trailing batch is pending", async function () {
+      const trailingGate = deferred<void>();
+      const reads: any[] = [];
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      for (let offset = 0; offset < 100; offset += 25) {
+        pages[`library|${offset ? `c${offset}` : ""}`] = {
+          rows: Array.from({ length: 25 }, (_, index) =>
+            indexRow(`1:P${String(offset + index).padStart(3, "0")}`),
+          ),
+          hasMore: true,
+          nextCursor: `c${offset + 25}`,
+          total: 100,
+        };
+      }
+      pages["library|c100"] = {
+        rows: [],
+        hasMore: false,
+        total: 100,
+        gate: trailingGate.promise,
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const snapshot = () =>
+        indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            reads.some((read) => read.cursor === "c100") &&
+            snapshot()?.window?.status === "ready" &&
+            lastIndexRows(workbench).length === 100,
+        );
+        assert.equal(snapshot().window.queryStatus, "loading");
+        assert.equal(snapshot().window.total, 100);
+        assert.isFalse(snapshot().window.hasNext);
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        assert.equal(snapshot().window.number, 1);
+
+        trailingGate.resolve();
+        await waitUntil(() => snapshot()?.window?.queryStatus === "ready");
+        assert.equal(snapshot().window.number, 1);
+        assert.isFalse(snapshot().window.hasNext);
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        assert.equal(snapshot().window.number, 1);
+      } finally {
+        trailingGate.resolve();
+        await workbench.cleanup();
+      }
+    });
+
+    it("publishes Index Next when a trailing batch reveals the 101st match", async function () {
+      const trailingGate = deferred<void>();
+      const reads: any[] = [];
+      const pages: Parameters<typeof makeIndexPort>[0]["pages"] = {};
+      for (let offset = 0; offset < 100; offset += 25) {
+        pages[`library|${offset ? `c${offset}` : ""}`] = {
+          rows: Array.from({ length: 25 }, (_, index) =>
+            indexRow(`1:P${String(offset + index).padStart(3, "0")}`),
+          ),
+          hasMore: true,
+          nextCursor: `c${offset + 25}`,
+          total: 100,
+        };
+      }
+      pages["library|c100"] = {
+        rows: [indexRow("1:P100")],
+        hasMore: true,
+        nextCursor: "c101",
+        total: 100,
+      };
+      pages["library|c101"] = {
+        rows: [],
+        hasMore: false,
+        total: 100,
+        gate: trailingGate.promise,
+      };
+      const workbench = await mountTestWorkbench(
+        makeIndexPort({
+          libraryId: 1,
+          pages,
+          onIndexRead: (read) => reads.push(read),
+        }),
+      );
+      const snapshot = () =>
+        indexMessages(workbench).at(-1)?.payload?.snapshot?.registry as any;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "registry" });
+        await waitUntil(
+          () =>
+            reads.some((read) => read.cursor === "c101") &&
+            snapshot()?.window?.status === "ready" &&
+            lastIndexRows(workbench).length === 100,
+        );
+        assert.equal(snapshot().window.queryStatus, "loading");
+        assert.isTrue(snapshot().window.hasNext);
+
+        await workbench.bridge.postMessage("navigateIndexWindow", { page: 2 });
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        assert.equal(snapshot().window.number, 1);
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "loading" &&
+            snapshot().window.queryStatus === "loading" &&
+            lastIndexRows(workbench).length === 1,
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P100"],
+        );
+
+        trailingGate.resolve();
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready" &&
+            snapshot().window.queryStatus === "ready",
+        );
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "first",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 1 &&
+            snapshot().window.status === "ready",
+        );
+
+        await workbench.bridge.postMessage("navigateIndexWindow", {
+          direction: "next",
+        });
+        await waitUntil(
+          () =>
+            snapshot()?.window?.number === 2 &&
+            snapshot().window.status === "ready" &&
+            snapshot().window.queryStatus === "ready",
+        );
+        assert.deepEqual(
+          lastIndexRows(workbench).map((row) => row.paper_ref),
+          ["1:P100"],
+        );
+      } finally {
+        trailingGate.resolve();
+        await workbench.cleanup();
+      }
+    });
 
     it("searches beyond the first source window and jumps through globally matching parents", async function () {
       const refs = Array.from(

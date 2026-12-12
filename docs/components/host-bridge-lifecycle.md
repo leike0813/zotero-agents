@@ -166,6 +166,10 @@ startServer()
 LAN is enabled, pinned port is automatically forced. If the pinned port cannot
 be bound in LAN mode, the server errors immediately — no fallback is attempted.
 
+After the socket starts listening, Host Bridge publishes the local CLI discovery
+profile. If publishing fails, the listener stays running on its selected port
+and the status snapshot reports the discovery failure in `lastError`.
+
 ---
 
 ## Status Snapshot

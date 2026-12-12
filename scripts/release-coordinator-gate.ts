@@ -411,6 +411,7 @@ function resolveNextAction(blockers: ReleaseGateBlocker[], hasTarget: boolean) {
 function suggestedCommands(args: {
   nextAction: ReleaseGateNextAction;
   targetVersion: string;
+  packageVersion: string;
 }) {
   switch (args.nextAction) {
     case "run_host_bridge_pipeline":
@@ -431,6 +432,12 @@ function suggestedCommands(args: {
         "Read .agents/skills/zotero-agents-release-coordinator/references/failure-recovery.md",
       ];
     case "ready_to_release":
+      if (args.targetVersion === normalizeTargetVersion(args.packageVersion)) {
+        return [
+          `git tag -a ${args.targetVersion} -m "Release ${args.targetVersion}"`,
+          `git push origin refs/tags/${args.targetVersion}`,
+        ];
+      }
       return [`npm run release -- ${args.targetVersion}`];
     default:
       return [];
@@ -569,11 +576,11 @@ export async function analyzeReleaseGate(
           targetVersion,
         },
       );
-    } else if (packageSemver && semver.lte(targetSemver, packageSemver)) {
+    } else if (packageSemver && semver.lt(targetSemver, packageSemver)) {
       addBlocker(
         blockers,
         "target_version_not_greater",
-        "Target version must be greater than package.json version.",
+        "Target version must be at least the package.json version.",
         { packageVersion, targetVersion },
       );
     }
@@ -711,7 +718,11 @@ export async function analyzeReleaseGate(
     github_release: githubRelease,
     blockers,
     next_action: nextAction,
-    suggested_commands: suggestedCommands({ nextAction, targetVersion }),
+    suggested_commands: suggestedCommands({
+      nextAction,
+      targetVersion,
+      packageVersion,
+    }),
   };
 }
 

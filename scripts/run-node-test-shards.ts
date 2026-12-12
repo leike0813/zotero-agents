@@ -48,6 +48,7 @@ type ShardId =
   | "tooling-runtime"
   | "tooling-content-release"
   | "tooling-deep-reading"
+  | "ui-webgl"
   | "ui"
   | "workflow-engine"
   | "workflow-host"
@@ -97,6 +98,8 @@ type ShardRunResult = {
 
 const PROJECT_ROOT = process.cwd();
 const TEST_SETUP_FILE = "tests/setup/zotero-mock.ts";
+const WEBGL_UI_TEST =
+  "tests/ui/157-literature-deep-reading-detr-visual.test.ts";
 const priorDurations = new Map<string, number>();
 for (const root of ["npm-test", "node"]) {
   try {
@@ -322,11 +325,19 @@ const SHARDS: ShardDefinition[] = [
       ),
   },
   {
+    id: "ui-webgl",
+    domain: "ui",
+    label: "WebGL UI lifecycle",
+    select: (filePath) => filePath === WEBGL_UI_TEST,
+  },
+  {
     id: "ui",
     domain: "ui",
     label: "UI tests",
     select: (filePath) =>
-      filePath.startsWith("tests/ui/") && filePath.endsWith(".test.ts"),
+      filePath.startsWith("tests/ui/") &&
+      filePath.endsWith(".test.ts") &&
+      filePath !== WEBGL_UI_TEST,
   },
   {
     id: "shared",
@@ -602,16 +613,15 @@ async function runShard(args: {
   const startedAt = Date.now();
   const shardEnv = buildShardEnv(args.shard.id, args.shardDataRoot);
   const evidenceSizes: Record<string, number> = {};
+  const sharedTempRoot = shardEnv.TMPDIR;
   // tsx creates a Unix socket beneath TMPDIR; native file labels exceed sun_path.
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "zs-test-"));
+  const tempRoot = await mkdtemp(path.join(sharedTempRoot, "zs-test-"));
   Object.assign(shardEnv, {
     TMPDIR: tempRoot,
     TEMP: tempRoot,
     TMP: tempRoot,
     ZOTERO_TEST_DATA_DIR: path.join(tempRoot, "Zotero_data"),
-  });
-  Object.assign(shardEnv, {
-    ZOTERO_TEST_SHARED_CACHE_DIR: realpathSync.native(os.tmpdir()),
+    ZOTERO_TEST_SHARED_CACHE_DIR: sharedTempRoot,
   });
   if (native && process.env.ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR) {
     const evidence = path.join(args.shardDataRoot, args.shard.id, "evidence");

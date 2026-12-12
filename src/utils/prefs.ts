@@ -21,6 +21,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   skillRunnerLocalRuntimeStateJson: string;
   tagVocabularyStagedJson: string;
   literatureMigrationOnboardingMarkerJson: string;
+  seenReleaseAnnouncementsJson: string;
   collectSkillRunFeedbackEnabled: boolean;
   markdownReaderEnabled: boolean;
   assistantExecutionDisplayMode: string;

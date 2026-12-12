@@ -163,7 +163,7 @@ describe("dashboard SkillrunnerAuditRegion (src/dashboard)", function () {
     );
     // Empty dimension renders the legacy "-" placeholder.
     assert.equal(
-      barSections[1].querySelector(".panel.audit-bars .empty")?.textContent,
+      barSections[1].querySelector(".audit-bars .empty")?.textContent,
       "-",
     );
 
@@ -191,11 +191,9 @@ describe("dashboard SkillrunnerAuditRegion (src/dashboard)", function () {
   it("renders the empty events panel when there are no events", function () {
     const { container } = renderRegion(makeSelection({ eventsRows: [] }));
     assert.isNull(container.querySelector("table.audit-events-table"));
-    const eventsSection = container.querySelector(
-      "section.section:not(.audit-bars-section)",
-    );
+    const eventsSection = container.querySelector(".audit-events-section");
     assert.equal(
-      eventsSection?.querySelector(".panel > .empty")?.textContent,
+      eventsSection?.querySelector(".empty")?.textContent,
       "No SkillRunner connection events.",
     );
   });
@@ -242,5 +240,63 @@ describe("dashboard SkillrunnerAuditRegion (src/dashboard)", function () {
       container.querySelector(".audit-metric .audit-metric-value")?.textContent,
       "7",
     );
+  });
+
+  it("filters events locally by backend, type, and keyword and inspects metadata-only event JSON", async function () {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const { container } = renderRegion(makeSelection());
+
+    const typeSelect = container.querySelector<HTMLSelectElement>(
+      '[data-role="audit-filter-event"]',
+    )!;
+    typeSelect.value = "timeout";
+    typeSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await flush();
+    assert.equal(
+      container.querySelectorAll("table.audit-events-table tbody tr").length,
+      1,
+    );
+
+    const search = container.querySelector<HTMLInputElement>(
+      '[data-role="audit-filter-search"]',
+    )!;
+    search.value = "no-such-op";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    assert.isNull(container.querySelector("table.audit-events-table"));
+
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      '[data-role="audit-filter-reset"]',
+    )!;
+    resetBtn.click();
+    await flush();
+    assert.equal(
+      container.querySelectorAll("table.audit-events-table tbody tr").length,
+      2,
+    );
+
+    // Clicking a row opens the metadata-only JSON inspector on demand.
+    assert.isNull(container.querySelector('[data-role="audit-event-detail"]'));
+    const firstRow = container.querySelector<HTMLTableRowElement>(
+      "table.audit-events-table tbody tr",
+    )!;
+    firstRow.click();
+    await flush();
+    const detail = container.querySelector('[data-role="audit-event-detail"]');
+    assert.ok(detail, "detail inspector opens on row click");
+    const jsonText = detail!.querySelector("pre")?.textContent || "";
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    assert.equal(parsed.id, "2");
+    assert.equal(parsed.backendId, "backend-a");
+    assert.equal(parsed.requestId, "req-2");
+    assert.equal(parsed.reason, "deadline exceeded");
+
+    detail!
+      .querySelector<HTMLButtonElement>(
+        '[data-role="audit-event-detail-close"]',
+      )!
+      .click();
+    await flush();
+    assert.isNull(container.querySelector('[data-role="audit-event-detail"]'));
   });
 });

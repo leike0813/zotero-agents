@@ -12,22 +12,37 @@ import type {
 // are resolved by the panel model from the i18n envelope; this component only
 // renders the selection and reports intents through callbacks.
 
+export type SynthesisWorkbenchNavGroup = "knowledge" | "governance";
+
 export type SynthesisWorkbenchNavTabView = {
   tab: SynthesisWorkbenchNavTab;
+  group: SynthesisWorkbenchNavGroup;
   label: string;
   iconName: string;
   iconClass: string;
   active: boolean;
+  badgeCount?: number;
+  badgeTone?: "warn" | "neutral";
 };
 
 export type SynthesisWorkbenchShellSelection = {
   brandAlt: string;
-  libraryLabel: string;
+  brandTitle: string;
   expanded: boolean;
   collapseLabel: string;
   expandLabel: string;
+  groups: Record<SynthesisWorkbenchNavGroup, string>;
   tabs: SynthesisWorkbenchNavTabView[];
 };
+
+const NAV_GROUP_ORDER: readonly SynthesisWorkbenchNavGroup[] = [
+  "knowledge",
+  "governance",
+];
+
+function formatNavBadgeCount(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
 
 type ShellRegionProps = {
   selection: SynthesisWorkbenchShellSelection;
@@ -38,28 +53,33 @@ type ShellRegionProps = {
 export const ShellRegion = memo(
   function ShellRegion(props: ShellRegionProps) {
     const { selection, onSelectTab, onToggleSidebar } = props;
+    const brandTitle = selection.brandTitle || selection.brandAlt;
+    const toggleLabel = selection.expanded
+      ? selection.collapseLabel
+      : selection.expandLabel;
     return (
       <div class="synthesis-shell" data-region-content="synthesis-shell">
-        <div class="brand brand-icon-only">
-          <img src="../icons/favicon.png" alt={selection.brandAlt} />
+        <div class="zs-sidebar-header">
+          <div class="zs-sidebar-brand" title={brandTitle}>
+            <img
+              class="zs-sidebar-brand-icon"
+              src="../icons/favicon.png"
+              alt=""
+              aria-hidden="true"
+            />
+            <span class="zs-sidebar-brand-title">{brandTitle}</span>
+          </div>
           <button
             type="button"
-            class="sidebar-collapse-toggle icon-only"
-            title={
-              selection.expanded
-                ? selection.collapseLabel
-                : selection.expandLabel
-            }
-            aria-label={
-              selection.expanded
-                ? selection.collapseLabel
-                : selection.expandLabel
-            }
+            class="zs-sidebar-collapse-btn sidebar-collapse-toggle"
+            data-role="sidebar-collapse-toggle"
+            title={toggleLabel}
+            aria-label={toggleLabel}
             aria-expanded={selection.expanded ? "true" : "false"}
             onClick={onToggleSidebar}
           >
             <span
-              class={`zs-icon ${
+              class={`zs-icon zs-icon-sm ${
                 selection.expanded
                   ? "zs-icon-right-panel-open"
                   : "zs-icon-right-panel-close"
@@ -68,25 +88,53 @@ export const ShellRegion = memo(
             />
           </button>
         </div>
-        <div class="muted sidebar-library">{selection.libraryLabel}</div>
-        <div class="nav">
-          {selection.tabs.map((tab) => (
-            <button
-              key={tab.tab}
-              type="button"
-              class={tab.active ? "active" : ""}
-              data-synthesis-tab={tab.tab}
-              title={tab.label}
-              aria-label={tab.label}
-              onClick={() => onSelectTab(tab.tab)}
-            >
-              <span class={`nav-icon nav-icon-${tab.iconName}`}>
-                <span class={`zs-icon ${tab.iconClass}`} aria-hidden="true" />
-              </span>
-              <span class="nav-label">{tab.label}</span>
-            </button>
-          ))}
-        </div>
+        <nav class="nav" aria-label={selection.brandAlt}>
+          {NAV_GROUP_ORDER.map((groupKey) => {
+            const groupTabs = selection.tabs.filter(
+              (tab) => tab.group === groupKey,
+            );
+            if (!groupTabs.length) return null;
+            return (
+              <div key={groupKey} class="nav-group" data-nav-group={groupKey}>
+                <div class="nav-group-label">{selection.groups[groupKey]}</div>
+                {groupTabs.map((tab) => (
+                  <button
+                    key={tab.tab}
+                    type="button"
+                    class={tab.active ? "active" : ""}
+                    data-synthesis-tab={tab.tab}
+                    title={tab.label}
+                    aria-label={tab.label}
+                    aria-current={tab.active ? "page" : undefined}
+                    onClick={() => onSelectTab(tab.tab)}
+                  >
+                    <span class={`nav-icon nav-icon-${tab.iconName}`}>
+                      <span
+                        class={`zs-icon ${tab.iconClass}`}
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span class="nav-label">{tab.label}</span>
+                    {typeof tab.badgeCount === "number" &&
+                    tab.badgeCount > 0 ? (
+                      <span
+                        class={`nav-badge${
+                          tab.badgeTone === "neutral"
+                            ? " nav-badge--neutral"
+                            : ""
+                        }`}
+                        data-nav-badge={tab.tab}
+                        aria-hidden="true"
+                      >
+                        {formatNavBadgeCount(tab.badgeCount)}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
       </div>
     );
   },

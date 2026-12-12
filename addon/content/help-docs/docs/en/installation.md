@@ -2,7 +2,7 @@
 
 ## System Requirements
 
-- **Zotero**: 7.0 through 10.x
+- **Zotero**: 7.0–10.x
 - **Platform**: Windows 10+, macOS 12+, Linux (x86_64 / x86 / ARM64 / ARM)
 
 > **About Zotero Versions**: Automated real-host gates pin Zotero 7.0.32, 9.0.6, and 10.0.1 on Windows x64 and Linux x64. Zotero 10 formal-XPI smoke also runs on macOS Intel and Apple Silicon as non-blocking evidence. Other patch releases remain inside the declared 7–10 range but are not individually represented in the matrix.
@@ -27,14 +27,7 @@ If you have the [Zotero Plugin Marketplace](https://github.com/syt2/zotero-addon
 
 ### Building from Source
 
-```bash
-git clone https://github.com/leike0813/zotero-agents.git
-cd zotero-agents
-npm install
-npm run build
-```
-
-The build output is located in the `.scaffold/build/` directory.
+To build the plugin from source, use Node.js 24 or later and follow the [build preflight](https://github.com/leike0813/zotero-agents/blob/dev/.agents/skills/zotero-agents-build-preflight/SKILL.md) for your checkout. It covers the native components and workflow content required to produce the XPI.
 
 ## Installing Official Workflow Packages
 
@@ -49,8 +42,8 @@ The plugin ships with **no built-in business logic**. All workflows are provided
 ### Method 2: Install from Preferences
 
 1. Open **Zotero → Settings → Zotero Agents**
-2. In the **Workflow Settings** section, click **Install Official Workflow Packages**
-3. You can also switch the update channel (stable / beta / dev) here and check for updates
+2. In **Official Workflow Package**, select your channel and click **Check for Updates**.
+3. Review the available package and choose **Install** or **Update**.
 
 ### Update Mechanism
 
@@ -59,6 +52,8 @@ The plugin ships with **no built-in business logic**. All workflows are provided
 - The workflow list is automatically reloaded after updating
 
 Official Workflow Package Repository: [GitHub](https://github.com/leike0813/zotero-agents-workflows) · [Gitee Mirror](https://gitee.com/leike0813/zotero-agents-workflows)
+
+The plugin and the official workflow package have separate version numbers. For a released plugin, start with `stable`. Choose `beta` or `dev` when testing that channel. In Zotero Agents settings, check the installed package version and channel. If an update is marked incompatible, read the reason shown, check the required Zotero and plugin versions, then check for updates again. After upgrading, use [Dashboard](#doc/dashboard) to review any legacy literature artifacts found in your personal library.
 
 ## Verifying the Installation
 

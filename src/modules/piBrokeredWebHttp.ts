@@ -78,7 +78,7 @@ export type PiBrokeredWebHttpResponse = {
   finalUrl: string;
   status: number;
   headers: Record<string, string>;
-  body: Uint8Array;
+  body: Uint8Array<ArrayBuffer>;
 };
 
 export type PiBrokeredWebHttpDependencies = {
@@ -283,7 +283,7 @@ function responseHeaders(raw: Record<string, string>): Record<string, string> {
 async function readBounded(
   exchange: PiNativeExchange,
   maxBodyBytes: number,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const reader = exchange.body.getReader() as unknown as {
     read(): Promise<{ done: boolean; value?: Uint8Array }>;
     releaseLock?: () => void;
@@ -445,7 +445,7 @@ export async function requestPiBrokeredWebHttp(
       await drain(exchange);
       fail("pi_network_failed");
     }
-    let responseBody: Uint8Array;
+    let responseBody: Uint8Array<ArrayBuffer>;
     try {
       responseBody = await bounded(
         readBounded(exchange, maxBodyBytes),

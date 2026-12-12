@@ -1323,10 +1323,10 @@ mod tests {
         }
 
         fn encode(&self, request: Value) -> Result<Value, String> {
-            if request["purpose"] == "query" {
-                if let Some(code) = self.query_error.lock().expect("query error").clone() {
-                    return Err(code);
-                }
+            if request["purpose"] == "query"
+                && let Some(code) = self.query_error.lock().expect("query error").clone()
+            {
+                return Err(code);
             }
             let purpose = request["purpose"].as_str().unwrap_or_default();
             let vectors = request["inputs"]

@@ -1,6 +1,6 @@
 # Panel Home
 
-Home es la primera página que ves al abrir Synthesis Workbench. Proporciona una visión general completa de tu biblioteca, el estado de sincronización y acceso rápido a los temas populares.
+Home es la primera página que ves al abrir Synthesis Workbench. Resume la cobertura de la biblioteca, los servicios de sincronización y recuperación semántica, el trabajo de revisión pendiente y los temas populares.
 
 ![Panel Home de Synthesis](/img/docs/synthesis/home.png)
 
@@ -14,30 +14,25 @@ La parte superior de la página muestra un conjunto de tarjetas de estadísticas
 | **Topic Count** | Número de síntesis de temas creadas |
 | **Graph Nodes** | Número total de nodos en el grafo de citas (artículos de la biblioteca + referencias externas) |
 | **Graph Edges** | Número total de relaciones de citación en el grafo de citas |
-| **Sync Status** | Estado de ejecución de la sincronización WebDAV/Git |
+| **Sync Status** | Estado actual de la cola de sincronización de WebDAV |
 
 Estas métricas te permiten comprender rápidamente el nivel de estructuración y el progreso de síntesis de tu biblioteca.
 
-## Panel de sincronización
+## Sincronización y recuperación
 
-Si se ha configurado [WebDAV Sync](webdav-sync), la página Home muestra un panel de estado de sincronización:
+Home tiene tarjetas separadas para WebDAV Sync y la recuperación semántica.
 
 ### WebDAV Sync
 
-- **Sync Status**: idle / queued / syncing / blocked_conflict / failed
-- **Last Sync Time**
-- **Remote HEAD Identifier**
-- **Botones de acción**: Sincronización manual, pausar/reanudar, reintentar
+La tarjeta de sincronización muestra el estado actual de la cola, como Ready, Queued, Syncing, Paused, Disabled, conflicto sin resolver o fallo. **Ready** significa que no se conoce trabajo de sincronización pendiente; no demuestra que una operación haya finalizado correctamente.
 
-Cuando ocurren conflictos, el panel muestra los detalles del conflicto y las opciones de acción (`keep_local`, `clear_after_manual_edit`).
+Los botones disponibles proceden del valor `allowedActions` que devuelve el servidor. Una cola configurada normalmente puede mostrar **WebDAV Sync now**, **Pause WebDAV**, **Resume WebDAV** y, tras un fallo, **Retry WebDAV**. Cuando un activo entra en conflicto, abre **Resolve conflicts** para inspeccionarlo. El comportamiento detallado de cada opción se documenta en [Gestión de conflictos de WebDAV Sync](webdav-sync#gestión-de-conflictos).
 
-Para la configuración y uso detallado de la sincronización WebDAV, consulta [WebDAV Sync](webdav-sync).
+Auto Sync y Auto Retry están desactivados de forma predeterminada. Auto Sync usa una espera de cinco segundos después de la última escritura canónica. Auto Retry sigue un calendario acotado de 60 segundos, 5 minutos, 15 minutos y 30 minutos. Los temporizadores de reintento no sobreviven a un reinicio.
 
-:::warning Aviso sobre sincronización automática
-La función de sincronización automática de WebDAV sync no ha sido probada exhaustivamente. Se recomienda **usar solo sincronización manual** en esta etapa, y habilitar la sincronización automática una vez que se mejore en una futura versión.
-:::
+### Recuperación semántica
 
-
+La tarjeta **Recuperación semántica** informa si la recuperación vectorial está habilitada, si hay un índice publicado, las identidades activas y pendientes de modelo/dimensión, el estado de publicación, el progreso por grupo de fuentes y los recuentos de cobertura o fallos. Usa su enlace de ajustes para abrir **Zotero → Settings → Zotero Agents → Vector Retrieval**. El procedimiento completo de configuración, creación y consulta está en [Búsqueda vectorial](index-and-citation#vector-search).
 
 ## Panel de elementos a revisar
 
@@ -66,5 +61,6 @@ Cuando hay múltiples temas activos, usa el enlace "View All" para explorar la l
 ## Siguientes pasos
 
 - [WebDAV Sync](webdav-sync) — Configurar sincronización entre dispositivos para datos de Synthesis
+- [Búsqueda vectorial](index-and-citation#vector-search) — Configurar embeddings, crear el índice y consultar papers y Topics
 - [Centro de revisión](review) — Gestionar elementos de revisión de coincidencias de citas, conceptos y grafo de temas
 - [Índice y Grafo de Citas](index-and-citation) — Gestionar el Índice de Referencias Canónicas

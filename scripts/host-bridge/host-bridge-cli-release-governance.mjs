@@ -358,9 +358,11 @@ export async function bumpHostBridgeCliPatchVersion(options = {}) {
   const versions = readHostBridgeVersions(root);
   const counter = resolveHostBridgeCliVersion(versions, channel);
   const switching = status.currentVersion !== counter;
-  const prepared = options.preparationKey &&
+  const prepared =
+    options.preparationKey &&
     manifest.preparationKey === options.preparationKey &&
-    !status.changed && !switching;
+    !status.changed &&
+    !switching;
   if (prepared || (!status.changed && !switching && !options.force)) {
     return {
       changed: false,
@@ -371,13 +373,15 @@ export async function bumpHostBridgeCliPatchVersion(options = {}) {
   }
 
   const previousVersion = status.currentVersion;
-  const version = options.version || (options.noBump
-    ? counter
-    : channel === "dev" && switching && options.intent !== "minor"
+  const version =
+    options.version ||
+    (options.noBump
       ? counter
-      : options.intent === "minor"
-        ? bumpMinorVersion(counter)
-        : bumpPatchVersion(counter));
+      : channel === "dev" && switching && options.intent !== "minor"
+        ? counter
+        : options.intent === "minor"
+          ? bumpMinorVersion(counter)
+          : bumpPatchVersion(counter));
   if (hostBridgeChannelForVersion(version) !== channel) {
     throw new Error("CLI version must belong to the selected release channel");
   }
@@ -399,7 +403,8 @@ export async function bumpHostBridgeCliPatchVersion(options = {}) {
     ...manifest,
     schema: "zotero-bridge-cli-release.v1",
     version,
-    binariesVersion: manifest.binariesVersion || manifest.version || previousVersion,
+    binariesVersion:
+      manifest.binariesVersion || manifest.version || previousVersion,
     preparationKey: options.preparationKey || "",
     buildFingerprint: status.fingerprint,
     binariesBuildFingerprint: String(
@@ -410,7 +415,11 @@ export async function bumpHostBridgeCliPatchVersion(options = {}) {
     dispatchReason: options.dispatchReason || manifest.dispatchReason || "",
   });
   versions[channel === "dev" ? "dev_version" : "version"] = version;
-  await writeText(root, HOST_BRIDGE_VERSIONS_PATH, `${JSON.stringify(versions, null, 2)}\n`);
+  await writeText(
+    root,
+    HOST_BRIDGE_VERSIONS_PATH,
+    `${JSON.stringify(versions, null, 2)}\n`,
+  );
   return {
     changed: true,
     previousVersion,
@@ -504,8 +513,10 @@ async function main(argv) {
   const option = (name) => {
     const inline = args.find((entry) => entry.startsWith(`${name}=`));
     const index = args.indexOf(name);
-    return inline?.slice(name.length + 1) ||
-      (index >= 0 ? args[index + 1] : undefined);
+    return (
+      inline?.slice(name.length + 1) ||
+      (index >= 0 ? args[index + 1] : undefined)
+    );
   };
   const channel = resolveHostBridgeChannel(option("--channel"));
   const dispatchReasonArg = args.find((entry) =>
@@ -532,7 +543,12 @@ async function main(argv) {
     }
     const noBump = args.includes("--no-bump");
     printJson(
-      await bumpHostBridgeCliPatchVersion({ force, dispatchReason, noBump, channel }),
+      await bumpHostBridgeCliPatchVersion({
+        force,
+        dispatchReason,
+        noBump,
+        channel,
+      }),
     );
     return;
   }

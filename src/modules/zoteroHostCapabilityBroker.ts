@@ -1924,11 +1924,7 @@ async function canonicalAttachmentSummary(
   const base = canonicalBase(item);
   const linkMode = canonicalAttachmentLinkMode(item);
   let path = pathOverride || "";
-  if (
-    pathOverride === undefined &&
-    linkMode !== "linked_url" &&
-    linkMode !== "stored_url"
-  ) {
+  if (pathOverride === undefined && linkMode !== "linked_url") {
     try {
       path = String((await (item as any).getFilePathAsync?.()) || "").trim();
     } catch {
@@ -1947,13 +1943,16 @@ async function canonicalAttachmentSummary(
       canonicalField(item, "contentType") ||
       null,
     linkMode,
-    fileState:
-      linkMode === "linked_url" || linkMode === "stored_url"
-        ? "not_applicable"
-        : path
-          ? "available"
-          : "missing",
+    fileState: attachmentFileStateForPath(linkMode, path),
   };
+}
+
+function attachmentFileStateForPath(
+  linkMode: AttachmentItemSummaryDto["linkMode"],
+  path: string,
+): AttachmentItemSummaryDto["fileState"] {
+  if (linkMode === "linked_url") return "not_applicable";
+  return path ? "available" : "missing";
 }
 
 function canonicalAnnotationSummary(
@@ -2191,7 +2190,7 @@ async function readAttachmentPathOutsideHostSlice(
   item: Zotero.Item,
   linkMode: AttachmentItemSummaryDto["linkMode"],
 ) {
-  if (linkMode === "linked_url" || linkMode === "stored_url") return "";
+  if (linkMode === "linked_url") return "";
   try {
     return String((await (item as any).getFilePathAsync?.()) || "").trim();
   } catch (error) {
@@ -3806,7 +3805,7 @@ function base64ToBytes(value: string) {
   return bytes;
 }
 
-function blobFromBytes(bytes: Uint8Array, mimeType: string) {
+function blobFromBytes(bytes: Uint8Array<ArrayBuffer>, mimeType: string) {
   const BlobCtor = (globalThis as { Blob?: typeof Blob }).Blob;
   if (!BlobCtor) {
     throw new Error("Blob constructor is unavailable");
@@ -3816,7 +3815,7 @@ function blobFromBytes(bytes: Uint8Array, mimeType: string) {
 
 function buildWorkbenchPayloadImageBytes(envelope: Record<string, unknown>) {
   const imageBytes = base64ToBytes(PAYLOAD_IMAGE_BASE64);
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = buildWorkbenchPayloadPngBytes(imageBytes, envelope);
   } catch (error) {
@@ -14224,6 +14223,7 @@ async function canonicalAttachmentResult(attachment: Zotero.Item) {
           : linkMode === 3
             ? "linked_url"
             : "embedded_image";
+  const fileState = attachmentFileStateForPath(semanticLinkMode, path);
   return strictJsonObject({
     ref,
     parentRef: parent
@@ -14256,9 +14256,9 @@ async function canonicalAttachmentResult(attachment: Zotero.Item) {
     linkMode: semanticLinkMode,
     role: semanticLinkMode === "embedded_image" ? "note_image" : "ordinary",
     file:
-      semanticLinkMode === "linked_url"
+      fileState === "not_applicable"
         ? { state: "not_applicable" }
-        : path
+        : fileState === "available"
           ? { state: "available", path, sizeBytes: 0, modifiedAt: null }
           : { state: "missing" },
   });

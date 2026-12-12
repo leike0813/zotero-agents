@@ -131,7 +131,9 @@ function decode(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 function random(): string {
-  return encode(crypto.getRandomValues(new Uint8Array(32)));
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return encode(bytes);
 }
 function document(): Document {
   try {
@@ -210,7 +212,8 @@ function pendingClientsDocument(): Record<string, string> {
 function hostId(): string {
   let id = getPluginMetaValue(HOST_KEY);
   if (!id) {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
     bytes[6] = (bytes[6] & 15) | 64;
     bytes[8] = (bytes[8] & 63) | 128;
     const hex = Array.from(bytes, (byte) =>

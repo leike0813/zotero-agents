@@ -574,4 +574,29 @@ describe("synthesis concepts region (src/synthesis/components/ConceptsRegion)", 
     assert.ok(badge.classList.contains("warn"));
     assert.equal(badge.textContent, "Concept cache stale");
   });
+
+  it("caps visible alias chips at three with a single overflow disclosure chip", function () {
+    const row = projectConceptRowView({
+      concept_id: "c-many",
+      label: "Transformer",
+      short_definition: "Sequence model",
+      concept_type: "method",
+      domain: "NLP",
+      aliases: ["Self-Attention", "Encoder-Decoder", "LLM", "ViT", "BERT"],
+      status: "active",
+    });
+    const { container } = renderRegion(
+      makeSelection({ rows: [row], rowCount: 1, reviewItems: [] }),
+    );
+    const pills = container.querySelectorAll(
+      "tbody tr.concept-row .concept-alias-pill",
+    );
+    assert.equal(pills.length, 4, "3 visible alias chips + 1 overflow chip");
+    assert.equal(pills[0].textContent, "Self-Attention");
+    assert.equal(pills[1].textContent, "Encoder-Decoder");
+    assert.equal(pills[2].textContent, "LLM");
+    assert.ok(pills[3].classList.contains("pill-more"));
+    assert.equal(pills[3].textContent, "+2");
+    assert.equal(pills[3].getAttribute("title"), "ViT\nBERT");
+  });
 });

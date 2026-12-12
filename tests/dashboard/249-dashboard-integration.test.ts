@@ -341,7 +341,7 @@ describe("dashboard A2c integration (src/dashboard)", function () {
 
     assert.deepEqual(
       Array.from(root.querySelectorAll("thead th"), (cell) => cell.textContent),
-      ["Task", "Workflow", "Backend", "Status", "Updated"],
+      ["Task", "Workflow", "Backend", "Status", "Updated", "Actions"],
     );
     const row = root.querySelector<HTMLTableRowElement>("tbody tr.clickable");
     assert.ok(row, "running row exists");
