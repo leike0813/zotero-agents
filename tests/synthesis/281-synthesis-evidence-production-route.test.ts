@@ -1,5 +1,8 @@
 import { SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION } from "../helpers/synthesisProductionRouteHarness";
 import { assert } from "chai";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { rebuildSynthesisHostArtifactReadRequest } from "../../packages/synthesis-contracts/src/index";
 import { nativeFixtureMutations } from "../helpers/nativeFixtureMutations";
 import {
   setZoteroLibraryPageQueryAdapterForTests,
@@ -11,7 +14,11 @@ import {
   createMockZoteroLibraryPageQueryAdapter,
   createMockZoteroLibrarySourcePageQueryAdapter,
 } from "../helpers/zoteroLibraryPageQueryAdapter";
-import { createZoteroSynthesisHostReadPort } from "../../src/modules/synthesis/libraryAdapter";
+import {
+  createZoteroSynthesisHostReadPort,
+  resolveZoteroSynthesisTopicDigestRef,
+} from "../../src/modules/synthesis/libraryAdapter";
+import { toSynthesisWorkbenchPaperDigestReadRequest } from "../../src/modules/synthesisClient/workbenchUiAdapter";
 import { managedArtifactContent } from "../../src/modules/zoteroHost/zoteroManagedNotes";
 import { mkTempDir, writeUtf8 } from "../zotero/workflow-test-utils";
 import { joinPath } from "../../src/utils/path";
@@ -89,6 +96,113 @@ describe("Synthesis evidence production route", function () {
   afterEach(function () {
     resetZoteroLibraryPageQueryAdapterForTests();
     resetZoteroLibrarySourcePageQueryAdapterForTests();
+  });
+
+  it("reads the Zotero note recorded by a Topic Digest reference through the native Workbench route", async function () {
+    const paper = await nativeFixtureMutations.item.create({
+      itemType: "journalArticle",
+      libraryID: 1,
+      fields: { title: "Synthetic Topic source" },
+    });
+    const notes = [];
+    for (const title of ["First digest", "Second digest"]) {
+      const markdown =
+        `# ${title}\n\n${"Digest evidence and findings.\n\n".repeat(200)}`.trimEnd();
+      const note = await nativeFixtureMutations.note.create({
+        parent: paper,
+        content: managedArtifactContent("digest", "Digest", { markdown })
+          .content,
+      });
+      notes.push({ noteKey: note.key, markdown });
+    }
+    // The recorded note is not the first digest in the article's note order.
+    const recorded = notes.sort((a, b) =>
+      a.noteKey.localeCompare(b.noteKey),
+    )[1];
+    const host = createZoteroSynthesisHostReadPort({ libraryId: 1 });
+    const image = readFileSync(
+      new URL("../../addon/content/icons/favicon.png", import.meta.url),
+    );
+    const runtime = await startSynthesisProductionRouteHarness({
+      id: "stored-topic-digest",
+      hostFixture: {
+        async handle({ capability, payload }) {
+          if (capability === "webdav.describe")
+            return SYNTHESIS_DISABLED_WEBDAV_DESCRIPTION;
+          if (capability === "library.artifacts.read")
+            return host.artifacts.read(
+              rebuildSynthesisHostArtifactReadRequest(payload),
+            );
+          if (capability === "library.representative_image.read")
+            return {
+              status: "available",
+              attachmentKey: "IMAGE001",
+              mimeType: "image/png",
+              contentBase64: image.toString("base64"),
+              alt: "Synthetic representative image",
+              caption: "Synthetic caption",
+              compressedBytes: image.byteLength,
+              diagnostics: [],
+            };
+          return undefined;
+        },
+      },
+    });
+    const paperRef = `1:${paper.key}`;
+    const makeArgs = (ref: string) =>
+      runInNewContext("JSON.parse(source)", {
+        source: JSON.stringify({
+          topicId: "topic:stored-digest",
+          paper_ref: ref,
+          digest_ref: {
+            paper_ref: ref,
+            payload_type: "digest-markdown",
+            note_key: recorded.noteKey,
+            path: "expired-run/digest.md",
+          },
+          include_representative_image: true,
+        }),
+      });
+    try {
+      const result = await runtime.client.workbench.readPaperDigest(
+        await toSynthesisWorkbenchPaperDigestReadRequest(
+          makeArgs(paperRef),
+          resolveZoteroSynthesisTopicDigestRef,
+        ),
+      );
+      assert.equal(result.status, "available");
+      assert.equal(result.digest_markdown, recorded.markdown);
+      assert.equal(result.note_key, recorded.noteKey);
+      assert.isFalse(result.source_changed);
+      assert.equal(
+        result.representative_image?.data_url,
+        `data:image/png;base64,${image.toString("base64")}`,
+      );
+      const other = await nativeFixtureMutations.item.create({
+        itemType: "journalArticle",
+        libraryID: 1,
+        fields: { title: "Different synthetic paper" },
+      });
+      const wrongParent = await runtime.client.workbench.readPaperDigest(
+        await toSynthesisWorkbenchPaperDigestReadRequest(
+          makeArgs(`1:${other.key}`),
+          resolveZoteroSynthesisTopicDigestRef,
+        ),
+      );
+      assert.equal(wrongParent.status, "unavailable");
+      const hostCalls = runtime.recorder.hostCalls.filter(
+        (call) =>
+          call.capability === "library.artifacts.read" ||
+          call.capability === "library.representative_image.read",
+      );
+      assert.deepEqual(
+        hostCalls.map((call) => call.capability),
+        ["library.artifacts.read", "library.representative_image.read"],
+      );
+      assert.notInclude(JSON.stringify(hostCalls), "expired-run/digest.md");
+    } finally {
+      await runtime.stop();
+    }
   });
 
   it("rebuilds past eight catalog pages and searches the published paper through the native explorer", async function () {

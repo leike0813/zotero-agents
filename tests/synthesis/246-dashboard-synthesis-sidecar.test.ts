@@ -254,7 +254,7 @@ describe("dashboard synthesis sidecar region", function () {
     assert.equal(cards[0].querySelector(".card-value")?.textContent, "2");
 
     const input = container.querySelector<HTMLInputElement>(
-      ".synthesis-sidecar-filter input",
+      '.synthesis-sidecar-toolbar input[type="search"]',
     );
     assert.ok(input);
     assert.equal(input!.placeholder, "Filter traces");
@@ -291,24 +291,28 @@ describe("dashboard synthesis sidecar region", function () {
     assert.equal(detail!.dataset.traceId, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     assert.equal(detail!.dataset.traceSignature, "3000:2:0");
     assert.equal(
-      detail!.querySelector(".synthesis-sidecar-detail-header .muted")
-        ?.textContent,
+      detail!.querySelector(".dash-pane-head .cell-sub")?.textContent,
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa · 2 spans · 0 dropped",
     );
     const spanRows = detail!.querySelectorAll<HTMLElement>(
-      ".synthesis-sidecar-span-table tr[data-span-id]",
+      ".synthesis-sidecar-span-table [data-span-id]",
     );
     assert.equal(spanRows.length, 2);
     assert.equal(spanRows[0].dataset.spanId, "span-root");
-    const phaseCell = spanRows[1].querySelector<HTMLElement>("td");
+    const phaseCell =
+      spanRows[1].querySelector<HTMLElement>(".span-phase-cell");
     assert.equal(phaseCell?.style.paddingLeft, "22px");
     assert.equal(
       spanRows[1].querySelector(".status")?.textContent,
       "succeeded",
     );
     assert.equal(
-      spanRows[1].lastElementChild?.textContent,
+      spanRows[1].querySelector(".synthesis-sidecar-facts-pre")?.textContent,
       '{"operation":"op-a"}',
+    );
+    assert.isNull(
+      spanRows[0].querySelector(".synthesis-sidecar-facts-details"),
+      "spans without facts remain compact without empty disclosure blocks",
     );
   });
 
@@ -327,7 +331,7 @@ describe("dashboard synthesis sidecar region", function () {
     ]);
 
     const input = container.querySelector<HTMLInputElement>(
-      ".synthesis-sidecar-filter input",
+      '.synthesis-sidecar-toolbar input[type="search"]',
     )!;
     input.value = "op-b";
     input.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -344,7 +348,7 @@ describe("dashboard synthesis sidecar region", function () {
     const selection = makeSelection();
     const { container, copyCalls } = renderRegion(selection);
     const button = container.querySelector<HTMLButtonElement>(
-      ".synthesis-sidecar-detail-header .btn",
+      ".synthesis-sidecar-detail .dash-pane-head .btn",
     )!;
     assert.equal(button.textContent, "Copy trace");
     button.click();
@@ -361,7 +365,7 @@ describe("dashboard synthesis sidecar region", function () {
       onCopyText: () => Promise.reject(new Error("denied")),
     });
     const button = container.querySelector<HTMLButtonElement>(
-      ".synthesis-sidecar-detail-header .btn",
+      ".synthesis-sidecar-detail .dash-pane-head .btn",
     )!;
     button.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -897,24 +901,20 @@ describe("dashboard synthesis sidecar region", function () {
     assert.deepEqual(selected, ["t1", "t2"]);
   });
 
-  it("renders the toolbar with outcome checkboxes, the operation multi-select and the result count", function () {
+  it("renders the toolbar with outcome pills, the operation multi-select and the result count", function () {
     const { container } = renderRegion(makeSelection());
     const toolbar = container.querySelector(
-      ".toolbar.logs-toolbar.synthesis-sidecar-toolbar",
+      ".logs-toolbar.synthesis-sidecar-toolbar",
     );
     assert.ok(toolbar, "the filter input lives in a fixed toolbar strip");
-    assert.ok(toolbar!.querySelector(".synthesis-sidecar-filter input"));
+    assert.ok(toolbar!.querySelector('input[type="search"]'));
 
-    const outcomeBoxes = toolbar!.querySelectorAll<HTMLInputElement>(
-      ".synthesis-sidecar-outcome-filter input[type='checkbox']",
+    const outcomePills = toolbar!.querySelectorAll<HTMLButtonElement>(
+      ".synthesis-sidecar-outcome-filter .dash-filter-pill",
     );
-    assert.equal(outcomeBoxes.length, 3);
-    outcomeBoxes.forEach((box) => assert.isTrue(box.checked));
-    assert.equal(
-      toolbar!.querySelector(
-        ".synthesis-sidecar-outcome-filter .logs-filter-label",
-      )?.textContent,
-      "Outcome",
+    assert.equal(outcomePills.length, 3);
+    outcomePills.forEach((pill) =>
+      assert.equal(pill.getAttribute("aria-pressed"), "true"),
     );
 
     const multiSelect = toolbar!.querySelector(".custom-multi-select");
@@ -939,10 +939,10 @@ describe("dashboard synthesis sidecar region", function () {
     };
     const { container, actions } = renderRegion(makeSelection());
 
-    const outcomeBoxes = container.querySelectorAll(
-      ".synthesis-sidecar-outcome-filter input[type='checkbox']",
+    const outcomePills = container.querySelectorAll<HTMLButtonElement>(
+      ".synthesis-sidecar-outcome-filter .dash-filter-pill",
     );
-    setChecked(outcomeBoxes[2], false); // uncheck Succeeded
+    outcomePills[2].click(); // toggle Succeeded off
     assert.deepEqual(actions, [
       {
         action: "synthesis-sidecar-set-outcome-filter",
@@ -995,7 +995,7 @@ describe("dashboard synthesis sidecar region", function () {
   it("reverts the copy button label after the feedback window", async function () {
     const { container } = renderRegion(makeSelection());
     const button = container.querySelector<HTMLButtonElement>(
-      ".synthesis-sidecar-detail-header .btn",
+      ".synthesis-sidecar-detail .dash-pane-head .btn",
     )!;
     button.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1009,7 +1009,7 @@ describe("dashboard synthesis sidecar region", function () {
       onCopyText: () => Promise.reject(new Error("denied")),
     });
     const button = container.querySelector<HTMLButtonElement>(
-      ".synthesis-sidecar-detail-header .btn",
+      ".synthesis-sidecar-detail .dash-pane-head .btn",
     )!;
     button.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1187,5 +1187,31 @@ describe("dashboard synthesis sidecar region", function () {
     assert.equal(partial!.lifecycle, "unknown");
     assert.equal(partial!.recoveryState, "none");
     assert.equal(partial!.reasonCode, "");
+  });
+
+  it("toggles per-span facts locally without rebuilding unchanged trace rows", function () {
+    const rendered = renderRegion(makeSelection());
+    const initialRow = rendered.container.querySelector(
+      'tr[data-trace-id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
+    );
+    const details = rendered.container.querySelector<HTMLDetailsElement>(
+      '[data-span-id="span-child"] .synthesis-sidecar-facts-details',
+    );
+    assert.ok(details, "span with facts renders disclosure");
+    assert.isFalse(details!.open);
+    details!.open = true;
+    assert.isTrue(details!.open);
+    assert.equal(
+      details!.querySelector(".synthesis-sidecar-facts-pre")?.textContent,
+      '{"operation":"op-a"}',
+    );
+    assert.equal(rendered.actions.length, 0);
+    assert.strictEqual(
+      rendered.container.querySelector(
+        'tr[data-trace-id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
+      ),
+      initialRow,
+      "unchanged trace row DOM identity is preserved",
+    );
   });
 });

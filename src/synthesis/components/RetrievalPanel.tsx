@@ -14,6 +14,7 @@ function RetrievalActionButton(props: {
   args?: Record<string, unknown>;
   disabled?: boolean;
   primary?: boolean;
+  variant?: "ghost" | "danger";
   pending: string[];
   onAction: SynthesisWorkbenchHomeAction;
 }) {
@@ -22,7 +23,13 @@ function RetrievalActionButton(props: {
     <button
       type="button"
       data-synthesis-command={props.command}
-      class={[props.primary ? "primary" : "", busy ? "is-busy" : ""].join(" ")}
+      class={[
+        props.primary ? "primary" : "",
+        props.variant || "",
+        busy ? "is-busy" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       disabled={props.disabled || busy}
       aria-busy={busy ? "true" : undefined}
       onClick={() =>
@@ -94,6 +101,7 @@ export function RetrievalPanel(props: {
     args?: Record<string, unknown>,
     disabled = false,
     primary = false,
+    variant?: "ghost" | "danger",
   ) => (
     <RetrievalActionButton
       label={t(key)}
@@ -101,6 +109,7 @@ export function RetrievalPanel(props: {
       args={args}
       disabled={disabled}
       primary={primary}
+      variant={variant}
       pending={pending}
       onAction={onAction}
     />
@@ -108,7 +117,11 @@ export function RetrievalPanel(props: {
 
   return (
     <section
-      class="home-service-card retrieval-panel"
+      class={
+        props.children
+          ? "home-service-card retrieval-panel retrieval-panel-embedded"
+          : "home-service-card syn-card retrieval-panel"
+      }
       aria-labelledby={props.children ? undefined : "home-retrieval-title"}
       aria-label={props.children ? t("synthesis-explorer-details") : undefined}
     >
@@ -265,6 +278,8 @@ export function RetrievalPanel(props: {
                   "retrievalCleanupIndex",
                   undefined,
                   !canCleanup,
+                  false,
+                  "ghost",
                 )
               : null}
           </div>

@@ -765,6 +765,15 @@ fn legacy_topic_startup_preserves_healthy_topics_and_retries_the_failed_topic() 
     create_legacy_test_database(&database_path).expect("legacy database");
     let rows = ids.map(|id| (id, "materialized", "has_synthesis"));
     insert_legacy_test_topic_graph_rows(&database_path, &rows).expect("legacy graph rows");
+    for id in ids {
+        let artifact = json!({"schema":"topic.artifact.v1","title":id});
+        synthesis_repository::insert_legacy_test_topic_interest(
+            &database_path,
+            id,
+            &canonical_sha256(&artifact).unwrap(),
+        )
+        .unwrap();
+    }
 
     let broken_source = canonical_root.join("topics/broken/current/sections/summary.json");
     let missing_section = fs::read(&broken_source).expect("legacy section bytes");
@@ -774,7 +783,10 @@ fn legacy_topic_startup_preserves_healthy_topics_and_retries_the_failed_topic() 
         .join(canonical_topic_path_id("broken").unwrap())
         .join("current");
 
-    for expected in [&["alpha", "omega"][..], &ids[..]] {
+    for (round, expected) in [&["alpha", "omega"][..], &ids[..], &ids[..], &ids[..]]
+        .into_iter()
+        .enumerate()
+    {
         let (config_path, discovery_path, lifecycle_token) =
             write_launch_config(&root, reverse_host.port);
         let (mut child, port) = start_until_ready(&config_path, &discovery_path);
@@ -820,6 +832,53 @@ fn legacy_topic_startup_preserves_healthy_topics_and_retries_the_failed_topic() 
             repository.list_topic_graph_nodes().unwrap().len(),
             ids.len()
         );
+        for id in expected {
+            let projection = repository
+                .get_topic_application_projection(id)
+                .unwrap()
+                .unwrap();
+            let interest: Value = serde_json::from_str(&projection.interest_metadata_json).unwrap();
+            if (*id == "omega" && round > 0)
+                || (*id == "alpha" && round >= 2)
+                || (*id == "broken" && round == 3)
+            {
+                assert_eq!(interest, json!({}), "{id}, round {round}");
+            } else {
+                assert_eq!(
+                    interest["include_terms"],
+                    json!(["Evidence"]),
+                    "{id}, round {round}"
+                );
+                assert_eq!(interest["methods"], json!(["Dense search"]));
+            }
+        }
+        if round == 0 {
+            for id in ["alpha", "omega"] {
+                let mut projection = repository
+                    .get_topic_application_projection(id)
+                    .unwrap()
+                    .unwrap();
+                projection.interest_metadata_json = "{}".into();
+                if id == "omega" {
+                    projection.discovery_json =
+                        json!({"source_paper_refs":[],"candidate_count":0}).to_string();
+                }
+                repository
+                    .upsert_topic_application_projection(&projection)
+                    .unwrap();
+            }
+        } else if round == 1 {
+            // The retained fact no longer agrees with the backup.
+            repository.execute("UPDATE synt_topic_application_projection SET interest_metadata_json='{}' WHERE topic_id='alpha'", &[]).unwrap();
+            repository.execute("UPDATE synt_topic_interest_metadata SET payload_json=json_set(payload_json,'$.methods',json_array('Other')) WHERE topic_id='alpha'", &[]).unwrap();
+        } else if round == 2 {
+            repository.execute("UPDATE synt_topic_application_projection SET interest_metadata_json='{}' WHERE topic_id='broken'", &[]).unwrap();
+            fs::rename(
+                root.join("state/synthesis-migration-backups"),
+                root.join("retained-backup"),
+            )
+            .unwrap();
+        }
         repository.close().expect("close migrated repository");
 
         if expected.len() < ids.len() {

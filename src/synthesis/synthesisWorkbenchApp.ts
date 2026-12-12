@@ -38,6 +38,9 @@ import {
   listSynthesisWorkbenchBackgroundJobs,
   nextStatusbarExpiryDelayMs,
   projectSynthesisWorkbenchPanel,
+  readSnapshotOpenReviewCount,
+  readSnapshotStagedTagCount,
+  readSnapshotTopicCount,
   synthesisWorkbenchChromeSignatureInput,
   synthesisWorkbenchSurfaceForTab,
 } from "./synthesisWorkbenchPanelModel";
@@ -339,6 +342,7 @@ export function synthesisWorkbenchOperationKey(
     case "openTopicArtifact":
     case "exportTopicSynthesisReport":
     case "exportTopicDetailHtml":
+    case "exportTopicSlidesHtml":
     case "deleteTopicArtifact":
     case "resolveTopicPaperDigest":
       return `${command}:${keyPart(args.topicId)}`;
@@ -350,6 +354,7 @@ export function synthesisWorkbenchOperationKey(
 function shouldTrackLocalPendingAction(command: string): boolean {
   return ![
     "openTopicArtifact",
+    "resolveTopicPaperDigest",
     "retrievalSemanticSearch",
     "retrievalBrowseIndex",
     "retrievalReadFragments",
@@ -383,7 +388,7 @@ export function createSynthesisWorkbenchController(
       locale: "en-US",
       messages: { ...SYNTHESIS_WORKBENCH_DEFAULT_MESSAGES },
     },
-    ui: { sidebarExpanded: false, jobPopoverOpen: false },
+    ui: { sidebarExpanded: true, jobPopoverOpen: false },
     hostShape: "hosted",
     surfaces: {},
     acceptedSurfaceRequestIds: {},
@@ -404,6 +409,11 @@ export function createSynthesisWorkbenchController(
     resolvedKeys: [],
     manualTargetPicker: null,
   };
+  let surfaceSnapshotOrder = 0;
+  const surfaceSnapshotSequence = new WeakMap<
+    SynthesisWorkbenchPageSnapshot,
+    number
+  >();
 
   function t(key: SynthesisWorkbenchMessageKey): string {
     return (
@@ -483,6 +493,9 @@ export function createSynthesisWorkbenchController(
   ): void {
     const key = surfaceRuntimeKey(surface, snapshot || state.snapshot);
     const previous = surfaceRuntime(surface, snapshot || state.snapshot);
+    if (snapshot) {
+      surfaceSnapshotSequence.set(snapshot, ++surfaceSnapshotOrder);
+    }
     state.surfaces[key] = {
       status,
       revision: (previous?.revision || 0) + 1,
@@ -786,6 +799,45 @@ export function createSynthesisWorkbenchController(
     );
   }
 
+  function cachedSurfaceCount(
+    surfaces: readonly SynthesisWorkbenchSurfaceName[],
+    reader: (
+      snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+    ) => number | undefined,
+  ): number | undefined {
+    const libraryId = state.snapshot?.libraryId;
+    const candidates = surfaces
+      .map((name) => surfaceRuntime(name))
+      .filter(
+        (entry): entry is SynthesisWorkbenchSurfaceRuntime =>
+          Boolean(entry?.snapshot) &&
+          (libraryId === undefined || entry?.snapshot?.libraryId === libraryId),
+      )
+      .sort(
+        (left, right) =>
+          (surfaceSnapshotSequence.get(right.snapshot!) || 0) -
+            (surfaceSnapshotSequence.get(left.snapshot!) || 0) ||
+          right.revision - left.revision,
+      );
+    for (const candidate of candidates) {
+      const count = reader(candidate.snapshot);
+      if (count !== undefined) return count;
+    }
+    return reader(state.snapshot);
+  }
+
+  function cachedOpenReviewCount(): number | undefined {
+    return cachedSurfaceCount(["review", "home"], readSnapshotOpenReviewCount);
+  }
+
+  function cachedTopicCount(): number | undefined {
+    return cachedSurfaceCount(["topics", "home"], readSnapshotTopicCount);
+  }
+
+  function cachedStagedTagCount(): number | undefined {
+    return cachedSurfaceCount(["tags"], readSnapshotStagedTagCount);
+  }
+
   function renderCurrentPanel(chromeOnly = false): void {
     pruneStatusbarExpirations(state.snapshot);
     const surface = visibleSurface();
@@ -810,6 +862,9 @@ export function createSynthesisWorkbenchController(
         handlers: referenceReviewHandlers,
       },
       retainedBusiness: chromeOnly ? lastPanel?.business : undefined,
+      cachedOpenReviewCount: cachedOpenReviewCount(),
+      cachedTopicCount: cachedTopicCount(),
+      cachedStagedTagCount: cachedStagedTagCount(),
     });
     lastPanel = panel;
     deps.renderPanel(panel);
@@ -1300,7 +1355,9 @@ export function createSynthesisWorkbenchController(
     if (action === "hostCommand") {
       const command = textValue(payload.command);
       const args = recordValue(payload.args);
-      if (command === "retrievalRecommendSimilar") {
+      if (command === "resolveTopicPaperDigest") {
+        state.digestResult = undefined;
+      } else if (command === "retrievalRecommendSimilar") {
         state.pendingSimilaritySeedRef = textValue(
           args.paper_ref ?? args.paperRef,
         );

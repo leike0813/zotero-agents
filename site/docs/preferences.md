@@ -98,6 +98,23 @@ Manage all backend profiles:
 - Add/edit/delete backends
 - Each backend can be configured with: ID, Base URL, Bearer Token, Timeout
 
+## Vector Retrieval {#vector-retrieval}
+
+Configure the embedding service used by Synthesis **Vector Search**. The Workbench and this Preferences section save through the same Host-owned settings path.
+
+1. In **Connections**, add or select a connection and give it a descriptive name. Turn on **Enable vector retrieval**.
+2. Choose **Protocol**: OpenAI-compatible, Ollama, TEI, Cohere, Voyage, or Gemini.
+3. Enter the **Service URL** and exact **Model ID**. **Discover models** can identify catalog-advertised models; model discovery is optional, and its dimension hints do not establish the actual output dimension.
+4. Choose authentication: none, **Bearer token**, or **Custom header** with a header name. The API key is stored encrypted.
+5. Expand **Advanced options** when needed. Set **Vector dimensions** only for services that require an explicit output size. Configure **Query prefix**, **Document prefix**, and `common` / `query` / `document` JSON parameters for models that expect them.
+6. Expand **Primary and fallback connections** to choose a primary connection and add fallbacks in order. Fallbacks are filtered by the effective encoding identity before routing.
+7. Select **Item metadata**, **Attachment full text**, **Analysis content**, and **Include topic sections**. Clearing all three paper-source boxes while keeping Topic sections selected produces a Topic-only index.
+8. Use **Save** to persist offline. This performs no network request and starts no indexing work. Use **Save and test** to save the draft and run the synthetic query/document probe.
+
+A successful probe records the actual dimensions and the tested request/encoding configuration. A failed probe leaves the configuration saved but marked saved and unverified. Changes to the endpoint or credential invalidate the prior test. Changes to prefixes or other effective encoding options change the index identity and require a rebuild before the new encoding can be used.
+
+The next steps run in **Synthesis Workbench → Vector Search**. Expand **Index details and maintenance** to **Build index**, **Update index**, or **Rebuild index**; then use **Semantic search** or inspect **Index contents**. The complete build, maintenance, and query sequence is documented under [Vector Search](synthesis/index-and-citation#vector-search).
+
 ## WebDAV Sync
 
 Cross-device durable synchronization for Synthesis Workbench. See [WebDAV Sync](synthesis/webdav-sync) for details.
@@ -112,7 +129,7 @@ Cross-device durable synchronization for Synthesis Workbench. See [WebDAV Sync](
 | **Auto Sync** | boolean | `false` | Automatically trigger sync after each change |
 | **Auto Retry** | boolean | `false` | Automatically retry on failure |
 
-Action buttons: Save Settings, Save Credential, Test Connection.
+Action buttons: Save Settings, Save Credential, Test Connection. Conflict choices are determined by the server's current `allowedActions`; see the conflict procedure on the [WebDAV Sync](synthesis/webdav-sync#conflict-handling) page.
 
 ![WebDAV Sync Settings Page](/img/docs/preferences_WebDAV-sync.png)
 
@@ -120,12 +137,12 @@ Action buttons: Save Settings, Save Credential, Test Connection.
 
 Displays the persistence root directory, runtime usage, and integrity diagnostics:
 
-- **Persistence Root**: `<Zotero Data>/zotero-agents/data/`
-- **Synthesis Canonical Store**: Local SQLite + persistent packages
-- **Directory Sizes**: data/, cache/, logs/, tmp/, etc.
-- **Diagnostics Panel**: Detects filesystem issues (e.g., WAL files not cleaned up)
+- **Persistence Root**: `<Zotero Data>/zotero-agents/`
+- **State and Data Trees**: reports root state, `data/`, `runtime/`, cache, logs, temp storage, and integrity problems
+- **Directory Sizes**: Shows current usage for the persistence root and its diagnostic areas
+- **Diagnostics Panel**: Detects filesystem and database issues such as retained WAL files or integrity failures
 
-Note: The Synthesis Canonical Store and state databases are diagnostic only and cannot be cleaned up here.
+The state databases, including `<Zotero Data>/zotero-agents/state/synthesis.db`, and applied Topic `current` trees are diagnostic-only in this panel and cannot be cleaned up here.
 
 ![Runtime Data and Persistence Management Page](/img/docs/preferences_storage-and-persistence.png)
 
@@ -151,6 +168,7 @@ Zotero → Settings → Zotero Agents
 │   └── Token Management
 ├── SkillRunner Local Backend
 ├── Backend Manager
+├── Vector Retrieval
 ├── WebDAV Sync
 ├── Runtime Data
 └── General Options

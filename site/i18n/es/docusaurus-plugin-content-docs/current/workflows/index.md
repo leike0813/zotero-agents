@@ -49,6 +49,8 @@ Los flujos de trabajo se pueden ejecutar a través de cuatro tipos de backend:
 | **Generic HTTP** | `generic-http.request.v1` / `generic-http.steps.v1` | Llamadas a API HTTP |
 | **Pass-through** | `pass-through.run.v1` | Operaciones puramente locales, sin backend remoto |
 
+Los flujos con contrato de Skill-Runner pueden usar un backend Skill-Runner o ACP. Antes de enviar, selecciona backend, modelo y modo en los ajustes de ejecución del flujo.
+
 ## Paquete oficial de flujos de trabajo
 
 Los flujos de trabajo oficiales se publican e instalan como **paquetes independientes**, desacoplados del propio complemento. Métodos de instalación:
@@ -66,10 +68,10 @@ El complemento incluye una serie de flujos de trabajo oficiales, agrupados por f
 
 | Flujo de trabajo | Propósito | Entrada | Backend | Docs |
 |------------------|-----------|---------|---------|------|
-| **Literature Analysis** ⭐ | Generar resumen, referencias y análisis de citas a partir de PDF/MD. Puede desencadenar la regulación de etiquetas | Adjunto | Skill-Runner | [Detalles](literature-analysis) |
+| **Literature Analysis** ⭐ | Generar resumen, referencias, análisis de citas y puntuación del artículo a partir de PDF/MD. Puede desencadenar la regulación de etiquetas | Adjunto | Skill-Runner / ACP | [Detalles](literature-analysis) |
 | **Literature Metadata Curator** | Consultar, corregir y completar metadatos bibliográficos de un elemento Zotero | Elemento padre | Skill-Runner | [Detalles](literature-metadata-curator) |
 | **Literature Translator** | Traducir literatura académica con gestión de glosario y controles de calidad | Adjunto | Skill-Runner | [Detalles](literature-translator) |
-| **Interactive Literature Explainer** | Diálogo multifase con IA para comprender la literatura en profundidad, con respuestas verificadas para evitar alucinaciones | Adjunto | Skill-Runner | [Detalles](literature-explainer) |
+| **Interactive Literature Explainer** | Preguntas y respuestas multirronda sobre literatura con evidencia de fuentes, citas y marcas de incertidumbre que puedes revisar | Adjunto | Skill-Runner / ACP | [Detalles](literature-explainer) |
 | **Deep Reading** | Generar una vista HTML estructurada de lectura profunda con soporte de traducción | Adjunto | ACP | [Detalles](literature-deep-reading) |
 | **Literature Search & Ingest** | Permitir que el agente busque literatura académica y la incorpore directamente en Zotero | workflow | ACP | [Detalles](literature-search-ingest) |
 | **Collection Collector** | Seleccionar literatura existente de la biblioteca para una colección según un ámbito declarado | workflow | ACP | [Detalles](collection-collector) |

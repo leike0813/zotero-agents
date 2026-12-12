@@ -60,6 +60,7 @@ const CONTENT_VERSION_FILE = "content-package.version.json";
 const CONTENT_REPO = "leike0813/zotero-agents-workflows";
 const CONTENT_BRANCH = "content-feed";
 const GITHUB_API_CONTENT_BASE = `https://api.github.com/repos/${CONTENT_REPO}/contents`;
+const GITHUB_RAW_FEED_BASE = `https://raw.githubusercontent.com/${CONTENT_REPO}/${CONTENT_BRANCH}`;
 const GITEE_FEED_BASE = `https://gitee.com/${CONTENT_REPO}/raw/${CONTENT_BRANCH}`;
 
 export function parseContentPackageCheckArgs(
@@ -177,6 +178,9 @@ async function fetchGitHubContentJson<T>(
       headers: { Accept: "application/vnd.github+json" },
     } as RequestInit,
   );
+  if (response.status === 403) {
+    return fetchJson<T>(fetchImpl, `${GITHUB_RAW_FEED_BASE}/${pathName}`);
+  }
   if (!response.ok) {
     throw new Error(
       `GET ${GITHUB_API_CONTENT_BASE}/${pathName}?ref=${CONTENT_BRANCH} failed: HTTP ${response.status}`,

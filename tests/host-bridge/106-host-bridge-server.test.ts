@@ -99,6 +99,7 @@ function withTemporaryLocalAppData<T>(run: (root: string) => Promise<T>) {
     } else {
       delete process.env.XDG_DATA_HOME;
     }
+    fs.rmSync(root, { recursive: true, force: true });
   });
 }
 
@@ -2101,6 +2102,62 @@ describe("host bridge server phase 1", function () {
       const profile = readTemporaryWellKnownProfile(profileRoot);
       assert.strictEqual(profile.endpoint, "http://127.0.0.1:27655/bridge/v2");
       assert.notEqual(profile.updatedAt, initialProfile.updatedAt);
+    });
+  });
+
+  it("keeps the fixed LAN listener running when local discovery cannot be published", async function () {
+    await withTemporaryLocalAppData(async (profileRoot) => {
+      const listened: number[] = [];
+      setPref("hostBridgeLanEnabled", true);
+      setPref("hostBridgePinnedPort", 27656);
+      hostBridgeServerInternalsForTests.setServerSocketFactory((port) => ({
+        asyncListen: () => listened.push(port),
+        close: () => undefined,
+      }));
+
+      const initial = await restartHostBridgeServer();
+      assert.equal(initial.status, "running");
+      assert.equal(
+        readTemporaryWellKnownProfile(profileRoot).endpoint,
+        initial.endpoint,
+      );
+
+      const profilePath = path.join(
+        profileRoot,
+        "zotero-agents",
+        "bridge-profile.json",
+      );
+      fs.renameSync(
+        profilePath,
+        path.join(profileRoot, "initial-profile.json"),
+      );
+      fs.mkdirSync(profilePath);
+
+      const degraded = await restartHostBridgeServer();
+      assert.equal(degraded.status, "running");
+      assert.equal(degraded.port, 27656);
+      assert.equal(degraded.portMode, "pinned");
+      assert.include(degraded.lastError, "well-known profile");
+      assert.equal(
+        parseRawHttpResponse(
+          await handleHostBridgeHttpRequestForTests({
+            method: "GET",
+            path: "/bridge/v2/manifest",
+            headers: { authorization: `Bearer ${getPref("hostBridgeToken")}` },
+          }),
+        ).status,
+        200,
+      );
+
+      fs.rmdirSync(profilePath);
+      const recovered = await restartHostBridgeServer();
+      assert.equal(recovered.status, "running");
+      assert.isEmpty(recovered.lastError);
+      assert.equal(
+        readTemporaryWellKnownProfile(profileRoot).endpoint,
+        recovered.endpoint,
+      );
+      assert.deepEqual(listened, [27656, 27656, 27656]);
     });
   });
 

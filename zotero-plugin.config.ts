@@ -163,9 +163,18 @@ export function resolveSystemE2ETestPrefs(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const eventUrl = String(env[SYSTEM_E2E_EVENT_URL_ENV] || "").trim();
+  const workflowDir = String(env.ZOTERO_TEST_WORKFLOW_DIR || "").trim();
   return eventUrl
     ? {
         [SYSTEM_E2E_EVENT_URL_PREF]: eventUrl,
+        ...(workflowDir && env.ZOTERO_WORKFLOW_E2E_MODE !== "live"
+          ? {
+              [`${pkg.config.prefsPrefix}.skillDir`]: path.resolve(
+                path.dirname(workflowDir),
+                "skills_builtin",
+              ),
+            }
+          : {}),
         [SYSTEM_E2E_LITERATURE_MIGRATION_MARKER_PREF]: JSON.stringify({
           addonVersion: pkg.version,
           definitionVersion: LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
@@ -623,6 +632,17 @@ export default defineConfig({
         jsxImportSource: "preact",
         target: "firefox115",
         outfile: distFile("addon/content/synthesis/topic-export.bundle.js"),
+      },
+      {
+        entryPoints: ["src/synthesis/standaloneTopicSlidesApp.ts"],
+        bundle: true,
+        minifySyntax: true,
+        jsx: "automatic",
+        jsxImportSource: "preact",
+        target: "firefox115",
+        outfile: distFile(
+          "addon/content/synthesis/topic-slides-export.bundle.js",
+        ),
       },
       {
         entryPoints: ["src/dashboard/dashboardApp.ts"],

@@ -13,6 +13,8 @@ Mostra un elenco di tutti gli articoli tracciati nella libreria, con ogni riga c
 - **Espandi riga**: Quando espansa, mostra l'elenco dei riferimenti dell'articolo, con ogni citazione contrassegnata dal suo stato di associazione (non associata / candidata / accettata / rifiutata)
 - **Filtro**: Filtrare per ambito (tutti / libreria / citati), copertura o ricerca
 
+Ricerca e filtri si applicano alla libreria e all'ambito selezionati. Ogni pagina mostra fino a 100 articoli corrispondenti; i riferimenti espansi non occupano slot della pagina. Usa i controlli a freccia in basso o inserisci un numero di pagina per navigare. Il totale viene contato in background; il controllo per l'ultima pagina e il salto diretto diventano disponibili quando il conteggio termina. Un indicatore rotante in fondo alla tabella segnala che la pagina corrente è ancora in caricamento.
+
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/synthesis/index.webp" alt="Vista Registry dell&#39;Indice di Synthesis" title="Vista Registry dell&#39;Indice di Synthesis" loading="lazy" /><figcaption>Vista Registry dell&#39;Indice di Synthesis</figcaption></figure>
 
 ### Vista Riferimenti Canonici
@@ -58,13 +60,13 @@ Viene eseguito durante le operazioni regolari (ad es., dopo l'applicazione di un
 
 - Trigger: Al completamento dell'esecuzione di un workflow con scrittura degli artifact, o tramite operazione esplicita di aggiornamento
 - Ambito: Incrementale (solo riferimenti modificati)
-- Algoritmo: Corrispondenza semplice per identificatore (DOI, arXiv, ISBN)
+- Confronta la `citeKey` o cerca una corrispondenza esatta per titolo normalizzato e anno.
 
 #### Stadio 2: Corrispondenza avanzata delle citazioni
 
 Un'operazione di corrispondenza approfondita attivata esplicitamente. Costruisce un indice completo di corrispondenza delle citazioni ed esegue algoritmi completi di corrispondenza e deduplicazione.
 
-- Trigger: Attivazione manuale da parte dell'utente, manutenzione periodica
+- Avvia la corrispondenza avanzata dei riferimenti nel Workbench e conferma l’esecuzione.
 - Ambito: Completo
 - Algoritmo: Corrispondenza multi-strategia + deduplicazione per clustering
 
@@ -78,9 +80,12 @@ La corrispondenza avanzata delle citazioni, l'aggiornamento dell'indice e la ric
 |-----------|----------------------|------------|-------------|
 | Corrispondenza DOI | Identificatore DOI | Deterministica | Corrispondenza esatta, accettata automaticamente |
 | Corrispondenza arXiv | ID arXiv | Deterministica | Corrispondenza esatta, accettata automaticamente |
-| Corrispondenza ISBN | Numero ISBN | Deterministica | Corrispondenza esatta, accettata automaticamente |
 | Similarità del titolo | Corrispondenza fuzzy del titolo | Alta / Media / Bassa | Utilizza titoli standardizzati e titoli compatti per il calcolo della similarità |
 | Autore + Anno | Nomi degli autori e anno di pubblicazione | Media / Bassa | Combina normalizzazione degli autori e intervallo di anni per la corrispondenza |
+
+La corrispondenza avanzata dei riferimenti può usare anche DOI, identificatori derivati da arXiv e URL, `citeKey`, titolo compatto, evidenze di titolo/autore/anno e confronti fuzzy controllati. I fatti deterministici o ad alta confidenza possono essere registrati automaticamente. I risultati bassi, suggeriti o ambigui diventano proposte di revisione. La deduplicazione fuzzy dei riferimenti esterni è riservata alla revisione e non può creare reindirizzamenti automatici.
+
+L'associazione leggera del Sidecar resta più limitata. Associa una `citeKey` normalizzata esatta e univoca oppure risolve un record univoco mediante la mappa esatta `normalized_title` più anno. Non esegue corrispondenze DOI, arXiv o ISBN e non avvia la pipeline avanzata di deduplicazione.
 
 ### Livelli di confidenza
 
@@ -99,13 +104,52 @@ Lo stadio di corrispondenza avanzata esegue la deduplicazione per clustering sui
 1. Costruisce un record di deduplicazione per ogni riferimento canonico (incluso il filtro di ammissibilità e l'analisi del rumore bibliografico)
 2. Il confronto a coppie produce archi di cluster (corrispondenza esatta per identificatore, corrispondenza canonica per titolo, corrispondenza fuzzy per titolo, ecc.)
 3. Gli archi vengono aggregati in cluster e sotto-cluster
-4. Genera reindirizzamenti automatici o proposte di revisione per la deduplicazione
+4. Registra i fatti deterministici o ad alta confidenza e crea proposte di revisione per i casi bassi, suggeriti o ambigui
 
-Vincolo di sicurezza: Le corrispondenze a bassa confidenza (ad es., `contained_extension_risk`) non attivano mai reindirizzamenti automatici e richiedono la revisione dell'utente.
+Le corrispondenze a bassa confidenza (ad esempio `contained_extension_risk`) non attivano mai reindirizzamenti automatici e richiedono la revisione dell'utente. La deduplicazione fuzzy tra riferimenti esterni resta riservata alla revisione.
 
 ### Superficie di revisione
 
 Nell'[Hub di Revisione](#doc/synthesis%2Freview), è possibile visualizzare ed elaborare le proposte di corrispondenza delle citazioni, accettandole o rifiutandole una per una.
+
+## Ricerca vettoriale {#vector-search}
+
+**Ricerca vettoriale** è la scheda di Synthesis Workbench dedicata alla ricerca semantica. Nelle Preferenze, la sezione di configurazione corrispondente si chiama **Vector Retrieval**; nella Home, la relativa card di servizio si chiama **Ricerca semantica**. Le tre viste usano la stessa configurazione degli embedding gestita dall'Host e lo stesso stato dell'indice pubblicato.
+
+### Configurare e testare gli embedding
+
+1. Apri **Zotero → Settings → Zotero Agents → Vector Retrieval** ([Preferenze](#doc/preferences#vector-retrieval)). Attiva **Enable vector retrieval**.
+2. Aggiungi una connessione o selezionane una esistente. Assegna un nome che identifichi endpoint e modello.
+3. Scegli il protocollo: compatibile OpenAI, Ollama, TEI, Cohere, Voyage o Gemini.
+4. Inserisci l'URL del servizio e l'ID esatto del modello. **Rileva modelli** può elencare i modelli pubblicizzati dal servizio, ma il rilevamento non determina le dimensioni degli embedding.
+5. Configura l'autenticazione come assente, token Bearer o un singolo header personalizzato. Le credenziali vengono archiviate separatamente e crittografate.
+6. In **Advanced options**, imposta le dimensioni solo quando il servizio richiede una dimensione di output esplicita. Configura i prefissi facoltativi per query e documenti e i parametri JSON `common`, `query` e `document` quando il modello li richiede.
+7. In **Connessioni principale e di riserva**, seleziona la connessione principale e aggiungi quelle di riserva nell'ordine desiderato.
+8. Seleziona le fonti dell'indice: **Item metadata**, **Attachment full text**, **Analysis content** e **Include topic sections** in base alle esigenze. Per indicizzare solo gli argomenti, deseleziona tutte e tre le fonti degli articoli.
+9. Scegli **Save** per salvare la bozza senza accesso di rete o lavoro di indicizzazione, oppure **Salva e verifica** per eseguire la sonda sintetica fissa query/documento.
+
+Un test riuscito registra endpoint, autenticazione, modello, dimensioni effettive, prefissi e opzioni di codifica applicate. Un test fallito lascia la configurazione salvata ma non verificata. Modificare endpoint o credenziali invalida il test precedente. Modificare le opzioni di codifica cambia l'identità dell'indice e richiede una ricostruzione esplicita.
+
+### Creare, pubblicare e mantenere l'indice
+
+1. Apri **Ricerca vettoriale** dalla scheda del Workbench o dalla card **Ricerca semantica** della Home.
+2. Espandi **Dettagli e manutenzione dell’indice**. Confronta l'ambito pubblicato con le impostazioni in sospeso prima di scegliere un'operazione.
+3. Se non è pubblicato alcun indice utilizzabile, scegli **Crea indice**.
+4. Se le identità e gli ambiti attivi e in sospeso sono compatibili con l'indice pubblicato, scegli **Aggiorna indice** per il lavoro incrementale.
+5. Se l'identità o l'ambito differiscono, oppure è cambiata una qualsiasi opzione di codifica applicata, scegli **Ricrea indice**.
+6. Durante un'operazione usa **Annulla** quando deve fermarsi. Se un'attività richiede una continuazione, usa **Continua**. Per un'attività non riuscita o annullata, usa **Riprova**.
+7. **Pulisci / riprova i candidati** ripara separatamente lo stato dei candidati senza intervenire sulla pubblicazione.
+
+Le operazioni di creazione e ricostruzione pubblicano un gruppo di fonti alla volta. I gruppi compatti di metadati e testo integrale vengono pubblicati in modo atomico con i rispettivi controlli di completezza; i gruppi degli argomenti e delle analisi usano lo stesso confine per gruppo di fonti. In un indice grande, la pubblicazione per gruppi può proseguire a lungo dopo che i primi gruppi sono diventati utilizzabili. La pulizia viene eseguita come coda indipendente successiva alla pubblicazione. Un errore dell'ultima manutenzione o della pulizia non invalida da solo una precedente pubblicazione utilizzabile. Completamento, lacune di copertura, errori e un problema separato della coda vengono segnalati in modo indipendente.
+
+### Interrogare l'indice
+
+1. In **Ricerca vettoriale → Ricerca semantica**, inserisci una domanda o una frase.
+2. Scegli **Pubblicazioni** o **Argomenti** come destinazione.
+3. Imposta facoltativamente **Similarità coseno minima** per filtrare i risultati deboli.
+4. Apri un risultato in Zotero oppure la sezione pertinente dell'argomento nel Reader.
+
+Il budget della query in primo piano è di cinque minuti, compreso l'accesso alla coda condivisa degli embedding. Entro tale limite, la codifica della query dispone di 90 secondi, il punteggio esatto di 30 secondi e la verifica delle fonti di 30 secondi. Una fase scaduta conserva i risultati verificati e segnala una copertura ridotta. **Contenuto dell’indice** filtra per libreria, tipo di fonte e stato prima della paginazione. Espandendo una riga vengono mostrati intervalli di frammenti navigabili solo per le fonti il cui contenuto attuale è ancora verificato rispetto all'indice pubblicato.
 
 ## Grafo delle Citazioni
 
@@ -167,4 +211,5 @@ Il grafo delle citazioni può calcolare varie metriche per aiutare a identificar
 - [Hub di Revisione](#doc/synthesis%2Freview) — Revisionare le proposte di corrispondenza e deduplicazione delle citazioni
 - [Creare una Sintesi di Argomento](#doc/synthesis%2Ftopic-synthesis) — Creare analisi per argomento basate sulle reti di citazioni
 - [Dashboard Home](#doc/synthesis%2Fhome) — Visualizzare le metriche di informazione sulla libreria
+- [Ricerca vettoriale](#doc/synthesis%2Findex-and-citation#vector-search) — Configurare gli embedding, creare l'indice e cercare articoli e Topics
 - [WebDAV Sync](#doc/synthesis%2Fwebdav-sync) — Sincronizzare i dati di associazione delle citazioni tra dispositivi

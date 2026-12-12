@@ -144,6 +144,14 @@ after startup through the reverse Host in bounded batches and retain their
 durable retry receipt until every row has either been converted or explicitly
 accounted for.
 
+Initial Topic adoption and pending Topic publication copy the retained interest
+terms and methods into the application projection used by discovery. For a
+development build that published an empty interest projection, startup checks
+the original migration backup, the current canonical snapshot and the retained
+application records. Only an unchanged legacy projection with matching interest
+facts is eligible for repair. An absent backup or a later edit leaves the
+projection untouched.
+
 Reference Refresh state records the active reference projection hash, canonical descriptor input hash, row counts, and reference/graph/related readiness. Full promotion removes absent sources; scoped promotion replaces only listed changed sources and preserves unrelated rows plus protected bindings, redirects, rejected decisions, and canonical-revision review state. Preparation itself changes no readiness. Citation Graph state separately records its active build-result/input/metrics hashes and counts. Full or source-slice graph promotion writes graph state/rows, the ready cache basis, and the private graph-attempt terminal in one SQLite transaction; any failed sub-write rolls back all three. Metrics and layout retain independent basis-guarded promotions. Reads use short reader transactions through an opaque application view and never require an in-memory full mirror or production fallback.
 
 Reference Matching/Review state records the last applied Host/reference bases and
@@ -233,7 +241,7 @@ Synthesis runtime DB uses typed `synt_*` tables for normal UI, Host Bridge, expl
 
 Graph-derived rows that replace visible state must either be scoped by run/basis until promotion or be guarded by an equivalent active pointer. Workbench hot reads must not read staged rows from an unpromoted run.
 
-The registered Rust foundation migration chain is v1→v2→v3→v4→v5→v6→v7; v7 has 66 tables and 53 indexes. It preserves Topic, binding, redirect, review, operation, sync, and last-good projection rows while invalidating rebuildable state when required. The v4→v5 step adds `source_reference_id` to Source Reference rows and preserves existing rows with an empty legacy value. Production migration runs inside one immediate transaction after creating or verifying a content-addressed backup. Version metadata is updated last; failure leaves the live database at its source version, and a repeated startup at the current version performs no migration write.
+The registered Rust foundation migration chain is v1→v2→v3→v4→v5→v6→v7. Version 7 has 66 tables and 53 indexes. It preserves Topic, binding, redirect, review, operation, sync, and last-good projection rows while invalidating rebuildable state when required. The v4→v5 step adds `source_reference_id` to Source Reference rows and preserves existing rows with an empty legacy value. Production migration runs inside one immediate transaction after creating or verifying a content-addressed backup. Version metadata is updated last. Failure leaves the live database at its source version. A current-schema restart skips the schema migration chain and may repair a proven legacy Topic interest omission as described above.
 
 Do not store SQLite-owned Synthesis sidecar facts in generic plugin task rows
 or ad hoc `data/synthesis/**` JSON. The only normal JSON writes under

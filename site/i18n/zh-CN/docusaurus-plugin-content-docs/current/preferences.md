@@ -98,6 +98,23 @@ Zotero Agents 的设置位于 **Zotero → 设置 → Zotero Agents**（Windows/
 - 添加/编辑/删除后端
 - 每个后端可配置：ID、Base URL、Bearer Token、超时
 
+## 向量检索 {#vector-retrieval}
+
+配置 Synthesis **向量搜索** 使用的嵌入服务。Workbench 与本偏好设置区通过同一套由 Host 持有的设置路径保存。
+
+1. 在 **连接** 中添加或选择连接，并填写便于辨识的名称。勾选**启用向量检索**。
+2. 选择 **协议**：OpenAI-compatible、Ollama、TEI、Cohere、Voyage 或 Gemini。
+3. 输入 **服务地址** 和精确的 **模型 ID**。**发现模型** 可查找目录接口公开的模型；模型发现是可选步骤，其维度提示不能确定实际输出维度。
+4. 选择认证方式：无认证、**Bearer 令牌**，或带请求头名称的 **自定义请求头**。API Key 会加密保存。
+5. 需要时展开 **高级选项**。仅在服务要求显式输出尺寸时设置 **Vector dimensions**。对于要求前缀和参数的模型，配置 **查询前缀**、**文档前缀** 以及 `common` / `query` / `document` JSON 参数。
+6. 展开 **主备连接** 选择主连接，并按顺序添加备用连接。路由前会先按生效的编码身份筛选备用连接。
+7. 选择 **题录元数据**、**附件全文**、**分析内容** 和 **包含主题章节**。清除三个论文来源并保留 Topic 小节，可建立仅含 Topic 的索引。
+8. 使用 **保存** 离线保存设置。该操作不发送网络请求，也不启动索引。使用 **保存并测试** 会保存草稿并运行合成查询/文档探测。
+
+探测成功后会记录实际维度和已测试的请求/编码配置。探测失败时配置仍然保存，并标记为“已保存但未验证”。端点或凭据改变会使之前的测试失效。前缀或其他有效编码选项变化会改变索引身份，必须重建后才能使用新编码。
+
+后续操作在 **Synthesis Workbench → 向量搜索** 中完成。展开 **索引详情与维护**，选择 **构建索引**、**更新索引** 或 **重建索引**，再使用 **语义搜索** 查询或通过 **索引内容** 检查内容。完整的构建、维护与查询步骤见 [向量搜索](synthesis/index-and-citation#vector-search)。
+
 ## WebDAV Sync
 
 Synthesis Workbench 的跨设备持久数据同步方案。详见 [WebDAV 同步](synthesis/webdav-sync)。
@@ -112,7 +129,7 @@ Synthesis Workbench 的跨设备持久数据同步方案。详见 [WebDAV 同步
 | **自动同步** | boolean | `false` | 每次变更后自动触发同步 |
 | **自动重试** | boolean | `false` | 失败时自动重试 |
 
-操作按钮：Save Settings、Save Credential、Test Connection。
+操作按钮：Save Settings、Save Credential、Test Connection。冲突选项由服务器当前 `allowedActions` 决定；具体处理流程见 [WebDAV 同步](synthesis/webdav-sync#conflict-handling)。
 
 ![WebDAV Sync 设置页面](/img/docs/preferences_WebDAV-sync.png)
 
@@ -120,12 +137,12 @@ Synthesis Workbench 的跨设备持久数据同步方案。详见 [WebDAV 同步
 
 展示持久化根目录、运行时用量和完整性诊断：
 
-- **持久化根目录**：`<Zotero Data>/zotero-agents/data/`
-- **Synthesis Canonical Store**：本地 SQLite + 持久化包
-- **各目录大小**：data/、cache/、logs/、tmp/ 等
-- **诊断面板**：检测文件系统问题（如 WAL 文件未清理）
+- **持久化根目录**：`<Zotero Data>/zotero-agents/`
+- **状态与数据目录**：报告根目录状态、`data/`、`runtime/`、缓存、日志、临时存储和完整性问题
+- **目录大小**：显示持久化根目录及诊断区域的当前用量
+- **诊断面板**：检测文件系统或数据库问题，例如未清理的 WAL 文件或完整性失败
 
-注意：Synthesis Canonical Store 和状态数据库仅诊断，不在此处清理。
+包括 `<Zotero Data>/zotero-agents/state/synthesis.db` 在内的状态数据库和已应用 Topic 的 `current` 目录在此面板中仅供诊断，不能在这里清理。
 
 ![Runtime Data 与持久化管理页面](/img/docs/preferences_storage-and-persistence.png)
 
@@ -151,6 +168,7 @@ Zotero → 设置 → Zotero Agents
 │   └── Token 管理
 ├── SkillRunner Local Backend
 ├── Backend Manager
+├── Vector Retrieval
 ├── WebDAV Sync
 ├── Runtime Data
 └── 通用选项

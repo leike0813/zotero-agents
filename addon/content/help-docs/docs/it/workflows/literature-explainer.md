@@ -2,10 +2,10 @@
 
 ## Scopo
 
-Dialogare in più turni con l'AI per comprendere approfonditamente i contenuti della letteratura. Supporta domande e risposte libere basate sul contesto della letteratura e genera automaticamente note di studio strutturate al termine della conversazione.
+Fai domande sull’articolo e chiedi una nota di studio sui passaggi che vuoi ripassare.
 
-:::tip Non preoccuparti delle allucinazioni
-Le risposte dell'AI devono superare un **cancello di verifica**. Le risposte con incertezza vengono contrassegnate esplicitamente, quindi puoi discutere con fiducia dei dettagli dell'articolo con l'AI.
+:::tip Verificare le fonti
+Le risposte vengono confrontate con le fonti. Controlla i passaggi citati e le incertezze segnalate prima di usare una conclusione.
 :::
 
 ## Casi d'uso
@@ -25,16 +25,16 @@ Le risposte dell'AI devono superare un **cancello di verifica**. Le risposte con
 ### Metodi di attivazione
 
 - Selezionare direttamente un allegato PDF o Markdown
-- Selezionare l'elemento padre e il plugin espanderà automaticamente il primo allegato idoneo
+- Se selezioni insieme l’elemento padre e i suoi allegati, prevale il padre. I file sono ordinati per `createdAt` dal meno recente e, a parità di data, per nome. Il workflow sceglie il Markdown con lo stesso nome, esclusa l’estensione, del primo PDF. In sua assenza usa il primo Markdown disponibile e, se non ci sono Markdown, il primo PDF.
 
 ## Flusso di esecuzione
 
 ```
 1. Costruisci la richiesta
-   └── Carica il file sorgente su Skill-Runner
+   └── Invio della fonte al backend selezionato
        └── Invoca skill_id: "literature-explainer"
 
-2. Elaborazione di Skill-Runner
+2. Elaborazione sul backend
    └── Avvia la modalità interattiva
        └── Apri il pannello chat della Dashboard
 
@@ -43,8 +43,7 @@ Le risposte dell'AI devono superare un **cancello di verifica**. Le risposte con
        └── Invia messaggi, visualizza le risposte
 
 4. Termina la conversazione
-   └── L'utente chiude o annulla manualmente
-       └── Genera i risultati della conversazione
+   └── Comunica all’agente quando vuoi concludere.
 ```
 
 ### Flusso di interazione
@@ -52,8 +51,8 @@ Le risposte dell'AI devono superare un **cancello di verifica**. Le risposte con
 1. Dopo l'avvio del Workflow, la Dashboard delle attività apre automaticamente il pannello chat
 2. Digita domande o istruzioni nell'input della chat
 3. Le risposte dell'AI vengono visualizzate in tempo reale nel pannello
-4. La conversazione può continuare fino a quando l'utente sceglie di terminarla
-5. La chiusura del pannello attiva l'elaborazione dei risultati
+4. Se vuoi conservare una nota di studio, chiedila in chat.
+5. Comunica all’agente quando vuoi concludere.
 
 ## Durata stimata
 
@@ -65,11 +64,10 @@ Dipende dal numero di turni di conversazione. Il caricamento della letteratura e
 
 ## Output
 
-Dopo il completamento dell'esecuzione, viene creata **1 Nota di studio (Nota di conversazione)** sotto l'elemento padre:
+Se il workflow restituisce una nota di studio, Zotero la salva come nuova nota sotto l’elemento padre.
 
 - Tipo: `data-zs-note-kind="conversation"`
 - Contenuto: Cronologia di domande e risposte (formato HTML), che può essere conservata come note di studio
-- Strategia di aggiornamento: Ogni esecuzione crea una nuova nota di conversazione (invece di sovrascrivere)
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-explainer_note.webp" alt="Nota di studio dello Spiegatore della letteratura" title="Nota di studio dello Spiegatore della letteratura" loading="lazy" /><figcaption>Nota di studio dello Spiegatore della letteratura</figcaption></figure>
 
@@ -83,9 +81,8 @@ Valori disponibili: `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`, `fr-FR`, `es-ES
 
 ## Dipendenze
 
-- **Backend**: Servizio Skill-Runner
-- **Configurazione del backend**: Configurare un backend di tipo Skill-Runner nel Backend Manager
-- **Skill**: La skill `literature-explainer` deve essere distribuita sul Skill-Runner
+- Nelle impostazioni di esecuzione scegli il backend Skill-Runner o ACP, il modello e la modalità prima di avviare il workflow.
+- Sul backend scelto deve essere disponibile la skill `literature-explainer`
 
 ## Workflow correlati
 

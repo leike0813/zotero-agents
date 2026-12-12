@@ -9,6 +9,7 @@ import {
   type SynthesisSidecarProductionClientCapability,
 } from "../../../../packages/synthesis-contracts/src/sidecarSystem";
 import { SynthesisClientError } from "../../../../packages/synthesis-contracts/src/common";
+import { readSynthesisProtocolErrorIdentifier } from "../../../../packages/synthesis-contracts/src/protocolSchema";
 import {
   safeSynthesisSidecarObservationReason,
   type SynthesisSidecarObservationEvent,
@@ -157,7 +158,7 @@ export function normalizeSynthesisSidecarRpcError(
   message = "The native Synthesis request failed",
 ) {
   const reason =
-    safeSynthesisSidecarObservationReason(error.details.reason) ?? error.code;
+    readSynthesisProtocolErrorIdentifier(error.details.reason) ?? error.code;
   const location =
     typeof error.details.location === "string" &&
     error.details.location.length <= 4096

@@ -17,6 +17,7 @@ import {
   dashboardTabIconClass,
   formatBytes,
   formatTime,
+  normalizeDashboardStatusToken,
 } from "./dashboardDomUtils";
 import type {
   DashboardHomeRunningRow,
@@ -99,21 +100,96 @@ import type {
 declare const __debug_mode__: boolean;
 declare const __synthesis_sidecar_diagnostics_enabled__: boolean;
 
+const DEBUG_DASHBOARD_TAB_KEYS = new Set([
+  "synthesis-sidecar",
+  "skillrunner-connection-audit",
+  "acp-trace-replay",
+]);
+
+function backendTabIconClass(backendType: string): string {
+  const normalized = String(backendType || "")
+    .trim()
+    .toLowerCase();
+  if (normalized === "acp") return "zs-icon-forum";
+  if (normalized === "skillrunner") return "zs-icon-hub";
+  return "zs-icon-tune";
+}
+
+function stripBackendTypeSuffix(label: string, backendType: string): string {
+  const trimmed = String(label || "").trim();
+  const type = String(backendType || "").trim();
+  if (!trimmed || !type) return trimmed;
+  const suffix = ` (${type})`;
+  if (trimmed.endsWith(suffix) && trimmed.length > suffix.length) {
+    return trimmed.slice(0, -suffix.length).trim();
+  }
+  return trimmed;
+}
+
 function projectTab(
   tab: DashboardPageSnapshot["tabs"][number],
   selectedTabKey: string,
   labels: DashboardLabels,
 ): DashboardTabView {
+  const key = String(tab.key || "");
+  const group: "system" | "backend" =
+    tab.group === "backend" ? "backend" : "system";
+  const section: "system" | "debug" | "backend" =
+    group === "backend"
+      ? "backend"
+      : DEBUG_DASHBOARD_TAB_KEYS.has(key)
+        ? "debug"
+        : "system";
+  const backendType = String(tab.backendType || "").trim();
+  const explicitIcon = dashboardTabIconClass(key);
+  const rawLabel = tab.label || key;
+  const displayLabel =
+    typeof tab.displayName === "string" && tab.displayName.trim()
+      ? tab.displayName.trim()
+      : group === "backend"
+        ? stripBackendTypeSuffix(rawLabel, backendType)
+        : rawLabel;
+  const health =
+    tab.health === "online" ||
+    tab.health === "degraded" ||
+    tab.health === "offline"
+      ? tab.health
+      : group === "backend"
+        ? tab.disabled === true
+          ? "offline"
+          : "online"
+        : "";
+  const badgeTone =
+    tab.badgeTone === "accent" ||
+    tab.badgeTone === "warn" ||
+    tab.badgeTone === "danger"
+      ? tab.badgeTone
+      : "";
   return {
-    key: String(tab.key || ""),
-    label: tab.label || tab.key,
-    group: tab.group === "backend" ? "backend" : "system",
-    active: String(tab.key || "") === selectedTabKey,
+    key,
+    label: rawLabel,
+    displayLabel,
+    group,
+    section,
+    backendType,
+    health,
+    activeCount:
+      typeof tab.activeCount === "number" && tab.activeCount > 0
+        ? tab.activeCount
+        : 0,
+    badgeCount:
+      typeof tab.badgeCount === "number" && tab.badgeCount > 0
+        ? tab.badgeCount
+        : 0,
+    badgeTone,
+    active: key === selectedTabKey,
     disabled: tab.disabled === true,
     disabledReason:
       typeof tab.disabledReason === "string" ? tab.disabledReason.trim() : "",
     unavailableTag: labelText(labels, "backendUnavailableTag", "Unavailable"),
-    iconClass: dashboardTabIconClass(tab.key),
+    iconClass:
+      explicitIcon ||
+      (group === "backend" ? backendTabIconClass(backendType) : ""),
   };
 }
 
@@ -124,9 +200,36 @@ function projectTabBar(
 ): DashboardTabBarSelection {
   const tabs = Array.isArray(snapshot.tabs) ? snapshot.tabs : [];
   return {
+    brandTitle: snapshot.title || "Task Dashboard",
     systemTitle: labelText(labels, "tabHome"),
     backendTitle: labelText(labels, "tabBackends"),
+    debugTitle: labelText(labels, "sidebarDebugGroup", "Debug Diagnostics"),
     emptyText: labelText(labels, "noBackends"),
+    collapseSidebarLabel: labelText(
+      labels,
+      "sidebarCollapse",
+      "Collapse sidebar",
+    ),
+    expandSidebarLabel: labelText(labels, "sidebarExpand", "Expand sidebar"),
+    searchBackendsPlaceholder: labelText(
+      labels,
+      "sidebarSearchBackends",
+      "Filter backends...",
+    ),
+    noMatchingBackendsText: labelText(
+      labels,
+      "sidebarNoMatchingBackends",
+      "No matching backends.",
+    ),
+    backendGroupLabels: {
+      acp: labelText(labels, "sidebarBackendGroupAcp", "ACP"),
+      skillrunner: labelText(
+        labels,
+        "sidebarBackendGroupSkillrunner",
+        "SkillRunner",
+      ),
+      generic: labelText(labels, "sidebarBackendGroupGeneric", "Generic HTTP"),
+    },
     tabs: tabs.map((tab) => projectTab(tab, selectedTabKey, labels)),
   };
 }
@@ -142,18 +245,25 @@ function projectHomeBubble(
   return {
     workflowId: String(workflow.workflowId || ""),
     title: workflow.workflowLabel || workflow.workflowId || "-",
+    description:
+      typeof workflow.description === "string"
+        ? workflow.description.trim()
+        : "",
     officialBadgeText:
       workflow.official === true
         ? labelText(labels, "homeWorkflowBuiltinBadge")
         : "",
     coreBadgeText:
       workflow.core === true ? labelText(labels, "homeWorkflowCoreBadge") : "",
+    runLabel,
     runTitle:
       workflow.quickRunEnabled === true ? runLabel : disabledReason || runLabel,
     runAriaLabel: runLabel,
     runDisabled: workflow.quickRunEnabled !== true,
+    docLabel,
     docTitle: docLabel,
     docAriaLabel: docLabel,
+    settingsLabel,
     settingsTitle: settingsLabel,
     settingsAriaLabel: settingsLabel,
     settingsDisabled: workflow.configurable !== true,
@@ -166,6 +276,7 @@ function projectHomeRunningRow(row: DashboardRow): DashboardHomeRunningRow {
     taskName: String(row.taskName || ""),
     workflowLabel: String(row.workflowLabel || ""),
     backendLabel: String(row.backendLabel || ""),
+    state: normalizeDashboardStatusToken(row.state),
     statusText: String(row.stateLabel || ""),
     statusClass: dashboardStatusBadgeClass(row.state),
     updatedAtText: formatTime(row.updatedAt),
@@ -192,27 +303,51 @@ function projectHome(
   return {
     kind: docView ? "doc" : "summary",
     pageTitle: snapshot.title || labelText(labels, "tabHome"),
+    generatedAtText: snapshot.generatedAt
+      ? formatTime(snapshot.generatedAt)
+      : "",
     bubblesTitle: labelText(labels, "homeWorkflowTitle"),
+    workflowSearchPlaceholder: labelText(
+      labels,
+      "workflowSearchPlaceholder",
+      "Search workflows...",
+    ),
+    workflowSearchEmptyText: labelText(
+      labels,
+      "workflowSearchEmpty",
+      "No matching workflows.",
+    ),
+    workflowCollapseLabel: labelText(
+      labels,
+      "homeWorkflowCollapse",
+      "Collapse",
+    ),
+    workflowExpandLabel: labelText(labels, "homeWorkflowExpand", "Expand"),
     bubbles: workflows.map((workflow) => projectHomeBubble(workflow, labels)),
     summaryTitle: labelText(labels, "homeSummaryTitle"),
     cards: [
       {
+        key: "total",
         label: labelText(labels, "summaryTotal"),
         value: String(summary.total),
       },
       {
+        key: "running",
         label: labelText(labels, "summaryRunning"),
         value: String(summary.running),
       },
       {
+        key: "succeeded",
         label: labelText(labels, "summarySucceeded"),
         value: String(summary.succeeded),
       },
       {
+        key: "failed",
         label: labelText(labels, "summaryFailed"),
         value: String(summary.failed),
       },
       {
+        key: "canceled",
         label: labelText(labels, "summaryCanceled"),
         value: String(summary.canceled),
       },
@@ -225,8 +360,29 @@ function projectHome(
       labelText(labels, "colBackend"),
       labelText(labels, "colStatus"),
       labelText(labels, "colUpdatedAt"),
+      labelText(labels, "colActions", "Actions"),
     ],
     runningRows: runningRows.map(projectHomeRunningRow),
+    openRunLabel: labelText(labels, "openRun", "Open Run"),
+    openLogsLabel: labelText(labels, "tabRuntimeLogs", "Logs"),
+    filterAllStatusLabel: labelText(labels, "homeFilterAllStatus", "All"),
+    filterWaitingLabel: labelText(labels, "homeFilterWaiting", "Waiting"),
+    filterAllBackendsLabel: labelText(
+      labels,
+      "homeFilterAllBackends",
+      "All backends",
+    ),
+    filterPlaceholder: labelText(
+      labels,
+      "homeFilterTasks",
+      "Search active tasks...",
+    ),
+    filterResetLabel: labelText(labels, "homeFilterReset", "Reset filters"),
+    filterEmptyText: labelText(
+      labels,
+      "homeFilterEmpty",
+      "No tasks match the current filter.",
+    ),
     doc: docView
       ? {
           workflowId: String(docView.workflowId || ""),
@@ -433,6 +589,8 @@ function projectProductsSelection(
     pageTitle: labelText(labels, "tabProducts"),
     section,
     isExporting: view.isExporting === true,
+    productsCount: Array.isArray(view.products) ? view.products.length : 0,
+    feedbackCount: feedbackProducts.length,
     text: projectProductsText(labels),
     products,
     feedback,
@@ -468,6 +626,16 @@ function projectWorkflowOptions(
         labels,
         "workflowSettingsCatalogLoading",
         "Loading...",
+      ),
+      workflowSearchPlaceholder: labelText(
+        labels,
+        "workflowSearchPlaceholder",
+        "Search workflows...",
+      ),
+      workflowSearchEmptyText: labelText(
+        labels,
+        "workflowSearchEmpty",
+        "No matching workflows.",
       ),
       noConfigurableText: labelText(labels, "workflowSettingsNoConfigurable"),
       workflowLabelText: labelText(labels, "workflowSettingsWorkflowLabel"),
@@ -513,6 +681,7 @@ function projectWorkflowOptions(
       (workflow) => ({
         workflowId: String(workflow.workflowId || ""),
         label: workflow.workflowLabel || workflow.workflowId,
+        providerId: String(workflow.providerId || "").trim() || undefined,
         active: workflow.workflowId === view?.selectedWorkflowId,
       }),
     ),
@@ -556,8 +725,30 @@ function projectRuntimeLogs(
     )}`,
     `total ${Number(view.totalEntries || 0)}/${Number(budget.maxEntries || 0)}`,
   ].join(" · ");
+  const totalEntries = Number(view.totalEntries || 0);
+  const maxEntries = Number(budget.maxEntries || 0);
+  const maxBytes = Number(budget.maxBytes || 0);
+  const estimatedBytes = Number(budget.estimatedBytes || 0);
+  const budgetFillPercent =
+    maxBytes > 0
+      ? Math.min(100, Math.round((estimatedBytes / maxBytes) * 100))
+      : maxEntries > 0
+        ? Math.min(100, Math.round((totalEntries / maxEntries) * 100))
+        : 0;
   return {
     pageTitle: labelText(labels, "runtimeLogsTabTitle"),
+    totalEntries,
+    budgetFillPercent,
+    actionsMenuLabel: labelText(
+      labels,
+      "runtimeLogsActionsMenu",
+      "Export & Actions",
+    ),
+    searchPlaceholder: labelText(
+      labels,
+      "runtimeLogsSearchPlaceholder",
+      "Search messages / Request ID...",
+    ),
     levelOptions: [
       {
         value: "debug",
@@ -804,6 +995,7 @@ if (
       "synthesisSidecarCopyToast",
       "Trace copied",
     ),
+    factsLabel: labelText(labels, "synthesisSidecarFacts", "Facts"),
     detail: null,
   };
   if (!traceSnapshot || traceSnapshot.traces.length === 0) {
@@ -984,6 +1176,43 @@ function projectSkillrunnerAudit(
       labelText(labels, "skillRunnerConnectionAuditColReason", "Reason"),
     ],
     eventsRows: [],
+    filterBackendLabel: labelText(
+      labels,
+      "skillRunnerConnectionAuditFilterBackend",
+      "All backends",
+    ),
+    filterEventLabel: labelText(
+      labels,
+      "skillRunnerConnectionAuditFilterEvent",
+      "All events",
+    ),
+    filterSearchPlaceholder: labelText(
+      labels,
+      "skillRunnerConnectionAuditFilterSearch",
+      "Filter by request, operation, reason...",
+    ),
+    filterResetLabel: labelText(
+      labels,
+      "skillRunnerConnectionAuditFilterReset",
+      "Reset",
+    ),
+    filterEmptyText: labelText(
+      labels,
+      "skillRunnerConnectionAuditFilterEmpty",
+      "No matching events.",
+    ),
+    detailTitle: labelText(
+      labels,
+      "skillRunnerConnectionAuditDetailTitle",
+      "Event Metadata",
+    ),
+    detailCopyLabel: labelText(
+      labels,
+      "skillRunnerConnectionAuditDetailCopy",
+      "Copy Event JSON",
+    ),
+    detailCopiedLabel: labelText(labels, "productsViewerCopied", "Copied"),
+    detailCloseLabel: labelText(labels, "logsDetailClose", "Close"),
   };
   if (!view || !governor) return base;
   const summary = governor.summary || {};
@@ -1140,6 +1369,34 @@ function projectBackend(
       openManagement: labelText(labels, "openManagement"),
       managementLoadFailed: labelText(labels, "managementLoadFailed"),
       managementLoading: labelText(labels, "managementLoading"),
+      searchRunsPlaceholder: labelText(
+        labels,
+        "backendSearchRunsPlaceholder",
+        "Filter runs / Request ID...",
+      ),
+      runDetailsTitle: labelText(
+        labels,
+        "backendRunDetailsTitle",
+        "Run Details",
+      ),
+      copyRequestId: labelText(
+        labels,
+        "backendCopyRequestId",
+        "Copy Request ID",
+      ),
+      copied: labelText(labels, "productsViewerCopied", "Copied"),
+      close: labelText(labels, "logsDetailClose", "Close"),
+      runsTab: labelText(labels, "backendTabRuns", "Runs"),
+      managementTab: labelText(labels, "backendTabManagement", "Management"),
+      colStatus: labelText(labels, "colStatus", "Status"),
+      colWorkflow: labelText(labels, "colWorkflow", "Workflow"),
+      colEngine: labelText(labels, "colEngine", "Engine"),
+      colRequestId: labelText(labels, "colRequestId", "Request ID"),
+      colUpdatedAt: labelText(labels, "colUpdatedAt", "Updated"),
+      summaryTotal: labelText(labels, "summaryTotal", "Total"),
+      summaryRunning: labelText(labels, "summaryRunning", "Running"),
+      summarySucceeded: labelText(labels, "summarySucceeded", "Succeeded"),
+      summaryFailed: labelText(labels, "summaryFailed", "Failed"),
     },
     selectedLogTaskId: "",
     taskTable: {
@@ -1184,6 +1441,17 @@ function projectBackend(
     kind,
     backendId: String(backend.backendId || ""),
     backendType: String(backend.backendType || ""),
+    endpoint: String(
+      backend.backendEndpoint || backend.backendBaseUrl || "",
+    ).trim(),
+    health:
+      backend.backendHealth === "online" ||
+      backend.backendHealth === "degraded" ||
+      backend.backendHealth === "offline"
+        ? backend.backendHealth
+        : "online",
+    activeCount:
+      typeof backend.activeCount === "number" ? backend.activeCount : 0,
     title: String(backend.title || ""),
     subview: backend.selectedSubview === "management" ? "management" : "runs",
     managementUiUrl: String(backend.managementUiUrl || ""),
@@ -1465,6 +1733,14 @@ function projectViews(
     ),
     issuesLabel: labelText(labels, "literatureMigrationIssues", "Issues"),
     filteredLabel: labelText(labels, "literatureMigrationFiltered", "Filtered"),
+    colStatusLabel: labelText(labels, "migrationsColStatus", "Status / Issue"),
+    colCitationsLabel: labelText(
+      labels,
+      "migrationsColCitations",
+      "Citations (V/U/R/D)",
+    ),
+    colPolicyLabel: labelText(labels, "migrationsColPolicy", "Policy"),
+    colActionsLabel: labelText(labels, "colActions", "Actions"),
     diagnosticTitle: labelText(
       labels,
       "literatureMigrationDiagnosticTitle",

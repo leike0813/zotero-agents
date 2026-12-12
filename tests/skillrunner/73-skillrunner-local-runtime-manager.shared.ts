@@ -54,6 +54,7 @@ let prevVersionPref: unknown;
 let prevRuntimeFeedCachePref: unknown;
 let prevFetch: unknown;
 let prevIOUtils: unknown;
+let prevPlatform: Pick<typeof Zotero, "isWin" | "isMac" | "isLinux">;
 
 function makeCtlResult(args: {
   ok: boolean;
@@ -121,6 +122,12 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
     prevRuntimeFeedCachePref = Zotero.Prefs.get(runtimeFeedCachePrefKey, true);
     prevFetch = (globalThis as { fetch?: unknown }).fetch;
     prevIOUtils = (globalThis as { IOUtils?: unknown }).IOUtils;
+    prevPlatform = {
+      isWin: Zotero.isWin,
+      isMac: Zotero.isMac,
+      isLinux: Zotero.isLinux,
+    };
+    Object.assign(Zotero, { isWin: true, isMac: false, isLinux: false });
     Zotero.Prefs.set(
       backendsConfigPrefKey,
       JSON.stringify({
@@ -218,6 +225,7 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
     setManagedLocalRuntimePostUpTaskReconcileRunnerForTests();
     setSkillRunnerModelCacheRefresherForTests();
     setSuppressManagedRuntimeAutoEnsureTriggerForTests(false);
+    Object.assign(Zotero, prevPlatform);
     await releaseManagedLocalRuntimeLeaseOnShutdown();
   });
 }
@@ -357,13 +365,23 @@ function registerSkillRunnerDeployLifecycleSegmentOne() {
         }) as any,
     );
 
-    const result = await deployAndConfigureLocalSkillRunner({
-      version: DEFAULT_LOCAL_RUNTIME_VERSION,
-    });
+    const previousLocalAppData = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = "C:\\Users\\tester\\AppData\\Local";
+    try {
+      const result = await deployAndConfigureLocalSkillRunner({
+        version: DEFAULT_LOCAL_RUNTIME_VERSION,
+      });
 
-    assert.isTrue(result.ok, JSON.stringify(result));
-    assert.equal(result.stage, "deploy-complete");
-    assert.equal(commands[0], "preflight");
+      assert.isTrue(result.ok, JSON.stringify(result));
+      assert.equal(result.stage, "deploy-complete");
+      assert.equal(commands[0], "preflight");
+    } finally {
+      if (previousLocalAppData === undefined) {
+        delete process.env.LOCALAPPDATA;
+      } else {
+        process.env.LOCALAPPDATA = previousLocalAppData;
+      }
+    }
   });
 }
 

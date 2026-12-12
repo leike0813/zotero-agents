@@ -491,6 +491,43 @@ fn copy_related_effects(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn legacy_interest_payload(row: &rusqlite::Row<'_>) -> Result<Value, String> {
+    Ok(json!({
+        "topic_id":text(row,0)?, "schema_id":text(row,1)?,
+        "include_terms":parse_json(text(row,2)?, "repository_legacy_topic_interest_invalid")?,
+        "must_have_terms":parse_json(text(row,3)?, "repository_legacy_topic_interest_invalid")?,
+        "methods":parse_json(text(row,4)?, "repository_legacy_topic_interest_invalid")?,
+        "exclude_terms":parse_json(text(row,5)?, "repository_legacy_topic_interest_invalid")?,
+        "seed_literature_item_ids":parse_json(text(row,6)?, "repository_legacy_topic_interest_invalid")?,
+    }))
+}
+
+fn projected_legacy_interest(topic_id: &str, retained: &Value) -> Option<Value> {
+    if retained["topic_id"] != topic_id || retained["schema_id"] != "topic_interest_metadata.v1" {
+        return None;
+    }
+    let mut result = json!({"schema":retained["schema_id"], "topic_id":topic_id});
+    for field in [
+        "include_terms",
+        "must_have_terms",
+        "methods",
+        "exclude_terms",
+        "seed_literature_item_ids",
+    ] {
+        let terms = retained[field].as_array()?;
+        if terms.len() > 25_000
+            || !terms.iter().all(|term| {
+                term.as_str()
+                    .is_some_and(|s| !s.is_empty() && s.chars().count() <= 65_536)
+            })
+        {
+            return None;
+        }
+        result[field] = retained[field].clone();
+    }
+    Some(result)
+}
+
 fn copy_topic_payloads(connection: &Connection) -> Result<(), String> {
     let hint_columns = table_columns_in(connection, "legacy", "synt_topic_discovery_hint")?;
     let has_screening = hint_columns.split(',').any(|column| column == "basis_hash");
@@ -529,14 +566,7 @@ fn copy_topic_payloads(connection: &Connection) -> Result<(), String> {
         .map_err(map_sqlite_error)?;
     let mut rows = metadata.query([]).map_err(map_sqlite_error)?;
     while let Some(row) = rows.next().map_err(map_sqlite_error)? {
-        let payload = json!({
-            "topic_id":text(row,0)?, "schema_id":text(row,1)?,
-            "include_terms":parse_json(text(row,2)?, "repository_legacy_topic_interest_invalid")?,
-            "must_have_terms":parse_json(text(row,3)?, "repository_legacy_topic_interest_invalid")?,
-            "methods":parse_json(text(row,4)?, "repository_legacy_topic_interest_invalid")?,
-            "exclude_terms":parse_json(text(row,5)?, "repository_legacy_topic_interest_invalid")?,
-            "seed_literature_item_ids":parse_json(text(row,6)?, "repository_legacy_topic_interest_invalid")?,
-        });
+        let payload = legacy_interest_payload(row)?;
         connection.execute(
             "INSERT INTO synt_topic_interest_metadata(topic_id,payload_json,updated_at) VALUES(?1,?2,?3)",
             params![payload["topic_id"].as_str().unwrap_or_default(), serde_json::to_string(&payload).map_err(|_| "repository_legacy_topic_interest_invalid".to_owned())?, text(row,7)?],
@@ -617,12 +647,24 @@ fn insert_legacy_topics(
                 ],
             )
             .map_err(map_sqlite_error)?;
+        let retained: Option<String> = connection
+            .query_row(
+                "SELECT payload_json FROM synt_topic_interest_metadata WHERE topic_id=?1",
+                [&state.topic_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(map_sqlite_error)?;
+        let interest = retained
+            .and_then(|payload| serde_json::from_str(&payload).ok())
+            .and_then(|payload| projected_legacy_interest(&state.topic_id, &payload))
+            .map(|payload| payload.to_string());
         connection.execute(
             "INSERT INTO synt_topic_application_projection(
                topic_id,topic_graph_json,concepts_json,interest_metadata_json,discovery_json,updated_at
              ) VALUES(?1,?2,?3,?4,?5,?6)",
             params![projection.topic_id,projection.topic_graph_json,projection.concepts_json,
-                projection.interest_metadata_json,projection.discovery_json,projection.updated_at],
+                interest.as_deref().unwrap_or(&projection.interest_metadata_json),projection.discovery_json,projection.updated_at],
         ).map_err(map_sqlite_error)?;
     }
     Ok(())
@@ -653,6 +695,98 @@ fn write_pending_topics(
 }
 
 impl Repository {
+    /// Only the retained legacy database carries the original interest-to-artifact binding.
+    pub fn legacy_interest_repair_candidates(
+        &self,
+        backup_root: &Path,
+    ) -> Result<BTreeMap<String, (String, Value)>, String> {
+        let path = migration_backup_path(backup_root, LEGACY_MIGRATION_ID, SCHEMA_VERSION);
+        if !path
+            .try_exists()
+            .map_err(|_| "repository_migration_backup_unavailable")?
+        {
+            return Ok(BTreeMap::new());
+        }
+        let candidates = self.query(
+            "SELECT p.topic_id, s.artifact_hash FROM synt_topic_application_projection p
+             JOIN synt_topic_application_state s USING(topic_id)
+             JOIN synt_topic_interest_metadata i USING(topic_id)
+             WHERE p.interest_metadata_json='{}' AND p.concepts_json='{}'
+             AND p.updated_at=s.updated_at",
+            &[],
+        )?;
+        let mut interests = BTreeMap::new();
+        if candidates.is_empty() {
+            return Ok(interests);
+        }
+        let backup = open_existing_database_read_only(&path)?;
+        if classify_legacy_ts_schema(&backup)?.is_none() {
+            return Ok(interests);
+        }
+        let mut source = backup.prepare(
+            "SELECT i.topic_id,i.schema_id,i.include_terms_json,i.must_have_terms_json,i.methods_json,
+                    i.exclude_terms_json,i.seed_literature_item_ids_json
+             FROM synt_topic_interest_metadata i JOIN synt_topic_graph_node g USING(topic_id)
+             WHERE i.topic_id=?1 AND i.source_artifact_hash=?2
+             AND g.node_type='materialized' AND g.definition_status='has_synthesis'",
+        ).map_err(map_sqlite_error)?;
+        for candidate in candidates {
+            let Some(id) = candidate["topic_id"].as_str() else {
+                continue;
+            };
+            let Some(hash) = candidate["artifact_hash"].as_str() else {
+                continue;
+            };
+            let mut rows = source.query(params![id, hash]).map_err(map_sqlite_error)?;
+            if let Some(row) = rows.next().map_err(map_sqlite_error)?
+                && let Ok(payload) = legacy_interest_payload(row)
+                && rows.next().map_err(map_sqlite_error)?.is_none()
+            {
+                interests.insert(id.to_owned(), (hash.to_owned(), payload));
+            }
+        }
+        Ok(interests)
+    }
+
+    pub fn repair_legacy_interest(
+        &mut self,
+        state: &TopicApplicationStateRecord,
+        projection: &TopicApplicationProjectionRecord,
+        backup_interest: &Value,
+    ) -> Result<(), String> {
+        let Some(interest) = projected_legacy_interest(&state.topic_id, backup_interest) else {
+            return Ok(());
+        };
+        self.transaction(|repository| {
+            if repository
+                .get_topic_application_state(&state.topic_id)?
+                .as_ref()
+                != Some(state)
+                || repository
+                    .get_topic_application_projection(&state.topic_id)?
+                    .as_ref()
+                    != Some(projection)
+            {
+                return Ok(());
+            }
+            repository
+                .connection()?
+                .execute(
+                    "UPDATE synt_topic_application_projection SET interest_metadata_json=?3
+                 WHERE topic_id=?1 AND interest_metadata_json='{}' AND EXISTS(
+                    SELECT 1 FROM synt_topic_interest_metadata WHERE topic_id=?1 AND payload_json=?2
+                 )",
+                    params![
+                        state.topic_id,
+                        backup_interest.to_string(),
+                        interest.to_string()
+                    ],
+                )
+                .map_err(map_sqlite_error)?;
+            Ok(())
+        })
+    }
+
     pub fn pending_legacy_topics(&self) -> Result<BTreeMap<String, String>, String> {
         self.connection()?
             .query_row(
@@ -961,6 +1095,21 @@ pub fn create_legacy_test_database(database_path: &Path) -> Result<(), String> {
             [LEGACY_TS_SCHEMA_VERSION],
         )
         .map_err(map_sqlite_error)?;
+    Ok(())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn insert_legacy_test_topic_interest(
+    database_path: &Path,
+    topic_id: &str,
+    artifact_hash: &str,
+) -> Result<(), String> {
+    Connection::open(database_path).map_err(map_sqlite_error)?.execute(
+        "INSERT INTO synt_topic_interest_metadata(topic_id,schema_id,include_terms_json,must_have_terms_json,
+         methods_json,exclude_terms_json,seed_literature_item_ids_json,source_artifact_hash)
+         VALUES(?1,'topic_interest_metadata.v1','[\"Evidence\"]','[]','[\"Dense search\"]','[]','[]',?2)",
+        params![topic_id, artifact_hash],
+    ).map_err(map_sqlite_error)?;
     Ok(())
 }
 

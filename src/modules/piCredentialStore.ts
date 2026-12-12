@@ -50,7 +50,7 @@ function encode(bytes: Uint8Array): string {
   if (typeof btoa !== "function") throw new Error("Base64 unavailable");
   return btoa(raw);
 }
-function decode(value: string): Uint8Array {
+function decode(value: string): Uint8Array<ArrayBuffer> {
   if (typeof atob !== "function") throw new Error("Base64 unavailable");
   return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 }

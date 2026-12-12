@@ -469,14 +469,16 @@ export const ContextDrawerRegion = memo(
           </strong>
           <button
             type="button"
-            class="asst-button-compact"
+            class="asst-button-compact assistant-drawer-close-button"
+            aria-label={labelOf("actions.close", "Close")}
+            title={labelOf("actions.close", "Close")}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
               onAction("close-context-drawer", {});
             }}
           >
-            {labelOf("actions.close", "Close")}
+            <span class="zs-icon zs-icon-sm zs-icon-close" aria-hidden="true" />
           </button>
         </div>
         <div class="assistant-workspace-drawer-sections skillrunner-workspace-sections">

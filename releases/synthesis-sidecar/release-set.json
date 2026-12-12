@@ -1,0 +1,128 @@
+{
+  "schema": "synthesis-sidecar-runtime-release-set.v2",
+  "releaseSetId": "ssrs-3fa1ac9d44cfe5e7c358",
+  "sourceCommit": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+  "releasePipelineRevision": "38bfe871b51e980698d462b7d17d6fc3f735e3a7f9450810d0330abbe9720fd9",
+  "prebuild": {
+    "schema": "synthesis-sidecar-runtime-prebuild-result.v4",
+    "repository": "leike0813/zotero-agents",
+    "workflow": "prebuild-synthesis-sidecar-runtime.yml",
+    "runId": 48328478685,
+    "requestId": "ssdp-2521ef5e-ba98-4d72-94ad-808f99da07d5",
+    "sourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+    "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
+    "buildFingerprint": "61981362b644aa5af54a233c17b00c92530574d3fbefd1a9e91ea7611760671d",
+    "prebuildPipelineRevision": "05ad1895e291cf1f4c757b63d62b2e42d0c5df6cb89880da0a26741bb0866f50",
+    "aggregate": "40164fc96c37667c67bb61d17d75e760fda382ade6ddb7bf5deb81e83c3178e7",
+    "prebuildBranch": "synthesis-sidecar-runtime-prebuilds",
+    "prebuildCommit": "ce56291b5ae9328d5ae24c1d9ada4188ab6e69a0",
+    "setPath": "sets/40164fc96c37667c67bb61d17d75e760fda382ade6ddb7bf5deb81e83c3178e7",
+    "targets": {
+      "win32-x64": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "973707cbc27aeb3609fd258350066d3ce13265afe5516af0667460d4c22d478c",
+        "archiveBytes": 3827315,
+        "smoke": {
+          "status": "passed",
+          "runId": 48328478685
+        }
+      },
+      "darwin-x64": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "d1cc5708d4e94e70485d192a18692956345d6461929c07adb81c08d9bb039145",
+        "archiveBytes": 3882201,
+        "smoke": {
+          "status": "passed",
+          "runId": 48328478685
+        }
+      },
+      "darwin-arm64": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "d43ac53a106ab815f2d79035e076972c23a56e420581a11e7eeaa4fc791700c3",
+        "archiveBytes": 3548552,
+        "smoke": {
+          "status": "passed",
+          "runId": 48328478685
+        }
+      },
+      "linux-x86": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "f7e22229c5b3ef91ae69b6d81eb426a11078a344246e868d9e91459fdac25620",
+        "archiveBytes": 4395563,
+        "smoke": {
+          "status": "not_applicable"
+        }
+      },
+      "linux-x64": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "a185f08666a820ba9501ebc178c2fef7c9e4b228d1b60f8b72bde188341becbc",
+        "archiveBytes": 4231211,
+        "smoke": {
+          "status": "passed",
+          "runId": 48328478685
+        }
+      },
+      "linux-arm": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "e1f5afc5f8d9927015e0560894d3c771a284addc47b1d0a71df91b7ac32d67c0",
+        "archiveBytes": 4071505,
+        "smoke": {
+          "status": "not_applicable"
+        }
+      },
+      "linux-arm64": {
+        "mode": "built",
+        "artifactRunId": 48328478685,
+        "artifactSourceSha": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
+        "archiveSha256": "fb8126cebea9727f676fa30600e0ec9a31558146cd8907c5ac928f182112f0c9",
+        "archiveBytes": 3928336,
+        "smoke": {
+          "status": "passed",
+          "runId": 48328478685
+        }
+      }
+    }
+  },
+  "verification": {
+    "schema": "synthesis-sidecar-verification-result.v2",
+    "repository": "leike0813/zotero-agents",
+    "workflow": "verify-synthesis-sidecar.yml",
+    "runId": 48310213419,
+    "event": "push",
+    "sourceSha": "0754cd0b1c51807c1b880e37a62544613e34250a",
+    "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
+    "buildFingerprint": "61981362b644aa5af54a233c17b00c92530574d3fbefd1a9e91ea7611760671d",
+    "verificationFingerprint": "22670047b8e330b98b6b5772fc34bda9da65c026917a6fb35ebb8bddc8496673",
+    "verificationPipelineRevision": "ed9c26dfbfeff51c904c3ddca1daf8d81a92e4926aba31f8051fadeac1172f7e",
+    "hosts": {
+      "linux": "passed",
+      "windows": "passed",
+      "macos": "passed"
+    }
+  },
+  "materialized": {
+    "addonRoot": "addon/bin",
+    "targetBundleDirectory": "synthesis-sidecar",
+    "targets": [
+      "win32-x64",
+      "darwin-x64",
+      "darwin-arm64",
+      "linux-x86",
+      "linux-x64",
+      "linux-arm",
+      "linux-arm64"
+    ]
+  }
+}

@@ -41,6 +41,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Initialize pinned builtin skills
         run: git submodule update --init --checkout --depth 1 -- skills_builtin/literature-analysis skills_builtin/literature-explainer skills_builtin/literature-translator
       - name: Run Build
@@ -62,6 +64,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Setup Synthesis sidecar toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -143,7 +147,7 @@ jobs:
 
   test-full:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - build
     steps:
@@ -151,6 +155,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Read Host Bridge CLI test toolchain
         id: host_bridge_recipe
         shell: bash
@@ -169,8 +175,23 @@ jobs:
           toolchain: nightly-2026-07-25
       - name: Prepare builtin Skill Python runtime
         uses: ./.github/actions/setup-builtin-skill-python
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Acquire the pinned Linux Zotero test host
+        shell: bash
+        run: |
+          host="$(npx --no-install tsx scripts/run-zotero-compatibility-matrix.ts acquire --target zotero-10-linux-x64)"
+          binary_path="$(jq -er .binaryPath <<< "$host")"
+          printf 'ZOTERO_PLUGIN_ZOTERO_BIN_PATH=%s\n' "$binary_path" >> "$GITHUB_ENV"
+          jq -r '.target.version' <<< "$host"
       - name: Execute release gate (blocking)
         run: npm run test:gate:release
+      - name: Upload Node test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-node-test-failures
+          path: artifacts/test-diagnostics/node/**/failures.md
 
   zotero-compatibility-blocking:
     name: Zotero ${{ matrix.version }} / ${{ matrix.platform }} / ${{ matrix.mode }}

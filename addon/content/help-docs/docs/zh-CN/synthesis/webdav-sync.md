@@ -1,118 +1,38 @@
-# WebDAV Sync
+# WebDAV 同步
 
-## Overview
+WebDAV 可在多台设备间同步 Synthesis 工作台中的主题、概念、参考文献绑定和审阅决定。准备一台各设备均可访问的 WebDAV 服务器，例如 Nextcloud、ownCloud 或群晖，并备好账号及密码或应用令牌。
 
-WebDAV Sync is the cross-device durable-sync mechanism for the Synthesis Workbench. It exchanges deterministic durable-state bundle snapshots via the WebDAV protocol.
+## 配置连接 {#configuration}
 
-Works with any WebDAV-compliant server (Nextcloud, ownCloud, Synology, etc.). No Git required.
+1. 打开 **Zotero → 设置 → Zotero Agents → WebDAV Sync**，启用同步。
+2. 输入 WebDAV 的基础地址，例如 `https://nextcloud.example.com/remote.php/dav/files/user/`。远端目录默认为 `zotero-agents`。参与同步的设备应指向同一目录。
+3. 按服务器要求填写用户名和密码或应用令牌。点击**保存凭据**，再点击**保存 WebDAV Sync 设置**。凭据单独加密保存，日后可以替换或清除。
+4. 点击**测试连接**，确认 Zotero 可以访问远端目录。打开[工作台首页](#doc/synthesis%2Fhome)，在同步面板启动首次同步并查看结果。
 
-## Prerequisites
+**自动同步**和**自动重试**默认关闭。启用自动同步后，短时间内多次修改会合并，等待约五秒后发起同步。启用自动重试后，临时故障的重试间隔依次为一分钟、五分钟、十五分钟和三十分钟。暂停同步或出现冲突会取消等待中的重试。
 
-- An accessible WebDAV server
-- WebDAV credentials (username + password or app-specific token)
+## 同步范围 {#what-gets-synced}
 
-## Configuration
+同步内容包括 Topic、概念及其别名和关系、主题图谱、参考文献绑定和重定向、审阅记录、受控词表及相关条目关系。本机的 SQLite 数据库、运行日志、队列、锁、工作区、可重建的图谱缓存和访问凭据均留在本机。备份 Zotero 文献库、附件和本地工作区时，需要分别保存这些数据。
 
-Zotero → Settings → Zotero Agents → WebDAV Sync
+## 远端文件与同步顺序 {#remote-file-layout}
 
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| **Enable WebDAV Sync** | boolean | `false` | Master toggle |
-| **Base URL** | string | `""` | WebDAV server URL, e.g. `https://nextcloud.example.com/remote.php/dav/files/user/` |
-| **Remote Path** | string | `"zotero-agents"` | Remote directory under the base URL |
-| **Username** | string | `""` | WebDAV username (optional) |
-| **Password / App Token** | encrypted | `""` | Password or token (AES-256-GCM encrypted) |
-| **Auto Sync** | boolean | `false` | Trigger sync automatically after Synthesis changes |
-| **Auto Retry** | boolean | `false` | Retry transient failures automatically |
+远端目录中的 `HEAD.json` 指向当前快照，记录 `snapshot_id`、`manifest_hash`、`updated_at` 和 `producer_version`。每个快照的清单和数据包位于 `snapshots/<snapshotId>/` 下。
 
-Action buttons:
+同步先读取远端指针。发现新快照时，工作台下载清单和数据包，校验并比较本地与远端的修改。冲突会暂停同步，等待人工处理。可以合并时，工作台导入数据，导出新的本地快照，最后在文件上传完成后更新远端指针。旧快照会占用远端空间，当前版本不自动清理。
 
-- **Save Settings**: persist non-credential settings
-- **Save Credential**: encrypt and store password/token
-- **Test Connection**: send a PROPFIND request to verify connectivity
+## 处理冲突 {#conflict-handling}
 
-## Remote File Layout
+当两个设备修改同一条记录，或一方修改而另一方删除时，工作台可能报告冲突。参考文献绑定、重定向目标及审阅决定也可能发生分歧。冲突按条目处理，不会自动合并字段。
 
-```
-<remotePath>/
-├── HEAD.json                           # Current snapshot pointer
-└── snapshots/
-    └── <snapshotId>/
-        ├── manifest.json               # Durable bundle manifest
-        └── bundles/                    # Deterministic durable bundle files
-```
+在工作台首页打开**解决冲突**，先查看涉及的条目和冲突原因。
 
-**HEAD.json** contains `snapshot_id`, `manifest_hash`, `updated_at`, `producer_version`. Snapshots are fully uploaded before HEAD is updated — interrupted syncs never corrupt the remote.
-
-## What Gets Synced
-
-| Synced | Not Synced |
-|--------|-----------|
-| Topics | SQLite runtime databases |
-| Concepts (concepts, senses, aliases, relations) | Runtime logs |
-| Topic Graph (nodes, edges) | Workspace files |
-| References (bindings, redirects) | Queue and lock state |
-| Review items | Rebuildable projections (citation layout, metrics, cache) |
-| Tags (controlled vocabulary) | Credentials |
-| Related items | Temporary files |
-
-## Sync Flow
-
-```
-idle → queued → syncing → idle
-                 ├── blocked_conflict (manual resolution required)
-                 └── failed_retryable / failed_permanent
-```
-
-| Step | Description |
-|------|-------------|
-| 1. HEAD | Read remote HEAD.json |
-| 2. Download | Download manifest + bundles if a newer snapshot exists |
-| 3. Preview | Validate the imported snapshot, compare entity hashes |
-| 4. Conflict Check | Detect bilateral changes |
-| 5. Apply | Import the remote snapshot into the local Canonical Store |
-| 6. Export | Export current local state as bundles |
-| 7. Upload | Upload manifest + bundles |
-| 8. HEAD Update | Update HEAD.json last (ETag/If-Match for concurrency safety) |
-
-## Conflict Handling
-
-Conflict detection is based on entity-level hash comparison. A conflict is raised when the same entity changed both locally and remotely.
-
-**Conflict types:**
-
-- Bilateral entity modification
-- Update vs. tombstone conflict
-- Review item divergence
-- Reference binding/redirect target divergence
-
-**Resolution actions:**
-
-| Action | Description |
+| 操作 | 结果 |
 |--------|-------------|
-| `keep_local` | Keep local state, close conflict gate, queue next export |
-| `clear_after_manual_edit` | After manual merge, re-validate; clear the conflict marker when resolved |
+| **保留本地** | 保留本地版本，将下一次导出加入队列。 |
+| **重新检查** | 手动编辑后重新同步，检查冲突是否已经解决。 |
+| **保存远端副本** | 按钮可能显示为可用，但当前服务会拒绝请求。不会生成备份，冲突仍待处理。 |
+| **使用远端** | 当前服务不支持此操作，远端版本不会写入本地。 |
+| **标记需关注** | 当前服务不支持此操作，条目不会被标记为稍后审阅。 |
 
-The Workbench Home page sync panel shows conflict details and action buttons.
-
-## Security
-
-- **Credential encryption**: AES-256-GCM, keyed to the Host Bridge master token (PBKDF2-SHA256, 100,000 iterations)
-- **Plaintext never returned**: credential is not readable after saving
-- **URL sanitization**: credentials are stripped from log output
-- **HTTP Basic Auth**: standard Basic authentication over HTTPS
-
-## Limitations
-
-| Limitation | Detail |
-|------------|--------|
-| **Manual by default** | Auto-sync and auto-retry are off by default |
-| **No compression** | v1 snapshots are raw JSON bundles |
-| **No old snapshot cleanup** | Remote snapshots accumulate; manual cleanup required |
-| **No field-level merge** | Conflicts are at the entity level |
-| **Single-device assumption** | Concurrent writes from multiple devices may cause conflicts |
-
-## Next Steps
-
-- [Home dashboard](#doc/synthesis%2Fhome) — view sync status
-- [Preferences](#doc/preferences) — configure WebDAV sync
+有关同步状态和连接设置，参见[工作台首页](#doc/synthesis%2Fhome)和[插件首选项](#doc/preferences)。

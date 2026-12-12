@@ -2,10 +2,10 @@
 
 ## Objectif
 
-Engager un dialogue multi-tours avec l'IA pour comprendre en profondeur le contenu littéraire. Prend en charge les questions-réponses libres ancrées dans le contexte littéraire, et génère automatiquement des notes d'étude structurées à la fin de la conversation.
+Posez vos questions sur l’article et demandez une note d’étude sur les points que vous souhaitez revoir.
 
-:::tip Pas besoin de s'inquiéter des hallucinations
-Les réponses de l'IA doivent passer par une **porte de vérification**. Les réponses comportant de l'incertitude sont explicitement signalées, vous pouvez donc discuter en toute confiance des détails de l'article avec l'IA.
+:::tip Consulter les sources
+Les réponses sont confrontées aux sources. Consultez les passages cités et les incertitudes signalées avant de reprendre une affirmation.
 :::
 
 ## Cas d'Usage
@@ -25,16 +25,16 @@ Les réponses de l'IA doivent passer par une **porte de vérification**. Les ré
 ### Méthodes de Déclenchement
 
 - Sélectionner directement une pièce jointe PDF ou Markdown
-- Sélectionner la notice parente, et le plugin déploiera automatiquement sa première pièce jointe éligible
+- La sélection de la notice parente prime sur les pièces jointes sélectionnées avec elle. Pour cette notice, les fichiers sont classés du plus ancien au plus récent selon `createdAt`, puis par nom en cas d’égalité. Le workflow prend le Markdown dont le nom sans extension correspond au premier PDF, à défaut le premier Markdown disponible, puis le premier PDF s’il n’y a aucun Markdown.
 
 ## Flux d'Exécution
 
 ```
 1. Construire la Requête
-   └── Téléverser le fichier source vers Skill-Runner
+   └── Téléverser la source vers le backend choisi
        └── Invoquer skill_id: "literature-explainer"
 
-2. Traitement Skill-Runner
+2. Traitement par le backend
    └── Lancer le mode interactif
        └── Ouvrir le panneau de chat du Tableau de Bord
 
@@ -43,8 +43,7 @@ Les réponses de l'IA doivent passer par une **porte de vérification**. Les ré
        └── Envoyer des messages, voir les réponses
 
 4. Fin de la Conversation
-   └── L'utilisateur ferme ou annule manuellement
-       └── Générer les résultats de la conversation
+   └── Indiquez à l’agent quand vous souhaitez terminer.
 ```
 
 ### Flux d'Interaction
@@ -52,8 +51,8 @@ Les réponses de l'IA doivent passer par une **porte de vérification**. Les ré
 1. Après le démarrage du workflow, le Tableau de Bord des Tâches ouvre automatiquement le panneau de chat
 2. Saisissez des questions ou des instructions dans la zone de chat
 3. Les réponses de l'IA s'affichent en temps réel dans le panneau
-4. La conversation peut se poursuivre jusqu'à ce que l'utilisateur choisisse d'y mettre fin
-5. La fermeture du panneau déclenche le traitement des résultats
+4. Demandez une note d’étude si vous souhaitez en conserver une.
+5. Indiquez à l’agent quand vous souhaitez terminer.
 
 ## Durée Estimée
 
@@ -65,11 +64,10 @@ Dépend du nombre de tours de conversation. Le chargement de la littérature et 
 
 ## Sorties
 
-Une fois l'exécution terminée, **1 Note d'Étude (Note de Conversation)** est créée sous la notice parente :
+Si le workflow renvoie une note d’étude, Zotero l’ajoute comme nouvelle note sous la notice parente.
 
 - Type : `data-zs-note-kind="conversation"`
 - Contenu : Historique des questions-réponses (format HTML), qui peut être conservé comme notes d'étude
-- Stratégie de mise à jour : Chaque exécution crée une nouvelle note de conversation (plutôt que d'écraser)
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-explainer_note.webp" alt="Note d&#39;Étude de Literature Explainer" title="Note d&#39;Étude de Literature Explainer" loading="lazy" /><figcaption>Note d&#39;Étude de Literature Explainer</figcaption></figure>
 
@@ -83,9 +81,8 @@ Valeurs disponibles : `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`, `fr-FR`, `es-
 
 ## Dépendances
 
-- **Backend** : Service Skill-Runner
-- **Configuration du Backend** : Configurer un backend de type Skill-Runner dans le Gestionnaire de Backends
-- **Compétence** : La compétence `literature-explainer` doit être déployée sur le Skill-Runner
+- Dans les paramètres d’exécution, choisissez le backend Skill-Runner ou ACP, le modèle et le mode avant de lancer le workflow.
+- Le backend choisi doit disposer de la compétence `literature-explainer`
 
 ## Workflows Associés
 

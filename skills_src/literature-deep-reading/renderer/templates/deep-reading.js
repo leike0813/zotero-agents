@@ -27,6 +27,10 @@ let scheduleActiveAnchorUpdate = () => {};
 const viewerEnvironment = detectConstrainedViewer();
 let activeReferenceView = data.references?.default_view || "item";
 const labels = data.labels || {};
+const READING_THEME_STORAGE_KEY = "zs-deep-reading-theme";
+const VALID_READING_THEMES = new Set(["light", "warm", "dark"]);
+let activeReadingTheme = "light";
+let companionCollapsed = false;
 const RESPONSIVE_THRESHOLDS = {
   collapseConceptRail: 2050,
   collapseToc: 1840,
@@ -164,6 +168,81 @@ function renderDigestOutline(markdown) {
         `<a class="digest-outline-link depth-${esc(heading.level)}" href="#${esc(heading.id)}">${esc(heading.title)}</a>`,
     )
     .join("")}</nav>`;
+}
+function syncGraphFrameTheme(theme) {
+  const frame = graphSection?.querySelector(
+    "[data-citation-graph-synthesis-frame]",
+  );
+  if (!frame) return;
+  try {
+    const doc = frame.contentDocument;
+    if (!doc?.documentElement) return;
+    doc.documentElement.dataset.zsTheme = theme === "dark" ? "dark" : "light";
+  } catch (_error) {
+    // Ignore cross-origin or restricted iframe access.
+  }
+}
+function setReadingTheme(theme, persist = true) {
+  const normalized = VALID_READING_THEMES.has(theme) ? theme : "light";
+  activeReadingTheme = normalized;
+  document.documentElement.dataset.zsTheme = normalized;
+  document.querySelectorAll("[data-reading-theme]").forEach((button) => {
+    const active = button.dataset.readingTheme === normalized;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  syncGraphFrameTheme(normalized);
+  if (persist) {
+    try {
+      window.localStorage?.setItem(READING_THEME_STORAGE_KEY, normalized);
+    } catch (_error) {
+      // Ignore storage errors in constrained or file:// viewers.
+    }
+  }
+}
+function setCompanionCollapsed(collapsed) {
+  companionCollapsed = Boolean(collapsed);
+  body.classList.toggle("companion-collapsed", companionCollapsed);
+  document.querySelectorAll("[data-companion-toggle]").forEach((button) => {
+    button.setAttribute("aria-pressed", companionCollapsed ? "false" : "true");
+    button.textContent = companionCollapsed
+      ? label("companion_show", "Show notes")
+      : label("companion_hide", "Hide notes");
+  });
+  window.setTimeout(scheduleActiveAnchorUpdate, 0);
+}
+function initChromeControls() {
+  const themeSwitch = document.querySelector("[data-theme-switch]");
+  if (themeSwitch) {
+    themeSwitch.setAttribute(
+      "aria-label",
+      label("theme_label", "Reading theme"),
+    );
+  }
+  const themeLabelMap = {
+    light: label("theme_light", "Light"),
+    warm: label("theme_warm", "Warm"),
+    dark: label("theme_dark", "Dark"),
+  };
+  document.querySelectorAll("[data-reading-theme]").forEach((button) => {
+    const theme = button.dataset.readingTheme || "light";
+    if (themeLabelMap[theme]) button.textContent = themeLabelMap[theme];
+    button.addEventListener("click", () => setReadingTheme(theme, true));
+  });
+  document.querySelectorAll("[data-companion-toggle]").forEach((button) => {
+    button.addEventListener("click", () =>
+      setCompanionCollapsed(!companionCollapsed),
+    );
+  });
+  let initialTheme = "light";
+  try {
+    const saved = window.localStorage?.getItem(READING_THEME_STORAGE_KEY);
+    if (saved && VALID_READING_THEMES.has(saved)) initialTheme = saved;
+  } catch (_error) {
+    // Keep neutral light default when storage is unavailable.
+  }
+  setReadingTheme(initialTheme, false);
+  setCompanionCollapsed(false);
 }
 function setMode(mode) {
   if (mode === "compare" && body.classList.contains("compare-disabled")) {
@@ -1019,6 +1098,7 @@ function renderCitationGraph() {
         settled = true;
         graphSection.dataset.zsCgStatus = "ready";
         setViewerWarningVisible(false);
+        syncGraphFrameTheme(activeReadingTheme);
         return;
       }
       if (attempt < 40) {
@@ -1160,6 +1240,7 @@ function init() {
     .forEach((button) =>
       button.addEventListener("click", () => setMode(button.dataset.mode)),
     );
+  initChromeControls();
   modal.addEventListener("click", (event) => {
     if (event.target === modal) closeDigest();
   });

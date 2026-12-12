@@ -3205,6 +3205,18 @@ export async function executeAcpSkillRunnerJob(args: {
       },
     };
   } catch (error) {
+    if (
+      !liveControllerPromoted &&
+      cancellationRequested &&
+      error instanceof BoundedWaitError &&
+      error.kind === "canceled"
+    ) {
+      await cleanupLiveSession({
+        conversationState: "ended",
+        closeAdapter: false,
+      });
+      return settleSetupCancellation();
+    }
     if (error instanceof AcpPromptFailureError) {
       throw error;
     }

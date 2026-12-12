@@ -175,7 +175,7 @@ describe("Synthesis Sidecar Dashboard", function () {
     assert.include(detail, '"proposalCount":0');
     assert.include(detail, '"warningCount":0');
     const childPadding = await page
-      .locator('[data-span-id="3333333333333333"] td')
+      .locator('[data-span-id="3333333333333333"] .span-phase-cell')
       .first()
       .evaluate((node) => (node as HTMLElement).style.paddingLeft);
     assert.equal(childPadding, "22px");

@@ -614,7 +614,12 @@
             "required": ["ref", "name"]
           }
         },
-        "required": ["target", "libraryIds", "selectedSources", "selectionEmpty"]
+        "required": [
+          "target",
+          "libraryIds",
+          "selectedSources",
+          "selectionEmpty"
+        ]
       },
       "outputBoundary": {
         "strategy": "fixed"
@@ -704,12 +709,7 @@
         "defaultLimit": 25,
         "maxLimit": 100,
         "cursorInput": "cursor",
-        "continuation": [
-          "nextCursor",
-          "hasMore",
-          "returned",
-          "total"
-        ]
+        "continuation": ["nextCursor", "hasMore", "returned", "total"]
       },
       "target": {
         "kind": "endpoint",

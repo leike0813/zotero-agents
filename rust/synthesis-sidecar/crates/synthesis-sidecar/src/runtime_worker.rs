@@ -18,13 +18,17 @@ const WORKER_BUILD_FINGERPRINT: &str = match option_env!("SYNTHESIS_RUST_BUILD_F
 };
 const MAX_WORKER_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
+pub(super) fn compute_schema() -> &'static Value {
+    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| serde_json::from_str(include_str!(
+        "../../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/compute.schema.json"
+    )).expect("embedded compute schema"))
+}
+
 fn decode_metrics_request(
     value: Value,
 ) -> Result<synthesis_protocol::MetricsRequest, &'static str> {
-    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    let schema = SCHEMA.get_or_init(|| serde_json::from_str(include_str!(
-        "../../../../../packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/schemas/compute.schema.json"
-    )).expect("embedded compute schema"));
+    let schema = compute_schema();
     if !crate::runtime_wire_schema::matches(
         schema,
         &schema["$defs"]["CitationGraphMetricsRequest"],

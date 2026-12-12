@@ -1,15 +1,25 @@
 import type { SynthesisClientPort } from "../synthesisClient/clientPortAdapter";
 import type {
   SynthesisWorkbenchReadState,
+  SynthesisWorkbenchReferenceCacheStatus,
   SynthesisWorkbenchSurfaceName,
   SynthesisWorkbenchSurfaceProjection,
 } from "../../../packages/synthesis-contracts/src";
 import { rebuildSynthesisWorkbenchReadState } from "../../../packages/synthesis-contracts/src";
 import type { ReadonlySqliteDatabase } from "./sqliteReadonly";
+import { createReadonlyIndexQueries } from "./synthesisReadonlyIndexQueries";
+import type { createZoteroReadonlyHostReadPort } from "./zoteroReadonlyLibraryAdapter";
+import {
+  readReadonlyTopicDetail,
+  resolveReadonlyTopicDigest,
+  unavailableReadonlyDigest,
+} from "./synthesisReadonlyTopic";
 
 type ReadonlyPortOptions = {
   database: ReadonlySqliteDatabase;
   libraryId: number;
+  host?: Awaited<ReturnType<typeof createZoteroReadonlyHostReadPort>>;
+  pluginRuntimeRoot?: string;
 };
 
 const READONLY_ROW_LIMIT = 200;
@@ -74,85 +84,57 @@ function openRowCount(database: ReadonlySqliteDatabase, table: string) {
   }
 }
 
-const EMPTY_REVIEW_SUMMARY = {
-  openCount: 0,
-  indexCount: 0,
-  referenceMatchingCount: 0,
-  conceptCount: 0,
-  topicGraphCount: 0,
-};
-
-function emptyReferenceCacheStatus() {
+function readonlyReferenceCacheStatus(
+  database: ReadonlySqliteDatabase,
+): SynthesisWorkbenchReferenceCacheStatus {
+  const cache_key = "reference-sidecar:library";
+  const row = database.get(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='synt_cache_basis'",
+  )
+    ? database.get(
+        "SELECT * FROM synt_cache_basis WHERE cache_key=@cache_key",
+        { cache_key },
+      )
+    : null;
+  const raw = row?.status;
+  const status =
+    raw === "ready" ||
+    raw === "stale" ||
+    raw === "refreshing" ||
+    raw === "failed"
+      ? raw
+      : "missing";
+  const allowed_actions =
+    status === "refreshing" ? [] : ["refreshReferenceSidecarNow"];
+  if (status === "stale" || status === "failed")
+    allowed_actions.push("retryReferenceSidecarRefresh");
+  const diagnostics = jsonValue<unknown>(row?.diagnostics_json, []);
   return {
-    cache_key: "reference-sidecar:library" as const,
-    status: "missing" as const,
-    source_hash: "",
-    basis_hash: "",
-    refreshed_at: "",
-    updated_at: "",
-    diagnostics: [],
-    allowed_actions: [],
-  };
-}
-
-function emptyTopicPage() {
-  return {
-    cursor: "",
-    next_cursor: "",
-    has_more: false,
-    returned: 0,
-    total: 0,
-    limit: 50,
-  };
-}
-
-function emptyTopicGraph() {
-  return {
-    nodes: [],
-    edges: [],
-    reviewItems: [],
-    manifest: {
-      manifest_hash: null,
-      node_count: 0,
-      edge_count: 0,
-      review_count: 0,
-      updated_at: "",
-    },
-    projection: {
-      target: "topic-graph-index",
-      stale: false,
-      last_rebuild_at: "",
-      diagnostics: [],
-    },
-    diagnostics: [],
-  };
-}
-
-function emptyConcepts() {
-  return {
-    concepts: [],
-    senses: [],
-    aliases: [],
-    relations: [],
-    manifest: {
-      manifest_hash: null,
-      concept_count: 0,
-      sense_count: 0,
-      alias_count: 0,
-      relation_count: 0,
-      updated_at: "",
-      projection_target: "concept-kb-index" as const,
-    },
-    projection: {
-      target: "concept-kb-index",
-      stale: false,
-      last_rebuild_at: "",
-      diagnostics: [],
-    },
-    diagnostics: [],
-    overlayEntries: [],
-    reviewItems: [],
-    topicLinks: [],
+    cache_key,
+    status,
+    source_hash: text(row?.source_hash),
+    basis_hash: text(row?.basis_value),
+    refreshed_at: text(row?.refreshed_at),
+    updated_at: text(row?.updated_at),
+    allowed_actions,
+    diagnostics: Array.isArray(diagnostics)
+      ? diagnostics
+          .filter(
+            (d) =>
+              typeof d?.code === "string" &&
+              d.code.length > 0 &&
+              d.code.length <= 4096,
+          )
+          .slice(0, 256)
+          .map((d) => ({
+            code: d.code,
+            ...(["info", "warning", "error"].includes(d.severity) && {
+              severity: d.severity,
+            }),
+            ...(typeof d.message === "string" &&
+              d.message.length <= 4096 && { message: d.message }),
+          }))
+      : [],
   };
 }
 
@@ -495,22 +477,6 @@ function readonlyReviewSummary(database: ReadonlySqliteDatabase) {
   };
 }
 
-function readonlyIndexRows(database: ReadonlySqliteDatabase) {
-  return boundedRows(database, "synt_reference_source").map((row) => ({
-    paper_ref: text(row.paper_ref),
-    library_id: numberValue(row.library_id),
-    item_key: text(row.item_key),
-    title: text(row.title),
-    year: text(row.year),
-    metadata_hash: text(row.metadata_hash),
-    updated_at: text(row.updated_at),
-    artifactCoverage: "references",
-    missing_artifacts: [],
-    reference_count: 0,
-    unbound_reference_count: 0,
-  }));
-}
-
 function readonlyGraph(database: ReadonlySqliteDatabase) {
   const state = firstRow(database, "synt_citation_graph_application_state");
   const metrics = new Map(
@@ -632,53 +598,41 @@ function unavailableTopicDetail(topicId: string) {
   };
 }
 
+function readonlyReviewContext(database: ReadonlySqliteDatabase) {
+  return {
+    cacheStatus: readonlyReferenceCacheStatus(database),
+    reviews: { summary: readonlyReviewSummary(database) },
+  };
+}
+
 function readonlySurfaceProjection(
-  surface: SynthesisWorkbenchSurfaceName,
+  surface: Exclude<SynthesisWorkbenchSurfaceName, "index" | "reader">,
   state: SynthesisWorkbenchReadState,
   libraryId: number,
-  database?: ReadonlySqliteDatabase,
+  database: ReadonlySqliteDatabase,
+  readReviewContext: () => ReturnType<typeof readonlyReviewContext>,
 ): SynthesisWorkbenchSurfaceProjection {
-  const reviews = {
-    summary: database
-      ? readonlyReviewSummary(database)
-      : { ...EMPTY_REVIEW_SUMMARY },
-  };
-  const topicRows = database ? readonlyTopics(database) : null;
-  const home = {
-    libraryId,
-    artifacts: topicRows?.artifacts || [],
-    deletedArtifacts: topicRows?.deletedArtifacts || { rows: [], total: 0 },
-    topicPage: topicRows?.topicPage || emptyTopicPage(),
-  };
-  if (surface === "home") return home;
-  if (surface === "topics") {
+  if (surface === "home" || surface === "topics") {
+    const home = { libraryId, ...readonlyTopics(database) };
+    if (surface === "home") return home;
     return {
       ...home,
-      topicGraph: database ? readonlyTopicGraph(database) : emptyTopicGraph(),
+      topicGraph: readonlyTopicGraph(database),
     } as SynthesisWorkbenchSurfaceProjection;
   }
-  if (surface === "index") {
-    return {
-      libraryId,
-      registry: {
-        rows: database ? readonlyIndexRows(database) : [],
-        cacheStatus: emptyReferenceCacheStatus(),
-      },
-      reviews,
-    };
-  }
   if (surface === "review") {
+    const { reviews, cacheStatus } = readReviewContext();
     if (state.reviews.activeTab === "concepts") {
       return {
         libraryId,
-        concepts: database ? readonlyConcepts(database) : emptyConcepts(),
+        concepts: readonlyConcepts(database),
         reviews,
       } as SynthesisWorkbenchSurfaceProjection;
     }
     if (state.reviews.activeTab === "topic_graph") {
       return {
         libraryId,
-        topicGraph: database ? readonlyTopicGraph(database) : emptyTopicGraph(),
+        topicGraph: readonlyTopicGraph(database),
         reviews,
       } as SynthesisWorkbenchSurfaceProjection;
     }
@@ -690,7 +644,7 @@ function readonlySurfaceProjection(
         matchProposals: [],
         matchTargetCandidates: [],
         canonicalRows: [],
-        cacheStatus: emptyReferenceCacheStatus(),
+        cacheStatus,
         reviewPage: {
           cursor: state.reviews.cursor,
           next_cursor: "",
@@ -703,105 +657,37 @@ function readonlySurfaceProjection(
       reviews,
     };
   }
-  if (surface === "graph") {
+  if (surface === "graph")
     return {
       libraryId,
-      graph: database
-        ? readonlyGraph(database)
-        : {
-            graph_hash: "",
-            layoutStatus: "missing",
-            page: {
-              nextCursor: "",
-              hasMore: false,
-              totalNodes: 0,
-              totalEdges: 0,
-              totalHoverNodes: 0,
-              totalHoverEdges: 0,
-              returnedNodes: 0,
-              returnedEdges: 0,
-              returnedHoverNodes: 0,
-              returnedHoverEdges: 0,
-              querySignature: "readonly-empty",
-              layoutStatus: "missing",
-              windowStatus: "complete",
-              roleOptions: [],
-              responseBudgetBytes: 1024 * 1024,
-            },
-            diagnostics: {
-              storage: "sqlite",
-              bounded: true,
-              semantic_slice: "library_and_shared_external",
-              displayed_node_count: 0,
-              hover_only_external_count: 0,
-              displayed_edge_count: 0,
-              hover_only_edge_count: 0,
-              cache_status: "missing",
-              cache_key: "citation-graph:library",
-              layout_status: "missing",
-              layout_source: "sqlite",
-            },
-            topicScopes: [],
-            topicScopePage: {
-              cursor: "0",
-              nextCursor: "",
-              returned: 0,
-              total: 0,
-              limit: 100,
-              hasMore: false,
-            },
-            hoverOnlyNodes: [],
-            hoverOnlyEdges: [],
-            nodes: [],
-            edges: [],
-          },
+      graph: readonlyGraph(database),
     } as SynthesisWorkbenchSurfaceProjection;
-  }
-  if (surface === "tags") {
+  if (surface === "tags")
     return {
       libraryId,
-      tags: database
-        ? readonlyTags(database)
-        : {
-            entries: [],
-            aliases: {},
-            abbrev: {},
-            protocol: {
-              version: "1.0.0",
-              tag_pattern: "^.{1,128}$",
-              max_tag_length: 128,
-              facets: ["general"],
-            },
-            manifest: {
-              manifest_hash:
-                "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-              entry_count: 0,
-              tag_count: 0,
-              active_count: 0,
-              updated_at: "",
-              source_protocol_version: "1.0.0",
-              projection_target: "tag-vocabulary-index",
-            },
-            validation_warnings: [],
-            staged: [],
-          },
+      tags: readonlyTags(database),
     } as SynthesisWorkbenchSurfaceProjection;
-  }
-  if (surface === "concepts") {
-    return {
-      libraryId,
-      concepts: database ? readonlyConcepts(database) : emptyConcepts(),
-    } as SynthesisWorkbenchSurfaceProjection;
-  }
   return {
     libraryId,
-    reader: unavailableTopicDetail(state.reader.topicId || "unselected"),
-  };
+    concepts: readonlyConcepts(database),
+  } as SynthesisWorkbenchSurfaceProjection;
 }
 
 export function createSynthesisReadonlyPort(
   options: ReadonlyPortOptions,
 ): SynthesisClientPort {
+  let reviewContext: ReturnType<typeof readonlyReviewContext> | undefined;
+  const readReviewContext = () =>
+    (reviewContext ??= readonlyReviewContext(options.database));
+  const readIndex = createReadonlyIndexQueries(
+    options.database,
+    options.libraryId,
+    options.host?.indexSources,
+  );
+  const topicDetail = (topicId: string) =>
+    options.pluginRuntimeRoot && topicId
+      ? readReadonlyTopicDetail({ root: options.pluginRuntimeRoot, topicId })
+      : unavailableTopicDetail(topicId || "unselected");
   const tableCount = options.database.get(
     "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table'",
   );
@@ -818,30 +704,47 @@ export function createSynthesisReadonlyPort(
       };
     },
     async getSynthesisWorkbenchSurfaceInput(surface, state) {
+      const readState = rebuildSynthesisWorkbenchReadState(state);
+      if (surface === "reader")
+        return {
+          libraryId: options.libraryId,
+          reader: await topicDetail(readState.reader.topicId),
+        };
+      if (surface === "index") {
+        const { cacheStatus, reviews } = readReviewContext();
+        return {
+          libraryId: options.libraryId,
+          registry: { ...readIndex(readState), cacheStatus },
+          reviews,
+        };
+      }
       return readonlySurfaceProjection(
         surface,
-        rebuildSynthesisWorkbenchReadState(state),
+        readState,
         options.libraryId,
         options.database,
+        readReviewContext,
       );
     },
     async getSynthesisBackgroundJobRows() {
       return [];
     },
     async readTopicDetail(request) {
-      return unavailableTopicDetail(request.topicId);
+      return topicDetail(request.topicId);
     },
     async resolveTopicPaperDigest(request) {
-      return {
-        ok: false,
-        status: "unavailable",
-        paper_ref: request.paper_ref,
-        digest_markdown: "",
-        recorded_hash: "",
-        current_hash: "",
-        source_changed: false,
-        diagnostics: ["readonly_snapshot_digest_unavailable"],
-      };
+      if (options.host && request.topic_id)
+        return resolveReadonlyTopicDigest({
+          detail: await topicDetail(request.topic_id),
+          paperRef: request.paper_ref,
+          expectedHash: request.digest_ref?.payload_hash,
+          libraryId: options.libraryId,
+          host: options.host,
+        });
+      return unavailableReadonlyDigest(
+        request.paper_ref,
+        "readonly_snapshot_digest_unavailable",
+      );
     },
   };
 }

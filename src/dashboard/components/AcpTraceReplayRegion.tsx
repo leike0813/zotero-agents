@@ -87,6 +87,12 @@ export type DashboardAcpTraceRecorderButton = {
   disabled: boolean;
 };
 
+export type DashboardAcpTraceTelemetryItem = {
+  key: string;
+  label: string;
+  value: string;
+};
+
 export type DashboardAcpTraceRecorderSelection = {
   available: boolean;
   unavailableText: string;
@@ -98,8 +104,13 @@ export type DashboardAcpTraceRecorderSelection = {
   locked: boolean;
   advancedLimitsLabel: string;
   limitFields: DashboardAcpTraceRecorderLimitField[];
+  telemetryItems: DashboardAcpTraceTelemetryItem[];
   lifecycleText: string;
+  bindingLabel: string;
   bindingText: string;
+  savedPathLabel: string;
+  copyLabel: string;
+  copiedLabel: string;
   noticeText: string;
   buttons: DashboardAcpTraceRecorderButton[];
   warningLines: string[];
@@ -242,8 +253,13 @@ export function projectDashboardAcpTraceRecorderSelection(
       "Advanced capture limits",
     ),
     limitFields: [],
+    telemetryItems: [],
     lifecycleText: "",
+    bindingLabel: resolveLabel("acpTraceBindingLabel", "Binding"),
     bindingText: "",
+    savedPathLabel: resolveLabel("acpTraceSavedPathLabel", "Trace path"),
+    copyLabel: resolveLabel("acpTraceCopy", "Copy"),
+    copiedLabel: resolveLabel("acpTraceCopied", "Copied"),
     noticeText: "",
     buttons: [],
     warningLines: [],
@@ -369,6 +385,38 @@ export function projectDashboardAcpTraceRecorderSelection(
         key: "maxEventBytes",
         label: resolveLabel("acpTraceMaxEventBytes", "Maximum bytes per event"),
         value: String(asNumber(limits?.maxEventBytes, 16777216) || 16777216),
+      },
+    ],
+    telemetryItems: [
+      {
+        key: "state",
+        label: resolveLabel("acpTraceTelemetryState", "State"),
+        value: lifecycleLabel,
+      },
+      {
+        key: "events",
+        label: resolveLabel("acpTraceTelemetryEvents", "Events"),
+        value: String(asNumber(view.eventCount)),
+      },
+      {
+        key: "bytes",
+        label: resolveLabel("acpTraceTelemetryBytes", "Bytes"),
+        value: String(asNumber(view.contentBytes)),
+      },
+      {
+        key: "turns",
+        label: resolveLabel("acpTraceTelemetryTurns", "Active turns"),
+        value: String(activeTurnCount),
+      },
+      {
+        key: "requests",
+        label: resolveLabel("acpTraceTelemetryRequests", "Active requests"),
+        value: String(activeRequestCount),
+      },
+      {
+        key: "completion",
+        label: resolveLabel("acpTraceTelemetryCompletion", "Completion"),
+        value: completion || "pending",
       },
     ],
     lifecycleText: `${lifecycleLabel}; events: ${asNumber(view.eventCount)}; bytes: ${asNumber(view.contentBytes)}; active turns: ${activeTurnCount}; active requests: ${activeRequestCount}; completion: ${completion || "pending"}`,
@@ -655,12 +703,88 @@ function SlotElapsedTimer(props: { startedAt: string }) {
   return <span class="acp-replay-slot-timer">{` · ${elapsedMs} ms`}</span>;
 }
 
+function copyTraceTextToClipboard(text: string): Promise<void> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    return navigator.clipboard.writeText(text);
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "true");
+  textarea.style.position = "fixed";
+  textarea.style.left = "-9999px";
+  textarea.style.top = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand("copy");
+    return Promise.resolve();
+  } finally {
+    textarea.remove();
+  }
+}
+
+function AcpTraceCopyBar(props: {
+  label: string;
+  value: string;
+  valueClassName: string;
+  copyLabel: string;
+  copiedLabel: string;
+  onToast?: (message: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+    },
+    [],
+  );
+  const handleCopy = () => {
+    void copyTraceTextToClipboard(props.value).then(
+      () => {
+        setCopied(true);
+        props.onToast?.(props.copiedLabel);
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+        }
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          setCopied(false);
+        }, 900);
+      },
+      () => undefined,
+    );
+  };
+  return (
+    <div
+      class={`path-copy-row${props.valueClassName === "profiler-saved-path" ? " is-success" : ""}`}
+    >
+      <span
+        class={`path-copy-row-text mono ${props.valueClassName}`}
+        title={props.value}
+      >
+        {`${props.label}: ${props.value}`}
+      </span>
+      <button type="button" class="btn xs ghost" onClick={handleCopy}>
+        {copied ? props.copiedLabel : props.copyLabel}
+      </button>
+    </div>
+  );
+}
+
 const AcpTraceRecorderSection = memo(
   function AcpTraceRecorderSection(props: {
     selection: DashboardAcpTraceRecorderSelection;
     onAction: RegionActionHandler;
+    onToast?: (message: string) => void;
   }) {
-    const { selection, onAction } = props;
+    const { selection, onAction, onToast } = props;
     const sourceRef = useRef<HTMLSelectElement | null>(null);
     const limitRefs = useRef<Partial<Record<string, HTMLInputElement | null>>>(
       {},
@@ -721,18 +845,33 @@ const AcpTraceRecorderSection = memo(
 
     return (
       <>
-        <h3 class="section-title">{selection.stepTitle}</h3>
-        <div class="error-banner profiler-sensitive-warning">
-          {selection.sensitiveWarning}
+        <div class="debug-step-head">
+          <div class="dash-toolbar-group">
+            <span class="debug-step-num" aria-hidden="true">
+              1
+            </span>
+            <h3 class="section-title">{selection.stepTitle}</h3>
+          </div>
+          <div class="dash-toolbar-group profiler-toolbar-actions">
+            {selection.buttons.map((button) => (
+              <button
+                type="button"
+                key={button.kind}
+                class={`${button.className} sm`}
+                disabled={button.disabled}
+                onClick={() => handleButton(button)}
+              >
+                {button.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <section class="panel profiler-capture-panel">
-          <div class="profiler-fields">
-            <label class="profiler-field">
-              <span class="profiler-field-label">
-                {selection.traceTypeLabel}
-              </span>
+        <div class="debug-step-body profiler-capture-panel">
+          <div class="trace-form-grid">
+            <label class="trace-field">
+              <span class="trace-field-label">{selection.traceTypeLabel}</span>
               <select
-                class="select-input profiler-input"
+                class="dash-select profiler-input"
                 disabled={selection.locked}
                 ref={sourceRef}
               >
@@ -743,17 +882,60 @@ const AcpTraceRecorderSection = memo(
                 ))}
               </select>
             </label>
+            <div class="trace-field trace-field-wide">
+              <span class="trace-field-label">{selection.lifecycleText}</span>
+              {selection.telemetryItems.length > 0 ? (
+                <div class="telemetry-inline">
+                  {selection.telemetryItems.map((item) => (
+                    <span key={item.key}>
+                      {`${item.label}: `}
+                      <strong>{item.value}</strong>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
-          <details class="acp-trace-replay-details">
-            <summary class="acp-trace-replay-details-summary">
-              {selection.advancedLimitsLabel}
-            </summary>
-            <div class="profiler-fields acp-trace-advanced-fields">
+          {selection.bindingText ? (
+            <AcpTraceCopyBar
+              label={selection.bindingLabel}
+              value={selection.bindingText}
+              valueClassName="acp-trace-binding"
+              copyLabel={selection.copyLabel}
+              copiedLabel={selection.copiedLabel}
+              onToast={onToast}
+            />
+          ) : null}
+          {selection.noticeText ? (
+            <div class="dash-diag-banner warn-tone acp-trace-notice">
+              <div class="dash-diag-banner-body">{selection.noticeText}</div>
+            </div>
+          ) : null}
+          {selection.savedPathText ? (
+            <AcpTraceCopyBar
+              label={selection.savedPathLabel}
+              value={selection.savedPathText}
+              valueClassName="profiler-saved-path"
+              copyLabel={selection.copyLabel}
+              copiedLabel={selection.copiedLabel}
+              onToast={onToast}
+            />
+          ) : null}
+          {selection.warningLines.length > 0 ? (
+            <ul class="acp-replay-run-evidence">
+              {selection.warningLines.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
+          <details class="trace-details acp-trace-replay-details">
+            <summary>{selection.advancedLimitsLabel}</summary>
+            <div class="trace-form-grid">
               {selection.limitFields.map((field) => (
-                <label class="profiler-field" key={field.key}>
-                  <span class="profiler-field-label">{field.label}</span>
+                <label class="trace-field" key={field.key}>
+                  <span class="trace-field-label">{field.label}</span>
                   <input
-                    class="text-input profiler-input"
+                    class="dash-input mono profiler-input"
                     type="number"
                     defaultValue={field.value}
                     disabled={selection.locked}
@@ -765,45 +947,13 @@ const AcpTraceRecorderSection = memo(
               ))}
             </div>
           </details>
-          <div class="mono profiler-saved-path">{selection.lifecycleText}</div>
-          {selection.bindingText ? (
-            <div class="mono profiler-saved-path acp-trace-binding">
-              {selection.bindingText}
-            </div>
-          ) : null}
-          {selection.noticeText ? (
-            <div class="error-banner profiler-sensitive-warning acp-trace-notice">
-              {selection.noticeText}
-            </div>
-          ) : null}
-          <div class="toolbar-actions profiler-toolbar-actions">
-            {selection.buttons.map((button) => (
-              <button
-                key={button.kind}
-                class={button.className}
-                disabled={button.disabled}
-                onClick={() => handleButton(button)}
-              >
-                {button.label}
-              </button>
-            ))}
-          </div>
-        </section>
-        {selection.warningLines.length > 0 ? (
-          <ul class="profiler-warning-list">
-            {selection.warningLines.map((line, index) => (
-              <li key={index}>{line}</li>
-            ))}
-          </ul>
-        ) : null}
-        {selection.savedPathText ? (
-          <div class="mono profiler-saved-path">{selection.savedPathText}</div>
-        ) : null}
+        </div>
       </>
     );
   },
   (prev, next) =>
     prev.onAction === next.onAction &&
+    prev.onToast === next.onToast &&
     equalBySignature(prev.selection, next.selection),
 );
 
@@ -920,16 +1070,58 @@ const AcpReplayProfilerSection = memo(
 
     return (
       <>
-        <h3 class="section-title">{selection.stepTitle}</h3>
-        <section class="panel profiler-capture-panel">
-          <div class="profiler-fields">
-            <label class="profiler-field">
-              <span class="profiler-field-label">
+        <div class="debug-step-head">
+          <div class="dash-toolbar-group">
+            <span class="debug-step-num" aria-hidden="true">
+              2
+            </span>
+            <h3 class="section-title">{selection.stepTitle}</h3>
+          </div>
+          <div class="dash-toolbar-group profiler-toolbar-actions">
+            <button
+              type="button"
+              class="btn primary sm"
+              disabled={startDisabled}
+              onClick={() => {
+                if (startDisabled) return;
+                onAction("acp-replay-profiler-start", {
+                  tracePath: draft.tracePath,
+                  phase: draft.phase,
+                  cadence: draft.cadence,
+                });
+              }}
+            >
+              {selection.runLabel}
+            </button>
+            {selection.running ? (
+              <button
+                type="button"
+                class="btn danger sm"
+                disabled={selection.canceling}
+                onClick={() => onAction("acp-replay-profiler-cancel", {})}
+              >
+                {selection.cancelLabel}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              class="btn sm"
+              disabled={!selection.hasResultFolder}
+              onClick={() => onAction("acp-replay-profiler-open-folder", {})}
+            >
+              {selection.openResultFolderLabel}
+            </button>
+          </div>
+        </div>
+        <div class="debug-step-body profiler-capture-panel">
+          <div class="trace-form-grid">
+            <div class="trace-field trace-field-wide">
+              <span class="trace-field-label">
                 {selection.completeTraceLabel}
               </span>
               <div class="profiler-trace-control">
                 <input
-                  class="text-input profiler-input"
+                  class="dash-input mono profiler-input"
                   placeholder={selection.tracePlaceholder}
                   value={draft.tracePath}
                   disabled={selection.running}
@@ -949,7 +1141,8 @@ const AcpReplayProfilerSection = memo(
                   }}
                 />
                 <button
-                  class="btn"
+                  type="button"
+                  class="btn sm"
                   disabled={selection.running}
                   onClick={() =>
                     onAction("acp-replay-trace-browse", {
@@ -961,28 +1154,11 @@ const AcpReplayProfilerSection = memo(
                   {selection.browseLabel}
                 </button>
               </div>
-            </label>
-            <label class="profiler-field">
-              <span class="profiler-field-label">{selection.phaseLabel}</span>
-              <input
-                class="text-input profiler-input"
-                maxLength={80}
-                placeholder={selection.phasePlaceholder}
-                value={draft.phase}
-                aria-invalid={stageValid ? "false" : "true"}
-                disabled={selection.running}
-                ref={phaseInputRef}
-                onInput={(event) => {
-                  updateDraft({
-                    phase: (event.currentTarget as HTMLInputElement).value,
-                  });
-                }}
-              />
-            </label>
-            <label class="profiler-field">
-              <span class="profiler-field-label">{selection.cadenceLabel}</span>
+            </div>
+            <label class="trace-field">
+              <span class="trace-field-label">{selection.cadenceLabel}</span>
               <select
-                class="select-input profiler-input"
+                class="dash-select profiler-input"
                 value={draft.cadence}
                 disabled={selection.running}
                 onChange={(event) => {
@@ -1000,129 +1176,147 @@ const AcpReplayProfilerSection = memo(
                 ))}
               </select>
             </label>
+            <label class="trace-field">
+              <span class="trace-field-label">{selection.phaseLabel}</span>
+              <input
+                class="dash-input profiler-input"
+                maxLength={80}
+                placeholder={selection.phasePlaceholder}
+                value={draft.phase}
+                aria-invalid={stageValid ? "false" : "true"}
+                disabled={selection.running}
+                ref={phaseInputRef}
+                onInput={(event) => {
+                  updateDraft({
+                    phase: (event.currentTarget as HTMLInputElement).value,
+                  });
+                }}
+              />
+            </label>
+            <div class="trace-field trace-field-wide">
+              <span class="trace-field-label">{selection.progressText}</span>
+              <div class="telemetry-inline acp-replay-identity">
+                <strong class="acp-replay-sample-name">
+                  {selection.sampleText}
+                </strong>
+                <span>{selection.progressText}</span>
+              </div>
+            </div>
           </div>
-          <div class="acp-replay-identity">
-            <span class="acp-replay-sample-name">{selection.sampleText}</span>
-            <span class="mono">{selection.progressText}</span>
-          </div>
-          <div class="toolbar-actions profiler-toolbar-actions">
-            <button
-              class="btn primary"
-              disabled={startDisabled}
-              onClick={() => {
-                if (startDisabled) return;
-                onAction("acp-replay-profiler-start", {
-                  tracePath: draft.tracePath,
-                  phase: draft.phase,
-                  cadence: draft.cadence,
-                });
-              }}
-            >
-              {selection.runLabel}
-            </button>
-            {selection.running ? (
-              <button
-                class="btn danger"
-                disabled={selection.canceling}
-                onClick={() => onAction("acp-replay-profiler-cancel", {})}
-              >
-                {selection.cancelLabel}
-              </button>
-            ) : null}
-            <button
-              class="btn"
-              disabled={!selection.hasResultFolder}
-              onClick={() => onAction("acp-replay-profiler-open-folder", {})}
-            >
-              {selection.openResultFolderLabel}
-            </button>
-          </div>
-        </section>
-        {selection.showPhaseInvalid ? (
-          <div class="error-banner">{selection.phaseInvalidText}</div>
-        ) : null}
-        <div class="acp-replay-matrix-grid">
-          {selection.matrixSurfaces.map((group) => (
-            <section class="acp-replay-matrix-surface" key={group.surface}>
-              <h4 class="acp-replay-matrix-title">{group.surface}</h4>
-              {group.slots.map((slot) => (
-                <div
-                  key={slot.runIndex}
-                  class={`acp-replay-matrix-slot is-${slot.state}`}
-                  data-state={slot.state}
-                  data-started-at={slot.startedAt || undefined}
-                >
-                  {slot.label}
-                  {slot.startedAt ? (
-                    <SlotElapsedTimer startedAt={slot.startedAt} />
-                  ) : null}
-                </div>
-              ))}
-            </section>
-          ))}
-        </div>
-        {selection.summaryCards.length > 0 ? (
-          <div class="acp-replay-summary-grid">
-            {selection.summaryCards.map((card) => (
-              <section class="panel acp-replay-summary-card" key={card.surface}>
-                <h4 class="acp-replay-matrix-title">{card.surface}</h4>
-                <div class="mono">{card.line1}</div>
-                <div class="mono">{card.line2}</div>
+
+          {selection.showPhaseInvalid ? (
+            <div class="error-banner">{selection.phaseInvalidText}</div>
+          ) : null}
+
+          <div class="acp-replay-matrix-grid">
+            {selection.matrixSurfaces.map((group) => (
+              <section class="acp-replay-matrix-surface" key={group.surface}>
+                <h4 class="acp-replay-matrix-title">{group.surface}</h4>
+                {group.slots.map((slot) => (
+                  <div
+                    key={slot.runIndex}
+                    class={`acp-replay-matrix-slot is-${slot.state}`}
+                    data-state={slot.state}
+                    data-started-at={slot.startedAt || undefined}
+                  >
+                    <span
+                      class="acp-replay-slot-state-glyph"
+                      aria-hidden="true"
+                    >
+                      {slot.state === "complete"
+                        ? "✓"
+                        : slot.state === "current"
+                          ? "●"
+                          : slot.state === "warning"
+                            ? "!"
+                            : slot.state === "incomplete"
+                              ? "×"
+                              : "○"}
+                    </span>
+                    <span class="acp-replay-slot-main">
+                      {slot.label}
+                      {slot.startedAt ? (
+                        <SlotElapsedTimer startedAt={slot.startedAt} />
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
               </section>
             ))}
           </div>
-        ) : null}
-        {selection.errorText ? (
-          <div class="error-banner">{selection.errorText}</div>
-        ) : null}
-        {selection.showEvidence ? (
-          <details class="acp-trace-replay-details">
-            <summary class="acp-trace-replay-details-summary">
-              {selection.evidenceDetailsLabel}
-            </summary>
-            {selection.metadataEntries.length > 0 ? (
-              <dl class="profiler-trace-summary">
-                {selection.metadataEntries.map((entry) => (
-                  <>
-                    <dt>{entry.term}</dt>
-                    <dd class="mono">{entry.value}</dd>
-                  </>
-                ))}
-              </dl>
-            ) : null}
-            {selection.matrixEntries.length > 0 ? (
-              <dl class="profiler-trace-summary">
-                {selection.matrixEntries.map((entry) => (
-                  <>
-                    <dt>{entry.term}</dt>
-                    <dd class="mono">{entry.value}</dd>
-                  </>
-                ))}
-              </dl>
-            ) : null}
-            {selection.evidenceWarnings.length > 0 ? (
-              <ul class="profiler-warning-list">
-                {selection.evidenceWarnings.map((warning, index) => (
-                  <li key={index}>{warning}</li>
-                ))}
-              </ul>
-            ) : null}
-            {selection.evidenceSavedPaths ? (
-              <div class="mono profiler-saved-path">
-                {selection.evidenceSavedPaths}
-              </div>
-            ) : null}
-            {selection.recordLines.length > 0 ? (
-              <ul class="profiler-warning-list acp-replay-run-evidence">
-                {selection.recordLines.map((line, index) => (
-                  <li class="mono" key={index}>
-                    {line}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </details>
-        ) : null}
+
+          {selection.summaryCards.length > 0 ? (
+            <div class="acp-replay-summary-grid">
+              {selection.summaryCards.map((card) => (
+                <section class="acp-replay-summary-card" key={card.surface}>
+                  <h4 class="acp-replay-matrix-title">{card.surface}</h4>
+                  <div class="mono" style={{ fontSize: "12px" }}>
+                    {card.line1}
+                  </div>
+                  <div
+                    class="mono"
+                    style={{ fontSize: "11px", color: "var(--muted)" }}
+                  >
+                    {card.line2}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : null}
+
+          {selection.errorText ? (
+            <div class="error-banner">{selection.errorText}</div>
+          ) : null}
+
+          {selection.showEvidence ? (
+            <details class="trace-details acp-trace-replay-details">
+              <summary>{selection.evidenceDetailsLabel}</summary>
+              {selection.metadataEntries.length > 0 ? (
+                <div class="dash-kv-grid">
+                  {selection.metadataEntries.map((entry) => (
+                    <>
+                      <span class="dash-kv-k">{entry.term}</span>
+                      <span class="dash-kv-v mono">{entry.value}</span>
+                    </>
+                  ))}
+                </div>
+              ) : null}
+              {selection.matrixEntries.length > 0 ? (
+                <div class="dash-kv-grid">
+                  {selection.matrixEntries.map((entry) => (
+                    <>
+                      <span class="dash-kv-k">{entry.term}</span>
+                      <span class="dash-kv-v mono">{entry.value}</span>
+                    </>
+                  ))}
+                </div>
+              ) : null}
+              {selection.evidenceWarnings.length > 0 ? (
+                <ul class="acp-replay-run-evidence">
+                  {selection.evidenceWarnings.map((warning, index) => (
+                    <li key={index}>{warning}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {selection.evidenceSavedPaths ? (
+                <div class="path-copy-row">
+                  <span class="path-copy-row-text mono profiler-saved-path">
+                    {selection.evidenceSavedPaths}
+                  </span>
+                </div>
+              ) : null}
+              {selection.recordLines.length > 0 ? (
+                <ul class="acp-replay-run-evidence">
+                  {selection.recordLines.map((line, index) => (
+                    <li class="mono" key={index}>
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </details>
+          ) : null}
+        </div>
       </>
     );
   },
@@ -1135,26 +1329,51 @@ export const AcpTraceReplayRegion = memo(
   function AcpTraceReplayRegion(props: {
     selection: DashboardAcpTraceReplaySelection;
     onAction: RegionActionHandler;
+    onToast?: (message: string) => void;
   }) {
-    const { selection, onAction } = props;
+    const { selection, onAction, onToast } = props;
     return (
       <div
         class="dashboard-acp-trace-replay"
         data-region-content="dashboard-acp-trace-replay"
       >
-        <h2 class="page-title">{selection.pageTitle}</h2>
-        <div class="acp-trace-replay-workflow zs-scroll-region">
+        <header class="dash-view-header">
+          <div class="dash-view-title-group">
+            <h2 class="page-title">{selection.pageTitle}</h2>
+            <span class="debug-pill">DEBUG</span>
+          </div>
+          {selection.replay.progressText ? (
+            <div class="dash-view-actions">
+              <span class="dash-badge mono">
+                {selection.replay.progressText}
+              </span>
+            </div>
+          ) : null}
+        </header>
+        <div class="zs-scroll-region dash-panel-scroll">
+          {selection.recorder.available &&
+          selection.recorder.sensitiveWarning ? (
+            <div
+              class="dash-diag-banner warn-tone profiler-sensitive-warning"
+              role="note"
+            >
+              <div class="dash-diag-banner-body">
+                {selection.recorder.sensitiveWarning}
+              </div>
+            </div>
+          ) : null}
           <section
-            class="panel acp-trace-replay-step"
+            class="debug-step-card acp-trace-replay-step"
             data-region-content="dashboard-acp-trace-recorder"
           >
             <AcpTraceRecorderSection
               selection={selection.recorder}
               onAction={onAction}
+              onToast={onToast}
             />
           </section>
           <section
-            class="panel acp-trace-replay-step"
+            class="debug-step-card acp-trace-replay-step"
             data-region-content="dashboard-acp-replay-profiler"
           >
             <AcpReplayProfilerSection
@@ -1168,5 +1387,6 @@ export const AcpTraceReplayRegion = memo(
   },
   (prev, next) =>
     prev.onAction === next.onAction &&
+    prev.onToast === next.onToast &&
     equalBySignature(prev.selection, next.selection),
 );

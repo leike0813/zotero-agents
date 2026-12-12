@@ -1239,7 +1239,20 @@ describe("Synthesis E2E gold library", function () {
           ) as
             | { raw?: { targetDirsBySkill?: Record<string, string[]> } }
             | undefined;
-          assert.isOk(injected, "ACP Chat must report injected Skill targets");
+          assert.isOk(
+            injected,
+            `ACP Chat must report injected Skill targets: ${JSON.stringify(
+              acpSnapshot.diagnostics
+                .filter((entry) =>
+                  entry.kind.startsWith("acp_chat_injected_skill"),
+                )
+                .map(({ kind, message, detail }) => ({
+                  kind,
+                  message,
+                  detail,
+                })),
+            )}`,
+          );
           const skillId = "zotero-bridge-cli";
           const skillDir = injected!.raw?.targetDirsBySkill?.[skillId]?.[0];
           assert.isNotEmpty(skillDir, "current ACP Chat Skill copy is missing");
@@ -1708,20 +1721,20 @@ describe("Synthesis E2E gold library", function () {
               const rows = Array.from(
                 doc.querySelectorAll(".retrieval-result-row"),
               );
-              const row = (liveOllama ? rows : rows.slice(0, 1)).find(
-                (entry) => {
-                  const source =
-                    entry.querySelector(".retrieval-source")?.textContent || "";
-                  return (
-                    entry.querySelector(".retrieval-title")?.textContent ===
-                      expected &&
-                    (liveOllama
-                      ? Object.values(patterns)
-                      : [patterns[sourceKind]]
-                    ).some((pattern) => pattern.test(source))
-                  );
-                },
-              );
+              const candidates = liveOllama ? rows : rows.slice(0, 1);
+              const expectedSources = liveOllama
+                ? Object.values(patterns)
+                : [patterns[sourceKind]];
+              const row = candidates.find((entry) => {
+                const source =
+                  entry.querySelector(".retrieval-source-badge")?.textContent ??
+                  "";
+                return (
+                  entry.querySelector(".retrieval-title")?.textContent ===
+                    expected &&
+                  expectedSources.some((pattern) => pattern.test(source))
+                );
+              });
               return row?.querySelector(".retrieval-excerpt")?.textContent;
             },
             65000,

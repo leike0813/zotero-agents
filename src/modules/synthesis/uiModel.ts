@@ -1,6 +1,7 @@
 import { rebuildSynthesisHostItemRefs } from "../../../packages/synthesis-contracts/src/index";
 import { projectCitationGraphVisibility } from "../../shared/citationGraphVisualRules";
 import { filterSynthesisTopicRows } from "../../shared/synthesisTopicRows";
+import { SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE } from "../../shared/synthesisWorkbenchWireContract";
 import type {
   SynthesisHostItemRef,
   SynthesisWorkbenchActionOperation,
@@ -53,6 +54,49 @@ import type {
 export type { SynthesisWorkbenchSurfaceName } from "../../shared/synthesisWorkbenchWireContract";
 
 export type SynthesisUiTab = SynthesisWorkbenchTab;
+
+/** Retrieval publishes through chrome. All other tabs have a read surface. */
+export function synthesisWorkbenchReadSurface(
+  tab: SynthesisWorkbenchTab,
+): SynthesisWorkbenchSurfaceName | null {
+  if (tab === "retrieval") return null;
+  if (tab === "overview") return "home";
+  if (tab === "artifacts") return "topics";
+  if (tab === "registry") return "index";
+  if (tab === "reviews") return "review";
+  return tab;
+}
+
+export function synthesisIndexHasNextPage(
+  pageIndex: number,
+  count: number,
+  total: number | null | undefined,
+) {
+  return (
+    Math.max(count, total ?? 0) >
+    (pageIndex + 1) * SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE
+  );
+}
+
+export function resolveSynthesisIndexPage(
+  pageIndex: number,
+  hasNext: boolean,
+  total: number | null,
+  payload: Record<string, unknown>,
+) {
+  const pages =
+    total === null
+      ? null
+      : Math.max(1, Math.ceil(total / SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE));
+  let next = pageIndex;
+  if (payload.direction === "first") next = 0;
+  else if (payload.direction === "previous") next--;
+  else if (payload.direction === "next" && hasNext) next++;
+  else if (payload.direction === "last" && pages !== null) next = pages - 1;
+  else if (Number.isSafeInteger(payload.page) && pages !== null)
+    next = Number(payload.page) - 1;
+  return next >= 0 && (pages === null || next < pages) ? next : pageIndex;
+}
 
 export type SynthesisUiCoverage = SynthesisWorkbenchArtifactCoverage;
 export type SynthesisUiSourceMaterialsStatus =
@@ -569,6 +613,7 @@ const HOST_COMMANDS: SynthesisUiHostCommandName[] = [
   "openTopicArtifact",
   "exportTopicSynthesisReport",
   "exportTopicDetailHtml",
+  "exportTopicSlidesHtml",
   "runSynthesizeTopic",
   "openZoteroItem",
   "runMissingArtifactWorkflow",
@@ -641,6 +686,7 @@ const COMMAND_LABELS: Record<SynthesisUiHostCommandName, string> = {
   openTopicArtifact: "Open topic",
   exportTopicSynthesisReport: "Export report",
   exportTopicDetailHtml: "Export topic HTML",
+  exportTopicSlidesHtml: "Export topic slides",
   runSynthesizeTopic: "Create topic",
   openZoteroItem: "Open Zotero item",
   runMissingArtifactWorkflow: "Run workflow",
@@ -766,6 +812,7 @@ export function getSynthesisUiOperationKey(
     case "openTopicArtifact":
     case "exportTopicSynthesisReport":
     case "exportTopicDetailHtml":
+    case "exportTopicSlidesHtml":
     case "deleteTopicArtifact":
     case "resolveTopicPaperDigest":
       return `${command}:${keyPart(args.topicId)}`;

@@ -10,10 +10,11 @@
 <h1 align="center">Zotero Agents</h1>
 
 <p align="center">
-  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/badge/version-v0.5.0-blue?style=flat-square" alt="v0.5.0" /></a>
+  <a href="https://github.com/leike0813/zotero-agents/releases"><img src="https://img.shields.io/github/v/release/leike0813/zotero-agents?style=flat-square" alt="Versión de GitHub" /></a>
   <img src="https://img.shields.io/badge/Zotero-7|9|10-CC2936?style=flat-square&logo=zotero&logoColor=white" alt="Zotero 7/9/10" />
   <a href="https://github.com/leike0813/zotero-agents/blob/main/LICENSE"><img src="https://img.shields.io/github/license/leike0813/zotero-agents?style=flat-square" alt="AGPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/TypeScript-4.0+-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Rust-Native_Sidecar_%26_CLI-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
 </p>
 
 <p align="center">
@@ -28,305 +29,363 @@
   <a href="README-koKR.md">한국어</a> ·
   <a href="README-itIT.md">Italiano</a> ·
   <a href="README-ruRU.md">Русский</a> ·
-  <a href="https://leike0813.github.io/zotero-agents/">📖 Documentación</a> ·
+  <a href="https://leike0813.github.io/zotero-agents/">Documentación</a> ·
   <a href="https://github.com/leike0813/zotero-agents">GitHub</a> ·
   <a href="https://gitee.com/leike0813/zotero-agents">Gitee</a>
 </p>
 
-> **Historial del repositorio:** Zotero Agents se llamaba antes **Zotero Skills**. El repositorio anterior se conserva en https://github.com/leike0813/Zotero-Skills para versiones históricas y registros de migración.
+> **Historial del repositorio:** Zotero Agents se llamaba antes **Zotero Skills**. El repositorio anterior permanece en https://github.com/leike0813/Zotero-Skills para las versiones históricas y los registros de migración.
 
 ---
 
 <p align="center">
-  <strong>Su biblioteca Zotero, ahora impulsada por agentes de IA.</strong><br/>
-  <sub>Transforme la búsqueda, el análisis, la gestión, la síntesis y la preparación de escritos en conocimiento de investigación auditable, trazable y reutilizable.</sub>
+  <strong>Su biblioteca de Zotero, impulsada por agentes de IA.</strong><br/>
+  <sub>Convierta la búsqueda, lectura, curación y síntesis de literatura, y la preparación de la escritura, en conocimiento de investigación auditable y reutilizable.</sub>
 </p>
 
 <p align="center">
   <a href="https://leike0813.github.io/zotero-agents/getting-started">
-    <img src="https://img.shields.io/badge/🚀_Inicio_rápido-3_pasos-2ea44f?style=for-the-badge" alt="Inicio rápido" />
+    <img src="https://img.shields.io/badge/Quick_Start-4_steps-2ea44f?style=for-the-badge" alt="Inicio rápido" />
   </a>
   &nbsp;
   <a href="https://github.com/leike0813/zotero-agents/releases">
-    <img src="https://img.shields.io/badge/⬇_Descargar-Última_versión-0366d6?style=for-the-badge" alt="Descargar" />
+    <img src="https://img.shields.io/badge/Download-Latest_Release-0366d6?style=for-the-badge" alt="Descargar" />
   </a>
 </p>
 
 ---
 
-Zotero Agents es un **banco de trabajo agéntico integral** para su biblioteca Zotero — no es un asistente de chat que responde preguntas puntuales, sino un sistema que permite a los agentes de IA trabajar directamente en su biblioteca, transformando los artículos de «PDFs que se leen y se olvidan» en una **red de conocimiento de investigación explorable, auditable y acumulativa**.
+Zotero Agents lleva los agentes de IA directamente a Zotero como un banco de trabajo de investigación de extremo a extremo. Los artículos dejan de ser PDF dispersos: cada pasada de lectura, cada coincidencia de citas, cada decisión sobre etiquetas y cada revisión de temas se acumula en su biblioteca como evidencia estructurada e inspeccionable.
 
-**Deje los artículos en manos del agente; usted solo toma las decisiones.** Análisis de literatura — la IA extrae automáticamente resúmenes, referencias e informes de citas, generando tres notas estructuradas en cada ejecución; búsqueda e ingreso de literatura — el agente busca en línea, filtra candidatos y los incorpora uno a uno tras su confirmación; normalización de etiquetas — organiza e infiere etiquetas automáticamente según un vocabulario controlado que usted define; lectura profunda — genera documentos HTML de lectura detallada enriquecidos con el conocimiento de su biblioteca; síntesis por temas — en torno a una línea de investigación, organiza la bibliografía fundamental, los trabajos de vanguardia, los argumentos clave y las divergencias metodológicas, produciendo informes de revisión definitivos.
+Usted mantiene el criterio de investigación mientras los agentes se encargan del trabajo pesado. Ejecute **Análisis de literatura** para generar en una sola pasada un resumen estructurado, una tabla de referencias, un análisis de citas y una puntuación del artículo; use **Búsqueda e importación de literatura** para descubrir y filtrar artículos candidatos y añadirlos tras su aprobación; normalice etiquetas y repare los metadatos bibliográficos según las reglas de la biblioteca; abra **Lectura profunda** para obtener vistas interactivas de lectura detallada en HTML; y ejecute **Planificador de temas** más **Síntesis de temas** para convertir los trabajos fundacionales, los métodos competidores y las lagunas abiertas en informes estructurados y diapositivas de presentación.
 
-Detrás de todo esto hay tres subsistemas que trabajan en conjunto: un **motor de flujos de trabajo conectable** (toda la lógica de negocio se publica e instala como paquetes independientes, sin acoplamiento en el complemento), el **Synthesis Workbench** (grafo de citas, base de conocimiento conceptual, mapa temático — que converte los análisis individuales en una capa de conocimiento a largo plazo), y el **Host Bridge** (CLI + MCP para que agentes externos lean y escriban en su biblioteca Zotero, delegando tareas de investigación a canalizaciones automatizadas que se ejecutan en segundo plano).
-
----
+Cuatro subsistemas impulsan el complemento:
 
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
-| **Flujos de trabajo conectables** | **Barra lateral del asistente** | **Synthesis Workbench** | **Host Bridge** |
-| Análisis de artículos, lectura profunda, normalización de etiquetas, síntesis temática — organizados en flujos extensibles | Conéctese a agentes mediante ACP para colaborar en artículos, entradas y bibliotecas | Gestione redes de citas, conceptos, etiquetas y síntesis temática; la capa de conocimiento se consolida con el tiempo | CLI + MCP para que agentes externos lean el contexto de Zotero y escriban los resultados del análisis |
+| **Flujos de trabajo conectables** | **Barra lateral y espacio de trabajo del asistente** | **Banco de trabajo de Synthesis** | **Ecosistema Host Bridge** |
+| Paquetes de flujos de trabajo desacoplados que se instalan de forma independiente del núcleo del complemento y admiten ACP, Skill-Runner, HTTP y pasos locales | Converse con los agentes sobre el contexto en vivo de la biblioteca mediante ACP, supervise las ejecuciones de skills, cambie entre modelos agrupados y apruebe las acciones de escritura | Sidecar nativo basado en Rust para grafos de citas, referencias canónicas, conceptos, etiquetas, informes y diapositivas de temas, además de búsqueda vectorial opcional | CLI `zotero-bridge`, servidor MCP, skills de Library Agent incluidas y perfil Hermes Librarian para la automatización externa |
 
 ---
 
 ## Navegación rápida
 
-| Usted es…                         | Comience aquí                                                  |
-| --------------------------------- | -------------------------------------------------------------- |
-| 🔰 Usuario nuevo, quiere saber qué puede hacer | → [Inicio rápido en 3 pasos](#inicio-rápido-en-3-pasos)       |
-| 📄 Quiere procesar artículos rápidamente (resúmenes, análisis) | → [Flujos de trabajo principales](#flujos-de-trabajo-principales) |
-| 📊 Está haciendo una revisión bibliográfica y necesita conocimiento sistematizado | → [Banco de trabajo de síntesis](#banco-de-trabajo-de-síntesis) |
-| 💬 Quiere dialogar con la IA sobre la literatura | → [Paneles de interacción con IA](#paneles-de-interacción-con-ia) |
-| 💰 Le preocupan los costes de IA y la elección del motor | → [Motores de IA y costes](#motores-de-ia-y-costes) |
-| 🔌 Quiere integración externa para que los agentes lean su biblioteca | → [Host Bridge y servidor MCP](#host-bridge--servidor-mcp) |
-| 🛠 Es desarrollador y quiere ampliar o contribuir | → [Resumen de arquitectura](#resumen-de-arquitectura) · [Documentación para desarrolladores](#documentación-para-desarrolladores) |
-| 📚 Necesita el manual de uso completo | → [Sitio de documentación](https://leike0813.github.io/zotero-agents/) |
+| Quiero... | Empiece aquí |
+| --- | --- |
+| Instalar y ejecutar mi primer flujo de trabajo | → [Inicio rápido en 4 pasos](#inicio-rápido-en-4-pasos) |
+| Procesar artículos (resúmenes, puntuaciones, traducción, lectura profunda) | → [Flujos de trabajo principales](#flujos-de-trabajo-principales) · [Catálogo completo de flujos de trabajo oficiales](#catálogo-completo-de-flujos-de-trabajo-oficiales) |
+| Crear grafos de citas, conceptos, búsqueda vectorial y revisiones de temas | → [Banco de trabajo de Synthesis](#banco-de-trabajo-de-synthesis) |
+| Conversar con agentes sobre mi biblioteca dentro de Zotero | → [Espacio de trabajo del asistente y barra lateral](#espacio-de-trabajo-del-asistente-y-barra-lateral) |
+| Conectar agentes externos (CLI, MCP, Library Agent, Hermes) | → [Host Bridge, MCP y agentes externos](#host-bridge-mcp-y-agentes-externos) |
+| Comparar motores de agentes y costes de tokens | → [Motores de IA y costes](#motores-de-ia-y-costes) |
+| Entender la arquitectura o contribuir | → [Resumen de la arquitectura](#resumen-de-la-arquitectura) · [Documentación para desarrolladores](#documentación-para-desarrolladores) |
+| Leer el manual de usuario completo (9 idiomas) | → [Sitio de documentación](https://leike0813.github.io/zotero-agents/) |
 
 ---
 
-## Instalación y configuración
+## Instalación y requisitos del sistema
 
 ### Requisitos del sistema
 
-- [Zotero 10](https://www.zotero.org/download/), [Zotero 9](https://www.zotero.org/download/) o [Zotero 7](https://www.zotero.org/download/) (versión ≥ 7.0)
-- Si utiliza el backend ACP: debe tener instalada localmente la herramienta CLI del agente correspondiente (también vale la uso de `npx` para instalación automática)
-- Si utiliza el backend Skill-Runner: debe tener desplegada una instancia de [Skill-Runner](https://github.com/leike0813/Skill-Runner)
+- [Zotero 7, 9 o 10](https://www.zotero.org/download/) (`≥ 7.0`)
+- **Backend ACP (recomendado)**: cualquier CLI de agente compatible con ACP instalada localmente, o Node.js/npm para los preajustes lanzados con `npx`
+- **Backend Skill-Runner (opcional)**: una instancia de [Skill-Runner](https://github.com/leike0813/Skill-Runner) en ejecución (se recomienda Docker)
+- **Análisis de PDF con MinerU (opcional)**: un token de API de [MinerU](https://mineru.net) (o un endpoint HTTP compatible autoalojado)
 
-> **Sobre las versiones de Zotero**: Este complemento es compatible con Zotero 7, 9 y 10. En Windows y Linux se prueban las versiones representativas 7.0.32, 9.0.6 y 10.0.1. Para Zotero 10 en macOS, la evidencia actual es una prueba de humo formal del XPI no bloqueante; no implica cobertura de todas las versiones de parche anteriores.
+> **Compatibilidad de versiones de Zotero:** el manifiesto de producción está dirigido a Zotero 7 a 10. Las puertas automatizadas con hosts reales verifican versiones representativas fijadas — **7.0.32**, **9.0.6** y **10.0.1** — en Windows x64 y Linux x64. macOS Intel y Apple Silicon ejecutan pruebas de humo de Zotero 10 con XPI formal como evidencia no bloqueante. Las puertas de versiones representativas verifican esas compilaciones exactas y no todas las versiones de parche históricas.
 
 ### Tipos de backend
 
-| Tipo de backend | Recomendación | Uso | Configuración |
-|-----------------|---------------|-----|---------------|
-| **ACP** | 🥇 Preferido | Conexión directa a CLI de agentes (Codex, OpenCode, Claude Code, Gemini CLI, Qwen Code), sin configuración adicional | Añadir desde presets en el Backend Manager |
-| **Skill-Runner (Docker)** | 🥈 Recomendado | Servicio persistente, independiente del ciclo de Zotero, compatible con uso en red local | Docker compose up, luego introducir la URL en el Backend Manager |
-| **Skill-Runner (despliegue con un clic)** | 🥉 Emergencia | Se inicia y detiene con el complemento; al cerrar Zotero se cancelan todas las tareas | Despliegue con un clic en Preferencias |
+| Tipo de backend | Recomendación | Caso de uso | Configuración |
+| --- | --- | --- | --- |
+| **ACP** | 🥇 Primera opción | Conexión directa a CLIs de agentes locales mediante **38 preajustes integrados** (OpenCode, Codex, Claude Code, Gemini CLI, Hermes, Qwen Code, Copilot, Kilo, Cursor, etc.), con caché gestionada de `npx` y entornos aislados opcionales | Gestor de backends → ACP → **Añadir desde preajuste** |
+| **Skill-Runner (Docker)** | 🥈 Recomendado | Servicio en segundo plano persistente y desacoplado del ciclo de vida de Zotero; permite compartirlo en la LAN | Despliegue con Docker Compose y añada la URL base en el Gestor de backends |
+| **Skill-Runner (local en un clic)** | 🥉 Alternativa | Se inicia y detiene con Zotero; al cerrar Zotero se terminan los trabajos en curso | Despliegue en un clic desde la Configuración |
 
-> Además, el complemento incluye dos tipos de backend adicionales: **Generic HTTP** (para llamar a cualquier API HTTP, como servicios MinerU) y **Pass-Through** (para operaciones puramente locales, como exportar e importar notas), que se utilizan automáticamente en flujos de trabajo específicos y no requieren atención adicional.
+> Hay dos tipos de backend integrados adicionales que requieren una configuración mínima o nula: **HTTP genérico** (usado por los flujos de trabajo de API HTTP como **MinerU**, con un preajuste integrado `MinerU Official`) y **Pass-Through** (operaciones puramente locales como la exportación e importación de notas, la transferencia de paquetes y la auditoría de etiquetas).
 
 ---
 
-## Inicio rápido en 3 pasos
+## Inicio rápido en 4 pasos
 
 ### 1️⃣ Instalar el complemento
 
-Descargue el archivo `.xpi` desde [Releases](https://github.com/leike0813/zotero-agents/releases) → Zotero `Herramientas` → `Complementos` → ⚙️ → `Instalar complemento desde archivo…` → Reinicie Zotero.
+Descargue el archivo `.xpi` desde [Releases](https://github.com/leike0813/zotero-agents/releases) → Zotero `Herramientas` → `Complementos` → ⚙️ → `Instalar complemento desde archivo…` → reinicie Zotero.
 
-### 2️⃣ Configurar el backend de IA
+### 2️⃣ Instalar los paquetes oficiales de flujos de trabajo
 
-> 🥇 **ACP es la opción preferida** — Si dispone de herramientas de agente compatibles con ACP como Codex / OpenCode / Claude Code instaladas localmente, puede usarlas directamente sin configuración.
+El complemento se distribuye como un núcleo de ejecución sin lógica de negocio predefinida. Instale el paquete oficial de flujos de trabajo justo después de la configuración:
 
-**Opción A — Conexión directa a agente ACP (recomendada)**
+- Haga clic derecho en cualquier elemento de Zotero → `Zotero Agents` → **Instalar paquete oficial de flujos de trabajo**
+- También puede instalarlo o actualizarlo en cualquier momento desde `Zotero → Configuración → Zotero Agents`
 
-`Herramientas` → `Backend Manager` → Pestaña ACP → Seleccione su herramienta de agente desde **Add from Preset** → Guardar. No es necesario introducir ningún parámetro.
+Los paquetes oficiales se distribuyen de forma independiente por tres canales de publicación (`stable` / `beta` / `dev`), y el complemento busca actualizaciones de paquetes automáticamente al iniciarse.
 
-**Opción B — Despliegue de Skill-Runner con Docker (para uso persistente en segundo plano)**
+### 3️⃣ Configurar un backend
 
-[Despliegue Skill-Runner con Docker](https://leike0813.github.io/zotero-agents/backends/skill-runner#推荐docker-常驻部署) en su equipo y, a continuación, añada la instancia de SkillRunner en el Backend Manager e introduzca la URL base.
+**Opción A — Conectar un agente ACP (recomendado)**
 
-> Nota: El despliegue local con un clic solo es adecuado para usuarios que no saben instalar agentes ni Docker. Al cerrar Zotero se cancelan todas las tareas.
+Abra `Herramientas` → `Gestor de backends` → pestaña **ACP** → **Añadir desde preajuste** → elija su agente (por ejemplo OpenCode, Codex, Claude Code, Gemini CLI o Kilo Code) → active `Use npx` o `Isolated environment` si lo desea → **Guardar**.
 
-### 3️⃣ Ejecutar con clic derecho
+**Opción B — Configurar MinerU para PDF → Markdown (opcional, recomendado)**
 
-En la lista de literatura de Zotero, haga **clic derecho sobre un artículo** y seleccione `Zotero Agents` → `Análisis de literatura`. En unos minutos, verá en el panel de notas el resumen generado por IA, la lista de referencias y el análisis de citas.
+Regístrese en [mineru.net](https://mineru.net) para obtener un token de API → `Herramientas` → `Gestor de backends` → pestaña **HTTP genérico** → **Añadir perfil Generic HTTP desde preajuste** → seleccione `MinerU Official` → pegue su token → **Guardar**.
 
-> Para instrucciones detalladas de configuración y uso, consulte el [sitio de documentación](https://leike0813.github.io/zotero-agents/).
+**Opción C — Skill-Runner con Docker (para ejecución persistente en segundo plano)**
+
+Siga la [guía de despliegue persistente con Docker](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment) y añada la URL base de la instancia en la pestaña **SkillRunner** del Gestor de backends.
+
+### 4️⃣ Clic derecho y ejecutar
+
+Haga clic derecho en un artículo (o en su adjunto Markdown) → `Zotero Agents` → **Análisis de literatura**. Cuando termina la ejecución, aparecen cuatro notas estructuradas bajo el elemento: **Resumen**, **Referencias**, **Análisis de citas** y **Puntuación de literatura**.
+
+> Recorrido completo de incorporación: [Guía de inicio](https://leike0813.github.io/zotero-agents/getting-started).
 
 ---
 
 ## Flujos de trabajo principales
 
-Funciones de uso diario, accesibles con clic derecho sobre un artículo.
+Flujos de trabajo cotidianos que se lanzan desde el menú contextual de Zotero o desde el Dashboard:
 
-| Función | Descripción | Activación |
-|---------|-------------|------------|
-| 📊 **Análisis de literatura** | La IA genera automáticamente el resumen del artículo, extrae las referencias y produce un informe de análisis de citas. Puede ejecutar en cascada la normalización de etiquetas | Clic derecho en el artículo → `Análisis de literatura` |
-| 💬 **Interpretación interactiva de literatura** | Diálogo en varias rondas para comprender a fondo el artículo. Las respuestas de la IA pasan por una verificación; las respuestas dudosas se señalan explícitamente, sin preocuparse por las alucinaciones. El registro de la conversación puede convertirse en notas de estudio | Clic derecho en el artículo → `Interpretación de literatura` |
-| 📖 **Lectura profunda** | Genera una vista de lectura estructurada, con soporte para traducción por segmentos y explicación de conceptos | Clic derecho en el artículo → `Lectura profunda` |
-| 🌱 **Inicialización del vocabulario de etiquetas** | Cree interactivamente con la IA un vocabulario controlado de etiquetas para su campo de investigación. Se recomienda inicializar antes de empezar el análisis de literatura | Dashboard → `Tag Bootstrapper` |
-| 🏷️ **Normalización de etiquetas** | Organiza automáticamente las etiquetas según un vocabulario controlado; la IA infiere etiquetas nuevas y las envía a revisión | Clic derecho en la entrada → `Normalización de etiquetas` |
-| 🔎 **Búsqueda e ingreso de literatura** | Permita que el agente le ayude a ampliar rápidamente su biblioteca: buscar, filtrar e incorporar directamente tras la confirmación | Dashboard → `Búsqueda e ingreso de literatura` |
-| 📋 **Análisis de PDF** | Convierte PDF a Markdown (llamando al servicio MinerU) | Clic derecho en el PDF → `MinerU` |
-| 📤 **Exportación/importación de notas** | Exporte en lotes resúmenes y notas como Markdown, o importe notas externas | Clic derecho en las entradas seleccionadas → Exportar/Importar |
+| Flujo de trabajo | Qué hace | Activación |
+| --- | --- | --- |
+| **Análisis de literatura** ⭐ | Genera las notas **Resumen**, **Referencias**, **Análisis de citas** y **Puntuación de literatura**; puede encadenar con el Regulador de etiquetas | Clic derecho en el artículo / `.md` → `Análisis de literatura` |
+| **Explicador de literatura** | Preguntas y respuestas multiturno sobre un artículo, respaldadas por evidencia de origen, citas en línea e indicadores explícitos de incertidumbre; guarda notas de estudio cuando se le pide | Clic derecho en el artículo → `Explicador de literatura` |
+| **Lectura profunda de literatura** | Genera un documento HTML interactivo e independiente de lectura detallada con análisis por secciones, conceptos, citas y enriquecimiento opcional de la biblioteca | Clic derecho en el artículo → `Lectura profunda` |
+| **Traducción de literatura** | Traduce artículos académicos con control de glosario y puertas de calidad, preservando la estructura | Clic derecho en el artículo → `Traducción de literatura` |
+| **Curar metadatos de literatura** | Audita y repara los metadatos bibliográficos usando identificadores y evidencia de búsqueda académica | Clic derecho en el elemento → `Curar metadatos de literatura` |
+| **Búsqueda e importación de literatura** | Busca en fuentes académicas, filtra los candidatos con su revisión e importa en Zotero los artículos aprobados | Dashboard → `Búsqueda e importación de literatura` |
+| **Inicializador / Regulador / Auditor de etiquetas** | Crea un vocabulario controlado de etiquetas, infiere y normaliza las etiquetas de cada elemento y audita el cumplimiento en toda la biblioteca | Dashboard / clic derecho en el elemento |
+| **Planificador de temas y síntesis de temas** | Planifica incrementalmente los temas de la biblioteca, ejecuta la secuencia de síntesis de 3 pasos (Preparar → Análisis central → Finalizar) y actualiza los temas cuando cambian los artículos | Dashboard → `Planificador de temas` / `Crear síntesis de tema` o `Actualizar síntesis de tema` |
+| **Enmarcado de literatura del manuscrito y paquete de investigación** | Genera borradores LaTeX de introducción y trabajos relacionados o exporta un paquete de investigación portátil con informes, fuentes y evidencia | Dashboard → `Enmarcado de literatura del manuscrito` / `Exportar paquete de investigación` |
+| **Análisis de PDF con MinerU** | Convierte los adjuntos PDF en Markdown estructurado e imágenes extraídas | Clic derecho en el PDF → `MinerU` |
+| **Transferencia de notas y paquetes bibliográficos** | Exporta e importa notas Markdown editables o traslada elementos principales completos, adjuntos, notas y cargas útiles entre instancias de Zotero mediante ZIP | Clic derecho en los elementos / menú de flujos de trabajo |
 
-> **💡 Sobre las notas resultantes**: Los productos del análisis de literatura (resumen, referencias, análisis de citas) se añaden como adjuntos de nota a la entrada principal. El contenido que se muestra en las notas se **renderiza** a partir de los datos del backend; modificar directamente el contenido de la nota no altera los datos del backend. Para editar, utilice «Exportar notas» para exportar → modificar → y luego «Importar notas» para volver a importar.
+> **Sobre las notas generadas:** las notas de Análisis de literatura se generan a partir de cargas útiles estructuradas almacenadas junto al elemento. Editar directamente el HTML de la nota no actualiza la carga útil subyacente: use **Exportar notas** → editar el Markdown → **Importar notas** para mantener ambos sincronizados.
 
 <p align="center">
 <table>
 <tr>
-<td width="33%" align="center"><img src="assets/literature-analysis_digest.png" alt="Nota de resumen" width="100%" /><br/><sub>Digest — Resumen del artículo</sub></td>
-<td width="33%" align="center"><img src="assets/literature-analysis_references.png" alt="Nota de referencias" width="100%" /><br/><sub>References — Referencias</sub></td>
-<td width="33%" align="center"><img src="assets/literature-analysis_citation-analysis.png" alt="Nota de análisis de citas" width="100%" /><br/><sub>Citation Analysis — Análisis de citas</sub></td>
+<td width="33%" align="center"><img src="assets/literature-analysis_digest.png" alt="Nota de resumen" width="100%" /><br/><sub>Resumen — Sinopsis del artículo</sub></td>
+<td width="33%" align="center"><img src="assets/literature-analysis_references.png" alt="Nota de referencias" width="100%" /><br/><sub>Referencias — Bibliografía</sub></td>
+<td width="33%" align="center"><img src="assets/literature-analysis_citation-analysis.png" alt="Nota de análisis de citas" width="100%" /><br/><sub>Análisis de citas — Perspectivas de citación</sub></td>
 </tr>
 </table>
 </p>
 
 ---
 
-## Flujos de trabajo recomendados
+## Flujo de investigación recomendado
 
-Desde cero hasta la redacción de una revisión bibliográfica, se recomienda avanzar en el siguiente orden:
+Para pasar de PDF sin procesar a una revisión estructurada, ejecute los pasos en orden:
 
-### 📋 Paso 1: Crear un vocabulario de etiquetas
+### 1. Definir el vocabulario controlado
 
-Antes de comenzar el análisis de literatura, se recomienda utilizar primero el **Tag Bootstrapper** para inicializar un vocabulario controlado de etiquetas para su campo de investigación. Así, los análisis posteriores podrán organizar automáticamente las etiquetas de cada artículo.
+Comience con el **Inicializador de etiquetas** para que las siguientes ejecuciones de análisis asignen los artículos a una taxonomía coherente:
 
+```text
+Dashboard → Inicializador de etiquetas → Defina interactivamente con el agente el vocabulario de etiquetas de su dominio
 ```
-Dashboard → Tag Bootstrapper → Defina interactivamente con la IA su sistema de etiquetas para el campo de investigación
-```
 
-### 📥 Paso 2: Ingreso y análisis
+### 2. Importar, limpiar y analizar artículos
 
-**El Análisis de literatura es el núcleo de la gestión agéntica de literatura** — Debería ejecutarse para toda la literatura incorporada.
+**Análisis de literatura** crea los artefactos estructurados que alimentan todas las funciones de síntesis posteriores:
 
-```
-Obtener el PDF del artículo
-  → Clic derecho en el PDF → MinerU (convierte a Markdown, mejor resultado)
+```text
+Añadir PDF (o descubrir en lote mediante Búsqueda e importación de literatura)
+  → Clic derecho en los elementos → Curar metadatos de literatura (limpieza opcional de metadatos)
+  → Clic derecho en el PDF → MinerU (PDF → Markdown para obtener la mejor calidad de extracción)
   → Clic derecho en el artículo → Análisis de literatura
-     └── La IA genera automáticamente resumen + referencias + análisis de citas
-     └── También ejecuta la normalización de etiquetas (activada por defecto, se recomienda mantener)
+     ├── Resumen + Referencias + Análisis de citas + Puntuación de literatura
+     └── El Regulador de etiquetas se ejecuta automáticamente cuando está activado
 ```
 
-> **💡 Ampliar la biblioteca de literatura**: ¿Necesita incorporar rápidamente una gran cantidad de literatura relacionada? Use **Búsqueda e ingreso de literatura** para que el agente busque, filtre e incorpore en lote por usted.
+### 3. Resolver citas y construir el grafo de citas
 
-### 🔗 Paso 3: Deduplicación de citas y grafo
+Una vez analizado un lote de artículos:
 
-Cuando la biblioteca tenga un tamaño considerable y todos los artículos hayan pasado por el Análisis:
-
-```
-Abrir Synthesis Workbench → Página Index
-  → Ejecutar Advance Matching (algoritmo avanzado de coincidencia para deduplicar citas)
-  → Ir a la página Review para gestionar las aprobaciones (las coincidencias inciertas requieren confirmación manual)
-  → ⚠️ ¡No olvide «Aplicar» las decisiones pendientes!
-  → Abrir la página Graph → Verá un grafo de citas completo y preciso ✨
+```text
+Banco de trabajo de Synthesis → Índice
+  → Actualizar el sidecar de referencias y ejecutar la coincidencia avanzada (deduplicación de citas)
+  → Abrir Revisión para aprobar o rechazar las coincidencias inciertas y, después, aplicar las decisiones
+  → Abrir Grafo para inspeccionar la red de citas, PageRank y las puntuaciones de frontera
 ```
 
-> Las relaciones de grafo precisas ayudan a calcular la importancia de cada artículo (PageRank, puntuación frontier, etc.), lo que afecta directamente a la calidad de la síntesis temática posterior.
+### 4. Planificar y sintetizar temas
 
-### 📊 Paso 4: Crear síntesis temática
+Organice el corpus analizado en temas y genere informes de síntesis en profundidad:
 
-Cuando considere que tiene literatura suficiente y todo ha pasado por Análisis y Advance Matching:
-
-```
-Dashboard → Create Topic Synthesis → Introduzca la semilla del tema
-  → El agente ejecuta automáticamente la canalización de 3 pasos (preparación → mejora central → versión final)
-  → Abrir Synthesis Workbench → Página Topics
-  → Explore la guía temática profesional, detallada y elegante ✨
+```text
+Dashboard → Planificador de temas (opcional: agrupar la biblioteca en temas planificados y relaciones del grafo de temas)
+  → Dashboard → Crear síntesis de tema (o Actualizar síntesis de tema cuando lleguen nuevos artículos)
+  → El agente ejecuta Preparar → Análisis central → Finalizar
+  → Abrir Banco de trabajo de Synthesis → Temas → Lector / Diapositivas del tema
 ```
 
 <p align="center">
-  <img src="assets/topic-synthesis_overview.png" alt="Síntesis temática — Página de resumen" width="640" />
+  <img src="assets/topic-synthesis_overview.png" alt="Síntesis de tema — Página de resumen" width="640" />
 </p>
 
-### ✍️ Paso 5: Generar revisión bibliográfica
+### 5. Redactar o empaquetar los resultados de investigación
 
-Cuando tenga una idea de investigación y desee conocer y resumir los avances del campo:
-
-```
-Recopilar e incorporar literatura → Ejecutar análisis de literatura → Crear algunos temas
-  → Dashboard → Manuscript Literature Framing
-  → Dialogar con el agente para definir el enfoque y el estilo de redacción
-  → Generar borradores LaTeX de Introduction + Related Work
-  → Descargar los productos desde el área de productos del Dashboard
-  → Incorporar directamente al documento LaTeX o exportar para procesamiento adicional
+```text
+Seleccionar los artículos analizados y los temas
+  → Dashboard → Enmarcado de literatura del manuscrito → Generar borradores LaTeX de introducción y trabajos relacionados
+  → O ejecutar Exportar paquete de investigación → Exportar un paquete autocontenido con informes, metadatos y evidencia de origen
 ```
 
-### 💡 Más escenarios
+### Más escenarios
 
 <details>
-<summary><b>¿Tiene preguntas sobre un artículo? Interpretación interactiva de literatura</b></summary>
+<summary><b>Preguntas en profundidad sobre un artículo — Explicador de literatura</b></summary>
 
-Clic derecho en el artículo → `Interpretación de literatura` → Dialogue con la IA en el Dashboard. No se preocupe por las alucinaciones — las respuestas de la IA deben pasar por una **verificación**; las respuestas dudosas se señalan explícitamente. Al finalizar la conversación, puede generar notas de estudio a partir del registro de preguntas y respuestas, guardadas como adjunto de nota.
+Haga clic derecho en un artículo → `Explicador de literatura`. La barra lateral abre una sesión interactiva cuyas respuestas se fundamentan en evidencia de origen con indicadores explícitos de incertidumbre. Cuando termine, pida al agente que guarde la sesión como nota de estudio.
 
 </details>
 
 <details>
-<summary><b>Diálogo libre con la IA usando la literatura como contexto</b></summary>
+<summary><b>Chat libre con el contexto de la biblioteca en vivo — Chat ACP</b></summary>
 
-Seleccione un artículo → Abra ACP Chat en la barra lateral → Seleccione el backend → Dialogue libremente sobre el contenido del artículo. El Host Bridge proporciona automáticamente el contexto de la literatura, con soporte para cambiar de modelo y de modo.
-
-</details>
-
-<details>
-<summary><b>Rastreo de citas y análisis del grafo</b></summary>
-
-Abra Synthesis Workbench → Página Graph → Busque artículos clave → Cambie al diseño Radial para desplegar el grafo centrado en ese artículo → Examine las relaciones de citación, PageRank y las métricas de puntuación frontier.
+Seleccione uno o varios elementos → abra la pestaña **Chat ACP** de la barra lateral → elija cualquier backend ACP y modelo configurados → formule preguntas sobre los elementos seleccionados o sobre el conjunto de la biblioteca. Host Bridge proporciona automáticamente el contexto estructurado.
 
 </details>
 
 <details>
-<summary><b>Normas de etiquetado del equipo</b></summary>
+<summary><b>Búsqueda semántica e híbrida en artículos y temas — Búsqueda vectorial</b></summary>
 
-El Tag Bootstrapper inicializa el vocabulario → Seleccione un grupo de artículos → Normalización de etiquetas → Las etiquetas sugeridas por la IA se añaden al vocabulario tras la revisión en modo Staged → El vocabulario se sincroniza con los miembros del equipo vía WebDAV.
+Configure un proveedor de embeddings en `Configuración → Zotero Agents` (6 protocolos, 13 preajustes, incluidos servicios compatibles con OpenAI y modelos Qwen3 locales) → abra `Banco de trabajo de Synthesis → Búsqueda vectorial` → cree el índice vectorial y busque artículos o secciones de temas de forma semántica.
+
+</details>
+
+<details>
+<summary><b>Curar colecciones y auditar el cumplimiento de etiquetas</b></summary>
+
+Use **Recolector de colección** para vincular los artículos de la biblioteca con el alcance semántico de una colección mediante revisión humana, y ejecute **Auditor de etiquetas** en cualquier momento para inspeccionar el cumplimiento del vocabulario en toda la biblioteca sin modificar los metadatos.
 
 </details>
 
 ---
 
-## Banco de trabajo de síntesis
+## Catálogo completo de flujos de trabajo oficiales
 
-Transforme artículos dispersos en una **red de conocimiento explorable**. Esta es la diferencia fundamental entre este complemento y otras herramientas de IA para Zotero.
+<details>
+<summary>Desplegar los 21 flujos de trabajo oficiales + Sonda de depuración</summary>
 
-> Los flujos de trabajo principales le ayudan a **leer** artículos; el banco de trabajo de síntesis le ayuda a **organizar** el conocimiento.
+Todos los flujos de trabajo que usan el contrato de Skill-Runner se ejecutan en **backends ACP o Skill-Runner**: elija el backend, el modelo y el modo en la configuración de ejecución del flujo de trabajo antes de enviarlo.
 
-El banco de trabajo es una pestaña de espacio de trabajo completa en Zotero, que contiene 8 superficies:
+### Procesamiento de literatura
+
+| Flujo de trabajo | Backend | Descripción |
+| --- | --- | --- |
+| **Análisis de literatura** ⭐ | `ACP / Skill-Runner` | Genera notas de Resumen, Referencias, Análisis de citas y Puntuación de literatura; opcionalmente encadena con el Regulador de etiquetas |
+| **Explicador de literatura** | `ACP / Skill-Runner` | Preguntas y respuestas multiturno con estado, verificación de evidencia y generación de notas de estudio |
+| **Lectura profunda de literatura** | `ACP / Skill-Runner` | Genera un documento HTML interactivo e independiente de lectura detallada con conceptos, citas y enriquecimiento opcional de la biblioteca |
+| **Traducción de literatura** | `ACP / Skill-Runner` | Traduce literatura académica con gestión de glosarios y preservación de la estructura |
+| **Curar metadatos de literatura** | `ACP / Skill-Runner` | Audita y repara los metadatos bibliográficos usando identificadores y evidencia de búsqueda académica |
+| **Búsqueda e importación de literatura** | `ACP / Skill-Runner` | Busca en fuentes académicas, revisa candidatos, investiga los artículos aprobados y los importa en Zotero |
+| **MinerU** | `HTTP genérico` | Convierte los adjuntos PDF en Markdown estructurado y artefactos de imagen |
+
+### Síntesis y redacción
+
+| Flujo de trabajo | Backend | Descripción |
+| --- | --- | --- |
+| **Planificador de temas** | `ACP / Skill-Runner` | Organiza incrementalmente la literatura de la biblioteca en temas planificados y relaciones del grafo de temas |
+| **Crear síntesis de tema** | `ACP / Skill-Runner` | Secuencia de 3 pasos (Preparar → Análisis central → Finalizar) que crea una síntesis de tema estructurada |
+| **Actualizar síntesis de tema** | `ACP / Skill-Runner` | Actualiza incrementalmente una síntesis de tema existente a partir del alcance actual y los cambios de la biblioteca |
+| **Enmarcado de literatura del manuscrito** | `ACP / Skill-Runner` | Genera interactivamente borradores LaTeX de introducción y trabajos relacionados a partir de los temas y la evidencia seleccionados |
+| **Exportar paquete de investigación** | `ACP / Skill-Runner` | Ensambla un paquete de investigación portátil con informes de temas, metadatos, fuentes principales y cargas útiles de análisis |
+
+### Curación y utilidades
+
+| Flujo de trabajo | Backend | Descripción |
+| --- | --- | --- |
+| **Inicializador de etiquetas** | `ACP / Skill-Runner` | Crea interactivamente un vocabulario controlado de etiquetas a partir de la evidencia de la biblioteca |
+| **Regulador de etiquetas** | `ACP / Skill-Runner` | Normaliza las etiquetas existentes según el vocabulario controlado y propone nuevas etiquetas para su revisión |
+| **Auditor de etiquetas** | `Pass-Through` | Audita las etiquetas de la biblioteca frente al vocabulario controlado sin modificar los metadatos |
+| **Recolector de colección** | `ACP / Skill-Runner` | Encuentra artículos de la biblioteca que coinciden con el significado de una colección y añade a ella las coincidencias aprobadas |
+| **Agregar imagen representativa al resumen** | `Pass-Through` | Elige una imagen de la literatura analizada y la adjunta como figura representativa del resumen |
+| **Exportar notas** | `Pass-Through` | Exporta las notas de análisis generadas en Zotero a archivos Markdown externos editables |
+| **Importar notas** | `Pass-Through` | Importa archivos de análisis externos editados y actualiza sus notas generadas en Zotero |
+| **Exportar paquete bibliográfico** | `Pass-Through` | Exporta los elementos principales, colecciones o bibliotecas seleccionados, junto con sus grafos de elementos secundarios y sus cargas útiles, en un único ZIP portátil |
+| **Importar paquete bibliográfico** | `Pass-Through` | Valida un ZIP de paquete bibliográfico y reconcilia sus elementos, adjuntos y notas en la biblioteca de destino |
+
+### Diagnóstico
+
+| Flujo de trabajo | Backend | Descripción |
+| --- | --- | --- |
+| **Sonda de depuración** | Múltiples | Conjunto de sondas de diagnóstico que verifican los traspasos de secuencia, los contratos de aplicación, las opciones interactivas, la cola del host y la conectividad con Host Bridge |
+
+</details>
+
+---
+
+## Banco de trabajo de Synthesis
+
+Los flujos de trabajo principales le ayudan a analizar artículos individuales; el **Banco de trabajo de Synthesis** organiza esos resultados en una capa de conocimiento persistente y consultable.
+
+En segundo plano, Synthesis se ejecuta sobre un **sidecar nativo de Rust** incluido directamente en el XPI universal para siete plataformas. Las operaciones pesadas —escaneos de referencias, reconstrucciones de grafos, indexación vectorial y sincronización WebDAV— se ejecutan fuera del hilo de interfaz de Zotero como **Operaciones de mantenimiento públicas** duraderas, con controles explícitos de progreso, cancelación, reintento y recuperación. Tras un reinicio, el trabajo pendiente espera una continuación explícita en lugar de repetir a ciegas los efectos secundarios externos.
+
+El banco de trabajo se abre como una pestaña de espacio de trabajo completa con **8 superficies de navegación** más el **Lector de temas**:
 
 | Superficie | Función |
-|------------|---------|
-| **Home** | Panel de resumen de la biblioteca: tarjetas de información, panel de estado de sincronización, resumen de elementos a revisar, acceso rápido a temas populares |
-| **Topics** | Gestión de temas (crear/actualizar/explorar), con tres vistas: grafo, cuadrícula y lista |
-| **Index** | Índice de referencias canónicas: registro de artículos + vinculación de citas + fusión/deduplicación/redirección |
-| **Review** | Centro de revisión: aprobación de coincidencias de citas, aprobación de conceptos, aprobación de relaciones temáticas (aceptar/rechazar/operaciones en lote) |
-| **Graph** | Visualización del grafo de citas (diseños force-directed/radial/componentes), con filtrado por tema y análisis de métricas |
-| **Tags** | Gestión de vocabularios controlados de etiquetas + aprobación de sugerencias de etiquetas de la IA (Promote/Discard) |
-| **Concepts** | Base de conocimiento conceptual: estructura de cuatro niveles (concepto/sentido/alias/relaciones), aplicable sobre mapas temáticos y el lector |
-| **Reader** | Lector profundo de temas: Overview / Taxonomy / Claims / Compare / Future Directions / Coverage / References / Report |
+| --- | --- |
+| **Inicio** | Vista general de la biblioteca: tarjetas de perspectivas, estado de sincronización y mantenimiento, resumen de revisión y temas activos |
+| **Temas** | Gestión de temas (crear / actualizar / explorar / buscar) en vistas de grafo, cuadrícula y lista |
+| **Conceptos** | Base de conocimiento de conceptos en cuatro capas (concepto / sentido / alias / relación), superponible en los grafos de temas y en el lector |
+| **Grafo** | Visualización del grafo de citas (diseños dirigido por fuerzas / radial / por componentes) con filtrado por tema, métricas de centralidad y frontera, y exportación HTML independiente |
+| **Índice** | Índice de referencias canónicas: registro de artículos, vinculaciones de citas, búsqueda global y operaciones de fusión, deduplicación y redirección |
+| **Búsqueda vectorial** | Recuperación semántica e híbrida opcional en artículos y secciones de temas, respaldada por conexiones de embeddings configurables (6 protocolos, 13 preajustes, incluidos modelos Qwen3 locales) |
+| **Etiquetas** | Gestión del vocabulario controlado de etiquetas y aprobación de propuestas de etiquetas de IA (Promocionar / Descartar) |
+| **Revisión** | Cola de revisión unificada para coincidencias de citas, propuestas de conceptos y relaciones del grafo de temas (aceptar / rechazar / aplicar en lote) |
 
-El banco de trabajo incluye **sincronización WebDAV**, que permite sincronizar datos estructurados como vocabularios de etiquetas, síntesis temáticas y bases de conocimiento conceptuales mediante el protocolo WebDAV, para una sincronización y copia de seguridad ligera entre dispositivos.
+Al abrir cualquier tema se entra en el **Lector de temas**, que ofrece 8 secciones estructuradas (*Resumen*, *Taxonomía*, *Afirmaciones*, *Comparar*, *Direcciones futuras*, *Cobertura*, *Referencias*, *Informe*), un modo de presentación **Diapositivas del tema** y **exportaciones HTML y de diapositivas independientes** para compartir el contenido fuera de Zotero.
+
+El banco de trabajo también incluye la **sincronización WebDAV de paquetes duraderos**, que intercambia recursos estructurados deterministas (vocabularios de etiquetas, síntesis de temas, bases de conocimiento de conceptos y vinculaciones aprobadas) entre dispositivos sin replicar la base de datos SQLite activa.
 
 <table>
 <tr>
-<td width="50%"><img src="assets/home.png" alt="Página de inicio del Synthesis Workbench" width="100%" /></td>
+<td width="50%"><img src="assets/home.png" alt="Inicio del Banco de trabajo de Synthesis" width="100%" /></td>
 <td width="50%"><img src="assets/citation-graph.png" alt="Grafo de citas" width="100%" /></td>
 </tr>
 </table>
 
 ---
 
-## Paneles de interacción con IA
+## Espacio de trabajo del asistente y barra lateral
 
-La v0.5.0 incorpora una barra lateral completa de interacción con IA, con tres modos de interacción:
+Colabore con los agentes sin salir de Zotero mediante tres modos de interacción unificados, con un **selector de modelos agrupado y con búsqueda que admite favoritos por backend**, **modo de ejecución silenciosa**, encabezados de estado plegables y aprobaciones estructuradas de permisos de escritura:
 
 <table>
 <tr>
-<td width="33%" align="center"><img src="assets/acp-chat.png" alt="ACP Chat" width="100%" /><br/><sub>💬 ACP Chat — Diálogo continuo con la biblioteca como contexto</sub></td>
-<td width="33%" align="center"><img src="assets/acp-skills.png" alt="ACP Skills" width="100%" /><br/><sub>⚙️ ACP Skills — Conexión a agentes locales mediante el protocolo ACP para ejecutar flujos de trabajo</sub></td>
-<td width="33%" align="center"><img src="assets/skillrunner-tab.png" alt="SkillRunner" width="100%" /><br/><sub>🔧 SkillRunner — Comunicación con el backend del servicio Skill-Runner alojado</sub></td>
+<td width="33%" align="center"><img src="assets/acp-chat.png" alt="Chat ACP" width="100%" /><br/><sub>💬 Chat ACP — Conversación persistente con el contexto de la biblioteca en vivo</sub></td>
+<td width="33%" align="center"><img src="assets/acp-skills.png" alt="Skills ACP" width="100%" /><br/><sub>⚙️ Skills ACP — Ejecuciones de flujos de trabajo de agentes locales de extremo a extremo con transcripciones y aprobaciones</sub></td>
+<td width="33%" align="center"><img src="assets/skillrunner-tab.png" alt="SkillRunner" width="100%" /><br/><sub>🔧 SkillRunner — Supervise e interactúe con las ejecuciones alojadas de Skill-Runner</sub></td>
 </tr>
 </table>
 
 ---
 
-## Host Bridge & Servidor MCP
+## Host Bridge, MCP y agentes externos
 
-Al iniciar Zotero, el complemento ejecuta automáticamente un servicio Host Bridge local. Las herramientas externas de IA (Codex, OpenCode, etc.) pueden **acceder directamente a su biblioteca Zotero** — leer artículos, buscar entradas, gestionar etiquetas e incluso ejecutar flujos de trabajo.
+Cuando Zotero se inicia, el complemento aloja un servicio local **Host Bridge** para que los agentes externos (Codex, OpenCode, Claude Code, Hermes, scripts personalizados o ejecutores de automatización) puedan leer su biblioteca, consultar los índices de Synthesis y lanzar flujos de trabajo de forma segura.
 
 | Capacidad | Descripción |
-|-----------|-------------|
-| 🔌 **Acceso a la biblioteca** | Los agentes externos leen directamente entradas, notas, adjuntos, etiquetas y colecciones de Zotero |
-| ⚡ **Ejecución de flujos de trabajo** | Ejecute flujos de trabajo de IA de forma remota a través de la API del Bridge |
-| 📊 **Consultas de Synthesis** | Consulte el grafo de citas, temas, base de conocimiento conceptual e índice de referencias |
-| 🖥 **Herramientas MCP** | Servidor MCP integrado que proporciona herramientas estructuradas de operaciones Zotero para agentes ACP |
-| 🔒 **Seguridad** | Autenticación por token + aprobación de operaciones de escritura; los datos no salen del equipo local |
+| --- | --- |
+| **Acceso a la biblioteca y al texto completo** | Lectura de elementos, notas, adjuntos, etiquetas y colecciones, búsqueda léxica y adquisición autorizada de texto completo |
+| **Control de flujos de trabajo y colas** | Descubrir, validar, lanzar y supervisar flujos de trabajo de Zotero mediante la cola nativa del host |
+| **Consultas de Synthesis** | Consultar grafos de citas, referencias canónicas, conceptos, temas, etiquetas y evidencia léxica y semántica |
+| **Servidor MCP** | Servidor MCP integrado que replica **100 capacidades públicas** como herramientas estructuradas para clientes ACP y MCP |
+| **CLI nativa (`zotero-bridge`)** | **146 subcomandos** distribuidos como binarios Rust precompilados para 7 plataformas (`win32-x64`, `darwin-x64`, `darwin-arm64`, `linux-x86`, `linux-x64`, `linux-arm`, `linux-arm64`) |
+| **Seguridad local** | Autenticación por token + aprobación de escritura en Zotero + identificadores con ámbito; su biblioteca permanece local |
 
 ```mermaid
 graph TD
-    Agent([Agente externo <br/> Claude Code / Codex / CLI / Servicio externo]) <-->|"zotero-bridge CLI / HTTP (Auth + Token)"| HB[Host Bridge <br/> localhost:port]
-    
+    Agent([Agentes externos <br/> Codex / Claude Code / OpenCode / Hermes / CLI]) <-->|"CLI zotero-bridge / HTTP / MCP (token + aprobación)"| HB[Host Bridge <br/> localhost:port]
+
     subgraph Zotero [Proceso host de Zotero]
-        HB --> API[API de biblioteca <br/> items / notes / attachments / tags]
-        HB --> Synth[API de Synthesis <br/> citation graph / concepts / topics]
-        HB --> MCP[Protocolo MCP <br/> 40+ herramientas MCP]
+        HB --> API[API de biblioteca y cola <br/> elementos / notas / adjuntos / flujos de trabajo]
+        HB --> Synth[Sidecar nativo de Synthesis <br/> grafo / referencias / conceptos / temas / búsqueda]
+        HB --> MCP[Servidor MCP <br/> 100 capacidades públicas replicadas]
     end
 
     style Agent fill:#f9f,stroke:#333,stroke-width:2px
@@ -334,42 +393,47 @@ graph TD
     style Zotero fill:#f5f5f5,stroke:#999,stroke-width:1px,stroke-dasharray: 5 5
 ```
 
-La CLI del Host Bridge (`zotero-bridge`) ofrece más de 20 subcomandos, compatibles con Windows / macOS / Linux (incluido ARM).
+### Superficies de tres capas para agentes
+
+Host Bridge publica una arquitectura de skills por capas para que los agentes externos se integren en el nivel exacto de autonomía que usted desee:
+
+| Capa | Superficie | Rol |
+| --- | --- | --- |
+| **Mínima** | [`zotero-bridge-cli`](https://leike0813.github.io/zotero-agents/backends/host-bridge) | CLI nativa `zotero-bridge` + contratos de comandos legibles por máquina sin conexión (`surface describe` / `surface search`) |
+| **Genérica** | [`zotero-library-agent`](https://leike0813.github.io/zotero-agents/backends/zotero-library-agent) | Seis skills de tareas incluidas en el XPI (coordinador `library-agent` + `query`, `acquisition`, `analysis`, `synthesis`, `curation`) |
+| **Alojada** | [`zotero-librarian`](https://leike0813.github.io/zotero-agents/backends/hermes-profiles) | Perfil residente de Hermes con caché y registro local, supervisión de ejecuciones vigiladas, notificaciones y mantenimiento programado |
 
 ---
 
 ## Motor de flujos de trabajo conectable
 
-El complemento en sí no contiene lógica de negocio concreta — toda la capacidad de IA se incorpora mediante **paquetes de flujos de trabajo externos**.
+El complemento en sí es un **núcleo de ejecución genérico**: todos los flujos de trabajo de dominio se distribuyen en paquetes externos:
 
-- 📦 **Conectar y usar**: Coloque el paquete de flujo de trabajo en el directorio y estará disponible de inmediato, sin necesidad de recompilar
-- 📝 **Declarativo**: Describa «qué hacer» mediante el manifiesto `workflow.json` + unos pocos scripts hook
-- 🔗 **Orquestación Sequence**: Encadene varios Skills en secuencia, con soporte para handoff, aislamiento del espacio de trabajo y terminación anticipada
-- 🌐 **Enrutamiento multi-backend**: El mismo flujo de trabajo puede ejecutarse en distintos backends como Skill-Runner, ACP, HTTP
-- 🌍 **Multiidioma**: Los flujos de trabajo incluyen soporte i18n; los textos de la interfaz cambian automáticamente según el idioma de Zotero
-- ✅ **Validación declarativa de entradas**: `validateSelection` — Restrinja las condiciones de entrada sin escribir JS
+- **Paquetes de contenido desacoplados**: instale y actualice los flujos de trabajo oficiales a través de los canales `stable`, `beta` y `dev` sin esperar a una nueva versión del complemento
+- **Manifiestos y hooks declarativos**: defina metadatos, parámetros, reglas `validateSelection`, hooks `preflight`, `buildRequest` y `applyResult` en `workflow.json` + módulos JS ligeros
+- **Orquestación de secuencias**: encadene varios skills con traspaso de archivos, aislamiento del espacio de trabajo y recuperación
+- **Enrutamiento multi-backend**: ejecute el mismo flujo de trabajo del contrato de Skill-Runner en ACP o Skill-Runner, junto con flujos de trabajo HTTP genérico y Pass-Through
+- **Localización en 11 idiomas**: la interfaz integrada y los paquetes oficiales de flujos de trabajo se distribuyen en `en-US`, `zh-CN`, `zh-TW`, `fr-FR`, `ja-JP`, `de`, `es-ES`, `pt-BR`, `ko-KR`, `it-IT` y `ru-RU`
 
-> La guía completa para desarrollar flujos de trabajo personalizados está disponible en el [sitio de documentación](https://leike0813.github.io/zotero-agents/workflows/custom/).
+> Guía de flujos de trabajo personalizados: [Documentación de flujos de trabajo personalizados](https://leike0813.github.io/zotero-agents/workflows/custom/).
 
 ---
 
 ## Lector de Markdown integrado
 
-El complemento incluye un lector ligero de Markdown. Haga **doble clic en cualquier adjunto `.md`** en Zotero para abrirlo en el lector integrado, sin necesidad de cambiar a una aplicación externa.
+**Haga doble clic en cualquier adjunto `.md`** de Zotero para leerlo directamente dentro de Zotero sin cambiar a un editor externo.
 
 | Función | Descripción |
-|---------|-------------|
-| 📑 **Navegación por esquema** | Analiza automáticamente la jerarquía de encabezados (h1-h4) y muestra un esquema navegable en la barra lateral |
-| 🔍 **Búsqueda** | Búsqueda por palabras clave en todo el texto, con resaltado de coincidencias |
-| 📐 **Fórmulas matemáticas** | KaTeX renderiza fórmulas LaTeX, con soporte para fórmulas en línea y en bloque |
-| 💻 **Resaltado de código** | Resaltado de sintaxis con highlight.js, compatible con los principales lenguajes de programación |
-| 🔤 **Ajuste de tamaño de fuente** | Ajustable de 12px a 24px, adecuado para diferentes pantallas y hábitos de lectura |
-| 📏 **Cambio de ancho** | Admite dos anchos de lectura: columna estrecha (860px) y columna ancha (1160px) |
-| 📋 **Copiar** | Permite copiar el texto Markdown original al portapapeles, así como copiar la ruta del archivo |
-| 📂 **Abrir con el sistema** | Abra el archivo con un clic usando la aplicación predeterminada del sistema |
-| 🌗 **Tema automático** | Se adapta al tema claro/oscuro de Zotero, sin necesidad de cambio manual |
+| --- | --- |
+| **Navegación por esquema** | Analiza la jerarquía de encabezados (`h1`–`h4`) y la convierte en un esquema navegable en la barra lateral izquierda |
+| **Búsqueda de texto completo** | Búsqueda por palabras clave con coincidencias resaltadas |
+| **Fórmulas matemáticas** | Renderizado KaTeX para ecuaciones LaTeX en línea y en bloque |
+| **Resaltado de código** | Resaltado de sintaxis con `highlight.js` para los lenguajes más habituales |
+| **Controles de lectura** | Tamaño de fuente ajustable (`12px`–`24px`) y alternancia entre ancho estrecho (`860px`) y amplio (`1160px`) |
+| **Acciones rápidas** | Copiar el código Markdown de origen o la ruta del archivo, o abrirlo en la aplicación predeterminada del sistema |
+| **Tema automático** | Sigue automáticamente los temas claro y oscuro de Zotero |
 
-El lector se renderiza con `markdown-it` y cuenta con un saneador de HTML integrado para garantizar una visualización segura. Puede desactivar esta función en las preferencias y volver al modo de apertura predeterminado del sistema.
+Renderizado mediante `markdown-it` con saneamiento de HTML. Puede desactivar el lector integrado en cualquier momento desde la Configuración para volver al abridor predeterminado del sistema operativo.
 
 <p align="center">
   <img src="assets/markdown-reader.png" alt="Lector de Markdown integrado" width="640" />
@@ -377,230 +441,154 @@ El lector se renderiza con `markdown-it` y cuenta con un saneador de HTML integr
 
 ---
 
-## Principales cambios en la v0.5.0
-
-> De v0.4.0 a v0.5.0 se han realizado **42 commits**, marcando una evolución completa de «frontal de Skill-Runner» a «marco de ejecución de agentes universal».
-
-<table>
-<tr>
-<td width="50%">
-
-### ✨ Novedades
-
-- **Backend ACP** — Conexión directa a CLI de agentes como Codex, OpenCode, Claude Code, Gemini CLI, Qwen Code
-- **Panel ACP Chat** — Diálogo continuo con la literatura como contexto, con soporte para cambiar de modelo y de modo, y visualización del uso de tokens
-- **Panel ACP Skill Runs** — Supervise la ejecución completa de habilidades, con transcripción, aprobación de permisos y vista previa de resultados
-- **Synthesis Workbench** — Banco de trabajo de síntesis completo con 8 superficies
-- **Grafo de citas** — Diseños force-directed/radial/componentes, con filtrado por tema y cálculo de métricas
-- **Base de conocimiento conceptual** — Estructura de cuatro niveles (concepto/sentido/alias/relaciones), aplicable sobre mapas temáticos
-- **Lectura profunda** — Vista de lectura estructurada con cobertura conceptual y contexto de citas
-- **Host Bridge + Servidor MCP** — Convierta Zotero en un servicio programable
-- **Lector de Markdown integrado** — Abra adjuntos `.md` con doble clic en el lector integrado, con soporte para navegación por esquema, búsqueda, fórmulas matemáticas y resaltado de código
-- **Ejecución Sequence** — Encadene varios Skills en secuencia con soporte para pasar resultados intermedios
-- **Diálogo Backend Manager** — Gestione de forma unificada toda la configuración de backends
-- **Sincronización WebDAV** — Sincronización ligera de datos de Synthesis entre dispositivos
-
-</td>
-<td width="50%">
-
-### ♻️ Mejoras
-
-- **Rediseño completo del Dashboard** — Nuevas vistas de backend, explorador de productos, Skill Feedback y exportación de diagnósticos de registro
-- **Validación declarativa de selección** — `validateSelection` sustituye al imperativo `filterInputs`; defina restricciones de entrada sin JS
-- **Gestión de conexiones de SkillRunner** — Optimización de la densidad de conexiones, visualización del estado previo a la solicitud y mejora de la recuperación ante fallos
-- **Interfaz multiidioma** — El Synthesis Workbench y el sistema de flujos de trabajo admiten chino/inglés/francés/japonés
-- **CLI multiplataforma** — Nuevas compilaciones precompiladas de Host Bridge CLI para Linux ARM/ARM64/x86
-- **Gestión de datos de ejecución** — Consulte el uso de almacenamiento y limpie datos de caché en las preferencias
-- **Skill Run Feedback** — Recopite automáticamente informes de retroalimentación de IA tras ejecuciones exitosas
-
-</td>
-</tr>
-</table>
-
----
-
-## Flujos de trabajo oficiales
-
-<details>
-<summary>Desplegar la lista completa de flujos de trabajo</summary>
-
-### Procesamiento de literatura
-
-| Flujo de trabajo | Backend | Descripción |
-|------------------|---------|-------------|
-| **Análisis de literatura** ⭐ | `skillrunner` | Genera notas de resumen + referencias + análisis de citas. Puede ejecutar en cascada la normalización de etiquetas (activada por defecto) |
-| **Interpretación de literatura** | `skillrunner` | Comprensión de literatura mediante diálogo en varias rondas, con verificación anti-alucinaciones. El registro puede guardarse como notas de estudio |
-| **Lectura profunda** | `acp` | Vista de lectura estructurada (HTML), con cobertura conceptual y contexto de citas |
-| **Búsqueda e ingreso de literatura** | `acp` | Permita que el agente busque y filtre la literatura por usted, incorporándola directamente tras la confirmación |
-| **MinerU** | `generic-http` | Conversión de PDF a Markdown (llamando al servicio MinerU) |
-
-### Síntesis y organización
-
-| Flujo de trabajo | Backend | Descripción |
-|------------------|---------|-------------|
-| **Síntesis temática** | `acp` | Sequence de 3 pasos: preparación → mejora central → versión final. El agente lo procesa todo automáticamente |
-| **Marco literario del manuscrito** | `acp` | Genere de forma interactiva borradores LaTeX de Introduction + Related Work |
-| **Inicialización del vocabulario de etiquetas** | `skillrunner` | Cree interactivamente con la IA un vocabulario controlado de etiquetas para su campo de investigación. Se recomienda ejecutar primero |
-| **Normalización de etiquetas** | `skillrunner` | Inferencia de etiquetas mediante LLM + organización según vocabulario controlado |
-
-### Herramientas
-
-| Flujo de trabajo | Backend | Descripción |
-|------------------|---------|-------------|
-| **Exportación de notas** | `pass-through` | Exporte en lotes resúmenes y notas como Markdown (modifíquelas y vuelva a importarlas) |
-| **Importación de notas** | `pass-through` | Importe Markdown externo como notas de Zotero |
-| **Debug Probe** | Varios | 13 sondas de depuración para verificar la ejecución de secuencias, el contrato de apply, la conectividad del Host Bridge, etc. |
-
-</details>
-
----
-
 ## Motores de IA y costes
 
-Este complemento no está vinculado a ningún proveedor de IA. Usted utiliza su propia suscripción, Coding Plan o clave API para conectarse directamente al backend — **sin intermediarios, sin recargo por token**.
+Zotero Agents no le ata a ningún proveedor de modelos. Conecte directamente su propia suscripción de agente, Coding Plan, nivel gratuito o clave de API: **sin intermediarios y sin recargo por tokens**. El Gestor de backends incluye **38 preajustes ACP integrados** que cubren los principales agentes de programación y CLIs.
 
 ### ¿Le preocupan los costes de tokens?
 
-Buenas noticias: todas las habilidades de este proyecto se han diseñado cuidadosamente para que **incluso modelos más modestos (¡incluso modelos desplegados localmente!) logren resultados de ejecución sorprendentes**. No necesita el modelo más caro para obtener resultados excelentes.
+Cada skill oficial está diseñado con contratos estructurados y puertas de verificación para que **los modelos más pequeños o desplegados localmente sigan produciendo resultados fiables**. No necesita el modelo frontera más caro para el procesamiento rutinario de artículos.
 
 ### Referencia de costes
 
 | Opción | Coste | Descripción |
-|--------|-------|-------------|
-| **DeepSeek V4 Flash** | Aprox. ￥2/artículo | Pago por uso. Cada análisis de literatura cuesta menos de ￥2 |
-| **Coding Plan** | Precio fijo mensual | Si consigue un Coding Plan por uso (Bailian, Zhipu, etc.), podrá procesar literatura de forma económica y en lote — lo hacemos a través de Coding Agent, **totalmente conforme** |
-| **[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW)** | \$10/mes (primer mes \$5) | Cuota de DeepSeek V4 Flash prácticamente ilimitada. Suscríbase a través de [este enlace](https://opencode.ai/go?ref=SZDFT9GZKW) y tanto usted como el autor recibirán \$5 de descuento |
-| **Kilo Code Auto Free** | Gratuito | El modo Auto Free integrado enruta automáticamente cada solicitud a un modelo gratuito adecuado. No requiere clave API ni cuenta |
-| **OpenCode Zen / OpenRouter Free** | Gratuito | OpenCode Zen incluye modelos gratuitos integrados; OpenRouter también ofrece modelos gratuitos (Gemini 2.5 Flash, DeepSeek V3). Con límite de velocidad pero sin costo |
+| --- | --- | --- |
+| **Kilo Code Auto Free** | Gratis | El modo Auto Free integrado dirige cada solicitud a un modelo gratuito disponible sin necesidad de clave de API |
+| **OpenCode Zen / OpenRouter Free** | Gratis | Modelos gratuitos integrados en OpenCode Zen o modelos del nivel gratuito mediante OpenRouter (con límite de velocidad y coste cero) |
+| **DeepSeek V4 Flash** | ~￥2 / artículo | Pago por uso; una ejecución completa de Análisis de literatura cuesta menos de ￥2 por artículo |
+| **Coding Plan** | Precio mensual fijo | Los Coding Plans basados en uso (p. ej., Bailian, Zhipu) invocados mediante agentes de programación abaratan el procesamiento por lotes |
+| **[OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW)** | $10/mes ($5 el primer mes) | Cuota de alto volumen de DeepSeek V4 Flash; suscribirse mediante [este enlace](https://opencode.ai/go?ref=SZDFT9GZKW) otorga $5 de crédito tanto a usted como al autor |
 
 ### Limitaciones de la versión gratuita
 
-Los modelos gratuitos son una excelente forma de empezar, pero tienen limitaciones:
-
 | Limitación | Qué esperar |
-|------------|-------------|
-| **Límite de velocidad** | Las solicitudes pueden ser limitadas — 5–20 solicitudes por minuto según la carga del proveedor. El procesamiento por lotes se ralentiza considerablemente |
-| **Concurrencia** | Generalmente una sola solicitud simultánea. Enviar varios flujos de trabajo a la vez puede ponerlos en cola o fallar |
-| **Disponibilidad del modelo** | El grupo de modelos gratuitos puede agotarse en horas pico. Pueden aparecer errores de "modelo no disponible" o "capacidad excedida" |
-| **Rotación de modelos** | Los proveedores pueden cambiar silenciosamente los modelos gratuitos sin previo aviso. La calidad de salida puede variar entre ejecuciones |
-| **Sin SLA** | Los niveles gratuitos no ofrecen garantía de disponibilidad. Los servicios pueden estar temporalmente no disponibles o ser descontinuados |
+| --- | --- |
+| **Límite de velocidad** | Se limita a unas 5–20 solicitudes por minuto según la carga del proveedor; las ejecuciones por lotes se ralentizan en consecuencia |
+| **Concurrencia** | Suele limitarse a una sola solicitud simultánea; los flujos de trabajo simultáneos pueden quedar en cola o fallar |
+| **Disponibilidad de modelos** | Los fondos gratuitos pueden agotarse en horas punta (`model unavailable` / `capacity exceeded`) |
+| **Rotación de modelos** | Los proveedores pueden rotar los modelos subyacentes sin avisar, lo que provoca variaciones de calidad entre ejecuciones |
+| **Sin SLA** | Los endpoints gratuitos no ofrecen garantía de disponibilidad |
 
-> Si necesita procesamiento por lotes fiable o uso en producción, considere un plan de pago (OpenCode Go o Coding Plan): el costo por artículo es insignificante en comparación con el tiempo ahorrado.
+> Para un procesamiento por lotes fiable, un plan de pago de bajo coste (OpenCode Go o un Coding Plan) suele amortizarse con el tiempo que ahorra.
 
-### Comparación de motores
+### Comparación de motores populares
 
-| Motor | Escenario adecuado | Coste | Recomendación |
-|-------|-------------------|-------|---------------|
-| **Codex** | Mejor equilibrio general, velocidad y calidad. Admite visualización del flujo de pensamiento | Disponible en versión gratuita (modelo limitado) | ⭐⭐⭐ Preferido |
-| **Kilo Code** | Modo Auto Free integrado — enruta automáticamente a los modelos gratuitos disponibles sin configuración. Soporta aislamiento de configuración vía variables XDG. También funciona con claves API de pago | **Gratuito** (Auto Free) | ⭐⭐⭐ Excelente opción gratuita |
-| **Opencode** | Qwen3.5-Plus / Kimi-K2.5 / GLM-5 y otros modelos destacan en tareas de literatura. [OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW) ofrece cuota económica; la edición Zen incluye modelos gratuitos integrados; también puede usar modelos gratuitos de OpenRouter | Gratuito (Zen / OpenRouter) o bajo coste (Go) | ⭐⭐⭐ Muy recomendado |
-| **Qwen Code** | Para usuarios del ecosistema Alibaba, con Coding Plan de Bailian | Las cuotas gratuitas se han agotado; depende del Plan | ⭐⭐ Opcional |
-| **Gemini CLI** | Tareas sencillas | Disponible en versión gratuita | ⭐ Normal |
-| **Claude Code** | Alta calidad de ejecución de instrucciones, pero menor eficiencia | De pago | Según necesidad |
+| Motor | Ideal para | Coste | Recomendación |
+| --- | --- | --- | --- |
+| **Codex** | Buen equilibrio entre velocidad y calidad analítica, con visualización del flujo de pensamiento | Nivel gratuito (limitado) / De pago | ⭐⭐⭐ Primera opción |
+| **Kilo Code** | Modo Auto Free integrado y configuración aislada con XDG; también admite claves de API de pago | **Gratis** (Auto Free) / De pago | ⭐⭐⭐ Mejor opción gratuita |
+| **OpenCode** | Buen rendimiento en literatura con Qwen3.5-Plus / Kimi-K2.5 / GLM-5; admite el nivel gratuito de Zen, OpenRouter y [OpenCode Go](https://opencode.ai/go?ref=SZDFT9GZKW) | Gratis (Zen / OpenRouter) o coste bajo (Go) | ⭐⭐⭐ Muy recomendado |
+| **Qwen Code** | Usuarios del ecosistema de Alibaba combinados con Bailian Coding Plan | Según el plan | ⭐⭐ Opcional |
+| **Gemini CLI** | Tareas ligeras o exploratorias | Nivel gratuito disponible | ⭐ General |
+| **Claude Code** | Alta fidelidad al seguimiento de instrucciones, más lento y costoso en lotes grandes | De pago | Según necesidad |
 
-> Las guías detalladas de despliegue de cada motor están disponibles en el [sitio de documentación](https://leike0813.github.io/zotero-agents/backends/skill-runner#引擎系统).
+> Consulte [Configuración del backend ACP](https://leike0813.github.io/zotero-agents/backends/acp) para ver los 38 preajustes y [Sistema de motores de Skill-Runner](https://leike0813.github.io/zotero-agents/backends/skill-runner#engine-system) para la configuración de motores alojados.
 
 ---
 
-## Resumen de arquitectura
+## Resumen de la arquitectura
 
 <details>
 <summary>Desplegar el diagrama de arquitectura</summary>
 
 ```mermaid
 flowchart TD
-    Trigger([Activación del usuario: menú contextual / Dashboard / Barra lateral]) --> Context[Contexto de selección]
-    Context --> Validate[validateSelection valida la entrada]
+    Trigger([Usuario / disparador externo: menú · Dashboard · barra lateral · Host Bridge]) --> Context[Contexto de selección]
+    Context --> Validate[validateSelection + preflight]
     Validate --> Engine[Motor de flujos de trabajo]
-    
-    subgraph Metadata [Metadatos y configuración]
-        Manifest[workflow.json + scripts hook]
-        Config[Análisis de configuración de backend: enrutamiento multi-backend]
+
+    subgraph Metadata [Paquetes de contenido desacoplados]
+        Manifest[workflow.json + scripts de hook]
+        Config[Enrutamiento de backends: ACP · Skill-Runner · HTTP · Pass-Through]
     end
-    
+
     Engine --> Manifest
-    ProviderReg[Registro de Providers] --> Config
-    
-    Manifest --> BuildReq[Construir solicitud]
-    Config --> ResolveProv[Resolver Provider]
-    
+    ProviderReg[Registro de proveedores] --> Config
+    Manifest --> BuildReq[buildRequest]
+    Config --> ResolveProv[Resolver proveedor]
     BuildReq --> ResolveProv
     ResolveProv --> Queue[(Cola de tareas <br/> FIFO + control de concurrencia)]
-    
+
     Queue --> RunType{Tipo de ejecución}
-    
-    RunType -->|Single| Single[Ejecución simple]
-    RunType -->|Sequence| Seq[Ejecución en secuencia]
+    RunType -->|Simple| Single[Ejecución simple]
+    RunType -->|Secuencia| Seq[Ejecución en secuencia]
     RunType -->|Pass-Through| Pass[Pass-Through]
-    
-    Single --> ApplyHook[applyResult hook]
+
+    Single --> ApplyHook[Hook applyResult]
     Seq --> ApplyHook
-    
-    ApplyHook --> Handlers[Handlers de Zotero <br/> notas / etiquetas / adjuntos / entradas]
+    ApplyHook --> Handlers[Manejadores del host de Zotero <br/> Notas · Etiquetas · Adjuntos · Elementos]
     Pass --> Handlers
-    
+
+    Handlers --> Sidecar[Sidecar de Synthesis en Rust <br/> SQLite · Grafo de citas · Temas · Índice vectorial]
+
     style Trigger fill:#f9f,stroke:#333,stroke-width:2px
     style Handlers fill:#bbf,stroke:#333,stroke-width:2px
+    style Sidecar fill:#d4f4dd,stroke:#333,stroke-width:2px
     style Queue fill:#ffd27f,stroke:#333,stroke-width:2px
     style Metadata fill:#fdfdfd,stroke:#ccc,stroke-width:1px,stroke-dasharray: 5 5
 ```
 
-Concepto de diseño central: el complemento es una **cáscara de ejecución** que no contiene lógica de negocio concreta. El manifiesto declarativo `workflow.json` y los scripts hook definen «qué hacer»; el complemento se encarga de «cómo ejecutarlo».
+**Principio de diseño:** la biblioteca de Zotero sigue siendo la fuente de verdad de los hechos de la biblioteca; los paquetes de flujos de trabajo declaran la lógica de dominio; el complemento orquesta la ejecución y las aprobaciones; y el sidecar de Rust incluido se encarga de la persistencia y el cálculo pesado de Synthesis.
 
 </details>
 
-Para más detalles de arquitectura, consulte el [sitio de documentación: Flujos de trabajo personalizados](https://leike0813.github.io/zotero-agents/workflows/custom/).
-
 ---
 
-## Nota sobre la versión de transición
+## Alcance actual y notas
 
-> **v0.5.0 es el primer hito importante tras el cambio de nombre a «Zotero Agents».** En comparación con v0.4.0 (frontal puro de Skill-Runner), v0.5.0 completa la transformación hacia un marco de ejecución de agentes universal — se añaden capacidades fundamentales como el backend ACP, el Synthesis Workbench, el grafo de citas, la base de conocimiento conceptual, el Host Bridge y el servidor MCP, y ya puede utilizarse de forma estable en la investigación cotidiana.
+| Área | Estado actual |
+| --- | --- |
+| **Matriz de plataformas de Zotero** | La CI bloqueante con hosts reales cubre Zotero 7.0.32, 9.0.6 y 10.0.1 en Windows x64 y Linux x64; en macOS Intel y Apple Silicon, Zotero 10 ejecuta pruebas de humo con XPI formal como evidencia no bloqueante |
+| **Recuperación vectorial (opcional)** | La configuración de embeddings (6 protocolos, 13 preajustes), el índice vectorial local y la búsqueda híbrida están implementados y desactivados hasta que se configuren; aún se recopilan benchmarks de proveedores en vivo y perfiles de latencia en frío para bibliotecas grandes |
+| **Sincronización WebDAV** | Intercambia recursos duraderos deterministas sin copiar archivos SQLite activos; se recomienda la sincronización manual con copias de seguridad locales periódicas de `<Zotero Data>/zotero-agents/` |
+| **Bibliotecas a gran escala** | La descarga al sidecar de Rust mantiene la interfaz fluida, mientras continúa el ajuste formal de benchmarks con más de 10k elementos |
 
-### ⚠️ Limitaciones conocidas
-
-| Limitación | Descripción | Plan |
-|------------|-------------|------|
-| **Los recalculos de Synthesis bloquean la interfaz** | Operaciones como actualizar el índice, reconstruir el grafo de citas o ejecutar Advance Matching requieren gran capacidad de cálculo y, bajo la arquitectura de proceso host único de Zotero, pueden causar bloqueos breves de la interfaz. Tenga paciencia durante la ejecución | Se prevé resolver en futuras refactorizaciones |
-| **La sincronización WebDAV no se ha probado completamente** | La función de sincronización automática no se ha probado a fondo; si la utiliza, procure usar solo sincronización manual | Se mejorará en versiones posteriores |
-| **Rendimiento con bibliotecas grandes** | No se han realizado pruebas de rendimiento exhaustivas en bibliotecas de gran tamaño | Se abordará en futuras actualizaciones |
-
-### Planes futuros
-
-- Mejorar el soporte multiidioma y la guía del usuario
-- Mejorar la coherencia de la experiencia entre backends
-- Optimizar la capacidad de respuesta de la interfaz durante los recalculos de Synthesis
-- Continuar mejorando la estabilidad y el rendimiento
-
-> Si encuentra problemas, infórmelos en [Issues](https://github.com/leike0813/zotero-agents/issues).
+> ¿Ha encontrado un fallo o un caso límite? Abra una incidencia en [GitHub Issues](https://github.com/leike0813/zotero-agents/issues).
 
 ---
 
 ## Documentación para desarrolladores
 
 <details>
-<summary>Desplegar la guía de desarrollo</summary>
+<summary>Desplegar la guía de desarrollo local y el índice de documentación</summary>
 
-### Desarrollo local
+### Requisitos previos
+
+- **Node.js ≥ 24** (`package.json` `engines.node`)
+- **Cadena de herramientas de Rust** (necesaria para compilar localmente el sidecar de Synthesis, la CLI `zotero-bridge` o el puente WebSocket ACP para Windows)
+- Instalación local de Zotero configurada en `.env` (para el desarrollo con host real y las pruebas E2E de Zotero)
+
+### Comandos habituales
 
 ```bash
-npm install          # Instalar dependencias
-npm start            # Iniciar servidor de desarrollo
-npm test             # Ejecutar pruebas lite
-npm run test:full    # Ejecutar pruebas completas
-npm run build        # Compilación para producción
+npm install               # Instalar las dependencias del espacio de trabajo
+npm start                 # Servidor de desarrollo con watch + Mock Skill-Runner gestionado automáticamente + lanzamiento de Zotero
+npm run start:direct      # Lanzar Zotero con el complemento compilado directamente (sin watch ni mock)
+npm run harness:ui        # UI Harness de navegador de solo lectura (http://127.0.0.1:5177, no requiere Zotero)
+npm run lint:check        # Comprobación de Prettier + ESLint
+npm run test:node         # Pruebas unitarias y de contrato de Node fragmentadas (bucle local rápido)
+npm run test:lite         # Regresión ligera con Zotero real (core / ui / workflow)
+npm run test:full         # Regresión completa de Zotero + System E2E
+npm test                  # Puerta rutinaria completa (gobernanza + native stage1 + Node + Rust + Zotero full/E2E)
+npm run build             # Comprobaciones de frescura + documentación de ayuda + compilación del complemento/XPI + typechecks
 ```
+
+Consulte `scriptComments` en [package.json](package.json) para ver el catálogo completo de comandos agrupados (primero los comandos de mantenimiento y después los scripts internos y para agentes).
 
 ### Índice de documentación
 
 | Documento | Descripción |
-|-----------|-------------|
-| [Flujo de arquitectura](docs/architecture-flow.md) | Resumen de la canalización de ejecución (con diagrama de flujo Mermaid) |
-| [Guía de desarrollo](docs/dev_guide.md) | Componentes principales, modelo de configuración, cadena de ejecución |
-| [Componentes de flujos de trabajo](docs/components/workflows.md) | Esquema del manifiesto, hooks, filtrado de entrada, semántica de ejecución |
-| [Componentes de Provider](docs/components/providers.md) | Sistema de contrato de Provider, tipos de solicitud |
-| [Estrategia de pruebas](docs/testing-framework.md) | Entornos de ejecución duales, modos lite/full, barreras de CI |
-| [Capa Synthesis](docs/synthesis-layer/README.md) | Diseño interno del grafo de conocimiento, grafo de citas y base de conocimiento conceptual |
+| --- | --- |
+| [Flujo de arquitectura](docs/architecture-flow.md) | Descripción general del flujo de ejecución de extremo a extremo |
+| [Guía de desarrollo](docs/dev_guide.md) | Módulos principales, modelo de configuración y cadena de ejecución |
+| [Componentes de flujos de trabajo](docs/components/workflows.md) | Esquema del manifiesto, hooks, `validateSelection` y semántica de ejecución |
+| [Componentes de proveedores](docs/components/providers.md) | Contratos de proveedores y tipos de solicitud |
+| [Preajustes de backend ACP](docs/components/acp-backend-presets.md) | 38 preajustes ACP, caché gestionada de `npx` y reglas de aislamiento |
+| [Manual de la CLI de Host Bridge](docs/host-bridge-cli.md) | Conexión, comandos, identificadores, aprobaciones y protocolo |
+| [Superficies de agentes de Host Bridge](docs/components/host-bridge-agent-surfaces.md) | Arquitectura de tres capas orientada a agentes y su gobernanza |
+| [Capa de Synthesis](docs/synthesis-layer/README.md) | Sidecar nativo de Rust, modelo de dominio, grafo de citas, conceptos, recuperación vectorial y WebDAV |
+| [Marco de pruebas](docs/testing-framework.md) | Suites de doble entorno de ejecución, fragmentos de Node, sondas de estrés profundo y puertas de CI |
+| [Guía E2E de Zotero](docs/dev/zotero-e2e.md) | Configuración E2E en host real, pruebas de estrés y diagnóstico de fallos nativos |
 
 </details>
 
@@ -608,9 +596,9 @@ npm run build        # Compilación para producción
 
 ## Documentación de usuario
 
-El manual de uso completo está disponible en el sitio de documentación: [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/)
+El manual de usuario completo está alojado en [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/) (disponible en 9 idiomas).
 
-Cubre: instalación, configuración de backends, Backend Manager, ejecución de flujos de trabajo, Dashboard, barra lateral (ACP Chat / ACP Skills / SkillRunner), Synthesis Workbench, sincronización WebDAV, preferencias, desarrollo de flujos de trabajo personalizados y todas las funciones.
+Cubre la instalación, los paquetes oficiales de flujos de trabajo, la configuración de los backends ACP / Skill-Runner / HTTP genérico, el Gestor de backends, todos los flujos de trabajo oficiales, el Dashboard, la barra lateral del asistente, el Banco de trabajo de Synthesis, la Búsqueda vectorial, la sincronización WebDAV, Host Bridge / MCP / Hermes Librarian, la Configuración y el desarrollo de flujos de trabajo personalizados.
 
 ---
 
@@ -620,6 +608,6 @@ Cubre: instalación, configuración de backends, Backend Manager, ejecución de 
 
 ## Reconocimientos
 
-- Construido sobre [Zotero Plugin Template](https://github.com/windingwind/zotero-plugin-template)
-- Utiliza [zotero-plugin-toolkit](https://github.com/windingwind/zotero-plugin-toolkit)
-- Con el apoyo del ecosistema de complementos de [@windingwind](https://github.com/windingwind)
+- Basado en [Zotero Plugin Template](https://github.com/windingwind/zotero-plugin-template)
+- Usa [zotero-plugin-toolkit](https://github.com/windingwind/zotero-plugin-toolkit)
+- Respaldado por el ecosistema de complementos de [@windingwind](https://github.com/windingwind)

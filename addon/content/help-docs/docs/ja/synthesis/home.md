@@ -1,6 +1,6 @@
 # Home ダッシュボード
 
-Home は Synthesis Workbench を開いたときに表示される最初のページである。ライブラリの概要、同期状態、トレンドトピックへのクイックアクセスを包括的に提供する。
+ホームでは、ライブラリの収録状況、同期と検索サービスの状態、レビュー待ちの項目、注目のトピックを確認できる。
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/synthesis/home.webp" alt="Synthesis Home ダッシュボード" title="Synthesis Home ダッシュボード" loading="lazy" /><figcaption>Synthesis Home ダッシュボード</figcaption></figure>
 
@@ -14,30 +14,23 @@ Home は Synthesis Workbench を開いたときに表示される最初のペー
 | **トピック数** | 作成されたトピック統合の数 |
 | **グラフノード数** | 引用グラフのノード総数（ライブラリ論文 + 外部参考文献） |
 | **グラフエッジ数** | 引用グラフの引用関係の総数 |
-| **同期状態** | WebDAV/Git 同期の実行状態 |
+| **同期状態** | WebDAV 同期キューの現在の状態 |
 
 これらの指標により、ライブラリの構造化レベルと統合の進行状況を素早く把握できる。
 
-## 同期パネル
+## 同期と検索
 
-[WebDAV Sync](#doc/synthesis%2Fwebdav-sync) が設定されている場合、Home ページには同期状態パネルが表示される。
+### WebDAV 同期
 
-### WebDAV Sync
+同期カードには準備完了、待機中、同期中、一時停止、無効、未解決の競合、失敗などの状態が表示される。準備完了は既知の待機作業がないという意味で、直前の同期の成功を示すものではない。
 
-- **同期状態**: idle / queued / syncing / blocked_conflict / failed
-- **最終同期時刻**
-- **リモート HEAD 識別子**
-- **アクションボタン**: 手動同期、一時停止/再開、リトライ
+サーバーが返す `allowedActions` に応じて、「WebDAV 同期を実行」、一時停止、再開、失敗後の再試行が使える。競合時は「競合を解決」で対象を確認し、[競合処理](#doc/synthesis%2Fwebdav-sync#競合処理)の手順に従う。
 
-競合発生時には、パネルに競合の詳細とアクション選択肢（`keep_local`、`clear_after_manual_edit`）が表示される。
+自動同期と自動再試行は初期設定では無効。自動同期は永続データへの最後の書き込みから 5 秒後に開始する。自動再試行の間隔は順に 60 秒、5 分、15 分、30 分で、再起動するとタイマーは引き継がれない。
 
-WebDAV 同期の詳細な設定と使い方については [WebDAV Sync](#doc/synthesis%2Fwebdav-sync) を参照。
+### セマンティック検索
 
-:::warning 自動同期に関する注意
-WebDAV 同期の自動同期機能は十分にテストされていない。現段階では**手動同期のみを使用**し、将来のリリースで改善された後に自動同期を有効にすることを推奨する。
-:::
-
-
+検索カードには、機能の有効状態、公開済みインデックスの有無、使用中と適用待ちのモデル・次元数、公開状況、ソースグループ別の進捗、未収録件数と失敗件数が表示される。[埋め込み接続の設定](#doc/preferences#vector-retrieval)はカードの設定リンクからも開ける。構築から問い合わせまでの手順は[ベクトル検索](#doc/synthesis%2Findex-and-citation#vector-search)を参照。
 
 ## レビューアイテムパネル
 

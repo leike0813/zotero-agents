@@ -4,14 +4,12 @@ import {
   synthesisReverseHostResponseBodyLimit,
   toSynthesisJsonValue,
   rebuildSynthesisProtocolDto,
+  readSynthesisProtocolErrorIdentifier,
   type SynthesisSidecarObservationEvent,
   type SynthesisSidecarTraceContext,
   type SynthesisJsonValue,
 } from "../../../../packages/synthesis-contracts/src";
-import {
-  rebuildSynthesisSidecarTraceContext,
-  safeSynthesisSidecarObservationReason,
-} from "../../../../packages/synthesis-contracts/src/sidecarObservability";
+import { rebuildSynthesisSidecarTraceContext } from "../../../../packages/synthesis-contracts/src/sidecarObservability";
 import { ZoteroHostCapabilityError } from "../../zoteroHostCapabilityBroker";
 import {
   createCancellationController,
@@ -124,7 +122,7 @@ export async function handleSynthesisReverseHostHttpRequest(
       });
     }
     if (error instanceof SynthesisClientError) {
-      const reason = safeSynthesisSidecarObservationReason(
+      const reason = readSynthesisProtocolErrorIdentifier(
         error.details?.sidecarReason,
       );
       const status =

@@ -126,14 +126,14 @@ function createAdapter(args: {
   releasePrompt: Promise<void>;
   closeCalls?: { value: number };
   stageGates?: Partial<
-    Record<"initialize" | "newSession" | "setMode", Promise<void>>
+    Record<"initialize" | "newSession" | "setMode", () => Promise<void>>
   >;
 }) {
   let updateListener: ((event: unknown) => void | Promise<void>) | null = null;
   const closeCalls = args.closeCalls || { value: 0 };
   const adapter: AcpConnectionAdapter = {
     initialize: async () => {
-      await args.stageGates?.initialize;
+      await args.stageGates?.initialize?.();
       return {
         authMethods: [],
         agentName: "fake",
@@ -156,7 +156,7 @@ function createAdapter(args: {
     onDiagnostics: () => () => undefined,
     onPermissionRequest: () => () => undefined,
     newSession: async () => {
-      await args.stageGates?.newSession;
+      await args.stageGates?.newSession?.();
       return {
         sessionId: `session-${args.id}`,
         modes: {
@@ -187,7 +187,7 @@ function createAdapter(args: {
     },
     cancel: async () => undefined,
     setMode: async () => {
-      await args.stageGates?.setMode;
+      await args.stageGates?.setMode?.();
     },
     setModel: async () => undefined,
     authenticate: async () => undefined,
@@ -523,6 +523,7 @@ describe("ACP Skills concurrent setup lifecycle", function () {
       );
       const entry = await createSkill(root);
       const gate = deferred<void>();
+      const stageEntered = deferred<void>();
       let promptCalls = 0;
       try {
         const execution = execute({
@@ -538,7 +539,12 @@ describe("ACP Skills concurrent setup lifecycle", function () {
                   promptCalls += 1;
                 },
                 releasePrompt: Promise.resolve(),
-                stageGates: { [stage]: gate.promise },
+                stageGates: {
+                  [stage]: () => {
+                    stageEntered.resolve();
+                    return gate.promise;
+                  },
+                },
               }),
           }),
         });
@@ -546,7 +552,7 @@ describe("ACP Skills concurrent setup lifecycle", function () {
           () => listAcpSkillRuns()[0]?.requestId,
           `${stage} setup run`,
         );
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await stageEntered.promise;
         assert.notEqual(
           getAcpSkillRunRecord(requestId)?.conversationRecoveryState,
           "connected",

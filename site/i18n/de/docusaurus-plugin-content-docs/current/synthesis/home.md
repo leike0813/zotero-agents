@@ -1,6 +1,6 @@
 # Home-Dashboard
 
-Home ist die erste Seite, die Sie beim Öffnen von Synthesis Workbench sehen. Sie bietet einen umfassenden Überblick über Ihre Bibliothek, den Sync-Status und einen schnellen Zugriff auf Trendthemen.
+Home ist die erste Seite beim Öffnen von Synthesis Workbench. Sie fasst Bibliotheksabdeckung, Sync- und semantische Retrieval-Dienste, ausstehende Reviews und Trendthemen zusammen.
 
 ![Synthesis Home Dashboard](/img/docs/synthesis/home.png)
 
@@ -14,30 +14,25 @@ Der obere Bereich der Seite zeigt eine Reihe von Statistik-Karten, die den aktue
 | **Themenanzahl** | Anzahl der erstellten Themensynthesen |
 | **Graph-Knoten** | Gesamtanzahl der Knoten im Zitationsgraphen (Bibliothekspapers + externe Referenzen) |
 | **Graph-Kanten** | Gesamtanzahl der Zitationsbeziehungen im Zitationsgraphen |
-| **Sync-Status** | Laufender Status der WebDAV-Synchronisierung |
+| **Sync-Status** | Aktueller Warteschlangenstatus der WebDAV-Synchronisierung |
 
 Diese Metriken helfen Ihnen, den Strukturierungsgrad und den Synthesefortschritt Ihrer Bibliothek schnell zu verstehen.
 
-## Sync-Panel
+## Sync und Retrieval
 
-Wenn [WebDAV Sync](webdav-sync) konfiguriert ist, zeigt die Home-Seite ein Sync-Status-Panel:
+Home zeigt getrennte Karten für WebDAV Sync und semantische Retrieval.
 
 ### WebDAV Sync
 
-- **Sync-Status**: idle / queued / syncing / blocked_conflict / failed
-- **Letzte Sync-Zeit**
-- **Remote-HEAD-Identifier**
-- **Aktions-Schaltflächen**: Manueller Sync, Pause/Fortsetzen, Wiederholen
+Die Sync-Karte zeigt den aktuellen Warteschlangenstatus, etwa Ready, Queued, Syncing, Paused, Disabled, einen nicht bereinigten Konflikt oder einen Fehler. **Ready** bedeutet, dass keine ausstehende Sync-Arbeit bekannt ist. Es belegt nicht, dass eine Synchronisierung erfolgreich abgeschlossen wurde.
 
-Bei auftretenden Konflikten zeigt das Panel Konfliktdetails und Aktionsoptionen an (`keep_local`, `clear_after_manual_edit`).
+Die verfügbaren Schaltflächen stammen aus den aktuellen `allowedActions` der Serverantwort. Eine normal konfigurierte, nicht pausierte Warteschlange kann **WebDAV Sync now**, **Pause WebDAV** und **Resume WebDAV** anbieten, nach einem Fehler außerdem **Retry WebDAV**. Bei einem Asset-Konflikt öffnet **Resolve conflicts** die betroffenen Assets. Bedingungen und Auswirkungen der einzelnen Konfliktentscheidungen stehen unter [Konfliktbehandlung in WebDAV Sync](webdav-sync#konfliktbehandlung).
 
-Für detaillierte Konfiguration und Nutzung von WebDAV Sync siehe [WebDAV Sync](webdav-sync).
+Auto Sync und Auto Retry sind standardmäßig aus. Auto Sync verwendet nach kanonischen Schreibvorgängen eine zurückgesetzte Wartezeit von fünf Sekunden. Auto Retry folgt einem begrenzten Zeitplan von 60 Sekunden, 5 Minuten, 15 Minuten und 30 Minuten. Wiederholungszeitgeber werden nach einem Neustart nicht fortgesetzt.
 
-:::warning Auto-Sync-Hinweis
-Die Auto-Sync-Funktion von WebDAV Sync wurde nicht gründlich getestet. Es wird empfohlen, in dieser Phase **nur manuellen Sync zu verwenden** und Auto-Sync zu aktivieren, nachdem es in einer zukünftigen Version verbessert wurde.
-:::
+### Semantische Retrieval
 
-
+Die Karte **Semantische Suche** zeigt, ob die Vektorsuche aktiviert ist, ob ein Index veröffentlicht wurde, welche Identitäten für Modell und Dimension aktiv beziehungsweise ausstehend sind, den Veröffentlichungsstatus, den Fortschritt der Quellgruppen sowie Abdeckungslücken und Fehler. Der Einstellungslink öffnet **Zotero → Einstellungen → Zotero Agents → Vector Retrieval**. Der vollständige Ablauf für Konfiguration, Aufbau und Abfrage steht unter [Vektorsuche](index-and-citation#vector-search).
 
 ## Review-Elemente-Panel
 

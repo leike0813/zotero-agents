@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { npmCommand } from "../test-run-report";
 import { createHostBridgeReleasePlan } from "./host-bridge-release-plan";
 import { resolveExactCliReleaseIntent } from "./host-bridge-version-intent";
 import { bumpHostBridgeCliPatchVersion } from "./host-bridge-cli-release-governance.mjs";
@@ -110,10 +111,12 @@ export async function prepareHostBridgeRelease(
     "render:host-bridge-surface",
     "check:host-bridge-surface",
   ]) {
-    const result = spawnSync("npm", ["run", script], {
+    const { command, args: commandArgs } = npmCommand(script);
+    const result = spawnSync(command, commandArgs, {
       cwd: root,
       stdio: "inherit",
     });
+    if (result.error) throw result.error;
     if (result.status !== 0)
       throw new Error(`${script} exited ${result.status}`);
   }

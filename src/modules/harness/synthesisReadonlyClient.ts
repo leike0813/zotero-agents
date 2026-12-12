@@ -1,6 +1,7 @@
 import { createSynthesisClientFromPort } from "../synthesisClient/clientPortAdapter";
 import { createReadonlySqliteDatabase } from "./sqliteReadonly";
 import { createSynthesisReadonlyPort } from "./synthesisReadonlyPort";
+import { createHarnessRetrieval } from "./synthesisReadonlyRetrieval";
 import { createZoteroReadonlyHostReadPort } from "./zoteroReadonlyLibraryAdapter";
 
 export type SynthesisReadonlyClientOptions = {
@@ -42,11 +43,17 @@ export async function createSynthesisReadonlyClient(
     });
     try {
       const client = createSynthesisClientFromPort(
-        createSynthesisReadonlyPort({ database, libraryId }),
+        createSynthesisReadonlyPort({
+          database,
+          libraryId,
+          host: hostReadPort,
+          pluginRuntimeRoot: options.pluginRuntimeRoot,
+        }),
       );
       let closed = false;
       return {
         client,
+        retrieval: createHarnessRetrieval(database),
         close() {
           if (closed) return;
           closed = true;

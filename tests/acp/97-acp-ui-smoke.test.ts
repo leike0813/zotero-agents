@@ -2,7 +2,14 @@ import { assert } from "chai";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { h, render } from "preact";
-import { ASSISTANT_WORKSPACE_ACTION_REGISTRY } from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
+import {
+  ASSISTANT_WORKSPACE_ACTION_REGISTRY,
+  createAcpChatWorkspaceOwner,
+  createAssistantWorkspaceUnownedScope,
+  createLoadingTranscriptRegion,
+  createReadyTranscriptRegion,
+} from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
+import { AssistantWorkspacePublicationCoordinator } from "../../src/modules/assistant/publication/assistantWorkspacePublicationCoordinator.js";
 import * as AssistantPanelModel from "../../src/sidebar/assistantPanelModel.js";
 import * as AssistantPanelRenderer from "../../src/sidebar/assistantPanelRenderer.js";
 import * as AssistantTranscriptRenderer from "../../src/sidebar/assistantTranscriptRenderer.js";
@@ -330,6 +337,71 @@ function emptyPanelLabels(source: "acp-chat" | "acp-skills") {
 describe("Assistant Workspace ACP UI v1", function () {
   after(function () {
     restoreSidebarDomGlobals();
+  });
+
+  it("renders a queued Chat transcript after an intervening status publication", function () {
+    const child = createAssistantWorkspaceAcpChildHarness("acp-chat");
+    try {
+      const selected = createAcpChatWorkspaceOwner(
+        "backend-a",
+        "conversation-a",
+      );
+      const coordinator = new AssistantWorkspacePublicationCoordinator({
+        scopeKey: "queued-chat-transcript",
+        getActiveOwner: () => selected,
+        post(publication) {
+          child.runtime.applyPublication(publication);
+          return true;
+        },
+      });
+      const loading = coordinator.publishTranscriptSnapshot({
+        owner: selected,
+        cause: "activation",
+        region: createLoadingTranscriptRegion(selected),
+      });
+      const transcript = child.document.querySelector(
+        '[data-role="transcript"]',
+      )!;
+      assert.isOk(
+        transcript.querySelector('[data-assistant-transcript-state="loading"]'),
+      );
+      coordinator.publishTranscriptSnapshot({
+        owner: selected,
+        cause: "activation",
+        region: createReadyTranscriptRegion(
+          selected,
+          assistantWorkspaceTestPage(selected),
+          0,
+        ),
+      });
+      const status = coordinator.publishRegion({
+        owner: createAssistantWorkspaceUnownedScope("acp-chat"),
+        publicationKind: "service-status",
+        cause: "steady-state",
+        payload: { items: [] },
+      });
+      assert.isDefined(status);
+      const toolbarButton = () =>
+        child.document.querySelector('[data-role="toolbar"] button');
+      const button = toolbarButton();
+      assert.isOk(button);
+
+      coordinator.acknowledge({
+        publicationId: loading!.publicationId,
+        stage: "render-complete",
+        outcome: "accepted",
+        reason: null,
+        failure: null,
+      });
+
+      assert.include(transcript.textContent, "hello");
+      assert.isNull(
+        transcript.querySelector('[data-assistant-transcript-state="loading"]'),
+      );
+      assert.isTrue(toolbarButton() === button);
+    } finally {
+      child.dispose();
+    }
   });
 
   function seedReplyChild(
@@ -1157,7 +1229,7 @@ describe("Assistant Workspace ACP UI v1", function () {
       );
       assert.deepEqual(
         panel.actions.toolbar.map((entry: any) => entry.enabled),
-        [true, false, true, true],
+        [true, true, true, true],
       );
       assert.isFalse(panel.reply.enabled);
       assert.isFalse(panel.reply.inputEnabled);
@@ -1193,18 +1265,32 @@ describe("Assistant Workspace ACP UI v1", function () {
       const { document } = domEnv;
       const renderer = await loadPanelRenderer(domEnv);
       const { root, regions } = createPanelManagedRegions(document);
+      document.body.appendChild(root);
       chromePanelRenderer(renderer)(panel, {
         managed: true,
         root,
         regions,
         onAction() {},
       });
-      assert.deepEqual(
-        Array.from(
-          regions.banner.querySelectorAll(".assistant-panel-meta-pill"),
-        ).map((entry) => entry.children[1].textContent),
-        panel.context.metadata.map(() => "-"),
-      );
+      if (source === "acp-chat") {
+        const backendTrigger = regions.banner.querySelector<HTMLButtonElement>(
+          '[data-assistant-banner-popover="backend"]',
+        );
+        const sessionTrigger = regions.banner.querySelector<HTMLButtonElement>(
+          '[data-assistant-banner-popover="session"]',
+        );
+        assert.isOk(backendTrigger);
+        assert.isOk(sessionTrigger);
+        assert.isTrue(backendTrigger!.disabled);
+        assert.isTrue(sessionTrigger!.disabled);
+      } else {
+        assert.deepEqual(
+          Array.from(
+            regions.banner.querySelectorAll(".assistant-panel-meta-pill"),
+          ).map((entry) => entry.children[1].textContent),
+          panel.context.metadata.map(() => "-"),
+        );
+      }
     });
   }
   // ---------------------------------------------------------------------
@@ -2202,14 +2288,13 @@ describe("Assistant Workspace ACP UI v1", function () {
       );
       assert.deepEqual(
         Array.from(
-          regions.reply.querySelectorAll<HTMLSelectElement>(
-            "select.assistant-panel-select",
+          regions.reply.querySelectorAll<HTMLButtonElement>(
+            ".assistant-composer-picker-trigger",
           ),
         ).map(
-          (select) =>
-            Array.from(select.children).find(
-              (option) => (option as HTMLOptionElement).selected,
-            )?.textContent,
+          (trigger) =>
+            trigger.querySelector(".assistant-composer-control-value")
+              ?.textContent,
         ),
         ["Code", "High"],
       );
@@ -2261,22 +2346,24 @@ describe("Assistant Workspace ACP UI v1", function () {
 
     render();
     const regionSubtrees = captureRegionSubtrees(regions);
-    assert.equal(
-      regions.banner
-        .querySelector(".assistant-panel-switch-action")
-        ?.getAttribute("data-assistant-switch-state"),
-      "off",
+    const switchesBefore = Array.from(
+      regions.banner.querySelectorAll(".assistant-panel-switch-action"),
     );
+    assert.isNotEmpty(switchesBefore);
+    for (const sw of switchesBefore) {
+      assert.equal(sw.getAttribute("data-assistant-switch-state"), "off");
+    }
 
     state.selection.control.permissionPolicy.autoApprove = true;
     render();
 
-    assert.equal(
-      regions.banner
-        .querySelector(".assistant-panel-switch-action")
-        ?.getAttribute("data-assistant-switch-state"),
-      "on",
+    const switchesAfter = Array.from(
+      regions.banner.querySelectorAll(".assistant-panel-switch-action"),
     );
+    assert.isNotEmpty(switchesAfter);
+    for (const sw of switchesAfter) {
+      assert.equal(sw.getAttribute("data-assistant-switch-state"), "on");
+    }
     const nonBannerRegions = Object.fromEntries(
       Object.entries(regions).filter(([key]) => key !== "banner"),
     );
@@ -3239,7 +3326,7 @@ describe("Assistant Workspace ACP UI v1", function () {
     assert.equal(panel.drawers.details[0].entries[0].kind, "path");
     assert.deepEqual(
       panel.actions.details.map((entry: any) => entry.action),
-      ["copy-diagnostics", "open-workspace"],
+      ["copy-diagnostics", "open-workspace", "open-backend-manager"],
     );
   });
 

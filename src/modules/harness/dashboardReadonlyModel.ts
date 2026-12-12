@@ -3,11 +3,31 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { BackendInstance } from "../../backends/types";
+import type {
+  DashboardAcpReplayProfilerView,
+  DashboardLiteratureArtifactMigrationCandidatePage,
+  DashboardLiteratureArtifactMigrationCandidateQuery,
+  DashboardLiteratureArtifactMigrationRun,
+  DashboardLiteratureArtifactMigrationView,
+  DashboardLiteratureMigrationIssueItemsQuery,
+} from "../../shared/dashboardWireContract";
 import {
   ACP_BACKEND_TYPE,
   DEFAULT_BACKEND_TYPE,
   PASS_THROUGH_BACKEND_TYPE,
 } from "../../config/defaults";
+import {
+  isAcpRuntimeReplayProfilerAvailable,
+  isAcpRuntimeSemanticTraceRecorderAvailable,
+  isDebugModeEnabled,
+  isSkillRunnerConnectionAuditAvailable,
+} from "../debugMode";
+import {
+  LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
+  LITERATURE_ARTIFACT_MIGRATION_ID,
+} from "../literatureArtifactMigration/definition";
+import { normalizeDashboardTabKey } from "../taskDashboardSnapshot";
+import { buildDashboardSnapshotLabels } from "../dashboard/dashboardSnapshotLabels";
 import { loadWorkflowManifests } from "../../workflows/loader";
 import type { LoadedWorkflow } from "../../workflows/types";
 import {
@@ -26,11 +46,17 @@ import {
 import { isWorkflowVisible } from "../workflow/catalog/workflowVisibility";
 import { buildWorkflowSettingsUiDescriptor } from "../workflow/settings/workflowSettings";
 import { loadBackendsRegistryReadonly } from "./backendsReadonly";
+import {
+  readHarnessFtlMessages,
+  resolveHarnessSynthesisLocale,
+} from "./synthesisWorkbenchI18nEnvelope";
 import { projectSkillRunnerReadonlyRuns } from "./skillRunnerReadonlyProjection";
 
 export type DashboardReadonlyState = {
   selectedTabKey: string;
+  locale: string;
   actionLog: HarnessActionLogEntry[];
+  blockedActionSequence: number;
   selectedWorkflowOptionsWorkflowId: string;
   homeWorkflowDocWorkflowId: string;
   selectedProductId: string;
@@ -41,6 +67,14 @@ export type DashboardReadonlyState = {
   selectedFeedbackProductIds: Set<string>;
   runtimeLogFilters: Record<string, unknown>;
   runtimeLogSelectedIdSet: Set<string>;
+  selectedLogTaskByBackendId: Map<string, string>;
+  selectedLogEntryByBackendId: Map<string, string>;
+  selectedLiteratureMigrationRunId: string;
+  literatureMigrationReceiptPage: number;
+  literatureMigrationCandidateQuery: DashboardLiteratureArtifactMigrationCandidateQuery;
+  literatureMigrationIssueItemsQuery?: DashboardLiteratureMigrationIssueItemsQuery;
+  acpReplayDraftPhase: string;
+  acpReplayDraftCadence: DashboardAcpReplayProfilerView["cadence"];
 };
 
 export type HarnessActionLogEntry = {
@@ -67,6 +101,15 @@ const DEFAULT_RUNTIME_LOG_LEVELS = ["info", "warn", "error"];
 
 function createDefaultRuntimeLogFilters() {
   return { levels: [...DEFAULT_RUNTIME_LOG_LEVELS] };
+}
+
+function createDefaultLiteratureMigrationCandidateQuery(): DashboardLiteratureArtifactMigrationCandidateQuery {
+  return {
+    search: "",
+    classification: "",
+    reasonCode: "",
+    disposition: "",
+  };
 }
 
 function nowIso() {
@@ -114,13 +157,31 @@ function dashboardSurfaceSignatures(snapshot: Record<string, unknown>) {
           ? { selectedSurfaceKey, runtimeLogsView: snapshot.runtimeLogsView }
           : selectedSurfaceKey === "backend"
             ? { selectedSurfaceKey, backendView: snapshot.backendView }
-            : {
-                selectedSurfaceKey,
-                summary: snapshot.summary,
-                runningRows: snapshot.runningRows,
-                homeWorkflows: snapshot.homeWorkflows,
-                homeWorkflowDocView: snapshot.homeWorkflowDocView,
-              };
+            : selectedSurfaceKey === "migrations"
+              ? {
+                  selectedSurfaceKey,
+                  literatureArtifactMigrationView:
+                    snapshot.literatureArtifactMigrationView,
+                }
+              : selectedSurfaceKey === "skillrunner-connection-audit"
+                ? {
+                    selectedSurfaceKey,
+                    skillRunnerConnectionAuditView:
+                      snapshot.skillRunnerConnectionAuditView,
+                  }
+                : selectedSurfaceKey === "acp-trace-replay"
+                  ? {
+                      selectedSurfaceKey,
+                      acpTraceRecorderView: snapshot.acpTraceRecorderView,
+                      acpReplayProfilerView: snapshot.acpReplayProfilerView,
+                    }
+                  : {
+                      selectedSurfaceKey,
+                      summary: snapshot.summary,
+                      runningRows: snapshot.runningRows,
+                      homeWorkflows: snapshot.homeWorkflows,
+                      homeWorkflowDocView: snapshot.homeWorkflowDocView,
+                    };
   return {
     chrome: dashboardSignature({
       selectedTabKey: snapshot.selectedTabKey,
@@ -136,6 +197,153 @@ function dashboardSurfaceSignatures(snapshot: Record<string, unknown>) {
 
 function cleanString(value: unknown) {
   return cleanHarnessString(value);
+}
+
+function normalizeReadonlyDashboardTabKey(args: {
+  requestedTabKey: string;
+  backends: BackendInstance[];
+  debugModeEnabled: boolean;
+  skillRunnerConnectionAuditEnabled: boolean;
+  acpTraceRecorderEnabled: boolean;
+  acpReplayProfilerEnabled: boolean;
+}) {
+  const requested = cleanString(args.requestedTabKey);
+  if (requested === "migrations") return requested;
+  return normalizeDashboardTabKey({
+    requestedTabKey: requested,
+    backends: args.backends,
+    debugModeEnabled: args.debugModeEnabled,
+    skillRunnerConnectionAuditEnabled: args.skillRunnerConnectionAuditEnabled,
+    acpTraceRecorderEnabled: args.acpTraceRecorderEnabled,
+    acpReplayProfilerEnabled: args.acpReplayProfilerEnabled,
+  });
+}
+
+function parseMigrationDiagnostics(value: unknown) {
+  try {
+    const parsed = JSON.parse(String(value || "[]"));
+    return Array.isArray(parsed)
+      ? parsed.filter((entry) => typeof entry === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeMigrationRunState(
+  value: unknown,
+): DashboardLiteratureArtifactMigrationRun["state"] {
+  const state = cleanString(value);
+  if (
+    state === "preview" ||
+    state === "applying" ||
+    state === "completed" ||
+    state === "completed_with_attention" ||
+    state === "failed"
+  ) {
+    return state;
+  }
+  return "failed";
+}
+
+function listLiteratureMigrationHistory(
+  store: PluginStateReadonlyStore,
+): DashboardLiteratureArtifactMigrationRun[] {
+  if (!store.tableExists("plugin_literature_artifact_migration_runs")) {
+    return [];
+  }
+  const rows = store.db.all(
+    `SELECT run_id, operation_id, migration_id, definition_version,
+            library_id, state, reason, processed_count, remaining_count,
+            set_count, created_at, updated_at, terminal_at, diagnostics_json
+       FROM plugin_literature_artifact_migration_runs
+      ORDER BY updated_at DESC, run_id DESC
+      LIMIT 20`,
+  );
+  return rows.map((row) => ({
+    runId: cleanString(row.run_id),
+    operationId: cleanString(row.operation_id),
+    migrationId: cleanString(row.migration_id),
+    definitionVersion: Number(row.definition_version) || 0,
+    libraryId: Number(row.library_id) || 0,
+    state: normalizeMigrationRunState(row.state),
+    reason: cleanString(row.reason),
+    processedCount: Number(row.processed_count) || 0,
+    remainingCount: Number(row.remaining_count) || 0,
+    setCount: Number(row.set_count) || 0,
+    createdAt: cleanString(row.created_at),
+    updatedAt: cleanString(row.updated_at),
+    terminalAt: cleanString(row.terminal_at),
+    diagnostics: parseMigrationDiagnostics(row.diagnostics_json),
+  }));
+}
+
+function emptyLiteratureMigrationCandidatePage(
+  page: number,
+  query: DashboardLiteratureArtifactMigrationCandidateQuery,
+): DashboardLiteratureArtifactMigrationCandidatePage {
+  return {
+    page,
+    pageSize: 25,
+    pageCount: 0,
+    items: [],
+    summary: {
+      total: 0,
+      unfilteredTotal: 0,
+      ready: 0,
+      reviewRequired: 0,
+      blocked: 0,
+      selected: 0,
+      filteredSelected: 0,
+      filteredSelectable: 0,
+    },
+    query: { ...query },
+    batchActions: [],
+    availableReasons: [],
+  };
+}
+
+function buildReadonlyLiteratureMigrationView(args: {
+  history: DashboardLiteratureArtifactMigrationRun[];
+  candidateQuery: DashboardLiteratureArtifactMigrationCandidateQuery;
+  receiptPage: number;
+  labels: Record<string, string>;
+}): DashboardLiteratureArtifactMigrationView {
+  return {
+    migrationId: LITERATURE_ARTIFACT_MIGRATION_ID,
+    definitionVersion: LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
+    availability: "unavailable",
+    availabilityReason: args.labels.literatureMigrationUnavailable || "",
+    libraryId: args.history[0]?.libraryId || 0,
+    activeRun: null,
+    activeOperationId: "",
+    activeRunId: "",
+    progress: null,
+    primaryDiagnostic: null,
+    candidatePage: emptyLiteratureMigrationCandidatePage(
+      Math.max(0, Math.floor(args.receiptPage) || 0),
+      args.candidateQuery,
+    ),
+    history: args.history,
+  };
+}
+
+function buildEmptyAcpReplayProfilerView(args: {
+  phase: string;
+  cadence: DashboardAcpReplayProfilerView["cadence"];
+}): DashboardAcpReplayProfilerView {
+  return {
+    state: "idle",
+    tracePath: "",
+    traceValidation: "empty",
+    phase: args.phase,
+    phaseValidation: args.phase ? "ready" : "empty",
+    cadence: args.cadence,
+    progress: { completed: 0, total: 9 },
+    records: [],
+    surfaceSummaries: [],
+    warnings: [],
+  };
 }
 
 function stateSemantics(state: string) {
@@ -295,131 +503,43 @@ function normalizeDashboardRow(
   };
 }
 
-const DASHBOARD_LABELS = {
-  home: "Dashboard Home",
-  tabHome: "Dashboard Home",
-  tabWorkflowOptions: "Workflow Options",
-  tabProducts: "Products",
-  tabBackends: "Backends",
-  loadingDashboard: "Loading dashboard...",
-  runningTitle: "Active Tasks",
-  homeSummaryTitle: "Task Summary",
-  summaryTotal: "Total",
-  summaryRunning: "Running",
-  summarySucceeded: "Succeeded",
-  summaryFailed: "Failed",
-  summaryCanceled: "Canceled",
-  colTask: "Task",
-  colWorkflow: "Workflow",
-  colBackend: "Backend",
-  colStatus: "Status",
-  colRequestId: "Request ID",
-  colJobId: "Job ID",
-  colEngine: "Engine",
-  colTime: "Time",
-  colLevel: "Level",
-  colStage: "Stage",
-  colScope: "Scope",
-  colMessage: "Message",
-  colUpdatedAt: "Updated At",
-  colActions: "Actions",
-  noBackends: "No backend profiles.",
-  noRunning: "No active tasks.",
-  noHistory: "Select one backend from sidebar.",
-  backendNoTasks: "No tasks for this backend.",
-  openManagement: "Open Backend UI",
-  closeManagement: "Back to Runs",
-  openManagementExternal: "Open in Browser",
-  managementLoadFailed: "Management UI failed to load.",
-  managementLoading: "Loading management UI...",
-  refreshModelCache: "Refresh Model Cache",
-  openRun: "Open Run",
-  cancelRun: "Cancel Task",
-  logsTitle: "Runtime Logs",
-  logsEmpty: "No runtime logs captured.",
-  logsBoundTask: "Bound Task",
-  logsBoundRequestId: "Bound Request ID",
-  logsBoundJobId: "Bound Job ID",
-  logsDetailTitle: "Log Details",
-  logsDetailClose: "Close",
-  logsException: "Exception",
-  logsViewTask: "Bind Logs",
-  logsOpenDiagnostics: "Diagnostic Export",
-  runtimeLogsTabTitle: "Runtime Logs",
-  runtimeLogsClear: "Clear Logs",
-  runtimeLogsCopySelected: "Copy Selected",
-  runtimeLogsCopyDetail: "Copy Log",
-  runtimeLogsCopyVisibleNDJSON: "Copy Visible (NDJSON)",
-  runtimeLogsCopyIssueSummary: "Copy Issue Summary",
-  runtimeLogsCopyDiagnosticBundle: "Copy Diagnostic Bundle",
-  runtimeLogsDiagnosticMode: "Diagnostic Mode",
-  runtimeLogsBudget: "Budget: { $value }",
-  runtimeLogsClearContext: "Clear Context",
-  runtimeLogsSelectToView: "Select an entry to view details.",
-  runtimeLogsFilterBackend: "Backend",
-  runtimeLogsFilterWorkflow: "Workflow",
-  runtimeLogsFilterAll: "All",
-  runtimeLogsContextScope: "Active Context Filters: ",
-  runtimeLogsCopySuccess: "Copied { $count } log entries to clipboard!",
-  runtimeLogsCopySuccessBundle: "Diagnostic bundle copied to clipboard!",
-  runtimeLogsCopySuccessIssue: "Issue summary copied to clipboard!",
-  workflowSettingsNoConfigurable: "No configurable workflows.",
-  workflowSettingsWorkflowLabel: "Workflow",
-  workflowSettingsProviderLabel: "Provider",
-  workflowSettingsProfileLabel: "Profile",
-  workflowSettingsWorkflowParamsTitle: "Workflow Parameters",
-  workflowSettingsProviderOptionsTitle: "Provider Runtime Options",
-  workflowSettingsNoWorkflowParams:
-    "This workflow has no configurable parameters.",
-  workflowSettingsNoProviderOptions:
-    "This provider has no configurable runtime options.",
-  workflowSettingsBlockedNoProfile:
-    "No backend profile available. Please configure one first.",
-  workflowSettingsNumberInvalid: "Please enter a valid number.",
-  workflowSettingsParameterRequired: "This field is required.",
-  workflowSettingsPositiveIntegerRequired: "Please enter a positive integer.",
-  workflowSettingsSaving: "Saving...",
-  workflowSettingsSaved: "Saved",
-  workflowSettingsSaveError: "Save failed",
-  productsEmpty: "No workflow products have been registered yet.",
-  productsNoFiles: "No product files.",
-  productsRawMarkdown: "Raw Markdown",
-  productsSelectFile: "Select a file to preview.",
-  productsOpenWorkspace: "Export Product",
-  productsOpenRun: "Open Run",
-  productsRemove: "Remove From Products",
-  productsPreviewUnavailable: "Select a file to preview.",
-  productsListTitle: "Products",
-  productsListCollapse: "Collapse product list",
-  productsListExpand: "Expand product list",
-  productsListRail: "Products",
-  productsSectionFiles: "Products",
-  productsSectionFeedback: "Skill Feedback",
-  productsViewerWrap: "Wrap",
-  productsViewerCopy: "Copy",
-  productsViewerCopied: "Copied",
-  productsViewerCopyFailed: "Copy failed",
-  feedbackEmpty: "No skill feedback has been collected yet.",
-  feedbackFilterSkill: "Skill",
-  feedbackFilterAllSkills: "All skills",
-  feedbackSelectAll: "Select all",
-  feedbackExportSelected: "Export Selected",
-  feedbackDeleteSelected: "Delete Selected",
-  feedbackDeleteAll: "Delete All",
-  feedbackExportEmpty: "Select at least one feedback record to export.",
-  feedbackExportSuccess: "Skill feedback export file created.",
-  homeWorkflowTitle: "Workflows",
-  homeWorkflowDocButton: "Description",
-  homeWorkflowRunButton: "Run workflow",
-  homeWorkflowSettingsButton: "Settings",
-  homeWorkflowBuiltinBadge: "Official",
-  homeWorkflowCoreBadge: "Core",
-  homeWorkflowDocMissingReadme: "README.md was not found for this workflow.",
-  homeWorkflowDocBack: "Back to Dashboard",
-  homeWorkflowRunDisabledSelection: "Requires a Zotero selection",
-  backendUnavailable: "Backend {backend} is temporarily unreachable.",
-  backendUnavailableTag: "Unavailable",
+type DashboardSnapshotLabels = ReturnType<
+  typeof buildDashboardSnapshotLabels
+> & {
+  homeWorkflowRunDisabledSelection: string;
 };
+
+const dashboardLabelsByLocale = new Map<string, DashboardSnapshotLabels>();
+
+function dashboardLabels(locale: string) {
+  const resolvedLocale = resolveHarnessSynthesisLocale(locale);
+  const cached = dashboardLabelsByLocale.get(resolvedLocale);
+  if (cached) return cached;
+
+  const messages = readHarnessFtlMessages(process.cwd(), resolvedLocale);
+  const labels = buildDashboardSnapshotLabels(
+    (key, fallback) => messages[key] || fallback,
+  );
+  const localizedLabels = {
+    ...labels,
+    homeWorkflowRunDisabledSelection:
+      messages["task-dashboard-home-workflow-run-disabled-selection"] ||
+      "Requires a Zotero selection",
+  };
+  dashboardLabelsByLocale.set(resolvedLocale, localizedLabels);
+  return localizedLabels;
+}
+function isDashboardLocalAction(action: string) {
+  return (
+    action === "literature-migration-select-run" ||
+    action === "literature-migration-set-selection" ||
+    action === "literature-migration-set-filter-selection" ||
+    action === "literature-migration-set-candidate-query" ||
+    action === "literature-migration-list-receipts" ||
+    action === "literature-migration-list-issue-items" ||
+    action === "acp-replay-profiler-set-draft"
+  );
+}
 
 type LoadedHarnessWorkflow = LoadedWorkflow & {
   workflowSourceKind?: "official" | "dev-local" | "user";
@@ -605,7 +725,9 @@ export async function createDashboardReadonlyModel(
   });
   const state: DashboardReadonlyState = {
     selectedTabKey: "home",
+    locale: "en-US",
     actionLog: [],
+    blockedActionSequence: 0,
     selectedWorkflowOptionsWorkflowId: "",
     homeWorkflowDocWorkflowId: "",
     selectedProductId: "",
@@ -616,6 +738,14 @@ export async function createDashboardReadonlyModel(
     selectedFeedbackProductIds: new Set(),
     runtimeLogFilters: createDefaultRuntimeLogFilters(),
     runtimeLogSelectedIdSet: new Set(),
+    selectedLogTaskByBackendId: new Map(),
+    selectedLogEntryByBackendId: new Map(),
+    selectedLiteratureMigrationRunId: "",
+    literatureMigrationReceiptPage: 0,
+    literatureMigrationCandidateQuery:
+      createDefaultLiteratureMigrationCandidateQuery(),
+    acpReplayDraftPhase: "",
+    acpReplayDraftCadence: "recorded",
   };
 
   function log(
@@ -624,8 +754,9 @@ export async function createDashboardReadonlyModel(
     payload?: Record<string, unknown>,
   ) {
     const reason = readonlyReasonForAction(action);
+    state.blockedActionSequence += 1;
     const entry = {
-      id: `mock-${state.actionLog.length + 1}`,
+      id: `mock-${state.blockedActionSequence}`,
       ts: nowIso(),
       source,
       action,
@@ -639,6 +770,7 @@ export async function createDashboardReadonlyModel(
   }
 
   async function buildHomeWorkflows(backends: BackendInstance[]) {
+    const labels = dashboardLabels(state.locale);
     const entries = await Promise.all(
       [...workflows].sort(compareWorkflowDisplayOrder).map(async (workflow) => {
         const descriptor = await buildWorkflowSettingsUiDescriptor({
@@ -659,7 +791,7 @@ export async function createDashboardReadonlyModel(
           quickRunDisabledReason: descriptor.blockedReason
             ? descriptor.blockedReason
             : !canWorkflowRunWithoutSelection(workflow.manifest)
-              ? DASHBOARD_LABELS.homeWorkflowRunDisabledSelection
+              ? labels.homeWorkflowRunDisabledSelection
               : undefined,
         };
       }),
@@ -858,6 +990,13 @@ export async function createDashboardReadonlyModel(
   }
 
   async function snapshot() {
+    const labels = dashboardLabels(state.locale);
+    const debugModeEnabled = isDebugModeEnabled();
+    const skillRunnerConnectionAuditEnabled =
+      isSkillRunnerConnectionAuditAvailable();
+    const acpTraceRecorderEnabled =
+      isAcpRuntimeSemanticTraceRecorderAvailable();
+    const acpReplayProfilerEnabled = isAcpRuntimeReplayProfilerAvailable();
     const rows = allRows();
     const runningRows = rows.filter((row) => !row.stateSemantics.terminal);
     const backends = configuredBackends;
@@ -865,24 +1004,48 @@ export async function createDashboardReadonlyModel(
     const tabs = [
       {
         key: "home",
-        label: DASHBOARD_LABELS.home,
+        label: labels.home,
         group: "system" as const,
       },
       {
         key: "workflow-options",
-        label: DASHBOARD_LABELS.tabWorkflowOptions,
+        label: labels.tabWorkflowOptions,
         group: "system" as const,
       },
       {
         key: "products",
-        label: DASHBOARD_LABELS.tabProducts,
+        label: labels.tabProducts,
         group: "system" as const,
       },
       {
         key: "runtime-logs",
-        label: DASHBOARD_LABELS.runtimeLogsTabTitle,
+        label: labels.runtimeLogsTabTitle,
         group: "system" as const,
       },
+      {
+        key: "migrations",
+        label: labels.tabMigrations,
+        group: "system" as const,
+      },
+      ...(debugModeEnabled && skillRunnerConnectionAuditEnabled
+        ? [
+            {
+              key: "skillrunner-connection-audit",
+              label: labels.skillRunnerConnectionAuditTabTitle,
+              group: "system" as const,
+            },
+          ]
+        : []),
+      ...(debugModeEnabled &&
+      (acpTraceRecorderEnabled || acpReplayProfilerEnabled)
+        ? [
+            {
+              key: "acp-trace-replay",
+              label: labels.acpTraceReplayTabTitle,
+              group: "system" as const,
+            },
+          ]
+        : []),
       ...backends.map((backend) => ({
         key: `backend:${backend.id}`,
         label: `${backendDisplayName(backend)} (${backend.type})`,
@@ -895,6 +1058,14 @@ export async function createDashboardReadonlyModel(
     if (!tabs.some((tab) => tab.key === state.selectedTabKey)) {
       state.selectedTabKey = "home";
     }
+    state.selectedTabKey = normalizeReadonlyDashboardTabKey({
+      requestedTabKey: state.selectedTabKey,
+      backends: configuredBackends,
+      debugModeEnabled,
+      skillRunnerConnectionAuditEnabled,
+      acpTraceRecorderEnabled,
+      acpReplayProfilerEnabled,
+    });
     const selectedBackendTab = tabs.find(
       (tab) => tab.key === state.selectedTabKey && "backendId" in tab,
     ) as
@@ -906,7 +1077,7 @@ export async function createDashboardReadonlyModel(
     const snapshotPayload: Record<string, unknown> = {
       generatedAt: nowIso(),
       title: "Task Dashboard",
-      labels: DASHBOARD_LABELS,
+      labels,
       selectedTabKey: state.selectedTabKey,
       tabs,
       summary: {
@@ -929,6 +1100,21 @@ export async function createDashboardReadonlyModel(
           ? cleanString(backendResult.fatalError)
           : "Readonly harness could not find Dashboard task tables in the plugin DB.",
     };
+    if (state.selectedTabKey === "migrations") {
+      snapshotPayload.literatureArtifactMigrationView =
+        buildReadonlyLiteratureMigrationView({
+          history: listLiteratureMigrationHistory(store),
+          candidateQuery: state.literatureMigrationCandidateQuery,
+          receiptPage: state.literatureMigrationReceiptPage,
+          labels,
+        });
+    }
+    if (state.selectedTabKey === "acp-trace-replay") {
+      snapshotPayload.acpReplayProfilerView = buildEmptyAcpReplayProfilerView({
+        phase: state.acpReplayDraftPhase,
+        cadence: state.acpReplayDraftCadence,
+      });
+    }
     if (state.homeWorkflowDocWorkflowId && state.selectedTabKey === "home") {
       const workflow = workflows.find(
         (entry) => entry.manifest.id === state.homeWorkflowDocWorkflowId,
@@ -956,8 +1142,49 @@ export async function createDashboardReadonlyModel(
       snapshotPayload.runtimeLogsView = runtimeLogsView();
     }
     if (selectedBackendTab) {
+      const backendId = cleanString(selectedBackendTab.backendId);
+      const selectedLogTaskId =
+        state.selectedLogTaskByBackendId.get(backendId) ||
+        backendRows[0]?.id ||
+        "";
+      const selectedTask = backendRows.find(
+        (row) => row.id === selectedLogTaskId,
+      );
+      const logRows = selectedTask
+        ? state.actionLog
+            .filter(
+              (entry) =>
+                cleanString(entry.payload?.backendId) === backendId &&
+                cleanString(entry.payload?.taskId) === selectedTask.id,
+            )
+            .map((entry) => ({
+              id: entry.id,
+              ts: entry.ts,
+              level: "warn",
+              stage: "harness-readonly",
+              scope: entry.source,
+              message: entry.message,
+              requestId: cleanString(entry.payload?.requestId),
+              jobId: cleanString(entry.payload?.jobId),
+              detailPayload: {
+                ...entry.payload,
+                readonlyReason: entry.readonlyReason,
+              },
+            }))
+        : [];
+      const selectedLogEntryId = logRows.some(
+        (entry) =>
+          entry.id === state.selectedLogEntryByBackendId.get(backendId),
+      )
+        ? state.selectedLogEntryByBackendId.get(backendId) || ""
+        : logRows[0]?.id || "";
+      if (selectedLogEntryId) {
+        state.selectedLogEntryByBackendId.set(backendId, selectedLogEntryId);
+      } else {
+        state.selectedLogEntryByBackendId.delete(backendId);
+      }
       snapshotPayload.backendView = {
-        backendId: cleanString(selectedBackendTab.backendId),
+        backendId,
         backendType: cleanString(selectedBackendTab.backendType) || "readonly",
         backendBaseUrl:
           cleanString(
@@ -966,8 +1193,15 @@ export async function createDashboardReadonlyModel(
         title:
           cleanString(selectedBackendTab.label) || "Readonly plugin database",
         rows: backendRows,
-        emptyRowsText: DASHBOARD_LABELS.backendNoTasks,
-        logRows: [],
+        emptyRowsText: labels.backendNoTasks,
+        selectedLogTaskId: selectedTask?.id || "",
+        selectedLogTaskRequestId: selectedTask?.requestId,
+        selectedLogTaskJobId: selectedTask?.jobId,
+        selectedLogEntryId,
+        selectedLogEntryPayload: logRows.find(
+          (entry) => entry.id === selectedLogEntryId,
+        )?.detailPayload,
+        logRows,
       };
     }
     snapshotPayload.surfaceSignatures =
@@ -978,11 +1212,39 @@ export async function createDashboardReadonlyModel(
   async function handleAction(
     action: string,
     payload?: Record<string, unknown>,
+    locale?: string,
   ) {
+    if (locale) state.locale = resolveHarnessSynthesisLocale(locale);
     const data = payload || {};
+    if (
+      action.startsWith("literature-migration-") &&
+      !isDashboardLocalAction(action)
+    ) {
+      log("dashboard", action, data);
+      return snapshot();
+    }
+    if (
+      (action.startsWith("acp-trace-recorder-") ||
+        action.startsWith("acp-replay-profiler-") ||
+        action.startsWith("acp-replay-trace-")) &&
+      !isDashboardLocalAction(action)
+    ) {
+      log("dashboard", action, data);
+      return snapshot();
+    }
     if (action === "select-tab") {
-      state.selectedTabKey =
-        cleanString(data.tabKey || data.key) || state.selectedTabKey || "home";
+      state.selectedTabKey = normalizeReadonlyDashboardTabKey({
+        requestedTabKey:
+          cleanString(data.tabKey || data.key) ||
+          state.selectedTabKey ||
+          "home",
+        backends: configuredBackends,
+        debugModeEnabled: isDebugModeEnabled(),
+        skillRunnerConnectionAuditEnabled:
+          isSkillRunnerConnectionAuditAvailable(),
+        acpTraceRecorderEnabled: isAcpRuntimeSemanticTraceRecorderAvailable(),
+        acpReplayProfilerEnabled: isAcpRuntimeReplayProfilerAvailable(),
+      });
       if (state.selectedTabKey !== "home") {
         state.homeWorkflowDocWorkflowId = "";
       }
@@ -995,6 +1257,9 @@ export async function createDashboardReadonlyModel(
     } else if (action === "close-home-workflow-doc") {
       state.homeWorkflowDocWorkflowId = "";
     } else if (action === "open-home-workflow-settings") {
+      state.selectedTabKey = "workflow-options";
+      state.selectedWorkflowOptionsWorkflowId = cleanString(data.workflowId);
+    } else if (action === "select-workflow-settings-workflow") {
       state.selectedTabKey = "workflow-options";
       state.selectedWorkflowOptionsWorkflowId = cleanString(data.workflowId);
     } else if (action === "select-product") {
@@ -1028,6 +1293,19 @@ export async function createDashboardReadonlyModel(
           state.selectedFeedbackProductIds.delete(productId);
         }
       }
+    } else if (action === "toggle-all-feedback-products-selected") {
+      const feedbackProducts = productsView().feedbackProducts as Array<{
+        productId: string;
+      }>;
+      for (const product of feedbackProducts) {
+        if (data.selected === true) {
+          state.selectedFeedbackProductIds.add(product.productId);
+        } else {
+          state.selectedFeedbackProductIds.delete(product.productId);
+        }
+      }
+      state.selectedTabKey = "products";
+      state.selectedProductSection = "feedback";
     } else if (action === "export-selected-feedback") {
       log("dashboard", action, {
         productIds: Array.from(state.selectedFeedbackProductIds),
@@ -1051,6 +1329,81 @@ export async function createDashboardReadonlyModel(
     } else if (action === "select-log-entry") {
       const id = cleanString(data.logEntryId);
       if (id) state.runtimeLogSelectedIdSet.add(id);
+    } else if (action === "runtime-logs-select-entries") {
+      state.runtimeLogSelectedIdSet = new Set(
+        Array.isArray(data.entryIds)
+          ? data.entryIds.filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            )
+          : [],
+      );
+    } else if (action === "view-logs" || action === "select-log-task") {
+      const backendId = cleanString(data.backendId);
+      const taskId = cleanString(data.taskId);
+      if (
+        backendId &&
+        taskId &&
+        configuredBackends.some((backend) => backend.id === backendId) &&
+        allRows().some(
+          (row) => row.backendId === backendId && row.id === taskId,
+        )
+      ) {
+        state.selectedTabKey = `backend:${backendId}`;
+        state.selectedLogTaskByBackendId.set(backendId, taskId);
+        state.selectedLogEntryByBackendId.delete(backendId);
+      }
+    } else if (action === "literature-migration-select-run") {
+      state.selectedLiteratureMigrationRunId = cleanString(data.runId);
+      state.literatureMigrationReceiptPage = 0;
+      state.literatureMigrationCandidateQuery =
+        createDefaultLiteratureMigrationCandidateQuery();
+      state.literatureMigrationIssueItemsQuery = undefined;
+    } else if (
+      action === "literature-migration-set-selection" ||
+      action === "literature-migration-set-filter-selection"
+    ) {
+      // Selection is a UI draft; the readonly harness has no candidate source.
+    } else if (action === "literature-migration-set-candidate-query") {
+      state.literatureMigrationCandidateQuery = {
+        search: cleanString(data.search).slice(0, 200),
+        classification:
+          data.classification === "ready" ||
+          data.classification === "review_required" ||
+          data.classification === "blocked"
+            ? data.classification
+            : "",
+        reasonCode: cleanString(data.reasonCode).slice(0, 80),
+        disposition:
+          data.disposition === "pending" ||
+          data.disposition === "include" ||
+          data.disposition === "skip"
+            ? data.disposition
+            : "",
+      };
+      state.literatureMigrationReceiptPage = 0;
+    } else if (action === "literature-migration-list-receipts") {
+      if (cleanString(data.runId) === state.selectedLiteratureMigrationRunId) {
+        state.literatureMigrationReceiptPage = Math.max(
+          0,
+          Math.floor(Number(data.page) || 0),
+        );
+      }
+    } else if (action === "literature-migration-list-issue-items") {
+      const page = Number(data.page);
+      state.literatureMigrationIssueItemsQuery = {
+        scanOperationId: cleanString(data.scanOperationId),
+        candidateId: cleanString(data.candidateId),
+        issueId: cleanString(data.issueId),
+        page: Number.isFinite(page) ? Math.max(0, Math.floor(page)) : 0,
+      };
+    } else if (action === "acp-replay-profiler-set-draft") {
+      state.acpReplayDraftPhase = cleanString(data.phase).slice(0, 100);
+      state.acpReplayDraftCadence =
+        data.cadence === "recorded" ||
+        data.cadence === "logical" ||
+        data.cadence === "burst"
+          ? data.cadence
+          : "recorded";
     } else if (action !== "ready") {
       log("dashboard", action, data);
     }
@@ -1061,6 +1414,9 @@ export async function createDashboardReadonlyModel(
     snapshot,
     handleAction,
     log,
+    getLastBlockedAction() {
+      return state.actionLog[0];
+    },
     diagnostics() {
       return store.diagnostics();
     },

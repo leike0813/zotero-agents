@@ -1,6 +1,6 @@
 # Dashboard Home
 
-La Home è la prima pagina che si apre quando si accede a Synthesis Workbench. Fornisce una panoramica completa della libreria, dello stato della sincronizzazione e un accesso rapido agli argomenti di tendenza.
+La Home è la prima pagina visualizzata all'apertura di Synthesis Workbench. Riassume la copertura della libreria, i servizi di sincronizzazione e ricerca semantica, le revisioni in sospeso e gli argomenti di tendenza.
 
 ![Dashboard Home di Synthesis](/img/docs/synthesis/home.png)
 
@@ -14,30 +14,25 @@ Nella parte superiore della pagina viene mostrato un insieme di card con statist
 | **Numero argomenti** | Numero di sintesi di argomenti create |
 | **Nodi del grafo** | Numero totale di nodi nel grafo delle citazioni (articoli della libreria + riferimenti esterni) |
 | **Archi del grafo** | Numero totale di relazioni di citazione nel grafo delle citazioni |
-| **Stato sincronizzazione** | Stato di esecuzione della sincronizzazione WebDAV/Git |
+| **Stato sincronizzazione** | Stato corrente della coda di sincronizzazione WebDAV |
 
 Queste metriche consentono di comprendere rapidamente il livello di strutturazione e il progresso della sintesi della vostra libreria.
 
-## Pannello di sincronizzazione
+## Sincronizzazione e recupero
 
-Se [WebDAV Sync](webdav-sync) è configurato, la pagina Home mostra un pannello di stato della sincronizzazione:
+La Home presenta card separate per WebDAV Sync e il recupero semantico.
 
 ### WebDAV Sync
 
-- **Stato sincronizzazione**: idle / queued / syncing / blocked_conflict / failed
-- **Ora ultima sincronizzazione**
-- **Identificatore HEAD remoto**
-- **Pulsanti azione**: Sincronizzazione manuale, pausa/ripresa, riprova
+La card di sincronizzazione mostra lo stato corrente della coda, ad esempio Ready, Queued, Syncing, Paused, Disabled, conflitto non risolto o errore. **Ready** significa che non è noto alcun lavoro di sincronizzazione in sospeso; non dimostra che un'operazione sia riuscita.
 
-Quando si verificano conflitti, il pannello mostra i dettagli del conflitto e le opzioni di azione (`keep_local`, `clear_after_manual_edit`).
+I pulsanti disponibili derivano dal valore `allowedActions` restituito dal server. Una coda configurata normalmente può mostrare **WebDAV Sync now**, **Pause WebDAV**, **Resume WebDAV** e, dopo un errore, **Retry WebDAV**. Se una risorsa è in conflitto, apri **Resolve conflicts** per esaminarla. Il comportamento dettagliato di ogni scelta è descritto nella pagina sulla [gestione dei conflitti di WebDAV Sync](webdav-sync#gestione-dei-conflitti).
 
-Per la configurazione dettagliata e l'utilizzo della sincronizzazione WebDAV, vedere [WebDAV Sync](webdav-sync).
+Auto Sync e Auto Retry sono disattivati per impostazione predefinita. Auto Sync attende cinque secondi dopo l'ultima scrittura canonica. Auto Retry segue una pianificazione limitata di 60 secondi, 5 minuti, 15 minuti e 30 minuti. I timer dei tentativi non sopravvivono al riavvio.
 
-:::warning Avviso sulla sincronizzazione automatica
-La funzionalità di sincronizzazione automatica di WebDAV Sync non è stata testata approfonditamente. Si raccomanda di **utilizzare solo la sincronizzazione manuale** in questa fase, e di abilitare la sincronizzazione automatica dopo che sarà migliorata in una release futura.
-:::
+### Recupero semantico
 
-
+La card **Ricerca semantica** indica se la ricerca vettoriale è abilitata, se esiste un indice pubblicato, le identità attive e in sospeso di modello e dimensione, lo stato di pubblicazione, l'avanzamento per gruppo di fonti e i conteggi di copertura o errore. Il relativo collegamento alle impostazioni apre **Zotero → Settings → Zotero Agents → Vector Retrieval**. Il percorso completo di configurazione, creazione e interrogazione è descritto in [Ricerca vettoriale](index-and-citation#vector-search).
 
 ## Pannello elementi da revisionare
 
@@ -66,5 +61,6 @@ Quando ci sono più argomenti attivi, utilizzare il link "Visualizza tutti" per 
 ## Prossimi passi
 
 - [WebDAV Sync](webdav-sync) — Configurare la sincronizzazione multi-dispositivo per i dati di Synthesis
+- [Ricerca vettoriale](index-and-citation#vector-search) — Configurare gli embedding, creare l'indice e cercare articoli e Topics
 - [Hub di Revisione](review) — Gestire gli elementi di revisione per corrispondenze di citazioni, concetti e grafo degli argomenti
 - [Indice e Grafo delle Citazioni](index-and-citation) — Gestire l'Indice dei Riferimenti Canonici

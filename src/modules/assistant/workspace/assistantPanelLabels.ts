@@ -70,6 +70,9 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-action-execution-display-silent",
         "Silent",
       ),
+      viewMode: l("task-dashboard-acp-view", "Conversation view"),
+      viewPlain: l("task-dashboard-acp-view-plain", "Plain"),
+      viewBubble: l("task-dashboard-acp-view-bubble", "Bubble"),
       autoApproveAcpPermissions: l(
         "assistant-panel-action-auto-approve-acp-permissions",
         "Auto-approve",
@@ -118,6 +121,8 @@ export function buildAssistantPanelLabels() {
       authenticate: l("assistant-panel-action-authenticate", "Authenticate"),
       approve: l("assistant-panel-action-approve", "Approve"),
       useMethod: l("assistant-panel-action-use-method", "Use method"),
+      statusMenu: l("assistant-panel-action-status-menu", "Status & actions"),
+      contextMenu: l("assistant-panel-action-context-menu", "Switch context"),
     },
     collapse: {
       collapseToolbar: l(
@@ -640,6 +645,11 @@ export function buildAssistantPanelLabels() {
       copyCodeBlock: l(
         "assistant-panel-transcript-copy-code-block",
         "Copy code block",
+      ),
+      copyMessage: l("assistant-panel-transcript-copy-message", "Copy message"),
+      scrollToBottom: l(
+        "assistant-panel-transcript-scroll-to-bottom",
+        "Scroll to bottom",
       ),
       collapse: l("assistant-panel-transcript-collapse", "Collapse"),
       expand: l("assistant-panel-transcript-expand", "Expand"),

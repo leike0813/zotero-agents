@@ -62,6 +62,10 @@ export type DashboardMigrationsSelection = {
   skipLabel: string;
   issuesLabel: string;
   filteredLabel: string;
+  colStatusLabel?: string;
+  colCitationsLabel?: string;
+  colPolicyLabel?: string;
+  colActionsLabel?: string;
   diagnosticTitle: string;
   diagnosticCauseLabel: string;
   diagnosticOperationLabel: string;
@@ -594,6 +598,25 @@ export const MigrationsRegion = memo(
       primaryLabel = `${guidance.nextProblem || "Next issue category"} (${problemGroupIndex + 2}/${decisionGroups.length})`;
     }
 
+    const stepOrder = [
+      "overview",
+      "problems",
+      "finalreview",
+      "results",
+    ] as const;
+    const currentStepIndex = Math.max(0, stepOrder.indexOf(currentStep));
+    const stepProgressPercent = Math.round(
+      ((currentStepIndex + 1) / stepOrder.length) * 100,
+    );
+    const runStatusBadgeTone =
+      active?.state === "completed"
+        ? "success"
+        : active?.state === "failed"
+          ? "danger"
+          : active?.state === "completed_with_attention"
+            ? "warn"
+            : "accent";
+
     return (
       <section
         class="dashboard-migrations"
@@ -602,41 +625,92 @@ export const MigrationsRegion = memo(
         data-availability={view.availability}
         aria-busy={workerActive}
       >
-        <h2 class="page-title">{selection.pageTitle}</h2>
-        {active ? (
-          <nav
-            class="dashboard-migration-wizard-steps"
-            aria-label={selection.pageTitle}
-          >
-            {(["overview", "problems", "finalreview", "results"] as const).map(
-              (step, index) => (
-                <button
-                  type="button"
-                  key={step}
-                  data-role={`migration-step-${step}`}
-                  aria-current={currentStep === step ? "step" : undefined}
-                  class={currentStep === step ? "is-current" : ""}
-                  disabled={
-                    workerActive || (step === "results" && !terminalView)
-                  }
-                  onClick={() => enterStep(step)}
-                >
-                  <span
-                    class="dashboard-migration-step-number"
-                    aria-hidden="true"
-                  >
-                    {index + 1}
-                  </span>
-                  {guidance[
-                    step === "finalreview"
-                      ? "stepFinalReview"
-                      : `step${step[0]!.toUpperCase()}${step.slice(1)}`
-                  ] || step}
-                </button>
-              ),
-            )}
-          </nav>
-        ) : null}
+        <div class="dash-view-header">
+          <div class="dash-view-header-left">
+            <h2 class="page-title">{selection.pageTitle}</h2>
+            {active ? (
+              <span class={`dash-badge ${runStatusBadgeTone}`}>
+                {selection.runStateLabels[active.state] || active.state}
+              </span>
+            ) : null}
+            {active?.reason ? (
+              <span class="dash-view-header-sub" title={active.reason}>
+                {active.reason}
+              </span>
+            ) : null}
+          </div>
+          <div class="dash-view-header-actions dashboard-migrations-actions">
+            <button
+              type="button"
+              class={`btn dashboard-migrations-history-toggle${historyOpen ? " active" : ""}`}
+              data-role="migration-history-toggle"
+              aria-label={guidance.historyToggle || selection.historyTitle}
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen(!historyOpen)}
+            >
+              {selection.historyTitle}
+              {view.history.length > 0 ? (
+                <span class="count-pill">{view.history.length}</span>
+              ) : null}
+            </button>
+            {active &&
+            (active.state === "failed" ||
+              active.state === "completed_with_attention") ? (
+              <button
+                type="button"
+                class="btn"
+                onClick={() =>
+                  onAction("literature-migration-copy-diagnostics", {
+                    runId: active.runId,
+                  })
+                }
+              >
+                {selection.copyDiagnosticBundleLabel}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              class={`btn${!active ? " primary" : ""}${scanning ? " is-busy" : ""}`}
+              aria-busy={scanning}
+              disabled={view.availability !== "available"}
+              onClick={() =>
+                onAction("literature-migration-scan", {
+                  libraryId: view.libraryId,
+                })
+              }
+            >
+              {selection.scanLabel}
+            </button>
+            {view.activeRunId && workerActive ? (
+              <button
+                type="button"
+                class="btn danger"
+                onClick={() =>
+                  onAction("literature-migration-stop", {
+                    runId: view.activeRunId,
+                  })
+                }
+              >
+                {selection.stopLabel}
+              </button>
+            ) : null}
+            {active?.state === "completed_with_attention" ||
+            active?.state === "failed" ? (
+              <button
+                type="button"
+                class="btn primary"
+                disabled={workerActive}
+                onClick={() =>
+                  onAction("literature-migration-continue", {
+                    runId: active.runId,
+                  })
+                }
+              >
+                {selection.continueLabel}
+              </button>
+            ) : null}
+          </div>
+        </div>
         {active && !terminalView ? (
           <nav
             class="dashboard-migration-wizard-actions"
@@ -685,291 +759,26 @@ export const MigrationsRegion = memo(
             </button>
           </nav>
         ) : null}
-        <div class="dashboard-migrations-toolbar-row">
-          <div class="dashboard-migrations-actions">
-            <button
-              type="button"
-              class={`btn${scanning ? " is-busy" : ""}`}
-              aria-busy={scanning}
-              disabled={view.availability !== "available"}
-              onClick={() =>
-                onAction("literature-migration-scan", {
-                  libraryId: view.libraryId,
-                })
-              }
-            >
-              {selection.scanLabel}
-            </button>
-            {view.activeRunId && workerActive ? (
-              <button
-                type="button"
-                class="btn danger"
-                onClick={() =>
-                  onAction("literature-migration-stop", {
-                    runId: view.activeRunId,
-                  })
-                }
-              >
-                {selection.stopLabel}
-              </button>
-            ) : null}
-            {active?.state === "completed_with_attention" ||
-            active?.state === "failed" ? (
-              <button
-                type="button"
-                class="btn"
-                disabled={workerActive}
-                onClick={() =>
-                  onAction("literature-migration-continue", {
-                    runId: active.runId,
-                  })
-                }
-              >
-                {selection.continueLabel}
-              </button>
-            ) : null}
-          </div>
-          {active ? (
-            <>
-              <div class="dashboard-migrations-summary" aria-live="polite">
-                <span class="zs-badge">
-                  <strong>{candidatePage.summary.total}</strong>{" "}
-                  {selection.candidateLabel}
-                </span>
-                {candidatePage.summary.total !==
-                candidatePage.summary.unfilteredTotal ? (
-                  <span class="zs-badge">
-                    {selection.filteredLabel} {candidatePage.summary.total}/
-                    {candidatePage.summary.unfilteredTotal}
-                  </span>
-                ) : null}
-                <span class="zs-badge zs-badge--success">
-                  <strong>{candidatePage.summary.ready}</strong>{" "}
-                  {selection.readyLabel}
-                </span>
-                <span class="zs-badge zs-badge--warning">
-                  <strong>{candidatePage.summary.reviewRequired}</strong>{" "}
-                  {selection.reviewLabel}
-                </span>
-                <span class="zs-badge zs-badge--danger">
-                  <strong>{candidatePage.summary.blocked}</strong>{" "}
-                  {selection.blockedLabel}
-                </span>
-                <span class="zs-badge zs-badge--accent">
-                  <strong>{candidatePage.summary.selected}</strong>{" "}
-                  {selection.selectedLabel}
-                </span>
-                {active.reason ? (
-                  <span class="attention">{active.reason}</span>
-                ) : null}
-              </div>
-              {currentStep === "problems" || currentStep === "finalreview" ? (
-                <div class="dashboard-migrations-filters">
-                  <input
-                    type="search"
-                    class="text-input"
-                    data-role="migration-search"
-                    value={candidateQueryDraft.search}
-                    placeholder={selection.searchPlaceholder}
-                    aria-label={selection.searchPlaceholder}
-                    disabled={workerActive}
-                    onInput={(event) =>
-                      updateQuery({ search: event.currentTarget.value })
-                    }
-                  />
-                  <select
-                    class="text-input"
-                    aria-label={selection.classificationFilterLabel}
-                    value={candidateQueryDraft.classification}
-                    disabled={workerActive}
-                    onChange={(event) =>
-                      updateQuery({
-                        classification: event.currentTarget.value as
-                          | ""
-                          | "ready"
-                          | "review_required"
-                          | "blocked",
-                      })
-                    }
-                  >
-                    <option value="">{selection.allLabel}</option>
-                    <option value="ready">{selection.readyLabel}</option>
-                    <option value="review_required">
-                      {selection.reviewLabel}
-                    </option>
-                    <option value="blocked">{selection.blockedLabel}</option>
-                  </select>
-                  <select
-                    class="text-input"
-                    aria-label={selection.reasonFilterLabel}
-                    value={candidateQueryDraft.reasonCode}
-                    disabled={workerActive}
-                    onChange={(event) =>
-                      updateQuery({ reasonCode: event.currentTarget.value })
-                    }
-                  >
-                    <option value="">{selection.allLabel}</option>
-                    {candidatePage.availableReasons.map((reason) => (
-                      <option value={reason} key={reason}>
-                        {selection.reasonLabels[reason] || reason}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    class="text-input"
-                    aria-label={selection.dispositionFilterLabel}
-                    value={candidateQueryDraft.disposition}
-                    disabled={workerActive}
-                    onChange={(event) =>
-                      updateQuery({
-                        disposition: event.currentTarget.value as
-                          | ""
-                          | "pending"
-                          | "include"
-                          | "skip",
-                      })
-                    }
-                  >
-                    <option value="">{selection.allLabel}</option>
-                    {Object.entries(selection.dispositionLabels).map(
-                      ([value, label]) => (
-                        <option value={value} key={value}>
-                          {label}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-        {view.availability === "unavailable" ? (
-          <p class="empty">
-            {view.availabilityReason || selection.unavailableText}
-          </p>
-        ) : null}
-
-        {view.progress ? (
-          <div class="dashboard-migration-progress" aria-live="polite">
-            <div class="dashboard-migration-progress-info">
-              <strong>{selection.progressLabel}</strong>
-              <span>
-                {view.progress.completed}/
-                {view.progress.total === null ? "…" : view.progress.total}
-              </span>
-              {view.progress.phase !== "applying" ? (
-                <span>
-                  {view.progress.candidateCount} {selection.candidateLabel}
-                </span>
-              ) : null}
-              {view.progress.phase === "applying" && view.progress.outcomes ? (
-                <span data-role="migration-apply-outcomes">
-                  {view.progress.outcomes.applied}{" "}
-                  {selection.outcomeLabels.applied} ·{" "}
-                  {view.progress.outcomes.failed}{" "}
-                  {selection.outcomeLabels.failed} ·{" "}
-                  {view.progress.outcomes.attention} {selection.attentionLabel}
-                </span>
-              ) : null}
-            </div>
-            <div
-              class="dashboard-migration-progress-track"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={view.progress.total ?? undefined}
-              aria-valuenow={
-                view.progress.total === null
-                  ? undefined
-                  : view.progress.completed
-              }
-            >
-              <div
-                class={`dashboard-migration-progress-fill${
-                  view.progress.total === null ? " is-indeterminate" : ""
-                }`}
-                style={
-                  view.progress.total
-                    ? {
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            (view.progress.completed / view.progress.total) *
-                              100,
-                          ),
-                        )}%`,
-                      }
-                    : undefined
-                }
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {view.lastDecision ? (
-          <p
-            class="dashboard-migration-decision-feedback"
-            data-role="migration-decision-feedback"
-            role="status"
-          >
-            <strong>
-              {view.lastDecision.code
-                ? guidance.decisionFailed
-                : guidance.decisionApplied}
-            </strong>
-            {" · "}
-            {selection.reasonLabels[view.lastDecision.reasonCode] ||
-              view.lastDecision.reasonCode}
-            {" · "}
-            {view.lastDecision.kind
-              ? selection.optionLabels[view.lastDecision.kind] ||
-                view.lastDecision.kind
-              : guidance.resetPolicy || selection.allLabel}
-            {view.lastDecision.code ? (
-              <>
-                {view.lastDecision.candidateId ? (
-                  <>
-                    {" "}
-                    · <code>{view.lastDecision.candidateId}</code>
-                  </>
-                ) : null}
-                {view.lastDecision.validationCodes?.slice(0, 8).map((code) => (
-                  <code
-                    class="dashboard-migration-decision-validation"
-                    key={code}
-                  >
-                    {code}
-                  </code>
-                ))}
-              </>
-            ) : (
-              <>
-                {" "}
-                · {view.lastDecision.affected} {selection.issuesLabel}
-              </>
-            )}
-          </p>
-        ) : null}
 
         <div
           class="dashboard-migrations-body"
           inert={workerActive ? true : undefined}
         >
           <aside
-            class={`dashboard-migrations-history${historyOpen ? " is-open" : ""}`}
+            class={`dashboard-migrations-history${historyOpen ? " is-open" : " is-hidden"}`}
             aria-label={selection.historyTitle}
           >
-            <button
-              type="button"
-              class="dashboard-migrations-history-toggle"
-              aria-label={guidance.historyToggle || selection.historyTitle}
-              aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen(!historyOpen)}
-            >
+            <div class="dash-pane-head">
               <span>{selection.historyTitle}</span>
-              <span>{historyOpen ? "−" : "+"}</span>
-            </button>
-            <h3>{selection.historyTitle}</h3>
+              <button
+                type="button"
+                class="btn sm ghost"
+                aria-label={selection.closeLabel}
+                onClick={() => setHistoryOpen(false)}
+              >
+                {selection.closeLabel}
+              </button>
+            </div>
             {view.history.length ? (
               <div
                 class="dashboard-migrations-history-list"
@@ -993,7 +802,7 @@ export const MigrationsRegion = memo(
                     <strong>
                       {selection.runStateLabels[run.state] || run.state}
                     </strong>
-                    <span>
+                    <span class="mono">
                       {run.processedCount}/{run.setCount}
                     </span>
                     <small>{run.updatedAt}</small>
@@ -1009,6 +818,207 @@ export const MigrationsRegion = memo(
             class={`dashboard-migrations-workspace${selectedCandidate ? " has-drawer" : ""}`}
           >
             <div class="dashboard-migrations-results" ref={resultsRef}>
+              {view.availability === "unavailable" ? (
+                <p class="empty">
+                  {view.availabilityReason || selection.unavailableText}
+                </p>
+              ) : null}
+
+              {view.progress ? (
+                <div class="dashboard-migration-progress" aria-live="polite">
+                  <div class="dashboard-migration-progress-info">
+                    <strong>{selection.progressLabel}</strong>
+                    <span class="mono">
+                      {view.progress.completed}/
+                      {view.progress.total === null ? "…" : view.progress.total}
+                    </span>
+                    {view.progress.phase !== "applying" ? (
+                      <span>
+                        {view.progress.candidateCount}{" "}
+                        {selection.candidateLabel}
+                      </span>
+                    ) : null}
+                    {view.progress.phase === "applying" &&
+                    view.progress.outcomes ? (
+                      <span data-role="migration-apply-outcomes">
+                        {view.progress.outcomes.applied}{" "}
+                        {selection.outcomeLabels.applied} ·{" "}
+                        {view.progress.outcomes.failed}{" "}
+                        {selection.outcomeLabels.failed} ·{" "}
+                        {view.progress.outcomes.attention}{" "}
+                        {selection.attentionLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div
+                    class="dashboard-migration-progress-track"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={view.progress.total ?? undefined}
+                    aria-valuenow={
+                      view.progress.total === null
+                        ? undefined
+                        : view.progress.completed
+                    }
+                  >
+                    <div
+                      class={`dashboard-migration-progress-fill${
+                        view.progress.total === null ? " is-indeterminate" : ""
+                      }`}
+                      style={
+                        view.progress.total
+                          ? {
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (view.progress.completed /
+                                    view.progress.total) *
+                                    100,
+                                ),
+                              )}%`,
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {active ? (
+                <>
+                  <div>
+                    <nav
+                      class="dashboard-migration-stepper dashboard-migration-wizard-steps"
+                      aria-label={selection.pageTitle}
+                    >
+                      {stepOrder.map((step, index) => {
+                        const isCurrent = currentStep === step;
+                        const isDone = index < currentStepIndex;
+                        return (
+                          <button
+                            type="button"
+                            key={step}
+                            data-role={`migration-step-${step}`}
+                            aria-current={isCurrent ? "step" : undefined}
+                            class={`dashboard-migration-step-btn${isCurrent ? " is-current" : isDone ? " is-done" : ""}`}
+                            disabled={
+                              workerActive ||
+                              (step === "results" && !terminalView)
+                            }
+                            onClick={() => enterStep(step)}
+                          >
+                            <span
+                              class="dashboard-migration-step-number"
+                              aria-hidden="true"
+                            >
+                              {isDone ? "✓" : index + 1}
+                            </span>
+                            <span>
+                              {guidance[
+                                step === "finalreview"
+                                  ? "stepFinalReview"
+                                  : `step${step[0]!.toUpperCase()}${step.slice(1)}`
+                              ] || step}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </nav>
+                    <div class="dashboard-migration-step-progress">
+                      <div
+                        class="dashboard-migration-step-progress-bar"
+                        style={{ width: `${stepProgressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div
+                    class="dash-kpi-strip cols-4 dashboard-migrations-summary"
+                    aria-live="polite"
+                  >
+                    <div class="dash-kpi-cell tone-succeeded">
+                      <span class="dash-kpi-label">{selection.readyLabel}</span>
+                      <strong class="dash-kpi-value">
+                        {candidatePage.summary.ready}
+                      </strong>
+                    </div>
+                    <div class="dash-kpi-cell tone-warn">
+                      <span class="dash-kpi-label">
+                        {selection.reviewLabel}
+                      </span>
+                      <strong class="dash-kpi-value">
+                        {candidatePage.summary.reviewRequired}
+                      </strong>
+                    </div>
+                    <div class="dash-kpi-cell tone-failed">
+                      <span class="dash-kpi-label">
+                        {selection.blockedLabel}
+                      </span>
+                      <strong class="dash-kpi-value">
+                        {candidatePage.summary.blocked}
+                      </strong>
+                    </div>
+                    <div class="dash-kpi-cell tone-running">
+                      <span class="dash-kpi-label">
+                        {selection.selectedLabel}
+                        {candidatePage.summary.total !==
+                        candidatePage.summary.unfilteredTotal
+                          ? ` (${selection.filteredLabel} ${candidatePage.summary.total}/${candidatePage.summary.unfilteredTotal})`
+                          : ` / ${candidatePage.summary.unfilteredTotal} ${selection.candidateLabel}`}
+                      </span>
+                      <strong class="dash-kpi-value">
+                        {candidatePage.summary.selected}
+                      </strong>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+
+              {view.lastDecision ? (
+                <p
+                  class="dashboard-migration-decision-feedback"
+                  data-role="migration-decision-feedback"
+                  role="status"
+                >
+                  <strong>
+                    {view.lastDecision.code
+                      ? guidance.decisionFailed
+                      : guidance.decisionApplied}
+                  </strong>
+                  {" · "}
+                  {selection.reasonLabels[view.lastDecision.reasonCode] ||
+                    view.lastDecision.reasonCode}
+                  {" · "}
+                  {view.lastDecision.kind
+                    ? selection.optionLabels[view.lastDecision.kind] ||
+                      view.lastDecision.kind
+                    : guidance.resetPolicy || selection.allLabel}
+                  {view.lastDecision.code ? (
+                    <>
+                      {view.lastDecision.candidateId ? (
+                        <>
+                          {" "}
+                          · <code>{view.lastDecision.candidateId}</code>
+                        </>
+                      ) : null}
+                      {view.lastDecision.validationCodes
+                        ?.slice(0, 8)
+                        .map((code) => (
+                          <code
+                            class="dashboard-migration-decision-validation"
+                            key={code}
+                          >
+                            {code}
+                          </code>
+                        ))}
+                    </>
+                  ) : (
+                    <>
+                      {" "}
+                      · {view.lastDecision.affected} {selection.issuesLabel}
+                    </>
+                  )}
+                </p>
+              ) : null}
               {active && terminalView ? (
                 <section
                   class="dashboard-migration-run-detail"
@@ -1324,173 +1334,399 @@ export const MigrationsRegion = memo(
                       ) : null}
                     </section>
                   ) : null}
-                  {currentStep === "problems" || terminalView ? (
-                    <div class="dashboard-migrations-candidates">
-                      {candidatePage.items.map((candidate) => {
-                        const decisionCandidate = candidate;
-                        return (
-                          <article
-                            class={`dashboard-migration-candidate${candidate.candidateId === selectedCandidateSnapshot?.candidateId ? " is-selected" : ""}`}
-                            key={candidate.candidateId}
-                            data-candidate-id={candidate.candidateId}
-                            data-classification={candidate.classification}
-                            tabIndex={workerActive ? -1 : 0}
-                            onClick={() => {
-                              if (!workerActive) {
-                                setOpenIssue(null);
-                                setSelectedCandidateSnapshot(candidate);
-                              }
-                            }}
-                            onKeyDown={(event) => {
-                              if (workerActive) return;
-                              if (event.key !== "Enter" && event.key !== " ")
-                                return;
-                              event.preventDefault();
-                              setOpenIssue(null);
-                              setSelectedCandidateSnapshot(candidate);
-                            }}
+                  {active &&
+                  (currentStep === "problems" ||
+                    currentStep === "finalreview") ? (
+                    <div class="dash-toolbar-row dashboard-migrations-filters">
+                      <div
+                        class="dash-toolbar-group"
+                        role="group"
+                        aria-label={selection.classificationFilterLabel}
+                      >
+                        {(
+                          [
+                            ["", selection.allLabel],
+                            ["ready", selection.readyLabel],
+                            ["review_required", selection.reviewLabel],
+                            ["blocked", selection.blockedLabel],
+                          ] as const
+                        ).map(([value, label]) => (
+                          <button
+                            key={value || "all"}
+                            type="button"
+                            class={`dash-filter-pill${candidateQueryDraft.classification === value ? " active" : ""}`}
+                            data-classification-filter={value}
+                            disabled={workerActive}
+                            onClick={() =>
+                              updateQuery({ classification: value })
+                            }
                           >
-                            <div class="dashboard-migration-candidate-heading">
-                              {terminalView ? (
-                                <span
-                                  class={`zs-badge ${outcomeBadgeClass(candidate.outcome)}`}
-                                >
-                                  {selection.outcomeLabels[candidate.outcome] ||
-                                    candidate.outcome}
-                                </span>
-                              ) : (
-                                <input
-                                  type="checkbox"
-                                  aria-label={
-                                    candidate.title || selection.candidateLabel
-                                  }
-                                  checked={candidate.disposition === "include"}
-                                  disabled={
-                                    active?.state !== "preview" ||
-                                    candidate.classification !== "ready" ||
-                                    candidate.issues.some(
-                                      (issue) => issue.status !== "resolved",
-                                    ) ||
-                                    workerActive
-                                  }
-                                  onClick={(event) => event.stopPropagation()}
-                                  onChange={(event) =>
-                                    onAction(
-                                      "literature-migration-set-selection",
-                                      {
-                                        scanOperationId:
-                                          active?.operationId || "",
-                                        candidateId: candidate.candidateId,
-                                        selected: event.currentTarget.checked,
-                                      },
-                                    )
-                                  }
-                                />
-                              )}
-                              <span class="dashboard-migration-candidate-title">
-                                <strong class="dashboard-migration-candidate-title-text">
-                                  <ExpandableText
-                                    text={
-                                      candidate.title ||
-                                      `${selection.candidateLabel} ${candidate.ordinal}`
-                                    }
-                                    threshold={90}
-                                    showMore={
-                                      guidance.showMore || "Show full title"
-                                    }
-                                    showLess={guidance.showLess || "Show less"}
-                                  />
-                                </strong>
-                                <small>
-                                  {selection.candidateLabel} {candidate.ordinal}{" "}
-                                  ·{" "}
-                                  {terminalView
-                                    ? selection.outcomeLabels[
-                                        candidate.outcome
-                                      ] || candidate.outcome
-                                    : selection.dispositionLabels[
-                                        candidate.disposition
-                                      ] || candidate.disposition}
-                                </small>
-                              </span>
-                              <span
-                                class={`zs-badge ${
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div class="dash-toolbar-group">
+                        <select
+                          class="dash-select"
+                          aria-label={selection.reasonFilterLabel}
+                          value={candidateQueryDraft.reasonCode}
+                          disabled={workerActive}
+                          onChange={(event) =>
+                            updateQuery({
+                              reasonCode: event.currentTarget.value,
+                            })
+                          }
+                        >
+                          <option value="">{selection.allLabel}</option>
+                          {candidatePage.availableReasons.map((reason) => (
+                            <option value={reason} key={reason}>
+                              {selection.reasonLabels[reason] || reason}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          class="dash-select"
+                          aria-label={selection.dispositionFilterLabel}
+                          value={candidateQueryDraft.disposition}
+                          disabled={workerActive}
+                          onChange={(event) =>
+                            updateQuery({
+                              disposition: event.currentTarget.value as
+                                | ""
+                                | "pending"
+                                | "include"
+                                | "skip",
+                            })
+                          }
+                        >
+                          <option value="">{selection.allLabel}</option>
+                          {Object.entries(selection.dispositionLabels).map(
+                            ([value, label]) => (
+                              <option value={value} key={value}>
+                                {label}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                        <input
+                          type="search"
+                          class="dash-input"
+                          data-role="migration-search"
+                          value={candidateQueryDraft.search}
+                          placeholder={selection.searchPlaceholder}
+                          aria-label={selection.searchPlaceholder}
+                          disabled={workerActive}
+                          onInput={(event) =>
+                            updateQuery({ search: event.currentTarget.value })
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                  {currentStep === "problems" || terminalView ? (
+                    candidatePage.items.length ? (
+                      <div class="dash-table-frame dashboard-migrations-candidates">
+                        <div class="table-wrap">
+                          <table class="mig-table">
+                            <colgroup>
+                              <col style={{ width: "35%" }} />
+                              <col style={{ width: "22%" }} />
+                              <col style={{ width: "16%" }} />
+                              <col style={{ width: "16%" }} />
+                              <col style={{ width: "11%" }} />
+                            </colgroup>
+                            <thead>
+                              <tr>
+                                <th>{selection.candidateLabel}</th>
+                                <th>
+                                  {selection.colStatusLabel || "Status / Issue"}
+                                </th>
+                                <th>
+                                  {selection.colCitationsLabel ||
+                                    "Citations (V/U/R/D)"}
+                                </th>
+                                <th>{selection.colPolicyLabel || "Policy"}</th>
+                                <th class="right-cell">
+                                  {selection.colActionsLabel || "Actions"}
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {candidatePage.items.map((candidate) => {
+                                const decisionCandidate = candidate;
+                                const isSelected =
+                                  candidate.candidateId ===
+                                  selectedCandidateSnapshot?.candidateId;
+                                const reasons =
+                                  decisionCandidate.originalReasonCodes ||
+                                  candidate.reasonCodes;
+                                const primaryReasonLabel = reasons.length
+                                  ? reasons
+                                      .map(
+                                        (reason) =>
+                                          selection.reasonLabels[reason] ||
+                                          reason,
+                                      )
+                                      .join(", ")
+                                  : "";
+                                const docTitle =
+                                  candidate.title ||
+                                  `${selection.candidateLabel} ${candidate.ordinal}`;
+                                const statusTone =
                                   candidate.classification === "ready"
-                                    ? "zs-badge--success"
+                                    ? "success"
                                     : candidate.classification ===
                                         "review_required"
-                                      ? "zs-badge--warning"
-                                      : "zs-badge--danger"
-                                }`}
-                              >
-                                {stateLabel(
-                                  selection,
-                                  candidate.classification,
-                                )}
-                              </span>
-                            </div>
-                            <CandidateFacts
-                              candidate={candidate}
-                              selection={selection}
-                            />
-                            {(
-                              decisionCandidate.originalReasonCodes ||
-                              candidate.reasonCodes
-                            ).length ? (
-                              <div class="dashboard-migration-reasons">
-                                {(
-                                  decisionCandidate.originalReasonCodes ||
-                                  candidate.reasonCodes
-                                ).map((reason) => (
-                                  <span key={reason} title={reason}>
-                                    {selection.reasonLabels[reason] || reason}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : null}
-                            {terminalView ? (
-                              <div
-                                class="dashboard-migration-terminal-decisions"
-                                data-role="migration-terminal-decisions"
-                              >
-                                <span>
-                                  {decisionCandidate.selectionSource ===
-                                  "individual"
-                                    ? guidance.individualSelection ||
-                                      selection.selectedLabel
-                                    : guidance.automaticSelection ||
-                                      selection.selectedLabel}
-                                </span>
-                                {candidate.issues.map((issue) => {
-                                  const chosenKind = issue.options.find(
-                                    (option) =>
-                                      option.optionId ===
-                                      issue.selectedOptionId,
-                                  )?.kind;
-                                  return (
-                                    <span key={issue.issueId}>
-                                      {selection.reasonLabels[
-                                        issue.reasonCode
-                                      ] || issue.reasonCode}
-                                      :{" "}
-                                      {chosenKind
-                                        ? selection.optionLabels[chosenKind] ||
-                                          chosenKind
-                                        : guidance.pending ||
-                                          selection.allLabel}{" "}
-                                      ·{" "}
-                                      {issue.decisionSource === "individual"
-                                        ? guidance.individualDecision
-                                        : guidance.batchDecision}
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                          </article>
-                        );
-                      })}
-                    </div>
+                                      ? "warn"
+                                      : "danger";
+                                const policyText = terminalView
+                                  ? selection.outcomeLabels[
+                                      candidate.outcome
+                                    ] || candidate.outcome
+                                  : selection.dispositionLabels[
+                                      candidate.disposition
+                                    ] || candidate.disposition;
+                                return (
+                                  <tr
+                                    class={`clickable dashboard-migration-candidate${isSelected ? " is-selected selected" : ""}`}
+                                    key={candidate.candidateId}
+                                    data-candidate-id={candidate.candidateId}
+                                    data-classification={
+                                      candidate.classification
+                                    }
+                                    tabIndex={workerActive ? -1 : 0}
+                                    onClick={() => {
+                                      if (!workerActive) {
+                                        setOpenIssue(null);
+                                        setSelectedCandidateSnapshot(candidate);
+                                      }
+                                    }}
+                                    onKeyDown={(event) => {
+                                      if (workerActive) return;
+                                      if (
+                                        event.key !== "Enter" &&
+                                        event.key !== " "
+                                      ) {
+                                        return;
+                                      }
+                                      event.preventDefault();
+                                      setOpenIssue(null);
+                                      setSelectedCandidateSnapshot(candidate);
+                                    }}
+                                  >
+                                    <td>
+                                      <div class="mig-doc-cell">
+                                        {terminalView ? (
+                                          <span
+                                            class={`zs-badge ${outcomeBadgeClass(candidate.outcome)}`}
+                                          >
+                                            {selection.outcomeLabels[
+                                              candidate.outcome
+                                            ] || candidate.outcome}
+                                          </span>
+                                        ) : (
+                                          <input
+                                            type="checkbox"
+                                            aria-label={
+                                              candidate.title ||
+                                              selection.candidateLabel
+                                            }
+                                            checked={
+                                              candidate.disposition ===
+                                              "include"
+                                            }
+                                            disabled={
+                                              active?.state !== "preview" ||
+                                              candidate.classification !==
+                                                "ready" ||
+                                              candidate.issues.some(
+                                                (issue) =>
+                                                  issue.status !== "resolved",
+                                              ) ||
+                                              workerActive
+                                            }
+                                            onClick={(event) =>
+                                              event.stopPropagation()
+                                            }
+                                            onChange={(event) =>
+                                              onAction(
+                                                "literature-migration-set-selection",
+                                                {
+                                                  scanOperationId:
+                                                    active?.operationId || "",
+                                                  candidateId:
+                                                    candidate.candidateId,
+                                                  selected:
+                                                    event.currentTarget.checked,
+                                                },
+                                              )
+                                            }
+                                          />
+                                        )}
+                                        <div class="mig-doc-text">
+                                          <span
+                                            class="mig-doc-title dashboard-migration-candidate-title-text"
+                                            title={docTitle}
+                                          >
+                                            <ExpandableText
+                                              text={docTitle}
+                                              threshold={90}
+                                              showMore={
+                                                guidance.showMore ||
+                                                "Show full title"
+                                              }
+                                              showLess={
+                                                guidance.showLess || "Show less"
+                                              }
+                                            />
+                                          </span>
+                                          <div class="cell-sub">
+                                            {selection.candidateLabel}{" "}
+                                            {candidate.ordinal}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <div class="mig-status-cell">
+                                        <span
+                                          class={`dash-badge ${statusTone}`}
+                                        >
+                                          {stateLabel(
+                                            selection,
+                                            candidate.classification,
+                                          )}
+                                        </span>
+                                        {primaryReasonLabel ? (
+                                          <span
+                                            class="mig-reason-text"
+                                            title={primaryReasonLabel}
+                                          >
+                                            {primaryReasonLabel}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </td>
+                                    <td class="cell-nowrap">
+                                      <span
+                                        class="mig-counts"
+                                        title={`${selection.verifiedLabel}: ${candidate.verifiedCount}, ${selection.unresolvedLabel}: ${candidate.unresolvedCount}, ${selection.recoveredLabel}: ${candidate.recoveredCount}, ${selection.droppedLabel}: ${candidate.droppedCount}`}
+                                      >
+                                        <span
+                                          class={
+                                            candidate.verifiedCount > 0
+                                              ? "mig-count-verified"
+                                              : "mig-count-zero"
+                                          }
+                                        >
+                                          V:{candidate.verifiedCount}
+                                        </span>
+                                        <span class="mig-count-sep">/</span>
+                                        <span
+                                          class={
+                                            candidate.unresolvedCount > 0
+                                              ? "mig-count-unresolved"
+                                              : "mig-count-zero"
+                                          }
+                                        >
+                                          U:{candidate.unresolvedCount}
+                                        </span>
+                                        <span class="mig-count-sep">/</span>
+                                        <span
+                                          class={
+                                            candidate.recoveredCount > 0
+                                              ? "mig-count-recovered"
+                                              : "mig-count-zero"
+                                          }
+                                        >
+                                          R:{candidate.recoveredCount}
+                                        </span>
+                                        <span class="mig-count-sep">/</span>
+                                        <span
+                                          class={
+                                            candidate.droppedCount > 0
+                                              ? "mig-count-dropped"
+                                              : "mig-count-zero"
+                                          }
+                                        >
+                                          D:{candidate.droppedCount}
+                                        </span>
+                                      </span>
+                                    </td>
+                                    <td>
+                                      <div class="mig-policy-cell">
+                                        <span class="dash-badge">
+                                          {policyText}
+                                        </span>
+                                        {terminalView ? (
+                                          <div
+                                            class="cell-sub dashboard-migration-terminal-decisions"
+                                            data-role="migration-terminal-decisions"
+                                          >
+                                            {decisionCandidate.selectionSource ===
+                                            "individual"
+                                              ? guidance.individualSelection ||
+                                                selection.selectedLabel
+                                              : guidance.automaticSelection ||
+                                                selection.selectedLabel}
+                                            {candidate.issues.map((issue) => {
+                                              const chosenKind =
+                                                issue.options.find(
+                                                  (option) =>
+                                                    option.optionId ===
+                                                    issue.selectedOptionId,
+                                                )?.kind;
+                                              return (
+                                                <span key={issue.issueId}>
+                                                  {" · "}
+                                                  {selection.reasonLabels[
+                                                    issue.reasonCode
+                                                  ] || issue.reasonCode}
+                                                  :{" "}
+                                                  {chosenKind
+                                                    ? selection.optionLabels[
+                                                        chosenKind
+                                                      ] || chosenKind
+                                                    : guidance.pending ||
+                                                      selection.allLabel}{" "}
+                                                  ·{" "}
+                                                  {issue.decisionSource ===
+                                                  "individual"
+                                                    ? guidance.individualDecision
+                                                    : guidance.batchDecision}
+                                                </span>
+                                              );
+                                            })}
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                    </td>
+                                    <td class="actions-cell">
+                                      <div class="actions-wrap">
+                                        <button
+                                          type="button"
+                                          class="btn sm"
+                                          disabled={workerActive}
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            setOpenIssue(null);
+                                            setSelectedCandidateSnapshot(
+                                              candidate,
+                                            );
+                                          }}
+                                        >
+                                          {selection.detailsLabel}
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : null
                   ) : null}
                   {currentStep === "finalreview" ? (
                     <section
@@ -1814,7 +2050,10 @@ export const MigrationsRegion = memo(
                                                 )
                                               : "";
                                             return (
-                                              <li key={itemIndex}>
+                                              <li
+                                                key={itemIndex}
+                                                class="is-expandable"
+                                              >
                                                 <details class="dashboard-migration-issue-item">
                                                   <summary>
                                                     <span>{item.label}</span>

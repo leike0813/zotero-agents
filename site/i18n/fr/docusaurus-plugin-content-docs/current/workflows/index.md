@@ -49,6 +49,8 @@ Les Workflows peuvent être exécutés via quatre types de backends :
 | **HTTP Générique** | `generic-http.request.v1` / `generic-http.steps.v1` | Appels d'API HTTP |
 | **Pass-through** | `pass-through.run.v1` | Opérations purement locales, aucun backend distant nécessaire |
 
+Dans les paramètres d’exécution, choisissez le backend Skill-Runner ou ACP, le modèle et le mode avant de lancer le workflow.
+
 ## Package Officiel de Workflows
 
 Les Workflows officiels sont publiés et installés sous forme de **packages autonomes**, découplés du plugin lui-même. Méthodes d'installation :
@@ -66,10 +68,10 @@ Le plugin inclut une série de workflows officiels, regroupés par fonction :
 
 | Workflow | Objectif | Entrée | Backend | Docs |
 |---------|------|------|------|------|
-| **Literature Analysis** ⭐ | Générer un résumé, des références, une analyse de citation à partir de PDF/MD. Peut s'enchaîner avec la régulation de balises | Pièce jointe | Skill-Runner | [Détails](literature-analysis) |
+| **Literature Analysis** ⭐ | À partir du PDF ou du Markdown, le workflow produit un résumé, une bibliographie, une analyse des citations et une évaluation de l’article. Peut ensuite lancer la normalisation des balises. | Pièce jointe | Skill-Runner / ACP | [Détails](literature-analysis) |
 | **Literature Metadata Curator** | Interroger, corriger et compléter les métadonnées bibliographiques d'une notice Zotero | Notice parente | Skill-Runner | [Détails](literature-metadata-curator) |
 | **Literature Translator** | Traduire de la littérature académique avec gestion de glossaire et contrôles qualité | Pièce jointe | Skill-Runner | [Détails](literature-translator) |
-| **Interactive Literature Explainer** | Dialogue multi-tours avec l'IA pour une compréhension approfondie de la littérature, avec des réponses vérifiées pour prévenir les hallucinations | Pièce jointe | Skill-Runner | [Détails](literature-explainer) |
+| **Interactive Literature Explainer** | Questions-réponses sur l’article avec passages cités et incertitudes signalées. | Pièce jointe | Skill-Runner / ACP | [Détails](literature-explainer) |
 | **Deep Reading** | Générer une vue HTML structurée de lecture approfondie avec prise en charge de la traduction | Pièce jointe | ACP | [Détails](literature-deep-reading) |
 | **Literature Search & Ingest** | Laisser l'Agent rechercher de la littérature académique et l'ingérer directement dans Zotero | workflow | ACP | [Détails](literature-search-ingest) |
 | **Collection Collector** | Sélectionner la littérature existante de la bibliothèque pour une collection selon une portée déclarée | workflow | ACP | [Détails](collection-collector) |

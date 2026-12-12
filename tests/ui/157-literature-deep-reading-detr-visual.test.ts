@@ -658,7 +658,7 @@ async function assertLongTimelineReaderLayout(page: Page, host: string) {
     await page.setViewportSize(viewport);
     await page
       .locator(".topic-detail-tabs")
-      .getByRole("button", { name: "Overview", exact: true })
+      .getByRole("tab", { name: "Overview", exact: true })
       .click();
     await assertLongTimelineReaderAtViewport(
       page,
@@ -730,7 +730,7 @@ async function assertLongTimelineReaderAtViewport(page: Page, host: string) {
 
   await page
     .locator(".topic-detail-tabs")
-    .getByRole("button", { name: "Claims", exact: true })
+    .getByRole("tab", { name: "Claims", exact: true })
     .click();
   const claim = reader.getByText(LONG_TIMELINE_CLAIM, { exact: true });
   await claim.waitFor();
@@ -1286,26 +1286,33 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
     assert.isTrue(afterPage.sameControls);
     assert.isTrue(afterPage.sameSelection);
 
-    const collapsedNav = await page.evaluate(() => {
-      const nav = document.querySelector(".nav")!.getBoundingClientRect();
-      const button = document
-        .querySelector(".nav button")!
-        .getBoundingClientRect();
-      return { navWidth: nav.width, buttonWidth: button.width };
-    });
-    assert.closeTo(collapsedNav.buttonWidth, 40, 0.5);
-    assert.isBelow(collapsedNav.buttonWidth, collapsedNav.navWidth);
+    const measureNav = () =>
+      page.evaluate(() => {
+        const nav = document.querySelector(".nav") as HTMLElement;
+        const style = getComputedStyle(nav);
+        const navInnerWidth =
+          nav.getBoundingClientRect().width -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight);
+        const button = document
+          .querySelector(".nav button")!
+          .getBoundingClientRect();
+        return { navInnerWidth, buttonWidth: button.width };
+      });
+
+    await page.locator(".synthesis-root.sidebar-expanded").waitFor();
+    const expandedNav = await measureNav();
+    assert.closeTo(expandedNav.buttonWidth, expandedNav.navInnerWidth, 0.5);
+    assert.isAbove(expandedNav.buttonWidth, 180);
+
+    await page.locator(".sidebar-collapse-toggle").click();
+    await page.locator(".synthesis-root.sidebar-collapsed").waitFor();
+    const collapsedNav = await measureNav();
+    assert.closeTo(collapsedNav.buttonWidth, collapsedNav.navInnerWidth, 0.5);
+    assert.isBelow(collapsedNav.buttonWidth, 48);
 
     await page.locator(".sidebar-collapse-toggle").click();
     await page.locator(".synthesis-root.sidebar-expanded").waitFor();
-    const expandedNav = await page.evaluate(() => {
-      const nav = document.querySelector(".nav")!.getBoundingClientRect();
-      const button = document
-        .querySelector(".nav button")!
-        .getBoundingClientRect();
-      return { navWidth: nav.width, buttonWidth: button.width };
-    });
-    assert.closeTo(expandedNav.buttonWidth, expandedNav.navWidth, 0.5);
 
     await sendSnapshot(lifecycleSnapshot({ selectedNodeId: "zotero:item:A" }));
     await sendSnapshot(lifecycleSnapshot({ tab: "overview" }));
@@ -1751,7 +1758,7 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
       assert.isAtLeast(readerBounds!.width, rootBounds!.width * 0.9);
       await exported
         .locator(".topic-detail-tabs")
-        .getByRole("button", { name: "Report", exact: true })
+        .getByRole("tab", { name: "Report", exact: true })
         .click();
       assert.include(
         await exported.locator(".topic-reading-surface").innerText(),
@@ -1800,12 +1807,12 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
       );
       await exported
         .locator(".topic-detail-tabs")
-        .getByRole("button", { name: "Citation Graph", exact: true })
+        .getByRole("tab", { name: "Citation Graph", exact: true })
         .click();
       await exported.waitForSelector(".sigma-stage canvas");
       await exported
         .locator(".topic-detail-tabs")
-        .getByRole("button", { name: "Overview", exact: true })
+        .getByRole("tab", { name: "Overview", exact: true })
         .click();
       assert.equal(await exported.locator(".sigma-stage canvas").count(), 0);
       assert.deepEqual(errors, []);

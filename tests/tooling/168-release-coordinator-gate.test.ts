@@ -133,6 +133,41 @@ describe("release coordinator gate", function () {
     });
   });
 
+  it("allows the first tag for an already committed package version", async function () {
+    await withPackageVersion("0.5.5", async (packageJsonPath) => {
+      const report = await analyzeReleaseGate({
+        packageJsonPath,
+        targetVersion: "v0.5.5",
+        commandRunner: commandRunner(),
+        testNodeFullPassed: true,
+        lintCheckPassed: true,
+        contentPackageReleaseVerified: true,
+      });
+
+      assert.equal(report.next_action, "ready_to_release");
+      assert.include(
+        report.suggested_commands,
+        "git push origin refs/tags/v0.5.5",
+      );
+    });
+  });
+
+  it("blocks a target below the committed package version", async function () {
+    await withPackageVersion("0.5.6", async (packageJsonPath) => {
+      const report = await analyzeReleaseGate({
+        packageJsonPath,
+        targetVersion: "v0.5.5",
+        commandRunner: commandRunner(),
+        testNodeFullPassed: true,
+        lintCheckPassed: true,
+        contentPackageReleaseVerified: true,
+      });
+
+      assert.include(blockerCodes(report), "target_version_not_greater");
+      assert.equal(report.next_action, "resolve_blockers");
+    });
+  });
+
   it("treats a GitHub release not-found response as a missing release", async function () {
     await withPackageVersion("0.5.4", async (packageJsonPath) => {
       const report = await analyzeReleaseGate({

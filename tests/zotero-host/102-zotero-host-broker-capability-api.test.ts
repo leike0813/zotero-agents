@@ -101,6 +101,9 @@ import type {
 } from "../../packages/synthesis-contracts/src/sourceReferenceArtifact";
 import type { LiteratureScoreArtifact } from "../../packages/synthesis-contracts/src/literatureArtifacts";
 import { hashSynthesisContractCanonicalJson } from "../../packages/synthesis-contracts/src/index";
+import { lockSelection } from "../../src/modules/selectionContext";
+import { loadWorkflowManifests } from "../../src/workflows/loader";
+import { planWorkflowExecutionUnits } from "../../src/workflows/runtime";
 
 const HOST_BRIDGE_CONTEXT_GET_CURRENT_VIEW = "context.get_current_view";
 
@@ -7080,6 +7083,149 @@ describe("zotero host broker capability api", function () {
     });
   });
 
+  it("treats downloaded web attachments as readable literature sources", async function () {
+    const parent = await createParentItem("Downloaded Web Source Parent");
+    const root = await mkTempDir("stored-url-literature-source");
+    const storedPath = joinPath(root, "nested", "downloaded.pdf");
+    await writeUtf8(storedPath, "%PDF downloaded web source");
+    const stored = new Zotero.Item("attachment") as Zotero.Item & {
+      attachmentLinkMode: number;
+    };
+    stored.parentItemID = parent.id;
+    stored.attachmentLinkMode = 1;
+    stored.setField("title", "Downloaded web PDF");
+    stored.setField("contentType", "application/pdf");
+    stored.setFilePath(storedPath);
+    await stored.saveTx();
+
+    const unavailable = new Zotero.Item("attachment") as Zotero.Item & {
+      attachmentLinkMode: number;
+    };
+    unavailable.parentItemID = parent.id;
+    unavailable.attachmentLinkMode = 1;
+    unavailable.setField("title", "Undownloaded web PDF");
+    unavailable.setField("contentType", "application/pdf");
+    await unavailable.saveTx();
+
+    const linked = new Zotero.Item("attachment") as Zotero.Item & {
+      attachmentLinkMode: number;
+    };
+    linked.parentItemID = parent.id;
+    linked.attachmentLinkMode = 3;
+    linked.setField("title", "Linked web page");
+    linked.setField("url", "https://example.test/paper");
+    linked.setFilePath(storedPath);
+    await linked.saveTx();
+
+    const parentRef = { libraryId: parent.libraryID, key: parent.key };
+    const storedRef = { libraryId: stored.libraryID, key: stored.key };
+    const unavailableRef = {
+      libraryId: unavailable.libraryID,
+      key: unavailable.key,
+    };
+    const linkedRef = { libraryId: linked.libraryID, key: linked.key };
+    const broker = createZoteroHostCapabilityBroker();
+    try {
+      const storedDetail = await broker.library.getItemDetail(storedRef);
+      const unavailableDetail =
+        await broker.library.getItemDetail(unavailableRef);
+      const linkedDetail = await broker.library.getItemDetail(linkedRef);
+      assert.strictEqual(storedDetail.kind, "attachment");
+      assert.strictEqual(unavailableDetail.kind, "attachment");
+      assert.strictEqual(linkedDetail.kind, "attachment");
+      if (storedDetail.kind !== "attachment") assert.fail("expected stored");
+      if (unavailableDetail.kind !== "attachment")
+        assert.fail("expected unavailable");
+      if (linkedDetail.kind !== "attachment") assert.fail("expected linked");
+      assert.deepEqual(storedDetail.item.file, {
+        state: "available",
+        path: storedPath,
+        sizeBytes: 0,
+        modifiedAt: null,
+      });
+      assert.deepEqual(unavailableDetail.item.file, { state: "missing" });
+      assert.deepEqual(linkedDetail.item.file, { state: "not_applicable" });
+
+      const fileStates: Record<string, typeof storedDetail.item.file> = {};
+      let cursor: string | undefined;
+      let returned = 0;
+      do {
+        const page = await broker.library.getItemAttachments(parentRef, {
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        });
+        assert.strictEqual(page.returned, page.attachments.length);
+        assert.strictEqual(page.total, 3);
+        returned += page.returned;
+        for (const attachment of page.attachments) {
+          fileStates[attachment.ref.key] = attachment.file;
+        }
+        cursor = page.nextCursor || undefined;
+        if (!page.hasMore) break;
+      } while (cursor);
+      assert.strictEqual(returned, 3);
+      assert.deepEqual(fileStates[storedRef.key], storedDetail.item.file);
+      assert.deepEqual(
+        fileStates[unavailableRef.key],
+        unavailableDetail.item.file,
+      );
+      assert.deepEqual(fileStates[linkedRef.key], linkedDetail.item.file);
+
+      const mutation = await broker.attachments.updateMetadata(
+        {
+          operationId: "stored-url-receipt-file-state",
+          attachmentRef: storedRef,
+          patch: { title: "Downloaded web PDF receipt" },
+        },
+        { ownerId: "stored-url-receipt-test" },
+      );
+      assert.strictEqual(mutation.outcome, "committed");
+      if (mutation.outcome !== "committed")
+        assert.fail("expected attachment update");
+      assert.strictEqual(mutation.result.attachment.file.state, "available");
+
+      const loaded = await loadWorkflowManifests("workflows_builtin", {
+        workflowSourceKind: "builtin",
+      });
+      assert.isEmpty(loaded.errors);
+      const workflow = loaded.workflows.find(
+        (candidate) => candidate.manifest.id === "literature-analysis",
+      );
+      if (!workflow) assert.fail("literature-analysis workflow not loaded");
+      const fromParent = await planWorkflowExecutionUnits({
+        workflow,
+        selectionContext: lockSelection([
+          { kind: "parent", itemType: parent.itemType, ref: parentRef },
+        ]),
+      });
+      const fromAttachment = await planWorkflowExecutionUnits({
+        workflow,
+        selectionContext: lockSelection([
+          {
+            kind: "attachment",
+            itemType: "attachment",
+            ref: storedRef,
+            filename: "downloaded.pdf",
+            contentType: "application/pdf",
+          },
+        ]),
+      });
+      for (const planned of [fromParent, fromAttachment]) {
+        assert.lengthOf(planned.units, 1);
+        assert.deepEqual(planned.units[0].targetParentRef, parentRef);
+        assert.deepEqual(
+          planned.units[0].selectionContext.items.map((item) => ({
+            ref: item.ref,
+            fileState: item.fileState,
+          })),
+          [{ ref: storedRef, fileState: "available" }],
+        );
+      }
+    } finally {
+      await removeRuntimePath(root);
+    }
+  });
+
   it("keeps payload continuation through empty candidates and rejects stale content", async function () {
     const parent = await createParentItem("Payload scan parent");
     const note = await nativeFixtureMutations.parent.addNote(parent, {
@@ -8669,6 +8815,7 @@ describe("zotero host broker capability api", function () {
   it("normalizes Host file paths and keeps exists a total boolean probe", async function () {
     Object.assign(Zotero, { isWin: true });
     const runtime = globalThis as {
+      Zotero: { isWin?: boolean; isMac?: boolean; isLinux?: boolean };
       IOUtils?: {
         exists?: (path: string) => Promise<boolean>;
         stat?: (path: string) => Promise<{
@@ -8678,6 +8825,11 @@ describe("zotero host broker capability api", function () {
         }>;
         readUTF8?: (path: string) => Promise<string>;
       };
+    };
+    const previousZoteroPlatformFlags = {
+      isWin: runtime.Zotero.isWin,
+      isMac: runtime.Zotero.isMac,
+      isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
     const probed: string[] = [];
@@ -8700,8 +8852,12 @@ describe("zotero host broker capability api", function () {
         return "content";
       },
     };
-    resetWorkflowHostApiForTests();
     try {
+      runtime.Zotero.isWin = true;
+      runtime.Zotero.isMac = false;
+      runtime.Zotero.isLinux = false;
+      resetWorkflowHostApiForTests();
+
       const hostApi = createWorkflowHostApi();
       assert.isTrue(await hostApi.file.exists("E:/research/a b.md"));
       assert.isFalse(await hostApi.file.exists("E:/research/broken.md"));
@@ -8724,6 +8880,9 @@ describe("zotero host broker capability api", function () {
       assert.deepEqual(stated, ["E:\\research\\a b.md"]);
       assert.deepEqual(read, ["E:\\research\\a b.md"]);
     } finally {
+      runtime.Zotero.isWin = previousZoteroPlatformFlags.isWin;
+      runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
+      runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       if (previousIOUtils === undefined) {
         delete runtime.IOUtils;
       } else {

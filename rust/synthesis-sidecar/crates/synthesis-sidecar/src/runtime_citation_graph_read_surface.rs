@@ -1290,13 +1290,12 @@ fn resolve_cluster_paper_ref_aliases(
         .filter_map(|node| {
             let summary: Value = serde_json::from_str(&node.summary_json).ok()?;
             let aliases = summary["aliases"].as_array()?;
-            let requested = doi_refs.iter().find_map(|(original, alias)| {
+            doi_refs.iter().find_map(|(original, alias)| {
                 aliases
                     .iter()
                     .any(|candidate| candidate.as_str() == Some(alias))
                     .then(|| (original.clone(), node.literature_item_id.clone()))
-            });
-            requested
+            })
         })
         .try_fold(BTreeMap::new(), |mut resolved, (original, node_id)| {
             if resolved.insert(original, node_id).is_some() {
@@ -2088,7 +2087,11 @@ mod tests {
             json!({"maxNodes":1,"maxEdges":0}),
         ] {
             assert!(
-                read_request("client.queryCitationGraphCluster", &[value.clone()]).is_ok(),
+                read_request(
+                    "client.queryCitationGraphCluster",
+                    std::slice::from_ref(&value)
+                )
+                .is_ok(),
                 "rejected {value}"
             );
         }

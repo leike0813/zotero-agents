@@ -1,6 +1,9 @@
 import { assert } from "chai";
+import { build } from "esbuild";
 import { promises as fs } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { checkRuntimeDiagnosticsReleaseElision } from "../../scripts/check-runtime-diagnostics-release-elision";
+import { runtimeDiagnosticsSideEffectsPlugin } from "../../scripts/runtime-diagnostics-esbuild";
 
 describe("runtime diagnostics release elision", function () {
   this.timeout(30_000);
@@ -24,6 +27,35 @@ describe("runtime diagnostics release elision", function () {
     ]);
     assert.include(result.retainedStaticMarkers, "acp-trace-replay");
     assert.isTrue(result.releaseReplayOutputEqual);
+  });
+
+  it("preserves safe runtime error reasons when sidecar traces are elided", async function () {
+    const { outputFiles } = await build({
+      stdin: {
+        contents: `
+          import { normalizeSynthesisSidecarRpcError, SynthesisSidecarRpcError }
+            from "./src/modules/synthesis/sidecar/synthesisSidecarRpcClient";
+          export function reason(reason) {
+            return normalizeSynthesisSidecarRpcError(
+              new SynthesisSidecarRpcError("service_unavailable", { reason })
+            ).details.sidecarReason;
+          }
+        `,
+        resolveDir: process.cwd(),
+      },
+      bundle: true,
+      define: { __debug_mode__: "false" },
+      format: "iife",
+      globalName: "rpc",
+      plugins: [runtimeDiagnosticsSideEffectsPlugin],
+      write: false,
+    });
+    const rpc = runInNewContext(`${outputFiles[0].text}\nrpc`, {
+      TextDecoder,
+      TextEncoder,
+    }) as { reason(value: unknown): string };
+    assert.equal(rpc.reason("embedding_http_401"), "embedding_http_401");
+    assert.equal(rpc.reason("private/path"), "service_unavailable");
   });
 
   it("uses one manifest for build classification and real-entry marker checks", async function () {

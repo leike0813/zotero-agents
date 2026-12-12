@@ -229,6 +229,11 @@ describe("markdown attachment open probe", function () {
       },
     };
     const zotero = (globalThis as any).Zotero || {};
+    const previousZoteroPlatformFlags = {
+      isWin: zotero.isWin,
+      isMac: zotero.isMac,
+      isLinux: zotero.isLinux,
+    };
     const originalLaunchFile = zotero.launchFile;
     const originalFile = zotero.File;
     const launched: string[] = [];
@@ -250,6 +255,10 @@ describe("markdown attachment open probe", function () {
     };
 
     try {
+      zotero.isWin = true;
+      zotero.isMac = false;
+      zotero.isLinux = false;
+
       await openMarkdownAttachmentTab({
         itemID: "bridge-load",
         itemKey: "BRIDGELOAD",
@@ -354,6 +363,9 @@ describe("markdown attachment open probe", function () {
       await bridge?.openFolder();
       assert.deepEqual(revealed, ["D:\\Library\\bridge.md"]);
     } finally {
+      zotero.isWin = previousZoteroPlatformFlags.isWin;
+      zotero.isMac = previousZoteroPlatformFlags.isMac;
+      zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       if (originalLaunchFile) {
         zotero.launchFile = originalLaunchFile;
       } else {
@@ -429,6 +441,12 @@ describe("markdown attachment open probe", function () {
 
       assert.lengthOf(launched, 1);
       assert.match(launched[0], /markdown-reader.*\.html$/);
+      const relativeFallbackPath = path.relative(
+        path.resolve(tempDir),
+        path.resolve(launched[0]),
+      );
+      assert.isFalse(path.isAbsolute(relativeFallbackPath));
+      assert.isFalse(relativeFallbackPath.startsWith(".."));
       const fallbackHtml = await fs.readFile(launched[0], "utf8");
       assert.include(fallbackHtml, "# Fallback\\n\\nBody");
     } finally {

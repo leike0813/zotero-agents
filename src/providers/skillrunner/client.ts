@@ -634,11 +634,12 @@ export class SkillRunnerClient {
     if (canUseNativeFormData) {
       const form = new runtime.FormData!();
       for (const part of zipParts) {
-        form.append(
-          part.fieldName,
-          new runtime.Blob!([part.zipBytes]),
-          part.filename,
-        );
+        const { buffer, byteOffset, byteLength } = part.zipBytes;
+        const bytes =
+          buffer instanceof ArrayBuffer
+            ? new Uint8Array(buffer, byteOffset, byteLength)
+            : new Uint8Array(part.zipBytes);
+        form.append(part.fieldName, new runtime.Blob!([bytes]), part.filename);
       }
       body = form as unknown as BodyInit;
     } else {

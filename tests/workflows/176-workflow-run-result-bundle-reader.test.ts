@@ -75,10 +75,7 @@ function installFailingRemoval(
 }
 
 function assertCleanupDiagnostic(requestId: string) {
-  assert.isAtLeast(
-    listRuntimeLogs({ requestId, levels: ["warn"] }).length,
-    1,
-  );
+  assert.isAtLeast(listRuntimeLogs({ requestId, levels: ["warn"] }).length, 1);
 }
 
 describe("workflow run result bundle reader", function () {
@@ -212,7 +209,9 @@ describe("workflow run result bundle reader", function () {
       await assertPathMissing(handle.bundlePath);
       assert.equal(await fs.readFile(residualPath, "utf8"), "residual");
       await withRuntimeTemporaryCleanup(async () => undefined);
-      assert.isEmpty(listRuntimeLogs({ requestId: "request-staging-residual" }));
+      assert.isEmpty(
+        listRuntimeLogs({ requestId: "request-staging-residual" }),
+      );
     } finally {
       await handle.dispose().catch(() => undefined);
       await fs.rm(stagingRoot, { recursive: true, force: true });
@@ -227,7 +226,9 @@ describe("workflow run result bundle reader", function () {
       "s".repeat(90),
       "t".repeat(40),
     ].join("\\");
-    let handle: Awaited<ReturnType<typeof openRunResultBundleReader>> | undefined;
+    let handle:
+      | Awaited<ReturnType<typeof openRunResultBundleReader>>
+      | undefined;
     let stagingRoot = "";
     try {
       handle = await openRunResultBundleReader({
@@ -241,7 +242,9 @@ describe("workflow run result bundle reader", function () {
       await assertPathMissing(handle.bundlePath);
       assert.isTrue(await pathExists(ownerPath));
       await withRuntimeTemporaryCleanup(async () => undefined);
-      assert.isEmpty(listRuntimeLogs({ requestId: "request-staging-owner-marker" }));
+      assert.isEmpty(
+        listRuntimeLogs({ requestId: "request-staging-owner-marker" }),
+      );
     } finally {
       await handle?.dispose().catch(() => undefined);
       if (stagingRoot) {
@@ -312,9 +315,12 @@ describe("workflow run result bundle reader", function () {
       requestId: "request-original-error",
     });
     const stagingRoot = path.dirname(handle.bundlePath);
-    const originalError = Object.assign(new Error("original workflow failure"), {
-      code: "workflow_original_failure",
-    });
+    const originalError = Object.assign(
+      new Error("original workflow failure"),
+      {
+        code: "workflow_original_failure",
+      },
+    );
     const restore = installFailingRemoval(stagingRoot);
     let caught: unknown;
     try {

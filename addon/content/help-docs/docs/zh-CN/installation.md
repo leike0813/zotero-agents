@@ -2,7 +2,7 @@
 
 ## 系统要求
 
-- **Zotero**：7.0 或更高版本（推荐 Zotero 10）
+- **Zotero**：7.0 至 10.x
 - **平台**：Windows 10+、macOS 12+、Linux（x86_64 / x86 / ARM64 / ARM）
 
 > **关于 Zotero 版本**：本插件支持 Zotero 7、9 和 10。Windows 与 Linux 固定验证代表版本 7.0.32、9.0.6 和 10.0.1。macOS 上的 Zotero 10 当前只有非阻塞的正式 XPI smoke 证据，不代表覆盖所有历史 patch 版本。
@@ -27,14 +27,7 @@
 
 ### 从源码构建
 
-```bash
-git clone https://github.com/leike0813/zotero-agents.git
-cd zotero-agents
-npm install
-npm run build
-```
-
-构建产物位于 `.scaffold/build/` 目录。
+从源码构建需要 Node.js 24 或更高版本。请按所用版本的[构建准备说明](https://github.com/leike0813/zotero-agents/blob/dev/.agents/skills/zotero-agents-build-preflight/SKILL.md)核对原生组件和官方工作流内容，再生成 XPI。
 
 ## 安装官方 Workflow 包
 
@@ -49,8 +42,8 @@ npm run build
 ### 方法二：偏好设置中安装
 
 1. 打开 **Zotero → 设置 → Zotero Agents**
-2. 在 **Workflow 设置** 区域点击 **安装官方 Workflow 包**
-3. 也可以在此处切换更新频道（stable / beta / dev）后检查更新
+2. 在**官方 Workflow 包**区域选择频道，点击**检查更新**。
+3. 核对可用包的版本，再点击**安装**或**更新**。
 
 ### 更新机制
 
@@ -59,6 +52,8 @@ npm run build
 - 更新后自动重新加载 Workflow 列表
 
 官方 Workflow 包仓库：[GitHub](https://github.com/leike0813/zotero-agents-workflows) · [Gitee 镜像](https://gitee.com/leike0813/zotero-agents-workflows)
+
+插件和官方工作流包分别编号。正式版用户先选 `stable`，测试对应频道时再选 `beta` 或 `dev`。在 Zotero Agents 设置中可查看已安装的内容包版本和频道。若提示不兼容，请按界面给出的原因核对所需的 Zotero 和插件版本，再检查更新。升级后若发现旧版文献分析产物，可到 [Dashboard](#doc/dashboard) 审阅个人文献库中的迁移候选。
 
 ## 验证安装
 

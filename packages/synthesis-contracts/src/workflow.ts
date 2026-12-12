@@ -372,6 +372,7 @@ type SynthesisArtifactCapabilityResultMap = {
   "client.getPaperArtifactManifest": SynthesisPaperArtifactManifestResult;
   "client.readPaperArtifacts": SynthesisPaperArtifactsResult;
   "client.exportFilteredPaperArtifacts": SynthesisArtifactExportResult;
+  "client.resolveTopicPaperDigest": SynthesisWorkbenchPaperDigestResult;
 };
 
 export function rebuildSynthesisArtifactCapabilityResult<

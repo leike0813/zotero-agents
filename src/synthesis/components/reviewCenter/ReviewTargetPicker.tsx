@@ -164,7 +164,7 @@ export function ReviewTargetPickerOverlay(
       >
         <div class="reference-target-popover-header">
           <strong>{t("synthesis-action-manual-target")}</strong>
-          <button type="button" onClick={onClose}>
+          <button type="button" class="ghost" onClick={onClose}>
             {t("synthesis-action-close")}
           </button>
         </div>
