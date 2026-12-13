@@ -269,6 +269,24 @@ staged-payload digest, and release-set ID. The payload digest is calculated
 from the final staged file set, with release-set metadata kept outside the
 payload it identifies.
 
+The Generic layer owns the built-in workflow catalog. Its inputs include the
+workflow and package manifests, the workflow contract projection, backend
+constants and the catalog renderer. Changes reach Generic and its Hermes
+consumer. The release plan distinguishes surfaces to rematerialize
+(`surfaces`) from layers eligible for a patch (`patchCandidates`). A CLI
+binary change alone rematerializes all three without consuming their patches.
+When the shared CLI identity and release manifest are unchanged, a digest
+change with no matching input appears in `unexplainedSurfaces`. Resolve the
+input or regenerate stale content before locking a version.
+
+The release workflow transfers the surface directories, finalization files
+and prebuild commit separately from the prebuild checkout. Hidden payload
+files such as the Hermes `.gitignore` participate in verification. After
+download and again from the fetched immutable tags, the verifier compares
+each root manifest with the prepared release set and hashes every other
+file, including nested manifests. All three tags must pass before any
+mutable pointer advances.
+
 ### Stable and development channels
 
 Host Bridge publishes each surface on either the `stable` channel (the
@@ -305,9 +323,9 @@ that channel's complete receipt. Root
 whichever channel prepared them; planning, recovery, and promotion read the
 selected channel's completed history instead. Historical complete records
 without a channel field belong to `stable` when their CLI identity has no
-prerelease suffix. The stable channel's completed baseline is the immutable
-set `hbrs-8c6de08010d459a0e87e74f2` (CLI `0.5.1`, surfaces `0.5.2`);
-publication appends new identities rather than rewriting it.
+prerelease suffix. Read the current stable baseline from the matching
+release set and complete receipt under `releases/host-bridge/stable/`.
+Publication preserves every earlier immutable tag.
 
 The channels publish to separate mutable targets. Stable finalizes `main` and
 advances `host-bridge/zotero-bridge-cli-bundle` for the CLI bundle and `main`

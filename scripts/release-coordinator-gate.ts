@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import semver from "semver";
+import { isWorkflowCatalogInput } from "./host-bridge/host-bridge-workflow-catalog";
 import {
   buildPiAcceptanceReport,
   collectPiCandidate,
@@ -208,6 +209,7 @@ function uniqueSorted(values: string[]) {
 function isHostBridgeFile(file: string) {
   const normalized = normalizePath(file);
   return (
+    isWorkflowCatalogInput(normalized) ||
     HOST_BRIDGE_EXACT_FILES.has(normalized) ||
     HOST_BRIDGE_PREFIXES.some((prefix) => normalized.startsWith(prefix))
   );

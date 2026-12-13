@@ -1,9 +1,20 @@
 import { assert } from "chai";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostBridgeChannelForVersion } from "../../scripts/host-bridge/host-bridge-release-channels.mjs";
+import {
+  materializeHostBridgeSurfaces,
+  stagedHostBridgePayloadDigests,
+  verifyHostBridgeSurfaces,
+} from "../../scripts/host-bridge/materialize-host-bridge-surfaces";
 import {
   bumpHostBridgeSurfacePatch,
   hostBridgeSkillGeneratedRoot,
@@ -12,6 +23,22 @@ import {
   resolveHostBridgeSurface,
 } from "../../scripts/host-bridge/host-bridge-surface-model";
 import { renderHostBridgeSurfaces } from "../../scripts/host-bridge/render-host-bridge-surfaces";
+
+function verificationFixture(verifyRoot: string) {
+  const releaseSet = JSON.parse(
+    readFileSync(
+      join(process.cwd(), "releases/host-bridge/release-set.json"),
+      "utf8",
+    ),
+  );
+  for (const [name, contentDigest] of Object.entries(
+    stagedHostBridgePayloadDigests(process.cwd()),
+  )) {
+    releaseSet.surfaces[name].contentDigest = contentDigest;
+  }
+  materializeHostBridgeSurfaces({ outputRoot: verifyRoot, releaseSet });
+  return releaseSet;
+}
 
 describe("host bridge surface definitions", function () {
   it("renders inherited command catalogs into a separate output tree", function () {
@@ -313,6 +340,40 @@ describe("host bridge surface definitions", function () {
         /cycle|duplicate|mount|bundle root/i,
         testCase.label,
       );
+    }
+  });
+
+  it("verifies materialized payloads and rejects drift", function () {
+    this.timeout(60000);
+    const verifyRoot = mkdtempSync(join(tmpdir(), "host-bridge-verify-"));
+    try {
+      const releaseSet = verificationFixture(verifyRoot);
+      const verify = () => verifyHostBridgeSurfaces({ releaseSet, verifyRoot });
+      verify();
+
+      const gitignore = join(verifyRoot, "librarian-profile/.gitignore");
+      const gitignoreText = readFileSync(gitignore, "utf8");
+      rmSync(gitignore);
+      assert.throws(verify, /content digest mismatch/i);
+      writeFileSync(gitignore, gitignoreText, "utf8");
+
+      const extra = join(verifyRoot, "library-agent/extra.txt");
+      writeFileSync(extra, "extra\n", "utf8");
+      assert.throws(verify, /content digest mismatch/i);
+      rmSync(extra);
+
+      const manifestPath = join(verifyRoot, "cli-bundle/manifest.json");
+      const manifest = readFileSync(manifestPath, "utf8");
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({ ...JSON.parse(manifest), releaseSetId: "different" }),
+        "utf8",
+      );
+      assert.throws(verify, /manifest does not match release set/i);
+      writeFileSync(manifestPath, manifest, "utf8");
+      verify();
+    } finally {
+      rmSync(verifyRoot, { recursive: true, force: true });
     }
   });
 });
