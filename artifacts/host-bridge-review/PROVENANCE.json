@@ -1,7 +1,7 @@
 {
   "schema": "host-bridge.review-mirror.v2",
-  "generatedAt": "2026-12-09T14:47:50.583Z",
-  "sourceCommit": "bf27e8be8dbe984b3b3082fe2cecb8e4cb10b74c",
+  "generatedAt": "2026-12-13T08:59:14.501Z",
+  "sourceCommit": "6ff522965310ab55d4cc2f84f862ef573cdb49b2",
   "surfaceDefinitions": {
     "path": "contracts/host-bridge/surfaces.json",
     "schema": "host-bridge.surface-definitions.v1",
@@ -1802,10 +1802,10 @@
       "relativePath": "references/workflow-catalog.md",
       "artifactPath": "zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-agent/references/workflow-catalog.md",
-      "sourceSha256": "bf42186b700c919bf2c13201b6d6a4a4b76d400ee44f7ca99da611d5385d170e",
-      "protectedStructureSha256": "360af7381fe0e8f05e369d466895030699577e7480584ae2e6fa083580e770a4",
-      "translatedSha256": "276e358f4ec195cba9a2ae74bd07aaa150bd89d9224db2a2309c388ddef3393f",
-      "translatedStructureSha256": "360af7381fe0e8f05e369d466895030699577e7480584ae2e6fa083580e770a4"
+      "sourceSha256": "28be793d803d7cd9aa4322ec5d8bd6ce5e77163dac32b8f4d29f4240598d5d43",
+      "protectedStructureSha256": "302802cd2585a86acb5095658aa7afc6a8c967c40ca62ced7f6089b0137ba818",
+      "translatedSha256": "dc4d3fde0da8c912d4f41cbef10d270cae08423ba8eb97494637e0c678cb3a3d",
+      "translatedStructureSha256": "302802cd2585a86acb5095658aa7afc6a8c967c40ca62ced7f6089b0137ba818"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",

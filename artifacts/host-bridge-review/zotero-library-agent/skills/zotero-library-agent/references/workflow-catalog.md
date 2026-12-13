@@ -66,7 +66,7 @@
 查找符合 collection 含义的 library 文献，并把已审阅匹配加入该 Zotero collection。
 
 - Package：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/collection-collector/workflow.json`；core：`false`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -107,7 +107,7 @@
 将面向手稿的研究材料、已分析的文献 artifacts 与 synthesis 证据导出到可移植捆绑包中。
 
 - Package：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/export-research-bundle/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源需求：`[{"id":"research-materialized-files","direction":"input","kind":"file","cardinality":"many","required":false,"accept":{"maxCount":1000,"maxBytes":17179869184}}]`。
@@ -188,7 +188,7 @@
 为单一文献来源运行有状态的问题解答与研究笔记会话。
 
 - 包：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/literature-explainer/workflow.json`；核心：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -248,7 +248,7 @@
 翻译一篇文献来源并应用翻译后的 artifact，同时保留学术结构。
 
 - 包：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/literature-translator/workflow.json`；核心：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -268,7 +268,7 @@
 使用标识符与搜索证据审计并修复所选文献的书目元数据。
 
 - 包：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/literature-metadata-curator/workflow.json`；核心：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -287,7 +287,7 @@
 搜索学术来源、审阅候选、以 agent 选择的子 agent 组研究已批准论文、在完成时收集独立的逐论文 payload，然后串行摄取进 Zotero。
 
 - Package：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/literature-search-ingest/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -310,7 +310,7 @@
 从当前 library 证据与可审阅建议引导受控 tag 词汇表。
 
 - 包：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/tag-bootstrapper/workflow.json`；核心：`false`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -347,7 +347,7 @@
 对照受控词表规范化并推断所选文献的 tags。
 
 - Package：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/tag-regulator/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -385,7 +385,7 @@
 合成前，增量地将当前文献库组织为 Planned Topics 与 Topic Graph 关系。
 
 - Package：`synthesis-layer`；manifest：`workflows_builtin/synthesis-layer/topic-planner/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -445,7 +445,7 @@
 从所选 synthesis topics 与 library 证据生成手稿引言与相关工作框架。
 
 - Package：`synthesis-layer`；manifest：`workflows_builtin/synthesis-layer/manuscript-literature-framing/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.job.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。

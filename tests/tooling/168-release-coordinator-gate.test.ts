@@ -275,12 +275,16 @@ describe("release coordinator gate", function () {
     });
   });
 
-  it("routes the unified Host Bridge release workflow to its pipeline", async function () {
+  it("routes catalog contracts and the unified release workflow to the Host Bridge pipeline", async function () {
     await withPackageVersion("0.5.4", async (packageJsonPath) => {
       const report = await analyzeReleaseGate({
         packageJsonPath,
         targetVersion: "v0.5.5",
-        changedFiles: [".github/workflows/release-host-bridge.yml"],
+        changedFiles: [
+          ".github/workflows/release-host-bridge.yml",
+          "src/workflows/manifestContract.ts",
+          "workflows_builtin/example/task/workflow.json",
+        ],
         commandRunner: commandRunner(),
         testNodeFullPassed: true,
         lintCheckPassed: true,
@@ -288,7 +292,12 @@ describe("release coordinator gate", function () {
       });
 
       assert.equal(report.next_action, "run_host_bridge_pipeline");
-      assert.isTrue(report.host_bridge.required);
+      assert.includeMembers(report.host_bridge.matched_files, [
+        ".github/workflows/release-host-bridge.yml",
+        "src/workflows/manifestContract.ts",
+        "workflows_builtin/example/task/workflow.json",
+      ]);
+      assert.isTrue(report.content_package.candidate);
     });
   });
 
@@ -302,6 +311,7 @@ describe("release coordinator gate", function () {
           packageJsonPath,
           targetVersion: "v0.5.5",
           changedFiles: [changedFile],
+          hostBridgeDone: true,
           commandRunner: commandRunner(),
           testNodeFullPassed: true,
           lintCheckPassed: true,

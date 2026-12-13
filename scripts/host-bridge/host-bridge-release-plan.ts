@@ -21,15 +21,25 @@ import {
   resolveHostBridgeCliVersion,
 } from "./host-bridge-release-channels.mjs";
 import { stagedHostBridgePayloadDigests } from "./materialize-host-bridge-surfaces";
+import { loadHostBridgeSurfaceDefinitions } from "./host-bridge-surface-model";
+import { WORKFLOW_CATALOG_SOURCES } from "./host-bridge-workflow-catalog";
+
+export const SURFACE_KEYS = {
+  "minimum-core": "cliBundle",
+  "generic-agent": "libraryAgent",
+  "hosted-agent": "librarianProfile",
+} as const;
 
 function git(args: string[], root: string) {
   try {
     return execFileSync("git", args, {
       cwd: root,
+      maxBuffer: 8 * 1024 * 1024,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOBUFS") throw error;
     return "";
   }
 }
@@ -159,6 +169,7 @@ export function createHostBridgeReleasePlan(
           "skills_src/zotero-library-agent",
           "profiles_src/hermes/zotero-librarian",
           "workflows_builtin",
+          ...WORKFLOW_CATALOG_SOURCES,
           "rust/zotero-bridge/scripts",
         ]),
       }),
@@ -193,11 +204,24 @@ export function createHostBridgeReleasePlan(
             ? semver.inc(counter, "prerelease", "dev")!
             : counter
           : semver.inc(stableBase, "patch")!;
-  const surfaceNames = [
-    "cliBundle",
-    "libraryAgent",
-    "librarianProfile",
-  ] as const;
+  const { surfaces } = loadHostBridgeSurfaceDefinitions(
+    resolve(root, "contracts/host-bridge/surfaces.json"),
+  );
+  const surfaceNames = Object.values(SURFACE_KEYS);
+  // All three payloads embed the CLI release manifest, including its preparation key.
+  const sharedCliChanged =
+    previous?.cli?.version !== cliRelease.version ||
+    previous?.cli?.buildFingerprint !== cliRelease.buildFingerprint ||
+    classification.changedFiles.includes(
+      "releases/host-bridge/cli-release.json",
+    );
+  const unexplainedSurfaces = surfaceNames.filter(
+    (name) =>
+      previous &&
+      !sharedCliChanged &&
+      !classification.surfaces[name] &&
+      previous.surfaces[name].contentDigest !== digests[name],
+  );
   const surfaceBumps = Object.fromEntries(
     surfaceNames.map((name) => [
       name,
@@ -205,14 +229,16 @@ export function createHostBridgeReleasePlan(
         ? "none"
         : intent === "minor"
           ? "minor"
-          : classification.surfaces[name] &&
+          : classification.patchCandidates[name] &&
               previous?.surfaces?.[name]?.contentDigest !== digests[name]
             ? "patch"
             : "none",
     ]),
   ) as Record<(typeof surfaceNames)[number], "none" | "patch" | "minor">;
   const surfacePatches = Object.fromEntries(
-    surfaceNames.map((name) => {
+    surfaces.map((surface) => {
+      const name = SURFACE_KEYS[surface.kind];
+      if (selected === "dev" || alreadyPrepared) return [name, surface.patch];
       const oldVersion = previous?.surfaces?.[name]?.version;
       const sameLine =
         oldVersion &&
@@ -236,6 +262,7 @@ export function createHostBridgeReleasePlan(
     preparationKey,
     alreadyPrepared,
     surfacePatches,
+    unexplainedSurfaces,
     prebuildRequired:
       cliRelease.binariesBuildFingerprint !== cliBuildFingerprint ||
       (cliRelease.binariesVersion || cliRelease.version) !== targetCliVersion,

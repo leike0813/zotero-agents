@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isWorkflowCatalogInput } from "./host-bridge-workflow-catalog";
 
 export type HostBridgeSemanticReviewContext = {
   schema: "host-bridge.semantic-review-context.v1";
@@ -28,13 +29,15 @@ function sortedUnique(paths: string[]) {
 function gitLines(args: string[]) {
   try {
     return execFileSync("git", args, {
+      maxBuffer: 8 * 1024 * 1024,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     })
       .split(/\r?\n/)
       .map(normalizePath)
       .filter(Boolean);
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOBUFS") throw error;
     return [];
   }
 }
@@ -157,15 +160,6 @@ function isHostBridgeOpenSpec(path: string) {
   );
 }
 
-function isWorkflowCatalog(path: string) {
-  return (
-    path === "workflows_builtin/manifest.json" ||
-    (path.startsWith("workflows_builtin/") &&
-      (path.endsWith("/workflow.json") ||
-        path.endsWith("/workflow-package.json")))
-  );
-}
-
 function isSpecLayer(path: string) {
   return (
     path === "src/modules/hostBridgeCapabilityRegistry.ts" ||
@@ -190,7 +184,7 @@ function isSpecLayer(path: string) {
     path === "scripts/host-bridge/host-bridge-review-mirror.ts" ||
     isAgentControlContract(path) ||
     isReleaseContract(path) ||
-    isWorkflowCatalog(path) ||
+    isWorkflowCatalogInput(path) ||
     isHostBridgeOpenSpec(path)
   );
 }

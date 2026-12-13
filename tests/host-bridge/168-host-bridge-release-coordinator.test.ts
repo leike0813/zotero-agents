@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import {
   buildHostBridgeReleaseSet,
   classifyHostBridgeReleaseChanges,
+  HOST_BRIDGE_PUBLIC_CONTENT,
   verifyHostBridgeReleaseSetSurfaces,
 } from "../../scripts/host-bridge/host-bridge-release-set";
 import {
@@ -525,6 +526,113 @@ describe("Host Bridge release coordinator", function () {
     );
   });
 
+  it("plans a catalog change once and flags payload changes without an input", function () {
+    const root = mkdtempSync(join(tmpdir(), "host-bridge-catalog-"));
+    const write = (file: string, value: unknown) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(
+        join(root, file),
+        typeof value === "string" ? value : JSON.stringify(value),
+      );
+    };
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: root });
+      write(".gitignore", "/*\n!/src/\n");
+      const definitions = "contracts/host-bridge/surfaces.json";
+      const manifest = JSON.parse(readFileSync(definitions, "utf8"));
+      for (const surface of manifest.surfaces) surface.patch = 3;
+      write(definitions, manifest);
+      for (const dir of HOST_BRIDGE_PUBLIC_CONTENT.libraryAgent) {
+        write(`${dir}/example`, "skill");
+      }
+      write("skills_src/zotero-bridge-cli/README.md", "cli");
+      write("rust/zotero-bridge/scripts/install.sh", "install");
+      write("rust/zotero-bridge/scripts/install.ps1", "install");
+      const profile = "profiles/hermes/zotero-librarian";
+      write(`${profile}/README.md`, "profile");
+      const cli = {
+        version: "0.5.2",
+        buildFingerprint: "a".repeat(64),
+        binaries: [],
+      };
+      write(
+        "scripts/host-bridge/host-bridge-cli-release-governance.mjs",
+        `console.log(JSON.stringify({fingerprint:"${cli.buildFingerprint}"}))`,
+      );
+      const release = "releases/host-bridge";
+      write(`${release}/versions.json`, {
+        version: cli.version,
+        dev_version: "0.5.2-dev.7",
+      });
+      write(`${release}/cli-release.json`, cli);
+      const digests = stagedHostBridgePayloadDigests(root);
+      write(`${release}/stable/release-set.json`, {
+        releaseSetId: "baseline",
+        cli,
+        surfaces: Object.fromEntries(
+          Object.entries(digests).map(([name, contentDigest]) => [
+            name,
+            { version: "0.5.3", contentDigest },
+          ]),
+        ),
+      });
+      write(`${release}/stable/latest-complete-release-receipt.json`, {
+        releaseSetId: "baseline",
+        status: "complete",
+        sourceCommit: "HEAD",
+      });
+      const before = createHostBridgeReleasePlan(root);
+      write(
+        "profiles_src/hermes/zotero-librarian/scripts/__pycache__/sample.pyc",
+        "cache",
+      );
+      assert.equal(
+        createHostBridgeReleasePlan(root).preparationKey,
+        before.preparationKey,
+      );
+      write(`${profile}/README.md`, "drift");
+      assert.deepEqual(createHostBridgeReleasePlan(root).unexplainedSurfaces, [
+        "librarianProfile",
+      ]);
+      write(`${profile}/README.md`, "profile");
+      write(".gitignore", "/*\n!/rust/\n/rust/zotero-bridge/scripts/\n");
+      write("rust/zotero-bridge/Cargo.toml", "version = '0.5.3-dev.0'");
+      write(`${release}/cli-release.json`, { ...cli, version: "0.5.3-dev.0" });
+      const cliOnly = createHostBridgeReleasePlan(root);
+      assert.isTrue(cliOnly.cliBinaryInputs);
+      assert.deepEqual(cliOnly.surfacePatches, before.surfacePatches);
+      write(".gitignore", "/*\n!/src/\n");
+      write(`${release}/cli-release.json`, cli);
+      write("src/workflows/manifestContract.ts", "new provider");
+      for (const dir of [
+        "addon/content/host-bridge-skills",
+        `${profile}/skills`,
+      ]) {
+        write(
+          `${dir}/zotero-library-agent/references/workflow-catalog.md`,
+          "new provider",
+        );
+      }
+      const plan = createHostBridgeReleasePlan(root);
+      assert.notEqual(plan.preparationKey, before.preparationKey);
+      assert.isEmpty(plan.unexplainedSurfaces);
+      assert.deepEqual(plan.surfacePatches, {
+        cliBundle: 3,
+        libraryAgent: 4,
+        librarianProfile: 4,
+      });
+      const dev = createHostBridgeReleasePlan(root, "auto", "dev");
+      assert.equal(dev.targetCliVersion, "0.5.3-dev.0");
+      assert.deepEqual(dev.surfacePatches, {
+        cliBundle: 3,
+        libraryAgent: 3,
+        librarianProfile: 3,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps dev iterations independent and promotes from the stable counter", async function () {
     const root = mkdtempSync(join(tmpdir(), "host-bridge-channel-versions-"));
     try {
@@ -648,6 +756,11 @@ describe("Host Bridge release coordinator", function () {
   });
 
   it("classifies release inputs independently from generated drift", function () {
+    const binary = classifyHostBridgeReleaseChanges([
+      "scripts/host-bridge/build-zotero-bridge-cli.mjs",
+    ]);
+    assert.isTrue(binary.cliBinaryInputs);
+    assert.isFalse(Object.values(binary.patchCandidates).some(Boolean));
     const plan = classifyHostBridgeReleaseChanges([
       "rust/zotero-bridge/src/commands.rs",
       "rust/zotero-bridge/scripts/install.sh",
@@ -667,8 +780,23 @@ describe("Host Bridge release coordinator", function () {
     ]);
   });
 
-  it("classifies README semantic sources by their published surfaces", function () {
+  it("classifies semantic sources by their published surfaces", function () {
     const cases = [
+      ...[
+        "src/workflows/manifestContract.ts",
+        "src/config/defaults.ts",
+        "scripts/host-bridge/host-bridge-workflow-catalog.ts",
+        "workflows_builtin/manifest.json",
+        "workflows_builtin/example/workflow-package.json",
+        "workflows_builtin/example/task/workflow.json",
+      ].map((path) => ({
+        path,
+        surfaces: {
+          cliBundle: false,
+          libraryAgent: true,
+          librarianProfile: true,
+        },
+      })),
       {
         path: "skills_src/zotero-bridge-cli/README.md",
         surfaces: {
