@@ -2444,7 +2444,11 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           {
             action: "open-backend-manager",
             label: pi
-              ? labelFrom(labelSource, "actions.agentSettings", "Agent Settings")
+              ? labelFrom(
+                  labelSource,
+                  "actions.agentSettings",
+                  "Agent Settings",
+                )
               : labelFrom(
                   labelSource,
                   "actions.manageBackends",
