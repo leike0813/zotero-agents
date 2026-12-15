@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { equalBySignature } from "../../../shared/regionEquality";
 import { SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE } from "../../../shared/synthesisWorkbenchWireContract";
+import { SynthesisPagination } from "../SynthesisPagination";
 import { CanonicalRevisionWorkbench } from "./CanonicalRevisionWorkbench";
 import {
   RegistryActionButton,
@@ -338,7 +339,6 @@ export const RegistryRegion = memo(
   function RegistryRegion(props: RegistryRegionProps) {
     const { selection, t, onAction, reviewHandlers } = props;
     const panelRef = useRef<HTMLDivElement | null>(null);
-    const lastPageCommit = useRef<string | null>(null);
     const [expandedRowKeys, setExpandedRowKeys] = useState<ReadonlySet<string>>(
       new Set(),
     );
@@ -390,26 +390,6 @@ export const RegistryRegion = memo(
         : Math.ceil(indexWindow.total / SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE);
     const displayedPage = totalPages === 0 ? 0 : indexWindow?.number || 1;
     const canNavigate = indexWindow?.status === "ready";
-    const commitPage = (input: HTMLInputElement) => {
-      const raw = input.value.trim();
-      if (raw === lastPageCommit.current) return;
-      const parsed = Number(raw);
-      if (
-        !Number.isInteger(parsed) ||
-        parsed < 1 ||
-        totalPages === null ||
-        totalPages === 0
-      ) {
-        input.value = String(displayedPage);
-        lastPageCommit.current = input.value;
-        return;
-      }
-      const page = Math.min(parsed, totalPages);
-      input.value = String(page);
-      lastPageCommit.current = input.value;
-      if (page !== indexWindow?.number)
-        onAction("navigateIndexWindow", { page });
-    };
     return (
       <div
         class="panel registry-index-panel"
@@ -456,127 +436,45 @@ export const RegistryRegion = memo(
           />
         )}
         {!canonicalToolActive && indexWindow ? (
-          <nav
-            class="registry-index-pagination"
-            aria-label={t("synthesis-tab-index")}
-            data-index-window={indexWindow.number}
-          >
-            {(["first", "previous"] as const).map((direction) => (
-              <button
-                type="button"
-                class="secondary zs-icon-btn"
-                data-index-direction={direction}
-                aria-label={t(
-                  direction === "first"
-                    ? "synthesis-index-first-page"
-                    : "synthesis-index-previous-window",
-                )}
-                title={t(
-                  direction === "first"
-                    ? "synthesis-index-first-page"
-                    : "synthesis-index-previous-window",
-                )}
-                disabled={
-                  !canNavigate || totalPages === 0 || !indexWindow.hasPrevious
-                }
-                onClick={() => onAction("navigateIndexWindow", { direction })}
-              >
-                <span
-                  class={`zs-icon zs-icon-${direction === "first" ? "first-page" : "chevron-left"}`}
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
-            <label class="registry-index-page-control">
-              <input
-                type="number"
-                inputMode="numeric"
-                aria-label={t("synthesis-index-page-number")}
-                min="1"
-                max={totalPages || undefined}
-                value={displayedPage}
-                disabled={
-                  !canNavigate ||
-                  queryLoading ||
-                  totalPages === null ||
-                  totalPages === 0
-                }
-                data-index-page
-                onInput={() => {
-                  lastPageCommit.current = null;
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  commitPage(event.currentTarget);
-                  event.currentTarget.blur();
-                }}
-                onBlur={(event) => commitPage(event.currentTarget)}
-              />
-              <span aria-hidden="true">/</span>
-              <span>{totalPages ?? "—"}</span>
-            </label>
-            {(["next", "last"] as const).map((direction) => (
-              <button
-                type="button"
-                class="secondary zs-icon-btn"
-                data-index-direction={direction}
-                aria-label={t(
-                  direction === "last"
-                    ? "synthesis-index-last-page"
-                    : "synthesis-index-next-window",
-                )}
-                title={t(
-                  direction === "last"
-                    ? "synthesis-index-last-page"
-                    : "synthesis-index-next-window",
-                )}
-                disabled={
-                  direction === "next"
-                    ? !canNavigate || totalPages === 0 || !indexWindow.hasNext
-                    : !canNavigate ||
-                      queryLoading ||
-                      totalPages === null ||
-                      totalPages === 0 ||
-                      displayedPage >= totalPages
-                }
-                onClick={() =>
-                  onAction(
-                    "navigateIndexWindow",
-                    direction === "last"
-                      ? { page: totalPages! }
-                      : { direction },
-                  )
-                }
-              >
-                <span
-                  class={`zs-icon zs-icon-${direction === "last" ? "last-page" : "chevron-right"}`}
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
-            {queryLoading || indexWindow.queryStatus === "failed" ? (
-              <span class="registry-index-count-status" role="status">
-                {queryLoading ? (
-                  <span class="button-spinner" aria-hidden="true" />
+          <SynthesisPagination
+            ariaLabel={t("synthesis-tab-index")}
+            dataWindow={indexWindow.number}
+            page={displayedPage}
+            totalPages={totalPages}
+            hasPrevious={canNavigate && !!indexWindow.hasPrevious}
+            hasNext={canNavigate && !!indexWindow.hasNext}
+            jumpDisabled={!canNavigate || queryLoading}
+            onNavigateDirection={(direction) =>
+              onAction("navigateIndexWindow", { direction })
+            }
+            onNavigatePage={(page) => onAction("navigateIndexWindow", { page })}
+            t={t}
+            trailing={
+              <>
+                {queryLoading || indexWindow.queryStatus === "failed" ? (
+                  <span class="registry-index-count-status" role="status">
+                    {queryLoading ? (
+                      <span class="button-spinner" aria-hidden="true" />
+                    ) : null}
+                    {t(
+                      queryLoading
+                        ? "synthesis-index-counting"
+                        : "synthesis-index-count-failed",
+                    )}
+                  </span>
                 ) : null}
-                {t(
-                  queryLoading
-                    ? "synthesis-index-counting"
-                    : "synthesis-index-count-failed",
-                )}
-              </span>
-            ) : null}
-            {indexFailed ? (
-              <button
-                type="button"
-                data-synthesis-action="refresh"
-                onClick={() => onAction("refresh", {})}
-              >
-                {t("synthesis-action-retry")}
-              </button>
-            ) : null}
-          </nav>
+                {indexFailed ? (
+                  <button
+                    type="button"
+                    data-synthesis-action="refresh"
+                    onClick={() => onAction("refresh", {})}
+                  >
+                    {t("synthesis-action-retry")}
+                  </button>
+                ) : null}
+              </>
+            }
+          />
         ) : null}
         {canonicalToolActive ? null : (
           <IndexReviewDrawer

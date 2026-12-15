@@ -981,6 +981,22 @@ Index SHALL filter and search all parents in the selected library and scope befo
 - **THEN** the page SHALL forward the existing action payload to the host
 - **AND** malformed page numbers SHALL NOT be forwarded.
 
+### Requirement: Topics views SHALL expose the complete inventory
+
+The Workbench SHALL continue bounded artifact and graph reads independently. After loading completes, the unfiltered hierarchy and the union of all unfiltered List or Grid pages SHALL expose the same set of readable materialized and non-deleted planned Topic IDs.
+
+#### Scenario: An inventory spans both read windows
+
+- **WHEN** a library contains 251 readable topics with a relation between the first and last graph batches
+- **THEN** all 251 IDs are reachable in each view and the graph retains the relation
+- **AND** List and Grid share a 50-topic page, apply filters and ordering before pagination, and preserve the current page when switching between them.
+
+#### Scenario: A continuation is pending or fails
+
+- **WHEN** the current Topics read has more data or a continuation fails
+- **THEN** users can browse the accepted pages without a final total, last-page action or arbitrary page jump
+- **AND** a failure offers retry without replacing the accepted data with an empty view.
+
 ### Requirement: Topics views SHALL include planned topics
 
 The Topics list and grid SHALL include planned and stale planned topics from the current bounded surface alongside materialized topics. A topic identifier SHALL appear once, with materialized content taking precedence. Planned topics SHALL display planning status without claiming synthesis metrics or changing artifact counts.

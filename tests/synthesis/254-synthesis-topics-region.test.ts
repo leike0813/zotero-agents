@@ -214,6 +214,250 @@ describe("synthesis topics region (src/synthesis/components/TopicsRegion)", func
     );
   }
 
+  function topicRows(
+    count: number,
+    freshness: (index: number) => string = () => "fresh",
+  ): TopicArtifactRowView[] {
+    return Array.from({ length: count }, (_, index) =>
+      makeRow({
+        id: `topic-${index}`,
+        title: `Topic ${index}`,
+        freshness: freshness(index),
+      }),
+    );
+  }
+
+  function pageInput(root: ParentNode) {
+    return root.querySelector<HTMLInputElement>("[data-index-page]")!;
+  }
+
+  function goToPage(root: ParentNode, page: number) {
+    const input = pageInput(root);
+    input.value = String(page);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  }
+
+  function clickPage(root: ParentNode, direction: "next" | "last") {
+    root
+      .querySelector<HTMLButtonElement>(
+        `[data-index-direction="${direction}"]`,
+      )!
+      .click();
+  }
+
+  it("pages topics locally and keeps the page across list and grid", async function () {
+    const selection = makeSelection({ rows: topicRows(125) });
+    const { root, rerender } = renderRegion(selection);
+    const pager = root.querySelector<HTMLElement>(".registry-index-pagination");
+    assert.ok(pager, "topics use the Index pagination control");
+    assert.include(pager!.textContent, "125 topics");
+
+    goToPage(root, 2);
+    await flush();
+    assert.equal(
+      root.querySelector(".topics-list-title-text")!.textContent,
+      "Topic 50",
+    );
+
+    buttonByText(root, "Grid")!.click();
+    rerender({ ...selection, viewMode: "grid" });
+    assert.equal(pageInput(root).value, "2");
+    assert.equal(
+      root.querySelector(".topic-card-head strong")!.textContent,
+      "Topic 50",
+    );
+  });
+
+  for (const scenario of [
+    {
+      name: "search",
+      patch: { search: "gnn" },
+      apply(root: HTMLElement) {
+        dispatchInput(
+          root.querySelector<HTMLInputElement>(
+            'input[data-synthesis-control-key="registry.search"]',
+          )!,
+          "gnn",
+        );
+      },
+    },
+    {
+      name: "sort",
+      patch: { sort: "paper_count" },
+      apply(root: HTMLElement) {
+        dispatchChange(
+          root.querySelector<HTMLSelectElement>("select")!,
+          "paper_count",
+        );
+      },
+    },
+    { name: "library", patch: { libraryId: 2 }, apply() {} },
+  ] as const) {
+    it(`returns to the first page when ${scenario.name} changes`, async function () {
+      const selection = makeSelection({
+        rows: topicRows(125),
+        libraryId: 1,
+      });
+      const { root, rerender } = renderRegion(selection);
+      goToPage(root, 2);
+      await flush();
+      scenario.apply(root);
+      rerender({ ...selection, ...scenario.patch });
+      await flush();
+      assert.equal(pageInput(root).value, "1");
+    });
+  }
+
+  it("returns to the first page when freshness changes", async function () {
+    const selection = makeSelection({
+      rows: topicRows(125, (index) => (index < 75 ? "fresh" : "stale")),
+    });
+    const { root } = renderRegion(selection);
+    goToPage(root, 2);
+    await flush();
+    root
+      .querySelector<HTMLButtonElement>('[data-topic-freshness="stale"]')!
+      .click();
+    await flush();
+    assert.equal(pageInput(root).value, "1");
+    assert.include(
+      root.querySelector(".topics-pagination-count")!.textContent,
+      "50 topics",
+    );
+  });
+
+  it("resets the virtual window on page changes and clamps after deletion", async function () {
+    const rows = topicRows(125);
+    const selection = makeSelection({ rows });
+    const { root, rerender } = renderRegion(selection);
+    const viewport = root.querySelector<HTMLElement>(".topics-table-wrap")!;
+    viewport.scrollTop = 9000;
+
+    clickPage(root, "next");
+    await flush();
+    assert.equal(pageInput(root).value, "2");
+    assert.equal(
+      root.querySelector(".topics-list-title-text")!.textContent,
+      "Topic 50",
+    );
+    assert.strictEqual(
+      root.querySelector(".topics-table-wrap"),
+      viewport,
+      "page changes retain the table DOM",
+    );
+    assert.equal(
+      viewport.scrollTop,
+      0,
+      "an explicit page change starts at the top",
+    );
+
+    goToPage(root, 3);
+    await flush();
+    rerender({ ...selection, rows: rows.slice(0, 51) });
+    await flush();
+    assert.equal(
+      pageInput(root).value,
+      "2",
+      "the page is clamped after rows disappear",
+    );
+    assert.equal(
+      root.querySelector(".topics-list-title-text")!.textContent,
+      "Topic 50",
+    );
+    assert.include(
+      root.querySelector(".topics-pagination-count")!.textContent,
+      "51 topics",
+    );
+  });
+
+  it("browses arrived pages without inventing a total while loading", async function () {
+    const { root } = renderRegion(
+      makeSelection({ rows: topicRows(125), loading: true }),
+    );
+    const pager = root.querySelector<HTMLElement>(".topics-pagination")!;
+    assert.isNull(root.querySelector(".topics-pagination-count"));
+    assert.isTrue(
+      pageInput(pager).disabled,
+      "page jumps wait for a known total",
+    );
+    assert.isTrue(
+      pager.querySelector<HTMLButtonElement>('[data-index-direction="last"]')!
+        .disabled,
+      "the last page waits for a known total",
+    );
+    assert.include(
+      root.querySelector(".topics-sync-state")!.textContent,
+      "Loading",
+    );
+    clickPage(pager, "next");
+    await flush();
+    assert.equal(pageInput(root).value, "2");
+    assert.equal(
+      root.querySelector(".topics-list-title-text")!.textContent,
+      "Topic 50",
+    );
+
+    const graph = renderRegion(
+      makeSelection({ viewMode: "graph", graph: makeGraph(), loading: true }),
+    );
+    assert.include(
+      graph.root.querySelector(".topics-sync-state")!.textContent,
+      "Loading",
+    );
+    assert.isNull(graph.root.querySelector(".topics-pagination"));
+  });
+
+  it("treats an incomplete result as unknown and exposes retry", function () {
+    const { root, dispatched } = renderRegion(
+      makeSelection({
+        rows: topicRows(51),
+        incomplete: true,
+      }),
+    );
+    const pager = root.querySelector<HTMLElement>(".topics-pagination")!;
+    assert.isNull(root.querySelector(".topics-pagination-count"));
+    assert.isTrue(pageInput(pager).disabled);
+    assert.isTrue(
+      pager.querySelector<HTMLButtonElement>('[data-index-direction="last"]')!
+        .disabled,
+    );
+    const retry = root.querySelector<HTMLButtonElement>(
+      '.topics-sync-state [data-synthesis-action="refresh"]',
+    )!;
+    assert.equal(retry.textContent, "Retry");
+    retry.click();
+    assert.deepEqual(dispatched, [{ action: "refresh", payload: {} }]);
+  });
+
+  it("keeps the graph total while bounding rendered nodes", function () {
+    const nodes = Array.from({ length: 500 }, (_, index) => ({
+      topicId: `graph-${index}`,
+      title: `Graph Topic ${index}`,
+      paperCount: index,
+      nodeType: "materialized" as const,
+      isTop: index === 0,
+      relationStatuses: [],
+    }));
+    const { root } = renderRegion(
+      makeSelection({
+        viewMode: "graph",
+        graph: makeGraph({ nodes, edges: [], inspector: null }),
+      }),
+    );
+    assert.equal(
+      root.querySelector(".topic-graph-summary .badge")!.textContent,
+      "500 topics",
+    );
+    assert.isAtMost(
+      root.querySelectorAll("button.topic-graph-node").length,
+      80,
+      "the graph keeps only a bounded visible window in the DOM",
+    );
+  });
+
   it("includes planned topics in both row views without turning them into artifacts", function () {
     const state = createDefaultSynthesisUiState();
     const node = (topicId: string, lifecycle: string, extra = {}) => ({

@@ -245,6 +245,7 @@ type SynthesisWorkbenchRuntime = {
     SynthesisUiGraphEdge
   >;
   graphPageLoop?: Promise<void>;
+  topicPageRequest?: number;
   graphLayoutRefreshes: Map<string, Promise<unknown>>;
   cleanedUp?: boolean;
   sidecarStatusTimer?: ReturnType<typeof setInterval>;
@@ -853,6 +854,7 @@ function markSurfaceDirty(
   surface: SynthesisWorkbenchSurfaceName,
 ) {
   runtime.dirtySurfaces.add(surface);
+  if (surface === "topics") runtime.topicPageRequest = undefined;
   if (surface === "index") {
     runtime.indexGeneration = (runtime.indexGeneration || 0) + 1;
     invalidateIndexSessions();
@@ -3335,6 +3337,163 @@ async function navigateIndexWindow(
   }
 }
 
+function publishSurfaceSnapshot(
+  runtime: SynthesisWorkbenchRuntime,
+  request: SurfaceRefreshRequestMeta,
+) {
+  if (!isActiveSurface(runtime, request.surface)) return;
+  postWorkbenchMessage(runtime, "synthesis:surface", {
+    surface: request.surface,
+    request,
+    requestId: request.requestId,
+    snapshot: snapshotForRuntime(runtime),
+  });
+}
+
+async function loadTopicContinuationPages(
+  runtime: SynthesisWorkbenchRuntime,
+  request: SurfaceRefreshRequestMeta,
+) {
+  const cached = cachedSurfaceInput(runtime, "topics");
+  if (
+    !cached ||
+    runtime.snapshotInputLocked ||
+    runtime.dirtySurfaces.has("topics")
+  )
+    return;
+  const first = cached.input;
+  if (
+    first.topicLoadFailed ||
+    (!first.topicPage?.has_more && !first.topicGraphPage?.has_more) ||
+    runtime.topicPageRequest === request.requestId
+  )
+    return;
+  runtime.topicPageRequest = request.requestId;
+  const current = () =>
+    !runtime.cleanedUp &&
+    runtime.topicPageRequest === request.requestId &&
+    isLatestSurfaceRefreshRequest(runtime, request) &&
+    cachedSurfaceInput(runtime, "topics") === cached;
+  const artifacts = new Map(first.artifacts?.map((row) => [row.id, row]));
+  const nodes = new Map(
+    first.topicGraph?.nodes?.map((row) => [row.topic_id, row]),
+  );
+  const edges = new Map(
+    first.topicGraph?.edges?.map((row) => [row.edge_id, row]),
+  );
+  const reviews = new Map(
+    first.topicGraph?.reviewItems?.map((row) => [row.review_id, row]),
+  );
+  const expectedRevision = first.topicGraphPage?.revision;
+  let { topicPage, topicGraphPage } = first;
+  const save = (failed = false) => {
+    cached.input = {
+      ...first,
+      topicPage,
+      topicGraphPage,
+      topicLoadFailed: failed,
+      artifacts: [...artifacts.values()],
+      topicGraph: {
+        ...first.topicGraph,
+        nodes: [...nodes.values()],
+        edges: [...edges.values()],
+        reviewItems: [...reviews.values()],
+      },
+    };
+    publishSurfaceSnapshot(runtime, request);
+  };
+  try {
+    const client = await getDefaultSynthesisClient();
+    let lastPublish = Date.now();
+    while (current() && isActiveSurface(runtime, "topics")) {
+      const cursor = topicPage?.has_more ? topicPage.next_cursor : undefined;
+      const graphCursor = topicGraphPage?.has_more
+        ? topicGraphPage.next_cursor
+        : undefined;
+      if (cursor === undefined && graphCursor === undefined) break;
+      if (cursor === "" || graphCursor === "")
+        throw new Error("invalid_topic_cursor");
+      const page = toSynthesisUiSnapshotInput(
+        await client.workbench.readSurface({
+          surface: "topics",
+          state: toSynthesisWorkbenchReadState(runtime.state, {
+            topics: {
+              ...(cursor !== undefined ? { cursor } : {}),
+              ...(graphCursor !== undefined ? { graphCursor } : {}),
+              ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+            },
+          }),
+        }),
+      );
+      if (!current()) return;
+      if (
+        page.libraryId !== first.libraryId ||
+        page.topicGraphPage?.revision !== expectedRevision
+      ) {
+        throw new Error("topic_basis_mismatch");
+      }
+      if (cursor !== undefined) {
+        const next = page.topicPage;
+        if (
+          !next ||
+          next.cursor !== cursor ||
+          next.total !== topicPage?.total ||
+          (next.has_more && !(Number(next.next_cursor) > Number(cursor)))
+        ) {
+          throw new Error("invalid_topic_cursor");
+        }
+      }
+      if (
+        graphCursor !== undefined &&
+        (!page.topicGraphPage ||
+          (page.topicGraphPage.has_more &&
+            !(Number(page.topicGraphPage.next_cursor) > Number(graphCursor))))
+      ) {
+        throw new Error("invalid_topic_graph_cursor");
+      }
+      if (cursor !== undefined) {
+        topicPage = page.topicPage;
+        for (const row of page.artifacts || []) artifacts.set(row.id, row);
+      }
+      if (graphCursor !== undefined) {
+        topicGraphPage = page.topicGraphPage;
+        for (const row of page.topicGraph?.nodes || [])
+          nodes.set(row.topic_id, row);
+        for (const row of page.topicGraph?.edges || [])
+          edges.set(row.edge_id, row);
+        for (const row of page.topicGraph?.reviewItems || [])
+          reviews.set(row.review_id, row);
+      }
+      // Coalesce fast batches before projecting and cloning the accumulated snapshot.
+      if (!topicPage?.has_more && !topicGraphPage?.has_more) {
+        save();
+        return;
+      }
+      if (
+        !isActiveSurface(runtime, "topics") ||
+        Date.now() - lastPublish >= 250
+      ) {
+        save();
+        lastPublish = Date.now();
+      }
+      await yieldToEventLoop();
+    }
+    if (
+      current() &&
+      (cached.input.topicPage !== topicPage ||
+        cached.input.topicGraphPage !== topicGraphPage)
+    )
+      save();
+  } catch (error) {
+    if (!current()) return;
+    save(true);
+    throw error;
+  } finally {
+    if (runtime.topicPageRequest === request.requestId)
+      runtime.topicPageRequest = undefined;
+  }
+}
+
 async function performSurfaceSend(
   runtime: SynthesisWorkbenchRuntime,
   surface: SynthesisWorkbenchSurfaceName,
@@ -3350,6 +3509,35 @@ async function performSurfaceSend(
     beginSurfaceRefreshRequest(runtime, surface, refreshFromService);
   const queryKey = surfaceQueryKey(runtime.state, surface);
   const readState = toSynthesisWorkbenchReadState(runtime.state);
+  const reportFailure = (error: unknown) => {
+    if (
+      !isLatestSurfaceRefreshRequest(runtime, request) ||
+      !isActiveSurface(runtime, surface) ||
+      queryKey !== surfaceQueryKey(runtime.state, surface)
+    ) {
+      return;
+    }
+    if (surface === "topics") {
+      const previous = cachedSurfaceInput(runtime, surface)?.input;
+      if (
+        previous &&
+        !previous.topicLoadFailed &&
+        (previous.topicPage?.has_more || previous.topicGraphPage?.has_more)
+      ) {
+        previous.topicLoadFailed = true;
+        publishSurfaceSnapshot(runtime, request);
+      }
+    }
+    const transient = isTransientStorageBusyError(error);
+    postWorkbenchMessage(runtime, "synthesis:surface-error", {
+      surface,
+      request,
+      requestId: request.requestId,
+      transient,
+      code: transient ? "storage_busy" : "surface_refresh_failed",
+      message: error instanceof Error ? error.message : String(error || ""),
+    });
+  };
   const graphGeneration =
     surface === "graph" && refreshFromService
       ? ++runtime.graphGeneration
@@ -3411,12 +3599,14 @@ async function performSurfaceSend(
     ) {
       return;
     }
-    postWorkbenchMessage(runtime, "synthesis:surface", {
-      surface,
-      request,
-      requestId: request.requestId,
-      snapshot: snapshotForRuntime(runtime),
-    });
+    publishSurfaceSnapshot(runtime, request);
+    // A view change during refresh still presents the old batch. Only resume it when idle.
+    if (
+      surface === "topics" &&
+      (refreshFromService || !runtime.inFlightSurfaceRefreshes.topics)
+    ) {
+      void loadTopicContinuationPages(runtime, request).catch(reportFailure);
+    }
     if (
       surface === "graph" &&
       refreshFromService &&
@@ -3425,22 +3615,7 @@ async function performSurfaceSend(
       void loadGraphContinuationPages(runtime, request, graphGeneration);
     }
   } catch (error) {
-    if (
-      !isLatestSurfaceRefreshRequest(runtime, request) ||
-      !isActiveSurface(runtime, surface) ||
-      queryKey !== surfaceQueryKey(runtime.state, surface)
-    ) {
-      return;
-    }
-    const transient = isTransientStorageBusyError(error);
-    postWorkbenchMessage(runtime, "synthesis:surface-error", {
-      surface,
-      request,
-      requestId: request.requestId,
-      transient,
-      code: transient ? "storage_busy" : "surface_refresh_failed",
-      message: error instanceof Error ? error.message : String(error || ""),
-    });
+    reportFailure(error);
   }
 }
 

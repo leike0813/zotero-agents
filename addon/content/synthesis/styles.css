@@ -2725,10 +2725,32 @@ body.retrieval-workbench-open {
 }
 
 .topics-panel {
+  display: flex;
+  flex-direction: column;
   border: 0;
   border-radius: 0;
   background: transparent;
   gap: 14px;
+}
+
+.topics-sync-state {
+  flex: none;
+  padding-inline: 2px;
+}
+
+.topics-pagination {
+  order: 0;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.topics-pagination-count {
+  margin-inline-end: auto;
+  color: var(--zs-muted);
+  font-size: var(--zs-text-sm, 12px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .topics-panel-header {

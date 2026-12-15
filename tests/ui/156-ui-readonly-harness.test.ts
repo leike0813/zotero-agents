@@ -1245,6 +1245,13 @@ describe("UI readonly harness", function () {
         'en', 'create', 'manifest', 'artifact', 'metadata', 'bundle', 3,
         '{}', '{}', '{}', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z'
       );
+      WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<200)
+      INSERT INTO synt_topic_application_state SELECT
+        printf('topic:extra%03d', n), printf('path:extra%03d', n),
+        printf('Extra Topic %03d', n), '', 'en', 'create',
+        'manifest', 'artifact', 'metadata', 'bundle', 0,
+        '{}', '{}', '{}', '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z'
+      FROM ids;
       CREATE TABLE synt_reference_source(
         paper_ref TEXT, library_id INTEGER, item_key TEXT, title TEXT, year TEXT,
         metadata_hash TEXT, summary_json TEXT, updated_at TEXT
@@ -1288,6 +1295,41 @@ describe("UI readonly harness", function () {
         '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z',
         '2026-01-02T00:00:00Z', '{}'
       );
+      WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<201)
+      INSERT INTO synt_topic_graph_node SELECT
+        printf('topic:extra%03d', n), printf('Extra Topic %03d', n), '', '[]',
+        'materialized', 'has_synthesis', '', 0, 'normal', 0, '',
+        '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z', '{}'
+      FROM ids;
+      CREATE TABLE synt_topic_graph_application_state(
+        singleton_id INTEGER, manifest_hash TEXT, revision INTEGER
+      );
+      INSERT INTO synt_topic_graph_application_state VALUES(
+        1, 'sha256:3333333333333333333333333333333333333333333333333333333333333333', 7
+      );
+      CREATE TABLE synt_topic_graph_edge(
+        edge_id TEXT, source_topic_id TEXT, target_topic_id TEXT, relation TEXT,
+        status TEXT, confidence REAL, provenance_json TEXT, evidence_refs_json TEXT,
+        created_at TEXT, updated_at TEXT
+      );
+      WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<201)
+      INSERT INTO synt_topic_graph_edge SELECT
+        printf('edge:extra%03d', n), printf('topic:extra%03d', n),
+        printf('topic:extra%03d', (n % 201) + 1), 'related_to', 'suggested',
+        NULL, '[]', '[]', '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z'
+      FROM ids;
+      CREATE TABLE synt_topic_graph_review_item(
+        review_id TEXT, status TEXT, source_topic_id TEXT, target_topic_id TEXT,
+        target_title TEXT, relation TEXT, confidence REAL, provenance_json TEXT,
+        evidence_refs_json TEXT, created_at TEXT, updated_at TEXT, resolved_at TEXT
+      );
+      WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<201)
+      INSERT INTO synt_topic_graph_review_item SELECT
+        printf('review:extra%03d', n), 'approved', printf('topic:extra%03d', n),
+        printf('topic:extra%03d', (n % 201) + 1),
+        printf('Extra Topic %03d', (n % 201) + 1), 'related_to',
+        NULL, '[]', '[]', '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z', ''
+      FROM ids;
       CREATE TABLE synt_citation_graph_application_state(
         singleton_id TEXT, graph_hash TEXT, input_hash TEXT, metrics_hash TEXT,
         node_count INTEGER, edge_count INTEGER, updated_at TEXT
@@ -1445,8 +1487,13 @@ describe("UI readonly harness", function () {
         state,
       });
       assert.deepEqual(
-        home.artifacts.map((row) => row.id),
-        ["topic:readonly"],
+        [
+          home.artifacts.length,
+          home.topicPage.next_cursor,
+          home.topicPage.has_more,
+          "topicGraph" in home,
+        ],
+        [200, "200", true, false],
       );
       assert.deepEqual(
         index.registry.rows.map((row) => row.paper_ref),
@@ -1463,8 +1510,98 @@ describe("UI readonly harness", function () {
         ["concept:readonly"],
       );
       assert.deepEqual(
-        topics.topicGraph.nodes.map((row) => row.topic_id),
-        ["topic:readonly"],
+        [
+          topics.artifacts.length,
+          topics.topicGraph.nodes.length,
+          topics.topicGraph.edges.length,
+          topics.topicGraph.reviewItems.length,
+          topics.topicPage.next_cursor,
+          topics.topicGraphPage?.next_cursor,
+          topics.topicGraphPage?.revision,
+        ],
+        [200, 200, 200, 200, "200", "200", 7],
+      );
+      assert.deepEqual(
+        await client.workbench.readSurface({
+          surface: "topics",
+          state: toSynthesisWorkbenchReadState(
+            createDefaultSynthesisUiState(),
+            {
+              topics: { cursor: "", graphCursor: "" },
+            },
+          ),
+        }),
+        topics,
+      );
+      const topicsNext = await client.workbench.readSurface({
+        surface: "topics",
+        state: toSynthesisWorkbenchReadState(createDefaultSynthesisUiState(), {
+          topics: {
+            cursor: topics.topicPage.next_cursor,
+            graphCursor: topics.topicGraphPage?.next_cursor,
+            expectedRevision: topics.topicGraphPage?.revision,
+          },
+        }),
+      });
+      assert.deepEqual(
+        [
+          topicsNext.artifacts.map((row) => row.id),
+          topicsNext.topicGraph.nodes.length,
+          topicsNext.topicGraph.edges.length,
+          topicsNext.topicGraph.reviewItems.length,
+          topicsNext.topicPage.cursor,
+          topicsNext.topicPage.next_cursor,
+          topicsNext.topicPage.has_more,
+          topicsNext.topicGraphPage?.next_cursor,
+          topicsNext.topicGraphPage?.has_more,
+        ],
+        [["topic:extra200"], 2, 1, 1, "200", "", false, "", false],
+      );
+      await assert.rejects(
+        client.workbench.readSurface({
+          surface: "topics",
+          state: toSynthesisWorkbenchReadState(
+            createDefaultSynthesisUiState(),
+            { topics: { cursor: "200", expectedRevision: 6 } },
+          ),
+        }),
+        /topic_graph_revision_mismatch/,
+      );
+      for (const [topics, artifacts, nodes] of [
+        [{ cursor: "200" }, 1, 0],
+        [{ graphCursor: "200" }, 0, 2],
+      ] as const) {
+        const page = await client.workbench.readSurface({
+          surface: "topics",
+          state: toSynthesisWorkbenchReadState(
+            createDefaultSynthesisUiState(),
+            { topics },
+          ),
+        });
+        assert.deepEqual(
+          [
+            page.artifacts.length,
+            page.topicGraph.nodes.length,
+            page.topicPage.has_more,
+            page.topicGraphPage?.has_more,
+          ],
+          [artifacts, nodes, false, false],
+        );
+      }
+      const reviewState = {
+        ...state,
+        reviews: { ...state.reviews, activeTab: "topic_graph" as const },
+      };
+      const topicReview = await client.workbench.readSurface({
+        surface: "review",
+        state: reviewState,
+      });
+      assert.deepEqual(
+        [
+          (topicReview as any).topicGraph.nodes.length,
+          "topicGraphPage" in topicReview,
+        ],
+        [200, false],
       );
       assert.deepEqual(
         graph.graph.nodes.map((row) => row.id),
