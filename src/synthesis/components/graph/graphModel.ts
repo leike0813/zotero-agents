@@ -108,14 +108,9 @@ export type SynthesisGraphLayoutFailure = {
   layoutAlgorithm: string;
   code: string;
   mutationStatus?: string;
-  message?: string;
   occurredAt: string;
 };
 
-// diagnostics narrows to the fields the surface renders. summaryEntries are
-// the legacy graphDiagnosticSummary "label: value" pieces built from raw
-// diagnostic keys (legacy never translated them); the status fallback
-// messages are resolved by the region through t().
 export type SynthesisGraphDiagnostics = {
   cacheStatus: string;
   cacheDeltaAvailable: boolean;
@@ -123,7 +118,6 @@ export type SynthesisGraphDiagnostics = {
   sharedExternalCount: number;
   hoverOnlyExternalCount: number;
   layoutFailure?: SynthesisGraphLayoutFailure;
-  summaryEntries: string[];
 };
 
 // The region's equality input: only this surface's user-visible content.
@@ -373,29 +367,8 @@ function narrowLayoutFailure(
     layoutAlgorithm: failureAlgorithm,
     code: textValue(value.code, "internal"),
     mutationStatus: textValue(value.mutation_status) || undefined,
-    message: textValue(value.message) || undefined,
     occurredAt: textValue(value.occurred_at),
   };
-}
-
-// Legacy graphDiagnosticSummary entry formatting (:13582): the first three
-// raw diagnostic keys rendered as "label: value" pieces.
-function narrowDiagnosticSummaryEntries(
-  diagnostics: Record<string, unknown>,
-): string[] {
-  return Object.entries(diagnostics)
-    .filter(([key]) => key !== "layout_failure")
-    .slice(0, 3)
-    .map(([key, value]) => {
-      const label = key.replace(/_/g, " ");
-      if (Array.isArray(value)) {
-        return `${label}: ${value.length} item(s)`;
-      }
-      if (isRecord(value)) {
-        return `${label}: ${Object.keys(value).length} field(s)`;
-      }
-      return `${label}: ${textValue(value, "available")}`;
-    });
 }
 
 function narrowDiagnostics(
@@ -427,7 +400,6 @@ function narrowDiagnostics(
       graphHash,
       layoutAlgorithm,
     ),
-    summaryEntries: narrowDiagnosticSummaryEntries(record),
   };
 }
 

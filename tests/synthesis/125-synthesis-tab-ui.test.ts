@@ -70,6 +70,7 @@ import {
   isSynthesisWorkbenchGraphApplicationBusyError,
   resolveSynthesisWorkbenchGraphLayoutStatus,
   selectSynthesisWorkbenchGraphLayoutFailure,
+  toSynthesisUiSnapshotInput,
   toSynthesisWorkbenchReadState,
 } from "../../src/modules/synthesisClient/workbenchUiAdapter";
 import {
@@ -6435,22 +6436,24 @@ describe("Synthesis tab UI model", function () {
   });
 
   it("keeps the Index tag-regulation marker and generic row workflow command", function () {
-    const snapshot = buildSynthesisUiSnapshot({
-      libraryId: 1,
-      registry: {
-        rows: [
-          {
-            libraryId: 1,
-            itemKey: "TAGGED",
-            paper_ref: "1:TAGGED",
-            title: "Needs tag regulation",
-            artifactCoverage: "partial" as const,
-            missing_artifacts: ["citation_analysis"],
-            needsTagRegulation: true,
-          },
-        ],
-      },
-    });
+    const snapshot = buildSynthesisUiSnapshot(
+      toSynthesisUiSnapshotInput({
+        libraryId: 1,
+        registry: {
+          rows: [
+            {
+              library_id: 1,
+              item_key: "TAGGED",
+              paper_ref: "1:TAGGED",
+              title: "Needs tag regulation",
+              artifactCoverage: "partial",
+              missing_artifacts: ["citation_analysis"],
+              needsTagRegulation: true,
+            },
+          ],
+        },
+      }),
+    );
 
     assert.deepInclude(snapshot.registry.visibleRows[0], {
       libraryId: 1,

@@ -191,6 +191,7 @@ struct ReferenceIndexFactRow {
     artifact_coverage: String,
     missing_artifacts: Vec<String>,
     rating_score: Option<f64>,
+    needs_tag_regulation: Option<bool>,
     references: Vec<ReferenceIndexFactReference>,
     reference_count: usize,
     unbound_reference_count: usize,
@@ -1044,14 +1045,22 @@ impl ReferenceApplication {
                 readiness.artifacts
             };
             apply_reference_index_host_readiness(&mut rows, &host_artifacts);
+            if artifact_coverage != "all" {
+                rows.retain(|row| row.artifact_coverage == artifact_coverage);
+            }
+        }
+        if scope == "library" && projection == "summary" && !rows.is_empty() {
+            let targets = rows
+                .iter()
+                .map(|row| (row.item.library_id, row.item.item_key.clone()))
+                .collect::<Vec<_>>();
+            let active = self.repository.active_tag_audit_keys(&targets)?;
+            for (row, key) in rows.iter_mut().zip(targets) {
+                row.needs_tag_regulation = Some(active.contains(&key));
+            }
         }
         Ok(rows
             .into_iter()
-            .filter(|row| {
-                !read_readiness
-                    || artifact_coverage == "all"
-                    || row.artifact_coverage == artifact_coverage
-            })
             .map(|row| {
                 let mut value = workbench_index_row(
                     &row,
@@ -2353,6 +2362,7 @@ impl ReferenceApplication {
                     artifact_coverage,
                     missing_artifacts,
                     rating_score: None,
+                    needs_tag_regulation: None,
                     reference_count: references.len(),
                     unbound_reference_count,
                     references,
@@ -3849,6 +3859,9 @@ fn workbench_index_row(row: &ReferenceIndexFactRow, include_references: bool) ->
     }
     if let Some(rating_score) = row.rating_score {
         result["ratingScore"] = json!(rating_score);
+    }
+    if let Some(needs_tag_regulation) = row.needs_tag_regulation {
+        result["needsTagRegulation"] = json!(needs_tag_regulation);
     }
     result
 }
@@ -5601,6 +5614,27 @@ mod tests {
         let host = Arc::new(FakeHost::new());
         let app = application(&root, Arc::clone(&host), Arc::new(AtomicBool::new(false)));
         app.refresh_now().expect("reference refresh");
+        app.repository
+            .with_writer(|repository| {
+                for (library_id, item_key) in [(1_i64, "BBBB2222"), (2, "AAAA1111")] {
+                    repository.execute(
+                        "INSERT INTO synt_tag_audit_active(
+                           library_id,item_key,snapshot_revision,audited_revision,
+                           audited_tag_digest,non_compliant_tags_json
+                         ) VALUES(?,?,?,?,?,?)",
+                        &[
+                            json!(library_id),
+                            json!(item_key),
+                            json!("snapshot"),
+                            json!("revision"),
+                            json!("digest"),
+                            json!("[\"topic:agents\"]"),
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("tag audit fixture");
         let scans_before_index = host.artifact_scan_calls.load(Ordering::Relaxed);
         let readiness_before_index = host.artifact_readiness_calls.load(Ordering::Relaxed);
 
@@ -5649,6 +5683,7 @@ mod tests {
                 "library_id".into(),
                 "metadata_hash".into(),
                 "missing_artifacts".into(),
+                "needsTagRegulation".into(),
                 "paper_ref".into(),
                 "ratingScore".into(),
                 "reference_count".into(),
@@ -5666,6 +5701,15 @@ mod tests {
         assert_eq!(first["updated_at"], "1");
         assert_eq!(first["ratingScore"], 68.0);
         assert_eq!(first["references"].as_array().expect("references").len(), 1);
+        assert_eq!(
+            first["needsTagRegulation"], false,
+            "library 2 does not leak into library 1"
+        );
+        assert_eq!(
+            rows[1]["needsTagRegulation"], true,
+            "a published active row is an explicit true",
+        );
+        assert_eq!(rows[1]["item_key"], "BBBB2222");
     }
 
     fn rating_artifact(quality: Option<Value>) -> ReferenceHostArtifact {

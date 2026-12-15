@@ -516,7 +516,10 @@ describe("Synthesis workflow facade error contract", function () {
         assert.equal(result.outcome, promoteOutcome);
         if (promoteOutcome === "published") {
           assert.deepEqual(notifications, [
-            { invalidatedSurfaces: ["tags"], reason: "tag_audit_publish" },
+            {
+              invalidatedSurfaces: ["tags", "index"],
+              reason: "tag_audit_publish",
+            },
           ]);
         } else {
           assert.deepEqual(notifications, []);
@@ -603,7 +606,7 @@ describe("Synthesis workflow facade error contract", function () {
       assert.equal(acknowledged.outcome, "acknowledged");
       assert.deepEqual(notifications, [
         {
-          invalidatedSurfaces: ["tags"],
+          invalidatedSurfaces: ["tags", "index"],
           reason: "tag_regulation_acknowledge",
         },
       ]);

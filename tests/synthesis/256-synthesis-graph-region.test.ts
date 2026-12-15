@@ -595,6 +595,30 @@ describe("synthesis graph region (src/synthesis/components/graph)", function () 
     ]);
   });
 
+  it("keeps raw layout errors out of the visible graph message", function () {
+    for (const visibleNodes of [[{ id: "A" }], rawGraph().visibleNodes]) {
+      const { container } = renderRegion(
+        makeSelection({
+          visibleNodes,
+          layoutStatus: "failed",
+          diagnostics: {
+            cache_status: "ready",
+            layout_failure: {
+              graph_hash: "gh-1",
+              layout_algorithm: "force",
+              message: "private_worker_detail",
+            },
+          },
+        }),
+      );
+      const message = container.querySelector(
+        ".graph-empty, .graph-layout-failure",
+      )!;
+      assert.include(message.textContent!, t("synthesis-layout-failed"));
+      assert.notInclude(message.textContent!, "private_worker_detail");
+    }
+  });
+
   it("renders the empty state and emits the graph_tab rebuild command", async function () {
     const { container, actions } = renderRegion(
       makeSelection({
@@ -603,10 +627,15 @@ describe("synthesis graph region (src/synthesis/components/graph)", function () 
         edges: [],
         visibleNodes: [],
         visibleEdges: [],
-        diagnostics: {},
+        layoutStatus: "missing",
+        diagnostics: { cache_status: "missing", library_node_count: 0 },
       }),
     );
     assert.ok(container.querySelector(".graph-empty"), "empty state renders");
+    assert.include(
+      container.querySelector(".graph-empty")!.textContent!,
+      t("synthesis-graph-diagnostic-missing"),
+    );
     assert.ok(
       container
         .querySelector(".sigma-stage")!

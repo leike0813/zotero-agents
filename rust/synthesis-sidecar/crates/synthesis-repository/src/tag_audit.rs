@@ -1,8 +1,11 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, ToSql, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 
 use crate::Repository;
+
+const MAX_ACTIVE_TAG_AUDIT_LOOKUP_TARGETS: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagAuditRunRecord {
@@ -630,6 +633,38 @@ impl Repository {
             })
             .map_err(|error| format!("repository_query:{error}"))?
             .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("repository_query:{error}"))
+    }
+
+    /// Reads the current Index page's published audit keys in one bounded query.
+    pub fn list_active_tag_audit_keys(
+        &self,
+        targets: &[(i64, String)],
+    ) -> Result<HashSet<(i64, String)>, String> {
+        if targets.is_empty() {
+            return Ok(HashSet::new());
+        }
+        if targets.len() > MAX_ACTIVE_TAG_AUDIT_LOOKUP_TARGETS {
+            return Err("invalid_request".into());
+        }
+        let pairs = std::iter::repeat_n("(?,?)", targets.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT library_id,item_key FROM synt_tag_audit_active
+             WHERE (library_id,item_key) IN (VALUES {pairs})"
+        );
+        let mut bindings: Vec<&dyn ToSql> = Vec::with_capacity(targets.len() * 2);
+        for (library_id, item_key) in targets {
+            bindings.push(library_id);
+            bindings.push(item_key);
+        }
+        self.connection()?
+            .prepare(&sql)
+            .map_err(|error| format!("repository_query:{error}"))?
+            .query_map(bindings.as_slice(), |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|error| format!("repository_query:{error}"))?
+            .collect::<Result<HashSet<_>, _>>()
             .map_err(|error| format!("repository_query:{error}"))
     }
 

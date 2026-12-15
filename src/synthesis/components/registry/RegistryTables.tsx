@@ -251,8 +251,13 @@ function RegistryTitleCell(props: {
     row.references.length,
     Math.floor(row.referenceCount || 0),
   );
+  const title = (
+    <span class="registry-reference-parent-title" title={row.title}>
+      {row.title}
+    </span>
+  );
   if (referenceCount <= 0 || row.indexScope === "referenced") {
-    return <span>{row.title}</span>;
+    return title;
   }
   const loading = expanded && !row.references.length;
   return (
@@ -273,7 +278,7 @@ function RegistryTitleCell(props: {
       >
         {expanded ? "-" : "+"}
       </button>
-      <span class="registry-reference-parent-title">{row.title}</span>
+      {title}
       <span class="registry-reference-muted">
         {loading
           ? selection.strings.loadingReferencesLabel
@@ -292,14 +297,15 @@ function ReferenceTitleCell(props: {
 }) {
   const { t, reference } = props;
   const index = registryReferenceDisplayIndex(reference);
+  const title = registryReferencePrimaryTitle(
+    reference,
+    t("synthesis-reference-untitled"),
+  );
   return (
     <div class="registry-reference-title-cell is-child">
       <span class="registry-reference-child-marker" />
-      <span class="registry-reference-primary">
-        {registryReferencePrimaryTitle(
-          reference,
-          t("synthesis-reference-untitled"),
-        )}
+      <span class="registry-reference-primary" title={title}>
+        {title}
       </span>
       {index ? <span class="registry-reference-muted">{index}</span> : null}
     </div>
@@ -319,6 +325,14 @@ function ReferenceStatusCell(props: {
         tone={registryStatusTone(status)}
       />
     </span>
+  );
+}
+
+function RegistryIdCell({ id }: { id: string }) {
+  return (
+    <td class="registry-id-cell" title={id}>
+      {id}
+    </td>
   );
 }
 
@@ -346,7 +360,7 @@ function RegistryReferenceRow(props: {
         <ReferenceStatusCell t={t} reference={reference} />
       </td>
       <td class="registry-references-cell" />
-      <td>{registryReferenceDisplayId(reference)}</td>
+      <RegistryIdCell id={registryReferenceDisplayId(reference)} />
       <td class="registry-actions-cell">-</td>
     </tr>
   );
@@ -397,7 +411,7 @@ function RegistryParentRow(props: {
       <td class="registry-references-cell">
         <RegistryReferenceSummary row={row} />
       </td>
-      <td>{row.displayId}</td>
+      <RegistryIdCell id={row.displayId} />
       <td class="registry-actions-cell">
         <RegistryRowActions
           selection={selection}
@@ -524,7 +538,7 @@ export function RegistryIndexTable(props: {
       onScroll={(event) => windowed.onScroll(event)}
       onFocusIn={(event) => windowed.onFocusIn(event)}
     >
-      <table class="registry-table syn-table">
+      <table class="registry-table registry-index-table syn-table">
         <RegistryColgroup
           columns={[
             "title",
@@ -623,7 +637,9 @@ export function RegistryIndexTable(props: {
 function ReferencedSourceCell(props: { source: SynthesisRegistryRowView }) {
   return (
     <div class="registry-reference-title-cell">
-      <span class="registry-reference-primary">{props.source.title}</span>
+      <span class="registry-reference-primary" title={props.source.title}>
+        {props.source.title}
+      </span>
       <span class="registry-reference-muted">{props.source.displayId}</span>
     </div>
   );
@@ -731,10 +747,13 @@ export function RegistryReferencedOnlyTable(props: {
                 <td class="registry-center-cell">
                   <ReferenceStatusCell t={t} reference={reference} />
                 </td>
-                <td class="registry-reference-target-cell">
+                <td
+                  class="registry-reference-target-cell"
+                  title={reference.targetTitle || reference.targetPaperRef}
+                >
                   {reference.targetTitle || reference.targetPaperRef || "-"}
                 </td>
-                <td>{registryReferenceDisplayId(reference)}</td>
+                <RegistryIdCell id={registryReferenceDisplayId(reference)} />
                 <td class="registry-actions-cell">-</td>
               </tr>,
               windowed.middleSpacerAfter === visibleIndex ? (

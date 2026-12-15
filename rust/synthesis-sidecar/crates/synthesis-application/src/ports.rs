@@ -9,7 +9,7 @@ use crate::knowledge_checkpoint::KnowledgeCheckpointRepositoryPort;
 use crate::library_snapshot_index::LibrarySnapshotIndexRepositoryPort;
 use crate::reference_matching::ReferenceReviewDecision;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use synthesis_canonical_store::{
     CanonicalBasis, CanonicalError, CanonicalReceipt, CanonicalStore, CanonicalTopicAsset,
@@ -500,6 +500,13 @@ impl RepositoryPort {
                 .and_then(|value| value.parse::<i64>().ok())
                 .ok_or_else(|| "repository_unavailable".to_owned())
         })
+    }
+
+    pub(crate) fn active_tag_audit_keys(
+        &self,
+        targets: &[(i64, String)],
+    ) -> Result<HashSet<(i64, String)>, String> {
+        self.with_reader(|repository| repository.list_active_tag_audit_keys(targets))
     }
 
     pub(crate) fn reference_operation(

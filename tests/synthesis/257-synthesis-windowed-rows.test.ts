@@ -325,6 +325,50 @@ describe("synthesis measured row window", function () {
     );
   });
 
+  it("offers Index workflows only for eligible library items", function () {
+    const root = document.createElement("div");
+    const rows = [
+      makeRegistryRow(0),
+      {
+        ...makeRegistryRowWithReferences(1, 1),
+        artifactCoverage: "complete" as const,
+        needsTagRegulation: true,
+      },
+    ];
+    const actions: unknown[] = [];
+    render(
+      h(RegistryIndexTable, {
+        selection: makeRegistrySelection(rows),
+        t: registryText,
+        expandedRowKeys: new Set([rows[1].paper_ref]),
+        onToggleRow: () => undefined,
+        onAction: (action, payload) => actions.push({ action, payload }),
+      }),
+      root,
+    );
+    const workflows = ["literature-analysis", "tag-regulator"];
+    for (const [index, workflowId] of workflows.entries()) {
+      const row = rows[index];
+      const parent = root.querySelector(
+        `[data-windowed-row-key="${row.paper_ref}"]`,
+      )!;
+      const cell = parent.querySelector(".registry-actions-cell")!;
+      assert.lengthOf(cell.querySelectorAll("button"), 2);
+      assert.lengthOf(cell.querySelectorAll("button:disabled"), 1);
+      cell.querySelector<HTMLButtonElement>("button:enabled")!.click();
+      assert.deepEqual(actions[index], {
+        action: "hostCommand",
+        payload: {
+          command: "runRegistryItemWorkflow",
+          args: { libraryId: 1, itemKey: row.itemKey, workflowId },
+        },
+      });
+      assert.ok(parent.querySelector(`[title="${row.title}"]`));
+    }
+    assert.isNull(root.querySelector(".registry-reference-row button"));
+    render(null, root);
+  });
+
   it("keeps whole half empty and missing ratings accessible in the Index", function () {
     const root = document.createElement("div");
     document.body.appendChild(root);
