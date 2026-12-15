@@ -2466,7 +2466,11 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
     await sendSurface(lifecycleSnapshot({ layoutFailure: true }), 100);
     const warning = page.locator(".graph-layout-failure");
     await warning.waitFor({ state: "visible" });
-    assert.include(await warning.textContent(), "optional year");
+    assert.include(
+      await warning.textContent(),
+      "The last graph layout attempt failed.",
+    );
+    assert.notInclude(await warning.textContent(), "optional year");
     assert.isTrue(await warning.locator("button").isVisible());
     assert.equal(await warning.locator("details").count(), 0);
     assert.isAtLeast(await page.locator(".sigma-stage canvas").count(), 1);
@@ -2486,7 +2490,11 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
       );
     });
     await page.waitForTimeout(100);
-    assert.include(await warning.textContent(), "optional year");
+    assert.include(
+      await warning.textContent(),
+      "The last graph layout attempt failed.",
+    );
+    assert.notInclude(await warning.textContent(), "optional year");
     assert.isAtLeast(await page.locator(".sigma-stage canvas").count(), 1);
 
     await sendSnapshot(
@@ -2494,7 +2502,11 @@ describe("Synthesis Citation Graph WebGL lifecycle", function () {
     );
     const emptyFailure = page.locator(".graph-empty .empty-state-warning");
     await emptyFailure.waitFor({ state: "visible" });
-    assert.include(await emptyFailure.textContent(), "optional year");
+    assert.include(
+      await emptyFailure.textContent(),
+      "The last graph layout attempt failed. Rebuild to retry.",
+    );
+    assert.notInclude(await emptyFailure.textContent(), "optional year");
     assert.isTrue(await emptyFailure.locator("button").isVisible());
 
     await sendSnapshot(lifecycleSnapshot({ layoutFailure: true }), debugPage);
