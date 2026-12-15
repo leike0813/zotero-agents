@@ -527,7 +527,7 @@ function resolveSynthesisPageUrl() {
   if (!addonRef) {
     return "about:blank";
   }
-  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261207-reader-redesign-v1`;
+  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261215-index-graph-v1`;
 }
 
 function resolveWorkflowHostWindow(argsWindow?: _ZoteroTypes.MainWindow) {

@@ -99,7 +99,7 @@ type SynthesisWorkbenchRuntime = {
 - 属性：`data-zs-role="synthesis-workbench-frame"`, `disableglobalhistory`, `maychangeremoteness`, `flex=1`, `type="content"`, `transparent`
 - 样式：`width/height=100%`, `border=none`, `minHeight=0`
 
-URL 由 `resolveSynthesisPageUrl()` 构造：`chrome://<addonRef>/content/synthesis/index.html?ui=20260520-controls-v5`
+`resolveSynthesisPageUrl()` 生成 `chrome://<addonRef>/content/synthesis/index.html?ui=<revision>`，版本号与页面引用的 `styles.css` 和 `app.bundle.js` 保持一致。
 
 ### 3. Bridge 安装
 

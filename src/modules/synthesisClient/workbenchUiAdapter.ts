@@ -261,7 +261,19 @@ export function toSynthesisUiSnapshotInput(
     | SynthesisWorkbenchProjection
     | SynthesisWorkbenchSurfaceProjection,
 ): SynthesisUiSnapshotInput {
-  return projection as unknown as SynthesisUiSnapshotInput;
+  const input = projection as unknown as SynthesisUiSnapshotInput;
+  const registry = input.registry;
+  if (!registry?.rows?.length) return input;
+  const rows = registry.rows.map((row) => {
+    if (!("library_id" in row && "item_key" in row)) return row;
+    const { library_id, item_key, ...fields } = row;
+    return {
+      ...fields,
+      libraryId: typeof library_id === "number" ? library_id : undefined,
+      itemKey: typeof item_key === "string" ? item_key : undefined,
+    };
+  });
+  return { ...input, registry: { ...registry, rows } };
 }
 
 export async function toSynthesisWorkbenchPaperDigestReadRequest(

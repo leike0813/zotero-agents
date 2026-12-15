@@ -1035,21 +1035,11 @@ function GraphStageOverlays(props: {
       <div class="graph-empty">
         <EmptyState
           title={t("synthesis-graph-no-data")}
-          message={
-            view.diagnostics.summaryEntries.length
-              ? view.diagnostics.summaryEntries.join("; ")
-              : t(
-                  view.layoutStatus === "refreshing"
-                    ? "synthesis-graph-diagnostic-refreshing"
-                    : view.layoutStatus === "stale"
-                      ? "synthesis-graph-diagnostic-stale"
-                      : view.layoutStatus === "failed"
-                        ? "synthesis-graph-diagnostic-failed"
-                        : view.layoutStatus === "missing"
-                          ? "synthesis-graph-diagnostic-missing"
-                          : "synthesis-graph-diagnostic-not-ready",
-                )
-          }
+          message={t(
+            view.layoutStatus === "ready"
+              ? "synthesis-graph-diagnostic-not-ready"
+              : `synthesis-graph-diagnostic-${view.layoutStatus}`,
+          )}
           tone={view.layoutStatus === "failed" ? "warning" : "info"}
           action={
             selection.standaloneExport ? undefined : (
@@ -1123,9 +1113,7 @@ function GraphStageOverlays(props: {
         key="failure-banner"
       >
         <strong>{t("synthesis-layout-failed")}</strong>
-        <span class="muted">
-          {`${layoutFailure.message || ""} ${t("synthesis-graph-layout-failed-body")}`}
-        </span>
+        <span class="muted">{t("synthesis-graph-layout-failed-body")}</span>
         <LayoutFailureAction selection={selection} t={t} onAction={onAction} />
       </div>
     ) : null;
@@ -1152,8 +1140,7 @@ function GraphStageOverlays(props: {
             }
             message={
               layoutFailed
-                ? layoutFailure?.message ||
-                  t("synthesis-graph-layout-failed-body")
+                ? t("synthesis-graph-diagnostic-failed")
                 : layoutRefreshing
                   ? t("synthesis-graph-layout-computing")
                   : t(unavailableKey)

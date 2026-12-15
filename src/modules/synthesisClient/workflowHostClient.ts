@@ -472,7 +472,7 @@ export function createWorkflowSynthesisHostApi(
                 });
                 if (published.outcome === "published") {
                   notifyChanged({
-                    invalidatedSurfaces: ["tags"],
+                    invalidatedSurfaces: ["tags", "index"],
                     reason: "tag_audit_publish",
                   });
                 }
@@ -584,7 +584,7 @@ export function createWorkflowSynthesisHostApi(
                 });
               if (acknowledged.outcome === "acknowledged") {
                 notifyChanged({
-                  invalidatedSurfaces: ["tags"],
+                  invalidatedSurfaces: ["tags", "index"],
                   reason: "tag_regulation_acknowledge",
                 });
               }

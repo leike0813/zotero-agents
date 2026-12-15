@@ -5386,6 +5386,7 @@
               "missing_artifacts": ["fixture"],
               "reference_count": 0,
               "unbound_reference_count": 0,
+              "needsTagRegulation": true,
               "ratingScore": 0,
               "references": [
                 {

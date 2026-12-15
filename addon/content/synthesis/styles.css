@@ -5237,8 +5237,14 @@ table.syn-table tbody tr:hover {
   min-width: 980px;
 }
 
-.registry-col-title {
-  width: 38%;
+.registry-index-table.syn-table :is(th, td) {
+  padding-inline: 6px;
+}
+
+.registry-index-table :is(.registry-column-header-label, .badge) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .registry-col-reference {
@@ -5254,26 +5260,36 @@ table.syn-table tbody tr:hover {
 }
 
 .registry-col-year {
-  width: 72px;
+  width: 60px;
+}
+
+.registry-col-status {
+  width: 112px;
 }
 
 .registry-col-coverage,
-.registry-col-status,
 .registry-col-binding,
 .registry-col-references {
   width: 96px;
 }
 
 .registry-col-artifacts {
-  width: 112px;
+  width: 100px;
 }
 
 .registry-col-rating {
-  width: 104px;
+  width: 86px;
 }
 
 .registry-col-id {
-  width: 132px;
+  width: 104px;
+}
+
+.registry-table td.registry-id-cell {
+  font-size: var(--zs-text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .registry-col-actions {
@@ -5313,8 +5329,14 @@ table.syn-table tbody tr:hover {
 
 .registry-row-actions {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   justify-content: flex-end;
   gap: 6px;
+}
+
+.registry-row-actions button {
+  padding-inline: 6px;
 }
 
 .registry-column-header-label,
@@ -5328,7 +5350,8 @@ table.syn-table tbody tr:hover {
   font-size: 10px;
   font-weight: 500;
   line-height: 1.1;
-  white-space: nowrap;
+  white-space: normal;
+  text-transform: none;
 }
 
 .registry-parent-row td,
@@ -5408,12 +5431,17 @@ table.syn-table tbody tr:hover {
   white-space: normal;
 }
 
+.registry-parent-row .registry-reference-parent-title,
 .registry-reference-source-cell .registry-reference-primary,
 .registry-reference-main-cell .registry-reference-primary,
 .registry-reference-target-cell {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.registry-parent-row .registry-reference-parent-title {
+  display: block;
 }
 
 .registry-reference-child-marker {
