@@ -354,6 +354,10 @@ pub struct TopicGraphReplacement {
     pub reviews: Vec<TopicGraphReviewItemRecord>,
 }
 
+pub const TOPIC_GRAPH_NODE_PAGE_LIMIT: usize = 250;
+pub const TOPIC_GRAPH_EDGE_PAGE_LIMIT: usize = 1_000;
+pub const TOPIC_GRAPH_REVIEW_PAGE_LIMIT: usize = 500;
+
 impl Repository {
     pub fn update_topic_discovery_hint_status(
         &mut self,
@@ -1270,69 +1274,61 @@ impl Repository {
         ))
     }
 
-    pub fn load_topic_graph_window(&self, limit: usize) -> Result<TopicGraphReplacement, String> {
-        let limit = limit.clamp(1, 250);
-        let nodes = self
+    pub fn load_topic_graph_page(
+        &self,
+        offset: usize,
+    ) -> Result<(TopicGraphReplacement, bool), String> {
+        let edge_offset = offset
+            .checked_mul(TOPIC_GRAPH_EDGE_PAGE_LIMIT / TOPIC_GRAPH_NODE_PAGE_LIMIT)
+            .ok_or_else(|| "invalid_request".to_owned())?;
+        let review_offset = offset
+            .checked_mul(TOPIC_GRAPH_REVIEW_PAGE_LIMIT / TOPIC_GRAPH_NODE_PAGE_LIMIT)
+            .ok_or_else(|| "invalid_request".to_owned())?;
+        let mut nodes = self
             .query(
-                "SELECT * FROM synt_topic_graph_node ORDER BY topic_id LIMIT ?1",
-                &[json!(limit)],
+                "SELECT * FROM synt_topic_graph_node
+                 ORDER BY topic_id LIMIT ?1 OFFSET ?2",
+                &[json!(TOPIC_GRAPH_NODE_PAGE_LIMIT + 1), json!(offset)],
             )?
             .into_iter()
             .map(decode)
             .collect::<Result<Vec<TopicGraphNodeRecord>, _>>()?;
-        let topic_ids = nodes
-            .iter()
-            .map(|node| node.topic_id.clone())
-            .collect::<Vec<_>>();
-        let (edges, reviews) = if topic_ids.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            let placeholders = (1..=topic_ids.len())
-                .map(|index| format!("?{index}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            let values = topic_ids
-                .iter()
-                .map(|topic_id| json!(topic_id))
-                .collect::<Vec<_>>();
-            let edges = self
-                .query(
-                    &format!(
-                        "SELECT * FROM synt_topic_graph_edge
-                         WHERE source_topic_id IN ({placeholders})
-                           AND target_topic_id IN ({placeholders})
-                         ORDER BY edge_id LIMIT {}",
-                        limit * 4
-                    ),
-                    &values,
-                )?
-                .into_iter()
-                .map(decode)
-                .collect::<Result<Vec<TopicGraphEdgeRecord>, _>>()?;
-            let reviews = self
-                .query(
-                    &format!(
-                        "SELECT * FROM synt_topic_graph_review_item
-                         WHERE source_topic_id IN ({placeholders})
-                           AND target_topic_id IN ({placeholders})
-                         ORDER BY review_id LIMIT {}",
-                        limit * 2
-                    ),
-                    &values,
-                )?
-                .into_iter()
-                .map(decode)
-                .collect::<Result<Vec<TopicGraphReviewItemRecord>, _>>()?;
-            (edges, reviews)
-        };
-        Ok(TopicGraphReplacement {
+        let mut edges = self
+            .query(
+                "SELECT * FROM synt_topic_graph_edge
+                 ORDER BY edge_id LIMIT ?1 OFFSET ?2",
+                &[json!(TOPIC_GRAPH_EDGE_PAGE_LIMIT + 1), json!(edge_offset)],
+            )?
+            .into_iter()
+            .map(decode)
+            .collect::<Result<Vec<TopicGraphEdgeRecord>, _>>()?;
+        let mut reviews = self
+            .query(
+                "SELECT * FROM synt_topic_graph_review_item
+                 ORDER BY review_id LIMIT ?1 OFFSET ?2",
+                &[
+                    json!(TOPIC_GRAPH_REVIEW_PAGE_LIMIT + 1),
+                    json!(review_offset),
+                ],
+            )?
+            .into_iter()
+            .map(decode)
+            .collect::<Result<Vec<TopicGraphReviewItemRecord>, _>>()?;
+        let has_more = nodes.len() > TOPIC_GRAPH_NODE_PAGE_LIMIT
+            || edges.len() > TOPIC_GRAPH_EDGE_PAGE_LIMIT
+            || reviews.len() > TOPIC_GRAPH_REVIEW_PAGE_LIMIT;
+        nodes.truncate(TOPIC_GRAPH_NODE_PAGE_LIMIT);
+        edges.truncate(TOPIC_GRAPH_EDGE_PAGE_LIMIT);
+        reviews.truncate(TOPIC_GRAPH_REVIEW_PAGE_LIMIT);
+        let snapshot = TopicGraphReplacement {
             state: self
                 .get_topic_graph_application_state()?
                 .unwrap_or_default(),
             nodes,
             edges,
             reviews,
-        })
+        };
+        Ok((snapshot, has_more))
     }
 
     pub fn replace_topic_graph_application_state(
@@ -2337,6 +2333,102 @@ mod tests {
         );
         assert_eq!(reopened.list_topic_graph_nodes().expect("nodes").len(), 1);
         drop(reopened);
+    }
+
+    #[test]
+    fn topic_graph_workbench_pages_use_independent_stable_id_windows() {
+        let (_root, mut repository) = open("topic-graph-workbench-pages");
+        let replacement = TopicGraphReplacement {
+            state: TopicGraphApplicationStateRecord {
+                singleton_id: 1,
+                manifest_hash: "graph:paged".into(),
+                revision: 9,
+                index_json: "{}".into(),
+                updated_at: "fixed".into(),
+                ..TopicGraphApplicationStateRecord::default()
+            },
+            nodes: (0..250)
+                .map(|index| TopicGraphNodeRecord {
+                    topic_id: format!("topic:{index:03}"),
+                    title: format!("Topic {index}"),
+                    aliases_json: "[]".into(),
+                    planning_json: "{}".into(),
+                    ..TopicGraphNodeRecord::default()
+                })
+                .collect(),
+            edges: (0..1001)
+                .map(|index| TopicGraphEdgeRecord {
+                    edge_id: format!("edge:{index:04}"),
+                    source_topic_id: "topic:000".into(),
+                    target_topic_id: "topic:249".into(),
+                    relation: format!("relation:{index:04}"),
+                    status: "confirmed".into(),
+                    provenance_json: "[]".into(),
+                    evidence_refs_json: "[]".into(),
+                    ..TopicGraphEdgeRecord::default()
+                })
+                .collect(),
+            reviews: (0..501)
+                .map(|index| TopicGraphReviewItemRecord {
+                    review_id: format!("review:{index:03}"),
+                    status: "open".into(),
+                    source_topic_id: "topic:000".into(),
+                    target_topic_id: "topic:249".into(),
+                    relation: format!("relation:{index:03}"),
+                    provenance_json: "[]".into(),
+                    evidence_refs_json: "[]".into(),
+                    ..TopicGraphReviewItemRecord::default()
+                })
+                .collect(),
+        };
+        assert!(
+            repository
+                .replace_topic_graph_application_state(None, &replacement)
+                .expect("seed topic graph")
+        );
+
+        let ((first, has_more), observation) = crate::observe_repository_sql(|| {
+            repository
+                .load_topic_graph_page(0)
+                .expect("first graph page")
+        });
+        assert_eq!(observation.query_count, 4);
+        assert_eq!(first.nodes.len(), 250);
+        assert_eq!(first.nodes[0].topic_id, "topic:000");
+        assert_eq!(first.nodes[249].topic_id, "topic:249");
+        assert_eq!(first.edges.len(), 1_000);
+        assert_eq!(first.edges[0].edge_id, "edge:0000");
+        assert_eq!(first.reviews.len(), 500);
+        assert_eq!(first.reviews[0].review_id, "review:000");
+        assert_eq!(first.state.revision, 9);
+        assert!(has_more);
+
+        let (second, has_more) = repository
+            .load_topic_graph_page(250)
+            .expect("last graph page");
+        assert!(second.nodes.is_empty());
+        assert_eq!(second.edges.len(), 1);
+        assert_eq!(second.edges[0].edge_id, "edge:1000");
+        assert_eq!(second.reviews.len(), 1);
+        assert_eq!(second.reviews[0].review_id, "review:500");
+        assert!(!has_more);
+
+        let mut exact = replacement.clone();
+        exact.nodes.truncate(TOPIC_GRAPH_NODE_PAGE_LIMIT);
+        exact.edges.truncate(TOPIC_GRAPH_EDGE_PAGE_LIMIT);
+        exact.reviews.truncate(TOPIC_GRAPH_REVIEW_PAGE_LIMIT);
+        assert!(
+            repository
+                .replace_topic_graph_application_state(Some("graph:paged"), &exact)
+                .expect("seed exact batches")
+        );
+        let (exact, has_more) = repository
+            .load_topic_graph_page(0)
+            .expect("exact graph page");
+        assert_eq!(exact.nodes.len(), TOPIC_GRAPH_NODE_PAGE_LIMIT);
+        assert_eq!(exact.edges.len(), TOPIC_GRAPH_EDGE_PAGE_LIMIT);
+        assert_eq!(exact.reviews.len(), TOPIC_GRAPH_REVIEW_PAGE_LIMIT);
+        assert!(!has_more);
     }
 
     #[test]

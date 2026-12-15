@@ -1218,6 +1218,9 @@ export type SynthesisWorkbenchSnapshot<
   };
   artifacts: {
     filters: SynthesisWorkbenchArtifactsFilters;
+    total?: number;
+    loading?: boolean;
+    incomplete?: boolean;
     rows: Array<Host["artifactRow"]>;
     visibleRows: Array<Host["artifactRow"]>;
   };

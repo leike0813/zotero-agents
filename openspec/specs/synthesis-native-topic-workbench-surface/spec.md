@@ -47,6 +47,21 @@ The native compatibility boundary SHALL implement exactly the operations assigne
 - **THEN** the compatibility boundary derives them from a coherent native snapshot
 - **AND** it does not require the caller to supply internal application fields
 
+### Requirement: Native Topics SHALL support independent continuations
+
+The Topics surface SHALL return artifact and graph page metadata separately. The initial request SHALL read both streams. A continuation SHALL read only the streams whose cursors are supplied and reject a changed expected graph revision.
+
+#### Scenario: A batch contains no readable artifacts
+
+- **WHEN** a batch contains only unavailable artifacts and more records remain
+- **THEN** the returned cursor advances past those records so later readable artifacts remain reachable.
+
+#### Scenario: Graph records span batches
+
+- **WHEN** nodes, edges or review records exceed their respective batch sizes
+- **THEN** the graph cursor advances until all three sets have been read in stable ID order
+- **AND** an edge is returned even if its endpoints occur in different batches.
+
 ### Requirement: Native Topics SHALL preserve planned topic lifecycle
 The native Topics surface SHALL expose planned, stale, and materialized lifecycle states with definition, scope, resolver identity, revision, basis, provenance, and planning payload. Plan application SHALL use compare-and-set revision semantics and SHALL not create provisional topic memberships.
 

@@ -90,6 +90,11 @@ export type SynthesisWorkbenchTopicArtifactRow = {
 };
 
 export type SynthesisWorkbenchReadState = {
+  topics?: {
+    cursor?: string;
+    graphCursor?: string;
+    expectedRevision?: number;
+  };
   registry: {
     scope: "library" | "referenced";
     expandedSourceRefs: string[];
@@ -595,6 +600,11 @@ export type SynthesisWorkbenchHomeSurfaceProjection = {
 export type SynthesisWorkbenchTopicsSurfaceProjection =
   SynthesisWorkbenchHomeSurfaceProjection & {
     topicGraph: SynthesisWorkbenchTopicGraphProjection;
+    topicGraphPage?: {
+      next_cursor: string;
+      has_more: boolean;
+      revision: number;
+    };
   };
 
 type SynthesisWorkbenchReviewedProjection = {

@@ -803,6 +803,24 @@
       "additionalProperties": false,
       "required": ["registry", "reviews", "reader", "graph"],
       "properties": {
+        "topics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cursor": { "type": "string", "pattern": "^[0-9]{0,15}$" },
+            "graphCursor": { "type": "string", "pattern": "^[0-9]{0,15}$" },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "if": { "required": ["cursor"], "properties": { "cursor": {} } },
+          "else": {
+            "required": ["graphCursor"],
+            "properties": { "graphCursor": {} }
+          }
+        },
         "registry": {
           "type": "object",
           "additionalProperties": false,
@@ -2278,6 +2296,20 @@
         },
         "deletedArtifacts": { "$ref": "#/$defs/DeletedTopicArtifacts" },
         "topicPage": { "$ref": "#/$defs/TopicPage" },
+        "topicGraphPage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["next_cursor", "has_more", "revision"],
+          "properties": {
+            "next_cursor": { "type": "string", "pattern": "^[0-9]{0,15}$" },
+            "has_more": { "type": "boolean" },
+            "revision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
         "topicGraph": { "$ref": "#/$defs/TopicGraphProjection" }
       }
     },

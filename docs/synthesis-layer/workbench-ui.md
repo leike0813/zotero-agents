@@ -260,6 +260,25 @@ shared with offline export shapes:
     segmented `hierarchy` / `neighborhood` / `unplaced` mode bar and search input
     with a low-noise canvas, four-type relation legend, right inspector pane, and
     bounded open-only inline relation review queue.
+    List and Grid share a 50-topic page and a fixed footer. Search, sorting
+    and freshness filtering precede pagination. Switching between List and
+    Grid retains the page. A changed filter, order or library starts at page
+    one. The footer allows navigation through loaded pages while the Host is
+    reading. The final count, last page and page-number input become available
+    when both topic and graph reads finish.
+    The Host publishes the first Topics batch immediately, then advances
+    `topicPage.next_cursor` and `topicGraphPage.next_cursor` independently
+    through `state.topics`. A continuation omits the cursor of a finished
+    stream and carries the initial graph revision. Each graph batch reads up
+    to 250 nodes, 1,000 edges and 500 review items in stable ID order.
+    Relations can precede their endpoints. The graph keeps their IDs and
+    draws them when both endpoints are visible. Panning and zooming only
+    mount nearby cards and links intersecting the viewport.
+    Hidden Topics pause after the current read. A failed continuation keeps
+    the accepted data and exposes Retry. Once complete, the default hierarchy,
+    List and Grid share the readable artifact IDs and non-deleted planned
+    IDs. A readable artifact takes precedence over a same-ID plan. Home
+    continues to count generated artifacts and shows up to eight cards.
   - **Concepts** keeps search, type/status filters, the concept-overlay toggle,
     alias-audit action, cache-status strip, and bulk-selection delete bar fixed
     above `.concept-table-wrap` as its single primary scroll region with

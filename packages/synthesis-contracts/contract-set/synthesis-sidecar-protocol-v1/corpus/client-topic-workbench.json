@@ -1627,6 +1627,72 @@
       }
     },
     {
+      "id": "workbench-topics-continuation-positive",
+      "schemaRef": "schemas/client-topic-workbench.schema.json#/$defs/GetSynthesisWorkbenchSurfaceInputRequest",
+      "valid": true,
+      "value": {
+        "args": [
+          "topics",
+          {
+            "registry": { "scope": "library", "expandedSourceRefs": [] },
+            "reviews": {
+              "activeTab": "topic_graph",
+              "status": "open",
+              "kind": "all",
+              "confidence": "all",
+              "search": "",
+              "cursor": "0",
+              "limit": 25
+            },
+            "reader": { "topicId": "" },
+            "graph": {
+              "filters": { "nodeKinds": ["library_paper"] },
+              "layoutAlgorithm": "radial"
+            },
+            "topics": {
+              "cursor": "50",
+              "graphCursor": "250",
+              "expectedRevision": 7
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "workbench-topics-graph-only-continuation-positive",
+      "schemaRef": "schemas/client-topic-workbench.schema.json#/$defs/GetSynthesisWorkbenchSurfaceInputRequest",
+      "valid": true,
+      "value": {
+        "args": [
+          "topics",
+          {
+            "registry": { "scope": "library", "expandedSourceRefs": [] },
+            "reviews": {
+              "activeTab": "topic_graph",
+              "status": "open",
+              "kind": "all",
+              "confidence": "all",
+              "search": "",
+              "cursor": "0",
+              "limit": 25
+            },
+            "reader": { "topicId": "" },
+            "graph": {
+              "filters": { "nodeKinds": ["library_paper"] },
+              "layoutAlgorithm": "radial"
+            },
+            "topics": { "graphCursor": "250", "expectedRevision": 7 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "workbench-topics-empty-continuation-negative",
+      "schemaRef": "schemas/client-topic-workbench.schema.json#/$defs/WorkbenchState/properties/topics",
+      "valid": false,
+      "value": {}
+    },
+    {
       "id": "workbench-graph-surface-request-positive",
       "schemaRef": "schemas/client-topic-workbench.schema.json#/$defs/GetSynthesisWorkbenchSurfaceInputRequest",
       "valid": true,
@@ -1756,15 +1822,29 @@
       "valid": true,
       "value": {
         "libraryId": 1,
-        "artifacts": [],
+        "artifacts": [
+          {
+            "id": "topic:1",
+            "title": "Topic One",
+            "kind": "topic_synthesis",
+            "source_materials_status": "complete",
+            "source_materials_percent": 100,
+            "freshness": "fresh"
+          }
+        ],
         "deletedArtifacts": { "rows": [], "total": 0 },
         "topicPage": {
           "cursor": "",
           "next_cursor": "",
           "has_more": false,
-          "returned": 0,
-          "total": 0,
+          "returned": 1,
+          "total": 1,
           "limit": 50
+        },
+        "topicGraphPage": {
+          "has_more": false,
+          "next_cursor": "",
+          "revision": 7
         },
         "topicGraph": {
           "nodes": [

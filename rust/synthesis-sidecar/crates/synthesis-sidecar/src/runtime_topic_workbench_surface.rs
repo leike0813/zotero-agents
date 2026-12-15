@@ -12,14 +12,15 @@ use synthesis_application::{
     TopicApplyRequest, TopicContextRequest, TopicContextView, TopicDeleteRequest,
     TopicDetailRequest, TopicDetailResult, TopicDiscoveryHintRequest, TopicFindRequest,
     TopicListRequest, TopicListResult, TopicRecord, TopicReportRequest, TopicResolverCombine,
-    TopicResolverRequest, TopicWorkflowFilter, WorkbenchSurface, WorkbenchSurfacePort,
-    WorkbenchSurfaceRequest, project_topic_definition,
+    TopicResolverRequest, TopicWorkbenchPage, TopicWorkflowFilter, WorkbenchSurface,
+    WorkbenchSurfacePort, WorkbenchSurfaceRequest, project_topic_definition,
 };
 use synthesis_repository::{
     ConceptAliasRecord, ConceptKbReplacement, ConceptRecord, ConceptRelationRecord,
-    ConceptReviewItemRecord, ConceptSenseRecord, DeletedTopicArtifactRecord, ReviewPageQuery,
-    TopicConceptLinkRecord, TopicGraphEdgeRecord, TopicGraphNodeRecord, TopicGraphReplacement,
-    TopicGraphReviewItemRecord,
+    ConceptReviewItemRecord, ConceptSenseRecord, DeletedTopicArtifactRecord, JS_SAFE_INTEGER_MAX,
+    ReviewPageQuery, TOPIC_GRAPH_NODE_PAGE_LIMIT, TopicConceptLinkRecord,
+    TopicGraphApplicationStateRecord, TopicGraphEdgeRecord, TopicGraphNodeRecord,
+    TopicGraphReplacement, TopicGraphReviewItemRecord,
 };
 
 use crate::runtime_production_client::{
@@ -1812,12 +1813,16 @@ fn validate_workbench_state(state: &Value) -> Result<(), String> {
     let Some(object) = state.as_object() else {
         return Err("invalid_request".into());
     };
-    if object.len() != regions.len()
+    let topics = object.get("topics");
+    if object.len() != regions.len() + usize::from(topics.is_some())
         || regions
             .iter()
             .any(|region| !object.get(*region).is_some_and(Value::is_object))
     {
         return Err("invalid_request".into());
+    }
+    if topics.is_some() {
+        topic_workbench_batches(state)?;
     }
     validate_registry_state(&state["registry"])?;
     crate::runtime_citation_graph_read_surface::read_request(
@@ -1850,6 +1855,52 @@ fn validate_workbench_state(state: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TopicWorkbenchBatches {
+    cursor: Option<usize>,
+    graph_cursor: Option<usize>,
+    expected_revision: Option<u64>,
+}
+
+fn topic_batch_offset(value: &Value) -> Result<usize, String> {
+    let text = value.as_str().ok_or_else(|| "invalid_request".to_owned())?;
+    if text.is_empty() {
+        return Ok(0);
+    }
+    text.parse::<usize>()
+        .map_err(|_| "invalid_request".to_owned())
+}
+
+fn topic_workbench_batches(state: &Value) -> Result<TopicWorkbenchBatches, String> {
+    let Some(topics) = state.get("topics") else {
+        return Ok(TopicWorkbenchBatches {
+            cursor: Some(0),
+            graph_cursor: Some(0),
+            expected_revision: None,
+        });
+    };
+    let schema = workbench_schema();
+    let rule = &schema["$defs"]["WorkbenchState"]["properties"]["topics"];
+    if !crate::runtime_wire_schema::matches(schema, rule, topics) {
+        return Err("invalid_request".into());
+    }
+    Ok(TopicWorkbenchBatches {
+        cursor: topics.get("cursor").map(topic_batch_offset).transpose()?,
+        graph_cursor: topics
+            .get("graphCursor")
+            .map(topic_batch_offset)
+            .transpose()?,
+        expected_revision: topics["expectedRevision"].as_u64(),
+    })
+}
+
+fn topic_graph_revision(revision: i64) -> Result<u64, String> {
+    u64::try_from(revision)
+        .ok()
+        .filter(|revision| *revision <= JS_SAFE_INTEGER_MAX as u64)
+        .ok_or_else(|| "production_projection_invalid".to_owned())
+}
+
 fn decode_surface(args: &[Value]) -> Result<WorkbenchSurfaceRequest, String> {
     let [Value::String(surface), state @ Value::Object(_)] = args else {
         return Err("invalid_request".into());
@@ -1877,12 +1928,16 @@ struct ProductionWorkbenchSurfaces<'a> {
 }
 
 impl ProductionWorkbenchSurfaces<'_> {
-    fn topic_projection(&self) -> Result<Value, String> {
-        let page = self
-            .apps
-            .topics
-            .list_workbench(TopicListRequest::default())?;
-        let (deleted, deleted_total) = self.apps.topics.list_deleted(0, 250)?;
+    fn topic_projection(
+        &self,
+        page: TopicWorkbenchPage,
+        include_deleted: bool,
+    ) -> Result<Value, String> {
+        let (deleted, deleted_total) = if include_deleted {
+            self.apps.topics.list_deleted(0, 250)?
+        } else {
+            (Vec::new(), 0)
+        };
         Ok(json!({
             "libraryId":self.apps.library_id(),
             "deletedArtifacts":{
@@ -1899,6 +1954,28 @@ impl ProductionWorkbenchSurfaces<'_> {
                 "limit":page.limit,
             },
         }))
+    }
+
+    fn empty_topic_page() -> TopicWorkbenchPage {
+        let limit = TopicListRequest::default().limit;
+        TopicWorkbenchPage {
+            rows: Vec::new(),
+            cursor: String::new(),
+            next_cursor: String::new(),
+            has_more: false,
+            returned: 0,
+            total: 0,
+            limit,
+        }
+    }
+
+    fn empty_topic_graph(state: TopicGraphApplicationStateRecord) -> TopicGraphReplacement {
+        TopicGraphReplacement {
+            state,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            reviews: Vec::new(),
+        }
     }
 
     fn review_summary(&self) -> Result<Value, String> {
@@ -1944,18 +2021,72 @@ impl ProductionWorkbenchSurfaces<'_> {
 
 impl WorkbenchSurfacePort for ProductionWorkbenchSurfaces<'_> {
     fn home(&self, _state: &Value) -> Result<Value, String> {
-        self.topic_projection()
+        let page = self
+            .apps
+            .topics
+            .list_workbench(TopicListRequest::default())?;
+        self.topic_projection(page, true)
     }
 
-    fn topics(&self, _state: &Value) -> Result<Value, String> {
-        let mut projection = self.topic_projection()?;
+    fn topics(&self, state: &Value) -> Result<Value, String> {
+        let batches = topic_workbench_batches(state)?;
+        let graph_state = self.apps.topic_graph.state()?;
+        let mut revision = topic_graph_revision(graph_state.revision)?;
+        if batches
+            .expected_revision
+            .is_some_and(|expected| expected != revision)
+        {
+            return Err("topic_graph_revision_mismatch".into());
+        }
+        let page = match batches.cursor {
+            Some(cursor) => self.apps.topics.list_workbench(TopicListRequest {
+                cursor: if cursor == 0 {
+                    String::new()
+                } else {
+                    cursor.to_string()
+                },
+                ..TopicListRequest::default()
+            })?,
+            None => Self::empty_topic_page(),
+        };
+        let first_page = batches.cursor == Some(0) || batches.graph_cursor == Some(0);
+        let mut projection = self.topic_projection(page, first_page)?;
+        let (graph, graph_has_more, graph_next_cursor) = match batches.graph_cursor {
+            Some(offset) => {
+                let (graph, has_more) = self.apps.topic_graph.load_page(offset)?;
+                revision = topic_graph_revision(graph.state.revision)?;
+                if batches
+                    .expected_revision
+                    .is_some_and(|expected| expected != revision)
+                {
+                    return Err("topic_graph_revision_mismatch".into());
+                }
+                let next_cursor = if has_more {
+                    offset
+                        .checked_add(TOPIC_GRAPH_NODE_PAGE_LIMIT)
+                        .ok_or_else(|| "invalid_request".to_owned())?
+                        .to_string()
+                } else {
+                    String::new()
+                };
+                (graph, has_more, next_cursor)
+            }
+            None => (Self::empty_topic_graph(graph_state), false, String::new()),
+        };
         projection
             .as_object_mut()
             .ok_or_else(|| "production_projection_invalid".to_owned())?
-            .insert(
-                "topicGraph".into(),
-                topic_graph_projection(self.apps.topic_graph.load_window(250)?)?,
-            );
+            .extend([
+                ("topicGraph".into(), topic_graph_projection(graph)?),
+                (
+                    "topicGraphPage".into(),
+                    json!({
+                        "next_cursor":graph_next_cursor,
+                        "has_more":graph_has_more,
+                        "revision":revision,
+                    }),
+                ),
+            ]);
         Ok(projection)
     }
 
@@ -2172,6 +2303,67 @@ pub(crate) const TOPIC_WORKBENCH_CLIENT_ROUTES: &[ProductionClientRouteEntry] = 
 mod tests {
     use super::*;
 
+    fn workbench_state(topics: Option<Value>) -> Value {
+        let mut state = json!({
+            "registry": {"scope":"library", "expandedSourceRefs":[]},
+            "reviews": {
+                "activeTab":"reference_matching",
+                "status":"open",
+                "kind":"all",
+                "confidence":"all",
+                "search":"",
+                "cursor":"",
+                "limit":25
+            },
+            "reader": {"topicId":""},
+            "graph": {
+                "filters": {
+                    "nodeKinds":["library_paper", "external_reference", "unresolved_reference"],
+                    "includeLowSignal":false,
+                    "search":""
+                },
+                "layoutAlgorithm":"force"
+            }
+        });
+        if let Some(topics) = topics {
+            state
+                .as_object_mut()
+                .expect("workbench state")
+                .insert("topics".into(), topics);
+        }
+        state
+    }
+
+    fn test_applications(root: &std::path::Path) -> ProductionApplications {
+        let repository = synthesis_repository::Repository::open(
+            root,
+            synthesis_repository::RepositoryIdentity {
+                profile_id: "profile".into(),
+                data_root_id: "data".into(),
+            },
+        )
+        .expect("repository");
+        let canonical = synthesis_canonical_store::CanonicalStore::open(
+            root,
+            synthesis_canonical_store::CanonicalIdentity {
+                profile_id: "profile".into(),
+                data_root_id: "data".into(),
+            },
+        )
+        .expect("canonical");
+        crate::runtime_production_ports::build_production_applications(
+            std::sync::Arc::new(synthesis_application::RepositoryPort::new(
+                std::sync::Arc::new(std::sync::Mutex::new(repository)),
+            )),
+            std::sync::Arc::new(std::sync::Mutex::new(canonical)),
+            std::sync::Arc::new(crate::runtime_worker_pool::NativeComputePool::new()),
+            None,
+            "instance".into(),
+            root.join("webdav.json"),
+        )
+        .expect("applications")
+    }
+
     #[test]
     fn shared_requests_use_the_production_topic_decoder() {
         let (Ok(cases_path), Ok(results_path)) = (
@@ -2319,6 +2511,149 @@ mod tests {
                 Some("invalid_request")
             );
         }
+    }
+
+    #[test]
+    fn topic_batch_state_is_optional_but_closed_when_present() {
+        let base = workbench_state(None);
+        assert!(decode_surface(&[json!("topics"), base]).is_ok());
+        for topics in [
+            json!({}),
+            json!({"cursor":"1","unknown":true}),
+            json!({"cursor":"-1"}),
+            json!({"graphCursor":"250.0"}),
+            json!({"cursor":"1","expectedRevision":9007199254740992_u64}),
+        ] {
+            assert_eq!(
+                decode_surface(&[json!("topics"), workbench_state(Some(topics))]).unwrap_err(),
+                "invalid_request"
+            );
+        }
+        for topics in [
+            json!({"cursor":""}),
+            json!({"graphCursor":"250"}),
+            json!({"cursor":"50","graphCursor":"250","expectedRevision":7}),
+        ] {
+            assert!(decode_surface(&[json!("topics"), workbench_state(Some(topics))]).is_ok());
+        }
+    }
+
+    #[test]
+    fn topics_surface_pages_topics_and_topic_graph_independently() {
+        let root = synthesis_test_support::TestRoot::new("topic-workbench-batches");
+        let apps = test_applications(root.path());
+        let nodes = (0..251)
+            .map(|index| TopicGraphNodeRecord {
+                topic_id: format!("topic:{index:03}"),
+                title: format!("Topic {index}"),
+                aliases_json: "[]".into(),
+                planning_json: "{}".into(),
+                ..TopicGraphNodeRecord::default()
+            })
+            .collect();
+        let edge = TopicGraphEdgeRecord {
+            edge_id: "edge:cross-page".into(),
+            source_topic_id: "topic:000".into(),
+            target_topic_id: "topic:250".into(),
+            relation: "broader_than".into(),
+            status: "confirmed".into(),
+            provenance_json: "[]".into(),
+            evidence_refs_json: "[]".into(),
+            ..TopicGraphEdgeRecord::default()
+        };
+        apps.topic_graph.replace_snapshot(
+            None,
+            &TopicGraphReplacement {
+                state: synthesis_repository::TopicGraphApplicationStateRecord {
+                    singleton_id: 1,
+                    manifest_hash: "graph:batch".into(),
+                    index_json: "{}".into(),
+                    updated_at: "fixed".into(),
+                    ..synthesis_repository::TopicGraphApplicationStateRecord::default()
+                },
+                nodes,
+                edges: vec![edge],
+                reviews: Vec::new(),
+            },
+        );
+        let revision = apps.topic_graph.load().expect("topic graph").state.revision;
+        let surfaces = ProductionWorkbenchSurfaces { apps: &apps };
+
+        let first = surfaces
+            .topics(&workbench_state(None))
+            .expect("first topics surface");
+        let first_nodes = first["topicGraph"]["nodes"]
+            .as_array()
+            .expect("first nodes");
+        assert_eq!(first_nodes.len(), 250);
+        assert_eq!(first_nodes[0]["topic_id"], "topic:000");
+        assert_eq!(first_nodes[249]["topic_id"], "topic:249");
+        assert_eq!(
+            first["topicGraph"]["edges"][0]["edge_id"],
+            "edge:cross-page"
+        );
+        assert_eq!(first["topicGraphPage"]["next_cursor"], "250");
+        assert_eq!(first["topicGraphPage"]["has_more"], true);
+        assert_eq!(first["topicGraphPage"]["revision"], revision);
+        assert_eq!(first["topicPage"]["limit"], 50);
+        assert_eq!(first["topicPage"]["cursor"], "");
+
+        let continuation = surfaces
+            .topics(&workbench_state(Some(json!({
+                "graphCursor":"250",
+                "expectedRevision":revision
+            }))))
+            .expect("graph continuation");
+        assert!(
+            continuation["artifacts"]
+                .as_array()
+                .expect("artifacts")
+                .is_empty()
+        );
+        assert_eq!(continuation["topicPage"]["has_more"], false);
+        assert!(
+            continuation["deletedArtifacts"]["rows"]
+                .as_array()
+                .expect("deleted artifacts")
+                .is_empty()
+        );
+        assert_eq!(continuation["deletedArtifacts"]["total"], 0);
+        assert_eq!(
+            continuation["topicGraph"]["nodes"][0]["topic_id"],
+            "topic:250"
+        );
+        assert!(
+            continuation["topicGraph"]["edges"]
+                .as_array()
+                .expect("edges")
+                .is_empty()
+        );
+        assert_eq!(continuation["topicGraphPage"]["next_cursor"], "");
+        assert_eq!(continuation["topicGraphPage"]["has_more"], false);
+        assert_eq!(continuation["topicGraphPage"]["revision"], revision);
+
+        let topics_only = surfaces
+            .topics(&workbench_state(Some(json!({"cursor":""}))))
+            .expect("topics-only page");
+        assert_eq!(topics_only["topicPage"]["cursor"], "");
+        assert_eq!(topics_only["topicGraphPage"]["next_cursor"], "");
+        assert_eq!(topics_only["topicGraphPage"]["has_more"], false);
+        assert!(
+            topics_only["topicGraph"]["nodes"]
+                .as_array()
+                .expect("nodes")
+                .is_empty()
+        );
+
+        assert_eq!(
+            surfaces
+                .topics(&workbench_state(Some(json!({
+                    "graphCursor":"0",
+                    "expectedRevision":revision + 1
+                }))))
+                .unwrap_err(),
+            "topic_graph_revision_mismatch"
+        );
     }
 
     #[test]
@@ -2576,33 +2911,7 @@ mod tests {
     #[test]
     fn the_topic_search_route_admits_a_closed_request_and_reports_no_source_yet() {
         let root = synthesis_test_support::TestRoot::new("topic-search-route");
-        let repository = synthesis_repository::Repository::open(
-            root.path(),
-            synthesis_repository::RepositoryIdentity {
-                profile_id: "profile".into(),
-                data_root_id: "data".into(),
-            },
-        )
-        .unwrap();
-        let canonical = synthesis_canonical_store::CanonicalStore::open(
-            root.path(),
-            synthesis_canonical_store::CanonicalIdentity {
-                profile_id: "profile".into(),
-                data_root_id: "data".into(),
-            },
-        )
-        .unwrap();
-        let apps = crate::runtime_production_ports::build_production_applications(
-            std::sync::Arc::new(synthesis_application::RepositoryPort::new(
-                std::sync::Arc::new(std::sync::Mutex::new(repository)),
-            )),
-            std::sync::Arc::new(std::sync::Mutex::new(canonical)),
-            std::sync::Arc::new(crate::runtime_worker_pool::NativeComputePool::new()),
-            None,
-            "instance".into(),
-            root.path().join("webdav.json"),
-        )
-        .unwrap();
+        let apps = test_applications(root.path());
 
         assert_eq!(
             search_topics(&apps, &[json!({"query":"wind"}), json!({})]).unwrap_err(),

@@ -33,6 +33,12 @@ function numberValue(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function readonlyOffset(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const offset = Number(value);
+  return Number.isSafeInteger(offset) ? offset : undefined;
+}
+
 function jsonValue<T>(value: unknown, fallback: T): T {
   try {
     return typeof value === "string" ? (JSON.parse(value) as T) : fallback;
@@ -41,10 +47,16 @@ function jsonValue<T>(value: unknown, fallback: T): T {
   }
 }
 
-function boundedRows(database: ReadonlySqliteDatabase, table: string) {
+function boundedRows(
+  database: ReadonlySqliteDatabase,
+  table: string,
+  offset: number | null = 0,
+) {
+  if (offset === null) return [];
   try {
+    // Offsets come from schema-validated cursor integers.
     return database.all(
-      `SELECT * FROM ${table} ORDER BY rowid LIMIT ${READONLY_ROW_LIMIT}`,
+      `SELECT * FROM ${table} ORDER BY rowid LIMIT ${READONLY_ROW_LIMIT} OFFSET ${offset}`,
     );
   } catch {
     return [];
@@ -138,10 +150,18 @@ function readonlyReferenceCacheStatus(
   };
 }
 
-function readonlyTopics(database: ReadonlySqliteDatabase) {
-  const rows = boundedRows(database, "synt_topic_application_state");
+function readonlyTopics(
+  database: ReadonlySqliteDatabase,
+  offset: number | null = 0,
+  cursor = "",
+) {
+  const rows = boundedRows(database, "synt_topic_application_state", offset);
   const total = rowCount(database, "synt_topic_application_state");
   const deletedRows = boundedRows(database, "synt_topic_deleted_artifact");
+  const nextCursor =
+    offset !== null && offset + rows.length < total
+      ? String(offset + rows.length)
+      : "";
   return {
     artifacts: rows.map((row) => ({
       id: text(row.topic_id),
@@ -164,9 +184,9 @@ function readonlyTopics(database: ReadonlySqliteDatabase) {
       total: rowCount(database, "synt_topic_deleted_artifact"),
     },
     topicPage: {
-      cursor: "",
-      next_cursor: total > rows.length ? String(rows.length) : "",
-      has_more: total > rows.length,
+      cursor: offset === null ? "" : cursor,
+      next_cursor: nextCursor,
+      has_more: nextCursor !== "",
       returned: rows.length,
       total,
       limit: READONLY_ROW_LIMIT,
@@ -174,9 +194,16 @@ function readonlyTopics(database: ReadonlySqliteDatabase) {
   };
 }
 
-function readonlyTopicGraph(database: ReadonlySqliteDatabase) {
+function readonlyTopicGraph(
+  database: ReadonlySqliteDatabase,
+  offset: number | null = 0,
+) {
   const state = firstRow(database, "synt_topic_graph_application_state");
-  const nodes = boundedRows(database, "synt_topic_graph_node").map((row) => ({
+  const nodeCount = rowCount(database, "synt_topic_graph_node");
+  const edgeCount = rowCount(database, "synt_topic_graph_edge");
+  const reviewCount = rowCount(database, "synt_topic_graph_review_item");
+  const nodeRows = boundedRows(database, "synt_topic_graph_node", offset);
+  const nodes = nodeRows.map((row) => ({
     topic_id: text(row.topic_id),
     title: text(row.title),
     definition: text(row.definition),
@@ -200,7 +227,8 @@ function readonlyTopicGraph(database: ReadonlySqliteDatabase) {
     updated_at: text(row.updated_at),
     planning: jsonValue<Record<string, unknown>>(row.planning_json, {}),
   }));
-  const edges = boundedRows(database, "synt_topic_graph_edge").map((row) => ({
+  const edgeRows = boundedRows(database, "synt_topic_graph_edge", offset);
+  const edges = edgeRows.map((row) => ({
     edge_id: text(row.edge_id),
     source_topic_id: text(row.source_topic_id),
     target_topic_id: text(row.target_topic_id),
@@ -212,40 +240,55 @@ function readonlyTopicGraph(database: ReadonlySqliteDatabase) {
     created_at: text(row.created_at),
     updated_at: text(row.updated_at),
   }));
-  const reviewItems = boundedRows(database, "synt_topic_graph_review_item").map(
-    (row) => ({
-      review_id: text(row.review_id),
-      status: text(row.status),
-      source_topic_id: text(row.source_topic_id),
-      target_topic_id: text(row.target_topic_id),
-      target_title: text(row.target_title),
-      relation: text(row.relation),
-      confidence: row.confidence == null ? null : numberValue(row.confidence),
-      provenance: jsonValue(row.provenance_json, []),
-      evidence_refs: jsonValue(row.evidence_refs_json, []),
-      created_at: text(row.created_at),
-      updated_at: text(row.updated_at),
-      resolved_at: text(row.resolved_at),
-    }),
+  const reviewRows = boundedRows(
+    database,
+    "synt_topic_graph_review_item",
+    offset,
   );
+  const reviewItems = reviewRows.map((row) => ({
+    review_id: text(row.review_id),
+    status: text(row.status),
+    source_topic_id: text(row.source_topic_id),
+    target_topic_id: text(row.target_topic_id),
+    target_title: text(row.target_title),
+    relation: text(row.relation),
+    confidence: row.confidence == null ? null : numberValue(row.confidence),
+    provenance: jsonValue(row.provenance_json, []),
+    evidence_refs: jsonValue(row.evidence_refs_json, []),
+    created_at: text(row.created_at),
+    updated_at: text(row.updated_at),
+    resolved_at: text(row.resolved_at),
+  }));
+  const hasMore =
+    offset !== null &&
+    (offset + nodes.length < nodeCount ||
+      offset + edges.length < edgeCount ||
+      offset + reviewItems.length < reviewCount);
   return {
-    nodes,
-    edges,
-    reviewItems,
-    manifest: {
-      manifest_hash: state ? text(state.manifest_hash) || null : null,
-      node_count: rowCount(database, "synt_topic_graph_node"),
-      edge_count: rowCount(database, "synt_topic_graph_edge"),
-      review_count: rowCount(database, "synt_topic_graph_review_item"),
-      updated_at: text(state?.updated_at),
-    },
-    projection: {
-      target: "topic-graph-index",
-      stale: numberValue(state?.index_stale) === 1,
-      last_rebuild_at: text(state?.updated_at),
+    graph: {
+      nodes,
+      edges,
+      reviewItems,
+      manifest: {
+        manifest_hash: state ? text(state.manifest_hash) || null : null,
+        node_count: nodeCount,
+        edge_count: edgeCount,
+        review_count: reviewCount,
+        updated_at: text(state?.updated_at),
+      },
+      projection: {
+        target: "topic-graph-index",
+        stale: numberValue(state?.index_stale) === 1,
+        last_rebuild_at: text(state?.updated_at),
+        diagnostics: [],
+      },
       diagnostics: [],
     },
-    diagnostics: [],
+    page: {
+      revision: Math.max(0, Math.floor(numberValue(state?.revision))),
+      has_more: hasMore,
+      next_cursor: hasMore ? String(offset + READONLY_ROW_LIMIT) : "",
+    },
   };
 }
 
@@ -612,12 +655,30 @@ function readonlySurfaceProjection(
   database: ReadonlySqliteDatabase,
   readReviewContext: () => ReturnType<typeof readonlyReviewContext>,
 ): SynthesisWorkbenchSurfaceProjection {
-  if (surface === "home" || surface === "topics") {
-    const home = { libraryId, ...readonlyTopics(database) };
-    if (surface === "home") return home;
+  if (surface === "home") {
+    return { libraryId, ...readonlyTopics(database) };
+  }
+  if (surface === "topics") {
+    const topics = state.topics;
+    const topicOffset = topics ? (readonlyOffset(topics.cursor) ?? null) : 0;
+    const graphOffset = topics
+      ? (readonlyOffset(topics.graphCursor) ?? null)
+      : 0;
+    const home = {
+      libraryId,
+      ...readonlyTopics(database, topicOffset, topics?.cursor ?? ""),
+    };
+    const graph = readonlyTopicGraph(database, graphOffset);
+    if (
+      topics?.expectedRevision !== undefined &&
+      graph.page.revision !== topics.expectedRevision
+    ) {
+      throw new Error("topic_graph_revision_mismatch");
+    }
     return {
       ...home,
-      topicGraph: readonlyTopicGraph(database),
+      topicGraph: graph.graph,
+      topicGraphPage: graph.page,
     } as SynthesisWorkbenchSurfaceProjection;
   }
   if (surface === "review") {
@@ -632,7 +693,7 @@ function readonlySurfaceProjection(
     if (state.reviews.activeTab === "topic_graph") {
       return {
         libraryId,
-        topicGraph: readonlyTopicGraph(database),
+        topicGraph: readonlyTopicGraph(database).graph,
         reviews,
       } as SynthesisWorkbenchSurfaceProjection;
     }

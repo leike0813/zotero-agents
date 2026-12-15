@@ -9,6 +9,7 @@ import { JSDOM } from "jsdom";
 import {
   SynthesisClientError,
   type SynthesisWorkbenchPaperDigestResult,
+  type SynthesisWorkbenchReadState,
   type SynthesisWorkbenchSidecarStatus,
 } from "../../packages/synthesis-contracts/src/index";
 import {
@@ -389,6 +390,283 @@ describe("Synthesis tab UI model", function () {
       setSynthesisSidecarDiagnosticsSourceOverrideForTests(undefined);
       resetSynthesisSidecarTraceForTests();
       await clearRuntimeLogs();
+    }
+  });
+
+  it("reconciles the completed graph with readable artifacts and active plans", async function () {
+    const first = await topicsFixture();
+    const graph = buildSynthesisUiSnapshot(
+      {
+        ...first,
+        artifacts: ["ready", "created"].map((id) => ({
+          ...first.artifacts[0],
+          id,
+          title: id,
+        })),
+        topicPage: { ...first.topicPage, total: 3, returned: 2 },
+        topicGraph: {
+          nodes: [
+            { topic_id: "ready", node_type: "placeholder" },
+            { topic_id: "missing", node_type: "materialized" },
+            {
+              topic_id: "plan",
+              node_type: "placeholder",
+              definition_status: "stale",
+            },
+            {
+              topic_id: "deleted",
+              node_type: "placeholder",
+              definition_status: "deleted",
+            },
+          ],
+        },
+      },
+      { ...createDefaultSynthesisUiState(), selectedTab: "artifacts" },
+    ).topicGraph;
+    assert.sameMembers(
+      graph.visibleNodes.map((node) => node.topic_id),
+      ["ready", "created", "plan"],
+    );
+    assert.equal(
+      graph.visibleNodes.find((node) => node.topic_id === "ready")?.node_type,
+      "materialized",
+    );
+  });
+
+  function lastTopicsSnapshot(messages: WorkbenchChromeMessage[]) {
+    return messages.findLast(
+      (m) => m.type === "synthesis:surface" && m.payload?.surface === "topics",
+    )?.payload?.snapshot;
+  }
+
+  async function topicsFixture() {
+    const corpus = JSON.parse(
+      await fs.readFile(
+        "packages/synthesis-contracts/contract-set/synthesis-sidecar-protocol-v1/corpus/client-topic-workbench.json",
+        "utf8",
+      ),
+    );
+    return corpus.cases.find(
+      (entry: { id: string }) =>
+        entry.id === "workbench-topics-surface-snake-case-positive",
+    ).value;
+  }
+
+  it("resumes Topics after an empty batch and keeps incomplete Topics on failure until retry", async function () {
+    const first = await topicsFixture();
+    const { libraryId, artifacts, deletedArtifacts, topicPage } = first;
+    const home = { libraryId, artifacts, deletedArtifacts, topicPage };
+    const gate = deferred<void>();
+    const reads: string[] = [];
+    let fail = true;
+    const workbench = await mountTestWorkbench({
+      getSynthesisWorkbenchChromeInput: async () => ({ libraryId: 1 }),
+      getSynthesisWorkbenchSurfaceInput: async (surface, state) => {
+        if (surface !== "topics") return home;
+        const cursor =
+          (state.topics as SynthesisWorkbenchReadState["topics"])?.cursor || "";
+        reads.push(cursor);
+        if (cursor === "1") await gate.promise;
+        const last = cursor === "2";
+        const artifacts =
+          cursor === "1"
+            ? []
+            : last
+              ? [{ ...first.artifacts[0], id: "last" }]
+              : first.artifacts;
+        return {
+          ...first,
+          libraryId: last && fail ? 2 : 1,
+          artifacts,
+          topicPage: {
+            cursor,
+            next_cursor: last ? "" : cursor === "1" ? "2" : "1",
+            has_more: !last,
+            returned: artifacts.length,
+            total: 3,
+            limit: 1,
+          },
+        };
+      },
+    });
+    const latest = () => lastTopicsSnapshot(workbench.messages);
+    try {
+      await workbench.bridge.postMessage("selectTab", { tab: "artifacts" });
+      await waitUntil(() => reads.length === 2);
+      await workbench.bridge.postMessage("selectTab", { tab: "overview" });
+      gate.resolve();
+      await waitUntil(() =>
+        workbench.messages.some(
+          (m) =>
+            m.type === "synthesis:surface" && m.payload?.surface === "home",
+        ),
+      );
+      assert.deepEqual(reads, ["", "1"]);
+      await workbench.bridge.postMessage("selectTab", { tab: "artifacts" });
+      await waitUntil(() => latest()?.artifacts.incomplete === true);
+      assert.deepEqual(reads, ["", "1", "2"]);
+      assert.deepEqual(
+        latest()?.artifacts.rows.map((row) => row.id),
+        ["topic:1"],
+      );
+      fail = false;
+      await workbench.bridge.postMessage("refresh", {});
+      await waitUntil(() => latest()?.artifacts.rows.length === 2);
+      assert.isFalse(latest()?.artifacts.incomplete);
+      assert.isFalse(latest()?.artifacts.loading);
+    } finally {
+      gate.resolve();
+      await workbench.cleanup();
+    }
+  });
+
+  for (const fail of [false, true]) {
+    it(`keeps Topics usable when a view change overlaps a ${fail ? "failed" : "successful"} refresh`, async function () {
+      const fixture = await topicsFixture();
+      const refresh = deferred<void>();
+      const stale = deferred<void>();
+      let refreshing = false;
+      let oldPagePending = false;
+      let refreshed = false;
+      const workbench = await mountTestWorkbench({
+        getSynthesisWorkbenchChromeInput: async () => ({ libraryId: 1 }),
+        getSynthesisWorkbenchSurfaceInput: async (surface, state) => {
+          if (surface !== "topics") return { libraryId: 1 };
+          if (state.topics) {
+            if (!refreshed) {
+              oldPagePending = true;
+              await stale.promise;
+            }
+            return {
+              ...fixture,
+              artifacts: [{ ...fixture.artifacts[0], id: "last" }],
+              topicPage: { ...fixture.topicPage, cursor: "1", total: 2 },
+            };
+          }
+          if (oldPagePending) {
+            refreshing = true;
+            await refresh.promise;
+            if (fail) throw new Error("unavailable");
+            refreshed = true;
+          }
+          return {
+            ...fixture,
+            topicPage: {
+              ...fixture.topicPage,
+              has_more: true,
+              next_cursor: "1",
+              total: 2,
+            },
+          };
+        },
+      });
+      const latest = () => lastTopicsSnapshot(workbench.messages)?.artifacts;
+      try {
+        await workbench.bridge.postMessage("selectTab", { tab: "artifacts" });
+        await waitUntil(() => oldPagePending);
+        await workbench.bridge.postMessage("refresh", {});
+        await waitUntil(() => refreshing);
+        await workbench.bridge.postMessage("setFilters", {
+          artifacts: { viewMode: "grid" },
+        });
+        await waitUntil(() => latest()?.filters.viewMode === "grid");
+        refresh.resolve();
+        await waitUntil(() => latest()?.loading === false);
+        assert.equal(latest()?.incomplete, fail);
+        assert.sameMembers(
+          latest()!.rows.map((row) => row.id),
+          fail ? ["topic:1"] : ["topic:1", "last"],
+        );
+      } finally {
+        refresh.resolve();
+        stale.resolve();
+        await workbench.cleanup();
+      }
+    });
+  }
+
+  it("continues Topics beyond both windows and retains cross-window relations", async function () {
+    const first = await topicsFixture();
+    const ids = Array.from({ length: 251 }, (_, i) => `topic:${i + 1}`);
+    const gate = deferred<void>();
+    const workbench = await mountTestWorkbench({
+      getSynthesisWorkbenchChromeInput: async () => ({ libraryId: 1 }),
+      getSynthesisWorkbenchSurfaceInput: async (surface, state) => {
+        if (surface !== "topics") return { libraryId: 1 };
+        const page = state.topics as SynthesisWorkbenchReadState["topics"];
+        if (page) await gate.promise;
+        const offset = Number(page?.cursor || 0);
+        const end = Math.min(offset + 50, ids.length);
+        const nodes = !page
+          ? ids.slice(0, 250)
+          : page.graphCursor === "250" && page.expectedRevision === 7
+            ? ids.slice(250)
+            : [];
+        return {
+          ...first,
+          artifacts: ids.slice(offset, end).map((id) => ({
+            ...first.artifacts[0],
+            id,
+            title: id,
+          })),
+          topicPage: {
+            cursor: page?.cursor || "",
+            limit: 50,
+            total: ids.length,
+            next_cursor: end < ids.length ? String(end) : "",
+            returned: end - offset,
+            has_more: end < ids.length,
+          },
+          topicGraphPage: {
+            revision: 7,
+            next_cursor: page ? "" : "250",
+            has_more: !page,
+          },
+          topicGraph: {
+            ...first.topicGraph,
+            nodes: nodes.map((topic_id) => ({
+              ...first.topicGraph.nodes[0],
+              topic_id,
+            })),
+            edges: page
+              ? []
+              : [{ ...first.topicGraph.edges[0], target_topic_id: ids[250] }],
+          },
+        };
+      },
+    });
+    const latest = () => lastTopicsSnapshot(workbench.messages);
+    try {
+      await workbench.bridge.postMessage("selectTab", { tab: "artifacts" });
+      await waitUntil(() => latest()?.artifacts.rows.length === 50);
+      assert.isTrue(latest()?.artifacts.loading);
+      gate.resolve();
+      await waitUntil(() => latest()?.artifacts.loading === false);
+      assert.sameMembers(
+        latest()!.artifacts.rows.map((row) => row.id),
+        ids,
+      );
+      assert.sameMembers(
+        latest()!.topicGraph.visibleNodes.map((node) => node.topic_id),
+        ids,
+      );
+      assert.equal(
+        latest()!.topicGraph.visibleEdges[0]?.target_topic_id,
+        ids[250],
+      );
+      assert.isTrue(
+        latest()!.topicGraph.visibleNodes.find(
+          (node) => node.topic_id === ids[250],
+        )?.is_root,
+      );
+      await workbench.bridge.postMessage("setFilters", {
+        artifacts: { viewMode: "list", search: ids[250] },
+      });
+      await waitUntil(() => latest()?.artifacts.visibleRows.length === 1);
+      assert.equal(latest()!.artifacts.visibleRows[0].id, ids[250]);
+    } finally {
+      gate.resolve();
+      await workbench.cleanup();
     }
   });
 

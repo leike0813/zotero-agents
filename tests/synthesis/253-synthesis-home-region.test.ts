@@ -143,7 +143,7 @@ describe("synthesis workbench HomeRegion (src/synthesis/components)", function (
       makeInput({
         snapshot: {
           actions: { inFlight: [] },
-          artifacts: { rows: [makeTopicRow()] },
+          artifacts: { rows: [makeTopicRow()], total: 51 },
           registry: {
             rows: [{ id: "p1" }, { id: "p2" }],
             cleanupProposals: [{ status: "open" }, { status: "accepted" }],
@@ -171,7 +171,7 @@ describe("synthesis workbench HomeRegion (src/synthesis/components)", function (
 
     assert.equal(
       cards[1].querySelector(".insight-value")?.textContent,
-      "1",
+      "51",
       "topics count",
     );
     assert.equal(

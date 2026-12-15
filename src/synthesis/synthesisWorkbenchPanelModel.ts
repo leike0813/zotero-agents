@@ -226,7 +226,7 @@ export function readSnapshotTopicCount(
 ): number | undefined {
   const rows = snapshot?.artifacts?.rows;
   if (!Array.isArray(rows)) return undefined;
-  return rows.length;
+  return snapshot?.artifacts.total ?? rows.length;
 }
 
 export function readSnapshotStagedTagCount(

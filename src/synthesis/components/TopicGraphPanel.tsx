@@ -85,6 +85,7 @@ const GRAPH_LEGEND: ReadonlyArray<
 ];
 
 type GraphProps = {
+  partial?: boolean;
   graph: SynthesisWorkbenchTopicGraphSelection;
   pendingOperationKeys: string[];
   t: SynthesisWorkbenchTopicsText;
@@ -127,16 +128,22 @@ export function TopicGraphPanel(props: GraphProps) {
             />
           </div>
           <div class="topic-graph-summary">
-            <span class="badge ok">
-              {t("synthesis-topic-count", { count: graph.nodes.length })}
-            </span>
-            <span class="badge warn">
-              {t("synthesis-relation-count", { count: graph.edges.length })}
-            </span>
+            {!props.partial && (
+              <>
+                <span class="badge ok">
+                  {t("synthesis-topic-count", { count: graph.nodes.length })}
+                </span>
+                <span class="badge warn">
+                  {t("synthesis-relation-count", { count: graph.edges.length })}
+                </span>
+              </>
+            )}
             <span class="badge">{t(GRAPH_MODE_LABEL_KEYS[graph.mode])}</span>
           </div>
         </div>
-        {graph.nodes.length === 0 ? (
+        {graph.nodes.length ? (
+          <TopicGraphCanvas graph={graph} t={t} onAction={onAction} />
+        ) : props.partial ? null : (
           <div class="topic-graph-canvas is-empty">
             <TopicsEmptyState
               tone="info"
@@ -152,8 +159,6 @@ export function TopicGraphPanel(props: GraphProps) {
               }
             />
           </div>
-        ) : (
-          <TopicGraphCanvas graph={graph} t={t} onAction={onAction} />
         )}
       </section>
       <TopicInspector
@@ -283,6 +288,37 @@ function TopicGraphCanvas(props: {
 
   const selectedTopicId = graph.inspector?.topic?.topicId;
   const zoomPercent = Math.round(transform.scale * 100);
+  const visible = useMemo(() => {
+    const { x, y, scale } = transform;
+    const left = -x / scale;
+    const right = (viewport.width - x) / scale;
+    const top = -y / scale;
+    const bottom = (viewport.height - y) / scale;
+    const outside = new Map<string, number>();
+    const entries = scene.entries.filter((entry) => {
+      // Keep one card of overscan and any node holding keyboard focus.
+      let side = 0;
+      if (entry.x < left - entry.width) side |= 1;
+      if (entry.x > right + entry.width) side |= 2;
+      if (entry.y < top - entry.height) side |= 4;
+      if (entry.y > bottom + entry.height) side |= 8;
+      if (side) outside.set(entry.node.topicId, side);
+      return (
+        !side ||
+        entry.node.topicId === hoveredTopicId ||
+        entry.node.topicId === selectedTopicId
+      );
+    });
+    // A link may cross the viewport even when both endpoints are outside.
+    const edges = scene.edges.filter(
+      ({ edge }) =>
+        !(
+          (outside.get(edge.sourceTopicId) || 0) &
+          (outside.get(edge.targetTopicId) || 0)
+        ),
+    );
+    return { entries, edges };
+  }, [scene, transform, viewport, hoveredTopicId, selectedTopicId]);
 
   return (
     <div
@@ -371,7 +407,7 @@ function TopicGraphCanvas(props: {
               <path d="M0,0.5 L9.5,4 L0,7.5 L2,4 Z" />
             </marker>
           </defs>
-          {scene.edges.map((routed, index) => {
+          {visible.edges.map((routed, index) => {
             const { edge } = routed;
             const isIncident =
               hoveredTopicId !== null &&
@@ -397,7 +433,7 @@ function TopicGraphCanvas(props: {
             );
           })}
         </svg>
-        {scene.entries.map((entry, index) => {
+        {visible.entries.map((entry, index) => {
           const node = entry.node;
           const selected =
             !!selectedTopicId && node.topicId === selectedTopicId;

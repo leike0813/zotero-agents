@@ -294,11 +294,14 @@ impl TopicGraphApplication {
         self.repository.load()
     }
 
-    pub fn load_window(&self, limit: usize) -> Result<TopicGraphReplacement, String> {
-        if limit == 0 || limit > 250 {
-            return Err("invalid_request".into());
-        }
-        self.repository.load_window(limit)
+    pub fn state(&self) -> Result<synthesis_repository::TopicGraphApplicationStateRecord, String> {
+        self.repository
+            .get_state()
+            .map(|state| state.unwrap_or_default())
+    }
+
+    pub fn load_page(&self, offset: usize) -> Result<(TopicGraphReplacement, bool), String> {
+        self.repository.load_page(offset)
     }
 
     pub fn load_review_page(

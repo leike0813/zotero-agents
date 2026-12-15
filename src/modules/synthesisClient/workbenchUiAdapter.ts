@@ -182,6 +182,7 @@ export function toSynthesisWorkbenchReadState(
   options?: {
     graphWindowCursor?: string;
     expectedGraphHash?: string;
+    topics?: SynthesisWorkbenchReadState["topics"];
     indexCursor?: string;
     indexLimit?: number;
     indexExpectedBasis?: string;
@@ -190,6 +191,7 @@ export function toSynthesisWorkbenchReadState(
   },
 ): SynthesisWorkbenchReadState {
   return rebuildSynthesisWorkbenchReadState({
+    ...(options?.topics ? { topics: options.topics } : {}),
     registry: {
       scope: state.registry.scope === "referenced" ? "referenced" : "library",
       search: state.registry.search.trim().toLowerCase(),
