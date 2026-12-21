@@ -152,7 +152,7 @@ function Reporter(runner) {
 
   runner.on("fail", async function (test, error) {
     console.log("fail", test, error)
-    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error, indents: indents + 1 } });
+    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error: { message: String(error?.message ?? error), stack: error?.stack, actual: error?.actual, expected: error?.expected, showDiff: error?.showDiff, operator: error?.operator }, indents: indents + 1 } });
   });
 
   runner.on("end", async function () {
