@@ -10989,6 +10989,7 @@ describe("ACP SkillRunner-compatible runner", function () {
     let launchedBackend: BackendInstance | undefined;
     let injectionArgs:
       | {
+          executionOnly?: boolean;
           workspaceDir: string;
           requestId: string;
           autoApproveWrites?: boolean;
@@ -11072,6 +11073,7 @@ describe("ACP SkillRunner-compatible runner", function () {
       assert.deepEqual(injectionArgs, {
         workspaceDir: workspace.workspaceDir,
         requestId: workspace.requestId,
+        executionOnly: false,
         autoApproveWrites: true,
         acquisition: false,
       });

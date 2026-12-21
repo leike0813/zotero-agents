@@ -2,6 +2,8 @@ import { assert } from "chai";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { JobRecord } from "../../src/jobQueue/manager";
+import type { ProviderExecutionResult } from "../../src/providers/contracts";
+import { SkillRunnerHttpError } from "../../src/providers/skillrunner/errors";
 import { parseWorkflowManifestFromText } from "../../src/workflows/loaderContracts";
 import { compileDeclarativeRequest } from "../../src/workflows/declarativeRequestCompiler";
 import { assertRequestPayloadContract } from "../../src/providers/requestContracts";
@@ -2732,6 +2734,358 @@ describe("skillrunner.sequence.v1 runtime", function () {
     assert.equal(getSequenceRunState(sequenceRunId)?.status, "completed");
   });
 
+  it("resumes a workflow-bound sequence through trusted delivery preparation", async function () {
+    const sequenceRunId = "workflow-run-skillrunner-workflow-delivery";
+    const backend = {
+      id: "skillrunner-backend",
+      type: "skillrunner" as const,
+      baseUrl: "http://127.0.0.1:8030",
+      auth: { kind: "none" as const },
+    };
+    initializeSequenceRunState({
+      request: {
+        kind: "skillrunner.sequence.v1",
+        steps: [
+          {
+            id: "prepare",
+            skill_id: "prepare-skill",
+            mode: "auto",
+            workspace: "new",
+          },
+          {
+            id: "finish",
+            skill_id: "finish-skill",
+            mode: "auto",
+            workspace: "reuse-workflow",
+          },
+        ],
+        final_step_id: "finish",
+      },
+      backend,
+      workflowId: "sequence-workflow",
+      workflowRunId: sequenceRunId,
+      jobId: "job-skillrunner-workflow-delivery",
+    });
+    applySequenceRunEvent({
+      type: "sequence.step.request_created",
+      sequenceRunId,
+      stepIndex: 0,
+      requestId: "prepare-request",
+    });
+    const prepared: Array<Record<string, unknown>> = [];
+    const result = await acceptCompletedSequenceStep({
+      sequenceRunId,
+      stepIndex: 0,
+      stepResult: {
+        status: "succeeded",
+        workflowExecutionRef: "host-run/execution-1",
+        requestId: "prepare-request",
+        fetchType: "bundle",
+        bundleDir: "/tmp/previous-bundle",
+        resultJson: { prepared: true },
+        responseJson: { status: "succeeded" },
+      },
+      backend,
+      appendRuntimeLog: () => {},
+      prepareWorkflowExecution: async (args) => {
+        prepared.push(args as unknown as Record<string, unknown>);
+        return "host-run/execution-2";
+      },
+      executeWithProvider: async ({ request, orchestrationContext }) => {
+        const context = orchestrationContext as any;
+        assert.isTrue(context.requireSkillRunnerWorkflowDelivery);
+        assert.equal(
+          await context.prepareWorkflowExecution("next-run-key"),
+          "host-run/execution-2",
+        );
+        assert.equal((request as any).skill_id, "finish-skill");
+        return {
+          status: "succeeded",
+          workflowExecutionRef: "host-run/execution-2",
+          requestId: "finish-request",
+          fetchType: "bundle",
+          resultJson: { finished: true },
+          responseJson: { status: "succeeded" },
+        };
+      },
+    });
+
+    assert.equal(result.status, "succeeded");
+    assert.lengthOf(prepared, 1);
+    assert.deepInclude(prepared[0], {
+      runKey: "next-run-key",
+      stepId: "finish",
+    });
+    assert.equal((prepared[0].request as any).skill_id, "finish-skill");
+    assert.equal(getSequenceRunState(sequenceRunId)?.status, "completed");
+    assert.equal(
+      getSequenceRunState(sequenceRunId)?.steps[0]?.backendStatus,
+      "succeeded",
+    );
+  });
+
+  it("keeps a failed backend workspace as a persistent reuse barrier", async function () {
+    const sequenceRunId = "workflow-run-skillrunner-workspace-barrier";
+    const backend = {
+      id: "skillrunner-backend",
+      type: "skillrunner" as const,
+      baseUrl: "http://127.0.0.1:8030",
+      auth: { kind: "none" as const },
+    };
+    initializeSequenceRunState({
+      request: {
+        kind: "skillrunner.sequence.v1",
+        steps: [
+          {
+            id: "prepare",
+            skill_id: "prepare-skill",
+            mode: "auto",
+            workspace: "new",
+          },
+          {
+            id: "finish",
+            skill_id: "finish-skill",
+            mode: "auto",
+            workspace: "reuse-workflow",
+          },
+        ],
+        final_step_id: "finish",
+      },
+      backend,
+      workflowId: "sequence-workflow",
+      workflowRunId: sequenceRunId,
+      jobId: "job-skillrunner-workspace-barrier",
+    });
+    applySequenceRunEvent({
+      type: "sequence.step.request_created",
+      sequenceRunId,
+      stepIndex: 0,
+      requestId: "prepare-request",
+    });
+    const result = await acceptCompletedSequenceStep({
+      sequenceRunId,
+      stepIndex: 0,
+      stepResult: {
+        status: "succeeded",
+        requestId: "prepare-request",
+        fetchType: "result",
+        resultJson: { produced: true },
+        responseJson: { status: "failed" },
+      },
+      backend,
+      appendRuntimeLog: () => {},
+      executeWithProvider: async () => {
+        assert.fail(
+          "reuse must remain paused behind the failed backend status",
+        );
+      },
+    });
+
+    assert.equal(result.status, "deferred");
+    assert.equal(result.detachReason, "workspace_dependency");
+    assert.equal(result.backendStatus, "failed");
+    assert.equal(
+      getSequenceRunState(sequenceRunId)?.status,
+      "waiting_dependency",
+    );
+    assert.equal(
+      getSequenceRunState(sequenceRunId)?.steps[0]?.status,
+      "succeeded",
+    );
+    assert.equal(
+      getSequenceRunState(sequenceRunId)?.steps[0]?.backendStatus,
+      "failed",
+    );
+    assert.isUndefined(getSequenceRunState(sequenceRunId)?.steps[1]?.requestId);
+    assert.deepInclude(
+      getSequenceRunState(sequenceRunId)?.dependencyPause || {},
+      {
+        reason: "previous_backend_not_succeeded",
+        stepId: "finish",
+        blockedByStepId: "prepare",
+        backendStatus: "failed",
+      },
+    );
+  });
+
+  it("continues a step that does not depend on the preceding workspace", async function () {
+    const launched: string[] = [];
+    const result = await executeSkillRunnerSequence({
+      request: {
+        kind: "skillrunner.sequence.v1",
+        steps: [
+          {
+            id: "prepare",
+            skill_id: "prepare-skill",
+            mode: "auto",
+            workspace: "new",
+          },
+          {
+            id: "independent",
+            skill_id: "independent-skill",
+            mode: "auto",
+            workspace: "new",
+          },
+        ],
+        final_step_id: "independent",
+      },
+      backend: {
+        id: "skillrunner-backend",
+        type: "skillrunner",
+        baseUrl: "http://127.0.0.1:8030",
+        auth: { kind: "none" },
+      },
+      workflowId: "sequence-workflow",
+      workflowRunId: "workflow-run-independent-step",
+      jobId: "job-independent-step",
+      appendRuntimeLog: () => {},
+      executeWithProvider: async ({ request, orchestrationContext }) => {
+        const skillId = String((request as any).skill_id);
+        launched.push(skillId);
+        if (skillId === "independent-skill") {
+          assert.isTrue(
+            (orchestrationContext as any)?.requireSkillRunnerWorkflowDelivery,
+          );
+        }
+        return {
+          status: "succeeded",
+          ...(skillId === "prepare-skill"
+            ? { workflowExecutionRef: "managed/prepare" }
+            : {}),
+          requestId: `${skillId}-request`,
+          fetchType: "result",
+          resultJson: { skillId },
+          responseJson: {
+            status: skillId === "prepare-skill" ? "failed" : "succeeded",
+          },
+        };
+      },
+    });
+
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(launched, ["prepare-skill", "independent-skill"]);
+  });
+
+  for (const missingAt of ["create", "poll"] as const) {
+    it(`pauses a reused workspace when the backend reports it missing at ${missingAt}`, async function () {
+      const sequenceRunId = "workflow-run-workspace-missing";
+      const applied: string[] = [];
+      const result = await executeSkillRunnerSequence({
+        request: {
+          kind: "skillrunner.sequence.v1",
+          steps: [
+            {
+              id: "prepare",
+              skill_id: "prepare-skill",
+              mode: "auto",
+              workspace: "new",
+              apply_result: { workflow_id: "prepare-workflow" },
+            },
+            {
+              id: "finish",
+              skill_id: "finish-skill",
+              mode: "auto",
+              workspace: "reuse-workflow",
+            },
+          ],
+          final_step_id: "finish",
+        },
+        backend: {
+          id: "skillrunner-backend",
+          type: "skillrunner",
+          baseUrl: "http://127.0.0.1:8030",
+          auth: { kind: "none" },
+        },
+        workflowId: "sequence-workflow",
+        workflowRunId: sequenceRunId,
+        jobId: "job-workspace-missing",
+        appendRuntimeLog: () => {},
+        applySequenceStepResult: async ({ step }) => {
+          applied.push(step.id);
+          return { applied: true };
+        },
+        executeWithProvider: async ({ request }) => {
+          if ((request as any).skill_id === "prepare-skill") {
+            return {
+              status: "succeeded",
+              workflowExecutionRef: "managed/prepare-workspace-missing",
+              requestId: "prepare-request",
+              fetchType: "result",
+              resultJson: { prepared: true },
+              responseJson: { status: "succeeded" },
+            };
+          }
+          if (missingAt === "create")
+            throw new SkillRunnerHttpError({
+              status: 409,
+              path: "/v1/jobs",
+              message: "missing workspace",
+              body: { error: { code: "workspace_missing" } },
+            });
+          return {
+            status: "failed",
+            workflowExecutionRef: "managed/finish-workspace-missing",
+            requestId: "finish-request",
+            fetchType: "result",
+            backendStatus: "failed",
+            error: "workspace missing",
+            responseJson: {
+              status: "failed",
+              error: { code: "workspace_missing" },
+            },
+          };
+        },
+      });
+
+      const state = getSequenceRunState(sequenceRunId);
+      assert.equal(result.status, "deferred");
+      assert.equal(result.detachReason, "workspace_dependency");
+      const observedStatus = missingAt === "poll" ? "failed" : "succeeded";
+      assert.equal(result.backendStatus, observedStatus);
+      assert.deepEqual(applied, ["prepare"]);
+      assert.equal(state?.status, "waiting_dependency");
+      assert.deepInclude(state?.dependencyPause || {}, {
+        reason: "workspace_missing",
+        stepId: "finish",
+        blockedByStepId: "prepare",
+        backendStatus: observedStatus,
+      });
+      assert.equal(state?.steps[0]?.status, "succeeded");
+      assert.equal(state?.steps[0]?.applyResult?.status, "succeeded");
+      assert.equal(
+        state?.steps[1]?.requestId,
+        missingAt === "poll" ? "finish-request" : undefined,
+      );
+      assert.notEqual(state?.status, "waiting_interaction");
+      const repeated = await acceptCompletedSequenceStep({
+        sequenceRunId,
+        stepIndex: 0,
+        stepResult: state!.steps[0].result as Extract<
+          ProviderExecutionResult,
+          { status: "succeeded" }
+        >,
+        backend: {
+          id: "skillrunner-backend",
+          type: "skillrunner",
+          baseUrl: "http://127.0.0.1:8030",
+        },
+        appendRuntimeLog: () => {},
+        executeWithProvider: async () => {
+          throw new Error("unexpected redispatch");
+        },
+      });
+      assert.deepInclude(repeated, {
+        status: "deferred",
+        detachReason: "workspace_dependency",
+        backendStatus: observedStatus,
+      });
+      assert.equal(
+        getSequenceRunState(sequenceRunId)?.status,
+        "waiting_dependency",
+      );
+    });
+  }
+
   it("does not persist sequence step bundle bytes in run state", function () {
     const request = {
       kind: "skillrunner.sequence.v1" as const,
@@ -2801,6 +3155,54 @@ describe("skillrunner.sequence.v1 runtime", function () {
     assert.isOk(entry);
     assert.notInclude(entry!.payload, "bundleBytes");
     assert.notInclude(entry!.payload, "bundleDir");
+  });
+
+  it("persists managed bundle directories and backend terminal status", function () {
+    const sequenceRunId = "workflow-run-managed-bundle-persistence";
+    initializeSequenceRunState({
+      request: {
+        kind: "skillrunner.sequence.v1",
+        steps: [
+          {
+            id: "managed",
+            skill_id: "managed-skill",
+            mode: "auto",
+            workspace: "new",
+          },
+        ],
+        final_step_id: "managed",
+      },
+      backend: {
+        id: "skillrunner-backend",
+        type: "skillrunner",
+        baseUrl: "http://127.0.0.1:8030",
+        auth: { kind: "none" },
+      },
+      workflowId: "sequence-workflow",
+      workflowRunId: sequenceRunId,
+      jobId: "job-managed-bundle-persistence",
+    });
+    applySequenceRunEvent({
+      type: "sequence.step.succeeded",
+      sequenceRunId,
+      stepIndex: 0,
+      requestId: "managed-request",
+      output: {},
+      result: {
+        status: "succeeded",
+        workflowExecutionRef: "managed/execution",
+        backendStatus: "failed",
+        requestId: "managed-request",
+        fetchType: "bundle",
+        bundleDir: "/tmp/managed-bundle",
+        resultJson: {},
+      },
+    });
+
+    const persisted = getSequenceRunState(sequenceRunId)?.steps[0]?.result;
+    assert.equal(persisted?.workflowExecutionRef, "managed/execution");
+    assert.equal(persisted?.backendStatus, "failed");
+    assert.equal(persisted?.bundleDir, "/tmp/managed-bundle");
   });
 
   it("parks sequence state when a middle step is deferred", async function () {

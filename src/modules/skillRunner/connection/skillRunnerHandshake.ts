@@ -17,7 +17,7 @@ import {
 
 const capabilityCache = new Map<
   string,
-  Promise<SkillRunnerBackendCapabilities>
+  { pending: Promise<SkillRunnerBackendCapabilities>; settled: boolean }
 >();
 
 function normalizeString(value: unknown) {
@@ -59,6 +59,7 @@ export async function resolveSkillRunnerBackendCapabilities(args: {
   backend: BackendInstance;
   client: SkillRunnerManagementClient;
   requestOptions?: SkillRunnerManagementRequestOptions;
+  refresh?: boolean;
 }) {
   if (args.backend.type !== DEFAULT_BACKEND_TYPE) {
     throw new Error(
@@ -67,15 +68,20 @@ export async function resolveSkillRunnerBackendCapabilities(args: {
   }
   const cacheKey = createCapabilityCacheKey(args.backend);
   const cached = capabilityCache.get(cacheKey);
-  if (cached) {
-    return cached;
+  if (cached && (!args.refresh || !cached.settled)) {
+    return cached.pending;
   }
-  const pending = resolveCapabilitiesUncached(args).catch((error) => {
-    capabilityCache.delete(cacheKey);
+  const entry = { pending: resolveCapabilitiesUncached(args), settled: false };
+  capabilityCache.set(cacheKey, entry);
+  try {
+    return await entry.pending;
+  } catch (error) {
+    if (capabilityCache.get(cacheKey) === entry)
+      capabilityCache.delete(cacheKey);
     throw error;
-  });
-  capabilityCache.set(cacheKey, pending);
-  return pending;
+  } finally {
+    entry.settled = true;
+  }
 }
 
 export function resetSkillRunnerHandshakeCacheForTests() {

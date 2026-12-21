@@ -43,9 +43,11 @@ import {
   resolveSkillRunnerHostBridgePermissionRequest,
 } from "../../src/modules/hostBridge/permissions/skillRunnerHostBridgePermissionRegistry";
 import {
+  getSkillRunnerRunRecord,
   applySkillRunnerRunEvent,
   resetSkillRunnerRunStoreForTests,
 } from "../../src/modules/skillRunner/run/skillRunnerRunStore";
+import { continueSkillRunnerForegroundRun } from "../../src/modules/skillRunner/run/skillRunnerForegroundContinuation";
 import {
   hasHostBridgeUploadedFileLease,
   registerHostBridgeUploadedFile,
@@ -67,6 +69,8 @@ import {
   applyHostBridgeWorkflowAgentRun,
   parseHostBridgeWorkflowSubmitRequest,
   prepareManagedAcpWorkflowExecution,
+  prepareManagedSkillRunnerWorkflowExecution,
+  readManagedSkillRunnerWorkflowExecutionResult,
   resetHostBridgeNotificationProjectionForTests,
 } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowControl";
 import { workflowSubmissionQueue } from "../../src/jobQueue/workflowSubmissionQueue";
@@ -1011,7 +1015,11 @@ describe("host bridge workflow control", function () {
     const approvals: string[] = [];
     configureHostBridgeGlobalApprovalHandlerForTests((request) => {
       approvals.push(request.action);
-      return { outcome: "approved", requestId: request.requestId, channel: "global" };
+      return {
+        outcome: "approved",
+        requestId: request.requestId,
+        channel: "global",
+      };
     });
     const parent = new Zotero.Item("journalArticle");
     await parent.saveTx();
@@ -1091,6 +1099,503 @@ describe("host bridge workflow control", function () {
       401,
     );
     revokeHostBridgeExternalCredential(other.id);
+  });
+
+  it("applies a managed SkillRunner workflow result once for its own run", async function () {
+    const { buildSelectionContext } =
+      await import("../../src/modules/selectionContext");
+    const { issueHostBridgeTaskCredential, revokeHostBridgeTaskCredential } =
+      await import("../../src/modules/hostBridge/server/hostBridgeAuth");
+    const entry = workflow("managed-skillrunner-execution");
+    let effects = 0;
+    entry.hooks.applyResult = async ({ runResult }: any) => {
+      effects++;
+      assert.equal(runResult.fetchType, "bundle");
+    };
+    installWorkflowRegistryForTests([entry]);
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const selectionContext = await buildSelectionContext([
+      portableItemRef(parent),
+    ]);
+    const runKey = "local:workflow-run:job-1";
+    const executionRef = await prepareManagedSkillRunnerWorkflowExecution({
+      runKey,
+      workflow: entry,
+      request: { input: {}, parameter: {} },
+      selectionContext,
+      aggregateChild: false,
+    });
+    const scope = { kind: "skillrunner-run", frontendScopeId: runKey };
+    configureHostBridgeServerForTests({ token: getHostBridgeToken() });
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "",
+      undefined,
+      true,
+    );
+    const otherScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "local:workflow-run:job-2",
+    };
+    const otherToken = await issueHostBridgeTaskCredential(
+      otherScope,
+      "",
+      undefined,
+      true,
+    );
+    try {
+      const { settleSkillRunnerWorkflowDelivery } =
+        await import("../../src/providers/skillrunner/workflowDelivery");
+      const settle = (status: "succeeded" | "failed") =>
+        settleSkillRunnerWorkflowDelivery({
+          executionRef,
+          runKey,
+          requestId: "remote-1",
+          status,
+          responseJson: { status },
+        });
+      const emptyRef = await prepareManagedSkillRunnerWorkflowExecution({
+        runKey: otherScope.frontendScopeId,
+        workflow: entry,
+        request: {},
+        selectionContext,
+        aggregateChild: false,
+      });
+      assert.equal(
+        (
+          await bridgeRequest({
+            token: otherToken,
+            headers: { "x-zotero-bridge-scope": JSON.stringify(otherScope) },
+            method: "POST",
+            path: "/bridge/v2/workflow-executions/submit_result",
+            body: { executionRef, result: { source: "other-run" } },
+          })
+        ).status,
+        403,
+      );
+      const response = await bridgeRequest({
+        token,
+        headers: { "x-zotero-bridge-scope": JSON.stringify(scope) },
+        method: "POST",
+        path: "/bridge/v2/workflow-executions/submit_result",
+        body: { executionRef, result: { source: "skillrunner" } },
+      });
+      assert.equal(response.status, 200, response.body);
+      const delivery = await readManagedSkillRunnerWorkflowExecutionResult(
+        executionRef,
+        runKey,
+      );
+      assert.deepInclude(delivery, {
+        workflowId: entry.manifest.id,
+        effect: "workflow",
+        resultJson: { source: "skillrunner" },
+      });
+      assert.equal(delivery.receipt?.status, "succeeded");
+      assert.deepInclude(await settle("failed"), {
+        status: "succeeded",
+        backendStatus: "failed",
+        workflowExecutionRef: executionRef,
+        resultJson: { source: "skillrunner" },
+      });
+      assert.equal(effects, 1);
+      const wrongRun = await readManagedSkillRunnerWorkflowExecutionResult(
+        executionRef,
+        "local:workflow-run:job-2",
+      ).catch((error) => error);
+      assert.equal(wrongRun.code, "permission_denied");
+      assert.deepInclude(
+        await settleSkillRunnerWorkflowDelivery({
+          executionRef: emptyRef,
+          runKey: otherScope.frontendScopeId,
+          requestId: "remote-2",
+          status: "succeeded",
+          responseJson: {},
+        }),
+        {
+          status: "failed",
+          backendStatus: "succeeded",
+          error: "workflow_delivery_missing",
+        },
+      );
+    } finally {
+      await revokeHostBridgeTaskCredential(token);
+      await revokeHostBridgeTaskCredential(otherToken);
+    }
+  });
+
+  it("integrates concurrent SkillRunner workflow delivery through Host MCP", async function () {
+    const { SkillRunnerProvider } =
+      await import("../../src/providers/skillrunner/provider");
+    const { SKILLRUNNER_JOB_PROTOCOL, SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL } =
+      await import("../../src/modules/skillRunner/connection/skillRunnerHandshakeProtocol");
+    const { buildSkillRunnerRunKey } =
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore");
+    const runtime = globalThis as { fetch?: typeof fetch };
+    const originalFetch = runtime.fetch;
+    const outcomes = ["failed", "succeeded"] as const;
+    const backendId = "backend-concurrent-workflow-delivery";
+    const runs = outcomes.map((status, index) => ({
+      status,
+      workflowRunId: `delivery-run-${index}`,
+      jobId: `delivery-job-${index}`,
+      requestId: `remote-job-${index}`,
+      runKey: "",
+      executionRef: "",
+      env: {} as Record<string, string>,
+      deliveryCompleted: false,
+      pollObservations: 0,
+      ownMcpSubmissions: 0,
+      applied: 0,
+      workflow: workflow(`concurrent-managed-delivery-${index}`),
+    }));
+    const calls: Array<{ method: string; pathname: string }> = [];
+    const postedJobs: any[] = [];
+    let releaseBothJobsPosted!: () => void;
+    const bothJobsPosted = new Promise<void>((resolve) => {
+      releaseBothJobsPosted = resolve;
+    });
+    for (const run of runs) {
+      run.runKey = buildSkillRunnerRunKey({
+        workflowRunId: run.workflowRunId,
+        jobId: run.jobId,
+      });
+      applySkillRunnerRunEvent({
+        type: "submit.local_created",
+        init: {
+          backendId,
+          workflowId: run.workflow.manifest.id,
+          workflowRunId: run.workflowRunId,
+          jobId: run.jobId,
+          taskName: run.workflow.manifest.name,
+        },
+      });
+    }
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const selectionContext = await (
+      await import("../../src/modules/selectionContext")
+    ).buildSelectionContext([portableItemRef(parent)]);
+    for (const run of runs) {
+      run.workflow.hooks.applyResult = async () => {
+        run.applied++;
+      };
+    }
+    installWorkflowRegistryForTests(runs.map((run) => run.workflow));
+    configureHostBridgeServerForTests({ token: getHostBridgeToken() });
+    runtime.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = String(init?.method || "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, pathname: url.pathname });
+      if (url.pathname === "/v1/system/handshake")
+        return new Response(
+          JSON.stringify({
+            schema: "zotero-agents.skillrunner-handshake.response.v1",
+            backend: { name: "Skill-Runner", version: "0.7.3" },
+            protocols: {
+              [SKILLRUNNER_JOB_PROTOCOL]: { supported: true },
+              [SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL]: { supported: true },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      if (url.pathname === "/v1/jobs" && method === "POST") {
+        const ref = body.runtime_options.workflow_delivery.execution_ref;
+        const run = runs.find((item) => item.executionRef === ref);
+        assert.exists(run);
+        postedJobs.push(body);
+        run!.env = body.runtime_options.env;
+        if (postedJobs.length === runs.length) releaseBothJobsPosted();
+        return new Response(JSON.stringify({ request_id: run!.requestId }), {
+          status: 200,
+        });
+      }
+      const run = runs.find(
+        (item) => item.requestId === url.pathname.split("/").pop(),
+      );
+      if (run && url.pathname === `/v1/jobs/${run.requestId}`) {
+        await bothJobsPosted;
+        if (!run.executionRef)
+          throw new Error("job was polled before its workflow assignment");
+        run.pollObservations++;
+        if (run.deliveryCompleted) {
+          return new Response(
+            JSON.stringify({ request_id: run.requestId, status: run.status }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          );
+        }
+        const credential = run.env.ZOTERO_BRIDGE_TOKEN;
+        const scope = run.env.ZOTERO_BRIDGE_SCOPE;
+        const mcpCall = async (
+          token: string,
+          executionRef: string,
+          name: string,
+          extra = {},
+        ) => {
+          const response = await handleHostBridgeHttpRequestForTests({
+            method: "POST",
+            path: "/mcp",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+              "x-zotero-bridge-scope": scope,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: {
+                name: `workflow_execution_${name}`,
+                arguments: { executionRef, ...extra },
+              },
+            }),
+          });
+          const parsed = parseRawHttpResponse(response);
+          if (name === "submit_result" && executionRef === run.executionRef) {
+            run.ownMcpSubmissions++;
+          }
+          return parsed;
+        };
+        const other = runs.find((item) => item !== run)!;
+        const cross = await mcpCall(
+          credential,
+          other.executionRef,
+          "submit_result",
+          { result: { run: run.runKey } },
+        );
+        assert.equal(cross.json.result?.isError, true, JSON.stringify(cross));
+        const submitted = await mcpCall(
+          credential,
+          run.executionRef,
+          "submit_result",
+          { result: { run: run.runKey } },
+        );
+        assert.equal(submitted.status, 200, submitted.body);
+        let receipt;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          receipt = await mcpCall(
+            credential,
+            run.executionRef,
+            "get_submission",
+          );
+          if (
+            receipt.json.result.structuredContent.receipt.status === "succeeded"
+          )
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.equal(
+          receipt.json.result.structuredContent.receipt.status,
+          "succeeded",
+        );
+        run.deliveryCompleted = true;
+        return new Response(
+          JSON.stringify({ request_id: run.requestId, status: run.status }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      if (
+        url.pathname.endsWith("/result") ||
+        url.pathname.endsWith("/bundle")
+      ) {
+        throw new Error(`unexpected result fetch ${method} ${url.pathname}`);
+      }
+      return new Response(JSON.stringify({ error: "unexpected route" }), {
+        status: 404,
+      });
+    }) as typeof fetch;
+    try {
+      const provider = new SkillRunnerProvider();
+      const results = await Promise.all(
+        runs.map((run) =>
+          provider.execute({
+            requestKind: "skillrunner.job.v1",
+            backend: {
+              id: backendId,
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8034",
+              enabled: true,
+            } as any,
+            request: {
+              kind: "skillrunner.job.v1",
+              skill_id: "fixture",
+              skill_source: "installed",
+              input: {},
+              runtime_options: {},
+            },
+            orchestrationContext: {
+              workflowId: run.workflow.manifest.id,
+              workflowRunId: run.workflowRunId,
+              jobId: run.jobId,
+              prepareWorkflowExecution: async (runKey: string) => {
+                run.executionRef =
+                  await prepareManagedSkillRunnerWorkflowExecution({
+                    runKey,
+                    workflow: run.workflow,
+                    request: { input: {}, parameter: {} },
+                    selectionContext,
+                    aggregateChild: false,
+                  });
+                return run.executionRef;
+              },
+            },
+            onProgress: (event) => {
+              if (event.type === "request-created") {
+                applySkillRunnerRunEvent({
+                  type: "request.created",
+                  runKey: run.runKey,
+                  backendId,
+                  requestId: event.requestId,
+                });
+              }
+            },
+          }),
+        ),
+      );
+      assert.deepEqual(
+        results.map((result) => [result.status, result.backendStatus]),
+        [
+          ["succeeded", "failed"],
+          ["succeeded", "succeeded"],
+        ],
+      );
+      assert.deepEqual(
+        runs.map((run) => run.applied),
+        [1, 1],
+      );
+      assert.equal(postedJobs.length, 2);
+      for (const run of runs) {
+        const posted = postedJobs.find(
+          (job) =>
+            job.runtime_options.workflow_delivery.execution_ref ===
+            run.executionRef,
+        );
+        assert.exists(posted);
+        assert.equal(
+          posted!.runtime_options.workflow_delivery.protocol,
+          "skillrunner.workflow-delivery.v1",
+        );
+        assert.deepEqual(
+          JSON.parse(posted!.runtime_options.env.ZOTERO_BRIDGE_SCOPE),
+          {
+            kind: "skillrunner-run",
+            frontendScopeId: run.runKey,
+          },
+        );
+      }
+      assert.notEqual(
+        runs[0].env.ZOTERO_BRIDGE_TOKEN,
+        runs[1].env.ZOTERO_BRIDGE_TOKEN,
+      );
+      assert.deepEqual(
+        runs.map((run) => getSkillRunnerRunRecord(run.runKey)?.requestId),
+        runs.map((run) => run.requestId),
+      );
+      const repeatRecovery = await continueSkillRunnerForegroundRun({
+        backend: {
+          id: backendId,
+          type: "skillrunner",
+          baseUrl: "http://127.0.0.1:8034",
+          enabled: true,
+        } as any,
+        requestId: runs[0].requestId,
+        source: "test.repeat-workflow-delivery-recovery",
+      });
+      assert.equal(repeatRecovery.status, "succeeded");
+      assert.equal(repeatRecovery.result.backendStatus, "failed");
+      const recoveredRecord = getSkillRunnerRunRecord(runs[0].runKey);
+      assert.equal(recoveredRecord?.status, "succeeded");
+      assert.equal(recoveredRecord?.backendStatus, "failed");
+      assert.equal(recoveredRecord?.apply.state, "succeeded");
+      assert.equal(runs[0].pollObservations, 2);
+      assert.equal(runs[0].ownMcpSubmissions, 1);
+      assert.equal(runs[0].applied, 1);
+      assert.equal(
+        calls.filter(
+          (call) =>
+            call.pathname.endsWith("/result") ||
+            call.pathname.endsWith("/bundle"),
+        ).length,
+        0,
+      );
+      assert.equal(
+        calls.filter(
+          (call) => call.pathname === "/v1/jobs" && call.method === "POST",
+        ).length,
+        2,
+      );
+    } finally {
+      runtime.fetch = originalFetch;
+      resetHostBridgeServerForTests();
+    }
+  });
+
+  it("leaves managed SkillRunner sequence and aggregate results for step delivery", async function () {
+    const { buildSelectionContext } =
+      await import("../../src/modules/selectionContext");
+    const { issueHostBridgeTaskCredential, revokeHostBridgeTaskCredential } =
+      await import("../../src/modules/hostBridge/server/hostBridgeAuth");
+    const entry = workflow("managed-skillrunner-step-output");
+    let effects = 0;
+    entry.hooks.applyResult = async () => {
+      effects++;
+    };
+    installWorkflowRegistryForTests([entry]);
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const selectionContext = await buildSelectionContext([
+      portableItemRef(parent),
+    ]);
+    const runKey = "local:workflow-run:sequence-job";
+    const scope = { kind: "skillrunner-run", frontendScopeId: runKey };
+    configureHostBridgeServerForTests({ token: getHostBridgeToken() });
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "",
+      undefined,
+      true,
+    );
+    try {
+      for (const args of [
+        { stepId: "translate", aggregateChild: false },
+        { aggregateChild: true },
+      ]) {
+        const executionRef = await prepareManagedSkillRunnerWorkflowExecution({
+          runKey,
+          workflow: entry,
+          request: { input: {}, parameter: {} },
+          selectionContext,
+          ...args,
+        });
+        const response = await bridgeRequest({
+          token,
+          headers: { "x-zotero-bridge-scope": JSON.stringify(scope) },
+          method: "POST",
+          path: "/bridge/v2/workflow-executions/submit_result",
+          body: { executionRef, result: { source: "skillrunner" } },
+        });
+        assert.equal(response.status, 200, response.body);
+        const delivery = await readManagedSkillRunnerWorkflowExecutionResult(
+          executionRef,
+          runKey,
+        );
+        assert.deepInclude(delivery, {
+          workflowId: entry.manifest.id,
+          effect: "step-output",
+        });
+        assert.equal(delivery.receipt?.status, "succeeded");
+      }
+      assert.equal(effects, 0);
+    } finally {
+      await revokeHostBridgeTaskCredential(token);
+    }
   });
 
   it("consumes the assigned ACP result across recovery and rejects final text without delivery", async function () {

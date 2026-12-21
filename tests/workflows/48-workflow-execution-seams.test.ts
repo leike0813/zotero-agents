@@ -272,6 +272,77 @@ describe("workflow execution seams", function () {
     assert.isTrue(denied);
   });
 
+  it("waits for an authorized in-flight submission before resolving its bundle", async function () {
+    const {
+      getWorkflowExecutionBundleForConsumer,
+      openWorkflowAgentExecution,
+    } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const prepared = deferred<any>();
+    const entered = deferred<void>();
+    const ref = "bundle-awaits-submission";
+    const execution = openWorkflowAgentExecution({
+      executionRef: ref,
+      authorize: async () => ({}),
+      prepare: async () => {
+        entered.resolve();
+        return prepared.promise;
+      },
+      apply: async () => ({ status: "succeeded" as const }),
+    });
+    const submitting = execution.submitResult("result");
+    await entered.promise;
+    assert.isUndefined(await execution.getSubmission());
+    let bundleResolved = false;
+    const bundle = getWorkflowExecutionBundleForConsumer(ref).then((value) => {
+      bundleResolved = true;
+      return value;
+    });
+    await flushMicrotasks();
+    assert.isFalse(bundleResolved);
+    prepared.resolve({
+      identity: "result",
+      resource: { kind: "managed-bundle", path: "/tmp/result" },
+      discard: async () => {},
+    });
+    assert.equal((await submitting).status, "accepted");
+    assert.equal(await bundle, "/tmp/result");
+  });
+
+  it("does not let an unauthorized submission hold bundle lookup open", async function () {
+    const {
+      getWorkflowExecutionBundleForConsumer,
+      openWorkflowAgentExecution,
+    } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const rejectAuthorization = deferred<void>();
+    const ref = "bundle-unauthorized-submit";
+    const execution = openWorkflowAgentExecution({
+      executionRef: ref,
+      authorize: async (action: string) => {
+        if (action === "submit_result") {
+          await rejectAuthorization.promise;
+          throw new Error("revoked");
+        }
+      },
+      prepare: async () => ({
+        identity: "x",
+        resource: "x",
+        discard: async () => {},
+      }),
+      apply: async () => ({ status: "succeeded" as const }),
+    });
+    const pendingSubmission = execution.submitResult("x");
+    assert.isUndefined(await getWorkflowExecutionBundleForConsumer(ref));
+    rejectAuthorization.resolve();
+    try {
+      await pendingSubmission;
+      assert.fail("authorization should reject");
+    } catch (error) {
+      assert.match(String(error), /revoked/);
+    }
+  });
+
   it("resumes accepted custody after revalidation and keeps a corrected submission linked to its predecessor", async function () {
     const { openWorkflowAgentExecution } =
       await import("../../src/modules/workflowExecution/workflowAgentExecution");
@@ -5916,6 +5987,299 @@ describe("workflow execution seams", function () {
         ),
       ),
     ]);
+  });
+
+  it("settles a managed SkillRunner Host success from its receipt after a late backend failure", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const { bindSkillRunnerWorkflowExecution, buildSkillRunnerSingleRunKey } =
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore");
+    resetSkillRunnerRunStoreForTests();
+    const workflowRunId = "managed-terminal-run";
+    const jobId = "managed-terminal-job";
+    const requestId = "managed-terminal-request";
+    const backendId = "managed-terminal-backend";
+    const executionRef = "managed-terminal-assignment/request";
+    const runKey = buildSkillRunnerSingleRunKey({ workflowRunId, jobId });
+    applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      backendId,
+      init: {
+        runKey,
+        backendId,
+        workflowId: "managed-terminal-workflow",
+        workflowRunId,
+        jobId,
+        taskName: "managed result",
+      } as any,
+    });
+    applySkillRunnerRunEvent({
+      type: "request.created",
+      runKey,
+      requestId,
+    });
+    assert.isOk(bindSkillRunnerWorkflowExecution(runKey, executionRef));
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey,
+      status: "failed",
+      backendStatus: "failed",
+    });
+
+    const execution = openWorkflowAgentExecution({
+      executionRef,
+      authorize: async () => ({}),
+      prepare: async () => ({
+        identity: "bundle-id",
+        resource: "bundle",
+        discard: async () => {},
+      }),
+      apply: async () => ({ status: "succeeded" as const }),
+    });
+    await execution.submitResult("bundle");
+    const receipt = await execution.waitForProcessing();
+
+    const resolution = resolveWorkflowJobTerminalResolution({
+      workflowRunId,
+      jobId,
+      queue: {
+        getJob: () => ({
+          id: jobId,
+          state: "failed",
+          request: { kind: "skillrunner.job.v1" },
+          meta: { backendId, backendType: "skillrunner", requestId },
+          result: {
+            status: "failed",
+            requestId,
+            workflowExecutionRef: executionRef,
+          },
+        }),
+      } as any,
+    });
+    assert.deepEqual(resolution, {
+      kind: "canonical-ready",
+      slotStatus: "succeeded",
+      outcome: {
+        terminalState: "succeeded",
+        requestId,
+        submissionId: receipt?.submissionId,
+      },
+    });
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey,
+      status: "succeeded",
+      backendStatus: "succeeded",
+    });
+    const deferredRecovery = resolveWorkflowJobTerminalResolution({
+      workflowRunId,
+      jobId,
+      queue: {
+        getJob: () => ({
+          id: jobId,
+          state: "succeeded",
+          request: { kind: "skillrunner.job.v1" },
+          meta: { backendId, backendType: "skillrunner", requestId },
+          result: {
+            status: "deferred",
+            requestId,
+          },
+        }),
+      } as any,
+    });
+    assert.deepEqual(deferredRecovery, resolution);
+    let duplicateApplyCalls = 0;
+    const summary = await runWorkflowApplySeam(
+      {
+        runState: {
+          workflow: {
+            manifest: {
+              id: "managed-terminal-workflow",
+              label: "Managed terminal workflow",
+              provider: "skillrunner",
+              request: { kind: "skillrunner.job.v1" },
+              hooks: { applyResult: "hooks/applyResult.js" },
+            },
+          } as any,
+          requests: [{ kind: "skillrunner.job.v1" }],
+          queue: {
+            getJob: () => ({
+              id: jobId,
+              state: "failed",
+              request: { kind: "skillrunner.job.v1" },
+              meta: { backendId, backendType: "skillrunner", requestId },
+              result: {
+                status: "failed",
+                requestId,
+                workflowExecutionRef: executionRef,
+              },
+            }),
+          } as any,
+          jobIds: [jobId],
+          runId: workflowRunId,
+          totalJobs: 1,
+          idlePromise: Promise.resolve(),
+        },
+        messageFormatter: createLocalizedMessageFormatter(),
+      },
+      {
+        appendRuntimeLog: () => undefined,
+        executeApplyResult: async () => {
+          duplicateApplyCalls += 1;
+          return { ok: true };
+        },
+      },
+    );
+    assert.equal(duplicateApplyCalls, 0);
+    assert.equal(summary.succeeded, 1);
+    assert.deepInclude(summary.jobOutcomes[0], {
+      terminalState: "succeeded",
+      structuredApplyResult: { submissionId: receipt?.submissionId },
+    });
+    const settledRun = (
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore")
+    ).getSkillRunnerRunRecord(runKey);
+    assert.equal(settledRun?.apply.state, "succeeded");
+  });
+
+  it("keeps managed aggregate child receipts on the aggregate apply path", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const { bindSkillRunnerWorkflowExecution, buildSkillRunnerSingleRunKey } =
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore");
+    resetSkillRunnerRunStoreForTests();
+    const workflowRunId = "managed-aggregate-run";
+    const jobId = "managed-aggregate-job";
+    const requestId = "managed-aggregate-request";
+    const backendId = "managed-aggregate-backend";
+    const executionRef = "managed-aggregate-assignment/request";
+    const runKey = buildSkillRunnerSingleRunKey({ workflowRunId, jobId });
+    applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      backendId,
+      init: {
+        runKey,
+        backendId,
+        workflowId: "managed-aggregate-workflow",
+        workflowRunId,
+        jobId,
+        taskName: "aggregate child",
+      } as any,
+    });
+    applySkillRunnerRunEvent({ type: "request.created", runKey, requestId });
+    assert.isOk(bindSkillRunnerWorkflowExecution(runKey, executionRef));
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey,
+      status: "failed",
+      backendStatus: "failed",
+    });
+    const execution = openWorkflowAgentExecution({
+      executionRef,
+      authorize: async () => ({}),
+      prepare: async () => ({
+        identity: "child-id",
+        resource: "child-bundle",
+        discard: async () => {},
+      }),
+      apply: async () => ({
+        status: "succeeded" as const,
+        evidence: { effect: "step-output" },
+      }),
+    });
+    await execution.submitResult("child-bundle");
+    await execution.waitForProcessing();
+
+    const job = {
+      id: jobId,
+      state: "succeeded",
+      request: { kind: "skillrunner.job.v1" },
+      meta: { backendId, backendType: "skillrunner", requestId },
+      result: {
+        status: "succeeded",
+        requestId,
+        workflowExecutionRef: executionRef,
+        resultJson: { artifact: "ready" },
+      },
+    };
+    assert.deepEqual(
+      resolveWorkflowJobTerminalResolution({
+        workflowRunId,
+        jobId,
+        queue: { getJob: () => job } as any,
+      }),
+      { kind: "local-ready", slotStatus: "succeeded" },
+    );
+    assert.deepEqual(
+      resolveWorkflowJobTerminalResolution({
+        workflowRunId,
+        jobId,
+        queue: {
+          getJob: () => ({
+            ...job,
+            request: { kind: "skillrunner.sequence.v1" },
+          }),
+        } as any,
+      }),
+      { kind: "pending", slotStatus: "succeeded" },
+    );
+
+    let aggregateApplyCalls = 0;
+    const summary = await runWorkflowApplySeam(
+      {
+        runState: {
+          workflow: {
+            manifest: {
+              id: "managed-aggregate-workflow",
+              label: "Managed aggregate workflow",
+              provider: "skillrunner",
+              request: { kind: "skillrunner.job.v1" },
+              hooks: { applyResult: "hooks/applyResult.js" },
+            },
+          } as any,
+          requests: [{ targetParentRef: { libraryId: 1, key: "PARENT01" } }],
+          preflight: {
+            requestUnits: [{ unitId: "child-1", unitOrder: 1 }],
+            aggregates: [
+              {
+                id: "group-1",
+                mode: "single-apply",
+                applyWhen: "all-succeeded",
+                orderBy: "unit.order",
+                requestIndexes: [0],
+              },
+            ],
+          },
+          queue: { getJob: () => job } as any,
+          jobIds: [jobId],
+          runId: workflowRunId,
+          totalJobs: 1,
+          idlePromise: Promise.resolve(),
+        },
+        messageFormatter: createLocalizedMessageFormatter(),
+      },
+      {
+        appendRuntimeLog: () => undefined,
+        openRunResultBundleReader: async () =>
+          ({
+            bundleReader: {},
+            dispose: async () => {},
+          }) as any,
+        createWorkflowResultContext: async ({ runResult }: any) =>
+          ({
+            resultJson: runResult.resultJson,
+            responseJson: runResult.responseJson,
+          }) as any,
+        createUnavailableBundleReader: () => ({}) as any,
+        executeApplyResult: async () => {
+          aggregateApplyCalls += 1;
+          return { ok: true };
+        },
+      },
+    );
+    assert.equal(aggregateApplyCalls, 1);
+    assert.equal(summary.succeeded, 1);
+    assert.deepEqual(summary.failureReasons, []);
   });
 
   it("skips apply when terminal resolution is already canonically canceled", async function () {

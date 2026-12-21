@@ -20,6 +20,37 @@ Eight modules implement this pipeline:
 | Output Validator | `src/modules/acp/skillRun/acpSkillOutputValidator.ts` | Final payload schema check + repair prompt |
 | Result File Fallback | `src/modules/acp/skillRun/acpSkillResultFileFallback.ts` | Disk-based result recovery |
 
+## SkillRunner workflow delivery
+
+On workflow dispatch the plugin requests `skillrunner.workflow-delivery.v1`
+at `POST /v1/system/handshake`. A backend opts in with `supported: true`.
+Stock v0.7.9 and older backends without that capability use their existing job
+and REST result or bundle paths. Recovery follows the assignment saved with
+the run. A successor to a managed step requires the capability at dispatch.
+
+For an opted-in backend, `POST /v1/jobs` carries
+`runtime_options.workflow_delivery` with `protocol` and `execution_ref`.
+The backend must keep `runtime_options.env` private to that run. For its MCP
+connection, replace the trailing `/bridge/v2` in `ZOTERO_BRIDGE_ENDPOINT`
+with `/mcp`, set `Authorization: Bearer <ZOTERO_BRIDGE_TOKEN>`, and pass
+`ZOTERO_BRIDGE_SCOPE` unchanged as `X-Zotero-Bridge-Scope`. Concurrent runs
+on the same engine need independent credentials. Auto jobs send
+`no_cache: true` because a cached job would reuse a different assignment.
+
+The backend must instruct both installed and uploaded Skills to submit the
+business result for their assigned reference and follow the receipt's
+`nextAction`. A successful receipt permits the agent to emit its backend
+completion marker. The Host validates the business result against the Skill
+schema. The backend validates its separate run-control output. On terminal
+observation the plugin reads the original receipt and protected bundle.
+Waiting for user input, authentication, and the backend's actual terminal
+state still use REST. A successful Host apply survives a later backend failure.
+Steps that require that backend workspace pause if its source run failed or was
+canceled. A backend that has lost the workspace can also return
+`workspace_missing` or `workspace_not_found` as the error code during job
+creation or in the terminal job state. The sequence saves the affected step
+and reason. Re-observing the completed predecessor preserves the pause.
+
 ## Pipeline Overview
 
 ```text

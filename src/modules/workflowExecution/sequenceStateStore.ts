@@ -21,10 +21,15 @@ import { getDotPath, primitiveEquals } from "./valuePath";
 export type SequenceRunStateStatus =
   | "running_step"
   | "waiting_interaction"
+  | "waiting_dependency"
   | "continuing"
   | "completed"
   | "failed"
   | "canceled";
+
+export type SequenceDependencyPauseReason =
+  | "previous_backend_not_succeeded"
+  | "workspace_missing";
 
 export type SequenceStepRunState = {
   stepId: string;
@@ -33,6 +38,7 @@ export type SequenceStepRunState = {
   index: number;
   requestId?: string;
   status?: "running" | ProviderExecutionResult["status"];
+  backendStatus?: "succeeded" | "failed" | "canceled";
   error?: string;
   output?: unknown;
   result?: ProviderExecutionResult;
@@ -63,6 +69,15 @@ export type SequenceRunState = {
   terminalStepId?: string;
   rootRequestId?: string;
   status: SequenceRunStateStatus;
+  dependencyPause?: {
+    reason: SequenceDependencyPauseReason;
+    stepId: string;
+    blockedByStepId?: string;
+    backendStatus?: "succeeded" | "failed" | "canceled";
+    requestId?: string;
+    error?: string;
+    updatedAt: string;
+  };
   steps: SequenceStepRunState[];
   error?: string;
   createdAt: string;
@@ -90,6 +105,7 @@ export type SequenceRunEvent =
       requestId: string;
       output: unknown;
       result: ProviderExecutionResult;
+      backendStatus?: "succeeded" | "failed" | "canceled";
     }
   | {
       type: "sequence.step.waiting";
@@ -129,6 +145,18 @@ export type SequenceRunEvent =
       sequenceRunId: string;
     }
   | {
+      type: "sequence.run.waiting_dependency";
+      sequenceRunId: string;
+      reason: SequenceDependencyPauseReason;
+      stepId: string;
+      blockedByStepId?: string;
+      backendStatus?: "succeeded" | "failed" | "canceled";
+      requestId?: string;
+      stepIndex?: number;
+      stepResult?: ProviderExecutionResult;
+      error?: string;
+    }
+  | {
       type: "sequence.run.terminal";
       sequenceRunId: string;
       status: "failed" | "canceled";
@@ -164,11 +192,20 @@ function parseProviderResult(
     return undefined;
   }
   if (status === "succeeded") {
+    const workflowExecutionRef =
+      normalizeString(raw.workflowExecutionRef) || undefined;
     return {
       status,
-      workflowExecutionRef:
-        normalizeString(raw.workflowExecutionRef) || undefined,
-      bundleDir: normalizeString(raw.bundleDir) || undefined,
+      workflowExecutionRef,
+      backendStatus:
+        raw.backendStatus === "succeeded" ||
+        raw.backendStatus === "failed" ||
+        raw.backendStatus === "canceled"
+          ? raw.backendStatus
+          : undefined,
+      ...(workflowExecutionRef && normalizeString(raw.bundleDir)
+        ? { bundleDir: normalizeString(raw.bundleDir) }
+        : {}),
       requestId,
       fetchType,
       resultJson: raw.resultJson,
@@ -188,8 +225,12 @@ function parseProviderResult(
       fetchType,
       backendStatus:
         backendStatus === "queued" ||
+        backendStatus === "running" ||
         backendStatus === "waiting_user" ||
-        backendStatus === "waiting_auth"
+        backendStatus === "waiting_auth" ||
+        backendStatus === "succeeded" ||
+        backendStatus === "failed" ||
+        backendStatus === "canceled"
           ? backendStatus
           : "running",
       detachReason:
@@ -197,7 +238,9 @@ function parseProviderResult(
           ? "waiting"
           : normalizeString(raw.detachReason) === "observer_failure"
             ? "observer_failure"
-            : undefined,
+            : normalizeString(raw.detachReason) === "workspace_dependency"
+              ? "workspace_dependency"
+              : undefined,
       continuationOwner:
         normalizeString(raw.continuationOwner) === "foreground"
           ? "foreground"
@@ -208,12 +251,24 @@ function parseProviderResult(
     };
   }
   if (status === "failed" || status === "canceled") {
+    const workflowExecutionRef =
+      normalizeString(raw.workflowExecutionRef) || undefined;
     return {
       status,
+      workflowExecutionRef,
+      backendStatus:
+        raw.backendStatus === "succeeded" ||
+        raw.backendStatus === "failed" ||
+        raw.backendStatus === "canceled"
+          ? raw.backendStatus
+          : undefined,
       requestId,
       fetchType,
       error: normalizeString(raw.error) || undefined,
       resultJson: raw.resultJson,
+      ...(workflowExecutionRef && normalizeString(raw.bundleDir)
+        ? { bundleDir: normalizeString(raw.bundleDir) }
+        : {}),
       resultJsonPath: normalizeString(raw.resultJsonPath) || undefined,
       workspaceDir: normalizeString(raw.workspaceDir) || undefined,
       resultArtifactBasePath:
@@ -226,10 +281,14 @@ function parseProviderResult(
 
 function cloneProviderResult(result: ProviderExecutionResult) {
   if (result.status === "succeeded") {
+    const workflowExecutionRef = result.workflowExecutionRef;
     return {
       status: "succeeded",
-      workflowExecutionRef: result.workflowExecutionRef,
-      bundleDir: result.bundleDir,
+      workflowExecutionRef,
+      backendStatus: result.backendStatus,
+      ...(workflowExecutionRef && result.bundleDir
+        ? { bundleDir: result.bundleDir }
+        : {}),
       requestId: result.requestId,
       fetchType: result.fetchType,
       resultJson: result.resultJson,
@@ -253,10 +312,15 @@ function cloneProviderResult(result: ProviderExecutionResult) {
   }
   return {
     status: result.status,
+    workflowExecutionRef: result.workflowExecutionRef,
+    backendStatus: result.backendStatus,
     requestId: result.requestId,
     fetchType: result.fetchType,
     error: result.error,
     resultJson: result.resultJson,
+    ...(result.workflowExecutionRef && result.bundleDir
+      ? { bundleDir: result.bundleDir }
+      : {}),
     resultJsonPath: result.resultJsonPath,
     workspaceDir: result.workspaceDir,
     resultArtifactBasePath: result.resultArtifactBasePath,
@@ -308,6 +372,12 @@ function parseStep(raw: unknown): SequenceStepRunState | null {
       status === "canceled"
         ? status
         : undefined,
+    backendStatus:
+      raw.backendStatus === "succeeded" ||
+      raw.backendStatus === "failed" ||
+      raw.backendStatus === "canceled"
+        ? raw.backendStatus
+        : undefined,
     error: normalizeString(raw.error) || undefined,
     output: raw.output,
     result: parseProviderResult(raw.result),
@@ -341,6 +411,31 @@ function parseState(raw: unknown): SequenceRunState | null {
         .map(parseStep)
         .filter((entry): entry is SequenceStepRunState => !!entry)
     : [];
+  const rawPause = isRecord(raw.dependencyPause) ? raw.dependencyPause : null;
+  const pauseReason = normalizeString(rawPause?.reason);
+  const reason: SequenceDependencyPauseReason | undefined =
+    pauseReason === "previous_backend_not_succeeded" ||
+    pauseReason === "workspace_missing"
+      ? pauseReason
+      : undefined;
+  const dependencyPause: SequenceRunState["dependencyPause"] =
+    rawPause && reason
+      ? {
+          reason,
+          stepId: normalizeString(rawPause.stepId),
+          blockedByStepId:
+            normalizeString(rawPause.blockedByStepId) || undefined,
+          backendStatus:
+            rawPause.backendStatus === "succeeded" ||
+            rawPause.backendStatus === "failed" ||
+            rawPause.backendStatus === "canceled"
+              ? rawPause.backendStatus
+              : undefined,
+          requestId: normalizeString(rawPause.requestId) || undefined,
+          error: normalizeString(rawPause.error) || undefined,
+          updatedAt: normalizeString(rawPause.updatedAt) || updatedAt,
+        }
+      : undefined;
   return {
     schemaVersion: "2.0.0",
     sequenceRunId,
@@ -364,12 +459,14 @@ function parseState(raw: unknown): SequenceRunState | null {
     status:
       status === "running_step" ||
       status === "waiting_interaction" ||
+      status === "waiting_dependency" ||
       status === "continuing" ||
       status === "completed" ||
       status === "failed" ||
       status === "canceled"
         ? status
         : "running_step",
+    dependencyPause,
     steps,
     error: normalizeString(raw.error) || undefined,
     createdAt: normalizeString(raw.createdAt) || updatedAt,
@@ -657,6 +754,7 @@ export function applySequenceRunEvent(
           ...step,
           requestId: requestId || step.requestId,
           status: "succeeded",
+          backendStatus: event.backendStatus,
           output: event.output,
           result: cloneProviderResult(event.result),
         }));
@@ -756,6 +854,7 @@ export function applySequenceRunEvent(
           : {
               ...state,
               status: "continuing",
+              dependencyPause: undefined,
               error: undefined,
               updatedAt: nowIso(),
             },
@@ -767,6 +866,40 @@ export function applySequenceRunEvent(
         error: undefined,
         updatedAt: nowIso(),
       }));
+    case "sequence.run.waiting_dependency":
+      return updateState(event.sequenceRunId, (state) => {
+        const stepIndex = event.stepIndex;
+        const next =
+          typeof stepIndex === "number"
+            ? updateStep(state, stepIndex, (step) => ({
+                ...step,
+                requestId: normalizeString(event.requestId) || step.requestId,
+                status: event.stepResult
+                  ? event.stepResult.status
+                  : step.status,
+                backendStatus: event.backendStatus || step.backendStatus,
+                result: event.stepResult
+                  ? cloneProviderResult(event.stepResult)
+                  : step.result,
+                error: normalizeString(event.error) || step.error,
+              }))
+            : state;
+        return {
+          ...next,
+          status: "waiting_dependency",
+          dependencyPause: {
+            reason: event.reason,
+            stepId: normalizeString(event.stepId),
+            blockedByStepId:
+              normalizeString(event.blockedByStepId) || undefined,
+            backendStatus: event.backendStatus || undefined,
+            requestId: normalizeString(event.requestId) || undefined,
+            error: normalizeString(event.error) || undefined,
+            updatedAt: nowIso(),
+          },
+          updatedAt: nowIso(),
+        };
+      });
     case "sequence.run.terminal":
       return updateState(event.sequenceRunId, (state) =>
         isTerminalSequenceRunStatus(state.status)

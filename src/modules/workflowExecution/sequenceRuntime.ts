@@ -4,6 +4,7 @@ import {
   DEFAULT_BACKEND_TYPE,
 } from "../../config/defaults";
 import { normalizeNativeLocalPath } from "../../utils/path";
+import { SkillRunnerHttpError } from "../../providers/skillrunner/errors";
 import {
   buildHostBridgeSelectionBundlePath,
   buildSkillRunnerUploadMapping,
@@ -34,6 +35,7 @@ import {
   initializeSequenceRunState,
   resolveStepApplyFailureMode,
   type SequenceRunState,
+  type SequenceDependencyPauseReason,
 } from "./sequenceStateStore";
 import { getDotPath } from "./valuePath";
 import { applySkillRunnerRunEvent } from "../skillRunner/run/skillRunnerRunStore";
@@ -449,6 +451,148 @@ function resolveStepOutput(result: ProviderExecutionResult) {
   return result.responseJson;
 }
 
+function resolveBackendTerminalStatus(
+  result: ProviderExecutionResult,
+): "succeeded" | "failed" | "canceled" {
+  const backendStatus = normalizeString(result.backendStatus);
+  const status = isRecord(result.responseJson)
+    ? normalizeString(result.responseJson.status)
+    : "";
+  if (
+    backendStatus === "succeeded" ||
+    backendStatus === "failed" ||
+    backendStatus === "canceled"
+  ) {
+    return backendStatus;
+  }
+  if (status === "succeeded" || status === "failed" || status === "canceled") {
+    return status;
+  }
+  return result.status === "failed"
+    ? "failed"
+    : result.status === "canceled"
+      ? "canceled"
+      : "succeeded";
+}
+
+function isWorkspaceMissingResponse(response: unknown) {
+  if (!isRecord(response)) return false;
+  const detail = isRecord(response.error)
+    ? response.error
+    : isRecord(response.detail)
+      ? response.detail
+      : {};
+  const code = normalizeString(
+    detail.code || response.error_code || response.code,
+  ).toLowerCase();
+  return code === "workspace_missing" || code === "workspace_not_found";
+}
+
+function lastSuccessfulSequenceStep(outputsByStep: Map<string, StepOutput>) {
+  return Array.from(outputsByStep.values())
+    .reverse()
+    .find(
+      (
+        entry,
+      ): entry is StepOutput & {
+        result: Extract<ProviderExecutionResult, { status: "succeeded" }>;
+      } => entry.result.status === "succeeded",
+    );
+}
+
+function buildWorkspaceDependencyDeferredResult(args: {
+  sequenceState: SequenceRunState;
+  stepIndex: number;
+  backendStatus: "succeeded" | "failed" | "canceled";
+  requestId?: string;
+  error?: string;
+}): Extract<ProviderExecutionResult, { status: "deferred" }> {
+  return {
+    status: "deferred",
+    requestId:
+      normalizeString(args.requestId) ||
+      args.sequenceState.steps[args.stepIndex]?.requestId ||
+      args.sequenceState.rootRequestId ||
+      args.sequenceState.sequenceRunId,
+    fetchType: "result",
+    backendStatus: args.backendStatus,
+    detachReason: "workspace_dependency",
+    responseJson: {
+      reason: "workspace_dependency",
+      stepId: args.sequenceState.request.steps[args.stepIndex]?.id,
+      backendStatus: args.backendStatus,
+      error: args.error,
+    },
+  };
+}
+
+export function pauseFailedSequenceWorkspaceStep(args: {
+  sequenceState: SequenceRunState;
+  stepResult: ProviderExecutionResult;
+  stepIndex?: number;
+}) {
+  if (
+    args.sequenceState.backendType !== DEFAULT_BACKEND_TYPE ||
+    args.stepResult.status !== "failed"
+  )
+    return false;
+  const stepIndex =
+    args.stepIndex ??
+    args.sequenceState.steps.findIndex(
+      (step) => step.requestId === args.stepResult.requestId,
+    );
+  const step = args.sequenceState.request.steps[stepIndex];
+  const declaredWorkspace =
+    step?.workspace || (stepIndex === 0 ? "new" : "reuse-workflow");
+  if (
+    stepIndex < 1 ||
+    declaredWorkspace !== "reuse-workflow" ||
+    !args.stepResult.workflowExecutionRef ||
+    !isWorkspaceMissingResponse(args.stepResult.responseJson)
+  ) {
+    return false;
+  }
+  const outputsByStep = outputsByStepFromState(args.sequenceState);
+  for (const priorStep of args.sequenceState.steps.slice(stepIndex)) {
+    outputsByStep.delete(priorStep.stepId);
+  }
+  const previousOutput = lastSuccessfulSequenceStep(outputsByStep);
+  if (!previousOutput) return false;
+  return pauseWorkspaceDependency({
+    sequenceState: args.sequenceState,
+    stepIndex,
+    backendStatus: resolveBackendTerminalStatus(args.stepResult),
+    requestId: args.stepResult.requestId,
+    error: args.stepResult.error,
+    reason: "workspace_missing",
+    blockedByStepId: previousOutput.stepId,
+    stepResult: args.stepResult,
+  });
+}
+
+function pauseWorkspaceDependency(
+  args: Parameters<typeof buildWorkspaceDependencyDeferredResult>[0] & {
+    reason: SequenceDependencyPauseReason;
+    blockedByStepId: string;
+    stepResult?: ProviderExecutionResult;
+  },
+) {
+  applySequenceRunEvent({
+    type: "sequence.run.waiting_dependency",
+    sequenceRunId: args.sequenceState.sequenceRunId,
+    stepId: args.sequenceState.steps[args.stepIndex].stepId,
+    reason: args.reason,
+    blockedByStepId: args.blockedByStepId,
+    backendStatus: args.backendStatus,
+    requestId: args.requestId,
+    error: args.error,
+    ...(args.stepResult
+      ? { stepIndex: args.stepIndex, stepResult: args.stepResult }
+      : {}),
+  });
+  return buildWorkspaceDependencyDeferredResult(args);
+}
+
 function applyHandoffBindings(args: {
   step: SkillRunnerSequenceStepV1;
   previousStepId: string;
@@ -780,6 +924,14 @@ function findReusableSkillRunnerRequestId(args: {
   startIndex: number;
   outputsByStep: Map<string, StepOutput>;
 }) {
+  const previous = args.state.steps[args.startIndex - 1];
+  if (
+    previous?.status === "succeeded" &&
+    previous.backendStatus &&
+    previous.backendStatus !== "succeeded"
+  ) {
+    return "";
+  }
   for (let index = args.startIndex - 1; index >= 0; index--) {
     const step = args.state.steps[index];
     if (!step || !args.outputsByStep.has(step.stepId)) {
@@ -1415,6 +1567,11 @@ type AcceptCompletedSequenceStepArgs = {
   onSequenceStepSucceeded?: SequenceStepSucceededObserver;
   submissionId?: string;
   submissionUnitId?: string;
+  prepareWorkflowExecution?: (args: {
+    runKey: string;
+    request: SequenceStepRequest;
+    stepId: string;
+  }) => Promise<string>;
 };
 
 const completedSequenceStepAcceptanceInFlight = new Map<
@@ -1443,6 +1600,16 @@ async function acceptCompletedSequenceStepNow(
       `sequence step request identity conflict: sequenceRunId=${state.sequenceRunId}; stepIndex=${args.stepIndex}; existingRequestId=${existingRequestId}; requestId=${requestId}`,
     );
   }
+  const pause = state.dependencyPause;
+  if (state.status === "waiting_dependency" && pause?.backendStatus) {
+    return buildWorkspaceDependencyDeferredResult({
+      sequenceState: state,
+      stepIndex: state.steps.findIndex((s) => s.stepId === pause.stepId),
+      requestId: pause.requestId || requestId,
+      backendStatus: pause.backendStatus,
+      error: pause.error,
+    });
+  }
   if (state.status === "completed") {
     return buildTerminalSequenceResultFromState(state);
   }
@@ -1460,6 +1627,7 @@ async function acceptCompletedSequenceStepNow(
       requestId,
       output,
       result: args.stepResult,
+      backendStatus: resolveBackendTerminalStatus(args.stepResult),
     });
     state = getSequenceRunState(state.sequenceRunId) || state;
     await args.onSequenceStepSucceeded?.({
@@ -1493,6 +1661,7 @@ async function acceptCompletedSequenceStepNow(
   args.onProgress?.({
     type: "sequence-step-succeeded",
     requestId,
+    backendStatus: args.stepResult.backendStatus,
     ...buildSequenceStepProgressContext({
       state,
       step,
@@ -1555,6 +1724,7 @@ async function acceptCompletedSequenceStepNow(
     lifecycle: args.lifecycle,
     submissionId: args.submissionId,
     submissionUnitId: args.submissionUnitId,
+    prepareWorkflowExecution: args.prepareWorkflowExecution,
   });
 }
 
@@ -1595,7 +1765,8 @@ async function executeSequenceFromState(args: {
   semanticTraceContext?: ProviderOrchestrationContext["semanticTraceContext"];
   submissionId?: string;
   submissionUnitId?: string;
-}) {
+  prepareWorkflowExecution?: AcceptCompletedSequenceStepArgs["prepareWorkflowExecution"];
+}): Promise<ProviderExecutionResult> {
   const backendType = normalizeString(args.backend.type);
   if (
     backendType !== ACP_BACKEND_TYPE &&
@@ -1606,35 +1777,63 @@ async function executeSequenceFromState(args: {
     );
   }
   const stepRequestKind = resolveStepRequestKind(backendType);
-  const outputsByStep = outputsByStepFromState(args.state);
+  let state = getSequenceRunState(args.state.sequenceRunId) || args.state;
+  const outputsByStep = outputsByStepFromState(state);
   let previousStepId = findPreviousStepId({
-    state: args.state,
+    state,
     startIndex: args.startIndex,
     outputsByStep,
   });
   let workspaceRequestId = findReusableSkillRunnerRequestId({
-    state: args.state,
+    state,
     startIndex: args.startIndex,
     outputsByStep,
   });
   for (
     let index = args.startIndex;
-    index < args.state.request.steps.length;
+    index < state.request.steps.length;
     index++
   ) {
-    const step = args.state.request.steps[index];
+    state = getSequenceRunState(state.sequenceRunId) || state;
+    const step = state.request.steps[index];
+    const declaredWorkspace =
+      step.workspace || (index === 0 ? "new" : "reuse-workflow");
+    const previousStepState = state.steps[index - 1];
+    if (
+      backendType === DEFAULT_BACKEND_TYPE &&
+      declaredWorkspace === "reuse-workflow" &&
+      previousStepState?.status === "succeeded" &&
+      !!previousStepState.backendStatus &&
+      previousStepState.backendStatus !== "succeeded"
+    ) {
+      const previousOutput = lastSuccessfulSequenceStep(outputsByStep);
+      if (!previousOutput) {
+        throw new Error(
+          `sequence step '${step.id}' cannot pause without a preceding successful step`,
+        );
+      }
+      return pauseWorkspaceDependency({
+        sequenceState: state,
+        stepIndex: index,
+        requestId: previousOutput.requestId,
+        reason: "previous_backend_not_succeeded",
+        blockedByStepId: previousStepState.stepId,
+        backendStatus: previousStepState.backendStatus,
+      });
+    }
     applySequenceRunEvent({
       type: "sequence.step.started",
-      sequenceRunId: args.state.sequenceRunId,
+      sequenceRunId: state.sequenceRunId,
       stepIndex: index,
     });
+    state = getSequenceRunState(state.sequenceRunId) || state;
     const sourceBindings = await resolveSequenceAttachmentBindings({
-      request: args.state.request,
+      request: state.request,
       hostApi: args.hostApi,
       stepIndex: index,
     });
     const requestForDispatch = resolveSequenceRequestForDispatch(
-      args.state.request,
+      state.request,
       sourceBindings,
       index,
     );
@@ -1643,14 +1842,14 @@ async function executeSequenceFromState(args: {
       sequence: requestForDispatch,
       step: dispatchStep,
       stepIndex: index,
-      workflowRunId: args.state.workflowRunId,
+      workflowRunId: state.workflowRunId,
       previousStepId,
       outputsByStep,
       backendType,
       workspaceRequestId,
     });
     const stepProgressContext = buildSequenceStepProgressContext({
-      state: args.state,
+      state,
       step,
       stepIndex: index,
       stepRequest,
@@ -1658,10 +1857,10 @@ async function executeSequenceFromState(args: {
     args.appendRuntimeLog({
       level: "info",
       scope: "job",
-      workflowId: args.state.workflowId,
+      workflowId: state.workflowId,
       backendId: args.backend.id,
       backendType: args.backend.type,
-      jobId: args.state.jobId,
+      jobId: state.jobId,
       stage: "sequence-step-start",
       message: "skillrunner sequence step started",
       details: {
@@ -1678,17 +1877,35 @@ async function executeSequenceFromState(args: {
     let stepResult: ProviderExecutionResult;
     try {
       const orchestrationContext: ProviderOrchestrationContext = {
-        workflowId: args.state.workflowId,
-        workflowLabel: args.state.workflowLabel,
-        workflowRunId: args.state.workflowRunId,
-        jobId: `${args.state.jobId}:${step.id}`,
+        workflowId: state.workflowId,
+        workflowLabel: state.workflowLabel,
+        workflowRunId: state.workflowRunId,
+        jobId: `${state.jobId}:${step.id}`,
         sequenceStepId: step.id,
         sequenceStepIndex: index,
         skillId: step.skill_id,
-        finalStepId: args.state.request.final_step_id,
+        finalStepId: state.request.final_step_id,
         submissionId: args.submissionId,
         submissionUnitId: args.submissionUnitId,
       };
+      if (
+        backendType === DEFAULT_BACKEND_TYPE &&
+        !!lastSuccessfulSequenceStep(outputsByStep)?.result.workflowExecutionRef
+      ) {
+        Object.assign(orchestrationContext, {
+          requireSkillRunnerWorkflowDelivery: true,
+          ...(args.prepareWorkflowExecution
+            ? {
+                prepareWorkflowExecution: (runKey: string) =>
+                  args.prepareWorkflowExecution!({
+                    runKey,
+                    request: stepRequest,
+                    stepId: step.id,
+                  }),
+              }
+            : {}),
+        });
+      }
       if (
         __acp_runtime_semantic_trace_recorder_enabled__ &&
         (typeof __debug_mode__ === "undefined"
@@ -1713,7 +1930,7 @@ async function executeSequenceFromState(args: {
             progressRequestId = normalizeString(event.requestId);
             applySequenceRunEvent({
               type: "sequence.step.request_created",
-              sequenceRunId: args.state.sequenceRunId,
+              sequenceRunId: state.sequenceRunId,
               stepIndex: index,
               requestId: progressRequestId,
             });
@@ -1727,6 +1944,26 @@ async function executeSequenceFromState(args: {
     } catch (error) {
       const message = stringifyUnknownError(error);
       if (
+        backendType === DEFAULT_BACKEND_TYPE &&
+        declaredWorkspace === "reuse-workflow" &&
+        !progressRequestId &&
+        error instanceof SkillRunnerHttpError &&
+        error.path === "/v1/jobs" &&
+        isWorkspaceMissingResponse(error.body)
+      ) {
+        const previous = lastSuccessfulSequenceStep(outputsByStep);
+        if (previous?.result.workflowExecutionRef)
+          return pauseWorkspaceDependency({
+            sequenceState: state,
+            stepIndex: index,
+            reason: "workspace_missing",
+            blockedByStepId: previous.stepId,
+            requestId: previous.requestId,
+            backendStatus: resolveBackendTerminalStatus(previous.result),
+            error: message,
+          });
+      }
+      if (
         normalizeString(args.backend.type) === ACP_BACKEND_TYPE &&
         progressRequestId
       ) {
@@ -1737,7 +1974,7 @@ async function executeSequenceFromState(args: {
         ) {
           applySequenceRunEvent({
             type: "sequence.step.terminal",
-            sequenceRunId: args.state.sequenceRunId,
+            sequenceRunId: state.sequenceRunId,
             stepIndex: index,
             requestId: progressRequestId,
             status: acpRecord.status,
@@ -1756,7 +1993,7 @@ async function executeSequenceFromState(args: {
         }
         if (acpRecord?.status === "failed_retriable") {
           const recoveryResult = buildSequenceDeferredResult({
-            state: args.state,
+            state,
             step,
             stepIndex: index,
             requestId: progressRequestId,
@@ -1772,7 +2009,7 @@ async function executeSequenceFromState(args: {
           });
           applySequenceRunEvent({
             type: "sequence.step.waiting",
-            sequenceRunId: args.state.sequenceRunId,
+            sequenceRunId: state.sequenceRunId,
             stepIndex: index,
             requestId: progressRequestId,
             result: recoveryResult,
@@ -1794,7 +2031,7 @@ async function executeSequenceFromState(args: {
         !isNonRecoverableSkillRunnerFailure(error)
       ) {
         const observerFailureResult = buildSequenceDeferredResult({
-          state: args.state,
+          state,
           step,
           stepIndex: index,
           requestId: progressRequestId,
@@ -1810,7 +2047,7 @@ async function executeSequenceFromState(args: {
         });
         applySequenceRunEvent({
           type: "sequence.step.waiting",
-          sequenceRunId: args.state.sequenceRunId,
+          sequenceRunId: state.sequenceRunId,
           stepIndex: index,
           requestId: progressRequestId,
           result: observerFailureResult,
@@ -1827,7 +2064,7 @@ async function executeSequenceFromState(args: {
       }
       applySequenceRunEvent({
         type: "sequence.step.terminal",
-        sequenceRunId: args.state.sequenceRunId,
+        sequenceRunId: state.sequenceRunId,
         stepIndex: index,
         requestId: progressRequestId,
         status: "failed",
@@ -1845,7 +2082,7 @@ async function executeSequenceFromState(args: {
       normalizeString(stepResult.requestId) || progressRequestId;
     if (stepResult.status === "deferred") {
       const sequenceDeferredResult = buildSequenceDeferredResult({
-        state: args.state,
+        state,
         step,
         stepIndex: index,
         requestId: resultRequestId,
@@ -1854,7 +2091,7 @@ async function executeSequenceFromState(args: {
       });
       applySequenceRunEvent({
         type: "sequence.step.waiting",
-        sequenceRunId: args.state.sequenceRunId,
+        sequenceRunId: state.sequenceRunId,
         stepIndex: index,
         requestId: resultRequestId,
         result: sequenceDeferredResult,
@@ -1872,9 +2109,15 @@ async function executeSequenceFromState(args: {
         stepResult.status === "failed"
           ? stepResult.error || `sequence step '${step.id}' failed`
           : `sequence step '${step.id}' canceled`;
+      const pause = pauseFailedSequenceWorkspaceStep({
+        sequenceState: state,
+        stepResult,
+        stepIndex: index,
+      });
+      if (pause) return pause;
       applySequenceRunEvent({
         type: "sequence.step.terminal",
-        sequenceRunId: args.state.sequenceRunId,
+        sequenceRunId: state.sequenceRunId,
         stepIndex: index,
         requestId: resultRequestId,
         status: stepResult.status === "canceled" ? "canceled" : "failed",
@@ -1887,6 +2130,7 @@ async function executeSequenceFromState(args: {
             : "sequence-step-failed",
         requestId: resultRequestId,
         error: stepResult.status === "failed" ? terminalError : undefined,
+        backendStatus: stepResult.backendStatus,
         ...stepProgressContext,
       });
       throw new Error(
@@ -1902,14 +2146,16 @@ async function executeSequenceFromState(args: {
     });
     applySequenceRunEvent({
       type: "sequence.step.succeeded",
-      sequenceRunId: args.state.sequenceRunId,
+      sequenceRunId: state.sequenceRunId,
       stepIndex: index,
       requestId: stepResult.requestId,
       output,
       result: stepResult,
+      backendStatus: resolveBackendTerminalStatus(stepResult),
     });
+    state = getSequenceRunState(state.sequenceRunId) || state;
     await args.onSequenceStepSucceeded?.({
-      state: args.state,
+      state,
       step,
       stepIndex: index,
       requestId: stepResult.requestId,
@@ -1919,10 +2165,11 @@ async function executeSequenceFromState(args: {
     args.onProgress?.({
       type: "sequence-step-succeeded",
       requestId: stepResult.requestId,
+      backendStatus: stepResult.backendStatus,
       ...stepProgressContext,
     });
     const terminalResult = await advanceSuccessfulSequenceStep({
-      state: args.state,
+      state,
       step,
       stepIndex: index,
       stepRequest,
@@ -1943,12 +2190,12 @@ async function executeSequenceFromState(args: {
   }
   applySequenceRunEvent({
     type: "sequence.run.terminal",
-    sequenceRunId: args.state.sequenceRunId,
+    sequenceRunId: state.sequenceRunId,
     status: "failed",
-    error: `skillrunner.sequence.v1 final step '${args.state.request.final_step_id}' did not run`,
+    error: `skillrunner.sequence.v1 final step '${state.request.final_step_id}' did not run`,
   });
   throw new Error(
-    `skillrunner.sequence.v1 final step '${args.state.request.final_step_id}' did not run`,
+    `skillrunner.sequence.v1 final step '${state.request.final_step_id}' did not run`,
   );
 }
 
@@ -2035,6 +2282,7 @@ async function continueSequenceFromIndex(args: {
   semanticTraceContext?: ProviderOrchestrationContext["semanticTraceContext"];
   submissionId?: string;
   submissionUnitId?: string;
+  prepareWorkflowExecution?: AcceptCompletedSequenceStepArgs["prepareWorkflowExecution"];
 }) {
   let state = getSequenceRunState(args.sequenceRunId);
   if (!state) {
@@ -2067,6 +2315,7 @@ async function continueSequenceFromIndex(args: {
     lifecycle: args.lifecycle,
     submissionId: args.submissionId,
     submissionUnitId: args.submissionUnitId,
+    prepareWorkflowExecution: args.prepareWorkflowExecution,
   };
   if (
     __acp_runtime_semantic_trace_recorder_enabled__ &&

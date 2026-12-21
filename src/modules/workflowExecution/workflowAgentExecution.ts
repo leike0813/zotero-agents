@@ -131,6 +131,7 @@ type ExecutionAdapter<Context, Input, Resource> = {
 };
 
 const active = new Map<string, Promise<void>>();
+const submissions = new Map<string, Set<Promise<void>>>();
 
 export function getWorkflowExecutionReceiptForRecovery(ref: string) {
   return read(ref)?.current.receipt;
@@ -139,7 +140,8 @@ export function getWorkflowExecutionReceiptForRecovery(ref: string) {
 export type ManagedExecutionBundle = { kind: "managed-bundle"; path: string };
 
 export async function getWorkflowExecutionBundleForConsumer(ref: string) {
-  await active.get(ref);
+  while (active.has(ref) || submissions.has(ref))
+    await Promise.all([active.get(ref), ...(submissions.get(ref) || [])]);
   const current = read(ref)?.current;
   if (
     current?.receipt.status === "succeeded" &&
@@ -347,13 +349,22 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
     },
     async submitResult(input: Input) {
       await adapter.authorize("submit_result");
-      const prepared = await adapter.prepare(input);
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const pendingSubmissions = submissions.get(ref) || new Set();
+      pendingSubmissions.add(pending);
+      submissions.set(ref, pendingSubmissions);
+      let prepared: PreparedResult<Resource> | undefined;
       let retained = false;
       try {
+        prepared = await adapter.prepare(input);
+        const identity = prepared.identity;
         await adapter.authorize("submit_result");
         const record = read(ref);
         const duplicate = [record?.current, ...(record?.history || [])].find(
-          (entry) => entry?.identity === prepared.identity,
+          (entry) => entry?.identity === identity,
         );
         if (duplicate) {
           if (
@@ -399,7 +410,13 @@ export function openWorkflowAgentExecution<Context, Input, Resource>(
         startProcessing();
         return receipt;
       } finally {
-        if (!retained) await prepared.discard();
+        try {
+          if (!retained && prepared) await prepared.discard();
+        } finally {
+          pendingSubmissions.delete(pending);
+          if (pendingSubmissions.size === 0) submissions.delete(ref);
+          finish();
+        }
       }
     },
     async waitForProcessing() {

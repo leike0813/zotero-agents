@@ -608,6 +608,13 @@ export function settleSkillRunnerDispatchOutcome(
       runKey,
       backendId,
       status: job.state,
+      backendStatus:
+        result.workflowExecutionRef &&
+        (result.backendStatus === "succeeded" ||
+          result.backendStatus === "failed" ||
+          result.backendStatus === "canceled")
+          ? result.backendStatus
+          : job.state,
       error: job.error,
       result: {
         resultJson: result.resultJson,

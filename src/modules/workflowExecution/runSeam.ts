@@ -56,7 +56,7 @@ import {
 } from "../skillRunner/run/skillRunnerRunSettlement";
 import { resolveSkillRunnerSkillDisplay } from "../skillRunner/run/skillRunnerSubmissionContext";
 import {
-  buildSkillRunnerRunKey,
+  skillRunnerWorkflowRunKey,
   getSkillRunnerRunProjection,
   getSkillRunnerRunRecord,
   registerSkillRunnerSkillDisplaySnapshot,
@@ -384,17 +384,33 @@ export function runWorkflowExecutionSeam(
     const context = dispatch.orchestrationContext || {};
     const sequenceStepId = context.sequenceStepId;
     const sequenceDispatch = !!sequenceStepId;
-    const sequenceJobId =
-      sequenceStepId && context.jobId?.endsWith(`:${sequenceStepId}`)
-        ? context.jobId.slice(0, -`:${sequenceStepId}`.length)
-        : undefined;
-    const ownerId = buildSkillRunnerRunKey({
-      workflowRunId: context.workflowRunId,
-      jobId: context.jobId,
-      sequenceJobId,
-      sequenceStepId,
-    });
+    const ownerId = skillRunnerWorkflowRunKey(context);
     const original = isRecord(dispatch.request) ? dispatch.request : {};
+    if (original.kind === "skillrunner.job.v1" && ownerId) {
+      const index = args.prepared.requests.indexOf(dispatch.request);
+      dispatch = {
+        ...dispatch,
+        orchestrationContext: {
+          ...context,
+          prepareWorkflowExecution: async (runKey) => {
+            if (runKey !== ownerId)
+              throw new Error("SkillRunner workflow owner mismatch");
+            const { prepareManagedSkillRunnerWorkflowExecution } =
+              await import("../hostBridge/workflow/hostBridgeWorkflowControl");
+            return prepareManagedSkillRunnerWorkflowExecution({
+              workflow: args.prepared.workflow,
+              request: original,
+              runKey,
+              stepId: sequenceStepId,
+              selectionContext: args.prepared.unit.selectionContext,
+              aggregateChild: !!args.prepared.preflight?.aggregates.some((a) =>
+                a.requestIndexes.includes(index),
+              ),
+            });
+          },
+        },
+      };
+    }
     const options = isRecord(original.runtime_options)
       ? original.runtime_options
       : {};
@@ -610,7 +626,11 @@ export function runWorkflowExecutionSeam(
       const result = await execute();
       outcome = {
         state:
-          result.status === "deferred" ? result.backendStatus : result.status,
+          result.status === "deferred"
+            ? result.detachReason === "workspace_dependency"
+              ? "running"
+              : result.backendStatus
+            : result.status,
         result,
         error:
           result.status === "failed" || result.status === "canceled"

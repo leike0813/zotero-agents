@@ -644,7 +644,8 @@ export class SkillRunnerTaskReconciler {
     }
     if (
       isSequenceStepRecord(record) &&
-      !getSequenceRunStateByStepRequest(requestId)
+      !getSequenceRunStateByStepRequest(requestId) &&
+      !normalizeString(record.workflowExecutionRef)
     ) {
       return { action: "fail", reason: "missing-sequence-state" };
     }

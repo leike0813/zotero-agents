@@ -33,6 +33,46 @@ import { resolveRuntimeHostCapabilities } from "../../utils/runtimeBridge";
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+export type SkillRunnerWorkflowDelivery = (snapshot: {
+  requestId: string;
+  status: "succeeded" | "failed" | "canceled";
+  responseJson: unknown;
+}) => Promise<ProviderExecutionResult>;
+
+function settlePolledState(
+  requestId: string,
+  responseJson: Record<string, unknown> & {
+    status: ReturnType<typeof normalizeStatus>;
+    fetch_type: "bundle" | "result";
+  },
+  delivery?: SkillRunnerWorkflowDelivery,
+): ProviderExecutionResult | Promise<ProviderExecutionResult> | undefined {
+  const { status, fetch_type: fetchType } = responseJson;
+  if (isWaiting(status))
+    return {
+      status: "deferred",
+      requestId,
+      fetchType,
+      backendStatus: status,
+      detachReason: "waiting",
+      continuationOwner: "foreground",
+      responseJson,
+    };
+  if (status !== "succeeded" && status !== "failed" && status !== "canceled")
+    throw new Error(
+      `SkillRunner polling ended without terminal status: ${status}`,
+    );
+  if (delivery) return delivery({ requestId, status, responseJson });
+  if (status !== "succeeded")
+    return {
+      status,
+      requestId,
+      fetchType,
+      error: normalizeString(responseJson.error) || undefined,
+      responseJson,
+    };
+}
+
 const DEFAULT_HTTP_REQUEST_TIMEOUT_MS = 120000;
 const DEFAULT_RECONCILE_REQUEST_TIMEOUT_MS = 10000;
 
@@ -368,9 +408,13 @@ async function readJsonOrThrow(
     path?: string;
     url?: string;
     prefix?: string;
+    taskToken?: unknown;
   },
 ) {
-  const text = await response.text();
+  let text = await response.text();
+  const token = args?.taskToken;
+  if (!response.ok && typeof token === "string" && token)
+    text = text.replaceAll(token, "<redacted>");
   let body: unknown = {};
   if (text.length > 0) {
     try {
@@ -572,10 +616,13 @@ export class SkillRunnerClient {
       duration: Date.now() - startedAt,
       stepId: step.id,
     });
+    const options = step.request.json?.runtime_options;
+    const env = isObjectRecord(options) ? options.env : undefined;
     const body = await readJsonOrThrow(response, {
       path: step.request.path,
       url,
       prefix: "SkillRunner create step failed",
+      taskToken: isObjectRecord(env) ? env.ZOTERO_BRIDGE_TOKEN : undefined,
     });
     const pathExpr = step.extract?.request_id || "$.request_id";
     const requestId = resolveJsonPath(body, pathExpr);
@@ -1013,13 +1060,18 @@ export class SkillRunnerClient {
     });
   }
 
-  async settleExistingRun(args: {
-    requestId: string;
-    fetchType: "bundle" | "result";
-    poll?: SkillRunnerHttpStepsRequest["poll"];
-    skillId?: string;
-    stateJson?: unknown;
-  }): Promise<ProviderExecutionResult> {
+  async settleExistingRun(
+    args: {
+      requestId: string;
+      fetchType: "bundle" | "result";
+      poll?: SkillRunnerHttpStepsRequest["poll"];
+      skillId?: string;
+      stateJson?: unknown;
+    },
+    options?: {
+      workflowDelivery?: SkillRunnerWorkflowDelivery;
+    },
+  ): Promise<ProviderExecutionResult> {
     const requestId = normalizeString(args.requestId);
     if (!requestId) {
       throw new Error("requestId is required");
@@ -1047,31 +1099,12 @@ export class SkillRunnerClient {
       status: terminalStatus,
       fetch_type: args.fetchType,
     };
-    if (isWaiting(terminalStatus)) {
-      return {
-        status: "deferred",
-        requestId,
-        fetchType: args.fetchType,
-        backendStatus: terminalStatus,
-        detachReason: "waiting",
-        continuationOwner: "foreground",
-        responseJson,
-      };
-    }
-    if (terminalStatus === "failed" || terminalStatus === "canceled") {
-      return {
-        status: terminalStatus,
-        requestId,
-        fetchType: args.fetchType,
-        error: normalizeString(terminalState.error) || undefined,
-        responseJson,
-      };
-    }
-    if (terminalStatus !== "succeeded") {
-      throw new Error(
-        `SkillRunner polling ended without terminal status: ${terminalStatus}`,
-      );
-    }
+    const settled = settlePolledState(
+      requestId,
+      responseJson,
+      options?.workflowDelivery,
+    );
+    if (settled) return settled;
     if (args.fetchType === "bundle") {
       const bundleBytes = await this.fetchRunBundle({ requestId });
       const normalized = await this.normalizeBundleTerminalResult({
@@ -1293,6 +1326,7 @@ export class SkillRunnerClient {
     options?: {
       onProgress?: (event: ProviderProgressEvent) => void;
       skillId?: string;
+      workflowDelivery?: SkillRunnerWorkflowDelivery;
     },
   ): Promise<ProviderExecutionResult> {
     if (request.kind !== "http.steps") {
@@ -1310,7 +1344,7 @@ export class SkillRunnerClient {
     if (!pollStep) {
       throw new Error("http.steps request missing poll step");
     }
-    if (!bundleStep && !resultStep) {
+    if (!bundleStep && !resultStep && !options?.workflowDelivery) {
       throw new Error(
         "http.steps request missing terminal fetch step (bundle or result)",
       );
@@ -1347,32 +1381,13 @@ export class SkillRunnerClient {
       request_id: normalizeString(terminalState.request_id) || requestId,
       status: terminalStatus,
       fetch_type: fetchType,
-    };
-    if (isWaiting(terminalStatus)) {
-      return {
-        status: "deferred",
-        requestId,
-        fetchType,
-        backendStatus: terminalStatus,
-        detachReason: "waiting",
-        continuationOwner: "foreground",
-        responseJson,
-      };
-    }
-    if (terminalStatus === "failed" || terminalStatus === "canceled") {
-      return {
-        status: terminalStatus,
-        requestId,
-        fetchType,
-        error: normalizeString(terminalState.error) || undefined,
-        responseJson,
-      };
-    }
-    if (terminalStatus !== "succeeded") {
-      throw new Error(
-        `SkillRunner polling ended without terminal status: ${terminalStatus}`,
-      );
-    }
+    } as const;
+    const settled = settlePolledState(
+      requestId,
+      responseJson,
+      options?.workflowDelivery,
+    );
+    if (settled) return settled;
     if (bundleStep) {
       const bundleBytes = await this.executeBundleStep(bundleStep, requestId);
       const normalized = await this.normalizeBundleTerminalResult({
@@ -1411,6 +1426,7 @@ export class SkillRunnerClient {
     providerOptions: Record<string, unknown>,
     options?: {
       onProgress?: (event: ProviderProgressEvent) => void;
+      workflowDelivery?: SkillRunnerWorkflowDelivery;
     },
   ): Promise<ProviderExecutionResult> {
     const httpStepsRequest = await this.toHttpStepsRequest(

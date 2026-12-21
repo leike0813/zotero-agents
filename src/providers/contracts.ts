@@ -241,6 +241,8 @@ export type SkillRunnerBackendRunStatus = SkillRunnerProviderState;
 
 export type ProviderExecutionSucceededResult = {
   workflowExecutionRef?: string;
+  workflowExecutionEffect?: "workflow" | "step-output";
+  backendStatus?: "succeeded" | "failed" | "canceled";
   status: "succeeded";
   requestId: string;
   fetchType: "bundle" | "result";
@@ -278,8 +280,15 @@ export type ProviderExecutionDeferredResult = {
   status: "deferred";
   requestId: string;
   fetchType: "bundle" | "result";
-  backendStatus: "queued" | "running" | "waiting_user" | "waiting_auth";
-  detachReason?: "waiting" | "observer_failure";
+  backendStatus:
+    | "queued"
+    | "running"
+    | "waiting_user"
+    | "waiting_auth"
+    | "succeeded"
+    | "failed"
+    | "canceled";
+  detachReason?: "waiting" | "observer_failure" | "workspace_dependency";
   continuationOwner?: "foreground" | "recovery";
   bundleBytes?: undefined;
   resultJson?: undefined;
@@ -287,12 +296,15 @@ export type ProviderExecutionDeferredResult = {
 };
 
 export type ProviderExecutionTerminalErrorResult = {
+  workflowExecutionRef?: string;
+  backendStatus?: "succeeded" | "failed" | "canceled";
   status: "failed" | "canceled";
   requestId: string;
   fetchType: "bundle" | "result";
   error?: string;
   bundleBytes?: undefined;
   resultJson?: unknown;
+  bundleDir?: string;
   resultJsonPath?: string;
   workspaceDir?: string;
   resultArtifactBasePath?: string;

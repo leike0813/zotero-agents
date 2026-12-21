@@ -84,6 +84,22 @@ export function trustedAcpExecutionOwner(requestId: string) {
   });
 }
 
+export function trustedSkillRunnerExecutionOwner(runKey: string) {
+  if (!runKey) {
+    throw new HostBridgeExecutionOwnerError(
+      "invalid_request",
+      "SkillRunner execution owner requires a run key",
+    );
+  }
+  return ownerFingerprint({
+    type: "host-task-scope",
+    kind: "skillrunner-run",
+    requestId: "",
+    runId: "",
+    frontendScopeId: runKey,
+  });
+}
+
 export async function resolveHostBridgeExecutionOwner(args: {
   headers: Record<string, string>;
   expectedToken: string;
