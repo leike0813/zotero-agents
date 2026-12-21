@@ -79,7 +79,35 @@ export type RuntimeLogTransportSummary = {
   stepId?: string;
 };
 
-export type RuntimeLogEntry = {
+export type PiRuntimeLogCorrelation = {
+  conversationId?: string;
+  skillRunId?: string;
+  sessionId?: string;
+  turnId?: string;
+  invocationId?: string;
+  callId?: string;
+  failureId?: string;
+};
+
+const PI_CORRELATION_FIELDS = [
+  "conversationId",
+  "skillRunId",
+  "sessionId",
+  "turnId",
+  "invocationId",
+  "callId",
+  "failureId",
+] as const;
+
+function piCorrelations(
+  input: PiRuntimeLogCorrelation,
+): PiRuntimeLogCorrelation {
+  return Object.fromEntries(
+    PI_CORRELATION_FIELDS.map((key) => [key, normalizeId(input[key])]),
+  );
+}
+
+export type RuntimeLogEntry = PiRuntimeLogCorrelation & {
   id: string;
   ts: string;
   level: RuntimeLogLevel;
@@ -124,7 +152,7 @@ export type RuntimeLogInput = Omit<
 
 export const runtimeLogSessionStartedAt = new Date().toISOString();
 
-export type RuntimeLogListFilters = {
+export type RuntimeLogListFilters = PiRuntimeLogCorrelation & {
   levels?: RuntimeLogLevel[];
   scopes?: RuntimeLogScope[];
   backendId?: string | string[];
@@ -162,7 +190,7 @@ type RuntimeLogSnapshot = {
 
 type RuntimeDiagnosticBundleFilters = RuntimeLogListFilters;
 
-export type RuntimeDiagnosticTimelineEvent = {
+export type RuntimeDiagnosticTimelineEvent = PiRuntimeLogCorrelation & {
   id: string;
   ts: string;
   level: RuntimeLogLevel;
@@ -407,6 +435,7 @@ let filePersistenceFailureCount = 0;
 let entrySerializationCount = 0;
 let legacyMigrationRevision: number | null = null;
 let persistenceWriterForTests: RuntimeLogPersistenceWriter | null = null;
+let persistencePathForTests: string | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -771,6 +800,7 @@ function parseRuntimeLogEntry(raw: unknown): RuntimeLogEntry | null {
     requestId: normalizeId(raw.requestId),
     jobId: normalizeId(raw.jobId),
     interactionId: normalizeId(raw.interactionId),
+    ...piCorrelations(raw),
     component: normalizeId(raw.component),
     operation: normalizeId(raw.operation),
     attempt: normalizeAttempt(raw.attempt),
@@ -871,6 +901,10 @@ function captureRuntimeLogPersistenceDocument() {
   };
 }
 
+function getRuntimeLogPath() {
+  return persistencePathForTests ?? getRuntimePersistencePaths().runtimeLogPath;
+}
+
 async function writeRuntimeLogPersistenceDocument(args: {
   path: string;
   fragments: Iterable<string>;
@@ -930,7 +964,7 @@ async function drainRuntimeLogPersistence() {
           : 0;
       try {
         await writeRuntimeLogPersistenceDocument({
-          path: getRuntimePersistencePaths().runtimeLogPath,
+          path: getRuntimeLogPath(),
           fragments: document.fragments,
         });
       } catch {
@@ -1153,9 +1187,7 @@ export async function initializeRuntimeLogsPersistence() {
   hydrationPromise = (async () => {
     let fileRaw = "";
     try {
-      fileRaw = await readRuntimeTextFile(
-        getRuntimePersistencePaths().runtimeLogPath,
-      );
+      fileRaw = await readRuntimeTextFile(getRuntimeLogPath());
     } catch {
       resetRuntimeLogMemory();
       filePersistenceFailureCount += 1;
@@ -1257,15 +1289,14 @@ export function getRuntimeLogDiagnosticMode() {
   return diagnosticMode;
 }
 
-export function appendRuntimeLog(input: RuntimeLogInput) {
+export function normalizeRuntimeLogEntry(
+  input: RuntimeLogInput,
+  options: { id?: string } = {},
+): RuntimeLogEntry {
   const level = normalizeLevel(input.level);
-  if (level === "debug" ? !diagnosticMode : !allowedLevels.has(level)) {
-    return null;
-  }
-
   const normalizedError = normalizeError(input.error);
   const entry: RuntimeLogEntry = {
-    id: `log-${++sequence}`,
+    id: options.id || `log-${++sequence}`,
     ts: String(input.ts || new Date().toISOString()),
     level,
     scope: normalizeScope(input.scope),
@@ -1280,6 +1311,7 @@ export function appendRuntimeLog(input: RuntimeLogInput) {
     requestId: normalizeId(input.requestId),
     jobId: normalizeId(input.jobId),
     interactionId: normalizeId(input.interactionId),
+    ...piCorrelations(input),
     component: normalizeId(input.component),
     operation: normalizeId(input.operation),
     attempt: normalizeAttempt(input.attempt),
@@ -1295,6 +1327,16 @@ export function appendRuntimeLog(input: RuntimeLogInput) {
   if (normalizedError) {
     entry.error = normalizedError;
   }
+
+  return entry;
+}
+
+export function appendRuntimeLog(input: RuntimeLogInput) {
+  const level = normalizeLevel(input.level);
+  if (level === "debug" ? !diagnosticMode : !allowedLevels.has(level)) {
+    return null;
+  }
+  const entry = normalizeRuntimeLogEntry(input);
 
   retainSerializedEntry(entry);
   const evictedEntryIds = enforceRetentionBudgets();
@@ -1333,6 +1375,13 @@ export function listRuntimeLogs(filters: RuntimeLogListFilters = {}) {
   const toTs = filters.toTs ? Date.parse(String(filters.toTs)) : NaN;
 
   let result = retainedEntriesInGlobalOrder().filter((entry) => {
+    if (
+      PI_CORRELATION_FIELDS.some(
+        (key) => filters[key] && entry[key] !== normalizeId(filters[key]),
+      )
+    ) {
+      return false;
+    }
     if (levels && !levels.has(entry.level)) {
       return false;
     }
@@ -1486,12 +1535,13 @@ export function getRuntimeLogPersistenceStateForTests() {
     flushCount: persistenceFlushCount,
     fileFailureCount: filePersistenceFailureCount,
     entrySerializationCount,
-    path: getRuntimePersistencePaths().runtimeLogPath,
+    path: getRuntimeLogPath(),
   };
 }
 
-export function resetRuntimeLogHydrationForTests() {
+export function resetRuntimeLogHydrationForTests(path?: string) {
   clearPersistTimers();
+  persistencePathForTests = path;
   hydrated = false;
   hydrationPromise = null;
   resetRuntimeLogMemory();
@@ -1778,6 +1828,7 @@ function toTimelineEvent(
     jobId: entry.jobId,
     requestId: entry.requestId,
     interactionId: entry.interactionId,
+    ...piCorrelations(entry),
     component: entry.component,
     operation: entry.operation,
     phase: entry.phase,

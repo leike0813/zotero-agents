@@ -31,6 +31,7 @@ import type {
   SynthesisWorkbenchStatusbarMode,
 } from "./components/ChromeRegion";
 import type {
+  SynthesisWorkbenchNavGroup,
   SynthesisWorkbenchNavTabView,
   SynthesisWorkbenchShellSelection,
   SynthesisWorkbenchTopbarSelection,
@@ -75,54 +76,63 @@ export function synthesisWorkbenchSurfaceForTab(
 
 const NAV_TABS: ReadonlyArray<{
   tab: SynthesisWorkbenchNavTab;
+  group: SynthesisWorkbenchNavGroup;
   labelKey: SynthesisWorkbenchMessageKey;
   iconName: string;
   iconClass: string;
 }> = [
   {
     tab: "overview",
+    group: "knowledge",
     labelKey: "synthesis-tab-home",
     iconName: "home",
     iconClass: "zs-icon-home",
   },
   {
     tab: "artifacts",
+    group: "knowledge",
     labelKey: "synthesis-tab-topics",
     iconName: "topics",
     iconClass: "zs-icon-topic",
   },
   {
     tab: "concepts",
+    group: "knowledge",
     labelKey: "synthesis-tab-concepts",
     iconName: "concepts",
     iconClass: "zs-icon-lightbulb",
   },
   {
     tab: "graph",
+    group: "knowledge",
     labelKey: "synthesis-tab-graph",
     iconName: "graph",
     iconClass: "zs-icon-hub",
   },
   {
     tab: "registry",
+    group: "governance",
     labelKey: "synthesis-tab-index",
     iconName: "index",
     iconClass: "zs-icon-format-list-bulleted",
   },
   {
     tab: "retrieval",
+    group: "governance",
     labelKey: "synthesis-tab-retrieval",
     iconName: "search",
     iconClass: "zs-icon-manage-search",
   },
   {
     tab: "tags",
+    group: "governance",
     labelKey: "synthesis-tab-tags",
     iconName: "tags",
     iconClass: "zs-icon-sell",
   },
   {
     tab: "reviews",
+    group: "governance",
     labelKey: "synthesis-tab-review",
     iconName: "review",
     iconClass: "zs-icon-fact-check",
@@ -186,7 +196,55 @@ export type SynthesisWorkbenchProjectionContext = {
   registryReview?: SynthesisRegistryReviewState;
   referenceReview?: SynthesisReviewCenterReferenceReviewControl;
   retainedBusiness?: SynthesisBusinessSurface;
+  // Read-only scalar counts derived strictly from already-loaded cached
+  // surface snapshots (zero extra host reads).
+  cachedOpenReviewCount?: number;
+  cachedTopicCount?: number;
+  cachedStagedTagCount?: number;
 };
+
+function nonNegativeReviewCount(value: unknown): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+}
+
+export function readSnapshotOpenReviewCount(
+  snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+): number | undefined {
+  const summary = snapshot?.reviews?.summary;
+  if (!summary) return undefined;
+  return Math.max(
+    nonNegativeReviewCount(summary.openCount),
+    nonNegativeReviewCount(summary.indexCount) +
+      nonNegativeReviewCount(summary.conceptCount) +
+      nonNegativeReviewCount(summary.topicGraphCount),
+  );
+}
+
+export function readSnapshotTopicCount(
+  snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+): number | undefined {
+  const rows = snapshot?.artifacts?.rows;
+  if (!Array.isArray(rows)) return undefined;
+  return rows.length;
+}
+
+export function readSnapshotStagedTagCount(
+  snapshot: SynthesisWorkbenchPageSnapshot | null | undefined,
+): number | undefined {
+  const tags = snapshot?.tags;
+  if (!tags) return undefined;
+  if (
+    typeof tags.stagedCount === "number" &&
+    Number.isFinite(tags.stagedCount)
+  ) {
+    return nonNegativeReviewCount(tags.stagedCount);
+  }
+  if (Array.isArray(tags.stagedRows)) {
+    return tags.stagedRows.length;
+  }
+  return undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Shell / topbar
@@ -195,6 +253,7 @@ export type SynthesisWorkbenchProjectionContext = {
 function projectShell(
   snapshot: SynthesisWorkbenchPageSnapshot,
   ui: SynthesisWorkbenchUiState,
+  context: SynthesisWorkbenchProjectionContext,
   t: SynthesisWorkbenchText,
 ): SynthesisWorkbenchShellSelection {
   // The reader is a secondary view below the tab it was opened from; keep that
@@ -203,21 +262,55 @@ function projectShell(
     snapshot.selectedTab === "reader"
       ? snapshot.reader?.previousTab || "artifacts"
       : snapshot.selectedTab;
+  const resolvedOpenReviews =
+    context.cachedOpenReviewCount !== undefined
+      ? nonNegativeReviewCount(context.cachedOpenReviewCount)
+      : readSnapshotOpenReviewCount(snapshot);
+  const reviewBadgeCount =
+    resolvedOpenReviews !== undefined && resolvedOpenReviews > 0
+      ? resolvedOpenReviews
+      : undefined;
+  const resolvedTopics =
+    context.cachedTopicCount !== undefined
+      ? nonNegativeReviewCount(context.cachedTopicCount)
+      : readSnapshotTopicCount(snapshot);
+  const topicBadgeCount =
+    resolvedTopics !== undefined && resolvedTopics > 0
+      ? resolvedTopics
+      : undefined;
+  const resolvedStagedTags =
+    context.cachedStagedTagCount !== undefined
+      ? nonNegativeReviewCount(context.cachedStagedTagCount)
+      : readSnapshotStagedTagCount(snapshot);
+  const stagedTagBadgeCount =
+    resolvedStagedTags !== undefined && resolvedStagedTags > 0
+      ? resolvedStagedTags
+      : undefined;
   const tabs: SynthesisWorkbenchNavTabView[] = NAV_TABS.map((entry) => ({
     tab: entry.tab,
+    group: entry.group,
     label: t(entry.labelKey),
     iconName: entry.iconName,
     iconClass: entry.iconClass,
     active: activeTab === entry.tab,
+    ...(entry.tab === "reviews" && reviewBadgeCount !== undefined
+      ? { badgeCount: reviewBadgeCount, badgeTone: "warn" as const }
+      : entry.tab === "artifacts" && topicBadgeCount !== undefined
+        ? { badgeCount: topicBadgeCount, badgeTone: "neutral" as const }
+        : entry.tab === "tags" && stagedTagBadgeCount !== undefined
+          ? { badgeCount: stagedTagBadgeCount, badgeTone: "neutral" as const }
+          : {}),
   }));
   return {
     brandAlt: t("synthesis-brand-alt"),
-    libraryLabel: t("synthesis-library-label", {
-      libraryId: snapshot.libraryId,
-    }),
+    brandTitle: t("synthesis-page-title"),
     expanded: ui.sidebarExpanded,
     collapseLabel: t("synthesis-nav-collapse"),
     expandLabel: t("synthesis-nav-expand"),
+    groups: {
+      knowledge: t("synthesis-nav-group-knowledge"),
+      governance: t("synthesis-nav-group-governance"),
+    },
     tabs,
   };
 }
@@ -722,7 +815,7 @@ export function projectSynthesisWorkbenchPanel(
                 t,
               )),
     referenceReview: context.referenceReview,
-    shell: hosted ? projectShell(snapshot, ui, t) : null,
+    shell: hosted ? projectShell(snapshot, ui, context, t) : null,
     // The standalone topic export shell keeps a minimal header with the
     // reader title; the graph-only export has no chrome at all.
     topbar:

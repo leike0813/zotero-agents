@@ -50,6 +50,8 @@ Workflows can be executed through four backend types:
 | **Generic HTTP** | `generic-http.request.v1` / `generic-http.steps.v1` | HTTP API calls |
 | **Pass-through** | `pass-through.run.v1` | Pure local operations, no remote backend needed |
 
+Skill-Runner contract workflows can use either a Skill-Runner or ACP backend. Select the backend, model, and mode in the workflow's run settings before submitting.
+
 ## Official Workflow Package
 
 Official Workflows are published and installed as **standalone packages**, decoupled from the plugin itself. Installation methods:
@@ -67,10 +69,10 @@ The plugin includes a series of official workflows, grouped by function:
 
 | Workflow | Purpose | Input | Backend | Docs |
 |---------|------|------|------|------|
-| **Literature Analysis** ⭐ | Generate digest, references, citation analysis from PDF/MD. Can cascade into tag regulation | Attachment | Skill-Runner | [Details](literature-analysis) |
+| **Literature Analysis** ⭐ | Generate digest, references, citation analysis, and a paper score from PDF/MD. Can cascade into tag regulation | Attachment | Skill-Runner / ACP | [Details](literature-analysis) |
 | **Literature Metadata Curator** | Query, correct and complete bibliographic metadata for a Zotero item | Parent item | Skill-Runner | [Details](literature-metadata-curator) |
 | **Literature Translator** | Translate academic literature with glossary management and quality gates | Attachment | Skill-Runner | [Details](literature-translator) |
-| **Interactive Literature Explainer** | Multi-turn dialogue with AI for deep literature understanding, with verified answers to prevent hallucination | Attachment | Skill-Runner | [Details](literature-explainer) |
+| **Interactive Literature Explainer** | Multi-turn literature Q&A with source evidence, citations, and uncertainty flags you can inspect | Attachment | Skill-Runner / ACP | [Details](literature-explainer) |
 | **Deep Reading** | Generate structured deep reading HTML view with translation support | Attachment | ACP | [Details](literature-deep-reading) |
 | **Literature Search & Ingest** | Let the Agent search academic literature and ingest directly into Zotero | workflow | ACP | [Details](literature-search-ingest) |
 | **Collection Collector** | Select existing library literature for an existing collection from a declared scope | workflow | ACP | [Details](collection-collector) |

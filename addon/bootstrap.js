@@ -50,6 +50,47 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
     resourceURI: resourceURI?.spec,
     rootPath: resolveAddonRootPath(rootURI),
   };
+  const { ConsoleAPI } = ChromeUtils.importESModule(
+    "resource://gre/modules/Console.sys.mjs",
+  );
+  // SDK diagnostics can contain provider responses; keep this console silent.
+  ctx.console = new ConsoleAPI({ maxLogLevel: "off" });
+  // Provider streams and tool validation use native Gecko Web APIs in the
+  // plugin scope, independently of the lifetime of any UI window.
+  const web = Components.utils.Sandbox(
+    Services.scriptSecurityManager.getSystemPrincipal(),
+    {
+      wantGlobalProperties: [
+        "fetch",
+        "AbortController",
+        "FormData",
+        "ReadableStream",
+        "TextEncoder",
+        "TextDecoder",
+        "structuredClone",
+      ],
+    },
+  );
+  for (const name of [
+    "AbortController",
+    "Headers",
+    "Request",
+    "Response",
+    "FormData",
+    "ReadableStream",
+    "TextEncoder",
+    "TextDecoder",
+    "structuredClone",
+  ]) {
+    ctx[name] = web[name];
+  }
+  // Gecko exposes AbortSignal through its native controller rather than as a
+  // wantGlobalProperties entry. Keep both constructors in this owned sandbox.
+  ctx.AbortSignal = new web.AbortController().signal.constructor;
+  ctx.fetch = web.fetch;
+  // Native clones belong to the Web API sandbox; tools consume plugin objects.
+  ctx.structuredClone = (value, options) =>
+    Components.utils.cloneInto(web.structuredClone(value, options), ctx);
   ctx._globalThis = ctx;
 
   Services.scriptloader.loadSubScript(

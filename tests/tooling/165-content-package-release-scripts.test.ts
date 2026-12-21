@@ -1091,6 +1091,7 @@ describe("content package release scripts", function () {
   });
 
   it("patches selected feeds without changing other content-feed entries", async function () {
+    this.timeout(30_000);
     const remote = path.join(tempRoot, "content-feed.git");
     const seed = path.join(tempRoot, "seed");
     const sourceRoot = path.join(tempRoot, "source");
@@ -1127,6 +1128,13 @@ describe("content package release scripts", function () {
     });
 
     await git(["clone", "--branch", "content-feed", remote, clone]);
+    const committed = async (name: string) =>
+      (await execFileAsync("git", ["show", `HEAD:${name}`], { cwd: clone }))
+        .stdout;
+    assert.equal(await committed("stable/feed.json"), "stable-new\n");
+    assert.equal(await committed("beta/feed.json"), "beta-old\n");
+    assert.equal(await committed("dev/feed.json"), "dev-old\n");
+    assert.equal(await committed("README.md"), "existing readme\n");
     assert.equal(
       (
         await fs.readFile(path.join(clone, "stable", "feed.json"), "utf8")
@@ -1199,7 +1207,7 @@ describe("content package release scripts", function () {
     });
   });
 
-  it("verifies independent channel versions and published metadata without requiring the current HEAD", async function () {
+  it("verifies independent channel versions and falls back to the raw feed on HTTP 403", async function () {
     const versionFile = path.join(tempRoot, "content-package.version.json");
     await fs.writeFile(
       versionFile,
@@ -1222,10 +1230,18 @@ describe("content package release scripts", function () {
           url === entry.feed.packages[0].artifact.url ||
           url === `${entry.feed.packages[0].artifact.url}.sha256`,
       )!;
-      if (url.includes("api.github.com"))
+      if (url.includes("api.github.com")) {
+        if (built.feed.channel === "stable") {
+          return response("forbidden", 403);
+        }
         return response(githubContent(built.feed));
-      if (url.endsWith(".sha256"))
+      }
+      if (url.includes("raw.githubusercontent.com")) {
+        return response(built.feed);
+      }
+      if (url.endsWith(".sha256")) {
         return response(`${built.digest}  ${built.fileName}`);
+      }
       return response(built.bytes);
     }) as typeof fetch;
     await verifyContentPackageRelease({

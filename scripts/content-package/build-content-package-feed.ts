@@ -209,7 +209,7 @@ async function readContentVersionDescriptor() {
     requires: {
       plugin: `>=${pkg.version}`,
       content_api: `^${CONTENT_API_VERSION}`,
-      zotero: ">=7 <10",
+      zotero: ">=7 <11",
     },
   };
   if (!(await pathExists(CONTENT_VERSION_FILE))) {

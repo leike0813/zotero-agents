@@ -70,7 +70,7 @@ git submodule status -- skills_builtin/literature-analysis skills_builtin/litera
 | 已发布 Content Package | 内置内容同步后运行 `npm run check:content-package-release -- --current-branch` | 第 6 节的发布 freshness 与恢复流程 |
 | 帮助文档 | build 中的 `build:help-docs` 从当前来源重新生成；生成后 `npm run check:help-docs` | 原 build 链 |
 | 页面与插件 JS bundle | scaffold/esbuild 按当前 build 配置生成 | 原 build 链 |
-| Windows ACP WebSocket bridge | `npm run check:acp-ws-bridge-freshness`（源码 fingerprint 与二进制、`.sha256`、build record 三件一致性） | 第 5 节的 Windows 构建入口 |
+| Windows stdio bridge | `npm run check:stdio-bridge-freshness`（源码 fingerprint 与二进制、`.sha256`、build record 三件一致性） | 第 5 节的 Windows 构建入口 |
 
 检查器退出失败时，读取诊断，区分真实漂移、身份未锁定、依赖缺失、权限/
 网络失败和文件损坏。工具未成功执行表示 `unknown` 或 `failed`，不能
@@ -196,18 +196,18 @@ canonical validators 检查明确报告过期时，按授权执行
 `check:help-docs` 检查生成输出的完整性，不能证明与 `site/` 源码同步。
 如果用户使用绕过 npm build 的入口，先补上该入口缺少的文档生成步骤。
 
-## 5. Windows ACP WebSocket bridge
+## 5. Windows stdio bridge
 
 入口为跨平台只读检查：
 
 ```bash
-npm run check:acp-ws-bridge-freshness
+npm run check:stdio-bridge-freshness
 ```
 
-它按内容 fingerprint（当前 ACP crate 的 Cargo.toml/lock 与 `src/` 树、
+它按内容 fingerprint（当前中性 stdio bridge crate 的 Cargo.toml/lock 与 `src/` 树、
 build/package/shared 脚本、可选的本地 Cargo/toolchain 配置；含未提交与
 未跟踪输入，忽略 HEAD、时间戳与 target 输出）核对 `addon/bin/win32-x64/`
-下 `zotero-acp-bridge.exe`、`.sha256` 与 `zotero-acp-bridge.build.json`
+下 `zotero-stdio-bridge.exe`、`.sha256` 与 `zotero-stdio-bridge.build.json`
 三件一致性，输出 JSON（`ok`；失败附 `code` 与 `details`），失败退出非零。
 build record 记录 schema、target、platform、`buildFingerprint`、
 `sourceHead` 与二进制 sha256/字节数；`sourceHead` 仅用于追溯，不决定
@@ -217,12 +217,12 @@ fresh。不相关文件或 HEAD 变化不改变 fresh 结论；三件缺失或�
 重建只在 Windows checkout 执行：
 
 ```bash
-npm run prebuild:acp-ws-bridge
+npm run prebuild:stdio-bridge
 ```
 
 入口以 `--locked` 运行 Cargo build，输入 fingerprint 构建前后一致才写入
 本地构建记录；打包步骤验证该记录后把三件复制进 `addon/bin/win32-x64/`，
-最后重跑 checker。单独运行 `package:acp-ws-bridge` 不会把旧 exe 认证为
+最后重跑 checker。单独运行 `package:stdio-bridge` 不会把旧 exe 认证为
 当前来源：记录缺失、过期或与二进制不一致时打包失败，响应要求 Windows
 重建。失败或输入变化的构建不签发新证据、不替换已打包资产；Linux/macOS
 不能运行构建入口。异机任务交给已获授权的 Windows 环境并绑定当前源码与
@@ -275,8 +275,8 @@ freshness 证明远端已发布内容与本地交付一致；实机测试前还�
 产物列为该阶段的必需动作。仍有 `stale`、`unknown`、`in_progress`、`blocked` 或
 `failed` 时，完成其它独立且已授权的准备工作，报告阻塞并停止插件 build。
 
-复验受同步影响的检查：原生组件 freshness（含 ACP bridge 三件一致性的
-`npm run check:acp-ws-bridge-freshness`）、Host Bridge 内容与包校验、
+复验受同步影响的检查：原生组件 freshness（含 stdio bridge 三件一致性的
+`npm run check:stdio-bridge-freshness`）、Host Bridge 内容与包校验、
 内置技能逐文件比较、canonical validators、内置 workflow manifest、
 按当前分支选择的 Content Package 发布 freshness。
 已由子 skill 完成且输入未再变化的复验可以直接使用其真实证据。

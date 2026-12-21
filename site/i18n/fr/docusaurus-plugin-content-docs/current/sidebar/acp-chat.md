@@ -129,6 +129,14 @@ Le composant de prompt est affiché lorsque l'interaction utilisateur est requis
 - **Prompt de Connexion** : Lorsqu'il est déconnecté, affiche une suggestion de reconnexion
 - **Prompt d'Erreur** : Affiche les informations d'erreur et les actions de récupération
 
+### Formulaires structurés
+
+Lorsqu'un agent demande une saisie structurée, le bouton **Review form** ouvre le formulaire dans le tiroir d'interaction. Le tiroir affiche le titre, le message et les champs fournis par l'agent. Les champs obligatoires sont signalés par un astérisque.
+
+**Submit** valide les valeurs actuelles avant de les envoyer. Les champs obligatoires, types de valeurs, options autorisées, plages numériques, limites de listes ainsi que la longueur ou le format du texte doivent tous être valides ; sinon, le tiroir affiche l'erreur à côté de chaque champ concerné et place le focus sur le premier champ invalide. Les contrôles sont désactivés tant que la réponse est en attente. Si l'envoi échoue, le formulaire reste disponible pour réessayer.
+
+**Decline** refuse explicitement la demande de formulaire sans envoyer de valeurs de champ. **Cancel** retire la demande sans envoyer de valeurs. Cliquer sur le fond du tiroir ou appuyer sur Échap annule aussi la demande.
+
 ## Zone de Réponse
 
 ### Saisie de Texte

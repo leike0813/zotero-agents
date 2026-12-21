@@ -641,7 +641,8 @@ export function createSynthesisEmbeddingProvider(options?: {
             return result;
           },
         }).catch((error: unknown): AssociationFailure => {
-          if (args.signal?.aborted || now() >= request.deadlineAtMs) throw error;
+          if (args.signal?.aborted || now() >= request.deadlineAtMs)
+            throw error;
           if (error instanceof SynthesisClientError && error.code === "timeout")
             return { retryable: true, reason: "embedding_admission_timeout" };
           throw error;

@@ -180,7 +180,7 @@ Gitee feed mirror 是可用性 fallback，发布失败或滞后不应阻断 GitH
   "requires": {
     "plugin": ">=0.4.0 <0.5.0",
     "content_api": "^3.0.0",
-    "zotero": ">=7 <10"
+    "zotero": ">=7 <11"
   },
   "artifact": {
     "url": "https://github.com/leike0813/zotero-agents-workflows/releases/download/official-workflows-v0.1.0/zotero-agents-official-workflows-0.1.0-stable.zip",

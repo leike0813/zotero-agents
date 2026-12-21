@@ -48,6 +48,7 @@ type ShardId =
   | "tooling-runtime"
   | "tooling-content-release"
   | "tooling-deep-reading"
+  | "ui-webgl"
   | "ui"
   | "workflow-engine"
   | "workflow-host"
@@ -97,6 +98,8 @@ type ShardRunResult = {
 
 const PROJECT_ROOT = process.cwd();
 const TEST_SETUP_FILE = "tests/setup/zotero-mock.ts";
+const WEBGL_UI_TEST =
+  "tests/ui/157-literature-deep-reading-detr-visual.test.ts";
 const priorDurations = new Map<string, number>();
 for (const root of ["npm-test", "node"]) {
   try {
@@ -197,7 +200,7 @@ const SHARDS: ShardDefinition[] = [
     label: "Runtime platform and persistence",
     select: (filePath) =>
       inDirectory(filePath, "runtime") &&
-      /^(?:108-runtime-persistence|164-runtime-platform|184-runtime-file-transfer|186-runtime-file-range|189-runtime-tree|239-runtime-host|45-runtime-log|52-runtime-bridge|97-runtime-diagnostics|windows-graphics-runtime|zip-store)/.test(
+      /^(?:108-runtime-persistence|164-runtime-platform|184-runtime-file-transfer|186-runtime-file-range|189-runtime-tree|239-runtime-host|241-pi-owner-persistence|263-runtime-audit|271-pi-runtime-audit|272-pi-failure|274-pi-owner-recovery|275-pi-runtime-lifecycle|45-runtime-log|52-runtime-bridge|97-runtime-diagnostics|windows-graphics-runtime|zip-store)/.test(
         path.basename(filePath),
       ),
   },
@@ -207,7 +210,7 @@ const SHARDS: ShardDefinition[] = [
     label: "Runtime provider registry",
     select: (filePath) =>
       inDirectory(filePath, "runtime") &&
-      /^(?:33-provider|57-backend-manager|181-provider-profile)/.test(
+      /^(?:33-provider|57-backend-manager|181-provider-profile|242-pi-provider-configuration|243-pi-model-catalog|244-pi-credential-store|292-zotero-agent-settings-host)/.test(
         path.basename(filePath),
       ),
   },
@@ -217,7 +220,7 @@ const SHARDS: ShardDefinition[] = [
     label: "Runtime provider execution",
     select: (filePath) =>
       inDirectory(filePath, "runtime") &&
-      /^(?:34-generic-http|37-pass-through|38-generic-http)/.test(
+      /^(?:34-generic-http|37-pass-through|38-generic-http|240-pi-runtime|245-pi-tool-gateway|246-pi-api-key-provider-execution|247-pi-turn-preparation|248-pi-trusted-native-execution|249-pi-mcp-tool-sources|250-pi-zotero-tool-catalog|251-pi-chatgpt-auth|256-pi-conversation|257-pi-conversation|261-pi-brokered-web-tools|262-pi-brokered-web-network|270-pi-skill-run|276-pi-physical-execution|278-pi-owner-lifecycle-integration|302-pi-synthesis-tool-catalog|303-pi-synthesis-tool-bindings)/.test(
         path.basename(filePath),
       ),
   },
@@ -238,6 +241,7 @@ const SHARDS: ShardDefinition[] = [
     label: "Runtime task and queue",
     select: (filePath) =>
       inDirectory(filePath, "runtime") &&
+      !/^(?:263-runtime-audit)/.test(path.basename(filePath)) &&
       /(?:task|queue|job-queue)/.test(path.basename(filePath)),
   },
   {
@@ -321,11 +325,19 @@ const SHARDS: ShardDefinition[] = [
       ),
   },
   {
+    id: "ui-webgl",
+    domain: "ui",
+    label: "WebGL UI lifecycle",
+    select: (filePath) => filePath === WEBGL_UI_TEST,
+  },
+  {
     id: "ui",
     domain: "ui",
     label: "UI tests",
     select: (filePath) =>
-      filePath.startsWith("tests/ui/") && filePath.endsWith(".test.ts"),
+      filePath.startsWith("tests/ui/") &&
+      filePath.endsWith(".test.ts") &&
+      filePath !== WEBGL_UI_TEST,
   },
   {
     id: "shared",
@@ -601,16 +613,15 @@ async function runShard(args: {
   const startedAt = Date.now();
   const shardEnv = buildShardEnv(args.shard.id, args.shardDataRoot);
   const evidenceSizes: Record<string, number> = {};
+  const sharedTempRoot = shardEnv.TMPDIR;
   // tsx creates a Unix socket beneath TMPDIR; native file labels exceed sun_path.
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "zs-test-"));
+  const tempRoot = await mkdtemp(path.join(sharedTempRoot, "zs-test-"));
   Object.assign(shardEnv, {
     TMPDIR: tempRoot,
     TEMP: tempRoot,
     TMP: tempRoot,
     ZOTERO_TEST_DATA_DIR: path.join(tempRoot, "Zotero_data"),
-  });
-  Object.assign(shardEnv, {
-    ZOTERO_TEST_SHARED_CACHE_DIR: realpathSync.native(os.tmpdir()),
+    ZOTERO_TEST_SHARED_CACHE_DIR: sharedTempRoot,
   });
   if (native && process.env.ZOTERO_SYNTHESIS_PROTOCOL_EVIDENCE_DIR) {
     const evidence = path.join(args.shardDataRoot, args.shard.id, "evidence");

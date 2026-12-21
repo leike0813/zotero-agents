@@ -62,12 +62,12 @@ function isZoteroRuntime() {
   const runtime = globalThis as {
     Services?: {
       io?: { newFileURI?: unknown };
-      scriptloader?: { loadSubScript?: unknown };
+      scriptloader?: { loadSubScriptWithOptions?: unknown };
     };
   };
   return (
     typeof runtime.Services?.io?.newFileURI === "function" &&
-    typeof runtime.Services?.scriptloader?.loadSubScript === "function"
+    typeof runtime.Services?.scriptloader?.loadSubScriptWithOptions === "function"
   );
 }
 
@@ -117,40 +117,38 @@ function transformModuleExports(source: string) {
   return { code, names };
 }
 
+async function loadTemporaryHookScript(
+  scriptText: string,
+  scope: Record<string, unknown>,
+) {
+  const path = joinPath(
+    resolveRuntimeTemporaryDirectory(),
+    `zotero-skills-hook-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.js`,
+  );
+  try {
+    await writeRuntimeTextFileStrict(path, scriptText);
+    const uri = Services.io.newFileURI(Zotero.File.pathToFile(path));
+    // A new temporary URI on each scan would grow Gecko's process-wide script caches.
+    Services.scriptloader.loadSubScriptWithOptions(uri.spec, {
+      target: scope,
+      ignoreCache: true,
+    });
+    const loaded = scope.__zoteroSkillsHookExports;
+    if (!loaded || typeof loaded !== "object")
+      throw new Error("No hook exports loaded from script");
+    return loaded as Record<string, unknown>;
+  } finally {
+    await removeRuntimePath(path);
+  }
+}
+
 async function importHooksModuleFromText(filePath: string) {
   const source = await readTextFile(filePath);
   const transformed = transformModuleExports(source);
   const scriptText = `${transformed.code}\nthis.__zoteroSkillsHookExports = { ${transformed.names.join(", ")} };`;
 
   if (isZoteroRuntime()) {
-    const runtime = globalThis as unknown as {
-      Services: {
-        io: { newFileURI: (file: unknown) => { spec: string } };
-        scriptloader: {
-          loadSubScript: (url: string, obj?: Record<string, unknown>) => void;
-        };
-      };
-      Zotero: { File: { pathToFile: (path: string) => unknown } };
-    };
-
-    const tempScriptPath = joinPath(
-      resolveRuntimeTemporaryDirectory(),
-      `zotero-skills-hook-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.js`,
-    );
-    await writeRuntimeTextFileStrict(tempScriptPath, scriptText);
-    const scope = createHostHookScope();
-    try {
-      const file = runtime.Zotero.File.pathToFile(tempScriptPath);
-      const scriptUri = runtime.Services.io.newFileURI(file).spec;
-      runtime.Services.scriptloader.loadSubScript(scriptUri, scope);
-      const loaded = scope.__zoteroSkillsHookExports;
-      if (!loaded || typeof loaded !== "object") {
-        throw new Error("No hook exports loaded from script");
-      }
-      return loaded as Record<string, unknown>;
-    } finally {
-      await removeRuntimePath(tempScriptPath);
-    }
+    return loadTemporaryHookScript(scriptText, createHostHookScope());
   }
 
   const factory = new Function(
@@ -273,32 +271,9 @@ async function importPrecompiledPackageHooksModule(
     entryExportName: args.exportName,
   });
 
-  const runtime = globalThis as unknown as {
-    Services: {
-      io: { newFileURI: (file: unknown) => { spec: string } };
-      scriptloader: {
-        loadSubScript: (url: string, obj?: Record<string, unknown>) => void;
-      };
-    };
-    Zotero: { File: { pathToFile: (path: string) => unknown } };
-  };
-
-  const tempScriptPath = joinPath(
-    resolveRuntimeTemporaryDirectory(),
-    `zotero-skills-package-hook-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}.js`,
-  );
-  await writeRuntimeTextFileStrict(tempScriptPath, bundled.scriptText);
   const scope = createHostHookScope();
   try {
-    const file = runtime.Zotero.File.pathToFile(tempScriptPath);
-    const scriptUri = runtime.Services.io.newFileURI(file).spec;
-    runtime.Services.scriptloader.loadSubScript(scriptUri, scope);
-    const loaded = scope.__zoteroSkillsHookExports;
-    if (!loaded || typeof loaded !== "object") {
-      throw new Error("No hook exports loaded from bundled package script");
-    }
+    const loaded = await loadTemporaryHookScript(bundled.scriptText, scope);
     emitWorkflowPackageDiagnostic({
       level: "debug",
       scope: "system",
@@ -320,7 +295,7 @@ async function importPrecompiledPackageHooksModule(
         ...summarizeHostHookScope(scope),
       },
     });
-    return loaded as Record<string, unknown>;
+    return loaded;
   } catch (error) {
     emitWorkflowPackageDiagnostic({
       level: "error",
@@ -342,8 +317,6 @@ async function importPrecompiledPackageHooksModule(
       error,
     });
     throw error;
-  } finally {
-    await removeRuntimePath(tempScriptPath);
   }
 }
 

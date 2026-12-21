@@ -86,18 +86,19 @@ Die Konflikterkennung basiert auf Entity-Hash-Vergleichen. Ein Konflikt wird aus
 - Review-Element-Divergenz
 - Referenz-Bindungs-/Umleitungsziel-Divergenz
 
-**Lösungsaktionen:**
+Öffnen Sie auf der Workbench-Startseite die Konfliktlösung und prüfen Sie den betroffenen Eintrag.
 
 | Aktion | Beschreibung |
 |--------|-------------|
-| `keep_local` | Lokalen Zustand behalten, Konflikt-Gate schließen, nächsten Export in die Warteschlange stellen |
-| `clear_after_manual_edit` | Nach manueller Zusammenführung erneut validieren; den Konfliktmarker bei Beilegung löschen |
-
-Das Sync-Panel auf der Workbench-Home-Seite zeigt Konfliktdetails und Aktions-Schaltflächen.
+| **Lokal behalten** | Behält die lokale Version und reiht den nächsten Export ein. |
+| **Erneut prüfen** | Prüft nach der manuellen Bearbeitung durch einen neuen Synchronisierungslauf, ob der Konflikt behoben ist. |
+| **Remote-Kopie speichern** | Die Schaltfläche kann aktiv erscheinen. Der aktuelle Dienst lehnt die Anfrage ab. Es entsteht keine Kopie und der Konflikt bleibt offen. |
+| **Remote verwenden** | Derzeit nicht verfügbar. Die entfernte Version wird nicht importiert. |
+| **Benötigt Aufmerksamkeit** | Derzeit nicht verfügbar. Der Eintrag wird nicht zur späteren Prüfung markiert. |
 
 ## Sicherheit
 
-- **Anmeldedatenverschlüsselung**: AES-256-GCM, keyed zum Host-Bridge-Master-Token (PBKDF2-SHA256, 100.000 Iterationen)
+- Das WebDAV-Passwort oder App-Token wird lokal mit AES-256-GCM verschlüsselt. Speichern Sie die Zugangsdaten auf jedem Gerät, das synchronisiert werden soll.
 - **Klartext wird niemals zurückgegeben**: Anmeldedaten sind nach dem Speichern nicht lesbar
 - **URL-Bereinigung**: Anmeldedaten werden aus der Protokollausgabe entfernt
 - **HTTP Basic Auth**: Standard-Basic-Authentifizierung über HTTPS

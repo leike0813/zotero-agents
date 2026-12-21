@@ -166,6 +166,7 @@ export type DashboardSynthesisSidecarSelection = {
   copiedLabel: string;
   copyFailedLabel: string;
   copyToastMessage: string;
+  factsLabel?: string;
   detail: DashboardSynthesisSidecarDetailView | null;
 };
 
@@ -689,6 +690,7 @@ export type SynthesisSidecarTraceDetailProps = {
   copiedLabel: string;
   copyFailedLabel: string;
   copyToastMessage: string;
+  factsLabel?: string;
   onCopyText: SynthesisSidecarCopyHandler;
 };
 
@@ -696,9 +698,6 @@ export function SynthesisSidecarTraceDetail(
   props: SynthesisSidecarTraceDetailProps,
 ) {
   const { detail } = props;
-  // The copy label swap is imperative (legacy textContent updates); the
-  // revert timer is cleaned up on unmount — the detail panel remounts
-  // wholesale on trace change, which also cancels pending reverts.
   const revertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -709,21 +708,24 @@ export function SynthesisSidecarTraceDetail(
     [],
   );
   return (
-    <section
-      class="panel synthesis-sidecar-detail"
+    <aside
+      class="synthesis-sidecar-detail"
       data-trace-id={detail ? detail.traceId : ""}
       data-trace-signature={detail ? detail.signature : ""}
+      aria-label={props.detailTitle}
     >
-      <div class="synthesis-sidecar-detail-header">
-        <div>
-          <h3 class="panel-title">{props.detailTitle}</h3>
-          <div class="muted mono">
+      <div class="dash-pane-head is-surface">
+        <div style={{ minWidth: 0, flex: "1 1 0" }}>
+          <div style={{ fontSize: "13px", fontWeight: 600 }}>
+            {props.detailTitle}
+          </div>
+          <div class="cell-sub mono">
             {detail ? detail.subtitle : props.detailEmptySubtitle}
           </div>
         </div>
         {detail ? (
           <button
-            class="btn"
+            class="btn xs"
             type="button"
             onClick={(event) => {
               const button = event.currentTarget as HTMLButtonElement;
@@ -758,27 +760,73 @@ export function SynthesisSidecarTraceDetail(
           </button>
         ) : null}
       </div>
-      {detail ? (
-        <table class="synthesis-sidecar-span-table">
-          <tbody>
-            {detail.spanRows.map((span) => (
-              <tr key={span.spanId} data-span-id={span.spanId}>
-                <td class="mono" style={{ paddingLeft: span.phasePaddingLeft }}>
-                  {span.phase}
-                </td>
-                <td class="mono">{span.boundary}</td>
-                <td class="mono">{span.attemptText}</td>
-                <td class="mono">
-                  <span class={span.outcomeBadgeClass}>{span.outcome}</span>
-                </td>
-                <td class="mono">{span.code}</td>
-                <td class="mono">{span.factsText}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-    </section>
+      <div class="synthesis-sidecar-detail-body">
+        {detail ? (
+          <div class="span-tree-list synthesis-sidecar-span-table">
+            {detail.spanRows.map((span) => {
+              const hasFacts = Boolean(
+                span.factsText && span.factsText !== "-",
+              );
+              const indentPx = Math.max(
+                0,
+                parseInt(String(span.phasePaddingLeft || "0"), 10) || 0,
+              );
+              return (
+                <div
+                  key={span.spanId}
+                  class="span-item"
+                  data-span-id={span.spanId}
+                >
+                  <div class="span-item-btn">
+                    <div
+                      class="span-phase-cell"
+                      style={{
+                        minWidth: 0,
+                        paddingLeft: span.phasePaddingLeft || `${indentPx}px`,
+                      }}
+                    >
+                      <div class="span-phase-line">
+                        {indentPx > 0 ? (
+                          <span class="span-indent" aria-hidden="true">
+                            └
+                          </span>
+                        ) : null}
+                        <span
+                          class="mono cell-primary"
+                          style={{ fontSize: "12px" }}
+                        >
+                          {span.phase}
+                        </span>
+                      </div>
+                      <div class="span-meta-row">
+                        <span>{span.boundary}</span>
+                        <span>{span.attemptText}</span>
+                        <span>{span.code}</span>
+                      </div>
+                    </div>
+                    <span class={span.outcomeBadgeClass}>{span.outcome}</span>
+                  </div>
+                  {hasFacts ? (
+                    <details class="synthesis-sidecar-facts-details">
+                      <summary class="synthesis-sidecar-facts-summary">
+                        {props.factsLabel || "Facts"}
+                      </summary>
+                      <div class="span-facts-box">
+                        <pre class="synthesis-sidecar-facts-pre mono">
+                          {span.factsText}
+                        </pre>
+                      </div>
+                    </details>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div class="empty">{props.detailEmptySubtitle}</div>
+        )}
+      </div>
+    </aside>
   );
 }
 
@@ -811,50 +859,82 @@ function SynthesisSidecarFilterInput(props: {
     [],
   );
   return (
-    <label class="synthesis-sidecar-filter synthesis-sidecar-filter-grow">
-      <span class="card-label">{props.filterLabel}</span>
-      <input
-        class="workflow-settings-field-control mono"
-        value={draft}
-        placeholder={props.filterPlaceholder}
-        onInput={(event) => {
-          const value = (event.target as HTMLInputElement).value;
-          setDraft(value);
-          lastSentRef.current = value;
-          window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            props.onAction("synthesis-sidecar-set-trace-filter", {
-              filter: value,
-            });
-          }, 150);
-        }}
-      />
-    </label>
+    <input
+      type="search"
+      class="dash-input dash-input-sm mono"
+      style={{ width: "220px" }}
+      aria-label={props.filterLabel}
+      value={draft}
+      placeholder={props.filterPlaceholder}
+      onInput={(event) => {
+        const value = (event.target as HTMLInputElement).value;
+        setDraft(value);
+        lastSentRef.current = value;
+        window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => {
+          props.onAction("synthesis-sidecar-set-trace-filter", {
+            filter: value,
+          });
+        }, 150);
+      }}
+    />
   );
 }
 
-// Supervisor status notice: a prominent banner while the lifecycle is not
-// "ready" (lifecycle + recoveryState + reasonCode when present). The ready
-// state is rendered by the panel model as a plain summary card instead.
 function SynthesisSidecarStatusNotice(props: {
   selection: DashboardSynthesisSidecarSelection;
 }) {
   const { selection } = props;
   const status = selection.status;
-  if (!status || status.lifecycle === "ready") {
+  if (!status) {
     return null;
   }
+  const isDegraded = status.lifecycle !== "ready";
   return (
-    <div class="synthesis-sidecar-status-banner" role="alert">
-      <span class="synthesis-sidecar-status-banner-label">
-        {selection.statusLabel}
-      </span>
-      <span class={selection.statusBadgeClass}>{status.lifecycle}</span>
-      {status.recoveryState && status.recoveryState !== "none" ? (
-        <span class="synthesis-sidecar-status-banner-item">{`${selection.statusRecoveryLabel}: ${status.recoveryState}`}</span>
-      ) : null}
-      {status.reasonCode ? (
-        <span class="synthesis-sidecar-status-banner-item">{`${selection.statusReasonLabel}: ${status.reasonCode}`}</span>
+    <div
+      class={`sidecar-telemetry-strip${isDegraded ? " is-degraded synthesis-sidecar-status-banner" : ""}`}
+      role={isDegraded ? "alert" : undefined}
+    >
+      <div class="dash-toolbar-group" style={{ gap: "14px" }}>
+        <span class="synthesis-sidecar-status-banner-label">
+          {selection.statusLabel}
+        </span>
+        <span
+          class={
+            selection.statusBadgeClass ||
+            (isDegraded ? "status is-warning" : "status ready is-success")
+          }
+        >
+          {status.lifecycle}
+        </span>
+        {status.serviceVersion ? (
+          <span>
+            <strong class="mono">{status.serviceVersion}</strong>
+          </span>
+        ) : null}
+        {status.bundleId ? (
+          <span>
+            <strong class="mono">{status.bundleId}</strong>
+          </span>
+        ) : null}
+        {status.recoveryState && status.recoveryState !== "none" ? (
+          <span class="synthesis-sidecar-status-banner-item">
+            {`${selection.statusRecoveryLabel}: ${status.recoveryState}`}
+          </span>
+        ) : null}
+        {status.reasonCode ? (
+          <span
+            class="synthesis-sidecar-status-banner-item"
+            style={{ color: "var(--danger)" }}
+          >
+            {`${selection.statusReasonLabel}: ${status.reasonCode}`}
+          </span>
+        ) : null}
+      </div>
+      {status.healthObservedAt ? (
+        <span class="mono" style={{ color: "var(--muted)" }}>
+          {status.healthObservedAt}
+        </span>
       ) : null}
     </div>
   );
@@ -863,15 +943,44 @@ function SynthesisSidecarStatusNotice(props: {
 export const SynthesisSidecarRegion = memo(
   function SynthesisSidecarRegion(props: SynthesisSidecarRegionProps) {
     const { selection, onAction, onCopyText } = props;
+    const status = selection.status;
+    const isDegraded = Boolean(status && status.lifecycle !== "ready");
+    const header = (
+      <header class="dash-view-header">
+        <div class="dash-view-title-group">
+          <h2 class="page-title">{selection.pageTitle}</h2>
+          <span class="debug-pill">DEBUG</span>
+          {status ? (
+            <span
+              class={
+                selection.statusBadgeClass ||
+                (isDegraded ? "status is-warning" : "status ready is-success")
+              }
+            >
+              <span
+                class={`status-dot ${isDegraded ? "warn" : "online"}`}
+                aria-hidden="true"
+              />
+              {status.lifecycle}
+            </span>
+          ) : null}
+        </div>
+      </header>
+    );
+
     if (selection.kind === "empty") {
       return (
         <div
           class="dashboard-synthesis-sidecar"
           data-region-content="dashboard-synthesis-sidecar"
         >
-          <h2 class="page-title">{selection.pageTitle}</h2>
+          {header}
           <SynthesisSidecarStatusNotice selection={selection} />
-          <div class="empty-state">{selection.emptyText}</div>
+          <div class="zs-scroll-region dash-panel-scroll">
+            <div class="empty empty-state dash-empty-state">
+              {selection.emptyText}
+            </div>
+          </div>
         </div>
       );
     }
@@ -890,23 +999,41 @@ export const SynthesisSidecarRegion = memo(
         .filter((optionValue) => active.has(optionValue));
       onAction("synthesis-sidecar-set-outcome-filter", { outcomes });
     };
+    const outcomePillClass = (value: string) =>
+      value === "started"
+        ? "lvl-info"
+        : value === "failed"
+          ? "lvl-error"
+          : "lvl-debug";
+
     return (
       <div
         class="dashboard-synthesis-sidecar"
         data-region-content="dashboard-synthesis-sidecar"
       >
-        <h2 class="page-title">{selection.pageTitle}</h2>
+        {header}
         <SynthesisSidecarStatusNotice selection={selection} />
-        <section class="synthesis-sidecar-summary">
-          {selection.summaryCards.map((card) => (
-            <div class="card" key={card.label}>
-              <div class="card-label">{card.label}</div>
-              <div class="card-value mono">{card.value}</div>
-            </div>
-          ))}
-        </section>
-        <div class="toolbar logs-toolbar synthesis-sidecar-toolbar">
-          <div class="logs-filter-wrap synthesis-sidecar-toolbar-filters">
+        <div class="sidecar-kpi-wrap">
+          <section class="synthesis-sidecar-summary dash-kpi-strip cols-4">
+            {selection.summaryCards.map((card, index) => (
+              <div
+                class={`card dash-kpi-cell${
+                  index === 2
+                    ? " tone-running"
+                    : index === 3 && Number(card.value) > 0
+                      ? " tone-failed"
+                      : ""
+                }`}
+                key={card.label}
+              >
+                <span class="card-label dash-kpi-label">{card.label}</span>
+                <span class="card-value dash-kpi-value mono">{card.value}</span>
+              </div>
+            ))}
+          </section>
+        </div>
+        <div class="logs-toolbar synthesis-sidecar-toolbar">
+          <div class="dash-toolbar-group">
             <SynthesisSidecarFilterInput
               filterLabel={selection.filterLabel}
               filterValue={selection.filterValue}
@@ -914,38 +1041,22 @@ export const SynthesisSidecarRegion = memo(
               onAction={onAction}
             />
             <div class="logs-filter-levels synthesis-sidecar-outcome-filter">
-              <span class="logs-filter-label">
-                {selection.filterOutcomeLabel}
-              </span>
-              {selection.outcomeOptions.map((option) => (
-                <label key={option.value} class="logs-filter-checkbox-label">
-                  <input
-                    type="checkbox"
-                    value={option.value}
-                    checked={
-                      selection.activeOutcomes.indexOf(option.value) !== -1
-                    }
-                    onChange={(event) =>
-                      toggleOutcome(option.value, event.currentTarget.checked)
-                    }
-                  />
-                  <span class="logs-filter-text">{option.label}</span>
-                </label>
-              ))}
-            </div>
-            <div class="logs-filter-levels synthesis-sidecar-view-filter">
-              <label class="logs-filter-checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={selection.showAllTraces}
-                  onChange={(event) =>
-                    onAction("synthesis-sidecar-set-show-all", {
-                      showAll: event.currentTarget.checked,
-                    })
-                  }
-                />
-                <span class="logs-filter-text">{selection.showAllLabel}</span>
-              </label>
+              {selection.outcomeOptions.map((option) => {
+                const active =
+                  selection.activeOutcomes.indexOf(option.value) !== -1;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    class={`dash-filter-pill ${outcomePillClass(option.value)}`}
+                    data-outcome-filter={option.value}
+                    aria-pressed={active ? "true" : "false"}
+                    onClick={() => toggleOutcome(option.value, !active)}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
             </div>
             {selection.operationOptions.length > 0 ? (
               <div class="logs-filter-dropdown-wrap">
@@ -967,12 +1078,29 @@ export const SynthesisSidecarRegion = memo(
                 />
               </div>
             ) : null}
+            <label class="dash-switch synthesis-sidecar-view-filter">
+              <input
+                type="checkbox"
+                checked={selection.showAllTraces}
+                onChange={(event) =>
+                  onAction("synthesis-sidecar-set-show-all", {
+                    showAll: event.currentTarget.checked,
+                  })
+                }
+              />
+              <span class="dash-switch-track" aria-hidden="true" />
+              <span>{selection.showAllLabel}</span>
+            </label>
           </div>
-          <div class="logs-budget-status synthesis-sidecar-result-count">
+          <span class="dash-view-sub mono synthesis-sidecar-result-count">
             {selection.resultCountText}
-          </div>
+          </span>
         </div>
-        <div class="synthesis-sidecar-layout">
+        <div
+          class={`synthesis-sidecar-layout sidecar-workspace${
+            selection.detail ? " has-detail" : ""
+          }`}
+        >
           <SynthesisSidecarTraceTableIsland
             columns={selection.columns}
             rows={selection.rows}
@@ -980,17 +1108,20 @@ export const SynthesisSidecarRegion = memo(
               onAction("synthesis-sidecar-select-trace", { traceId })
             }
           />
-          <SynthesisSidecarTraceDetail
-            key={detailKey}
-            detail={selection.detail}
-            detailTitle={selection.detailTitle}
-            detailEmptySubtitle={selection.detailEmptySubtitle}
-            copyLabel={selection.copyLabel}
-            copiedLabel={selection.copiedLabel}
-            copyFailedLabel={selection.copyFailedLabel}
-            copyToastMessage={selection.copyToastMessage}
-            onCopyText={onCopyText}
-          />
+          {selection.detail ? (
+            <SynthesisSidecarTraceDetail
+              key={detailKey}
+              detail={selection.detail}
+              detailTitle={selection.detailTitle}
+              detailEmptySubtitle={selection.detailEmptySubtitle}
+              copyLabel={selection.copyLabel}
+              copiedLabel={selection.copiedLabel}
+              copyFailedLabel={selection.copyFailedLabel}
+              copyToastMessage={selection.copyToastMessage}
+              factsLabel={selection.factsLabel}
+              onCopyText={onCopyText}
+            />
+          ) : null}
         </div>
       </div>
     );

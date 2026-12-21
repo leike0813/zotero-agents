@@ -1,0 +1,52 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  color: CanvasText;
+  background: Canvas;
+}
+
+#zs-release-announcement-root {
+  box-sizing: border-box;
+  height: 100vh;
+  overflow: auto;
+  padding: clamp(16px, 5vw, 32px);
+  overflow-wrap: anywhere;
+  font: menu;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+#zs-release-announcement-root h1 {
+  margin: 0 0 1rem;
+  font-size: 1.5em;
+  line-height: 1.2;
+}
+
+#zs-release-announcement-root ul {
+  padding-inline-start: 1.4em;
+}
+
+#zs-release-announcement-root li + li {
+  margin-block-start: 0.55em;
+}
+
+#zs-release-announcement-root section {
+  border-inline-start: 3px solid AccentColor;
+  padding-inline-start: 1em;
+}
+
+#zs-release-announcement-root footer {
+  margin-top: 1.5em;
+  border-block-start: 1px solid GrayText;
+}
+
+#zs-release-announcement-root .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6em;
+  margin-top: 1em;
+}

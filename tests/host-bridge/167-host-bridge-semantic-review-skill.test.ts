@@ -10,6 +10,8 @@ function projectPath(...parts: string[]) {
 describe("Host Bridge semantic surface review skill", function () {
   it("classifies Host Bridge spec-layer changes as requiring semantic review", function () {
     const context = classifyChangedFiles([
+      "src/workflows/manifestContract.ts",
+      "scripts/host-bridge/host-bridge-workflow-catalog.ts",
       "src/modules/hostBridgeCapabilityRegistry.ts",
       "src/modules/workflowExecution/sequenceRuntime.ts",
       "rust/zotero-bridge/src/commands.rs",
@@ -30,6 +32,8 @@ describe("Host Bridge semantic surface review skill", function () {
     assert.equal(context.schema, "host-bridge.semantic-review-context.v1");
     assert.isTrue(context.reviewRequired);
     assert.sameMembers(context.specLayerChanges, [
+      "src/workflows/manifestContract.ts",
+      "scripts/host-bridge/host-bridge-workflow-catalog.ts",
       "rust/zotero-bridge/src/commands.rs",
       "rust/zotero-bridge/src/surface.rs",
       "openspec/specs/host-bridge-cli-interface/spec.md",

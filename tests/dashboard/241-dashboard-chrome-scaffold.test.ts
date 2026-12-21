@@ -488,4 +488,166 @@ describe("dashboard chrome scaffold (src/dashboard)", function () {
     assert.equal(settled.selectedTabKey, "home");
     assert.ok(settled.home);
   });
+
+  it("toggles sidebar collapse locally, groups backends by type with search, and isolates debug tabs", async function () {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const snapshot = makeSnapshot({
+      tabs: [
+        { key: "home", label: "Home", group: "system" },
+        { key: "runtime-logs", label: "Logs", group: "system" },
+        {
+          key: "synthesis-sidecar",
+          label: "Synthesis Sidecar",
+          group: "system",
+        },
+        {
+          key: "acp-trace-replay",
+          label: "ACP Trace & Replay",
+          group: "system",
+        },
+        {
+          key: "backend:acp-1",
+          label: "OpenCode ACP",
+          group: "backend",
+          backendType: "acp",
+        },
+        {
+          key: "backend:sr-1",
+          label: "Central Runner",
+          group: "backend",
+          backendType: "skillrunner",
+        },
+        {
+          key: "backend:http-1",
+          label: "MinerU Official",
+          group: "backend",
+          backendType: "generic",
+        },
+      ],
+    });
+    const { root, actions } = renderPanelIntoRoot(
+      projectDashboardPanel(snapshot, idleUi()),
+    );
+    const tabbar = root.querySelector('[data-role="dashboard-tabbar"]')!;
+    const brandIcon = tabbar.querySelector<HTMLImageElement>(
+      ".zs-sidebar-header .zs-sidebar-brand-icon",
+    );
+    assert.ok(brandIcon, "sidebar renders the plugin brand icon");
+    assert.equal(brandIcon!.getAttribute("src"), "../icons/favicon.png");
+    assert.equal(
+      tabbar.querySelector(".zs-sidebar-header .zs-sidebar-brand-title")
+        ?.textContent,
+      snapshot.title,
+    );
+    assert.equal(
+      tabbar.querySelectorAll('[data-tab-group="system"] .tab-btn').length,
+      2,
+    );
+    assert.equal(
+      tabbar.querySelectorAll('[data-tab-group="debug"] .tab-btn').length,
+      2,
+    );
+    assert.ok(tabbar.querySelector('[data-backend-group="acp"]'));
+    assert.ok(tabbar.querySelector('[data-backend-group="skillrunner"]'));
+    assert.ok(tabbar.querySelector('[data-backend-group="generic"]'));
+
+    // Local backend search filters without host actions.
+    const search = tabbar.querySelector<HTMLInputElement>(
+      '[data-role="sidebar-backend-search"]',
+    )!;
+    search.value = "MinerU";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    assert.equal(
+      tabbar.querySelectorAll('[data-tab-group="backend"] .tab-btn').length,
+      1,
+    );
+
+    // Collapsing debug section hides debug tabs locally.
+    const debugToggle = tabbar.querySelector<HTMLButtonElement>(
+      '[data-role="sidebar-debug-toggle"]',
+    )!;
+    debugToggle.click();
+    await flush();
+    assert.equal(
+      tabbar.querySelectorAll('[data-tab-group="debug"] .tab-btn').length,
+      0,
+    );
+
+    // Sidebar collapse toggles class on root without emitting host actions.
+    const collapseBtn = tabbar.querySelector<HTMLButtonElement>(
+      '[data-role="sidebar-collapse-toggle"]',
+    )!;
+    collapseBtn.click();
+    await flush();
+    assert.isTrue(root.classList.contains("is-sidebar-collapsed"));
+    collapseBtn.click();
+    await flush();
+    assert.isFalse(root.classList.contains("is-sidebar-collapsed"));
+    assert.equal(actions.length, 0);
+  });
+
+  it("filters Home running tasks locally by keyword and summary card without emitting host actions", async function () {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const baseRow = makeSnapshot().runningRows[0];
+    const snapshot = makeSnapshot({
+      runningRows: [
+        baseRow,
+        {
+          ...baseRow,
+          id: "task-2",
+          taskName: "Index Citations",
+          workflowLabel: "Literature Analysis",
+          backendLabel: "Central Runner",
+          state: "waiting_user",
+          stateLabel: "Waiting",
+        },
+      ],
+    });
+    const { root, actions } = renderPanelIntoRoot(
+      projectDashboardPanel(snapshot, idleUi()),
+    );
+    const search = root.querySelector<HTMLInputElement>(
+      '[data-role="home-running-search"]',
+    )!;
+    assert.equal(
+      root.querySelectorAll(".home-running-table-wrap tbody tr").length,
+      2,
+    );
+    search.value = "Citations";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    assert.equal(
+      root.querySelectorAll(".home-running-table-wrap tbody tr").length,
+      1,
+    );
+
+    // Clicking Failed card filters locally while preserving host KPI values.
+    const failedCard = root.querySelector<HTMLButtonElement>(
+      '[data-summary-card="failed"]',
+    )!;
+    failedCard.click();
+    await flush();
+    assert.equal(
+      root.querySelectorAll(".home-running-table-wrap tbody tr").length,
+      0,
+    );
+    assert.equal(
+      root.querySelector('[data-summary-card="total"] .card-value')
+        ?.textContent,
+      "9",
+    );
+
+    // Reset restores all running rows locally.
+    const resetBtn = root.querySelector<HTMLButtonElement>(
+      '[data-role="home-running-filter-reset"]',
+    )!;
+    resetBtn.click();
+    await flush();
+    assert.equal(
+      root.querySelectorAll(".home-running-table-wrap tbody tr").length,
+      2,
+    );
+    assert.equal(actions.length, 0);
+  });
 });

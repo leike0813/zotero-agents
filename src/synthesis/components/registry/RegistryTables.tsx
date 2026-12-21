@@ -496,7 +496,7 @@ export function RegistryIndexTable(props: {
   if (!rows.length && !pageLoading) {
     return (
       <div
-        class="table-wrap registry-table-wrap"
+        class="table-wrap registry-table-wrap syn-table-frame"
         data-synthesis-scroll-key="registry.table"
       >
         <RegistryEmptyState
@@ -518,13 +518,13 @@ export function RegistryIndexTable(props: {
   }
   return (
     <div
-      class="table-wrap registry-table-wrap"
+      class="table-wrap registry-table-wrap syn-table-frame"
       data-synthesis-scroll-key="registry.table"
       ref={windowed.scrollRef}
       onScroll={(event) => windowed.onScroll(event)}
       onFocusIn={(event) => windowed.onFocusIn(event)}
     >
-      <table class="registry-table">
+      <table class="registry-table syn-table">
         <RegistryColgroup
           columns={[
             "title",
@@ -657,7 +657,7 @@ export function RegistryReferencedOnlyTable(props: {
   if (!entries.length && !pageLoading) {
     return (
       <div
-        class="table-wrap registry-table-wrap"
+        class="table-wrap registry-table-wrap syn-table-frame"
         data-synthesis-scroll-key="registry.table"
       >
         <RegistryEmptyState
@@ -679,13 +679,13 @@ export function RegistryReferencedOnlyTable(props: {
   }
   return (
     <div
-      class="table-wrap registry-table-wrap"
+      class="table-wrap registry-table-wrap syn-table-frame"
       data-synthesis-scroll-key="registry.table"
       ref={windowed.scrollRef}
       onScroll={(event) => windowed.onScroll(event)}
       onFocusIn={(event) => windowed.onFocusIn(event)}
     >
-      <table class="registry-table">
+      <table class="registry-table syn-table">
         <RegistryColgroup
           columns={[
             "reference",

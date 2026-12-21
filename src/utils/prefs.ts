@@ -3,6 +3,10 @@ import { config } from "../../package.json";
 type BasePluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
 type PluginPrefsMap = BasePluginPrefsMap & {
   backendsConfigJson: string;
+  piProviderConfigurationJson: string;
+  piCredentialEncryptedJson: string;
+  piMcpSourceRegistryJson: string;
+  piWebSourcesJson: string;
   workflowSettingsJson: string;
   taskDashboardHistoryJson: string;
   runtimeLogsJson: string;
@@ -17,6 +21,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   skillRunnerLocalRuntimeStateJson: string;
   tagVocabularyStagedJson: string;
   literatureMigrationOnboardingMarkerJson: string;
+  seenReleaseAnnouncementsJson: string;
   collectSkillRunFeedbackEnabled: boolean;
   markdownReaderEnabled: boolean;
   assistantExecutionDisplayMode: string;

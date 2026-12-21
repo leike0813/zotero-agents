@@ -1,112 +1,113 @@
-# Manuscript Literature Framing
+# Cómo situar un manuscrito en la literatura
 
-## Purpose
+## Objetivo
 
-Assist in writing the Introduction and Related Work sections of an academic paper. Through interactive dialogue, clarify the paper's positioning, collect relevant literature, analyze writing frameworks, and generate LaTeX drafts.
+Este flujo ayuda a redactar la introducción y la sección de trabajos relacionados de un artículo académico. A través del diálogo, se precisa cómo encaja el artículo en su campo, se reúne la bibliografía pertinente, se analizan posibles enfoques de redacción y se generan borradores en LaTeX.
 
-## Use Cases
+## Cuándo utilizarlo
 
-- Drafting a paper and needing to organize the literature framework
-- Determining the paper's positioning and innovations
-- Generating LaTeX drafts for Introduction and Related Work sections
+- Al preparar un artículo, para organizar la bibliografía que servirá de base a la redacción.
+- Para precisar el lugar que ocupa el artículo en su campo y qué aporta de nuevo.
+- Para generar borradores en LaTeX de la introducción y los trabajos relacionados.
 
-## Input Constraints
+## Requisitos de entrada
 
-| Constraint Type | Description |
+| Requisito | Descripción |
 |---------|------|
-| Input Unit | workflow (no items need to be selected) |
-| Trigger Method | Run directly from Dashboard |
+| Unidad de entrada | `workflow` (puede ejecutarse sin seleccionar elementos) |
+| Inicio | Directamente desde el panel de control |
 
-## Execution Flow
+## Etapas de ejecución
 
-This workflow runs interactively, proceeding through the following stages:
+El flujo es interactivo y se desarrolla en cinco etapas.
 
 ```
-1. Paper Information Confirmation
-   └── Confirm paper title and research scope
-       └── Clarify target journal/venue and writing style
+1. Confirmar los datos del artículo
+   └── Confirmar el título y el alcance de la investigación
+       └── Precisar la revista o el foro de destino y el estilo de redacción
 
-2. Material Collection
-   └── Retrieve relevant literature from the Zotero library
-       └── Obtain literature metadata and citation information
+2. Recopilar material
+   └── Buscar publicaciones pertinentes en la biblioteca de Zotero
+       └── Obtener sus metadatos y los datos de las citas
 
-3. Multi-perspective Framework Analysis
-   └── Analyze the paper's positioning in the field
-       └── Identify available writing angles and narrative threads
+3. Analizar posibles enfoques
+   └── Examinar cómo encaja el artículo en su campo
+       └── Identificar enfoques de redacción e hilos narrativos
 
-4. Writing Plan
-   └── Generate Introduction structure plan
-       └── Generate Related Work organization plan
+4. Planificar la redacción
+   └── Proponer una estructura para la introducción
+       └── Organizar la sección de trabajos relacionados
 
-5. Draft Generation
-   └── Output Introduction LaTeX draft
-       └── Output Related Work LaTeX draft
-       └── Include citation mapping and evidence inventory
+5. Generar los borradores
+   └── Generar el borrador de la introducción en LaTeX
+       └── Generar el borrador de los trabajos relacionados en LaTeX
+       └── Incluir la correspondencia entre citas y un inventario de evidencias
 ```
 
-### Interaction Details
+### Interacción
 
-- Each stage requires user confirmation before proceeding
-- The user can adjust direction during the conversation
-- Progress can be monitored in the Dashboard
+- Cada etapa requiere tu confirmación antes de pasar a la siguiente.
+- Puedes cambiar de enfoque durante la conversación.
+- Puedes seguir el progreso desde el panel de control.
 
-## Estimated Duration
+## Duración estimada
 
-Depends on the number of conversation turns and the size of the literature library. The AI analysis stage takes approximately 5-10 minutes, plus user confirmation time for each stage.
+La duración depende del número de intercambios y del tamaño de la biblioteca. El análisis con IA tarda entre 5 y 10 minutos aproximadamente, a los que se suma el tiempo que dediques a confirmar cada etapa.
 
-## Outputs
+## Resultados
 
-After execution completes, artifacts can be written to Zotero (as notes) via the Apply Result hook or downloaded:
+Al finalizar, puedes guardar los resultados como notas en Zotero mediante el hook Apply Result o descargarlos.
 
-| Artifact | Format | Description |
+| Archivo | Formato | Contenido |
 |------|------|------|
-| `introduction.tex` | LaTeX | Introduction draft |
-| `related-work.tex` | LaTeX | Related Work draft |
-| `framing-analysis.json` | JSON | Multi-perspective framework analysis |
-| `writing-plan.json` | JSON | Writing plan |
-| `evidence-inventory.json` | JSON | Evidence/citation inventory |
-| `citation-map.json` | JSON | Citation mapping relationships |
-| `intent-brief.json` | JSON | Paper positioning summary |
+| `introduction.tex` | LaTeX | Borrador de la introducción |
+| `related-work.tex` | LaTeX | Borrador de la sección de trabajos relacionados |
+| `framing-analysis.json` | JSON | Análisis del planteamiento del artículo desde varias perspectivas |
+| `writing-plan.json` | JSON | Plan de redacción |
+| `evidence-inventory.json` | JSON | Inventario de evidencias y citas |
+| `citation-map.json` | JSON | Correspondencias entre citas |
+| `intent-brief.json` | JSON | Resumen del lugar que ocupa el artículo en su campo |
 
-:::tip Accessing Artifacts
-Generated LaTeX drafts and other artifacts can be found in the **Dashboard's artifact area**. You can directly place the artifacts into your LaTeX manuscript or export them for further processing.
+:::tip Dónde encontrar los archivos
+Los borradores en LaTeX y los demás archivos se encuentran en la **sección de archivos generados del panel de control**. Puedes incorporarlos directamente a tu manuscrito en LaTeX o exportarlos para seguir trabajando con ellos.
 :::
 
-## Parameters
+## Parámetros
 
-| Parameter | Type | Description | Default |
+| Parámetro | Tipo | Descripción | Valor predeterminado |
 |------|------|------|--------|
-| `paperTitle` | string | Paper title | — |
-| `language` | string | Output language | `auto` |
-| `targetVenue` | string | Target journal/venue (optional) | Empty |
-| `articleType` | string | Article type | `original research` |
-| `stylePreference` | string | Writing style preference (optional) | Empty |
+| `paperTitle` | string | Título del artículo | — |
+| `language` | string | Idioma de salida | `auto` |
+| `targetVenue` | string | Revista o foro de destino (opcional) | Vacío |
+| `articleType` | string | Tipo de artículo | `original research` |
+| `stylePreference` | string | Estilo de redacción preferido (opcional) | Vacío |
 
-### Writing Style Examples
+### Ejemplos de estilos de redacción
 
-- `concise`: Concise style
-- `IEEE-like`: IEEE style
-- `Nature-like`: Nature style
-- `Chinese draft`: Chinese draft
+- `concise`: redacción concisa.
+- `IEEE-like`: estilo de las publicaciones del IEEE.
+- `Nature-like`: estilo de la revista *Nature*.
+- `Chinese draft`: borrador en chino.
 
-## Dependencies
+## Dependencias
 
-- **Backend**: ACP backend
-- **Zotero Library**: Requires related paper items in the library
+- **Backend**: un backend ACP.
+- **Biblioteca de Zotero**: debe contener artículos relacionados con el manuscrito.
 
-:::tip Recommended Workflow
-For best results, it is recommended to complete the following preparation before running this workflow:
-1. Collect and ingest a sufficient number of related papers
-2. Run [Literature Analysis](#doc/workflows%2Fliterature-analysis) + [Tag Regulator](#doc/workflows%2Ftag-regulator) on all papers
-3. Run Advance Matching in the Synthesis Workbench and handle approval items
-4. Create several related [Topic Syntheses](#doc/workflows%2Ftopic-synthesis)
+:::tip Preparación recomendada
+Para obtener mejores resultados, sigue estos pasos antes de ejecutar el flujo:
+
+1. Reúne suficientes artículos relacionados e incorpóralos a la biblioteca.
+2. Ejecuta el [análisis de literatura](#doc/workflows%2Fliterature-analysis) y el [regulador de etiquetas](#doc/workflows%2Ftag-regulator) en todos ellos.
+3. Ejecuta Advance Matching en el banco de trabajo de síntesis y revisa los elementos pendientes de aprobación.
+4. Crea varias [síntesis temáticas](#doc/workflows%2Ftopic-synthesis) relacionadas.
 :::
 
-## Model Recommendation
+## Modelo recomendado
 
-🟡 Models with **long context** are recommended. Writing Introduction and Related Work requires integrating digests, citation analysis, and Topic Synthesis results from a large number of papers, placing high demands on the context window.
+🟡 Se recomienda un modelo con una **ventana de contexto amplia**. Para redactar la introducción y los trabajos relacionados, el modelo debe integrar resúmenes de numerosos artículos, análisis de citas y resultados de síntesis temáticas.
 
-## Related Workflows
+## Flujos de trabajo relacionados
 
-- [Literature Analysis](#doc/workflows%2Fliterature-analysis) — Establish a structured knowledge foundation for papers
-- [Topic Synthesis](#doc/workflows%2Ftopic-synthesis) — Create topic syntheses first, then write the paper based on analysis results
+- [Análisis de literatura](#doc/workflows%2Fliterature-analysis) — Organiza el conocimiento extraído de los artículos.
+- [Síntesis temática](#doc/workflows%2Ftopic-synthesis) — Crea primero las síntesis temáticas y utiliza los resultados del análisis para redactar el artículo.

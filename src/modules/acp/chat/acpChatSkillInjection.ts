@@ -536,7 +536,9 @@ export async function materializeAcpChatInjectedSkills(args: {
     }
     try {
       if (!(await removeRuntimePath(targetDir))) {
-        throw new Error("owned stale workspace Skill directory was not removed");
+        throw new Error(
+          "owned stale workspace Skill directory was not removed",
+        );
       }
       nextTargets.delete(acpChatInjectedSkillTargetKey(target));
     } catch (error) {

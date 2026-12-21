@@ -71,6 +71,7 @@ function WorkspaceTaskAction(props: {
   const label = safeText(action.label) || "Archive";
   const icon = safeText(action.icon);
   const disabled = action.enabled === false;
+  const confirmMessage = safeText(action.confirm);
   return (
     <button
       type="button"
@@ -87,12 +88,22 @@ function WorkspaceTaskAction(props: {
         event.preventDefault();
         event.stopPropagation();
         if (disabled) return;
+        if (confirmMessage) {
+          // Fail closed: a destructive action that requires confirmation must
+          // not run when no confirmation channel is available.
+          if (typeof window.confirm !== "function") return;
+          if (!window.confirm(confirmMessage)) return;
+        }
         onAction(action.action, action.payload || {});
       }}
     >
       {icon === "archive" ? (
         <span class="zs-icon zs-icon-sm zs-icon-archive" />
       ) : icon === "cancel" ? (
+        <span class="zs-icon zs-icon-sm zs-icon-close" />
+      ) : icon === "restore" ? (
+        <span class="zs-icon zs-icon-sm zs-icon-refresh" />
+      ) : icon === "delete" ? (
         <span class="zs-icon zs-icon-sm zs-icon-close" />
       ) : null}
     </button>
@@ -458,14 +469,16 @@ export const ContextDrawerRegion = memo(
           </strong>
           <button
             type="button"
-            class="asst-button-compact"
+            class="asst-button-compact assistant-drawer-close-button"
+            aria-label={labelOf("actions.close", "Close")}
+            title={labelOf("actions.close", "Close")}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
               onAction("close-context-drawer", {});
             }}
           >
-            {labelOf("actions.close", "Close")}
+            <span class="zs-icon zs-icon-sm zs-icon-close" aria-hidden="true" />
           </button>
         </div>
         <div class="assistant-workspace-drawer-sections skillrunner-workspace-sections">

@@ -1,7 +1,7 @@
 import { getBaseName, joinPath } from "../../../utils/path";
 import { WORKFLOW_ARCHIVE_LIMITS } from "../../../workflows/archive";
 import {
-  readSizedRuntimeFile,
+  collectRuntimeFileSourceBytes,
   RUNTIME_FILE_TRANSFER_POLICY,
 } from "../../runtimeFileTransfer";
 import { workflowFilePrefix } from "./hostBridgeWorkflowFiles";
@@ -721,7 +721,7 @@ export async function buildHostBridgeWorkflowAgentRunHandoff(args: {
       continue;
     }
     inlineRemaining -= file.size;
-    const bytes = await readSizedRuntimeFile({
+    const bytes = await collectRuntimeFileSourceBytes({
       path: file.sourcePath,
       size: file.size,
     });

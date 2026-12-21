@@ -120,7 +120,7 @@ export async function revalidateSynthesisSidecarVerificationReceipt(args: {
   if (
     run.conclusion !== "success" ||
     typeof run.path !== "string" ||
-    !run.path.startsWith(`.github/workflows/${WORKFLOW}@`)
+    run.path.split("@", 1)[0] !== `.github/workflows/${WORKFLOW}`
   ) {
     throw new Error(
       "Verification run is not a successful trusted workflow run",

@@ -53,8 +53,8 @@ export function getCiGateStages(gate: CiGateName): CiGateStage[] {
               : {}),
           },
           {
-            id: "test-acp-bridge-rust",
-            script: "test:acp-ws-bridge:rust",
+            id: "test-stdio-bridge-rust",
+            script: "test:stdio-bridge:rust",
             ...(["full", "deep"].includes(gate)
               ? { args: ["--no-fail-fast"] }
               : {}),

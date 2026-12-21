@@ -86,6 +86,12 @@ describe("workflow result context", function () {
   it("preserves native Windows local paths for Zotero IOUtils reads", async function () {
     const runtime = globalThis as {
       IOUtils?: unknown;
+      Zotero: { isWin?: boolean; isMac?: boolean; isLinux?: boolean };
+    };
+    const previousZoteroPlatformFlags = {
+      isWin: runtime.Zotero.isWin,
+      isMac: runtime.Zotero.isMac,
+      isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
     const previousIsWin = Zotero.isWin;
@@ -102,6 +108,10 @@ describe("workflow result context", function () {
       },
     };
     try {
+      runtime.Zotero.isWin = true;
+      runtime.Zotero.isMac = false;
+      runtime.Zotero.isLinux = false;
+
       const context = await createWorkflowResultContext({
         runResult: {
           requestId: "request-native-path",
@@ -126,6 +136,9 @@ describe("workflow result context", function () {
       assert.equal(artifact.text, "# Native Path Digest\n");
       assert.equal(artifact.sourcePath, nativePath);
     } finally {
+      runtime.Zotero.isWin = previousZoteroPlatformFlags.isWin;
+      runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
+      runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       runtime.IOUtils = previousIOUtils;
       Object.assign(Zotero, { isWin: previousIsWin });
     }
@@ -134,7 +147,12 @@ describe("workflow result context", function () {
   it("normalizes Windows slash-form absolute paths to native paths for Zotero IOUtils reads", async function () {
     const runtime = globalThis as {
       IOUtils?: unknown;
-      Zotero?: { isWin?: boolean };
+      Zotero: { isWin?: boolean; isMac?: boolean; isLinux?: boolean };
+    };
+    const previousZoteroPlatformFlags = {
+      isWin: runtime.Zotero.isWin,
+      isMac: runtime.Zotero.isMac,
+      isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
     const previousIsWin = Zotero.isWin;
@@ -152,6 +170,10 @@ describe("workflow result context", function () {
       },
     };
     try {
+      runtime.Zotero.isWin = true;
+      runtime.Zotero.isMac = false;
+      runtime.Zotero.isLinux = false;
+
       const context = await createWorkflowResultContext({
         runResult: {
           requestId: "request-slash-path",
@@ -178,6 +200,9 @@ describe("workflow result context", function () {
       assert.equal(artifact.text, "# Slash Path Digest\n");
       assert.equal(artifact.sourcePath, nativePath);
     } finally {
+      runtime.Zotero.isWin = previousZoteroPlatformFlags.isWin;
+      runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
+      runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       runtime.IOUtils = previousIOUtils;
       Object.assign(Zotero, { isWin: previousIsWin });
     }

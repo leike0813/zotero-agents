@@ -212,13 +212,16 @@ function observeWorkflowRunTerminal(args: {
       return;
     }
     let settled = false;
+    let dispatchSettled = false;
     let removeSkillRunnerSubscription: () => void = () => {};
     let removeAcpSubscription: () => void = () => {};
     let removeSequenceSubscription: () => void = () => {};
+    let removeBuiltinPiSubscription: () => void = () => {};
     const cleanup = () => {
       removeSkillRunnerSubscription();
       removeAcpSubscription();
       removeSequenceSubscription();
+      removeBuiltinPiSubscription();
     };
     const settle = () => {
       if (settled) {
@@ -257,7 +260,11 @@ function observeWorkflowRunTerminal(args: {
       }
       if (
         !settled &&
-        observations.every((observation) => observation.kind !== "pending")
+        observations.every(
+          (observation) =>
+            observation.kind !== "pending" &&
+            (dispatchSettled || observation.kind !== "local-ready"),
+        )
       ) {
         settle();
       }
@@ -276,7 +283,35 @@ function observeWorkflowRunTerminal(args: {
         }
       },
     );
-    void args.idlePromise.then(check, check);
+    // Built-in Pi Skill Runs seal in the owner; the Workflow owns apply, so a
+    // seal must re-drive terminal resolution instead of orphaning the run.
+    if (
+      typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+      __PI_RUNTIME_ENABLED__
+    ) {
+      void import("../../modules/piSkillRun")
+        .then((module) => {
+          if (settled) {
+            return;
+          }
+          const subscribe = (
+            module as {
+              subscribePiSkillRunChanges?: (
+                listener: (change: unknown) => void,
+              ) => () => void;
+            }
+          ).subscribePiSkillRunChanges;
+          if (typeof subscribe === "function") {
+            removeBuiltinPiSubscription = subscribe(() => check());
+          }
+        })
+        .catch(() => undefined);
+    }
+    const dispatched = () => {
+      dispatchSettled = true;
+      check();
+    };
+    void args.idlePromise.then(dispatched, dispatched);
     check();
   });
 }
@@ -349,6 +384,18 @@ export function runWorkflowExecutionSeam(
   const dispatchWithAcquisition: typeof executeWithProvider = async (
     dispatch,
   ) => {
+    const declaration =
+      args.prepared.workflow.manifest.execution?.zoteroHostAccess;
+    if (
+      dispatch.backend.type === "builtin-pi" &&
+      declaration?.acquisition &&
+      declaration.required !== false
+    ) {
+      return resolved.executeWithProvider({
+        ...dispatch,
+        workflowAcquisition: true,
+      });
+    }
     if (
       dispatch.backend.type === ACP_BACKEND_TYPE &&
       [ACP_SKILL_RUN_REQUEST_KIND, "skillrunner.job.v1"].includes(
@@ -614,8 +661,23 @@ export function runWorkflowExecutionSeam(
         requestKind: args.prepared.executionContext.requestKind,
         request: job.request,
         backend: args.prepared.executionContext.backend,
-        providerOptions: args.prepared.executionContext.providerOptions,
-        orchestrationContext,
+        providerOptions: {
+          ...(args.prepared.executionContext.providerOptions || {}),
+          ...(args.prepared.executionContext.sourceWindow &&
+          args.prepared.executionContext.backend.type === "builtin-pi"
+            ? { originWindow: args.prepared.executionContext.sourceWindow }
+            : {}),
+        },
+        orchestrationContext: {
+          ...orchestrationContext,
+          ...(args.prepared.workflow.manifest.execution?.timeout_ms ===
+          undefined
+            ? {}
+            : {
+                executionBudgetMs:
+                  args.prepared.workflow.manifest.execution.timeout_ms,
+              }),
+        },
         onProgress: (event) => {
           runtime.reportProgress(event);
         },

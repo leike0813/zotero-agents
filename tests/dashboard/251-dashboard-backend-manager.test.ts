@@ -16,8 +16,14 @@ import {
   listAcpBackendPresets,
 } from "../../src/modules/acp/chat/acpBackendPresets";
 
+// The host owns the built-in Agent section label, so the page renders whatever
+// the active locale resolved. Asserting against this fixture value keeps the
+// test about that contract instead of pinning one locale's copy.
+const BUILTIN_AGENT_LABEL = "Built-in Agent";
+
 function makeLabels(): Record<string, string> {
   return {
+    piTitle: BUILTIN_AGENT_LABEL,
     addProfile: "Add { $provider } Profile",
     addAcpPreset: "Add ACP Preset",
     addGenericHttpPreset: "Add Generic HTTP Preset",
@@ -266,6 +272,65 @@ describe("dashboard backend-manager page (src/dashboard)", function () {
     restoreSidebarDomGlobals();
   });
 
+  it("offers only the settings launcher in the built-in Agent tab", function () {
+    const page = createPage();
+    initPage(page, {
+      builtinAgent: {
+        id: "builtin-pi",
+        type: "builtin-pi",
+        displayName: "Built-in Pi Agent",
+        baseUrl: "local://builtin-pi",
+      },
+    } as Partial<BackendManagerSnapshot>);
+    const tabs = Array.from(
+      page.root.querySelectorAll(".backend-provider-tab"),
+    );
+    assert.equal(tabs[tabs.length - 1].textContent, BUILTIN_AGENT_LABEL);
+    page.actions.length = 0;
+    clickButton(tabs[tabs.length - 1]);
+
+    const body = page.root.querySelector(
+      "[data-zs-role='backend-manager-body']",
+    )!;
+    const launcher = body.querySelector(
+      "[data-zs-action='open-zotero-agent-settings']",
+    )!;
+    assert.isOk(launcher);
+    assert.lengthOf(
+      body.querySelectorAll("button, input, select, textarea"),
+      1,
+    );
+    assert.equal(body.textContent?.trim(), launcher.textContent?.trim());
+
+    // No detailed built-in Agent editing survives on this surface.
+    for (const selector of [
+      "[data-pi-field]",
+      "[data-pi-action]",
+      "[data-mcp-field]",
+      "[data-mcp-action]",
+      "[data-web-field]",
+      "[data-web-action]",
+      ".backend-pi-unavailable",
+    ]) {
+      assert.isNull(
+        page.root.querySelector(selector),
+        `${selector} must not exist on the built-in Agent tab`,
+      );
+    }
+
+    clickButton(
+      page.root.querySelector("[data-zs-action='open-zotero-agent-settings']"),
+    );
+    assert.deepEqual(page.actions.at(-1), {
+      action: "open-zotero-agent-settings",
+      payload: {},
+    });
+
+    // Launching settings leaves Backend Profile rows and their drafts alone.
+    assert.equal(page.controller.state.rows.length, 3);
+    assert.isFalse(page.actions.some((entry) => entry.action === "save"));
+    assert.isFalse(page.actions.some((entry) => entry.action === "cancel"));
+  });
   it("renders loading until init, then sorted tabs and the active provider rows", function () {
     const page = createPage();
     assert.equal(

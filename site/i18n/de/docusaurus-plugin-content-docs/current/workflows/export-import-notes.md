@@ -2,7 +2,7 @@
 
 ## Zweck
 
-Die drei Arten von strukturierten Notizen, die von `literature-analysis` erstellt werden (Zusammenfassung, Referenzen, Zitationsanalyse), exportieren und importieren, um die Migration zwischen Zotero-Instanzen zu erleichtern.
+Die vier Arten strukturierter Notizen, die von `literature-analysis` erstellt werden (Zusammenfassung, Referenzen, Zitationsanalyse und Paper-Bewertung), exportieren und importieren, um die Migration zwischen Zotero-Instanzen zu erleichtern.
 
 :::info Analyseergebnisse bearbeiten
 Von [Literature Analysis](literature-analysis) erstellte Notizen werden aus Backend-Daten **gerendert**; das direkte Ändern des Notizinhalts ändert nicht die Backend-Daten. Wenn Sie Analyseergebnisse bearbeiten möchten, ist der korrekte Ansatz: **Notizen exportieren** → die exportierten Dateien ändern → **Notizen importieren** zum Reimportieren verwenden.
@@ -21,7 +21,7 @@ Von [Literature Analysis](literature-analysis) erstellte Notizen werden aus Back
 | Bedingungstyp | Beschreibung |
 |---------|------|
 | Eingabeeinheit | Übergeordneter Eintrag |
-| Auswahlmethode | Unterstützt gemischte Auswahl von übergeordneten Einträgen und drei Arten von Notizen |
+| Auswahlmethode | Unterstützt gemischte Auswahl von übergeordneten Einträgen und vier Arten von Notizen |
 | Mehrfachauswahlverhalten | Bei Mehrfachauswahl wird nur ein Verzeichnis-Auswahldialog angezeigt |
 
 ### Exportierte Artefakte
@@ -32,6 +32,7 @@ Von [Literature Analysis](literature-analysis) erstellte Notizen werden aus Back
 | `references.json` | Referenzliste JSON |
 | `citation_analysis.json` | Zitationsanalyse-Daten JSON |
 | `citation_analysis.md` | Zitationsanalysebericht Markdown |
+| `literature_score.json` | Ursprüngliche Paper-Bewertung als JSON |
 | `representative_image.jpg` | Repräsentatives Bild (wenn die Zusammenfassungs-Notiz ein eingebettetes Bild enthält) |
 
 Das repräsentative Bild wird als `zs:representative-image:v1` Markdown-Kommentarblock in `digest.md` eingefügt, referenziert über einen relativen Pfad im selben Verzeichnis. Ein fehlgeschlagener Bildexport blockiert nicht den Export von Text- und JSON-Artefakten.
@@ -58,10 +59,10 @@ In Sekunden abgeschlossen (rein lokale Dateivorgänge, kein Backend erforderlich
 
 ```
 1. Importverzeichnis auswählen
-   └── Verzeichnis sollte digest.md, references.json, citation_analysis.json enthalten
+   └── Verzeichnis kann eine oder mehrere der Dateien digest.md, references.json, citation_analysis.json und literature_score.json enthalten
 
 2. Strukturvalidierung
-   └── references.json und citation_analysis.json werden vor der Kandidatur strukturell validiert
+   └── references.json, citation_analysis.json und literature_score.json werden vor der Kandidatur strukturell validiert
        └── Validierungsfehler zeigen eine Warnung, blockieren aber nicht den Import anderer Artefakte
 
 3. Bildanalyse
@@ -82,4 +83,4 @@ Ein fehlgeschlagener Bildimport blockiert nicht den Import der Zusammenfassungs-
 
 ## Verwandte Workflows
 
-- [Literature Analysis](literature-analysis) — Die drei Arten von exportierbaren Notizen erstellen
+- [Literature Analysis](literature-analysis) — Die vier Arten exportierbarer Notizen erstellen

@@ -1,6 +1,6 @@
 ## Context
 
-See `proposal.md`. The current root module exposes a small host interface but captures Dashboard state, caches, timers, subscriptions, frame ownership, snapshot assembly, and more than sixty wire actions in one function. ADR 0001 permits the stable cross-domain seam at `src/modules` root and forbids barrel or compatibility forwarding paths. The page source and JSON wire contract have separate owners and must remain unchanged.
+See `proposal.md`. The current root module exposes a small host interface but captures Dashboard state, caches, timers, subscriptions, frame ownership, snapshot assembly, and more than sixty wire actions in one function. ADR 0004 permits the stable cross-domain seam at `src/modules` root and forbids barrel or compatibility forwarding paths. The page source and JSON wire contract have separate owners and must remain unchanged.
 
 ## Goals / Non-Goals
 

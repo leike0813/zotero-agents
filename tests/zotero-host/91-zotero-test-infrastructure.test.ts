@@ -24,11 +24,12 @@ import {
   buildSystemE2EResumeEnvironment,
   resolveSystemE2EExitCode,
   terminateExactProcess,
+  snapshotSystemE2EScaffold,
   parseWrappedTestInvocation,
   normalizeTestDomain,
   resolveMockSkillRunnerPort,
   resolveSystemE2EScaffoldRoot,
-  selectWindowsRestartAcpBridges,
+  selectWindowsRestartStdioBridges,
   waitForSystemE2EAdmissionCheckpoint,
 } from "../../scripts/run-zotero-test-with-mock";
 import { buildSynthesisCloseTestEnvironment } from "../../scripts/run-zotero-e2e-stress";
@@ -43,6 +44,7 @@ import {
   patchZoteroTestRunnerHtml,
 } from "../../scripts/patch-zotero-test-runner";
 import scaffoldConfig, {
+  applyZoteroTestHeadlessEnvironment,
   resolveSystemE2ETestPrefs,
   resolveTestEntries,
   resolveZoteroTestDisplayMode,
@@ -150,7 +152,7 @@ function Reporter(runner) {
 
   runner.on("fail", async function (test, error) {
     console.log("fail", test, error)
-    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error, indents: indents + 1 } });
+    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error: { message: String(error?.message ?? error), stack: error?.stack, actual: error?.actual, expected: error?.expected, showDiff: error?.showDiff, operator: error?.operator }, indents: indents + 1 } });
   });
 
   runner.on("end", async function () {
@@ -478,6 +480,36 @@ describe("zotero test infrastructure helpers", function () {
         "preserved-profile",
       );
 
+      const debuggerProfile = path.join(
+        resumeRoot,
+        "profile",
+        "chrome_debugger_profile",
+      );
+      await mkdir(debuggerProfile, { recursive: true });
+      await writeFile(
+        path.join(debuggerProfile, "prefs.js"),
+        "debugger-profile",
+      );
+      for (const name of ["parent.lock", ".parentlock", "lock"])
+        await writeFile(path.join(resumeRoot, "profile", name), name);
+      const snapshot = await snapshotSystemE2EScaffold(resumeRoot);
+      try {
+        const copied = await readdir(path.join(snapshot, "profile"));
+        assert.equal(
+          await readFile(path.join(snapshot, "profile", "prefs.js"), "utf8"),
+          "preserved-profile",
+        );
+        for (const name of [
+          "parent.lock",
+          ".parentlock",
+          "lock",
+          "chrome_debugger_profile",
+        ])
+          assert.notInclude(copied, name);
+      } finally {
+        await rm(snapshot, { recursive: true, force: true });
+      }
+
       const staged = await stageZoteroE2EFixture({
         domain: "e2e",
         env: { ZOTERO_SYSTEM_E2E_RESUME_ROOT: resumeRoot },
@@ -542,12 +574,33 @@ describe("zotero test infrastructure helpers", function () {
       await writeFile(checkpointPath, "system-e2e:hb:03", "utf8");
 
       assert.equal(await admitted, "held");
+
+      // A checkpoint holding a different operation must never release the
+      // restart: the gate is identity-bound, not content-agnostic.
+      const stalePath = path.join(root, "pi-admission.held");
+      await writeFile(stalePath, "system-e2e:pi:05", "utf8");
+      let gateError: unknown;
+      try {
+        await waitForSystemE2EAdmissionCheckpoint({
+          checkpointPath: stalePath,
+          operationId: "system-e2e:pi:99",
+          timeoutMs: 120,
+          pollIntervalMs: 5,
+        });
+      } catch (error) {
+        gateError = error;
+      }
+      assert.match(
+        String((gateError as Error)?.message),
+        /system_e2e_restart_admission_timeout/,
+      );
     });
 
     it("accepts the Phase 2 restart cases and preserves the relaunch environment", async function () {
       for (const [caseId, operationId] of [
         ["AC-05", "system-e2e:ac:05"],
         ["SR-02", "system-e2e:sr:02"],
+        ["PI-05", "system-e2e:pi:05"],
       ]) {
         assert.deepEqual(
           parseSystemE2ERestartRequest({
@@ -596,28 +649,28 @@ describe("zotero test infrastructure helpers", function () {
       );
     });
 
-    it("selects only the isolated owner's ACP bridge that still has the same identity", function () {
+    it("selects only the isolated owner's stdio bridge that still has the same identity", function () {
       const scaffoldRoot = "D:/test/scaffold";
       const bridge = {
         ProcessId: 4243,
         ParentProcessId: 4242,
         CreationDate: "2026-11-24T06:00:00Z",
         ExecutablePath:
-          "D:/test/scaffold/data/zotero-agents/runtime/bin/acp-ws-bridge/5efa9797146c430e/zotero-acp-bridge.exe",
+          "D:/test/scaffold/data/zotero-agents/runtime/bin/stdio-bridge/5efa9797146c430e/zotero-stdio-bridge.exe",
       };
       const otherOwner = { ...bridge, ProcessId: 4244, ParentProcessId: 42 };
       const outside = {
         ...bridge,
         ProcessId: 4245,
         ExecutablePath:
-          "D:/test/scaffold-other/data/zotero-agents/runtime/bin/zotero-acp-bridge.exe",
+          "D:/test/scaffold-other/data/zotero-agents/runtime/bin/zotero-stdio-bridge.exe",
       };
       const reused = {
         ...bridge,
         ProcessId: 4246,
       };
       assert.deepEqual(
-        selectWindowsRestartAcpBridges(
+        selectWindowsRestartStdioBridges(
           [bridge, otherOwner, outside, reused],
           [bridge, otherOwner, outside, { ...reused, CreationDate: "later" }],
           4242,
@@ -641,6 +694,12 @@ describe("zotero test infrastructure helpers", function () {
       assert.isNumber(child.pid);
       try {
         await terminateExactProcess(child.pid!);
+        const exitCode = await exited;
+        if (process.platform === "win32") {
+          assert.isNumber(exitCode);
+        } else {
+          assert.isNull(exitCode);
+        }
         assert.equal(await exited, process.platform === "win32" ? 1 : null);
       } finally {
         child.kill("SIGKILL");
@@ -1211,6 +1270,7 @@ describe("zotero test infrastructure helpers", function () {
         "PM",
         "CG",
         "HB",
+        "PI",
       ]);
       assert.deepEqual(
         validateFamilyDeclarations(Object.values(PHASE1_FAMILY_DECLARATIONS)),
@@ -1228,6 +1288,10 @@ describe("zotero test infrastructure helpers", function () {
       assert.deepEqual(PHASE1_FAMILY_DECLARATIONS.RH.carryOver, []);
       assert.deepEqual(PHASE1_FAMILY_DECLARATIONS.PA.carryOver, []);
       assert.deepEqual(PHASE1_FAMILY_DECLARATIONS.CG.carryOver, []);
+      assert.deepEqual(PHASE1_FAMILY_DECLARATIONS.PI.carryOver, [
+        "pi-skill-run-owner",
+        "pi-restart-hold",
+      ]);
     });
 
     it("declares WF alongside Phase 1 without promoting it into Phase 1", function () {
@@ -1239,6 +1303,7 @@ describe("zotero test infrastructure helpers", function () {
         "PM",
         "CG",
         "HB",
+        "PI",
         "WF",
       ]);
       assert.deepEqual(
@@ -1272,6 +1337,7 @@ describe("zotero test infrastructure helpers", function () {
         "PM",
         "CG",
         "HB",
+        "PI",
       ]);
       assert.deepEqual(resolvePhase1FamilySelection("PM,SL,PM"), ["SL", "PM"]);
       assert.throws(
@@ -1288,6 +1354,7 @@ describe("zotero test infrastructure helpers", function () {
         "PM",
         "CG",
         "HB",
+        "PI",
       ]);
       assert.deepEqual(resolveSystemE2EFamilySelection("WF"), ["WF"]);
       assert.deepEqual(resolveSystemE2EFamilySelection("PM,WF,PM"), [
@@ -1807,6 +1874,19 @@ try {
   });
 
   describe("Zotero display environment", function () {
+    it("uses Xvfb without native headless on display-less Linux", function () {
+      const linux = applyZoteroTestHeadlessEnvironment(
+        { MOZ_HEADLESS: "1" },
+        "linux",
+      );
+      assert.isTrue(resolveZoteroTestDisplayMode("linux", linux).needsXvfb);
+      assert.isUndefined(linux.MOZ_HEADLESS);
+      assert.equal(
+        applyZoteroTestHeadlessEnvironment({}, "win32").MOZ_HEADLESS,
+        "1",
+      );
+    });
+
     it("runs headless by default on every platform", function () {
       assert.isTrue(resolveZoteroTestDisplayMode("linux", {}).headless);
       assert.isTrue(resolveZoteroTestDisplayMode("win32", {}).headless);
@@ -1948,14 +2028,18 @@ try {
       assert.equal(env.ZOTERO_TEST_DATA_DIR_MANAGED, undefined);
     });
 
-    it("propagates headless mode into the spawned test environment", function () {
+    it("propagates the selected headless backend into the spawned test environment", function () {
       const invocation = parseWrappedTestInvocation(
         ["test:node:raw:core", "lite", "core"],
         {},
       );
       const env = buildTestEnvironment(invocation, {});
 
-      assert.equal(env.MOZ_HEADLESS, "1");
+      if (resolveZoteroTestDisplayMode(process.platform, env).needsXvfb) {
+        assert.isUndefined(env.MOZ_HEADLESS);
+      } else {
+        assert.equal(env.MOZ_HEADLESS, "1");
+      }
     });
 
     it("drains a large stderr burst when the binary is configured after wrapper setup", async function () {
@@ -2051,6 +2135,24 @@ try {
             libraryId: 1,
           }),
         },
+      );
+    });
+
+    it("uses repository skills in the isolated offline System E2E profile", function () {
+      const workflowDir = path.resolve("workflows_builtin");
+      const skillPref = `${pkg.config.prefsPrefix}.skillDir`;
+      const env = {
+        [SYSTEM_E2E_EVENT_URL_ENV]: "http://127.0.0.1:43210/events",
+        ZOTERO_TEST_WORKFLOW_DIR: workflowDir,
+      };
+      assert.equal(
+        resolveSystemE2ETestPrefs(env)[skillPref],
+        path.resolve("skills_builtin"),
+      );
+      assert.isUndefined(
+        resolveSystemE2ETestPrefs({ ...env, ZOTERO_WORKFLOW_E2E_MODE: "live" })[
+          skillPref
+        ],
       );
     });
 

@@ -186,8 +186,14 @@ describe("Dashboard literature migration browser UI", function () {
       await page.locator('[data-role="migration-search"]').isVisible(),
     );
     assert.equal(
-      await page.locator(".dashboard-migrations-toolbar-row select").count(),
-      3,
+      await page.locator(".dashboard-migrations-filters select").count(),
+      2,
+    );
+    assert.equal(
+      await page
+        .locator(".dashboard-migrations-filters .dash-filter-pill")
+        .count(),
+      4,
     );
     const listBounds = await page
       .locator(".dashboard-migrations-results")
@@ -213,74 +219,35 @@ describe("Dashboard literature migration browser UI", function () {
     assert.equal(await progress.getAttribute("aria-valuemax"), "25");
   });
 
-  it("fills one toolbar row when wide and wraps filters below at narrow widths", async function () {
+  it("keeps header, summary strip, and filter controls responsive without horizontal overflow", async function () {
     await page.setViewportSize({ width: 1600, height: 700 });
     await postSnapshot(page, migrationSnapshot());
     await page.locator('[data-role="migration-step-problems"]').click();
-    const rows = async () =>
-      page.locator(".dashboard-migrations-toolbar-row").evaluate((toolbar) => {
-        const actions = toolbar.querySelector(".dashboard-migrations-actions")!;
-        const summary = toolbar.querySelector(".dashboard-migrations-summary")!;
-        const filters = toolbar.querySelector(".dashboard-migrations-filters")!;
-        return [actions, summary, filters].map((element) => {
-          const bounds = element.getBoundingClientRect();
-          return {
-            top: Math.round(bounds.top),
-            bottom: Math.round(bounds.bottom),
-            center: Math.round(bounds.top + bounds.height / 2),
-          };
-        });
-      });
-    const wideRows = await rows();
-    assert.isAtMost(
-      Math.max(...wideRows.map(({ center }) => center)) -
-        Math.min(...wideRows.map(({ center }) => center)),
-      2,
-    );
-
-    await page.setViewportSize({ width: 900, height: 700 });
-    const mediumRows = await rows();
-    assert.isAtMost(Math.abs(mediumRows[0]!.top - mediumRows[1]!.top), 2);
-    assert.isAtLeast(
-      mediumRows[2]!.top,
-      Math.max(mediumRows[0]!.bottom, mediumRows[1]!.bottom),
-    );
-    const mediumWidths = await page
-      .locator(".dashboard-migrations-filters > *")
-      .evaluateAll((elements) =>
-        elements.map((element) =>
-          Math.round(element.getBoundingClientRect().width),
-        ),
-      );
-    assert.isTrue(mediumWidths.every((width) => width > 100));
-
-    await page.setViewportSize({ width: 520, height: 700 });
-    const small = await page
-      .locator(".dashboard-migrations-filters > *")
-      .evaluateAll((elements) =>
-        elements.map((element) => ({
-          top: Math.round(element.getBoundingClientRect().top),
-          width: Math.round(element.getBoundingClientRect().width),
-        })),
-      );
-    assert.isAbove(small[0]!.width, small[1]!.width);
-    assert.equal(small[1]!.top, small[2]!.top);
-    const groupLayout = await page
-      .locator(".dashboard-migrations-batch")
-      .evaluate((group) => {
-        return {
+    for (const width of [1600, 900, 520]) {
+      await page.setViewportSize({ width, height: 700 });
+      const header = await page.locator(".dash-view-header").boundingBox();
+      assert.isOk(header);
+      assert.isAtMost(header!.x + header!.width, width + 1);
+      const summary = await page
+        .locator(".dashboard-migrations-summary")
+        .boundingBox();
+      assert.isOk(summary);
+      assert.isAtMost(summary!.x + summary!.width, width + 1);
+      const groupLayout = await page
+        .locator(".dashboard-migrations-batch")
+        .evaluate((group) => ({
           clientWidth: group.clientWidth,
           scrollWidth: group.scrollWidth,
-        };
-      });
-    assert.isAtMost(groupLayout.scrollWidth, groupLayout.clientWidth + 1);
-    const footer = await page
-      .locator(".dashboard-migration-wizard-actions")
-      .boundingBox();
-    assert.isOk(footer);
-    assert.isAtLeast(footer!.x, 0);
-    assert.isAtMost(footer!.x + footer!.width, 520);
-    assert.isAtMost(footer!.y + footer!.height, 700);
+        }));
+      assert.isAtMost(groupLayout.scrollWidth, groupLayout.clientWidth + 1);
+      const wizardBar = await page
+        .locator(".dashboard-migration-wizard-actions")
+        .boundingBox();
+      assert.isOk(wizardBar);
+      assert.isAtLeast(wizardBar!.x, 0);
+      assert.isAtMost(wizardBar!.x + wizardBar!.width, width + 1);
+      assert.isAtMost(wizardBar!.y + wizardBar!.height, 700);
+    }
   });
 
   it("dispatches bulk selection and bounded page jumps from real DOM interactions", async function () {

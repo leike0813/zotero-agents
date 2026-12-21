@@ -11,7 +11,47 @@ import {
 import { ACP_SKILLS_WORKSPACE_ADAPTER } from "../../acp/skillRun/acpSkillsWorkspaceSurface";
 import { SKILLRUNNER_WORKSPACE_ADAPTER } from "../../skillRunner/surface/skillRunnerWorkspaceSurface";
 import type { AssistantWorkspacePublicationRuntimeConfiguration } from "../publication/assistantWorkspacePublicationRuntime";
+
+/**
+ * Compile-time Pi entry: the Pi publication adapters arrive through this
+ * injected binding from the dynamically imported Pi registration, so the
+ * measurement-only control build keeps no static edge to either Pi surface.
+ */
+type PiPublicationAdapters = { conversations: any; skillRuns: any };
+
+let piPublicationAdapters: PiPublicationAdapters | undefined;
+
+export function setPiPublicationAdapters(adapters: PiPublicationAdapters) {
+  piPublicationAdapters = adapters;
+}
+
+export function scheduleAssistantWorkspaceNavigation(
+  host: AssistantWorkspaceHostRuntime,
+  source?: AssistantWorkspaceTab,
+) {
+  const adapters = [
+    ACP_CHAT_WORKSPACE_ADAPTER,
+    ACP_SKILLS_WORKSPACE_ADAPTER,
+    SKILLRUNNER_WORKSPACE_ADAPTER,
+    ...(piPublicationAdapters
+      ? [piPublicationAdapters.conversations, piPublicationAdapters.skillRuns]
+      : []),
+  ];
+  for (const adapter of adapters) {
+    if (!source || adapter.source === source) {
+      host.publicationRuntime?.scheduleNavigation(adapter, true);
+    }
+  }
+}
+
+function requirePiPublicationAdapters(): PiPublicationAdapters {
+  if (!piPublicationAdapters) {
+    throw new Error("pi_publication_adapters_unavailable");
+  }
+  return piPublicationAdapters;
+}
 import type { AssistantWorkspaceServiceStatus } from "../publication/assistantWorkspacePublication";
+import type { PiRuntimeCapacityState } from "../../piRuntimeLifecycle";
 import { getHostBridgeServerStatus } from "../../hostBridge/server/hostBridgeServer";
 import { buildAssistantWorkspacePublicationLabels } from "../publication/assistantWorkspacePublicationLabels";
 import {
@@ -20,6 +60,7 @@ import {
   type AcpChatWorkspaceChange,
 } from "../../acp/chat/acpSessionManager";
 import { type AcpSkillRunWorkspaceChange } from "../../acp/skillRun/acpSkillRunStore";
+import { type PiSkillRunChange } from "../../piSkillRun";
 import { getAcpSkillRunWorkspaceReadModel } from "../../acp/skillRun/acpSkillRunWorkspaceDataPlane";
 import {
   getSkillRunnerWorkspaceSelectedOwner,
@@ -91,19 +132,29 @@ export type AssistantWorkspacePublicationShellHost = {
 
 const MAX_WORKSPACE_PUBLICATION_LIFECYCLES = 256;
 
-export function readAssistantWorkspaceServiceStatus(): AssistantWorkspaceServiceStatus {
+export function readAssistantWorkspaceServiceStatus(
+  piCapacity?: PiRuntimeCapacityState,
+): AssistantWorkspaceServiceStatus {
   const hostBridge = getHostBridgeServerStatus();
-  return {
-    items: [
-      {
-        serviceId: "host-bridge",
-        label: "Host Bridge",
-        status: hostBridge.status,
-        available: hostBridge.status === "running",
-        message: hostBridge.lastError || null,
-      },
-    ],
-  };
+  const items: AssistantWorkspaceServiceStatus["items"] = [
+    {
+      serviceId: "host-bridge",
+      label: "Host Bridge",
+      status: hostBridge.status,
+      available: hostBridge.status === "running",
+      message: hostBridge.lastError || null,
+    },
+  ];
+  if (piCapacity?.warning) {
+    items.push({
+      serviceId: "pi-runtime-capacity",
+      label: "Pi concurrency",
+      status: "warning",
+      available: false,
+      message: `${piCapacity.activeCount} / ${piCapacity.capacity} active`,
+    });
+  }
+  return { items };
 }
 
 export function configureAssistantWorkspacePublicationShellHost(
@@ -152,6 +203,20 @@ export function scheduleSkillRunnerPublications(
   if (!change) return;
   host.publicationRuntime?.schedule({
     adapter: SKILLRUNNER_WORKSPACE_ADAPTER,
+    change,
+    context: undefined,
+  });
+}
+
+// Pi Skill Run changes mirror ACP Skill Run routing: the coordinator change
+// lands on the shared publication plane through the bound surface adapter.
+export function schedulePiSkillRunPublications(
+  host: AssistantWorkspaceHostRuntime,
+  change?: PiSkillRunChange,
+) {
+  if (!change) return;
+  host.publicationRuntime?.schedule({
+    adapter: requirePiPublicationAdapters().skillRuns,
     change,
     context: undefined,
   });
@@ -406,6 +471,36 @@ async function initializeAcpSkillsWorkspaceSurface(
   return publicationIds?.at(-1);
 }
 
+async function initializePiConversationsWorkspaceSurface(
+  host: AssistantWorkspaceHostRuntime,
+  cause: "initialization" | "activation" | "owner-switch",
+) {
+  const publicationIds = await host.publicationRuntime?.initialize({
+    adapter: requirePiPublicationAdapters().conversations,
+    context: {},
+    cause,
+    serviceStatus: readAssistantWorkspaceServiceStatus(
+      host.readPiRuntimeCapacity?.(),
+    ),
+  });
+  return publicationIds?.at(-1);
+}
+
+async function initializePiSkillRunsWorkspaceSurface(
+  host: AssistantWorkspaceHostRuntime,
+  cause: "initialization" | "activation" | "owner-switch",
+) {
+  const publicationIds = await host.publicationRuntime?.initialize({
+    adapter: requirePiPublicationAdapters().skillRuns,
+    context: undefined,
+    cause,
+    serviceStatus: readAssistantWorkspaceServiceStatus(
+      host.readPiRuntimeCapacity?.(),
+    ),
+  });
+  return publicationIds?.at(-1);
+}
+
 export function scheduleAcpChatPublications(
   host: AssistantWorkspaceHostRuntime,
   change: AcpChatWorkspaceChange,
@@ -582,6 +677,18 @@ async function postSnapshotForTab(
   phase: "init" | "snapshot" = "snapshot",
   options?: { force?: boolean },
 ) {
+  if (tab === "pi-conversations") {
+    if (options?.force === true || phase === "init") {
+      return !!(await initializePiConversationsWorkspaceSurface(
+        host,
+        phase === "init" ? "initialization" : "activation",
+      ));
+    }
+    return !!(await initializePiConversationsWorkspaceSurface(
+      host,
+      "activation",
+    ));
+  }
   if (tab === "acp-chat") {
     if (options?.force === true || phase === "init") {
       return !!(await initializeAcpChatWorkspaceSurface(
@@ -624,6 +731,12 @@ async function postSnapshotForTab(
       ));
     }
     return !!(await initializeAcpSkillsWorkspaceSurface(host, "activation"));
+  }
+  if (tab === "pi-skill-runs") {
+    return !!(await initializePiSkillRunsWorkspaceSurface(
+      host,
+      phase === "init" ? "initialization" : "activation",
+    ));
   }
   if (tab === "skillrunner") {
     return activateSkillRunnerWorkspaceSurface(host, phase, options);
@@ -705,6 +818,7 @@ export async function publishAssistantWorkspaceStatePulse(
   }
   if (phase === "init" && reason !== "child-ready") {
     shellHost.postShellInit(host, host.activeTab);
+    if (!tab) scheduleAssistantWorkspaceNavigation(host);
   }
   if (shouldRefreshAcpChatBackendsForWorkspacePulse(reason)) {
     scheduleAcpChatBackendRefreshBoundary(host, target);

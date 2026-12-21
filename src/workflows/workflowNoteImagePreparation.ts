@@ -112,16 +112,15 @@ function imageResourceLimit(limit: number, observed?: number) {
 }
 
 function createOpaqueToken() {
-  const runtime = globalThis as typeof globalThis & {
-    crypto?: { getRandomValues?: (bytes: Uint8Array) => Uint8Array };
-  };
-  if (typeof runtime.crypto?.getRandomValues !== "function") {
+  const crypto = globalThis.crypto;
+  if (typeof crypto?.getRandomValues !== "function") {
     throw imageError("unavailable", "Secure random ids are unavailable", {
       reason: "runtime",
       kind: "prepared_image",
     });
   }
-  const bytes = runtime.crypto.getRandomValues(new Uint8Array(16));
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
   return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join(
     "",
   );

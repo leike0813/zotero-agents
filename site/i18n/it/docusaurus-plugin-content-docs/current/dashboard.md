@@ -66,6 +66,12 @@ Sfogliare e gestire i prodotti dei workflow:
 
 ![Archivio Prodotti della Dashboard](/img/docs/dashboard_products.png)
 
+### Migrazioni
+
+Al primo avvio e dopo un aggiornamento del plugin o delle regole di migrazione, Zotero Agents cerca nella biblioteca personale i dati di riferimenti e citazioni in formato precedente. La scansione è di sola lettura. Scegli **Verifica migrazione** per esaminare i risultati oppure **Più tardi** per ritrovarli in **Dashboard → Migrazioni**.
+
+La procedura mostra le opzioni per ciascun tipo di problema. Una scelta di gruppo vale per tutte le pagine, anche per gli elementi nascosti da un filtro. Apri i dettagli di un elemento per impostare un’eccezione. Nel riepilogo finale escludi gli elementi da trattare in seguito. Le modifiche vengono scritte solo dopo la conferma. L’esito è disponibile nella cronologia.
+
 ## Feedback Skill
 
 Il pannello Feedback Skill visualizza i feedback recenti sulle esecuzioni skill:

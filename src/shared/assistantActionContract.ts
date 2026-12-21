@@ -26,6 +26,12 @@ import type {
   AssistantWorkspacePublicationSource,
   AssistantWorkspaceTab,
 } from "./assistantWireContract";
+import type {
+  AssistantInteractionDeclinePayloadV1,
+  AssistantInteractionDraftPayloadV1,
+  AssistantInteractionFilePickPayloadV1,
+  AssistantInteractionSubmitPayloadV1,
+} from "./userInteractionContract";
 import type { AssistantElicitationValue } from "./assistantInteractionContract";
 
 // ---------------------------------------------------------------------------
@@ -34,6 +40,13 @@ import type { AssistantElicitationValue } from "./assistantInteractionContract";
 
 /** Payload for actions whose registry payloadKeys list is empty. */
 export type AssistantWorkspaceEmptyActionPayload = Record<never, never>;
+
+/**
+ * Composer resource kinds a Pi Conversation child may request. "selection"
+ * captures the current Zotero selection; "files" opens the native file
+ * picker. Both are resolved host-side by the Conversation coordinator.
+ */
+export type AssistantWorkspaceComposerResourceKind = "selection" | "files";
 
 /**
  * Payload shapes per ASSISTANT_WORKSPACE_ACTION_REGISTRY action. Keys must
@@ -58,6 +71,12 @@ export type AssistantWorkspaceActionPayloadMap = {
   // identifies the target conversation/run.
   "set-active-conversation": AssistantWorkspaceEmptyActionPayload;
   "archive-conversation": AssistantWorkspaceEmptyActionPayload;
+  "restore-conversation": AssistantWorkspaceEmptyActionPayload;
+  "delete-conversation": AssistantWorkspaceEmptyActionPayload;
+  "rename-conversation": { title: string };
+  "compact-conversation": AssistantWorkspaceEmptyActionPayload;
+  "add-resource": { kind: AssistantWorkspaceComposerResourceKind };
+  "remove-resource": { resourceId: string };
   "select-run": AssistantWorkspaceEmptyActionPayload;
   "archive-run": AssistantWorkspaceEmptyActionPayload;
   "select-task": AssistantWorkspaceEmptyActionPayload;
@@ -89,7 +108,9 @@ export type AssistantWorkspaceActionPayloadMap = {
     responseValue: unknown;
     responseLabel: string;
   };
-  "submit-interaction-files": AssistantWorkspaceEmptyActionPayload;
+  // One batch file pick for the currently selected question/slot, committed
+  // with CAS against the revision the picker was opened from.
+  "submit-interaction-files": AssistantInteractionFilePickPayloadV1;
   "auth-import-run": {
     providerId: string;
     files: SkillRunnerAuthImportFilePayload[];
@@ -111,8 +132,24 @@ export type AssistantWorkspaceActionPayloadMap = {
   "set-model": { modelId: string };
   "set-model-favorite": { modelId: string; favorite: boolean };
   "set-reasoning-effort": { effortId: string };
+  // Versioned multi-question interaction flow (Pi Skill Runs): one draft
+  // mutation (CAS), one atomic whole-batch submit, one whole-batch decline.
+  // File picking reuses the existing "submit-interaction-files" action.
+  draft: AssistantInteractionDraftPayloadV1;
+  submit: AssistantInteractionSubmitPayloadV1;
+  decline: AssistantInteractionDeclinePayloadV1;
   "copy-request-id": AssistantWorkspaceEmptyActionPayload;
   "copy-diagnostics": AssistantWorkspaceEmptyActionPayload;
+  // C18: user-selected built-in Agent diagnostic export. The host owns the
+  // save target; the action itself carries no path.
+  "export-diagnostics": AssistantWorkspaceEmptyActionPayload;
+  // C19: explicit recovery. The check only observes authoritative evidence
+  // and reassesses the owner; the continue resumes a resolved owner. Neither
+  // carries a path, a payload or a synthetic outcome.
+  "check-owner-recovery": AssistantWorkspaceEmptyActionPayload;
+  "continue-owner-recovery": AssistantWorkspaceEmptyActionPayload;
+  "enable-pi-skill-run-restart": AssistantWorkspaceEmptyActionPayload;
+  "disable-pi-skill-run-restart": AssistantWorkspaceEmptyActionPayload;
   "open-workspace": AssistantWorkspaceEmptyActionPayload;
 };
 
@@ -315,6 +352,76 @@ export type SkillrunnerOnlyAction =
 /** Registry actions a skillrunner child page may send. */
 export type SkillrunnerAction = SkillrunnerSharedAction | SkillrunnerOnlyAction;
 
+/**
+ * Actions a Pi Conversation child page shares with the ACP/skill-run pages:
+ * the drawer, diagnostics, permission and workspace actions. The Pi source
+ * composer has no runtime mode selector, so set-mode is intentionally absent.
+ */
+export type PiConversationsSharedAction =
+  | "open-context-drawer"
+  | "close-context-drawer"
+  | "open-details-drawer"
+  | "close-details-drawer"
+  | "request-owner-details"
+  | "open-permission-request"
+  | "close-permission-request"
+  | "toggle-drawer-section"
+  | "toggle-drawer-group"
+  | "open-backend-manager"
+  | "close-sidebar"
+  | "set-execution-display-mode"
+  | "load-transcript-page"
+  | "resolve-permission"
+  | "copy-diagnostics"
+  | "open-workspace";
+
+/** Registry actions limited to the pi-conversations source. */
+export type PiConversationsOnlyAction =
+  | "set-active-conversation"
+  | "archive-conversation"
+  | "restore-conversation"
+  | "delete-conversation"
+  | "rename-conversation"
+  | "compact-conversation"
+  | "new-conversation"
+  | "send-prompt"
+  | "cancel"
+  | "add-resource"
+  | "remove-resource"
+  | "set-model"
+  | "set-reasoning-effort"
+  | "export-diagnostics"
+  | "check-owner-recovery";
+
+/** Registry actions a pi-conversations child page may send. */
+export type PiConversationsAction =
+  | PiConversationsSharedAction
+  | PiConversationsOnlyAction;
+
+/** Registry actions limited to the pi-skill-runs source. */
+export type PiSkillRunsOnlyAction =
+  | "draft"
+  | "submit"
+  | "decline"
+  | "export-diagnostics"
+  | "check-owner-recovery"
+  | "continue-owner-recovery"
+  | "enable-pi-skill-run-restart"
+  | "disable-pi-skill-run-restart";
+
+/**
+ * Registry actions a pi-skill-runs child page may send. Pi Skill Runs mirror
+ * the ACP Skills skill-run surface, minus the runtime mode selector: a Pi
+ * Skill Run's execution mode is immutable after admission. The versioned
+ * multi-question interaction flow adds draft/submit/decline.
+ */
+export type PiSkillRunsAction =
+  | Exclude<
+      AcpSkillsAction,
+      "set-mode" | "resolve-elicitation" | "set-model-favorite"
+    >
+  | PiSkillRunsOnlyAction;
+
 // ---------------------------------------------------------------------------
 // Out-of-band control-plane payloads (ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS)
 // ---------------------------------------------------------------------------
@@ -333,6 +440,7 @@ export type AssistantWorkspacePublicationRenderObservation = {
 };
 
 export type AssistantWorkspaceChildControlPayloadMap = {
+  "open-conversation-menu": Record<string, never>;
   ready: {
     // Sent by the ACP child pages; the skillrunner child sends none and
     // the host falls back to a tab-scoped generation.
@@ -426,6 +534,45 @@ export type SkillrunnerActionEnvelope = {
   };
 }[SkillrunnerEnvelopeAction];
 
+/** Actions a pi-conversations child page may put on the wire. */
+export type PiConversationsEnvelopeAction =
+  | PiConversationsAction
+  | AssistantWorkspaceChildControlAction;
+
+/** Pi Conversation child -> host envelope from the pi-conversations page. */
+export type PiConversationsActionEnvelope = {
+  [Action in PiConversationsEnvelopeAction]: {
+    source: "pi-conversations";
+    owner: Extract<
+      AssistantWorkspaceOwner,
+      { source: "pi-conversations" }
+    > | null;
+    actionId?: string;
+    /** Pi child envelopes never carry a shell tab field. */
+    tab?: never;
+    action: Action;
+    payload: AssistantWorkspaceChildActionPayloadFor<Action>;
+  };
+}[PiConversationsEnvelopeAction];
+
+/** Actions a pi-skill-runs child page may put on the wire. */
+export type PiSkillRunsEnvelopeAction =
+  | PiSkillRunsAction
+  | AssistantWorkspaceChildControlAction;
+
+/** Pi Skill Run child -> host envelope from the pi-skill-runs page. */
+export type PiSkillRunsActionEnvelope = {
+  [Action in PiSkillRunsEnvelopeAction]: {
+    source: "pi-skill-runs";
+    owner: Extract<AssistantWorkspaceOwner, { source: "pi-skill-runs" }> | null;
+    actionId?: string;
+    /** Pi child envelopes never carry a shell tab field. */
+    tab?: never;
+    action: Action;
+    payload: AssistantWorkspaceChildActionPayloadFor<Action>;
+  };
+}[PiSkillRunsEnvelopeAction];
+
 /**
  * SkillRunner legacy child -> host envelope shape (pre-convergence child
  * pages carried no source/owner fields). Kept structurally loose so the host
@@ -447,6 +594,8 @@ export type AssistantWorkspaceChildActionEnvelope =
   | AcpChatActionEnvelope
   | AcpSkillsActionEnvelope
   | SkillrunnerActionEnvelope
+  | PiConversationsActionEnvelope
+  | PiSkillRunsActionEnvelope
   | AssistantWorkspaceLegacyChildActionEnvelope;
 
 /**
@@ -496,7 +645,9 @@ export type _AssistantActionSubsetCoverageGuard = AssistantActionContractAssert<
     | AcpChatOnlyAction
     | AcpSkillsOnlyAction
     | AcpSharedAction
-    | SkillrunnerOnlyAction,
+    | SkillrunnerOnlyAction
+    | PiConversationsOnlyAction
+    | PiSkillRunsOnlyAction,
     keyof AssistantWorkspaceActionPayloadMap
   >
 >;

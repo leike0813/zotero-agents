@@ -24,6 +24,7 @@ describe("workflow archive Zotero runtime", function () {
     });
     const targetPath = joinPath(fixture.path, "archive.zip");
     const archive = createWorkflowArchiveApi();
+    let primaryFailure: { error: unknown } | undefined;
     try {
       const written = await archive.writeZipAtomic({
         targetPath,
@@ -58,8 +59,23 @@ describe("workflow archive Zotero runtime", function () {
           );
         },
       );
-    } finally {
-      await fixture.cleanup();
+    } catch (error) {
+      primaryFailure = { error };
     }
+    try {
+      // Gecko's ZIP entry enumerator can keep the Windows mapping until GC.
+      if (Zotero.isWin) Components.utils.forceGC();
+      await fixture.cleanup();
+    } catch (cleanupError) {
+      if (!primaryFailure) throw cleanupError;
+      throw new AggregateError(
+        [primaryFailure.error, cleanupError],
+        `${String(primaryFailure.error)} (fixture cleanup: ${String(cleanupError)})`,
+        { cause: primaryFailure.error },
+      );
+    } finally {
+      fixture.release();
+    }
+    if (primaryFailure) throw primaryFailure.error;
   });
 });

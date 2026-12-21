@@ -71,8 +71,8 @@ Browsing and managing workflow products:
 The Migrations page reviews legacy Literature References and Citation
 artifacts in your personal library. On first startup and after a plugin or
 migration-definition upgrade, Zotero Agents runs a read-only scan and shows
-its progress. If it finds candidates, choose **Open migration** to review the
-issued run or **Later** to return to it another time. The page remains
+its progress. If it finds candidates, choose **Review migration** to inspect the
+affected items or **Later** to return another time. The page remains
 available from Dashboard → Migrations. Startup discovery never applies
 migration decisions or writes to your library.
 

@@ -1651,6 +1651,64 @@ describe("workflow execution seams", function () {
     });
   });
 
+  it("Workflow Job Terminal Resolution reads built-in Pi owner projections", function () {
+    const requestId = "resolution-pi-request";
+    const job = {
+      id: "job-pi",
+      state: "running",
+      request: { kind: "skillrunner.job.v1" },
+      result: { status: "deferred", requestId },
+      meta: { backendId: "builtin-pi", backendType: "builtin-pi", requestId },
+    };
+    const resolve = (projection?: {
+      status: string;
+      error?: string;
+      applyState?: string;
+      applyError?: string;
+    }) =>
+      resolveWorkflowJobTerminalResolution({
+        queue: { getJob: () => job } as any,
+        workflowRunId: "run-pi",
+        jobId: job.id,
+        resolvePiProviderProjection: () => projection as never,
+      });
+
+    assert.deepEqual(resolve(undefined), {
+      kind: "pending",
+      slotStatus: "unobserved",
+    });
+    assert.deepEqual(resolve({ status: "waiting_user" }), {
+      kind: "pending",
+      slotStatus: "waiting_user",
+    });
+    assert.deepEqual(resolve({ status: "failed", error: "boom" }), {
+      kind: "canonical-ready",
+      slotStatus: "failed",
+      outcome: { terminalState: "failed", requestId, reason: "boom" },
+    });
+    assert.deepEqual(resolve({ status: "recovery_required" }), {
+      kind: "canonical-ready",
+      slotStatus: "failed",
+      outcome: {
+        terminalState: "failed",
+        requestId,
+        reason: "skill_run_recovery_required",
+      },
+    });
+    assert.deepEqual(
+      resolve({ status: "succeeded", applyState: "succeeded" }),
+      {
+        kind: "canonical-ready",
+        slotStatus: "succeeded",
+        outcome: { terminalState: "succeeded", requestId },
+      },
+    );
+    assert.deepEqual(resolve({ status: "succeeded" }), {
+      kind: "local-ready",
+      slotStatus: "succeeded",
+    });
+  });
+
   it("Workflow Job Terminal Resolution reads SkillRunner request and run-key evidence", function () {
     const backendId = "resolution-skillrunner-backend";
     const workflowRunId = "run-skillrunner";
@@ -5482,6 +5540,68 @@ describe("workflow execution seams", function () {
     });
   });
 
+  it("waits for provider dispatch settlement before exposing a sealed owner to apply", async function () {
+    let releaseDispatch!: () => void;
+    const dispatch = new Promise<void>((resolve) => {
+      releaseDispatch = resolve;
+    });
+    const runState = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "sealed-before-dispatch",
+              label: "Sealed before dispatch",
+            },
+          } as any,
+          requests: [{ kind: "skillrunner.job.v1", skill_id: "deterministic" }],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "builtin-pi",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "builtin-pi",
+              type: "builtin-pi",
+              baseUrl: "local://builtin-pi",
+            },
+          },
+        },
+      },
+      {
+        executeWithProvider: async () => {
+          await dispatch;
+          return {
+            status: "succeeded",
+            requestId: "sealed-owner",
+            fetchType: "result",
+            resultJson: {},
+            responseJson: {},
+          };
+        },
+        resolveWorkflowJobTerminalResolution: () => ({
+          kind: "local-ready",
+          slotStatus: "succeeded",
+        }),
+      },
+    );
+    let terminalSettled = false;
+    void runState.terminalPromise.then(() => {
+      terminalSettled = true;
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isFalse(
+        terminalSettled,
+        "apply must wait for the queue's provider result",
+      );
+    } finally {
+      releaseDispatch();
+      await runState.terminalPromise;
+    }
+    assert.equal(runState.queue.getJob(runState.jobIds[0])?.state, "succeeded");
+  });
+
   it("settles terminal observation when an admitted queue job is missing", async function () {
     const runState = runWorkflowExecutionSeam(
       {
@@ -8031,4 +8151,59 @@ describe("workflow execution seams", function () {
       setDebugModeOverrideForTests();
     }
   });
+
+  for (const backendType of ["builtin-pi", "acp", "skillrunner"] as const) {
+    it(`passes the invocation window only to built-in Pi (${backendType})`, async function () {
+      const sourceWindow = { id: "invocation-window" };
+      let captured: Record<string, unknown> | undefined;
+      const runState = runWorkflowExecutionSeam(
+        {
+          prepared: {
+            workflow: {
+              manifest: {
+                id: "seam-builtin-pi-origin-window",
+                label: "Seam Built-in Pi Origin Window",
+                provider: "skillrunner",
+              },
+            } as any,
+            requests: [
+              { kind: "skillrunner.job.v1", skill_id: "deterministic" },
+            ],
+            skillDisplayById: {},
+            candidateSkipped: 0,
+            executionContext: {
+              providerId: backendType,
+              requestKind: "skillrunner.job.v1",
+              providerOptions: { engine: "deterministic" },
+              backend: {
+                id: backendType,
+                type: backendType,
+                baseUrl: "local://builtin-pi",
+              },
+              sourceWindow,
+            },
+          },
+        },
+        {
+          executeWithProvider: async ({ providerOptions }) => {
+            captured = providerOptions as Record<string, unknown>;
+            return {
+              status: "succeeded",
+              requestId: "pi-origin-window",
+              fetchType: "result",
+              resultJson: {},
+              responseJson: {},
+            };
+          },
+        },
+      );
+      await runState.idlePromise;
+      assert.isOk(captured, "provider dispatch should have run");
+      assert.equal(
+        captured?.originWindow,
+        backendType === "builtin-pi" ? sourceWindow : undefined,
+      );
+      assert.equal(captured?.engine, "deterministic");
+    });
+  }
 });

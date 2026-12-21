@@ -4,6 +4,16 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import semver from "semver";
+import { isWorkflowCatalogInput } from "./host-bridge/host-bridge-workflow-catalog";
+import {
+  buildPiAcceptanceReport,
+  collectPiCandidate,
+  type PiAcceptanceReport,
+} from "./check-pi-runtime-acceptance";
+import {
+  loadCompatibilityManifest,
+  sha256File,
+} from "./zotero-compatibility-fixture";
 
 export type ReleaseGateNextAction =
   | "resolve_blockers"
@@ -68,6 +78,7 @@ export type ReleaseGateReport = {
     test_node_full_passed: boolean;
     lint_check_passed: boolean;
   };
+  pi_acceptance?: { required: boolean; accepted: boolean };
   remotes: ReleaseGateRemoteState[];
   local_tag: {
     exists: boolean;
@@ -95,6 +106,8 @@ export type ReleaseGateArgs = {
   lintCheckPassed?: boolean;
   contentPackageReleaseVerified?: boolean;
   repo?: string;
+  piAcceptancePath?: string;
+  piXpiPath?: string;
 };
 
 const execFileAsync = promisify(execFile);
@@ -196,6 +209,7 @@ function uniqueSorted(values: string[]) {
 function isHostBridgeFile(file: string) {
   const normalized = normalizePath(file);
   return (
+    isWorkflowCatalogInput(normalized) ||
     HOST_BRIDGE_EXACT_FILES.has(normalized) ||
     HOST_BRIDGE_PREFIXES.some((prefix) => normalized.startsWith(prefix))
   );
@@ -399,6 +413,7 @@ function resolveNextAction(blockers: ReleaseGateBlocker[], hasTarget: boolean) {
 function suggestedCommands(args: {
   nextAction: ReleaseGateNextAction;
   targetVersion: string;
+  packageVersion: string;
 }) {
   switch (args.nextAction) {
     case "run_host_bridge_pipeline":
@@ -419,6 +434,12 @@ function suggestedCommands(args: {
         "Read .agents/skills/zotero-agents-release-coordinator/references/failure-recovery.md",
       ];
     case "ready_to_release":
+      if (args.targetVersion === normalizeTargetVersion(args.packageVersion)) {
+        return [
+          `git tag -a ${args.targetVersion} -m "Release ${args.targetVersion}"`,
+          `git push origin refs/tags/${args.targetVersion}`,
+        ];
+      }
       return [`npm run release -- ${args.targetVersion}`];
     default:
       return [];
@@ -483,6 +504,47 @@ export async function analyzeReleaseGate(
     : { exists: false, status: "missing" as const };
 
   const blockers: ReleaseGateBlocker[] = [];
+  const piRequired = Boolean(
+    targetVersion &&
+    semver.valid(targetVersion.replace(/^v/i, "")) &&
+    semver.gte(targetVersion.replace(/^v/i, ""), "0.10.0"),
+  );
+  let piAccepted = false;
+  if (piRequired) {
+    if (args.piAcceptancePath && args.piXpiPath) {
+      try {
+        const input: PiAcceptanceReport = JSON.parse(
+          await fs.readFile(args.piAcceptancePath, "utf8"),
+        );
+        const checked = buildPiAcceptanceReport(
+          input.candidate,
+          await loadCompatibilityManifest(
+            "tests/zotero/compatibility-matrix.json",
+          ),
+          input.items.flatMap((item) => item.attempts),
+        );
+        const actual = await collectPiCandidate(
+          args.piXpiPath,
+          checked.candidate.capacity,
+        );
+        piAccepted =
+          input.schema === checked.schema &&
+          checked.accepted &&
+          checked.candidate.sourceCommit === head.stdout.trim() &&
+          actual.dirty === false &&
+          actual.version === checked.candidate.version &&
+          checked.candidate.xpiSha256 === (await sha256File(args.piXpiPath));
+      } catch {
+        piAccepted = false;
+      }
+    }
+    if (!piAccepted)
+      addBlocker(
+        blockers,
+        "pi_acceptance_required",
+        "Complete matching Pi candidate acceptance evidence is required.",
+      );
+  }
   const currentBranch = branch.ok ? branch.stdout.trim() : "";
   if (!branch.ok || currentBranch !== "main") {
     addBlocker(blockers, "not_on_main", "Release must run from main.", {
@@ -516,11 +578,11 @@ export async function analyzeReleaseGate(
           targetVersion,
         },
       );
-    } else if (packageSemver && semver.lte(targetSemver, packageSemver)) {
+    } else if (packageSemver && semver.lt(targetSemver, packageSemver)) {
       addBlocker(
         blockers,
         "target_version_not_greater",
-        "Target version must be greater than package.json version.",
+        "Target version must be at least the package.json version.",
         { packageVersion, targetVersion },
       );
     }
@@ -650,12 +712,19 @@ export async function analyzeReleaseGate(
       test_node_full_passed: args.testNodeFullPassed === true,
       lint_check_passed: args.lintCheckPassed === true,
     },
+    ...(piRequired
+      ? { pi_acceptance: { required: true, accepted: piAccepted } }
+      : {}),
     remotes,
     local_tag: localTag,
     github_release: githubRelease,
     blockers,
     next_action: nextAction,
-    suggested_commands: suggestedCommands({ nextAction, targetVersion }),
+    suggested_commands: suggestedCommands({
+      nextAction,
+      targetVersion,
+      packageVersion,
+    }),
   };
 }
 
@@ -672,6 +741,18 @@ export function parseReleaseGateCliArgs(argv: string[]): ReleaseGateArgs {
   const args: ReleaseGateArgs = {};
   for (let index = 0; index < argv.length; ) {
     const entry = argv[index] || "";
+    if (entry === "--pi-acceptance" || entry.startsWith("--pi-acceptance=")) {
+      const option = readOptionValue(argv, index, "--pi-acceptance");
+      args.piAcceptancePath = option.value;
+      index += option.consumed;
+      continue;
+    }
+    if (entry === "--pi-xpi" || entry.startsWith("--pi-xpi=")) {
+      const option = readOptionValue(argv, index, "--pi-xpi");
+      args.piXpiPath = option.value;
+      index += option.consumed;
+      continue;
+    }
     if (entry === "--target" || entry.startsWith("--target=")) {
       const option = readOptionValue(argv, index, "--target");
       args.targetVersion = option.value;

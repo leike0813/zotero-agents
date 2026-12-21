@@ -106,6 +106,8 @@ export function renderMigratedChromeRegions(
           lifecycle: panelRecord(panel, "lifecycle"),
           onAction: options.onAction || (() => {}),
           statusTone: options.statusTone || (() => "muted"),
+          labelOf: (path: string, fallback: string) =>
+            labelOf(panel as Parameters<typeof labelOf>[0], path, fallback),
         }),
         mount,
       );

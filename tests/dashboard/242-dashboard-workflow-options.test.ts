@@ -301,9 +301,12 @@ describe("dashboard WorkflowOptionsRegion (src/dashboard)", function () {
     assert.ok(tabs[0].classList.contains("active"));
     assert.notOk(tabs[1].classList.contains("active"));
 
+    assert.equal(
+      container.querySelector(".workflow-settings-banner-title")?.textContent,
+      "Workflow One",
+    );
     const meta = container.querySelector(".workflow-settings-meta");
-    assert.equal(meta?.children[0]?.textContent, "Workflow: Workflow One");
-    assert.equal(meta?.children[1]?.textContent, "Provider: provider-x");
+    assert.equal(meta?.children[0]?.textContent, "Provider: provider-x");
     assert.ok(
       container.querySelector(
         ".workflow-settings-banner-profile .workflow-settings-banner-profile-select.custom-select",
@@ -1161,5 +1164,48 @@ describe("dashboard WorkflowOptionsRegion (src/dashboard)", function () {
       runtime.addon = previousAddon;
       restorePrefs();
     }
+  });
+
+  it("filters workflows locally in the split rail without clearing active draft or emitting host actions", async function () {
+    const actions: CapturedAction[] = [];
+    const container = renderRegion(makeSelection(), actions);
+    const topicInput = fieldRow(
+      container,
+      "topic",
+    ).querySelector<HTMLInputElement>("input")!;
+    topicInput.value = "unsaved-topic";
+    topicInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+
+    const search = container.querySelector<HTMLInputElement>(
+      '[data-role="workflow-options-search"]',
+    )!;
+    assert.ok(search, "workflow search input exists");
+    search.value = "Two";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flushPreactUpdates();
+
+    const visibleTabs = container.querySelectorAll<HTMLButtonElement>(
+      ".workflow-subtab-btn",
+    );
+    assert.equal(visibleTabs.length, 1);
+    assert.equal(
+      visibleTabs[0].querySelector(".workflow-subtab-name")?.textContent,
+      "Workflow Two",
+    );
+    assert.equal(
+      fieldRow(container, "topic").querySelector<HTMLInputElement>("input")!
+        .value,
+      "unsaved-topic",
+      "filtering workflows locally preserves the active draft",
+    );
+    assert.equal(actions.length, 0);
+
+    visibleTabs[0].click();
+    assert.deepEqual(actions, [
+      {
+        action: "select-workflow-settings-workflow",
+        payload: { workflowId: "wf-2" },
+      },
+    ]);
   });
 });

@@ -1,13 +1,13 @@
 {
   "schema": "synthesis-sidecar-runtime-bundle.v3",
-  "bundleId": "ca5357dbf81c6c898d914e14497ba6c42d113eda72fb5a40f7400075cab35d85",
+  "bundleId": "98e90ba90ac253b4befea8e1c0b18a4eea5751e81b8f61a261552012259d1249",
   "implementation": "rust-native",
   "serviceVersion": "0.1.0",
   "protocolVersion": "synthesis-sidecar.v1",
   "target": "darwin-x64",
   "targetTriple": "x86_64-apple-darwin",
   "executable": "synthesis-sidecar",
-  "buildFingerprint": "799fb3194b7550997ddaa30c25ae205102edf05c1b64c22d5db5d97c49f00d5c",
+  "buildFingerprint": "6b4704436e68287f2b6b69bb61b10b31758a43f317647b5de74dbee47b755afa",
   "capabilities": [
     "system.handshake",
     "system.shutdown",
@@ -21,10 +21,10 @@
     "compute.citation_graph_build",
     "compute.citation_graph_build_transfer"
   ],
-  "createdAt": "2026-11-26T13:23:53.000Z",
+  "createdAt": "2026-12-21T14:14:28.000Z",
   "expiresAt": null,
   "provenance": {
-    "sourceFingerprint": "9c9186a648c259fc9d1f16ecf8a32e84bcb80f13cb8cd05621241a1159cf37c5",
+    "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
     "toolchain": "nightly-2026-07-25",
     "cargoLockSha256": "b2f9614678d25ae66df48e7b5b05e27ac777ca8d0400bb386c264eba14d614f3",
     "licenseInventory": "licenses.json"
@@ -45,13 +45,13 @@
     {
       "path": "provenance.json",
       "bytes": 378,
-      "sha256": "49ac3f25f29cc2f70e5a1653a90ffb0e129c86bcf76d3daae9521629fc4639fd",
+      "sha256": "4977aaeaf99fbe18365237d53cea60109d5dee6a09a486d5a409532d9566cb02",
       "executable": false
     },
     {
       "path": "synthesis-sidecar",
-      "bytes": 8997408,
-      "sha256": "0105c8e20efba160a143e70de17f19c553f1387721e6462d206ef5b304fba89a",
+      "bytes": 9009728,
+      "sha256": "08010aff26daf38f0cb37ed720f9303693a056a042a7cb02dafdd3c1344e010c",
       "executable": true
     }
   ]

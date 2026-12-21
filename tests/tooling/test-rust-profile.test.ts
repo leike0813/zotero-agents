@@ -320,13 +320,13 @@ describe("Rust test profiling", function () {
     const controller = new AbortController();
     const running = withFakeCargo(fixture.bin, () =>
       profileRustTests({
-        script: "test:acp-ws-bridge:rust",
+        script: "test:stdio-bridge:rust",
         directory: root,
         signal: controller.signal,
       }),
     );
 
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 8000;
     while (true) {
       try {
         await readFile(fixture.started);

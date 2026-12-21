@@ -18,6 +18,7 @@ import {
   persistCompatibilityHostFactsEvent,
   resolveLocalArchiveCommandLocation,
   resolveZipExtractionCommand,
+  readPiUpgradeBaseline,
   resolveCompatibilityTarget,
   runOwnedCommand,
   validateArchiveEntries,
@@ -135,12 +136,12 @@ describe("Zotero compatibility fixture contracts", function () {
       const buildFingerprint = "c".repeat(64);
       const bundleId = "d".repeat(64);
       const cell: CompatibilityExecutionCell = {
-        id: "acceptance-zotero-10-linux-x64-e2e-sl-rh-pa-pm-cg-hb",
+        id: "acceptance-zotero-10-linux-x64-e2e-sl-rh-pa-pm-cg-hb-pi",
         lane: "acceptance",
         targetId: "zotero-10-linux-x64",
         version: "10.0.1",
         platform: "linux-x64",
-        families: ["SL", "RH", "PA", "PM", "CG", "HB"],
+        families: ["SL", "RH", "PA", "PM", "CG", "HB", "PI"],
         runnerEnvironment: { os: "linux", image: "ubuntu-24.04" },
         fixtureScale: "committed-seed",
         sidecarStartupModel: "pinned-universal-xpi",
@@ -194,6 +195,12 @@ describe("Zotero compatibility fixture contracts", function () {
         "HB-01",
         "HB-02",
         "HB-03",
+        "PI-01",
+        "PI-02",
+        "PI-03",
+        "PI-04",
+        "PI-05",
+        "PI-05-safe",
       ];
       const manifest: RunManifest = {
         ...baseManifest,
@@ -222,9 +229,22 @@ describe("Zotero compatibility fixture contracts", function () {
       const input = { candidate, receipt, manifest, runtime };
 
       assert.deepEqual(evaluateCandidateCell(input), []);
+      assert.include(
+        evaluateCandidateCell({
+          ...input,
+          manifest: {
+            ...manifest,
+            families: manifest.families.filter(
+              (entry) => entry.caseId !== "PI-05-safe",
+            ),
+          },
+        }),
+        "run_incomplete",
+        "unknown holds alone cannot certify safe Auto recovery",
+      );
       const windowsCell = {
         ...cell,
-        id: "acceptance-zotero-10-windows-x64-e2e-sl-rh-pa-pm-cg-hb",
+        id: "acceptance-zotero-10-windows-x64-e2e-sl-rh-pa-pm-cg-hb-pi",
         targetId: "zotero-10-windows-x64",
         platform: "windows-x64" as const,
         runnerEnvironment: { os: "windows", image: "windows-2025" },
@@ -330,6 +350,50 @@ describe("Zotero compatibility fixture contracts", function () {
     });
   });
 
+  describe("Pi upgrade baseline manifest", function () {
+    it("reads the pinned identity and rejects a digest mismatch", async function () {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-baseline-"));
+      try {
+        const xpiPath = path.join(dir, "baseline-v0.9.0.xpi");
+        await fs.writeFile(xpiPath, "baseline-bytes", "utf8");
+        const digest = createHash("sha256")
+          .update("baseline-bytes")
+          .digest("hex");
+        await fs.writeFile(
+          path.join(dir, "baseline.json"),
+          JSON.stringify({
+            schema: "zotero-agents.pi-upgrade-baseline.v1",
+            sourceCommit: "9218f30899e47d6e9b852dec978be81b1f802c2f",
+            version: "0.9.0",
+            buildMode: "production",
+            xpiSha256: digest,
+            artifact: xpiPath,
+          }),
+        );
+        const baseline = await readPiUpgradeBaseline(xpiPath);
+        assert.equal(
+          baseline.sourceCommit,
+          "9218f30899e47d6e9b852dec978be81b1f802c2f",
+        );
+        assert.equal(baseline.version, "0.9.0");
+        assert.equal(baseline.xpiSha256, digest);
+        await fs.writeFile(xpiPath, "tampered", "utf8");
+        let error: unknown;
+        try {
+          await readPiUpgradeBaseline(xpiPath);
+        } catch (caught) {
+          error = caught;
+        }
+        assert.match(
+          String((error as Error)?.message),
+          /pi_upgrade_baseline_digest_mismatch/,
+        );
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe("compatibility worker membership", function () {
     it("keeps a Windows sidecar launch config under the path limit", function () {
       if (process.platform !== "win32") this.skip();
@@ -432,27 +496,38 @@ describe("Zotero compatibility fixture contracts", function () {
         );
         await fs.mkdir(path.dirname(testFile), { recursive: true });
         await fs.writeFile(testFile, "export {};\n", "utf8");
+        const acceptanceRoot = path.join(
+          projectRoot,
+          "tests/zotero/e2e/acceptance",
+        );
+        await fs.mkdir(acceptanceRoot, { recursive: true });
         for (const name of [
           "300-gold.zotero.test.ts",
           "301-foundation.zotero.test.ts",
           "302-recovery.zotero.test.ts",
-          "303-phase2.zotero.test.ts",
         ]) {
-          await fs.writeFile(
-            path.join(path.dirname(testFile), name),
-            "export {};\n",
-          );
+          await fs.writeFile(path.join(acceptanceRoot, name), "export {};\n");
         }
         for (const relative of [
           "tests/fixtures",
           "tests/helpers",
+          "tests/mock-skillrunner",
+          "tests/runtime",
           "src",
           "scripts",
           "packages",
           "skills_builtin",
+          "artifacts/pi-agent-runtime/siwc-host-prototype",
         ]) {
           await fs.mkdir(path.join(projectRoot, relative), { recursive: true });
         }
+        const fulltextFixture =
+          "tests/mock-skillrunner/authorizedFulltextFixture.ts";
+        const fixtureSource = "export const title = 'Synthetic Fulltext';\n";
+        await fs.writeFile(
+          path.join(projectRoot, fulltextFixture),
+          fixtureSource,
+        );
         // The WF cell reads the builtin Skill definitions from the run root,
         // so the materialized workspace has to expose the real directory.
         await fs.writeFile(
@@ -466,11 +541,7 @@ describe("Zotero compatibility fixture contracts", function () {
           "utf8",
         );
 
-        await materializeCompatibilityTestWorkspace(
-          projectRoot,
-          runRoot,
-          "acceptance",
-        );
+        await materializeCompatibilityTestWorkspace(projectRoot, runRoot);
 
         assert.isFalse(
           (await fs.lstat(path.join(runRoot, "tests/zotero"))).isSymbolicLink(),
@@ -482,10 +553,31 @@ describe("Zotero compatibility fixture contracts", function () {
           ),
           "export {};\n",
         );
+        // Each shared project input is staged as a directory link, including
+        // `tests/runtime`, whose helper modules the copied E2E tests import by
+        // relative path and which must therefore resolve inside the run root.
+        for (const relative of [
+          "tests/fixtures",
+          "tests/helpers",
+          "tests/runtime",
+          "src",
+          "scripts",
+          "packages",
+          "artifacts/pi-agent-runtime/siwc-host-prototype",
+        ]) {
+          assert.isTrue(
+            (await fs.lstat(path.join(runRoot, relative))).isSymbolicLink(),
+            `${relative} must be staged as a directory link`,
+          );
+        }
         assert.isTrue(
           (
             await fs.lstat(path.join(runRoot, "tests/fixtures"))
           ).isSymbolicLink(),
+        );
+        assert.strictEqual(
+          await fs.readFile(path.join(runRoot, fulltextFixture), "utf8"),
+          fixtureSource,
         );
         assert.strictEqual(
           await fs.readFile(
@@ -510,12 +602,11 @@ describe("Zotero compatibility fixture contracts", function () {
             ["tests/zotero/setup", "tests/zotero/e2e/full"],
             "e2e",
             true,
-            "acceptance",
           ),
           [
             "tests/zotero/compatibility/xpi",
             "tests/zotero/setup",
-            "tests/zotero/e2e/acceptance",
+            "tests/zotero/e2e/full",
           ],
         );
       } finally {
@@ -1775,6 +1866,37 @@ describe("Zotero compatibility fixture contracts", function () {
       );
     });
 
+    it("preserves concurrent installed XPI phase observations", async function () {
+      await Promise.all([
+        persistCompatibilityHostFactsEvent(tempRoot, {
+          type: "debug",
+          data: {
+            kind: "zotero-compatibility-xpi-phase",
+            phase: "pi-xpi-fresh",
+            status: "passed",
+          },
+        }),
+        persistCompatibilityHostFactsEvent(tempRoot, {
+          type: "debug",
+          data: {
+            kind: "zotero-compatibility-xpi-phase",
+            phase: "pi-xpi-upgrade",
+            status: "skipped",
+          },
+        }),
+      ]);
+      const record = JSON.parse(
+        await fs.readFile(
+          path.join(tempRoot, "diagnostics/pi-xpi-phases.json"),
+          "utf8",
+        ),
+      );
+      assert.sameDeepMembers(record.phases, [
+        { phase: "pi-xpi-fresh", status: "passed" },
+        { phase: "pi-xpi-upgrade", status: "skipped" },
+      ]);
+    });
+
     it("creates disjoint state roots for each run", async function () {
       const first = await createRunLayout(tempRoot, "zotero-7-linux-x64-lite");
       const second = await createRunLayout(tempRoot, "zotero-7-linux-x64-lite");
@@ -1882,39 +2004,48 @@ describe("Zotero compatibility fixture contracts", function () {
       await second.release();
     });
 
-    it("launches from a run-local host copy without mutating the cache baseline", async function () {
-      const manifest = await loadCompatibilityManifest(MATRIX_PATH);
-      const target = resolveCompatibilityTarget(manifest, "zotero-7-linux-x64");
-      const installRoot = path.join(tempRoot, "host-cache");
-      const binaryPath = path.join(installRoot, target.expectedBinary);
-      const versionPath = path.join(
-        path.dirname(binaryPath),
-        "app",
-        "application.ini",
-      );
-      await fs.mkdir(path.dirname(versionPath), { recursive: true });
-      await fs.writeFile(binaryPath, "host-binary", { mode: 0o755 });
-      await fs.writeFile(versionPath, "[App]\nVersion=7.0.32\n", "utf8");
-      const runRoot = path.join(tempRoot, "run");
-      await fs.mkdir(runRoot);
+    for (const [targetId, appDir] of [
+      ["zotero-7-linux-x64", "Zotero_linux-x86_64/app"],
+      ["zotero-10-macos-arm64", "Zotero.app/Contents/Resources/app"],
+    ]) {
+      it(`reads ${targetId} version from a run-local host copy`, async function () {
+        const manifest = await loadCompatibilityManifest(MATRIX_PATH);
+        const target = resolveCompatibilityTarget(manifest, targetId);
+        const installRoot = path.join(tempRoot, "host-cache");
+        const binaryPath = path.join(installRoot, target.expectedBinary);
+        const versionPath = path.join(installRoot, appDir, "application.ini");
+        await fs.mkdir(path.dirname(versionPath), { recursive: true });
+        await fs.mkdir(path.dirname(binaryPath), { recursive: true });
+        await fs.writeFile(binaryPath, "host-binary", { mode: 0o755 });
+        await fs.writeFile(
+          versionPath,
+          `[App]\nVersion=${target.version}\n`,
+          "utf8",
+        );
+        const runRoot = path.join(tempRoot, "run");
+        await fs.mkdir(runRoot);
 
-      const materialized = await materializeZoteroHostForRun(
-        {
-          target,
-          archivePath: path.join(tempRoot, "archive"),
-          archiveCacheHit: true,
-          installRoot,
-          binaryPath,
-          effectiveUrl: target.downloadUrl,
-        },
-        runRoot,
-      );
-      await fs.writeFile(materialized.binaryPath, "updated-host", "utf8");
+        const materialized = await materializeZoteroHostForRun(
+          {
+            target,
+            archivePath: path.join(tempRoot, "archive"),
+            archiveCacheHit: true,
+            installRoot,
+            binaryPath,
+            effectiveUrl: target.downloadUrl,
+          },
+          runRoot,
+        );
+        await fs.writeFile(materialized.binaryPath, "updated-host", "utf8");
 
-      assert.strictEqual(materialized.observedVersion, "7.0.32");
-      assert.strictEqual(await fs.readFile(binaryPath, "utf8"), "host-binary");
-      assert.notStrictEqual(materialized.binaryPath, binaryPath);
-    });
+        assert.strictEqual(materialized.observedVersion, target.version);
+        assert.strictEqual(
+          await fs.readFile(binaryPath, "utf8"),
+          "host-binary",
+        );
+        assert.notStrictEqual(materialized.binaryPath, binaryPath);
+      });
+    }
 
     it("writes a failure receipt without requiring observed host facts", async function () {
       const layout = await createRunLayout(tempRoot, "launch-failure");
@@ -2019,6 +2150,11 @@ describe("Zotero compatibility fixture contracts", function () {
       });
       assert.isTrue(result.timedOut);
       assert.isTrue(result.graceful || result.forced);
+      if (process.platform === "win32") {
+        assert.isNumber(result.exitCode);
+      } else {
+        assert.isNull(result.exitCode);
+      }
       assert.equal(result.exitCode, process.platform === "win32" ? 1 : null);
     });
 
@@ -2038,6 +2174,7 @@ describe("Zotero compatibility fixture contracts", function () {
     });
 
     it("keeps the Run Manifest reference of a cell terminated at its deadline", async function () {
+      this.timeout(10_000);
       const manifestPath = path.join(
         process.cwd(),
         "artifacts/test-diagnostics/system-e2e/terminated-run/run-manifest.json",

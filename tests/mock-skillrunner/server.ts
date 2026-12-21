@@ -83,6 +83,49 @@ function normalizeStringArray(value: unknown) {
   return normalized;
 }
 
+function messageText(message: Record<string, unknown>) {
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (isObject(part) ? String(part.text || "") : ""))
+    .join("");
+}
+
+function parseCompactionRequest(messages: Array<Record<string, unknown>>) {
+  const message = messages.find((item) => item.role === "user");
+  if (!message) return undefined;
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(messageText(message));
+  } catch {
+    return undefined;
+  }
+  if (
+    !isObject(envelope) ||
+    envelope.schemaVersion !== 1 ||
+    typeof envelope.inputDigest !== "string" ||
+    !envelope.inputDigest ||
+    !Array.isArray(envelope.messages) ||
+    !Array.isArray(envelope.coveredEntryIds) ||
+    !envelope.coveredEntryIds.length ||
+    !envelope.coveredEntryIds.every(
+      (entryId) => typeof entryId === "string" && entryId.length > 0,
+    ) ||
+    !Array.isArray(envelope.retainedEntryIds) ||
+    !envelope.retainedEntryIds.every(
+      (entryId) => typeof entryId === "string" && entryId.length > 0,
+    )
+  )
+    return undefined;
+  return {
+    inputDigest: envelope.inputDigest,
+    coveredEntryIds: envelope.coveredEntryIds as string[],
+    retainedEntryIds: envelope.retainedEntryIds as string[],
+    messages: envelope.messages,
+  };
+}
+
 export type MockSkillRunnerServer = {
   baseUrl: string;
   close: () => Promise<void>;
@@ -301,6 +344,473 @@ export async function startMockSkillRunnerServer(args: {
         res.statusCode = 200;
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ delayMs: handshakeDelayMs }));
+        return;
+      }
+
+      const openAiPath = url.split("?")[0];
+      if (
+        method === "POST" &&
+        (openAiPath === "/v1/chat/completions" ||
+          openAiPath === "/chat/completions")
+      ) {
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = JSON.parse(bodyRaw || "{}") as Record<string, unknown>;
+        } catch {
+          payload = {};
+        }
+        const messages = Array.isArray(payload.messages)
+          ? (payload.messages as Array<Record<string, unknown>>)
+          : [];
+        const joined = messages.map(messageText).join("\n");
+        const pi04Sequence = joined.includes("[system-e2e:pi04-sequence:v1");
+        const pi04Parent = joined.match(
+          /\[system-e2e:pi04-sequence:v1:(\d+):([A-Za-z0-9]+)\]/,
+        );
+        const toolNames = new Map<string, string>();
+        for (const message of messages) {
+          for (const call of Array.isArray(message.tool_calls)
+            ? message.tool_calls
+            : []) {
+            if (isObject(call) && isObject(call.function))
+              toolNames.set(String(call.id), String(call.function.name));
+          }
+        }
+        const pi04ToolResults = messages
+          .filter((message) => message.role === "tool")
+          .map((message) =>
+            String(
+              message.name || toolNames.get(String(message.tool_call_id)) || "",
+            ),
+          );
+        const pi04Step = pi04ToolResults.includes("ask_user")
+          ? 2
+          : pi04ToolResults.includes("zotero_custom_note_write")
+            ? 1
+            : 0;
+        const hasToolResult = messages.some(
+          (message) => message.role === "tool",
+        );
+        const toolMarker = joined.match(
+          /\[system-e2e:tool:([A-Za-z0-9_.-]+)\]/,
+        );
+        // Optional percent-encoded JSON object for the one marked tool call.
+        // Encoding keeps JSON strings/arrays from terminating the marker.
+        const inputMarker = joined.match(/\[system-e2e:tool-input:([^\]]+)\]/);
+        let explicitToolInput: Record<string, unknown> | undefined;
+        if (inputMarker) {
+          try {
+            const input = JSON.parse(decodeURIComponent(inputMarker[1]!));
+            if (!isObject(input)) throw new Error("invalid_tool_input");
+            explicitToolInput = input;
+          } catch {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "invalid_tool_input" }));
+            return;
+          }
+        }
+        const asksUser = joined.includes("[system-e2e:tool:ask_user]");
+        const sealsAfterTool = joined.includes(
+          "[system-e2e:tool:submit_skill_result]",
+        );
+        const piAcquisitionSequence = joined.match(
+          /\[system-e2e:pi07-acquisition-loop:v1:([A-Za-z0-9-]+)\]/,
+        );
+        const piNoAcquisitionConversation = joined.includes(
+          "[system-e2e:pi08-conversation-no-acquisition:v1]",
+        );
+        const piToolResults = messages
+          .filter((message) => message.role === "tool")
+          .map((message) => {
+            let result: Record<string, unknown> = {};
+            try {
+              const parsed = JSON.parse(messageText(message));
+              if (isObject(parsed)) result = parsed;
+            } catch {
+              // A failed tool result still advances to the explicit failed seal.
+            }
+            return {
+              name: String(
+                message.name ||
+                  toolNames.get(String(message.tool_call_id)) ||
+                  "",
+              ),
+              result,
+            };
+          });
+        const piResult = (name: string) =>
+          [...piToolResults].reverse().find((entry) => entry.name === name)
+            ?.result;
+        const piValue = (name: string) => {
+          const result = piResult(name);
+          return result?.status === "completed" && isObject(result.value)
+            ? result.value
+            : undefined;
+        };
+        const slow = joined.includes("[system-e2e:slow]");
+        // Capacity measurement marker: hold every response (plain and
+        // tool-call alike) for a fixed interval after the headers and before
+        // the first chunk, so a foreground/common prompt can be paced.
+        const capacityDelay = joined.includes("[system-e2e:capacity]");
+        const model = String(payload.model || "system-e2e-local");
+        res.statusCode = 200;
+        res.setHeader("content-type", "text/event-stream");
+        res.setHeader("cache-control", "no-cache");
+        res.setHeader("connection", "keep-alive");
+        const completionId = `chatcmpl-${instanceId}-${nextId++}`;
+        const created = Math.floor(Date.now() / 1000);
+        const includeUsage =
+          isObject(payload.stream_options) &&
+          payload.stream_options.include_usage === true;
+        const emit = (
+          delta: Record<string, unknown>,
+          finish: string | null = null,
+        ) =>
+          res.write(
+            `data: ${JSON.stringify({
+              id: completionId,
+              object: "chat.completion.chunk",
+              created,
+              model,
+              choices: [{ index: 0, delta, finish_reason: finish }],
+              ...((finish === "stop" || finish === "tool_calls") && includeUsage
+                ? {
+                    usage: {
+                      prompt_tokens: 12,
+                      completion_tokens: 4,
+                      total_tokens: 16,
+                    },
+                  }
+                : {}),
+            })}\n\n`,
+          );
+        if (capacityDelay) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        emit({ role: "assistant", content: "" });
+        const compaction = parseCompactionRequest(messages);
+        if (compaction) {
+          const firstGoal = compaction.messages.find(
+            (message) =>
+              isObject(message) &&
+              message.role === "user" &&
+              typeof message.text === "string" &&
+              message.text.trim(),
+          );
+          const summary = {
+            schemaVersion: 1,
+            inputDigest: compaction.inputDigest,
+            coveredEntryIds: compaction.coveredEntryIds,
+            retainedEntryIds: compaction.retainedEntryIds,
+            goals: [
+              isObject(firstGoal)
+                ? firstGoal.text.trim().slice(0, 240)
+                : "Continue the covered conversation.",
+            ],
+            decisions: [],
+            constraints: [],
+            unfinishedWork: [],
+            artifactRefs: [],
+            effectReceiptRefs: [],
+            unresolved: [],
+            facts: [
+              {
+                text: `Covered ${compaction.coveredEntryIds.length} transcript entries.`,
+                sourceRefs: compaction.coveredEntryIds,
+              },
+            ],
+          };
+          emit({ content: JSON.stringify(summary) });
+          emit({}, "stop");
+        } else if (piAcquisitionSequence) {
+          const token = piAcquisitionSequence[1]!;
+          const ingest = piResult("zotero_literature_ingest");
+          const open = piValue("zotero_acquisition_open");
+          const observe = piValue("zotero_acquisition_observe");
+          const download =
+            piValue("zotero_acquisition_get_download") ||
+            piValue("zotero_acquisition_download");
+          const attachment = piResult("zotero_attachment_import");
+          const anyFailed = piToolResults.some(
+            ({ name, result }) =>
+              name !== "submit_skill_result" && result.status !== "completed",
+          );
+          const ingestValue = isObject(ingest?.value)
+            ? (ingest.value as Record<string, unknown>)
+            : undefined;
+          const ingestResult = isObject(ingestValue?.result)
+            ? (ingestValue.result as Record<string, unknown>)
+            : undefined;
+          const parentRef = isObject(ingestResult?.item)
+            ? ((ingestResult.item as Record<string, any>).ref as
+                | { libraryId?: unknown; key?: unknown }
+                | undefined)
+            : undefined;
+          let toolName = "";
+          let argumentsPayload: Record<string, unknown> = {};
+          let sealedOk = false;
+          if (
+            anyFailed ||
+            (ingest && !parentRef) ||
+            download?.state === "failed" ||
+            download?.state === "canceled" ||
+            observe?.state === "failed"
+          ) {
+            toolName = "submit_skill_result";
+          } else if (!ingest) {
+            toolName = "zotero_literature_ingest";
+            argumentsPayload = {
+              paper: {
+                itemType: "journalArticle",
+                fields: { title: SYNTHETIC_AUTHORIZED_FULLTEXT.title },
+                creators: [],
+                identifiers: { doi: `10.55555/${token}` },
+                landingUrl: `${baseUrl}${SYNTHETIC_AUTHORIZED_FULLTEXT.articlePath}`,
+                attachLandingUrlOnMissingPdf: false,
+              },
+            };
+          } else if (!open) {
+            toolName = "zotero_acquisition_open";
+            argumentsPayload = { parentRef };
+          } else if (!observe || observe.state !== "ready") {
+            if (observe)
+              await new Promise((resolve) =>
+                setTimeout(
+                  resolve,
+                  Math.min(5000, Number(observe.pollAfterMs) || 0),
+                ),
+              );
+            toolName = "zotero_acquisition_observe";
+            argumentsPayload = { pageRef: open.pageRef };
+          } else if (!download) {
+            const targets = Array.isArray(observe.targets)
+              ? observe.targets
+              : [];
+            const target = targets.find(
+              (entry) =>
+                isObject(entry) &&
+                /synthetic fulltext pdf/i.test(String(entry.label || "")),
+            );
+            if (isObject(target)) {
+              toolName = "zotero_acquisition_download";
+              argumentsPayload = {
+                pageRef: observe.pageRef,
+                revision: observe.revision,
+                targetRef: target.targetRef,
+                idempotencyKey: `system-e2e-pi-acquisition-${token}`,
+              };
+            } else {
+              toolName = "submit_skill_result";
+            }
+          } else if (download.state !== "ready") {
+            await new Promise((resolve) =>
+              setTimeout(
+                resolve,
+                Math.min(5000, Number(download.pollAfterMs) || 0),
+              ),
+            );
+            toolName = "zotero_acquisition_get_download";
+            argumentsPayload = { downloadRef: download.downloadRef };
+          } else if (!attachment) {
+            toolName = "zotero_attachment_import";
+            argumentsPayload = {
+              fileId: (download.file as Record<string, unknown>).fileId,
+              placement: { kind: "child", parentRef },
+              targetFilename: `system-e2e-pi-acquisition-${token}.pdf`,
+            };
+          } else if (!piValue("zotero_acquisition_release")) {
+            toolName = "zotero_acquisition_release";
+            argumentsPayload = { sessionRef: open.sessionRef };
+          } else {
+            toolName = "submit_skill_result";
+            sealedOk =
+              attachment.status === "completed" &&
+              piResult("zotero_acquisition_release")?.status === "completed";
+          }
+          if (toolName === "submit_skill_result") {
+            argumentsPayload = {
+              protocolVersion: 1,
+              result: { ok: sealedOk },
+            };
+          }
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: toolName,
+                  arguments: JSON.stringify(argumentsPayload),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (piNoAcquisitionConversation && !hasToolResult) {
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: "zotero_acquisition_open",
+                  arguments: JSON.stringify({
+                    parentRef: { libraryId: 1, key: "NO_GRANT" },
+                  }),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (
+          pi04Sequence &&
+          pi04Step === 2 &&
+          messages.some(
+            (message) =>
+              message.role === "user" &&
+              messageText(message).includes("Continue PI-04"),
+          )
+        ) {
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: "submit_skill_result",
+                  arguments: JSON.stringify({
+                    protocolVersion: 1,
+                    result: { ok: true },
+                  }),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (pi04Sequence && pi04Step < 2) {
+          const sequence = [
+            "zotero_custom_note_write",
+            "ask_user",
+            "submit_skill_result",
+          ] as const;
+          const name = sequence[pi04Step]!;
+          const argumentsPayload = [
+            JSON.stringify({
+              target: {
+                kind: "create",
+                parentRef: {
+                  libraryId: Number(pi04Parent?.[1] || 1),
+                  key: pi04Parent?.[2] || "PI04",
+                },
+              },
+              title: "PI-04",
+              markdown: "PI-04",
+            }),
+            JSON.stringify({ questions: [{ kind: "text", prompt: "PI-04" }] }),
+            JSON.stringify({ protocolVersion: 1, result: { ok: true } }),
+          ][pi04Step]!;
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: { name, arguments: argumentsPayload },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (pi04Sequence && pi04Step === 2) {
+          const text = "System E2E local provider streaming reply.";
+          for (const piece of text.split(" ")) {
+            emit({ content: `${piece} ` });
+            await new Promise((resolve) =>
+              setTimeout(resolve, pollDelayMs + 50),
+            );
+          }
+          emit({}, "stop");
+        } else if (toolMarker && !hasToolResult) {
+          // Auto Skill Run seals through the production `submit_skill_result`
+          // tool, so the deterministic model returns a protocol-valid payload
+          // rather than an empty placeholder.
+          const argumentsPayload = explicitToolInput
+            ? JSON.stringify(explicitToolInput)
+            : asksUser
+              ? JSON.stringify({
+                  questions: [{ kind: "confirm", prompt: "PI-04 continue?" }],
+                })
+              : ["bash", "powershell"].includes(toolMarker[1]!)
+                ? JSON.stringify({
+                    command:
+                      toolMarker[1] === "bash"
+                        ? "sleep 60"
+                        : "Start-Sleep -Seconds 60",
+                  })
+                : sealsAfterTool
+                  ? JSON.stringify({ protocolVersion: 1, result: { ok: true } })
+                  : "{}";
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: { name: toolMarker[1], arguments: argumentsPayload },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else if (asksUser && sealsAfterTool) {
+          // Interactive second step: once the user interaction is answered, the
+          // deterministic model seals through the production tool.
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: "submit_skill_result",
+                  arguments: JSON.stringify({
+                    protocolVersion: 1,
+                    result: { ok: true },
+                  }),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
+        } else {
+          const text = hasToolResult
+            ? "System E2E local provider tool result acknowledged."
+            : "System E2E local provider streaming reply.";
+          const pieces = slow ? text.split(" ") : [text];
+          for (const piece of pieces) {
+            emit({ content: slow ? `${piece} ` : piece });
+            if (slow) {
+              await new Promise((resolve) =>
+                setTimeout(resolve, pollDelayMs + 50),
+              );
+            }
+          }
+          emit({}, "stop");
+        }
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+      if (method === "GET" && openAiPath === "/v1/models") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [{ id: "system-e2e-local", object: "model" }],
+          }),
+        );
         return;
       }
 

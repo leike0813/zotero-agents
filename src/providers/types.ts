@@ -55,6 +55,8 @@ export type ProviderProgressEvent =
 export type ProviderOrchestrationContext = {
   prepareWorkflowExecution?: (requestId: string) => Promise<string>;
   requireSkillRunnerWorkflowDelivery?: boolean;
+  /** Workflow execution ceiling; a builtin-pi run may only lower its active budget. */
+  executionBudgetMs?: number;
   workflowId?: string;
   workflowLabel?: string;
   workflowRunId?: string;
@@ -67,6 +69,13 @@ export type ProviderOrchestrationContext = {
   sequenceStepIndex?: number;
   skillId?: string;
   finalStepId?: string;
+  /**
+   * Original Workflow reservation identity of a recovered builtin-pi run, so
+   * the Pi owner can rejoin its existing submission slot instead of opening a
+   * second pool. Scalars only; the queue stays authoritative for the slot.
+   */
+  workflowSubmissionId?: string;
+  workflowSubmissionUnitId?: string;
 };
 
 export type ProviderSupportsArgs = {
@@ -75,6 +84,8 @@ export type ProviderSupportsArgs = {
 };
 
 export type ProviderExecuteArgs = {
+  /** Host admission from the workflow manifest, outside the provider request. */
+  workflowAcquisition?: true;
   requestKind: string;
   request: unknown;
   backend: BackendInstance;

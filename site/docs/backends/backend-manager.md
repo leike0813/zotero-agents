@@ -1,6 +1,6 @@
 # Backend Manager
 
-The Backend Manager is the unified dialog for managing all backend configurations. Through it, you can add, edit, delete, and verify backend connections.
+The Backend Manager is the unified dialog for managing backend profiles. Through it, you can add, edit, delete, and verify ACP, SkillRunner, and Generic HTTP connections. The built-in Zotero Agent is shown here as a read-only summary that launches its own settings window.
 
 ## How to Open
 
@@ -76,7 +76,7 @@ ACP backends are locally running agent subprocesses. The configuration specifies
 
 There is an **Add from Preset** dropdown at the top of the ACP tab. After selecting a preset, the plugin automatically fills in the command and common parameters.
 
-Examples of preset default commands; see [ACP presets](./acp.md) for the complete 28-preset catalog, installation requirements and isolation scope.
+Examples of preset default commands; see [ACP presets](./acp.md) for the complete preset catalog, installation requirements and isolation scope.
 
 <!-- prettier-ignore -->
 | Preset | Command |
@@ -158,6 +158,17 @@ Generic HTTP backends are used to send requests to any HTTP service, primarily f
 | **Authentication** | No       | Select `none` or `bearer`                                        |
 | **Auth Token**     | No       | Bearer Token (only fill in when authentication is set to bearer) |
 | **Timeout**        | No       | Request timeout (milliseconds)                                   |
+
+## Built-in Agent
+
+The Built-in Agent tab shows a fixed summary: the backend name and its local target. It offers no editing controls, because connections, models, credentials, ChatGPT registrations, MCP tool sources, search sources, and maintenance all belong to the independent Zotero Agent settings window.
+
+Click **Open Zotero Agent Settings** to launch it, or focus it if it is already open. Both windows can stay open at the same time, and opening the settings window never saves or discards your Backend Profile drafts. Reopening it keeps the drafts you were editing.
+
+The settings window is also reachable without going through the Backend Manager:
+
+- **Preferences**: **Settings → Zotero Skills → Backends → Open Zotero Agent Settings**, to the left of **Open Backend Manager**
+- **Sidebar**: when a Pi conversation or Skill Run reports that no usable configuration exists, **Configure** opens the settings window directly
 
 ## Backend Capability Detection
 

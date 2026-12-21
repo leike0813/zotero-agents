@@ -1,10 +1,10 @@
 {
   "schema": "zotero-bridge-cli-release.v1",
-  "version": "0.5.2-dev.7",
-  "binariesVersion": "0.5.2-dev.7",
-  "preparationKey": "",
-  "buildFingerprint": "dc6ba403f7ed627427117a98242508225b9cedbc80980728a87260d4702ea354",
-  "binariesBuildFingerprint": "dc6ba403f7ed627427117a98242508225b9cedbc80980728a87260d4702ea354",
+  "version": "0.5.3-dev.0",
+  "binariesVersion": "0.5.3-dev.0",
+  "preparationKey": "4fb6ad91626f07bcb718de57230d08cd43b5ee6df5c6e9dccea9e7a7d349c6e4",
+  "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+  "binariesBuildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
   "fingerprintInputs": [
     "contracts/host-bridge/capabilities.v2.json",
     "contracts/host-bridge/cli-commands.v2.json",
@@ -30,49 +30,49 @@
     "scripts/host-bridge/build-zotero-bridge-cli.mjs",
     "scripts/host-bridge/package-zotero-bridge-cli.mjs"
   ],
-  "binaryAggregateSha256": "36ececb1c545c0725d590d3a704711248146bd540aef6fda37afea6c889ad8b9",
+  "binaryAggregateSha256": "6f04cfbb44120d54eafb1e9fba89beb260f276f5a903c2f445102e1a593fdac7",
   "binaries": [
     {
       "platform": "win32-x64",
       "binary": "zotero-bridge.exe",
-      "sha256": "2c33a39aeb345e174ace2345389b759a6940f782398c5c1e53c2920b589a79b8",
+      "sha256": "725b5ebed25d9083a7d97ceb580f8ca23db45db34d8f1cc34d41de02fb356fd5",
       "bytes": 10511360
     },
     {
       "platform": "darwin-x64",
       "binary": "zotero-bridge",
-      "sha256": "d59e55245bddc35939b6ec124821baae9cd550a83ccc1a671da7f555b4419341",
+      "sha256": "b85e4edaef5840a9f965b93a531f281c699fa31a5246636014a663d61d7470bc",
       "bytes": 10651084
     },
     {
       "platform": "darwin-arm64",
       "binary": "zotero-bridge",
-      "sha256": "6ca3014cc6264a665d1dc05a3588d314836126e2b3dff5ef3fe94690b5edc0cb",
-      "bytes": 10070464
+      "sha256": "bff35b81599135bc757ba518c33954ddbcb31c6c90300c28bc713ec7ecd68bad",
+      "bytes": 10070288
     },
     {
       "platform": "linux-x86",
       "binary": "zotero-bridge",
-      "sha256": "f0a0443cbd19ced8f5286559056df5434bb8bbf76046ea4a5bb03b3a8a13c56d",
-      "bytes": 10497164
+      "sha256": "893fcdc3dfb05f34b98893107d141367f781ba6340da0571448c91141016a4db",
+      "bytes": 10497180
     },
     {
       "platform": "linux-x64",
       "binary": "zotero-bridge",
-      "sha256": "c96b10aeba2341f067ce808e9f981f374f8b4ba9ca5500369436ddd42d4da9e5",
-      "bytes": 10173560
+      "sha256": "f662dc0a5f15ba46536afbc22a2533d3a7a901a602720eb33457316de996fcd4",
+      "bytes": 10173640
     },
     {
       "platform": "linux-arm",
       "binary": "zotero-bridge",
-      "sha256": "8ce0f6d925f43ee5595311419bcffa1edd1a12a8b87033e6b159772bcde25f33",
+      "sha256": "82936015fd433b9a7a2eb89f806a5411db37cc690de913138137445e5a3f127f",
       "bytes": 8617756
     },
     {
       "platform": "linux-arm64",
       "binary": "zotero-bridge",
-      "sha256": "e2dc6330d3c6217e262574e5e757efa5990e6817bf0e3ed044df8d1b0214d4bb",
-      "bytes": 9154392
+      "sha256": "09e7040c0c23470eb2791ee4417c0ba573959e5c054eea21cc0dace0f698f036",
+      "bytes": 9154136
     }
   ],
   "dispatchReason": "prebuild-only"

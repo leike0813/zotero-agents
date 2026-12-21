@@ -15,6 +15,7 @@ import {
   type AcpChatWorkspaceChangeKind,
 } from "./acpSessionManager";
 import type { AcpSidebarTarget } from "../../acpTypes";
+import type { AssistantWorkspaceTab } from "../../../shared/assistantWireContract";
 import { getAcpModelFavorites } from "../acpModelFavorites";
 import {
   createAcpChatWorkspaceOwner,
@@ -51,7 +52,7 @@ export type AcpChatTranscriptPageRequest = {
 };
 
 export type AcpChatSnapshotRefreshState = {
-  activeTab: "skillrunner" | "acp-chat" | "acp-skills";
+  activeTab: AssistantWorkspaceTab;
   hasActiveTarget: boolean;
   transcriptPaginationVirtualizationEnabled: boolean;
   executionDisplayMode: AssistantExecutionDisplayMode;
@@ -72,8 +73,8 @@ export function acpChatTranscriptPageKey(
 
 export const ACP_CHAT_CHANGE_PUBLICATION_MAPPING = {
   "active-scope": ["owner-navigation"],
-  status: ["owner-control", "composer"],
-  permission: ["permission", "owner-control"],
+  status: ["owner-control", "composer", "owner-navigation"],
+  permission: ["permission", "owner-control", "owner-navigation"],
   elicitation: ["owner-control"],
   "session-list": ["owner-navigation"],
   "transcript-boundary": ["transcript"],

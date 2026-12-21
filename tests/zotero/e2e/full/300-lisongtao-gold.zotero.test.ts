@@ -41,9 +41,9 @@ import { resolveHostBridgeCliBinary } from "../../../../src/modules/hostBridge/c
 import { getHostBridgeToken } from "../../../../src/modules/hostBridge/server/hostBridgeAuth";
 import { getHostBridgeServerStatus } from "../../../../src/modules/hostBridge/server/hostBridgeServer";
 import {
-  getAcpWebSocketBridgeSnapshot,
-  shutdownAcpWebSocketBridgeService,
-} from "../../../../src/modules/acp/transport/acpWebSocketBridgeService";
+  getWindowsStdioBridgeSnapshot,
+  shutdownWindowsStdioBridgeService,
+} from "../../../../src/platform/windowsStdioBridgeService";
 import { setDefaultSynthesisClientCompositionFactoryForTests } from "../../../../src/modules/synthesisClient/defaultClient";
 import {
   createBackendsPrefsDocument,
@@ -211,13 +211,17 @@ async function verifyEvidenceReferenceContext(
   evidenceRef: SignedEvidenceRef,
 ) {
   const context = await composition.client.readSemanticContext({ evidenceRef });
-  assert.isNotEmpty(context.results, "signed evidence context must be readable");
+  assert.isNotEmpty(
+    context.results,
+    "signed evidence context must be readable",
+  );
   assert.isTrue(
-    context.results.some((passage) =>
-      passage.evidenceRef.publication === evidenceRef.publication &&
-      passage.evidenceRef.identity === evidenceRef.identity &&
-      passage.evidenceRef.fragmentId === evidenceRef.fragmentId &&
-      passage.evidenceRef.sourceVersion === evidenceRef.sourceVersion,
+    context.results.some(
+      (passage) =>
+        passage.evidenceRef.publication === evidenceRef.publication &&
+        passage.evidenceRef.identity === evidenceRef.identity &&
+        passage.evidenceRef.fragmentId === evidenceRef.fragmentId &&
+        passage.evidenceRef.sourceVersion === evidenceRef.sourceVersion,
     ),
     "semantic context must return the requested signed evidence ref",
   );
@@ -576,11 +580,10 @@ async function runSemanticSearchBursts(
 function bindTestDefaultSynthesisClient(
   connection: Awaited<ReturnType<typeof readSystemE2ESidecarConnection>>,
 ) {
-  setDefaultSynthesisClientCompositionFactoryForTests(
-    () =>
-      createNativeSynthesisClientComposition({
-        getReadyConnection: () => connection,
-      }),
+  setDefaultSynthesisClientCompositionFactoryForTests(() =>
+    createNativeSynthesisClientComposition({
+      getReadyConnection: () => connection,
+    }),
   );
   return () => setDefaultSynthesisClientCompositionFactoryForTests(null);
 }
@@ -1040,7 +1043,8 @@ describe("Synthesis E2E gold library", function () {
         const retrieval = createNativeSynthesisRetrievalPort({
           getReadyConnection: () => connectionInfo,
         });
-        const previousPublicationBasis = (await retrieval.getState()).publication;
+        const previousPublicationBasis = (await retrieval.getState())
+          .publication;
         const topicRequest = syntheticTopicApplyRequest({
           name: "2k",
           paperRefs: [`${items[0].libraryID}:${items[0].key}`],
@@ -1182,9 +1186,10 @@ describe("Synthesis E2E gold library", function () {
           acp: { agentFamily: "codex" },
         };
         let acpConversationId = "";
-        const ownsAcpBridge = Zotero.isWin && !getAcpWebSocketBridgeSnapshot();
+        const ownsStdioBridge =
+          Zotero.isWin && !getWindowsStdioBridgeSnapshot();
         let acpWorkspaceDir = "";
-        let acpSearchBursts: Array<{
+        const acpSearchBursts: Array<{
           size: number;
           temperature: "cold" | "warm";
           elapsedMs: number;
@@ -1234,7 +1239,20 @@ describe("Synthesis E2E gold library", function () {
           ) as
             | { raw?: { targetDirsBySkill?: Record<string, string[]> } }
             | undefined;
-          assert.isOk(injected, "ACP Chat must report injected Skill targets");
+          assert.isOk(
+            injected,
+            `ACP Chat must report injected Skill targets: ${JSON.stringify(
+              acpSnapshot.diagnostics
+                .filter((entry) =>
+                  entry.kind.startsWith("acp_chat_injected_skill"),
+                )
+                .map(({ kind, message, detail }) => ({
+                  kind,
+                  message,
+                  detail,
+                })),
+            )}`,
+          );
           const skillId = "zotero-bridge-cli";
           const skillDir = injected!.raw?.targetDirsBySkill?.[skillId]?.[0];
           assert.isNotEmpty(skillDir, "current ACP Chat Skill copy is missing");
@@ -1325,10 +1343,7 @@ describe("Synthesis E2E gold library", function () {
               for (const ref of call.evidenceRefs) {
                 if (!publicationRef.value) {
                   publicationRef.value = ref.publication;
-                  await verifyEvidenceReferenceContext(
-                    topicClient,
-                    ref,
-                  );
+                  await verifyEvidenceReferenceContext(topicClient, ref);
                 }
                 assert.equal(ref.publication, publicationRef.value);
                 assert.equal(
@@ -1486,7 +1501,7 @@ describe("Synthesis E2E gold library", function () {
             }
           } finally {
             try {
-              if (ownsAcpBridge) await shutdownAcpWebSocketBridgeService();
+              if (ownsStdioBridge) await shutdownWindowsStdioBridgeService();
               if (acpWorkspaceDir) await removeRuntimePath(acpWorkspaceDir);
             } finally {
               try {
@@ -1667,7 +1682,11 @@ describe("Synthesis E2E gold library", function () {
           frame.addEventListener("message", observe);
           try {
             submit.click();
-            await waitUntilBounded(() => settled, 65_000, "workbench-search-settled");
+            await waitUntilBounded(
+              () => settled,
+              65_000,
+              "workbench-search-settled",
+            );
           } finally {
             frame.removeEventListener("message", observe);
           }
@@ -1699,11 +1718,22 @@ describe("Synthesis E2E gold library", function () {
                 fulltext: /full text|全文/i,
                 analysis: /analysis|分析/i,
               };
-              const rows = Array.from(doc.querySelectorAll(".retrieval-result-row"));
-              const row = (liveOllama ? rows : rows.slice(0, 1)).find((entry) => {
-                const source = entry.querySelector(".retrieval-source")?.textContent || "";
-                return entry.querySelector(".retrieval-title")?.textContent === expected &&
-                  (liveOllama ? Object.values(patterns) : [patterns[sourceKind]]).some(pattern => pattern.test(source));
+              const rows = Array.from(
+                doc.querySelectorAll(".retrieval-result-row"),
+              );
+              const candidates = liveOllama ? rows : rows.slice(0, 1);
+              const expectedSources = liveOllama
+                ? Object.values(patterns)
+                : [patterns[sourceKind]];
+              const row = candidates.find((entry) => {
+                const source =
+                  entry.querySelector(".retrieval-source-badge")?.textContent ??
+                  "";
+                return (
+                  entry.querySelector(".retrieval-title")?.textContent ===
+                    expected &&
+                  expectedSources.some((pattern) => pattern.test(source))
+                );
               });
               return row?.querySelector(".retrieval-excerpt")?.textContent;
             },
@@ -1844,7 +1874,8 @@ describe("Synthesis E2E gold library", function () {
         }
       } finally {
         if (!liveOllama) {
-          if (previousTimeout === undefined) Services.prefs.clearUserPref(networkTimeout);
+          if (previousTimeout === undefined)
+            Services.prefs.clearUserPref(networkTimeout);
           else Services.prefs.setIntPref(networkTimeout, previousTimeout);
         }
         for (const [key, value] of oldPrefs) {

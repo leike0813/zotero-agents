@@ -66,6 +66,12 @@ Navegación y gestión de productos de flujos de trabajo:
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/dashboard_products.webp" alt="Almacenamiento de productos del Dashboard" title="Almacenamiento de productos del Dashboard" loading="lazy" /><figcaption>Almacenamiento de productos del Dashboard</figcaption></figure>
 
+### Migraciones
+
+Al iniciar por primera vez o tras actualizar el complemento o las reglas de migración, Zotero Agents busca datos antiguos de referencias y citas en la biblioteca personal. El análisis es de solo lectura. Elija **Revisar migración** para ver los resultados o **Más tarde** para volver desde **Dashboard → Migraciones**.
+
+Revise las opciones del asistente para cada tipo de problema. La decisión de grupo se aplica a todas las páginas, incluso a las filas ocultas por un filtro. Abra los detalles de un elemento para elegir una excepción. En la revisión final, excluya lo que quiera dejar pendiente. Los cambios se escriben al confirmar la aplicación. El historial muestra el resultado.
+
 ## Skill Feedback
 
 El panel Skill Feedback muestra las valoraciones recientes de ejecuciones de skills:

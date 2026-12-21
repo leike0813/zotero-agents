@@ -5,6 +5,7 @@ import path from "node:path";
 import { JSDOM } from "jsdom";
 
 import {
+  createHarnessSynthesisSession,
   handleRequest,
   rebuildHarnessBundles,
 } from "../../scripts/ui-harness-serve";
@@ -26,6 +27,7 @@ import {
 import { createReadonlySqliteAdapter } from "../../src/modules/harness/sqliteReadonly";
 import { createReadonlySqliteDatabase } from "../../src/modules/harness/sqliteReadonly";
 import { createSynthesisReadonlyPort } from "../../src/modules/harness/synthesisReadonlyPort";
+import { createHarnessRetrieval } from "../../src/modules/harness/synthesisReadonlyRetrieval";
 import { createSynthesisClientFromPort } from "../../src/modules/synthesisClient/clientPortAdapter";
 import { createDefaultSynthesisUiState } from "../../src/modules/synthesis/uiModel";
 import { toSynthesisWorkbenchReadState } from "../../src/modules/synthesisClient/workbenchUiAdapter";
@@ -1172,6 +1174,11 @@ describe("UI readonly harness", function () {
       INSERT INTO collections VALUES (1, 1, 'COLL1234', 'Harness Collection');
       INSERT INTO collectionItems VALUES (1, 10);
       INSERT INTO itemNotes VALUES (11, 10, 'Digest', '<p>readonly note</p>');
+      WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<205)
+      INSERT INTO items SELECT 100+n, 1, printf('K%07d', n), 1, '2026-01-01', '2026-01-02' FROM ids;
+      INSERT INTO items VALUES (999, 2, 'OTHER123', 1, '2026-01-01', '2026-01-02');
+      INSERT INTO items VALUES (1000, 1, 'DELETED1', 1, '2026-01-01', '2026-01-02');
+      INSERT INTO deletedItems VALUES (1000);
     `);
     db.close();
 
@@ -1184,9 +1191,24 @@ describe("UI readonly harness", function () {
         libraryId: 1,
         limit: 50,
       });
-      assert.equal(page.items.length, 1);
+      assert.equal(page.items.length, 50);
+      assert.equal(page.hasMore, true);
       assert.equal(page.items[0].itemKey, "ABCD1234");
       assert.equal(page.items[0].title, "Harness Paper");
+      const sourcePage = adapter.indexSources.page("", 26);
+      assert.equal(sourcePage.length, 26);
+      assert.equal(sourcePage[0].paper_ref, "1:ABCD1234");
+      assert.equal(sourcePage[0].year, "2024");
+      assert.equal(
+        adapter.indexSources.page(sourcePage.at(-1)!.paper_ref, 26).length,
+        26,
+      );
+      assert.deepEqual(
+        adapter.indexSources
+          .byRefs(["1:ABCD1234", "1:NOTE1234", "1:DELETED1", "2:OTHER123"])
+          .map((row) => row.paper_ref),
+        ["1:ABCD1234"],
+      );
       assert.deepEqual(page.items[0].creators, ["Ada Lovelace"]);
       assert.deepEqual(page.items[0].tags, ["synthesis"]);
       assert.deepEqual(page.items[0].collections, ["COLL1234"]);
@@ -1296,6 +1318,83 @@ describe("UI readonly harness", function () {
       );
       const chrome = await client.workbench.readChrome({ state });
       assert.equal(chrome.readonly, true);
+      const session = createHarnessSynthesisSession(client);
+      const legacyDigest = await session.dispatch("hostCommand", {
+        command: "resolveTopicPaperDigest",
+        args: {
+          topicId: "topic:readonly",
+          paper_ref: "1:ABCD1234",
+          digest_ref: {
+            paper_ref: "1:ABCD1234",
+            payload_type: "digest-markdown",
+            note_key: "NOTE1234",
+            path: "expired-run/digest.md",
+          },
+          include_representative_image: true,
+        },
+      });
+      assert.equal(legacyDigest.messages[0].type, "synthesis:digest");
+      assert.equal(
+        (legacyDigest.messages[0].payload as any).status,
+        "unavailable",
+      );
+      const ready = await session.dispatch("ready", {});
+      assert.deepEqual(
+        ready.messages.map(({ type }) => type),
+        ["synthesis:init", "synthesis:chrome"],
+      );
+      const tagsTab = await session.dispatch("selectTab", { tab: "tags" });
+      const superseded = await session.readSurface(ready.continuation!);
+      assert.deepEqual(superseded.messages, []);
+      const loaded = await session.readSurface(tagsTab.continuation!);
+      assert.equal(loaded.messages[0].type, "synthesis:surface");
+      assert.equal((loaded.messages[0].payload as any).surface, "tags");
+      assert.equal(
+        (loaded.messages[0].payload as any).request.requestId,
+        tagsTab.continuation,
+      );
+      const originalRead = client.workbench.readSurface;
+      client.workbench.readSurface = async () => {
+        throw new Error("snapshot read failed");
+      };
+      try {
+        const refresh = await session.dispatch("refresh", {});
+        const failed = await session.readSurface(refresh.continuation!);
+        assert.equal(failed.messages[0].type, "synthesis:surface-error");
+        assert.equal(
+          (failed.messages[0].payload as any).requestId,
+          refresh.continuation,
+        );
+        const retained = (refresh.messages[0].payload as any).tags.rows;
+        assert.deepEqual(
+          retained.map((row: { tag: string }) => row.tag),
+          ["method:survey"],
+        );
+      } finally {
+        client.workbench.readSurface = originalRead;
+      }
+      const retry = await session.dispatch("refresh", {});
+      assert.equal(
+        (await session.readSurface(retry.continuation!)).messages[0].type,
+        "synthesis:surface",
+      );
+      const retrieval = await session.dispatch("selectTab", {
+        tab: "retrieval",
+      });
+      assert.equal(retrieval.continuation, undefined);
+      assert.equal(
+        (retrieval.messages.at(-1)?.payload as any).selectedTab,
+        "retrieval",
+      );
+      const indexTab = await session.dispatch("selectTab", { tab: "registry" });
+      let indexPage = await session.readSurface(indexTab.continuation!);
+      while (indexPage.continuation) {
+        indexPage = await session.readSurface(indexPage.continuation);
+      }
+      const { registry } = (indexPage.messages[0].payload as any).snapshot;
+      assert.equal(registry.window.total, 1);
+      assert.equal(registry.window.hasNext, false);
+      assert.equal(registry.rows[0].paper_ref, "1:ABCD1234");
       for (const surface of [
         "home",
         "topics",
@@ -1381,34 +1480,12 @@ describe("UI readonly harness", function () {
     }
   });
 
-  it("keeps Synthesis harness bridge aligned with structured topic detail and readonly review actions", async function () {
-    const source = await readFile("scripts/ui-harness-serve.ts", "utf8");
+  it("keeps Synthesis readonly composition isolated from native owners and writers", async function () {
     const composition = await readFile(
       "src/modules/harness/synthesisReadonlyClient.ts",
       "utf8",
     );
 
-    assert.ok(source.includes('command === "openTopicArtifact"'));
-    assert.ok(source.includes("runtime.client.workbench.readChrome"));
-    assert.ok(source.includes("runtime.client.workbench.readSurface"));
-    assert.ok(source.includes("runtime.client.workbench.readTopicDetail"));
-    assert.ok(source.includes("runtime.client.workbench.readPaperDigest"));
-    assert.ok(source.includes("toSynthesisWorkbenchReadState"));
-    assert.ok(source.includes("toSynthesisUiSnapshotInput"));
-    assert.ok(source.includes("toSynthesisWorkbenchPaperDigestReadRequest"));
-    assert.equal(source.includes("function paperDigestReadRequest"), false);
-    assert.equal(
-      source.includes(
-        'toSynthesisJsonObject(runtime.state, "$.workbench.state")',
-      ),
-      false,
-    );
-    assert.equal(
-      source.includes("input as unknown as SynthesisUiSnapshotInput"),
-      false,
-    );
-    assert.equal(source.includes("runtime.service"), false);
-    assert.equal(source.includes("getSynthesisSnapshot"), false);
     assert.ok(composition.includes("createSynthesisClientFromPort"));
     assert.ok(composition.includes("createSynthesisReadonlyPort"));
     assert.equal(composition.includes("legacyComposition"), false);
@@ -1416,11 +1493,132 @@ describe("UI readonly harness", function () {
     assert.equal(composition.includes("synthesis/repository"), false);
     assert.equal(composition.includes("getRuntimePersistencePaths"), false);
     assert.equal(composition.includes("createNativeSynthesisClient"), false);
-    assert.ok(source.includes('refreshSynthesisInput(runtime, "concepts")'));
-    assert.ok(source.includes('type: "synthesis:topic-detail"'));
-    assert.equal(source.includes('type: "synthesis:artifact"'), false);
-    assert.ok(source.includes("readonlyReasonForAction(command)"));
-    assert.ok(source.includes('action.includes("apply")'));
+  });
+
+  it("browses only the published retrieval groups and rejects stale cursors", async function () {
+    const dir = await mkdtemp(path.join(tmpdir(), "zs-retrieval-"));
+    const file = path.join(dir, "snapshot.sqlite");
+    const db = await createDatabase(file);
+    db.exec(
+      await readFile(
+        "rust/synthesis-sidecar/crates/synthesis-repository/src/schema.sql",
+        "utf8",
+      ),
+    );
+    db.exec(`
+      INSERT INTO synt_retrieval_publication(publication_id,role,identity_json,scope_json,created_at)
+        VALUES ('live','active','{}','{}',''), ('next','staging','{}','{}','');
+      INSERT INTO synt_retrieval_state(singleton_id,status,active_publication_id) VALUES (1,'ready','live');
+      INSERT INTO synt_retrieval_group(publication_id,group_id,item_identity,library_id,source_json,status)
+        VALUES ('live','a','1:AAAAAAAA',1,'{"kind":"metadata"}','ready'),
+        ('live','b','1:BBBBBBBB',1,'{"kind":"metadata"}','ready'),
+        ('next','c','1:CCCCCCCC',1,'{"kind":"metadata"}','ready');
+    `);
+    db.close();
+    const database = await createReadonlySqliteDatabase(file);
+    try {
+      const retrieval = createHarnessRetrieval(database);
+      assert.equal(retrieval.readState().progress.completedGroups, 2);
+      const first = retrieval.explore({ operation: "browse", limit: 1 });
+      assert.deepEqual(first.rows[0].itemRef, {
+        libraryId: 1,
+        key: "AAAAAAAA",
+      });
+      assert.ok(first.nextCursor);
+      const second = retrieval.explore({
+        operation: "browse",
+        limit: 1,
+        publication: first.publication,
+        cursor: first.nextCursor,
+      });
+      assert.equal(second.rows[0].identity, "1:BBBBBBBB");
+      assert.equal(second.nextCursor, null);
+      assert.throws(() =>
+        retrieval.explore({
+          operation: "browse",
+          libraryId: 2,
+          cursor: first.nextCursor!,
+        }),
+      );
+    } finally {
+      database.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reaches the last Index page and searches beyond the first 200 sources", async function () {
+    this.timeout(15_000);
+    const dir = await mkdtemp(path.join(tmpdir(), "zs-index-window-"));
+    const file = path.join(dir, "snapshot.sqlite");
+    const db = await createDatabase(file);
+    db.exec(
+      await readFile(
+        "rust/synthesis-sidecar/crates/synthesis-repository/src/schema.sql",
+        "utf8",
+      ),
+    );
+    db.exec(`
+      WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<201)
+      INSERT INTO synt_reference_source SELECT printf('1:%08d', n), 1, printf('%08d', n),
+        printf('Paper %03d', n), '2025', 'sha256:' || lower(hex(zeroblob(32))), '{}', '' FROM ids;
+      INSERT INTO synt_reference_raw VALUES ('ref201','','1:00000201','',1,'','Cited Paper','','2023','[]','Cited Paper (2023)','','active','[]','[]','','');
+      INSERT INTO synt_cache_basis(cache_key,cache_kind,status,basis_value)
+        VALUES ('reference-sidecar:library','reference','stale','fixture-basis');
+    `);
+    db.close();
+    const database = await createReadonlySqliteDatabase(file);
+    try {
+      const client = createSynthesisClientFromPort(
+        createSynthesisReadonlyPort({ database, libraryId: 1 }),
+      );
+      const session = createHarnessSynthesisSession(client);
+      async function openPage(
+        action: string,
+        payload: Record<string, unknown>,
+      ) {
+        let response = await session.dispatch(action, payload);
+        while (response.continuation)
+          response = await session.readSurface(response.continuation);
+        assert.equal(response.messages[0]?.type, "synthesis:surface");
+        return (response.messages[0].payload as any).snapshot.registry;
+      }
+      const first = await openPage("selectTab", { tab: "registry" });
+      assert.equal(first.cacheStatus.status, "stale");
+      assert.equal(first.cacheStatus.basis_hash, "fixture-basis");
+      assert.deepEqual(
+        [first.rows.length, first.window.total, first.window.hasNext],
+        [100, 201, true],
+      );
+      const last = await openPage("navigateIndexWindow", { direction: "last" });
+      assert.deepEqual(
+        [last.window.number, last.rows.length, last.window.hasNext],
+        [3, 1, false],
+      );
+      const filtered = await openPage("setFilters", {
+        registry: { search: "Cited Paper" },
+      });
+      assert.equal(filtered.window.number, 1);
+      assert.deepEqual(
+        filtered.rows.map((row: { paper_ref: string }) => row.paper_ref),
+        ["1:00000201"],
+      );
+      assert.equal(filtered.rows[0].reference_count, 1);
+      const expanded = await openPage("setFilters", {
+        registry: { expandedSourceRefs: ["1:00000201"] },
+      });
+      assert.equal(expanded.rows[0].references[0].title, "Cited Paper");
+      const referenced = await openPage("setFilters", {
+        registry: { scope: "referenced", bindingStatus: "unbound" },
+      });
+      assert.equal(referenced.window.total, 1);
+      assert.equal(
+        referenced.rows[0].references[0].reference_instance_id,
+        "ref201",
+      );
+    } finally {
+      database.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("builds Synthesis readonly harness i18n envelopes from locale FTL files", function () {
@@ -1431,7 +1629,7 @@ describe("UI readonly harness", function () {
 
     const zh = buildHarnessSynthesisI18nEnvelope("zh-CN");
     assert.equal(zh.locale, "zh-CN");
-    assert.equal(zh.messages["synthesis-page-title"], "Synthesis 工作台");
+    assert.equal(zh.messages["synthesis-page-title"], "综合工作台");
     assert.equal(zh.messages["synthesis-action-clear"], "清除");
 
     const es = buildHarnessSynthesisI18nEnvelope("es-ES");

@@ -1,18 +1,18 @@
 {
   "schema": "host-bridge.review-mirror.v2",
-  "generatedAt": "2026-12-02T07:26:56.249Z",
-  "sourceCommit": "83daa6bded20826dd001b5f92f06e0cbd780f3e4",
+  "generatedAt": "2026-12-13T09:48:04.236Z",
+  "sourceCommit": "21d66d6b9985ce193f84ecf064947945be9efcfa",
   "surfaceDefinitions": {
     "path": "contracts/host-bridge/surfaces.json",
     "schema": "host-bridge.surface-definitions.v1",
-    "sha256": "363dca4c5459218aa39d011092565e157e9402865dd9144ade87c19b9f1ddaa4"
+    "sha256": "8d4c9749e3d2a1da93ac8eef474af888673fc07ed890b27159f498722c1a68d1"
   },
   "candidateReleaseSet": {
     "schema": "host-bridge.release-set.v4",
     "status": "planned",
-    "releaseSetId": "hbrs-4fb7e8be09468c75b489c8d8",
-    "payloadDigest": "sha256:4fb7e8be09468c75b489c8d84c466c60566ba8867dc818e99cdb8be3485ef1b2",
-    "sourceCommit": "60a6358a75c1d053156affc3a1bfafb23e95b382"
+    "releaseSetId": "hbrs-afb5b8d12646cf1a047f5e4d",
+    "payloadDigest": "sha256:afb5b8d12646cf1a047f5e4d7b61ec83e14cbed21b9080e05f31febe6af9abab",
+    "sourceCommit": "21d66d6b9985ce193f84ecf064947945be9efcfa"
   },
   "latestCompleteRelease": null,
   "fileCount": 171,
@@ -1840,10 +1840,10 @@
       "relativePath": "references/workflow-catalog.md",
       "artifactPath": "zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-agent/references/workflow-catalog.md",
-      "sourceSha256": "bf42186b700c919bf2c13201b6d6a4a4b76d400ee44f7ca99da611d5385d170e",
-      "protectedStructureSha256": "360af7381fe0e8f05e369d466895030699577e7480584ae2e6fa083580e770a4",
-      "translatedSha256": "276e358f4ec195cba9a2ae74bd07aaa150bd89d9224db2a2309c388ddef3393f",
-      "translatedStructureSha256": "360af7381fe0e8f05e369d466895030699577e7480584ae2e6fa083580e770a4"
+      "sourceSha256": "28be793d803d7cd9aa4322ec5d8bd6ce5e77163dac32b8f4d29f4240598d5d43",
+      "protectedStructureSha256": "302802cd2585a86acb5095658aa7afc6a8c967c40ca62ced7f6089b0137ba818",
+      "translatedSha256": "dc4d3fde0da8c912d4f41cbef10d270cae08423ba8eb97494637e0c678cb3a3d",
+      "translatedStructureSha256": "302802cd2585a86acb5095658aa7afc6a8c967c40ca62ced7f6089b0137ba818"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",

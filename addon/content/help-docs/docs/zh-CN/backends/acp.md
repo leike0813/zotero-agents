@@ -103,7 +103,7 @@ Chat/Skills 共用选择器：提供方默认折叠，可搜索名称及 ID。�
 
 安装 Antigravity CLI 1.5.0 或更新版本，运行 `agy` 或 `agy acp --login` 登录，再在后端管理器中选择 Google Antigravity 预设。如果 Zotero 找不到 `agy`，请将命令改为可执行文件的绝对路径，并保留首个参数 `acp`。若为 Antigravity 显式配置了 HTTP MCP 服务器，请在 `acp` 后添加 `--process-per-session`。[Google ACP 配置指南](https://antigravity.google/docs/ide/extensions/acp)
 
-在 ACP Chat 和交互式 ACP Skills 中，Agent 的结构化提问会以表单显示。填写后可以检查并提交，也可以选择**拒绝**或**取消**。
+ACP Chat 和交互式 ACP Skills 会将 Agent 的结构化提问显示为表单。**查看表单**打开带校验的交互抽屉；**提交**仅在当前值通过校验后发送；**拒绝**在不发送值的情况下明确拒绝请求；**取消**或 Esc 则不发送值并撤回请求。
 
 选择预设后仍可手动修改任何字段。添加任一 OpenCode 预设都会创建新配置；已有配置不会改变。
 

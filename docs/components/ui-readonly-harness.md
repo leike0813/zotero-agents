@@ -261,6 +261,12 @@ production surface adapter but reads from the readonly store:
 - **skillrunner** — SkillRunner v3 run-store projections (`runKey` identity,
   `requestId` as backend correlation only).
 
+ACP form requests and reply-submission feedback belong to the active owner.
+A database snapshot can lack these transient values. The offline page leaves
+them empty in that case. Publication tests supply owner-scoped examples for
+pending forms, submissions and failures. Authentication answers and form
+contents stay out of the mock action log.
+
 `bootstrap()` re-creates the channels with a fresh `scopeKey`, initializes
 every source (`cause: "initialization"`), and returns the init payload
 (`scopeKey`, surface configuration, surface labels) plus the queued
@@ -321,6 +327,40 @@ maps each blocked action to a reason (`clipboard`, `host-api`,
 The locale control covers the plugin's eleven locales; the selection is
 stored in `localStorage`, mirrored into the page URL, and forwarded to the
 server as the `x-zs-harness-locale` header for Synthesis i18n envelopes.
+
+### Inspecting the workspace
+
+The Workspace and its children announce readiness through their page bridges.
+Synthesis publishes the page chrome first. The browser then requests the
+selected surface with the returned continuation. Switching tabs or changing
+filters supersedes the previous request. Surface errors carry the request
+identity so the page can keep its last successfully loaded content.
+
+The Index scans snapshot sources in batches of 25, fetches summaries for the
+visible page, and reads references for expanded parents. Each page holds up to
+100 parents. The page controls use the same eligibility rules as the plugin.
+The offline session keeps one completed page and can rescan the snapshot to
+locate another. A library change is visible after reopening the harness with a
+fresh snapshot.
+
+The Topic reader validates the selected Topic's canonical `current` files,
+including its identity and content hashes. A paper digest is read from its
+Zotero note when its current payload hash matches the Topic's recorded hash.
+A missing hash or an invalid source produces a diagnostic for that digest.
+
+The retrieval tab shows the active publication. Its browser can filter and page
+through source metadata offline. Fragment text requires a verified current
+source and reports `source_unavailable` in the offline browser. Semantic search
+reports `vector_unavailable`.
+
+Dashboard uses the plugin's translated labels and preference gates for the
+diagnostic tabs. Navigation, filtering and selection take effect locally.
+Index maintenance, settings writes, migration execution, replay and backend
+submissions produce read-only feedback.
+
+Run `npm run test:node:ui:harness` to check these interactions using temporary
+fixtures. `npm run harness:ui -- --check` reports startup and bundle readiness
+against the paths configured on this machine.
 
 ## Usage Example
 

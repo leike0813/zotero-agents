@@ -348,6 +348,15 @@ describe("backend manager risk regression", function () {
         "pi-acp",
         "amp-acp",
         "oh-my-pi",
+        "antigravity",
+        "bob",
+        "devin",
+        "autohand",
+        "costrict",
+        "prime-agent",
+        "sourcecraft-code-assistant",
+        "trae-cli",
+        "command-code",
       ],
     );
 

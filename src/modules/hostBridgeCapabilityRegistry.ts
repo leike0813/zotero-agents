@@ -4,8 +4,7 @@ import { sha256PrefixedHex } from "../utils/sha256";
 import { ACQUISITION_SCHEMAS } from "../schemas/zoteroHostAcquisitionSchemas";
 import {
   AcquisitionError,
-  bindAcquisitionParent,
-  hasAcquisitionGrant,
+  bindIngestedAcquisitionParent,
   onAcquisitionGrantRevoked,
   requireAcquisitionGrant,
   type AcquisitionScope,
@@ -875,18 +874,13 @@ async function executeMutationWithBridgeProjection(
   });
   if (
     operation === "literature.ingest" &&
-    (response.outcome === "committed" || response.outcome === "unchanged") &&
-    hasAcquisitionGrant(context.acquisitionScope)
+    (response.outcome === "committed" || response.outcome === "unchanged")
   ) {
-    const item = asObject(asObject(response.result).item);
-    const ref = item.ref as PortableItemRef | undefined;
-    const paper = asObject(payload.paper);
-    const url = String(paper.landingUrl || asObject(paper.fields).url || "");
-    if (ref && /^https?:\/\//i.test(url))
-      bindAcquisitionParent(context.acquisitionScope!, ref, {
-        title: String(item.title || ""),
-        url,
-      });
+    bindIngestedAcquisitionParent(
+      context.acquisitionScope,
+      asObject(asObject(response.result).item),
+      asObject(payload.paper),
+    );
   }
   return projectCanonicalMutationExecution(response);
 }
@@ -3251,4 +3245,3 @@ export async function executeHostBridgeCapability(
   }
   return data;
 }
-import type { PortableItemRef } from "../workflows/types";

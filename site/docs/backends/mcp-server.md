@@ -12,22 +12,22 @@ Zotero → Settings → Zotero Agents → Host Bridge → **Enable MCP Server**
 
 A single checkbox toggles the server on/off. Enabled by default.
 
-### Non-configurable Defaults
+### Network and Request Settings
 
 | Setting | Value | Reason |
 |---------|-------|--------|
-| Listen address | `127.0.0.1` | Security: loopback only |
-| Origin validation | Strict | Only `127.0.0.1`, `localhost`, `[::1]` |
+| Listen address | Host Bridge address | Loopback by default; LAN mode exposes the Host Bridge bind address |
+| Origin validation | Strict by default | Without LAN mode, only loopback origins are accepted |
 | Request size limit | 1 MB | Memory protection |
 | Write protection | Enabled | All write operations require approval |
 
 ## Security
 
-- **Bearer Token auth**: shares the same session/master token as Host Bridge
-- **Loopback only**: no remote access possible
-- **Origin validation**: cross-origin requests rejected (403)
+- **Bearer Token auth**: accepts the active Host Bridge session token or the master token
+- **Loopback by default**: remote access follows the Host Bridge **Enable LAN Access** setting
+- **Origin validation**: non-loopback origins are rejected with 403 in the default loopback mode
 - **1 MB cap**: oversized bodies rejected at 413
-- **Single-threaded queue**: 1 running + 8 pending, 45s run timeout, 30s queue timeout
+- **Concurrent admission**: up to 9 tool handlers run concurrently, with a 45s running timeout; calls beyond the limit are rejected immediately without waiting in a queue
 - **Circuit breakers**: 3 failures in 5 minutes → tool paused for 60s
 
 ## Connecting MCP Clients
@@ -38,7 +38,7 @@ A single checkbox toggles the server on/off. Enabled by default.
 http://127.0.0.1:<port>/mcp
 ```
 
-Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in preferences for the actual port.
+By default, the port is assigned at random from 26570–26769. LAN mode requires a fixed port. If the fixed port is enabled, use the configured Host Bridge port. Check the Host Bridge endpoint in Preferences for the actual address and port.
 
 ### Claude Desktop Configuration Example
 
@@ -47,7 +47,7 @@ Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in pre
   "mcpServers": {
     "zotero-skills": {
       "type": "http",
-      "url": "http://127.0.0.1:26370/mcp",
+      "url": "http://127.0.0.1:26570/mcp",
       "headers": {
         "Authorization": "Bearer <your-token>"
       }
@@ -56,7 +56,7 @@ Port is auto-assigned (range 26370-26569). Check the Host Bridge endpoint in pre
 }
 ```
 
-Get the token from Preferences → Host Bridge → **Copy Master Token**.
+The example uses 26570, the default value of the fixed-port setting. Enable the fixed port in Preferences and replace the URL with the actual endpoint shown there. Get a persistent token from Preferences → Host Bridge → **Copy Master Token**, or use the active Host Bridge session token.
 
 ### Protocol Details
 

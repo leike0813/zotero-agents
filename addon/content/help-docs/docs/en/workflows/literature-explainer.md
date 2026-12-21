@@ -2,10 +2,10 @@
 
 ## Purpose
 
-Engage in multi-turn dialogue with AI to deeply understand literature content. Supports free-form Q&A grounded in the literature context, and automatically generates structured study notes after the conversation ends.
+Ask questions about a paper and request a study note on the parts you want to revisit.
 
-:::tip No need to worry about hallucination
-AI responses must pass through a **verification gate**. Answers with uncertainty are explicitly flagged, so you can confidently discuss paper details with the AI.
+:::tip Inspect the evidence
+Answers are checked against source evidence. Citations and uncertainty flags let you inspect the basis and decide what to rely on.
 :::
 
 ## Use Cases
@@ -21,20 +21,21 @@ AI responses must pass through a **verification gate**. Answers with uncertainty
 | Input Unit | Attachment |
 | Accepted Types | `text/markdown`, `text/x-markdown`, `text/plain`, `application/pdf` |
 | Per-parent limit | At most 1 attachment |
+| Source selection | Parent-item selection takes precedence over attachments selected alongside it. Markdown is preferred over PDF. Files are ordered by earliest `createdAt` and then by stable filename; Markdown matching the earliest PDF basename is preferred before other Markdown. |
 
 ### Trigger Methods
 
-- Directly select a PDF or Markdown attachment
-- Select the parent item, and the plugin will automatically expand its first qualifying attachment
+- Directly select a PDF or Markdown attachment when the exact source matters
+- Select the parent item to apply the deterministic source policy above; one source is processed per parent
 
 ## Execution Flow
 
 ```
 1. Build Request
-   └── Upload source file to Skill-Runner
+   └── Upload source file to the selected Skill-Runner or ACP backend
        └── Invoke skill_id: "literature-explainer"
 
-2. Skill-Runner Processing
+2. Backend Processing
    └── Launch interactive mode
        └── Open Dashboard chat panel
 
@@ -43,8 +44,7 @@ AI responses must pass through a **verification gate**. Answers with uncertainty
        └── Send messages, view replies
 
 4. End Conversation
-   └── User manually closes or cancels
-       └── Generate conversation results
+   └── Tell the agent when you are ready to finish.
 ```
 
 ### Interaction Flow
@@ -52,8 +52,8 @@ AI responses must pass through a **verification gate**. Answers with uncertainty
 1. After the workflow starts, the Task Dashboard automatically opens the chat panel
 2. Type questions or instructions in the chat input
 3. AI replies are displayed in real-time in the panel
-4. The conversation can continue until the user chooses to end it
-5. Closing the panel triggers result processing
+4. Ask for a study note if you want to keep one.
+5. Tell the agent when you are ready to finish.
 
 ## Estimated Duration
 
@@ -65,11 +65,10 @@ Depends on the number of conversation turns. Literature loading and initializati
 
 ## Outputs
 
-After execution completes, **1 Study Note (Conversation Note)** is created under the parent item:
+When the completed run returns a study note, Zotero adds it under the parent item. Each note is saved separately.
 
 - Type: `data-zs-note-kind="conversation"`
 - Content: Q&A history (HTML format), which can be kept as study notes
-- Update strategy: Each execution creates a new conversation note (rather than overwriting)
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-explainer_note.webp" alt="Literature Explainer Study Note" title="Literature Explainer Study Note" loading="lazy" /><figcaption>Literature Explainer Study Note</figcaption></figure>
 
@@ -83,9 +82,8 @@ Available values: `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`, `fr-FR`, `es-ES`,
 
 ## Dependencies
 
-- **Backend**: Skill-Runner service
-- **Backend Configuration**: Configure a Skill-Runner type backend in Backend Manager
-- **Skill**: The `literature-explainer` skill must be deployed on the Skill-Runner
+- **Backend**: Skill-Runner or ACP; select one in the workflow run settings
+- **Skill**: The `literature-explainer` skill must be available to the selected backend
 
 ## Related Workflows
 
