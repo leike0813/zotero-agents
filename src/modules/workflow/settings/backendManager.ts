@@ -1,5 +1,8 @@
 import {
   ACP_BACKEND_TYPE,
+  BUILTIN_PI_BACKEND_DISPLAY_NAME,
+  BUILTIN_PI_BACKEND_ID,
+  BUILTIN_PI_BACKEND_TYPE,
   DEFAULT_BACKEND_ID,
   DEFAULT_BACKEND_TYPE,
   DEFAULT_SKILLRUNNER_ENDPOINT,
@@ -9,12 +12,13 @@ import { config } from "../../../../package.json";
 import { refreshWorkflowMenus } from "../ui/workflowMenu";
 import { getPref, setPref } from "../../../utils/prefs";
 import {
+  builtinPiBackendInstance,
   createBackendsPrefsDocument,
   loadBackendsRegistry,
   syncBackendReferenceState,
 } from "../../../backends/registry";
 import { isWindowAlive } from "../../../utils/window";
-import { getString } from "../../../utils/locale";
+import { getString, getStringOrFallback } from "../../../utils/locale";
 import { resolveAddonRef } from "../../../utils/runtimeBridge";
 import { buildSkillRunnerManagementUiUrl } from "../../skillRunner/surface/skillRunnerManagementDialog";
 import { openZoteroSkillsWorkspaceTab } from "../../workspaceTab";
@@ -53,7 +57,10 @@ import {
   listGenericHttpBackendPresets,
 } from "./genericHttpBackendPresets";
 import { getRuntimeCommandRegistrySnapshot } from "../../../platform/command";
-import type { BackendManagerActionEnvelope } from "../../../shared/dashboardWireContract";
+import type {
+  BackendManagerActionEnvelope,
+  BackendManagerBuiltinAgentSnapshot,
+} from "../../../shared/dashboardWireContract";
 
 const BACKENDS_CONFIG_PREF_KEY = "backendsConfigJson";
 const PROVIDER_SECTIONS = [
@@ -131,6 +138,7 @@ type BackendManagerSnapshot = {
   initialProviderType?: string;
   providers: Array<{ type: string; label: string; title: string }>;
   rows: BackendManagerDraftRow[];
+  builtinAgent: BackendManagerBuiltinAgentSnapshot;
   skillRunnerHealth: Record<
     string,
     {
@@ -202,7 +210,6 @@ export type SkillRunnerManagementLaunchPayload = {
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 
 let activeBackendManagerFrameWindow: Window | null = null;
-
 function createHtmlElement<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
   tag: K,
@@ -2273,6 +2280,15 @@ function createBackendManagerDraftSignature(rows: BackendManagerDraftRow[]) {
 
 function buildBackendManagerLabels() {
   return {
+    piTitle: localizeBackendManager(
+      "backend-manager-pi-title",
+      "Built-in Agent",
+    ),
+    piOpenSettings: getStringOrFallback(
+      "pref-zotero-agent-settings",
+      "Open Built-in Agent Settings",
+      { branch: "label" },
+    ),
     addProfile: localizeBackendManager(
       "backend-manager-provider-add",
       "Add { $provider } Profile",
@@ -2516,6 +2532,14 @@ function buildBackendManagerSnapshot(
       };
     }),
     rows,
+    builtinAgent: {
+      // Fixed registry facts only: configuration, credential and catalog state
+      // live in the independent Built-in Agent settings window.
+      id: BUILTIN_PI_BACKEND_ID,
+      type: BUILTIN_PI_BACKEND_TYPE,
+      displayName: BUILTIN_PI_BACKEND_DISPLAY_NAME,
+      baseUrl: builtinPiBackendInstance().baseUrl,
+    },
     acpPresets: listAcpBackendPresets().map((preset) => ({
       id: preset.id,
       label: preset.displayName,
@@ -2585,7 +2609,6 @@ export async function openBackendManagerDialog(
     postBackendManagerProviderSelection(args?.initialProviderType);
     return;
   }
-
   const alertWindow = getAlertWindow(args?.window);
   const initialProviderType = normalizeBackendManagerProviderType(
     args?.initialProviderType,
@@ -2681,6 +2704,23 @@ export async function openBackendManagerDialog(
             : {};
         if (action === "ready") {
           pushSnapshot("backend-manager-dialog:init");
+          return;
+        }
+        if (action === "open-zotero-agent-settings") {
+          // The settings window owns its own lifetime and drafts; launching it
+          // must not read or write Backend Profile rows.
+          void import("./zoteroAgentSettings")
+            .then((settings) => settings.openZoteroAgentSettings())
+            .catch((error) => {
+              alertWindow?.alert?.(
+                getString(
+                  "backend-manager-zotero-agent-settings-failed" as any,
+                  {
+                    args: { error: String(error) },
+                  },
+                ),
+              );
+            });
           return;
         }
         if (action === "draft-changed") {

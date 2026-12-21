@@ -49,6 +49,8 @@ Workflowは4つのバックエンドタイプを通じて実行できます。
 | **Generic HTTP** | `generic-http.request.v1` / `generic-http.steps.v1` | HTTP API呼び出し |
 | **Pass-through** | `pass-through.run.v1` | 純粋なローカル操作、リモートバックエンド不要 |
 
+実行設定で Skill-Runner または ACP バックエンドを選び、モデルとモードを確認してから開始してください。
+
 ## 公式Workflowパッケージ
 
 公式Workflowは**スタンドアロンパッケージ**として公開・インストールされ、プラグイン本体とは切り離されています。インストール方法:
@@ -66,10 +68,10 @@ Workflowは4つのバックエンドタイプを通じて実行できます。
 
 | Workflow | 目的 | 入力 | バックエンド | ドキュメント |
 |---------|------|------|------|------|
-| **Literature Analysis** ⭐ | PDF/MDからダイジェスト、参考文献リスト、引用分析を生成。タグ正規化へカスケード可能 | 添付ファイル | Skill-Runner | [詳細](#doc/workflows%2Fliterature-analysis) |
+| **Literature Analysis** ⭐ | PDF または Markdown から要約、参考文献リスト、引用分析、論文評価を生成します。 続けてタグの正規化も実行できます。 | 添付ファイル | Skill-Runner / ACP | [詳細](#doc/workflows%2Fliterature-analysis) |
 | **Literature Metadata Curator** | Zotero アイテムの書誌メタデータをクエリ、修正、補完 | 親アイテム | Skill-Runner | [詳細](#doc/workflows%2Fliterature-metadata-curator) |
 | **Literature Translator** | 用語集管理と品質ゲート付きで学術文献を翻訳 | 添付ファイル | Skill-Runner | [詳細](#doc/workflows%2Fliterature-translator) |
-| **Interactive Literature Explainer** | AIとのマルチターン対話による文献の深い理解、検証済み回答で幻覚を防止 | 添付ファイル | Skill-Runner | [詳細](#doc/workflows%2Fliterature-explainer) |
+| **Interactive Literature Explainer** | 論文について対話し、引用箇所と不確実な点を確認できます。 | 添付ファイル | Skill-Runner / ACP | [詳細](#doc/workflows%2Fliterature-explainer) |
 | **Deep Reading** | 翻訳サポート付きの構造化された深読HTMLビューを生成 | 添付ファイル | ACP | [詳細](#doc/workflows%2Fliterature-deep-reading) |
 | **Literature Search & Ingest** | エージェントに学術文献を検索させ、Zoteroに直接取り込む | workflow | ACP | [詳細](#doc/workflows%2Fliterature-search-ingest) |
 | **Collection Collector** | 宣言されたスコープに基づき既存コレクション用にライブラリから既存文献を選択 | workflow | ACP | [詳細](#doc/workflows%2Fcollection-collector) |

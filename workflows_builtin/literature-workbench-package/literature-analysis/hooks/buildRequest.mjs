@@ -109,14 +109,19 @@ async function inspectReadiness(parentItem, manifest, runtime) {
   );
   const artifacts = {};
   for (const artifactSpec of spec.artifacts) {
-    const candidates = notes.filter((entry) =>
+    const matching = notes.filter((entry) =>
       artifactSpec.noteKinds.includes(entry.kind),
     );
-    let status = candidates.length === 1 ? "available" : candidates.length ? "invalid" : "missing";
-    if (candidates.length === 1 && artifactSpec.payload) {
+    const isCitation = artifactSpec.id === "citation-analysis";
+    const candidates = isCitation
+      ? matching.filter((entry) => entry.detail.health?.state === "current")
+      : matching;
+    let status = matching.length ? "invalid" : "missing";
+    if (candidates.length === 1) status = "available";
+    if (status === "available" && artifactSpec.payload) {
       status = "invalid";
       for (const candidate of candidates) {
-      try {
+        try {
           const payload = candidate.detail.payload;
           if (artifactSpec.id === "score") {
             parseImportedScoreArtifact(payload);
@@ -166,7 +171,10 @@ async function inspectReadiness(parentItem, manifest, runtime) {
     }
     artifacts[artifactSpec.id] = {
       status,
-      noteRefs: candidates.map((entry) => entry.note.ref),
+      noteRefs: matching.map((entry) => entry.note.ref),
+      ...(isCitation
+        ? { health: matching.map((entry) => entry.detail.health?.state ?? null) }
+        : {}),
     };
   }
   const mode =

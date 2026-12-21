@@ -11,7 +11,10 @@ import { createBackendsPrefsDocument } from "../../../../src/backends/registry";
 import type { BackendInstance } from "../../../../src/backends/types";
 import { createAcpBackendFromPresetOptions } from "../../../../src/modules/acp/chat/acpBackendPresets";
 import { probeAcpBackendRuntimeOptions } from "../../../../src/modules/acp/transport/acpBackendProbe";
-import { shutdownAcpWebSocketBridgeService } from "../../../../src/modules/acp/transport/acpWebSocketBridgeService";
+import {
+  getWindowsStdioBridgeSnapshot,
+  shutdownWindowsStdioBridgeService,
+} from "../../../../src/platform/windowsStdioBridgeService";
 import {
   listAcpSkillRuns,
   deleteAcpSkillRunRecords,
@@ -173,6 +176,8 @@ async function importPrivateSource(
           mirror: getPref("contentDevFeedMirrorUrl"),
           workflowDir: getPref("workflowDir"),
         };
+        const ownsStdioBridge =
+          Zotero.isWin && !getWindowsStdioBridgeSnapshot();
         const priorRuns = new Set(
           listAcpSkillRuns().map((run) => run.requestId),
         );
@@ -1434,7 +1439,7 @@ async function importPrivateSource(
               }
               return "passed" as const;
             } finally {
-              await shutdownAcpWebSocketBridgeService();
+              if (ownsStdioBridge) await shutdownWindowsStdioBridgeService();
             }
           },
           healthGate: () => observeSystemE2EHealth(),

@@ -587,13 +587,37 @@ type RegionProps = {
   onAction: SynthesisWorkbenchHomeAction;
 };
 
-function InsightCard(props: { label: string; value: number; detail: string }) {
+function InsightCard(props: {
+  label: string;
+  value: number;
+  detail: string;
+  targetTab: "registry" | "artifacts" | "graph" | "reviews";
+  tone?: "accent" | "warn" | "ok";
+  onAction: SynthesisWorkbenchHomeAction;
+}) {
   return (
-    <div class="insight-card">
-      <span class="insight-label">{props.label}</span>
+    <button
+      type="button"
+      class={[
+        "insight-card",
+        "syn-kpi-cell",
+        props.tone ? `is-${props.tone}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-target-tab={props.targetTab}
+      onClick={() => props.onAction("selectTab", { tab: props.targetTab })}
+    >
+      <span class="insight-label">
+        <span>{props.label}</span>
+        <span
+          class="zs-icon zs-icon-sm zs-icon-chevron-right insight-chevron"
+          aria-hidden="true"
+        />
+      </span>
       <strong class="insight-value">{String(props.value)}</strong>
       <span class="insight-detail">{props.detail}</span>
-    </div>
+    </button>
   );
 }
 
@@ -667,17 +691,26 @@ function SyncConflictPanel(props: {
       onAction={props.onAction}
     />
   );
-  const details: Array<[string, string]> = [
-    [t("synthesis-field-reason"), asset.reason || "both_changed"],
-    ["base", asset.baseHash || "-"],
-    ["local", asset.localHash || "-"],
-    ["remote", asset.remoteHash || "-"],
-    [t("synthesis-field-queue-state"), sync.queueState],
+  const details: Array<
+    [string, string, boolean, "accent" | "warn" | undefined]
+  > = [
+    [
+      t("synthesis-field-reason"),
+      asset.reason || "both_changed",
+      false,
+      undefined,
+    ],
+    ["base", asset.baseHash || "-", true, undefined],
+    ["local", asset.localHash || "-", true, "accent"],
+    ["remote", asset.remoteHash || "-", true, "warn"],
+    [t("synthesis-field-queue-state"), sync.queueState, false, undefined],
     [
       t("synthesis-field-remote"),
       sync.baseUrl || t("synthesis-field-not-configured"),
+      true,
+      undefined,
     ],
-    [t("synthesis-field-remote-path"), sync.remotePath || "-"],
+    [t("synthesis-field-remote-path"), sync.remotePath || "-", true, undefined],
   ];
   return (
     <section class="review-panel review-panel-enter sync-review-panel">
@@ -701,10 +734,19 @@ function SyncConflictPanel(props: {
           {t("synthesis-sync-conflict-body-webdav")}
         </p>
         <div class="review-card-details review-card-metadata">
-          {details.map(([label, value]) => (
+          {details.map(([label, value, mono, tone]) => (
             <div class="detail-row" key={label}>
               <span class="muted">{label}</span>
-              <strong>{value}</strong>
+              <strong
+                class={
+                  [mono ? "detail-value-mono" : "", tone ? `tone-${tone}` : ""]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                title={mono ? value : undefined}
+              >
+                {value}
+              </strong>
             </div>
           ))}
         </div>
@@ -787,7 +829,7 @@ function SyncPanel(props: RegionProps) {
 
   return (
     <section
-      class="home-service-card sync-panel"
+      class="home-service-card syn-card sync-panel"
       aria-labelledby="home-sync-title"
     >
       <div class="home-service-heading">
@@ -843,6 +885,7 @@ function SyncPanel(props: RegionProps) {
           {conflicted ? (
             <button
               type="button"
+              class="danger"
               ref={triggerRef}
               onClick={() => setReviewOpen(true)}
             >
@@ -870,7 +913,17 @@ function SyncPanel(props: RegionProps) {
               <h2 id="home-conflict-title">
                 {t("synthesis-sync-conflict-title")}
               </h2>
-              <button type="button" onClick={closeReview} autoFocus>
+              <button
+                type="button"
+                class="ghost"
+                aria-label={t("synthesis-action-close")}
+                onClick={closeReview}
+                autoFocus
+              >
+                <span
+                  class="zs-icon zs-icon-sm zs-icon-close"
+                  aria-hidden="true"
+                />
                 {t("synthesis-action-close")}
               </button>
             </div>
@@ -912,7 +965,7 @@ function TopicCard(props: {
   return (
     <button
       type="button"
-      class="topic-card"
+      class="topic-card syn-card"
       onClick={() =>
         props.onAction("hostCommand", {
           command: "openTopicArtifact",
@@ -921,16 +974,19 @@ function TopicCard(props: {
       }
     >
       <div class="topic-card-head">
-        <strong>{title}</strong>
+        <strong title={title}>{title}</strong>
         <span class={`badge ${freshnessTone(row.freshness)}`}>
           {localizedStatusValue(t, row.freshness) || "-"}
         </span>
       </div>
-      <p class="topic-card-summary">
+      <p class="topic-card-summary" title={definition || undefined}>
         {definition || t("synthesis-topic-no-definition")}
       </p>
-      <div class="topic-meter">
-        <span style={{ width: `${row.sourceMaterialsPercent}%` }} />
+      <div class="topic-meter-row">
+        <div class="topic-meter">
+          <span style={{ width: `${row.sourceMaterialsPercent}%` }} />
+        </div>
+        <span class="topic-meter-pct">{`${row.sourceMaterialsPercent}%`}</span>
       </div>
       <div class="topic-card-meta">
         <span>
@@ -956,16 +1012,21 @@ export const HomeRegion = memo(
             <div class="section-heading">
               <h2>{t("synthesis-home-library-insights")}</h2>
             </div>
-            <div class="insight-grid">
+            <div class="insight-grid syn-kpi-strip">
               <InsightCard
                 label={t("synthesis-home-registered-papers")}
                 value={insights.registeredPapers}
                 detail={t("synthesis-home-registered-papers-detail")}
+                targetTab="registry"
+                onAction={onAction}
               />
               <InsightCard
                 label={t("synthesis-tab-topics")}
                 value={insights.topicCount}
                 detail={t("synthesis-home-generated-artifacts")}
+                targetTab="artifacts"
+                tone="accent"
+                onAction={onAction}
               />
               <InsightCard
                 label={t("synthesis-tab-graph")}
@@ -974,6 +1035,8 @@ export const HomeRegion = memo(
                   nodes: insights.graphNodes,
                   edges: insights.graphEdges,
                 })}
+                targetTab="graph"
+                onAction={onAction}
               />
               <InsightCard
                 label={t("synthesis-home-review-items")}
@@ -983,6 +1046,9 @@ export const HomeRegion = memo(
                   concepts: insights.reviewConceptCount,
                   topicGraph: insights.reviewTopicGraphCount,
                 })}
+                targetTab="reviews"
+                tone={insights.reviewOpenCount > 0 ? "warn" : "ok"}
+                onAction={onAction}
               />
             </div>
           </section>
@@ -1015,7 +1081,7 @@ export const HomeRegion = memo(
               <h2>{t("synthesis-home-top-topics")}</h2>
               <button
                 type="button"
-                class=""
+                class="ghost"
                 onClick={() => onAction("selectTab", { tab: "artifacts" })}
               >
                 {t("synthesis-action-view-all")}

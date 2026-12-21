@@ -1,3 +1,5 @@
+export {};
+
 declare const window: Window &
   typeof globalThis & {
     __zoteroSkillsWorkspaceBridge?: WorkspaceBridge;
@@ -6,7 +8,6 @@ declare const window: Window &
       setTheme: (theme: WorkspaceTheme) => WorkspaceTheme;
     };
   };
-declare const document: Document;
 
 type WorkspaceView = "dashboard" | "synthesis";
 type WorkspaceTheme = "system" | "light" | "dark";

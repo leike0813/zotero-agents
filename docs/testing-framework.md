@@ -77,6 +77,14 @@ WF 不在本轮晋级。必需单元不自动重试，失败、incomplete 或 cl
 
 Node 域命令为 `acp`、`assistant`、`dashboard`、`host-bridge`、`runtime`、`skillrunner`、`synthesis`、`tooling`、`ui`、`workflow` 和 `zotero-host`。
 
+首次运行 Node 全量测试前，初始化测试读取的三个内置 Skill submodule：
+
+```sh
+git submodule update --init -- skills_builtin/literature-analysis skills_builtin/literature-explainer skills_builtin/literature-translator
+```
+
+Windows 普通账户若没有创建文件符号链接的权限，Hermes 安装测试仍验证 CLI 安装；well-known profile 链接用例会跳过。需要验证链接正例时，在具备符号链接能力的 Windows 环境或 POSIX 环境运行该用例。
+
 Zotero 可按 `core`、`ui`、`workflow`、`e2e` 运行。`test:zotero:full` 为一次外层
 调用建立构建缓存：首次成功准备插件与当前源码 sidecar 后，四个域复用该构建；准备
 失败时后续域重新尝试。每个域仍使用独立宿主进程和独立 profile，并保持串行；每次
@@ -133,7 +141,7 @@ SL-01 经已加载插件的公开 preferences event 获取 Bridge，CLI 使用�
 本机校准中单个 Node worker 的峰值 RSS 约 1.6 GiB；内存较少的机器可先使用
 `--jobs 2`，再按自身测量调整。该数值不是整个进程树的内存总量。
 
-Node 分片的用例默认超时为 10 秒，可在命令末尾传入 Mocha 的 `--timeout` 或 `-t` 覆盖；suite 自己声明的超时继续生效。共享 mock 在 root `beforeAll` 中以 30 秒预算加载后台清理模块，让首次模块加载独立于逐例清理计时。`beforeEach` / `afterEach` 的外层预算为 10 秒，后台清理本身的限时为 5 秒，以便清理卡住时优先报告具体诊断。这些预算用于行为测试，性能验收仍由相应探针负责。
+Node 分片的用例默认超时为 10 秒，可在命令末尾传入 Mocha 的 `--timeout` 或 `-t` 覆盖；suite 自己声明的超时继续生效。共享 mock 在 root `beforeAll` 中以 120 秒预算加载后台清理模块，并预热逐例清理会触达的 Pi 模块图，让首次模块加载独立于逐例清理计时。`beforeEach` / `afterEach` 的外层预算为 10 秒，后台清理本身的限时为 5 秒，以便清理卡住时优先报告具体诊断。这些预算用于行为测试，性能验收仍由相应探针负责。
 
 共享 mock 重置会恢复类原型描述符并移除新增成员，避免 toolkit 字段钩子跨测试
 累积；隔离合同见 `docs/components/zotero-mock-parity.md`。Index 的 56,000 条来源

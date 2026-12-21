@@ -33,9 +33,9 @@ export type RegionCollapseLabels = {
 // after the height climbs past it, so the band between enter and exit is the
 // hysteresis zone that prevents flapping.
 export const COLLAPSE_STAGE_RULES = [
-  { stage: 1, enter: 620, exit: 680 },
-  { stage: 2, enter: 540, exit: 600 },
-  { stage: 3, enter: 440, exit: 500 },
+  { stage: 1, enter: 480, exit: 540 },
+  { stage: 2, enter: 400, exit: 460 },
+  { stage: 3, enter: 340, exit: 400 },
 ] as const;
 
 // The stage at which each region starts auto-collapsing: banner first, then
@@ -44,6 +44,15 @@ export const REGION_AUTO_STAGE: Record<CollapseRegionName, number> = {
   banner: 1,
   composer: 2,
   toolbar: 3,
+};
+
+// Default presentation state at stage 0 (unconstrained height): the banner
+// starts in its compact single-row collapsed state while toolbar and composer
+// start expanded.
+export const REGION_DEFAULT_COLLAPSED: Record<CollapseRegionName, boolean> = {
+  toolbar: false,
+  banner: true,
+  composer: false,
 };
 
 const REGION_ORDER: CollapseRegionName[] = ["toolbar", "banner", "composer"];
@@ -73,11 +82,18 @@ export function resolveAutoStage(
   return stage;
 }
 
+export function isRegionForceCollapsed(
+  region: CollapseRegionName,
+  stage: number,
+): boolean {
+  return region === "banner" && stage >= REGION_AUTO_STAGE.banner;
+}
+
 export function autoCollapsed(
   region: CollapseRegionName,
   stage: number,
 ): boolean {
-  return stage >= REGION_AUTO_STAGE[region];
+  return REGION_DEFAULT_COLLAPSED[region] || stage >= REGION_AUTO_STAGE[region];
 }
 
 export function effectiveCollapsed(
@@ -85,6 +101,7 @@ export function effectiveCollapsed(
   region: CollapseRegionName,
   stage: number,
 ): boolean {
+  if (isRegionForceCollapsed(region, stage)) return true;
   return override == null ? autoCollapsed(region, stage) : override;
 }
 
@@ -191,12 +208,25 @@ export function createRegionCollapseController(
     }
     appliedSignature = signature;
     root.setAttribute("data-collapse-stage", String(stage));
+    root.setAttribute(
+      "data-banner-forced-collapse",
+      isRegionForceCollapsed("banner", stage) ? "true" : "false",
+    );
     for (const region of REGION_ORDER) {
       const container = options.regions[region];
       const button = ensureToggle(region);
       if (!container || !button) continue;
       const collapsed = isCollapsed(region);
+      const forced = isRegionForceCollapsed(region, stage);
       container.classList.toggle("is-region-collapsed", collapsed);
+      if (forced) {
+        container.setAttribute("data-collapse-forced", "true");
+        button.setAttribute("data-collapse-forced", "true");
+      } else {
+        container.removeAttribute("data-collapse-forced");
+        button.removeAttribute("data-collapse-forced");
+      }
+      button.disabled = forced;
       button.setAttribute("aria-expanded", collapsed ? "false" : "true");
       const label = labelFor(region, collapsed);
       button.setAttribute("aria-label", label);
@@ -205,6 +235,7 @@ export function createRegionCollapseController(
   }
 
   function toggle(region: CollapseRegionName) {
+    if (isRegionForceCollapsed(region, stage)) return;
     overrides[region] = nextOverride(
       isCollapsed(region),
       autoCollapsed(region, stage),
@@ -220,9 +251,41 @@ export function createRegionCollapseController(
   }
 
   let observer: ResizeObserver | null = null;
+  let pendingResizeRaf: number | null = null;
+  let pendingResizeUsesTimeout = false;
+
+  const cancelPendingResize = () => {
+    if (pendingResizeRaf === null) return;
+    if (pendingResizeUsesTimeout) {
+      clearTimeout(pendingResizeRaf);
+    } else if (
+      typeof window !== "undefined" &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
+      window.cancelAnimationFrame(pendingResizeRaf);
+    }
+    pendingResizeRaf = null;
+  };
+
   if (options.observe !== false && typeof ResizeObserver === "function") {
     observer = new ResizeObserver(() => {
-      setViewportHeight(root.getBoundingClientRect().height);
+      if (pendingResizeRaf !== null) return;
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        pendingResizeUsesTimeout = false;
+        pendingResizeRaf = window.requestAnimationFrame(() => {
+          pendingResizeRaf = null;
+          setViewportHeight(root.getBoundingClientRect().height);
+        });
+      } else {
+        pendingResizeUsesTimeout = true;
+        pendingResizeRaf = setTimeout(() => {
+          pendingResizeRaf = null;
+          setViewportHeight(root.getBoundingClientRect().height);
+        }, 0) as unknown as number;
+      }
     });
     observer.observe(root);
   }
@@ -234,9 +297,12 @@ export function createRegionCollapseController(
     setViewportHeight,
     refreshLabels: apply,
     isCollapsed,
+    isForceCollapsed: (region: CollapseRegionName) =>
+      isRegionForceCollapsed(region, stage),
     getStage: () => stage,
     getOverride: (region: CollapseRegionName) => overrides[region],
     dispose() {
+      cancelPendingResize();
       if (observer) {
         observer.disconnect();
         observer = null;

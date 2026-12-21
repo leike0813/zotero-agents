@@ -148,18 +148,22 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
       "Runtime Logs",
     );
 
-    const levelBoxes = region!.querySelectorAll<HTMLInputElement>(
-      ".logs-filter-levels input[type='checkbox']",
+    const levelPills = region!.querySelectorAll<HTMLButtonElement>(
+      ".logs-filter-levels .dash-filter-pill",
     );
-    assert.equal(levelBoxes.length, 4);
-    assert.isFalse(levelBoxes[0].checked, "debug is off by default");
-    assert.isTrue(levelBoxes[1].checked);
-    assert.isTrue(levelBoxes[2].checked);
-    assert.isTrue(levelBoxes[3].checked);
+    assert.equal(levelPills.length, 4);
+    assert.equal(
+      levelPills[0].getAttribute("aria-pressed"),
+      "false",
+      "debug is off by default",
+    );
+    assert.equal(levelPills[1].getAttribute("aria-pressed"), "true");
+    assert.equal(levelPills[2].getAttribute("aria-pressed"), "true");
+    assert.equal(levelPills[3].getAttribute("aria-pressed"), "true");
 
     // Backend/workflow dropdowns are controlled custom multi-selects.
     const dropdownWraps = region!.querySelectorAll(
-      ".logs-filter-wrap .logs-filter-dropdown-wrap .custom-multi-select",
+      ".logs-toolbar .logs-filter-dropdown-wrap .custom-multi-select",
     );
     assert.equal(dropdownWraps.length, 2);
     // Every option selected renders the "all" placeholder on the trigger.
@@ -179,7 +183,7 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     assert.isTrue(backendBoxes[1].checked);
 
     const diagBox = region!.querySelector<HTMLInputElement>(
-      ".logs-filter-diagnostic input[type='checkbox']",
+      ".dash-switch input[type='checkbox']",
     );
     assert.ok(diagBox);
     assert.isFalse(diagBox!.checked);
@@ -191,12 +195,10 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     const budget = region!.querySelector('[data-runtime-log-budget="true"]');
     assert.equal(budget?.textContent, "Budget: warn/error 1/50 · total 2/1000");
 
-    const buttons = region!.querySelectorAll<HTMLButtonElement>(
-      ".logs-action-wrap button",
+    const actionsTrigger = region!.querySelector<HTMLButtonElement>(
+      '[data-role="runtime-logs-actions-toggle"]',
     );
-    assert.equal(buttons.length, 5);
-    assert.isFalse(buttons[0].disabled, "one entry is selected");
-    assert.isFalse(buttons[1].disabled);
+    assert.ok(actionsTrigger, "Export & Actions dropdown trigger exists");
 
     const headCells = region!.querySelectorAll(".logs-table thead th");
     assert.equal(headCells.length, 6, "select-all plus five columns");
@@ -235,7 +237,7 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     );
   });
 
-  it("renders the empty table state and disables copy actions when there are no logs", function () {
+  it("renders the empty table state and disables copy actions when there are no logs", async function () {
     const { container } = renderRegion(
       makeSelection({ rows: [], selectedEntryIds: [] }),
     );
@@ -245,8 +247,14 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     assert.ok(emptyCell, "empty placeholder row exists");
     assert.equal(emptyCell!.colSpan, 6);
     assert.equal(emptyCell!.textContent, "No logs");
+    container
+      .querySelector<HTMLButtonElement>(
+        '[data-role="runtime-logs-actions-toggle"]',
+      )!
+      .click();
+    await flushPreactUpdates();
     const buttons = container.querySelectorAll<HTMLButtonElement>(
-      ".logs-action-wrap button",
+      ".dash-dropdown-menu .dash-dropdown-item",
     );
     assert.isTrue(buttons[0].disabled);
     assert.isTrue(buttons[1].disabled);
@@ -256,10 +264,10 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
 
   it("sends runtime-logs-set-filters patches merged onto the last published filters", async function () {
     const { container, actions } = renderRegion(makeSelection());
-    const levelBoxes = container.querySelectorAll(
-      ".logs-filter-levels input[type='checkbox']",
+    const levelPills = container.querySelectorAll<HTMLButtonElement>(
+      ".logs-filter-levels .dash-filter-pill",
     );
-    setChecked(levelBoxes[2], false); // uncheck Warn
+    levelPills[2].click(); // toggle Warn off
     assert.deepEqual(actions, [
       {
         action: "runtime-logs-set-filters",
@@ -320,11 +328,11 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
   it("sends diagnostic toggle and clear-context actions", function () {
     const { container, actions } = renderRegion(makeSelection());
     const diagBox = container.querySelector(
-      ".logs-filter-diagnostic input[type='checkbox']",
+      ".dash-switch input[type='checkbox']",
     )!;
     setChecked(diagBox, true);
     const clearContext = container.querySelector<HTMLButtonElement>(
-      ".logs-context-wrap .btn.clear",
+      ".logs-context-strip .btn",
     )!;
     clearContext.click();
     assert.deepEqual(actions, [
@@ -366,7 +374,7 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     assert.isNull(container.querySelector(".logs-table tbody tr.reading"));
   });
 
-  it("sends the copy and clear actions with legacy payload shapes and toast feedback", function () {
+  it("sends the copy and clear actions with legacy payload shapes and toast feedback", async function () {
     const confirmCalls: string[] = [];
     (window as unknown as { confirm: (message: string) => boolean }).confirm = (
       message: string,
@@ -375,14 +383,25 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
       return true;
     };
     const { container, actions, toasts } = renderRegion(makeSelection());
-    const buttons = container.querySelectorAll<HTMLButtonElement>(
-      ".logs-action-wrap button",
-    );
+    const openMenu = async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-role="runtime-logs-actions-toggle"]',
+        )!
+        .click();
+      await flushPreactUpdates();
+      return container.querySelectorAll<HTMLButtonElement>(
+        ".dash-dropdown-menu .dash-dropdown-item",
+      );
+    };
 
-    buttons[0].click();
-    buttons[2].click();
-    buttons[3].click();
-    buttons[4].click();
+    (await openMenu())[0].click();
+    await flushPreactUpdates();
+    (await openMenu())[3].click();
+    await flushPreactUpdates();
+    (await openMenu())[2].click();
+    await flushPreactUpdates();
+    (await openMenu())[4].click();
     assert.deepEqual(actions, [
       {
         action: "runtime-logs-copy-selected",
@@ -402,20 +421,32 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     ]);
   });
 
-  it("does not clear logs when the confirm dialog is dismissed", function () {
+  it("does not clear logs when the confirm dialog is dismissed", async function () {
     (window as unknown as { confirm: () => boolean }).confirm = () => false;
     const { container, actions } = renderRegion(makeSelection());
+    container
+      .querySelector<HTMLButtonElement>(
+        '[data-role="runtime-logs-actions-toggle"]',
+      )!
+      .click();
+    await flushPreactUpdates();
     const clearButton = container.querySelector<HTMLButtonElement>(
-      ".logs-action-wrap > .btn.clear",
+      ".dash-dropdown-menu .dash-dropdown-item.danger",
     )!;
     clearButton.click();
     assert.deepEqual(actions, []);
   });
 
-  it("selects all visible entries before copying NDJSON (legacy two-step timing)", function (done) {
+  it("selects all visible entries before copying NDJSON (legacy two-step timing)", async function () {
     const { container, actions, toasts } = renderRegion(makeSelection());
+    container
+      .querySelector<HTMLButtonElement>(
+        '[data-role="runtime-logs-actions-toggle"]',
+      )!
+      .click();
+    await flushPreactUpdates();
     const ndjsonButton = container.querySelectorAll<HTMLButtonElement>(
-      ".logs-copy-group button",
+      ".dash-dropdown-menu .dash-dropdown-item",
     )[1];
     ndjsonButton.click();
     assert.deepEqual(actions, [
@@ -424,14 +455,12 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
         payload: { entryIds: ["log-1", "log-2"] },
       },
     ]);
-    setTimeout(() => {
-      assert.deepEqual(actions[1], {
-        action: "runtime-logs-copy-selected",
-        payload: { format: "ndjson" },
-      });
-      assert.deepEqual(toasts, ["Copied 2 log entries to clipboard!"]);
-      done();
-    }, 120);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(actions[1], {
+      action: "runtime-logs-copy-selected",
+      payload: { format: "ndjson" },
+    });
+    assert.deepEqual(toasts, ["Copied 2 log entries to clipboard!"]);
   });
 
   it("opens the detail pane on row click and copies the entry", function () {
@@ -487,7 +516,7 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     assert.isNull(container.querySelector(".logs-table tbody tr.reading"));
   });
 
-  it("substitutes Fluent placeholders regardless of inner whitespace", function () {
+  it("substitutes Fluent placeholders regardless of inner whitespace", async function () {
     // The host localizes FTL messages without args, so Fluent renders missing
     // variables without spaces ("{$count}"). Both shapes must interpolate.
     for (const template of [
@@ -498,8 +527,14 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
       const { container, toasts } = renderRegion(
         makeSelection({ copySuccessTemplate: template }),
       );
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-role="runtime-logs-actions-toggle"]',
+        )!
+        .click();
+      await flushPreactUpdates();
       const copySelected = container.querySelector<HTMLButtonElement>(
-        ".logs-copy-group button",
+        ".dash-dropdown-menu .dash-dropdown-item",
       )!;
       copySelected.click();
       assert.deepEqual(toasts, ["Copied 1 log entries!"], template);
@@ -548,20 +583,24 @@ describe("dashboard RuntimeLogsRegion (src/dashboard)", function () {
     );
   });
 
-  it("swaps the toolbar copy button label to the copied state and reverts", function (done) {
-    const { container } = renderRegion(makeSelection());
-    const copySelected = container.querySelector<HTMLButtonElement>(
-      ".logs-copy-group button",
+  it("filters log rows locally via the search input without emitting host actions", async function () {
+    const { container, actions } = renderRegion(makeSelection());
+    const search = container.querySelector<HTMLInputElement>(
+      '[data-role="runtime-logs-search"]',
     )!;
-    assert.equal(copySelected.textContent, "Copy Selected");
-    copySelected.click();
-    setTimeout(() => {
-      assert.equal(copySelected.textContent, "Copied");
-      setTimeout(() => {
-        assert.equal(copySelected.textContent, "Copy Selected");
-        done();
-      }, 980);
-    }, 0);
+    assert.ok(search, "local search input renders");
+    search.value = "message-log-2";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flushPreactUpdates();
+    const visibleRows = container.querySelectorAll(
+      ".logs-table tbody tr.log-row",
+    );
+    assert.equal(visibleRows.length, 1);
+    assert.equal(
+      visibleRows[0].querySelector(".log-message-cell")?.textContent,
+      "message-log-2",
+    );
+    assert.equal(actions.length, 0, "local search stays client-side");
   });
 
   it("swaps the detail copy button label to the copied state and reverts", function (done) {

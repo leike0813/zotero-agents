@@ -1,17 +1,18 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   hostBridgeSkillGeneratedRoot,
   loadHostBridgeSurfaceDefinitions,
@@ -42,6 +43,14 @@ type ReleaseSet = {
   >;
 };
 
+type SurfaceName = keyof ReleaseSet["surfaces"];
+
+const SURFACE_DIRECTORIES: Record<SurfaceName, string> = {
+  cliBundle: "cli-bundle",
+  libraryAgent: "library-agent",
+  librarianProfile: "librarian-profile",
+};
+
 const ROOT = process.cwd();
 
 function arg(name: string) {
@@ -57,7 +66,11 @@ function readJson(path: string) {
 
 function copy(source: string, target: string) {
   mkdirSync(dirname(target), { recursive: true });
-  cpSync(source, target, { recursive: true, force: true });
+  cpSync(source, target, {
+    recursive: true,
+    force: true,
+    filter: (path) => !path.split(/[\\/]/).includes("__pycache__"),
+  });
 }
 
 function resetDirectory(path: string) {
@@ -72,10 +85,26 @@ function resetDirectory(path: string) {
   mkdirSync(resolved, { recursive: true });
 }
 
-function commonManifest(
-  releaseSet: ReleaseSet,
-  surfaceName: keyof ReleaseSet["surfaces"],
-) {
+function readReleaseSet(root: string) {
+  const path = join(root, "releases/host-bridge/release-set.json");
+  if (!existsSync(path)) {
+    throw new Error(`Missing Host Bridge release set: ${path}`);
+  }
+  return readJson(path) as ReleaseSet;
+}
+
+function assertReleaseSetSchema(releaseSet: ReleaseSet) {
+  if (
+    releaseSet.schema !== "host-bridge.release-set.v1" &&
+    releaseSet.schema !== "host-bridge.release-set.v2" &&
+    releaseSet.schema !== "host-bridge.release-set.v3" &&
+    releaseSet.schema !== "host-bridge.release-set.v4"
+  ) {
+    throw new Error("Host Bridge release set schema mismatch");
+  }
+}
+
+function commonManifest(releaseSet: ReleaseSet, surfaceName: SurfaceName) {
   return {
     schema: "host-bridge.surface-release.v2",
     releaseSetId: releaseSet.releaseSetId,
@@ -137,27 +166,19 @@ export function materializeHostBridgeSurfaces(args: {
   releaseSet?: ReleaseSet;
 }) {
   const root = args.root || ROOT;
-  const releaseSet =
-    args.releaseSet ||
-    (readJson(
-      join(root, "releases/host-bridge/release-set.json"),
-    ) as ReleaseSet);
-  if (
-    releaseSet.schema !== "host-bridge.release-set.v1" &&
-    releaseSet.schema !== "host-bridge.release-set.v2" &&
-    releaseSet.schema !== "host-bridge.release-set.v3" &&
-    releaseSet.schema !== "host-bridge.release-set.v4"
-  ) {
-    throw new Error("Host Bridge release set schema mismatch");
-  }
+  const releaseSet = args.releaseSet || readReleaseSet(root);
+  assertReleaseSetSchema(releaseSet);
   const outputRoot = resolve(args.outputRoot);
   const definitions = loadHostBridgeSurfaceDefinitions(
     join(root, "contracts/host-bridge/surfaces.json"),
   );
   resetDirectory(outputRoot);
-  const cliBundle = join(outputRoot, "cli-bundle");
-  const libraryAgent = join(outputRoot, "library-agent");
-  const librarianProfile = join(outputRoot, "librarian-profile");
+  const cliBundle = join(outputRoot, SURFACE_DIRECTORIES.cliBundle);
+  const libraryAgent = join(outputRoot, SURFACE_DIRECTORIES.libraryAgent);
+  const librarianProfile = join(
+    outputRoot,
+    SURFACE_DIRECTORIES.librarianProfile,
+  );
   for (const path of [cliBundle, libraryAgent, librarianProfile])
     mkdirSync(path);
 
@@ -252,6 +273,59 @@ export function materializeHostBridgeSurfaces(args: {
   };
 }
 
+export function verifyHostBridgeSurfaces(args: {
+  root?: string;
+  releaseSet?: ReleaseSet;
+  verifyRoot: string;
+}) {
+  const releaseSet = args.releaseSet || readReleaseSet(args.root || ROOT);
+  assertReleaseSetSchema(releaseSet);
+  const verifyRoot = resolve(args.verifyRoot);
+  if (!lstatSync(verifyRoot).isDirectory()) {
+    throw new Error(
+      `Missing or invalid Host Bridge payload root: ${verifyRoot}`,
+    );
+  }
+  const surfaces = (Object.keys(SURFACE_DIRECTORIES) as SurfaceName[]).map(
+    (name) => {
+      const directory = SURFACE_DIRECTORIES[name];
+      const surfaceRoot = join(verifyRoot, directory);
+      const manifestPath = join(surfaceRoot, "manifest.json");
+      if (
+        !lstatSync(surfaceRoot).isDirectory() ||
+        !lstatSync(manifestPath).isFile()
+      ) {
+        throw new Error(
+          `Host Bridge surface manifest.json is missing or not a file: ${directory}`,
+        );
+      }
+      if (
+        !isDeepStrictEqual(
+          readJson(manifestPath),
+          commonManifest(releaseSet, name),
+        )
+      ) {
+        throw new Error(
+          `Host Bridge surface manifest does not match release set: ${directory}`,
+        );
+      }
+      const actualDigest = digestDirectory(surfaceRoot);
+      if (actualDigest !== releaseSet.surfaces[name].contentDigest) {
+        throw new Error(
+          `Host Bridge surface content digest mismatch: ${directory}`,
+        );
+      }
+      return { name, directory, contentDigest: actualDigest };
+    },
+  );
+  return {
+    schema: "host-bridge.surface-verification.v1" as const,
+    verifyRoot,
+    releaseSetId: releaseSet.releaseSetId,
+    surfaces,
+  };
+}
+
 function stagingReleaseSet(root: string): ReleaseSet {
   const cli = readJson(join(root, "releases/host-bridge/cli-release.json")) as {
     version?: string;
@@ -284,7 +358,18 @@ function stagingReleaseSet(root: string): ReleaseSet {
 
 function sortedFiles(root: string, path = ""): string[] {
   const absolute = join(root, path);
-  if (statSync(absolute).isFile()) return [path];
+  const stats = lstatSync(absolute);
+  if (stats.isSymbolicLink()) {
+    throw new Error(
+      `Host Bridge payload contains a symbolic link: ${path || "."}`,
+    );
+  }
+  if (stats.isFile()) return [path];
+  if (!stats.isDirectory()) {
+    throw new Error(
+      `Host Bridge payload contains an unsupported entry: ${path || "."}`,
+    );
+  }
   return readdirSync(absolute, { withFileTypes: true })
     .sort((left, right) => left.name.localeCompare(right.name))
     .flatMap((entry) => sortedFiles(root, join(path, entry.name)));
@@ -293,6 +378,7 @@ function sortedFiles(root: string, path = ""): string[] {
 function digestDirectory(root: string) {
   const hash = createHash("sha256");
   for (const path of sortedFiles(root)) {
+    if (path === "manifest.json") continue;
     hash.update(`${path.replace(/\\/g, "/")}\0`);
     hash.update(readFileSync(join(root, path)));
     hash.update("\0");
@@ -310,10 +396,10 @@ export function stagedHostBridgePayloadDigests(root = ROOT) {
       releaseSet: stagingReleaseSet(root),
     });
     const digests = Object.fromEntries(
-      staged.surfaces.map((surface) => {
-        rmSync(join(surface.path, "manifest.json"), { force: true });
-        return [surface.name, digestDirectory(surface.path)];
-      }),
+      staged.surfaces.map((surface) => [
+        surface.name,
+        digestDirectory(surface.path),
+      ]),
     ) as Record<"cliBundle" | "libraryAgent" | "librarianProfile", string>;
     return digests;
   } finally {
@@ -322,8 +408,18 @@ export function stagedHostBridgePayloadDigests(root = ROOT) {
 }
 
 const outputRoot = arg("output-root");
+const verifyRoot = arg("verify-root");
+if (outputRoot && verifyRoot) {
+  throw new Error("Choose either --output-root or --verify-root");
+}
 if (outputRoot) {
   process.stdout.write(
     `${JSON.stringify(materializeHostBridgeSurfaces({ outputRoot }), null, 2)}\n`,
+  );
+}
+
+if (verifyRoot) {
+  process.stdout.write(
+    `${JSON.stringify(verifyHostBridgeSurfaces({ verifyRoot }), null, 2)}\n`,
   );
 }

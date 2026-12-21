@@ -48,7 +48,9 @@ Ogni voce di attività mostra informazioni riassuntive (ID skill, stato, ora) e 
 
 ### Archiviazione
 
-Le attività completate possono essere rimosse dall'elenco tramite il pulsante di archiviazione (l'archiviazione le nasconde solo nella sessione corrente e non influisce sui record di esecuzione).
+Le esecuzioni in stato terminale concluse con successo, non riuscite o annullate possono essere nascoste dalla navigazione ACP Skills con il pulsante di archiviazione. L'archiviazione persiste tra le sessioni e lascia intatti il record dell'esecuzione e il transcript.
+
+Prima di archiviare, disconnetti qualsiasi conversazione aperta per l'esecuzione dopo il raggiungimento dello stato terminale. L'azione di archiviazione non è disponibile mentre un controller, un prompt, l'invio di una risposta o un'operazione di connessione sono attivi.
 
 ## Area contenuti principale
 
@@ -79,6 +81,14 @@ Il componente prompt mostra diversi prompt interattivi in base allo stato dell'e
 | `running` | Indicatore di avanzamento |
 | `completed` | Conferma dello stato di completamento |
 | `error` | Informazioni sull'errore e suggerimenti per la risoluzione |
+
+### Moduli strutturati
+
+Quando l'agent richiede input strutturato, il pulsante **Review form** apre il modulo nel drawer di interazione. Il drawer mostra titolo, messaggio e campi forniti dall'agent. I campi obbligatori sono contrassegnati da un asterisco.
+
+**Submit** convalida i valori correnti prima di inviarli. Campi obbligatori, tipi di valore, opzioni consentite, intervalli numerici, limiti degli elenchi e lunghezza o formato del testo devono essere tutti validi; in caso contrario, il drawer mostra l'errore accanto a ciascun campo interessato e sposta lo stato attivo sul primo campo non valido. I controlli sono disabilitati mentre la risposta è in attesa. Se l'invio non riesce, il modulo rimane disponibile per ritentare.
+
+**Decline** rifiuta esplicitamente la richiesta del modulo senza inviare valori dei campi. **Cancel** ritira la richiesta senza inviare valori. Fare clic sullo sfondo del drawer o premere Escape annulla anche la richiesta.
 
 ### Reply Area
 

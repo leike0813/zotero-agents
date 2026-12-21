@@ -3831,7 +3831,7 @@ describe("Synthesis client foundation", function () {
     }
   });
 
-  it("shares Workbench projection and digest request conversion", function () {
+  it("shares Workbench projection and digest request conversion", async function () {
     const projection = toSynthesisUiSnapshotInput({
       libraryId: 1,
       registry: { rows: [] },
@@ -3842,13 +3842,14 @@ describe("Synthesis client foundation", function () {
     });
 
     assert.deepEqual(
-      toSynthesisWorkbenchPaperDigestReadRequest({
+      await toSynthesisWorkbenchPaperDigestReadRequest({
         topicId: " topic-alpha ",
         paper_ref: " 1:ABCD1234 ",
         digestRef: {
           paper_ref: "1:ABCD1234",
           payload_hash: "sha256:digest",
           note_key: "NOTE1234",
+          locator: "fixture:digest:ABCD1234",
         },
         include_representative_image: true,
       }),
@@ -3859,6 +3860,7 @@ describe("Synthesis client foundation", function () {
           paperRef: "1:ABCD1234",
           payloadHash: "sha256:digest",
           noteKey: "NOTE1234",
+          locator: "fixture:digest:ABCD1234",
         },
         includeRepresentativeImage: true,
       },

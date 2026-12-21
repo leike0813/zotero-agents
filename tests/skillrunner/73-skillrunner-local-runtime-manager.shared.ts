@@ -54,6 +54,7 @@ let prevVersionPref: unknown;
 let prevRuntimeFeedCachePref: unknown;
 let prevFetch: unknown;
 let prevIOUtils: unknown;
+let prevPlatform: Pick<typeof Zotero, "isWin" | "isMac" | "isLinux">;
 
 function makeCtlResult(args: {
   ok: boolean;
@@ -110,13 +111,23 @@ function setBackendsConfigWithManagedLocal(baseUrl = "http://127.0.0.1:29813") {
 }
 
 function setupSkillRunnerLocalRuntimeManagerSuite() {
+  let localAppData: string | undefined;
   beforeEach(function () {
+    Object.assign(Zotero, { isWin: true });
+    localAppData = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = "C:\\Users\\test\\AppData\\Local";
     prevBackendsConfigPref = Zotero.Prefs.get(backendsConfigPrefKey, true);
     prevStatePref = Zotero.Prefs.get(localRuntimeStatePrefKey, true);
     prevVersionPref = Zotero.Prefs.get(localRuntimeVersionPrefKey, true);
     prevRuntimeFeedCachePref = Zotero.Prefs.get(runtimeFeedCachePrefKey, true);
     prevFetch = (globalThis as { fetch?: unknown }).fetch;
     prevIOUtils = (globalThis as { IOUtils?: unknown }).IOUtils;
+    prevPlatform = {
+      isWin: Zotero.isWin,
+      isMac: Zotero.isMac,
+      isLinux: Zotero.isLinux,
+    };
+    Object.assign(Zotero, { isWin: true, isMac: false, isLinux: false });
     Zotero.Prefs.set(
       backendsConfigPrefKey,
       JSON.stringify({
@@ -172,6 +183,8 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
   });
 
   afterEach(async function () {
+    if (localAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = localAppData;
     if (typeof prevBackendsConfigPref === "undefined") {
       Zotero.Prefs.clear(backendsConfigPrefKey, true);
     } else {
@@ -212,6 +225,7 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
     setManagedLocalRuntimePostUpTaskReconcileRunnerForTests();
     setSkillRunnerModelCacheRefresherForTests();
     setSuppressManagedRuntimeAutoEnsureTriggerForTests(false);
+    Object.assign(Zotero, prevPlatform);
     await releaseManagedLocalRuntimeLeaseOnShutdown();
   });
 }
@@ -351,13 +365,23 @@ function registerSkillRunnerDeployLifecycleSegmentOne() {
         }) as any,
     );
 
-    const result = await deployAndConfigureLocalSkillRunner({
-      version: DEFAULT_LOCAL_RUNTIME_VERSION,
-    });
+    const previousLocalAppData = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = "C:\\Users\\tester\\AppData\\Local";
+    try {
+      const result = await deployAndConfigureLocalSkillRunner({
+        version: DEFAULT_LOCAL_RUNTIME_VERSION,
+      });
 
-    assert.isTrue(result.ok, JSON.stringify(result));
-    assert.equal(result.stage, "deploy-complete");
-    assert.equal(commands[0], "preflight");
+      assert.isTrue(result.ok, JSON.stringify(result));
+      assert.equal(result.stage, "deploy-complete");
+      assert.equal(commands[0], "preflight");
+    } finally {
+      if (previousLocalAppData === undefined) {
+        delete process.env.LOCALAPPDATA;
+      } else {
+        process.env.LOCALAPPDATA = previousLocalAppData;
+      }
+    }
   });
 }
 

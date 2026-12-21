@@ -516,47 +516,35 @@ async function addCanonicalTriplet(
   host: ReturnType<typeof createWorkflowHostApi>,
   parent: Zotero.Item,
 ) {
-  const parentRef = itemRef(parent);
-  const results = [
-    await host.literatureArtifacts.upsertDigest({
-      operationId: `contract-digest:${parent.key}`,
-      parentRef,
-      markdown: "# Synthetic digest",
-    }),
-    await host.literatureArtifacts.upsertReferences({
-      operationId: `contract-references:${parent.key}`,
-      parentRef,
-      references: { schema: "source_reference_artifact.v1", references: [] },
-    }),
-    await host.literatureArtifacts.upsertCitationAnalysis({
-      operationId: `contract-citation:${parent.key}`,
-      parentRef,
-      citationAnalysis: {
-        schema: "citation_analysis_artifact.v1",
-        meta: {
-          language: "en",
-          scope: { section_title: null, line_start: null, line_end: null },
-          scope_source: null,
-          scope_decision: {
-            selection_reason: null,
-            covered_sections: [],
-            fallback_from: null,
-            fallback_reason: null,
-          },
-          mapping_reliability: "normal",
-          reference_extraction: { status: "completed" },
+  const result = await host.literatureArtifacts.applyAnalysis({
+    operationId: `contract-analysis:${parent.key}`,
+    parentRef: itemRef(parent),
+    digest: { markdown: "# Synthetic digest" },
+    references: { schema: "source_reference_artifact.v1", references: [] },
+    citationAnalysis: {
+      schema: "citation_analysis_artifact.v1",
+      meta: {
+        language: "en",
+        scope: { section_title: null, line_start: null, line_end: null },
+        scope_source: null,
+        scope_decision: {
+          selection_reason: null,
+          covered_sections: [],
+          fallback_from: null,
+          fallback_reason: null,
         },
-        summary: "Synthetic context.",
-        timeline: {
-          early: { summary: "", sourceReferenceIds: [] },
-          mid: { summary: "", sourceReferenceIds: [] },
-          recent: { summary: "", sourceReferenceIds: [] },
-        },
-        items: [],
-        unresolved: [],
+        mapping_reliability: "normal",
+        reference_extraction: { status: "completed" },
       },
-    }),
-  ];
-  for (const result of results)
-    assert.equal(result.outcome, "committed", JSON.stringify(result));
+      summary: "Synthetic context.",
+      timeline: {
+        early: { summary: "", sourceReferenceIds: [] },
+        mid: { summary: "", sourceReferenceIds: [] },
+        recent: { summary: "", sourceReferenceIds: [] },
+      },
+      items: [],
+      unresolved: [],
+    },
+  });
+  assert.equal(result.outcome, "committed", JSON.stringify(result));
 }

@@ -113,7 +113,7 @@ a new content package version. Gitee availability is outside this stage.
 Run:
 
 ```powershell
-npm run test:node:full
+npm test
 npm run lint:check
 ```
 
@@ -141,13 +141,23 @@ Rerun the gate after pushing.
 
 ## Stage 7: Plugin Release
 
-When the gate returns `ready_to_release`, ask for explicit approval to run:
+When the gate returns `ready_to_release`, obtain publication approval for its
+`suggested_commands` and the audited `main` commit. A target above the committed
+version uses the version bump command.
 
 ```powershell
 npm run release -- vX.Y.Z --yes
 ```
 
-This command is allowed only after the gate confirms:
+When `package.json` already contains the target version, create the annotated
+tag on the audited `main` commit and push that tag to start the Release workflow.
+
+```powershell
+git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git push origin refs/tags/vX.Y.Z
+```
+
+In both cases require the gate to confirm all of the following.
 
 - clean `main`
 - local gates passed

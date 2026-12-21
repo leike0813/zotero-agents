@@ -22,6 +22,7 @@ import {
   type SynthesisHostLibraryItemSummary,
   type SynthesisHostReadPort,
 } from "../../../packages/synthesis-contracts/src/index";
+import type { SqlParams } from "../../../packages/synthesis-repository/src/index";
 import {
   createReadonlySqliteDatabase,
   type ReadonlySqliteDatabase,
@@ -30,6 +31,14 @@ import {
 type ZoteroReadonlyLibraryAdapterOptions = {
   dbPath: string;
   libraryId?: number;
+};
+
+type ReadonlyIndexSource = {
+  paper_ref: string;
+  library_id: number;
+  item_key: string;
+  title: string;
+  year: string;
 };
 
 function cleanString(value: unknown) {
@@ -47,7 +56,14 @@ function uniqueSorted(values: unknown[]) {
   );
 }
 
-function itemFieldRows(db: ReadonlySqliteDatabase, libraryId: number) {
+function itemFieldRows(
+  db: ReadonlySqliteDatabase,
+  libraryId: number,
+  keys?: string[],
+) {
+  const keyFilter = keys?.length
+    ? `AND items.key IN (${keys.map((_, i) => `@key${i}`).join(",")})`
+    : "";
   return db.all(
     `
       SELECT
@@ -61,8 +77,12 @@ function itemFieldRows(db: ReadonlySqliteDatabase, libraryId: number) {
       LEFT JOIN deletedItems ON deletedItems.itemID = items.itemID
       WHERE items.libraryID = @libraryId
         AND deletedItems.itemID IS NULL
+        ${keyFilter}
     `,
-    { libraryId },
+    {
+      libraryId,
+      ...Object.fromEntries((keys || []).map((key, i) => [`key${i}`, key])),
+    },
   );
 }
 
@@ -117,7 +137,28 @@ function safeRows(
 async function loadRegistryInputs(
   db: ReadonlySqliteDatabase,
   libraryId: number,
+  paperRefs?: string[],
 ): Promise<ReferenceSidecarInput[]> {
+  const keys = paperRefs?.length
+    ? Array.from(
+        new Set(
+          paperRefs.flatMap((ref) => {
+            const match = new RegExp(`^${libraryId}:([A-Z0-9]{8})$`).exec(
+              String(ref),
+            );
+            return match ? [match[1]] : [];
+          }),
+        ),
+      )
+    : undefined;
+  if (paperRefs !== undefined && !keys?.length) return [];
+  const keyFilter = (alias: string) =>
+    keys?.length
+      ? `AND ${alias}.key IN (${keys.map((_, i) => `@key${i}`).join(",")})`
+      : "";
+  const keyParams = Object.fromEntries(
+    (keys || []).map((key, i) => [`key${i}`, key]),
+  );
   const itemRows = safeRows(
     db,
     `
@@ -135,11 +176,16 @@ async function loadRegistryInputs(
         AND deletedItems.itemID IS NULL
         AND itemAttachments.itemID IS NULL
         AND itemNotes.itemID IS NULL
+        AND itemTypes.typeName NOT IN ('note','attachment','annotation')
+        ${keyFilter("items")}
       ORDER BY COALESCE(items.dateModified, items.dateAdded) DESC
     `,
-    { libraryId },
+    { libraryId, ...keyParams },
   );
-  const fieldRows = groupRowsByKey(itemFieldRows(db, libraryId), "itemKey");
+  const fieldRows = groupRowsByKey(
+    itemFieldRows(db, libraryId, keys),
+    "itemKey",
+  );
   const creators = groupRowsByKey(
     safeRows(
       db,
@@ -151,9 +197,10 @@ async function loadRegistryInputs(
         JOIN itemCreators ON itemCreators.itemID = items.itemID
         JOIN creators ON creators.creatorID = itemCreators.creatorID
         WHERE items.libraryID = @libraryId
+          ${keyFilter("items")}
         ORDER BY items.key, itemCreators.orderIndex
       `,
-      { libraryId },
+      { libraryId, ...keyParams },
     ),
     "itemKey",
   );
@@ -166,9 +213,10 @@ async function loadRegistryInputs(
         JOIN itemTags ON itemTags.itemID = items.itemID
         JOIN tags ON tags.tagID = itemTags.tagID
         WHERE items.libraryID = @libraryId
+          ${keyFilter("items")}
         ORDER BY tags.name
       `,
-      { libraryId },
+      { libraryId, ...keyParams },
     ),
     "itemKey",
   );
@@ -181,9 +229,10 @@ async function loadRegistryInputs(
         JOIN collectionItems ON collectionItems.itemID = items.itemID
         JOIN collections ON collections.collectionID = collectionItems.collectionID
         WHERE items.libraryID = @libraryId
+          ${keyFilter("items")}
         ORDER BY collections.collectionName
       `,
-      { libraryId },
+      { libraryId, ...keyParams },
     ),
     "itemKey",
   );
@@ -201,9 +250,10 @@ async function loadRegistryInputs(
         JOIN items AS notes ON notes.itemID = itemNotes.itemID
         JOIN items AS parent ON parent.itemID = itemNotes.parentItemID
         WHERE parent.libraryID = @libraryId
+          ${keyFilter("parent")}
         ORDER BY notes.dateModified DESC
       `,
-      { libraryId },
+      { libraryId, ...keyParams },
     ),
     "itemKey",
   );
@@ -270,7 +320,15 @@ async function loadRegistryInputs(
 
 export async function createZoteroReadonlyHostReadPort(
   options: ZoteroReadonlyLibraryAdapterOptions,
-): Promise<SynthesisHostReadPort & { close: () => void }> {
+): Promise<
+  SynthesisHostReadPort & {
+    close: () => void;
+    indexSources: {
+      page(afterKey: string, limit: number): ReadonlyIndexSource[];
+      byRefs(paperRefs: string[]): ReadonlyIndexSource[];
+    };
+  }
+> {
   const libraryId = Math.max(1, Math.floor(numberValue(options.libraryId, 1)));
   const db = await createReadonlySqliteDatabase(options.dbPath);
   let cachedInputs: ReferenceSidecarInput[] | null = null;
@@ -354,6 +412,97 @@ export async function createZoteroReadonlyHostReadPort(
     locatorEntries.set(locator, args);
     return locator;
   }
+  function indexSourceRows(where: string, params: SqlParams) {
+    return db
+      .all(
+        `
+      WITH parent AS MATERIALIZED (
+        SELECT i.itemID, i.libraryID, i.key
+        FROM items i JOIN itemTypes t ON t.itemTypeID=i.itemTypeID
+        LEFT JOIN deletedItems d ON d.itemID=i.itemID
+        WHERE i.libraryID=@libraryId AND d.itemID IS NULL
+          AND t.typeName NOT IN ('note','attachment','annotation')
+          AND NOT EXISTS (SELECT 1 FROM itemAttachments a WHERE a.itemID=i.itemID)
+          AND NOT EXISTS (SELECT 1 FROM itemNotes n WHERE n.itemID=i.itemID)
+          AND ${where}
+        ORDER BY i.key${params.limit ? " LIMIT @limit" : ""}
+      )
+      SELECT CAST(p.libraryID AS TEXT) || ':' || p.key AS paper_ref,
+        p.libraryID AS library_id, p.key AS item_key,
+        COALESCE(NULLIF(MAX(CASE WHEN f.fieldName='title' THEN v.value END), ''),
+          NULLIF(MAX(CASE WHEN f.fieldName='shortTitle' THEN v.value END), ''), p.key) AS title,
+        MAX(CASE WHEN f.fieldName='date' THEN v.value END) AS date_value
+      FROM parent p LEFT JOIN itemData id ON id.itemID=p.itemID
+      LEFT JOIN fields f ON f.fieldID=id.fieldID
+      LEFT JOIN itemDataValues v ON v.valueID=id.valueID
+      GROUP BY p.itemID ORDER BY p.key`,
+        params,
+      )
+      .map((row) => ({
+        paper_ref: String(row.paper_ref),
+        library_id: Number(row.library_id),
+        item_key: String(row.item_key),
+        title: String(row.title),
+        year: yearFromDate(cleanString(row.date_value)),
+      }));
+  }
+  const indexSources = {
+    page(afterKey: string, limit: number) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw new SynthesisClientError(
+          "invalid_request",
+          "Readonly Index page limit is invalid",
+        );
+      }
+      const after = String(afterKey || "");
+      const afterItemKey = after
+        ? new RegExp(`^${libraryId}:([A-Z0-9]{8})$`).exec(after)?.[1]
+        : "";
+      if (after && !afterItemKey)
+        throw new SynthesisClientError(
+          "invalid_request",
+          "Readonly Index keyset is invalid",
+        );
+      return indexSourceRows("i.key > @afterItemKey", {
+        libraryId,
+        afterItemKey: afterItemKey || "",
+        limit,
+      });
+    },
+    byRefs(paperRefs: string[]) {
+      if (
+        !Array.isArray(paperRefs) ||
+        paperRefs.length > SYNTHESIS_HOST_READ_REF_LIMIT_MAX
+      ) {
+        throw new SynthesisClientError(
+          "invalid_request",
+          "Readonly Index ref request is invalid",
+        );
+      }
+      const keys = Array.from(
+        new Set(
+          paperRefs.flatMap((ref) => {
+            const match = new RegExp(`^${libraryId}:([A-Z0-9]{8})$`).exec(
+              String(ref),
+            );
+            return match ? [match[1]] : [];
+          }),
+        ),
+      );
+      if (!keys.length) return [];
+      const rows = indexSourceRows(
+        `i.key IN (${keys.map((_, i) => `@key${i}`).join(",")})`,
+        {
+          libraryId,
+          ...Object.fromEntries(keys.map((key, i) => [`key${i}`, key])),
+        },
+      );
+      const byRef = new Map(rows.map((row) => [row.paper_ref, row]));
+      return paperRefs.flatMap((ref) =>
+        byRef.has(ref) ? [byRef.get(ref)!] : [],
+      );
+    },
+  };
   const port: SynthesisHostReadPort & { close: () => void } = {
     library: {
       async syncSnapshot() {
@@ -450,7 +599,10 @@ export async function createZoteroReadonlyHostReadPort(
       },
       async scanPage(request) {
         const limit = limitValue(request.limit);
-        const allInputs = await inputs();
+        const allInputs =
+          request.paperRefs !== undefined
+            ? await loadRegistryInputs(db, libraryId, request.paperRefs)
+            : await inputs();
         const selected = request.paperRefs?.length
           ? allInputs.filter((input) =>
               request.paperRefs!.includes(
@@ -528,10 +680,13 @@ export async function createZoteroReadonlyHostReadPort(
             "Readonly Host artifact locator is invalid",
           );
         }
-        const result = readArtifactsFromRegistryInputs(await inputs(), {
-          paper_refs: [locator.paperRef],
-          artifact_types: [locator.artifactType],
-        });
+        const result = readArtifactsFromRegistryInputs(
+          await loadRegistryInputs(db, libraryId, [locator.paperRef]),
+          {
+            paper_refs: [locator.paperRef],
+            artifact_types: [locator.artifactType],
+          },
+        );
         const artifact = result.artifacts.find(
           (entry) => cleanString(entry.note_key) === locator.noteKey,
         );
@@ -573,5 +728,5 @@ export async function createZoteroReadonlyHostReadPort(
       db.close();
     },
   };
-  return port;
+  return Object.assign(port, { indexSources });
 }

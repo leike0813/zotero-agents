@@ -194,8 +194,12 @@
           "maxNodes": { "type": ["integer", "string"], "minimum": 1 },
           "max_edges": { "type": ["integer", "string"], "minimum": 0 },
           "maxEdges": { "type": ["integer", "string"], "minimum": 0 },
-          "cluster_policy": { "enum": ["source_only", "include_external", "bounded_external"] },
-          "clusterPolicy": { "enum": ["source_only", "include_external", "bounded_external"] }
+          "cluster_policy": {
+            "enum": ["source_only", "include_external", "bounded_external"]
+          },
+          "clusterPolicy": {
+            "enum": ["source_only", "include_external", "bounded_external"]
+          }
         },
         "additionalProperties": false
       },

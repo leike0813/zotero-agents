@@ -11,41 +11,52 @@ Synthesis Workbench ist eine Plattform für vertiefte Literaturanalyse, bereitge
 
 ## Alle Oberflächen (Seiten)
 
-Synthesis Workbench besteht aus 8 Oberflächen, die jeweils eine andere Funktionssicht bieten:
+Synthesis Workbench hat acht Navigationsoberflächen:
 
 | Oberfläche | Funktion | Doku |
 |------------|----------|------|
-| **Home** | Bibliotheksübersicht mit Einblicken, WebDAV-Sync-Status und Trendthemen | [Details](home) |
+| **Home** | Bibliotheksübersicht mit Einblicken, Sync- und semantischer Retrieval sowie Trendthemen | [Details](home) |
 | **Topics** | Themenliste und -verwaltung: 3 Ansichtsmodi (Graph / Raster / Liste), Themen erstellen und aktualisieren, Themensuche und -sortierung | [Details](topic-synthesis) |
-| **Index** | Canonical-Reference-Index: Paper-Registry-Ansicht (Paper-Liste + Zitationszeilen + Bindungsstatus), Canonical-Reference-Ansicht (Suche / Zusammenführung / Umleitung / Deduplizierung) | [Details](index-and-citation) |
-| **Review** | Review-Zentrale: 3 Unter-Tabs – Citation-Match-Review (Bindungsvorschläge annehmen/ablehnen), Konzept-Review, Themen-Graph-Beziehungs-Review | [Details](review) |
+| **Concepts** | Konzept-Wissensbasis-Verwaltung: vierschichtige Struktur aus Konzepten / Sinnvarianten / Aliasen / Relationen, überlagerbar auf Themen-Graph und Reader | [Details](concepts) |
 | **Graph** | Zitationsgraph-Visualisierung (force-directed / radial / Komponenten – 3 Layouts), mit Themenfilterung und Knoten-/Kanteninteraktion | [Details](index-and-citation) |
+| **Index** | Canonical-Reference-Index: Paper-Registry-Ansicht (Paper-Liste + Zitationszeilen + Bindungsstatus), Canonical-Reference-Ansicht (Suche / Zusammenführung / Umleitung / Deduplizierung) | [Details](index-and-citation) |
+| **Vektorsuche** | Semantische Suche in Papers und Topic-Abschnitten, Prüfung des veröffentlichten Index und Indexwartung | [Details](index-and-citation#vector-search) |
 | **Tags** | Verwaltung des kontrollierten Tag-Vokabulars + Genehmigung automatischer Tagging-Vorschläge | [Details](tags) |
-| **Concepts** | Konzept-Wissensbasis-Verwaltung: Vierschichtige Struktur aus Konzepten / Sinnvarianten / Aliasen / Relationen, überlagerbar auf dem Themen-Graphen und Reader | [Details](concepts) |
-| **Reader** | Themen-Reader: Vollständige Themen-Detailseite mit 8 Unterseiten (Überblick, Taxonomie, Claims, Vergleich, Zukunftsperspektiven, Abdeckung, Referenzen, Bericht) | [Details](topic-synthesis) |
+| **Review** | Review-Zentrale für Zitations-Matches, Konzepte und Vorschläge zu Beziehungen im Themen-Graphen | [Details](review) |
+
+Der Reader ist die Topic-Detailoberfläche, die von Topics aus geöffnet wird. Sie enthält Overview, Taxonomy, Claims, Compare, Future Directions, Coverage, References und Report.
 
 ## Kernkonzepte
 
-### Canonical Store
+### Persistenter Zustand
 
-Der Canonical Store ist der zugrunde liegende Wissensgraph-Speicher des Synthesis-Systems. Er speichert inhaltsadressierbare JSON-Dateien im Zotero-Datenverzeichnis.
+Die Zotero-Bibliothek bleibt die maßgebliche Quelle für Einträge, Metadaten, Tags, Sammlungen, Notizen, Anhänge und native Relationen. Synthesis speichert abgeleitete Indizes und Review-Zustand in einer SQLite-Sidecar-Datenbank und angewendete Topic-Inhalte in versionierten Verzeichnissen.
 
-**Speicherort:** `<Zotero data directory>/zotero-agents/data/synthesis/`
+**Persistenz-Stammverzeichnis:** `<Zotero Data>/zotero-agents/`
 
-**Verzeichnisstruktur:**
-
+```text
+zotero-agents/
+├── state/
+│   ├── zotero-agents.db
+│   ├── synthesis.db          # Aktive Synthesis-SQLite-Datenbank
+│   ├── synthesis.lock
+│   └── native-webdav-state.json
+├── data/
+│   └── synthesis/
+│       ├── topics/<topicPathId>/current/**  # Maßgeblicher Inhalt eines angewendeten Topics
+│       ├── sidecar/**                        # Altbestand, Migration, Sync oder Diagnose
+│       └── deleted/<deletedPathId>/current/**
+└── runtime/
+    └── synthesis/
+        ├── webdav-sync/**
+        └── service-runtime/current/**
 ```
-synthesis/
-├── topics/             # Strukturierte Artefakte für die Themensynthese
-├── concepts/           # Konzept-Wissensbasis
-├── topic-graph/        # Themen-Graph-Knoten und -Kanten
-├── citation-graph/     # Zitationsgraph-Snapshots
-├── tags/               # Kontrolliertes Tag-Vokabular
-├── bundles/            # Dauerhafte WebDAV-Austauschpakete
-└── state/              # Laufzeitstatus (Transaktionen, Belege, Caches usw.)
-```
 
-Jede Datei verwendet ein JSON-Umschlagformat (CanonicalEnvelope), das eine Schema-ID, Versionsnummer, Zeitstempel und einen schemavalidierten Datenkörper enthält. Schreiboperationen verwenden transaktionale Semantik: Daten werden zuerst im Transaktionsverzeichnis bereitgestellt, bei erfolgreicher Validierung an den kanonischen Speicherort befördert und bei Fehlschlag automatisch zurückgerollt.
+`state/synthesis.db` enthält Zeilen der Synthesis-Artefakt-Sidecars, kanonische Referenzen und Bindungen, Graph-Caches, Review-Entscheidungen und weiteren abgeleiteten Laufzeitzustand. Ein gültiger `data/synthesis/topics/<topicPathId>/current`-Baum ist die einzige Laufzeitautorität für den angewendeten Inhalt dieses Topics. Ist ein `current`-Baum ungültig, wird nur dieses Topic nicht verfügbar. Andere Topics werden weiterhin unabhängig verarbeitet.
+
+Dateien unter `data/synthesis/sidecar/` dienen der Migration älterer Daten, expliziten Exporten, der Vorbereitung von Sync-Vorgängen oder der Diagnose. Sie sind nicht der normale Lese- und Schreibspeicher der Workbench. WebDAV tauscht dauerhafte Assets aus und repliziert nicht die aktive SQLite-Datenbank.
+
+Beenden Sie Zotero für eine vollständige lokale Sicherung. Kopieren Sie das Zotero-Datenverzeichnis einschließlich des Ordners `zotero-agents` mit Datenbank und Topic-Dateien. Verknüpfte Anhänge außerhalb des Datenverzeichnisses müssen separat gesichert werden.
 
 ### Reference Sidecar
 
@@ -78,31 +89,32 @@ Zotero Library
     │   Artefakt-Notizen (Zusammenfassung / Referenzen / Zitationsanalyse)
     │         │
     │         ↓
-    │   Reference Sidecar ← Artefaktstatus scannen
+    │   Scan des Reference Sidecar
     │         │
-    │         ├──→ Canonical Reference Index
-    │         │         │
-    │         │         ├──→ Zitationsbindung (An Zotero-Objekte binden)
-    │         │         └──→ Zitationsgraph
-    │         │
-    │         └──→ Themensynthese
-    │                   │
-    │                   ├──→ Themen-Graph (Themenbeziehungen)
-    │                   └──→ Konzeptassoziationen (Konzept-Wissensbasis)
+    │         ↓
+    │   state/synthesis.db
+    │         ├──→ Canonical Reference Index und Bindungen
+    │         ├──→ Projektionen und Review-Zustand des Zitationsgraphen
+    │         └──→ Projektionen für Konzepte, Themen-Graph und Tags
     │
-    └──→ WebDAV Sync ←→ Remote Snapshots
+    ├──→ Anwendung eines Topics
+    │         └──→ data/synthesis/topics/<id>/current/**
+    │                   └──→ Topics und Reader
+    │
+    ├──→ Vector-Search-Index (aus ausgewählten Paper- und Topic-Quellen)
+    │
+    └──→ Dauerhafter WebDAV-Austausch ←→ entfernte WebDAV-Sammlung
 ```
 
 ## Voraussetzungen
 
-Die Nutzung von Synthesis Workbench erfordert:
-
-- Ein konfiguriertes [Skill-Runner](../backends/skill-runner)-Backend (zur Ausführung von Synthese-Workflows)
-- Bereits in der Bibliothek vorhandene Paper-Objekte
+In der Workbench können Sie die aktuelle Bibliothek öffnen und durchsuchen. Für einen Synthese-Workflow installieren Sie das [offizielle Workflow-Paket](../installation) und wählen in den Workflow-Einstellungen ein kompatibles Backend. Die Vektorsuche verwendet eine eigene Embedding-Verbindung und einen eigenen Index.
 
 ## Nächste Schritte
 
 - [Home-Dashboard](home) – Bibliotheksübersicht und Sync-Status anzeigen
+- [Vektorsuche](index-and-citation#vector-search) – Einbettungsdienst konfigurieren, Index erstellen und semantische Suche ausführen
+- [Einstellungen](../preferences#vector-retrieval) – Vector-Retrieval-Verbindungen und Indexquellen einrichten
 - [Tag-Verwaltung](tags) – Das kontrollierte Tag-Vokabular verwalten
 - [Index & Zitationsgraph](index-and-citation) – Mehr über Referenzindexierung und Zitationsnetzwerke erfahren
 - [Themensynthese erstellen](topic-synthesis) – Themenanalysen erstellen

@@ -186,7 +186,11 @@ export function RegistrySelect(props: {
 export function RegistryPanelToolbar(props: {
   children: preact.ComponentChildren;
 }) {
-  return <div class="panel-header panel-toolbar">{props.children}</div>;
+  return (
+    <div class="panel-header panel-toolbar zs-panel-header registry-panel-header">
+      {props.children}
+    </div>
+  );
 }
 
 /** Formats "%count%" legacy templates such as "%count% refs". */

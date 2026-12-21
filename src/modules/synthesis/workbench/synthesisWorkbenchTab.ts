@@ -11,6 +11,7 @@ import {
   type SynthesisPublicMaintenanceOperationRequest,
   type SynthesisReferenceMatchProposalDecision,
   type SynthesisSyncConflictResolutionAction,
+  type SynthesisWorkbenchPaperDigestResult,
   type SynthesisWorkbenchSidecarStatus,
 } from "../../../../packages/synthesis-contracts/src/index";
 import { getString, getStringOrFallback } from "../../../utils/locale";
@@ -81,6 +82,9 @@ import type {
 
 import {
   applySynthesisUiAction,
+  resolveSynthesisIndexPage,
+  synthesisIndexHasNextPage,
+  synthesisWorkbenchReadSurface as surfaceForTab,
   buildSynthesisUiSnapshot,
   createDefaultSynthesisUiState,
   getSynthesisUiOperationKey,
@@ -108,7 +112,13 @@ import {
 import { registerBackgroundRefreshTimer } from "../../backgroundRefreshGovernance";
 import { delay, yieldToEventLoop } from "../../../utils/runtimeCompatibility";
 import { BUILTIN_STATUS_FACET, isBuiltinStatusTag } from "../builtinTagPolicy";
-import { readSynthesisSidecarTraceSnapshot } from "../sidecar/synthesisSidecarTrace";
+import { resolveZoteroSynthesisTopicDigestRef } from "../libraryAdapter";
+import { beginSynthesisSidecarBusinessAudit } from "../sidecar/synthesisSidecarBusinessAudit";
+import {
+  createSynthesisSidecarTraceContext,
+  readSynthesisSidecarTraceSnapshot,
+  recordSynthesisSidecarTraceEvent,
+} from "../sidecar/synthesisSidecarTrace";
 import { openTaskDashboard } from "../../dashboardHost";
 import {
   recoverDefaultSynthesisProductionOwner,
@@ -182,6 +192,7 @@ type SynthesisWorkbenchRuntime = {
   handshakeSuccessCount: number;
   handshakeComplete: boolean;
   state: SynthesisUiState;
+  latestDigestRequest?: symbol;
   snapshotInput?: SynthesisUiSnapshotInput;
   snapshotInputLocked?: boolean;
   surfaceInputs: Partial<
@@ -515,7 +526,7 @@ function resolveSynthesisPageUrl() {
   if (!addonRef) {
     return "about:blank";
   }
-  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261111-index-tags-v1`;
+  return `chrome://${addonRef}/content/synthesis/index.html?ui=20261207-reader-redesign-v1`;
 }
 
 function resolveWorkflowHostWindow(argsWindow?: _ZoteroTypes.MainWindow) {
@@ -751,17 +762,6 @@ function buildSnapshotErrorInput(error: unknown): SynthesisUiSnapshotInput {
       backgroundJobs: [],
     },
   };
-}
-
-function surfaceForTab(
-  tab: SynthesisUiTab,
-): SynthesisWorkbenchSurfaceName | null {
-  if (tab === "retrieval") return null;
-  if (tab === "overview") return "home";
-  if (tab === "artifacts") return "topics";
-  if (tab === "registry") return "index";
-  if (tab === "reviews") return "review";
-  return tab;
 }
 
 function snapshotForRuntime(runtime: SynthesisWorkbenchRuntime) {
@@ -2817,10 +2817,7 @@ function updateIndexWindow(runtime: SynthesisWorkbenchRuntime) {
         offset: state.windowIndex * INDEX_PAGE_SIZE,
         total,
         hasPrevious: state.windowIndex > 0,
-        hasNext:
-          !state.queryFailed &&
-          (state.count > (state.windowIndex + 1) * INDEX_PAGE_SIZE ||
-            !state.complete),
+        hasNext: indexHasNext(state),
         status:
           state.input.registry?.window?.status === "failed"
             ? "failed"
@@ -2835,6 +2832,15 @@ function updateIndexWindow(runtime: SynthesisWorkbenchRuntime) {
       },
     },
   };
+}
+
+function indexHasNext(
+  state: NonNullable<SynthesisWorkbenchRuntime["indexState"]>,
+) {
+  return (
+    !state.queryFailed &&
+    synthesisIndexHasNextPage(state.windowIndex, state.count, state.total)
+  );
 }
 
 function indexPageReady(runtime: SynthesisWorkbenchRuntime) {
@@ -2966,6 +2972,7 @@ async function scanIndex(
     isActiveSurface(runtime, "index") &&
     (!locatePage || pageGeneration === state.pageGeneration)
   ) {
+    const publishedHasNext = state.input.registry?.window?.hasNext;
     const result = await client.workbench.readSurface({
       surface: "index",
       state: toSynthesisWorkbenchReadState(runtime.state, {
@@ -3067,7 +3074,12 @@ async function scanIndex(
     else await fillIndexPage(runtime);
     if (!indexCurrent(runtime, state)) return;
     state.windowReady = indexPageReady(runtime);
-    if (!state.input.registry?.window || !page.hasMore || inlineRows.length) {
+    if (
+      !state.input.registry?.window ||
+      !page.hasMore ||
+      inlineRows.length ||
+      publishedHasNext !== indexHasNext(state)
+    ) {
       updateIndexWindow(runtime);
       rememberIndexPage(runtime);
       mergeRuntimeSnapshotInput(runtime, state.input);
@@ -3217,22 +3229,13 @@ async function navigateIndexWindow(
     !state.basis
   )
     return;
-  let nextIndex = state.windowIndex;
-  if (payload.direction === "first") nextIndex = 0;
-  else if (payload.direction === "previous") nextIndex--;
-  else if (payload.direction === "next") nextIndex++;
-  else if (payload.direction === "last" && state.complete)
-    nextIndex = Math.max(0, Math.ceil(state.count / INDEX_PAGE_SIZE) - 1);
-  else if (Number.isSafeInteger(payload.page) && state.complete)
-    nextIndex = Number(payload.page) - 1;
-  else return;
-  if (
-    nextIndex < 0 ||
-    nextIndex === state.windowIndex ||
-    (state.complete &&
-      nextIndex >= Math.max(1, Math.ceil(state.count / INDEX_PAGE_SIZE)))
-  )
-    return;
+  const nextIndex = resolveSynthesisIndexPage(
+    state.windowIndex,
+    indexHasNext(state),
+    state.complete ? state.count : null,
+    payload,
+  );
+  if (nextIndex === state.windowIndex) return;
   const previous = {
     input: state.input,
     index: state.windowIndex,
@@ -3568,14 +3571,61 @@ async function sendTopicDigest(
   runtime: SynthesisWorkbenchRuntime,
   args: Record<string, unknown>,
 ) {
-  if (!runtime?.frameWindow) {
-    return;
+  const { frameWindow } = runtime;
+  if (!frameWindow || runtime.cleanedUp) return;
+
+  const requestToken = Symbol();
+  runtime.latestDigestRequest = requestToken;
+  const ownsResult = () =>
+    runtime.latestDigestRequest === requestToken &&
+    runtime.frameWindow === frameWindow &&
+    !runtime.cleanedUp;
+  const operation = "client.resolveTopicPaperDigest";
+  const audit = beginSynthesisSidecarBusinessAudit({ operation });
+  let readingFromClient = false;
+  let digest: SynthesisWorkbenchPaperDigestResult;
+  try {
+    const request = await toSynthesisWorkbenchPaperDigestReadRequest(
+      args,
+      resolveZoteroSynthesisTopicDigestRef,
+    );
+    const client = await getDefaultSynthesisClient();
+    if (!ownsResult()) return;
+    readingFromClient = true;
+    digest = await client.workbench.readPaperDigest(request);
+  } catch (error) {
+    if (!readingFromClient) {
+      const failure =
+        error instanceof SynthesisClientError
+          ? error
+          : new SynthesisClientError(
+              "internal",
+              "Workbench Digest request failed",
+            );
+      audit.failed(failure);
+      recordSynthesisSidecarTraceEvent({
+        context: createSynthesisSidecarTraceContext(),
+        source: "host",
+        boundary: "operation",
+        phase: "terminal",
+        outcome: "failed",
+        code: failure.code,
+        identities: { operation },
+      });
+    }
+    const paperRef = args.paper_ref ?? args.paperRef;
+    digest = {
+      ok: false,
+      status: "unavailable",
+      paper_ref: typeof paperRef === "string" ? paperRef.trim() : "",
+      digest_markdown: "",
+      recorded_hash: "",
+      current_hash: "",
+      source_changed: false,
+      diagnostics: [],
+    };
   }
-  const client = await getDefaultSynthesisClient();
-  const digest = await client.workbench.readPaperDigest(
-    toSynthesisWorkbenchPaperDigestReadRequest(args),
-  );
-  postWorkbenchMessage(runtime, "synthesis:digest", digest);
+  if (ownsResult()) postWorkbenchMessage(runtime, "synthesis:digest", digest);
 }
 
 function cleanReportExportString(value: unknown) {
@@ -3616,6 +3666,16 @@ function safeTopicDetailHtmlExportFileName(value: unknown) {
     .replace(/^-|-$/g, "")
     .slice(0, 120);
   return `${base || "synthesis-topic"}-topic-details.html`;
+}
+
+function safeTopicSlidesHtmlExportFileName(value: unknown) {
+  const base = cleanReportExportString(value)
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 120);
+  return `${base || "synthesis-topic"}-topic-slides.html`;
 }
 
 function resolveWorkbenchFilePicker() {
@@ -3664,6 +3724,34 @@ async function pickTopicDetailHtmlExportPath(
     localize(
       "synthesis-export-topic-html-dialog-title",
       "Export topic details HTML",
+    ),
+    "save",
+    [
+      [localize("synthesis-export-topic-html-file-type", "HTML"), "*.html"],
+      ["All files", "*.*"],
+    ],
+    suggestedFileName,
+    (runtime.frameWindow || runtime.hostWindow || runtime.window) as
+      | Window
+      | undefined,
+  ).open();
+  return typeof selected === "string" && selected.trim()
+    ? ensureHtmlExportPath(selected)
+    : "";
+}
+
+async function pickTopicSlidesHtmlExportPath(
+  runtime: SynthesisWorkbenchRuntime,
+  suggestedFileName: string,
+) {
+  const FilePicker = resolveWorkbenchFilePicker();
+  if (!FilePicker) {
+    throw new Error("Zotero file picker is unavailable.");
+  }
+  const selected = await new FilePicker(
+    localize(
+      "synthesis-export-topic-slides-dialog-title",
+      "Export topic slides HTML",
     ),
     "save",
     [
@@ -3790,6 +3878,50 @@ async function readSynthesisExportAssets() {
   };
 }
 
+async function readSynthesisSlidesExportAssets() {
+  const [
+    themeJs,
+    themeCss,
+    iconsCss,
+    katexCss,
+    slidesCss,
+    markdownItJs,
+    katexJs,
+    texmathJs,
+    markdownRendererJs,
+    appJs,
+  ] = await Promise.all([
+    readPackagedTextAsset("content/shared/theme.js"),
+    readPackagedTextAsset("content/shared/theme.css"),
+    readPackagedTextAsset("content/shared/icons.css").then(
+      inlineMaterialSymbolIconUrls,
+    ),
+    readPackagedTextAsset("content/shared/vendor/katex/katex.min.css"),
+    readPackagedTextAsset("content/synthesis/slides.css"),
+    readPackagedTextAsset(
+      "content/shared/vendor/markdown-it/markdown-it.min.js",
+    ),
+    readPackagedTextAsset("content/shared/vendor/katex/katex.min.js"),
+    readPackagedTextAsset(
+      "content/shared/vendor/markdown-it-texmath/texmath.min.js",
+    ),
+    readPackagedTextAsset("content/shared/markdown-renderer.js"),
+    readPackagedTextAsset("content/synthesis/topic-slides-export.bundle.js"),
+  ]);
+  return {
+    themeJs,
+    themeCss,
+    iconsCss,
+    katexCss,
+    slidesCss,
+    markdownItJs,
+    katexJs,
+    texmathJs,
+    markdownRendererJs,
+    appJs,
+  };
+}
+
 function cleanExportRecord(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -3849,12 +3981,15 @@ async function resolveTopicExportDigests(
         const client = await resolveClient();
         digest = cleanExportRecord(
           await client.workbench.readPaperDigest(
-            toSynthesisWorkbenchPaperDigestReadRequest({
-              topicId,
-              paper_ref: paperRef,
-              digest_ref: digestRef,
-              include_representative_image: true,
-            }),
+            await toSynthesisWorkbenchPaperDigestReadRequest(
+              {
+                topicId,
+                paper_ref: paperRef,
+                digest_ref: digestRef,
+                include_representative_image: true,
+              },
+              resolveZoteroSynthesisTopicDigestRef,
+            ),
           ),
         );
       } catch (error) {
@@ -4198,6 +4333,84 @@ async function exportTopicDetailHtml(
   await writeRuntimeTextFile(
     outputPath,
     await buildTopicDetailHtmlExport(runtime, topicId),
+  );
+}
+
+async function buildTopicSlidesHtmlExport(
+  runtime: SynthesisWorkbenchRuntime,
+  topicId: string,
+) {
+  const client = await getDefaultSynthesisClient();
+  const detail = (await client.workbench.readTopicDetail({
+    topicId,
+  })) as SynthesisTopicDetailDto;
+  const readerState = applySynthesisUiAction(runtime.state, {
+    action: "showArtifactReader",
+    payload: { topicId },
+  }).state;
+  const [conceptInput, digestsByKey, assets] = await Promise.all([
+    client.workbench
+      .readSurface({
+        surface: "concepts",
+        state: toSynthesisWorkbenchReadState(readerState),
+      })
+      .then(toSynthesisUiSnapshotInput),
+    resolveTopicExportDigests(detail, topicId),
+    readSynthesisSlidesExportAssets(),
+  ]);
+  const snapshot = buildSynthesisUiSnapshot(conceptInput, readerState);
+  const i18n = buildSynthesisWorkbenchI18nEnvelope();
+  const envelope = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    i18n,
+    libraryId: snapshot.libraryId,
+    topicDetail: detail,
+    concepts: snapshot.concepts,
+    digestsByKey,
+  };
+  const title =
+    cleanReportExportString(detail.title) ||
+    cleanReportExportString(detail.topicId) ||
+    localize("synthesis-page-title", "Synthesis Workbench");
+  return [
+    "<!doctype html>",
+    `<html lang="${escapeHtmlText(i18n.locale)}">`,
+    "<head>",
+    '<meta charset="UTF-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+    `<title>${escapeHtmlText(title)}</title>`,
+    `<script>${inlineScriptText(assets.themeJs)}</script>`,
+    `<style>${assets.themeCss}\n${assets.iconsCss}\n${assets.katexCss}\n${assets.slidesCss}</style>`,
+    "</head>",
+    '<body class="synthesis-standalone-slides-export">',
+    '<div id="app" class="synthesis-root standalone-topic-slides-export-root"></div>',
+    `<script>window.__zoteroSkillsSynthesisTopicSlidesExport=${jsonScriptText(envelope)};</script>`,
+    `<script>${inlineScriptText(assets.markdownItJs)}</script>`,
+    `<script>${inlineScriptText(assets.katexJs)}</script>`,
+    `<script>${inlineScriptText(assets.texmathJs)}</script>`,
+    `<script>${inlineScriptText(assets.markdownRendererJs)}</script>`,
+    `<script>${inlineScriptText(assets.appJs)}</script>`,
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+}
+
+async function exportTopicSlidesHtml(
+  runtime: SynthesisWorkbenchRuntime,
+  topicId: string,
+  outputPath: string,
+) {
+  if (!topicId) {
+    throw new Error("exportTopicSlidesHtml requires topicId");
+  }
+  if (!outputPath) {
+    return;
+  }
+  await writeRuntimeTextFile(
+    outputPath,
+    await buildTopicSlidesHtmlExport(runtime, topicId),
   );
 }
 
@@ -5600,6 +5813,28 @@ function handleAction(
         "exportTopicDetailHtml",
         { topicId },
         () => exportTopicDetailHtml(runtime, topicId, outputPath),
+        { refreshFromService: false },
+      );
+    })().catch((error) => reportWorkbenchError(error, runtime.window));
+    return;
+  }
+  if (result.hostCommand?.command === "exportTopicSlidesHtml") {
+    const commandArgs = commandArgsFromPayload(envelope.payload);
+    const topicId = String(commandArgs.topicId || "").trim();
+    const title = String(commandArgs.title || "").trim();
+    void (async () => {
+      const outputPath = await pickTopicSlidesHtmlExportPath(
+        runtime,
+        safeTopicSlidesHtmlExportFileName(title || topicId),
+      );
+      if (!outputPath) {
+        return;
+      }
+      runWorkbenchCommandOnce(
+        runtime,
+        "exportTopicSlidesHtml",
+        { topicId },
+        () => exportTopicSlidesHtml(runtime, topicId, outputPath),
         { refreshFromService: false },
       );
     })().catch((error) => reportWorkbenchError(error, runtime.window));

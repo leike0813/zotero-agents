@@ -1,0 +1,64 @@
+{
+  "surface": "workspace",
+  "defaultLocale": "en-US",
+  "locales": {
+    "en-US": {
+      "surface": "workspace",
+      "locale": "en-US",
+      "initial": [],
+      "responses": {
+        "message:workspace:action:{\"action\":\"ready\",\"payload\":{},\"type\":\"workspace:action\"}": {
+          "messages": []
+        },
+        "bridge:dashboard-mount-ready:{}": {
+          "result": {
+            "ok": true
+          },
+          "messages": []
+        },
+        "bridge:synthesis-mount-ready:{}": {
+          "result": {
+            "ok": true
+          },
+          "messages": [
+            {
+              "type": "workspace:init",
+              "payload": {
+                "selectedView": "dashboard"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "zh-CN": {
+      "surface": "workspace",
+      "locale": "zh-CN",
+      "initial": [],
+      "responses": {
+        "message:workspace:action:{\"action\":\"ready\",\"payload\":{},\"type\":\"workspace:action\"}": {
+          "messages": []
+        },
+        "bridge:dashboard-mount-ready:{}": {
+          "result": {
+            "ok": true
+          },
+          "messages": []
+        },
+        "bridge:synthesis-mount-ready:{}": {
+          "result": {
+            "ok": true
+          },
+          "messages": [
+            {
+              "type": "workspace:init",
+              "payload": {
+                "selectedView": "dashboard"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

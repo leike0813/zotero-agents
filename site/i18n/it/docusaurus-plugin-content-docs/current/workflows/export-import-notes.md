@@ -2,7 +2,7 @@
 
 ## Scopo
 
-Esportare e importare i tre tipi di note strutturate generate da `literature-analysis` (riassunto, riferimenti, analisi delle citazioni), facilitando la migrazione tra istanze di Zotero.
+Esporta e importa tra librerie Zotero le quattro note di `literature-analysis`: riassunto, bibliografia, analisi delle citazioni e valutazione dell’articolo.
 
 :::info Modifica dei risultati dell'analisi
 Le note generate dall'[Analisi della letteratura](literature-analysis) sono **renderizzate** dai dati del backend; modificare direttamente il contenuto della nota non cambierà i dati del backend. Se hai bisogno di modificare i risultati dell'analisi, l'approccio corretto è: **Esporta note** → modifica i file esportati → usa **Importa note** per reimportare.
@@ -21,7 +21,7 @@ Le note generate dall'[Analisi della letteratura](literature-analysis) sono **re
 | Tipo di vincolo | Descrizione |
 |-----------------|-------------|
 | Unità di input | Elemento padre |
-| Metodo di selezione | Supporta la selezione mista di elementi padre e tre tipi di note |
+| Metodo di selezione | Supporta la selezione mista di elementi padre e quattro tipi di note |
 | Comportamento multi-selezione | Per la selezione multipla viene mostrata solo una finestra di selezione della directory di esportazione |
 
 ### Artifact esportati
@@ -32,6 +32,7 @@ Le note generate dall'[Analisi della letteratura](literature-analysis) sono **re
 | `references.json` | JSON dell'elenco dei riferimenti |
 | `citation_analysis.json` | JSON dei dati di analisi delle citazioni |
 | `citation_analysis.md` | Markdown del rapporto di analisi delle citazioni |
+| `literature_score.json` | Valutazione dell’articolo (JSON) |
 | `representative_image.jpg` | Immagine rappresentativa (quando la nota del riassunto contiene un'immagine incorporata) |
 
 L'immagine rappresentativa viene inserita in `digest.md` come blocco di commento Markdown `zs:representative-image:v1`, referenziato utilizzando un percorso relativo nella stessa directory. Il fallimento dell'esportazione dell'immagine non blocca l'esportazione degli artifact di testo e JSON.
@@ -58,10 +59,10 @@ Completato in pochi secondi (operazioni su file puramente locali, nessun backend
 
 ```
 1. Seleziona la directory di importazione
-   └── La directory dovrebbe contenere digest.md, references.json, citation_analysis.json
+   └── La cartella può contenere uno o più di questi file (digest.md, references.json, citation_analysis.json, literature_score.json)
 
 2. Validazione della struttura
-   └── references.json e citation_analysis.json vengono sottoposti a validazione della struttura prima di diventare candidati
+   └── Convalida della struttura di ogni file JSON presente (references.json, citation_analysis.json, literature_score.json)
        └── Il fallimento della validazione mostra un avviso ma non blocca l'importazione degli altri artifact
 
 3. Analisi dell'immagine
@@ -82,4 +83,4 @@ Il fallimento dell'importazione dell'immagine non blocca l'importazione della no
 
 ## Workflow correlati
 
-- [Analisi della letteratura](literature-analysis) — Genera i tre tipi di note esportabili
+- [Analisi della letteratura](literature-analysis) — Genera i quattro tipi di note esportabili

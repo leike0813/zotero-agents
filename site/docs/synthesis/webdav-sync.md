@@ -86,18 +86,19 @@ Conflict detection is based on entity-level hash comparison. A conflict is raise
 - Review item divergence
 - Reference binding/redirect target divergence
 
-**Resolution actions:**
+On Workbench Home, open **Resolve conflicts** and review the affected entry before choosing an action.
 
 | Action | Description |
 |--------|-------------|
-| `keep_local` | Keep local state, close conflict gate, queue next export |
-| `clear_after_manual_edit` | After manual merge, re-validate; clear the conflict marker when resolved |
-
-The Workbench Home page sync panel shows conflict details and action buttons.
+| **Keep local** | Keep the local version and queue the next export. |
+| **Recheck** | After a manual edit, run sync again to check whether the conflict is resolved. |
+| **Save remote copy** | This button may appear available. The current service rejects the request, so no review copy is created and the conflict remains open. |
+| **Use remote** | Unavailable in the current service. The remote version is not imported. |
+| **Needs attention** | Unavailable in the current service. The entry is not marked for later review. |
 
 ## Security
 
-- **Credential encryption**: AES-256-GCM, keyed to the Host Bridge master token (PBKDF2-SHA256, 100,000 iterations)
+- The WebDAV password or app token is encrypted locally using AES-256-GCM. Save the credential on each device that syncs.
 - **Plaintext never returned**: credential is not readable after saving
 - **URL sanitization**: credentials are stripped from log output
 - **HTTP Basic Auth**: standard Basic authentication over HTTPS

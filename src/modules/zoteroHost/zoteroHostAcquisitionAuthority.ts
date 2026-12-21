@@ -87,7 +87,7 @@ export function acquisitionRef() {
 }
 
 export function issueAcquisitionGrant(input: {
-  kind: "acp-skill-run" | "skillrunner-run";
+  kind: "acp-skill-run" | "skillrunner-run" | "pi-skill-run";
   ownerId: string;
   isLive(): boolean;
 }) {
@@ -135,6 +135,21 @@ export function bindAcquisitionParent(
 ) {
   const grant = grants.get(requireAcquisitionGrant(scope))!;
   grant.parents.set(`${ref.libraryId}:${ref.key}`, { ...source });
+}
+
+/** Bind only the item confirmed by the canonical ingest receipt. */
+export function bindIngestedAcquisitionParent(
+  scope: AcquisitionScope | undefined,
+  item: { ref?: PortableItemRef; title?: unknown },
+  paper: { landingUrl?: unknown; fields?: { url?: unknown } },
+) {
+  if (!scope || !hasAcquisitionGrant(scope) || !item.ref) return;
+  const url = String(paper.landingUrl || paper.fields?.url || "");
+  if (/^https?:\/\//i.test(url))
+    bindAcquisitionParent(scope, item.ref, {
+      title: String(item.title || ""),
+      url,
+    });
 }
 
 export function requireAcquisitionParent(

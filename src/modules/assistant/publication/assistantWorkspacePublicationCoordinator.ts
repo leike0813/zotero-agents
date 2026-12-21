@@ -38,13 +38,19 @@ type CoordinatorOptions = {
   }) => void | Promise<void>;
 };
 
+type PreparedPublication<
+  T extends AssistantWorkspacePublication = AssistantWorkspacePublication,
+> = T extends AssistantWorkspacePublication
+  ? Omit<T, "deliverySequence">
+  : never;
+
 type TranscriptState = {
   owner: AssistantWorkspaceOwner;
   page: AssistantWorkspaceTranscriptPage | null;
   transcriptRevision: number;
   accumulator: AssistantWorkspaceTranscriptAccumulator;
   inFlight: AssistantWorkspacePublication | null;
-  pendingSnapshots: AssistantWorkspacePublication[];
+  pendingSnapshots: PreparedPublication[];
   pendingMetadata: boolean;
   rebasePending: boolean;
 };
@@ -160,7 +166,7 @@ export class AssistantWorkspacePublicationCoordinator {
     cause: AssistantWorkspacePublicationCause;
     region: AssistantWorkspaceTranscriptRegion;
     force?: boolean;
-  }) {
+  }): Pick<AssistantWorkspacePublication, "publicationId"> | undefined {
     if (args.owner.ownerKey === null) {
       if (args.region.status !== "idle" || args.region.owner !== null) {
         return undefined;
@@ -389,7 +395,7 @@ export class AssistantWorkspacePublicationCoordinator {
 
   private replacePendingSnapshots(
     state: TranscriptState,
-    publications: AssistantWorkspacePublication[],
+    publications: PreparedPublication[],
   ) {
     const retained = new Set(
       publications.map((publication) => publication.publicationId),
@@ -457,10 +463,11 @@ export class AssistantWorkspacePublicationCoordinator {
     if (state.inFlight) return state.inFlight;
     const pendingSnapshot = state.pendingSnapshots[0];
     if (pendingSnapshot) {
-      if (!this.postPrepared(pendingSnapshot)) return undefined;
+      const posted = this.postPrepared(pendingSnapshot);
+      if (!posted) return undefined;
       state.pendingSnapshots.shift();
-      state.inFlight = pendingSnapshot;
-      return pendingSnapshot;
+      state.inFlight = posted;
+      return posted;
     }
     return this.flush(state);
   }
@@ -475,7 +482,7 @@ export class AssistantWorkspacePublicationCoordinator {
     if (!mutations.length && !state.pendingMetadata) return undefined;
     const baseTranscriptRevision = state.transcriptRevision;
     const transcriptRevision = baseTranscriptRevision + 1;
-    const publication = this.createPublication({
+    const publication = this.publish({
       owner: state.owner,
       publicationKind: "transcript",
       publicationForm: "delta",
@@ -487,7 +494,7 @@ export class AssistantWorkspacePublicationCoordinator {
         mutations,
       },
     });
-    if (!this.postPrepared(publication)) return undefined;
+    if (!publication) return undefined;
     state.accumulator.drain();
     state.pendingMetadata = false;
     state.transcriptRevision = transcriptRevision;
@@ -511,11 +518,19 @@ export class AssistantWorkspacePublicationCoordinator {
     });
   }
 
-  private postPrepared(publication: AssistantWorkspacePublication) {
-    if (!this.options.post(publication)) return false;
+  private postPrepared(prepared: PreparedPublication) {
+    // Independent regions may be sent while a prepared transcript waits for its ACK slot.
+    const publication: AssistantWorkspacePublication = {
+      ...prepared,
+      deliverySequence: ++this.deliverySequence,
+    };
+    if (isWorkspacePublicationWireAssertAvailable()) {
+      assertAssistantWorkspacePublication(publication);
+    }
+    if (!this.options.post(publication)) return undefined;
     this.publications.set(publication.publicationId, publication);
     this.settlePublicationPost(publication.publicationId, publication);
-    return true;
+    return publication;
   }
 
   private publish(
@@ -524,10 +539,7 @@ export class AssistantWorkspacePublicationCoordinator {
       "schema" | "publicationId" | "regionRevision" | "deliverySequence"
     >,
   ): AssistantWorkspacePublication | undefined {
-    const publication = this.createPublication(args);
-    if (!this.options.post(publication)) return undefined;
-    this.publications.set(publication.publicationId, publication);
-    return publication;
+    return this.postPrepared(this.createPublication(args));
   }
 
   private createPublication(
@@ -535,23 +547,17 @@ export class AssistantWorkspacePublicationCoordinator {
       AssistantWorkspacePublication,
       "schema" | "publicationId" | "regionRevision" | "deliverySequence"
     >,
-  ): AssistantWorkspacePublication {
+  ): PreparedPublication {
     const regionKey = `${args.owner.source}\n${args.owner.ownerKey}\n${args.publicationKind}`;
     const regionRevision = (this.regionRevisions.get(regionKey) || 0) + 1;
     this.regionRevisions.set(regionKey, regionRevision);
     this.publicationSequence += 1;
-    this.deliverySequence += 1;
-    const publication = {
+    return {
       schema: ASSISTANT_WORKSPACE_PUBLICATION_SCHEMA,
       publicationId: `${this.options.scopeKey}-publication-${this.publicationSequence}`,
       regionRevision,
-      deliverySequence: this.deliverySequence,
       ...args,
-    } as AssistantWorkspacePublication;
-    if (isWorkspacePublicationWireAssertAvailable()) {
-      assertAssistantWorkspacePublication(publication);
-    }
-    return publication;
+    } as PreparedPublication;
   }
 
   private isActive(owner: AssistantWorkspaceOwner) {

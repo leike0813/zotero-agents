@@ -17,6 +17,7 @@ import {
   type SynthesisHostArtifactType,
   type SynthesisHostLibraryItemSummary,
   type SynthesisHostReadPort,
+  type SynthesisWorkbenchPaperDigestReadRequest,
 } from "../../../packages/synthesis-contracts/src/index";
 import {
   createZoteroHostCapabilityBroker,
@@ -356,6 +357,7 @@ async function readCanonicalPages<
 async function childNotes(
   item: any,
   broker: ZoteroHostCapabilityBroker,
+  noteKey?: string,
 ): Promise<ReferenceSidecarInputNote[]> {
   const parentRef: PortableItemRef = {
     libraryId: normalizeLibraryId(item?.libraryID),
@@ -364,17 +366,32 @@ async function childNotes(
   if (!parentRef.key) {
     return [];
   }
-  const notes = await readCanonicalPages(
-    (page) => broker.library.getItemNotes(parentRef, page),
-    (page) => page.notes,
-    "item notes",
-  );
+  const notes = noteKey
+    ? [
+        {
+          ref: { libraryId: parentRef.libraryId, key: noteKey },
+          title: "",
+          revision: "",
+        },
+      ]
+    : await readCanonicalPages(
+        (page) => broker.library.getItemNotes(parentRef, page),
+        (page) => page.notes,
+        "item notes",
+      );
   const rows: ReferenceSidecarInputNote[] = [];
   for (const note of notes) {
     try {
       const detail = await broker.library.getNoteDetail(note.ref, {
         format: "text",
       });
+      if (
+        noteKey &&
+        (detail.parentRef?.key !== parentRef.key ||
+          detail.parentRef.libraryId !== parentRef.libraryId)
+      ) {
+        continue;
+      }
       const issue =
         detail.kind === "managed" &&
         detail.noteKind === "citation-analysis" &&
@@ -408,6 +425,7 @@ async function childNotes(
         !Array.isArray(details) &&
         (details as { reason?: unknown }).reason === "ambiguous_state" &&
         (details as { kind?: unknown }).kind === "note";
+      if (noteKey && (code === "not_found" || code === "invalid_ref")) continue;
       if (
         code !== "invalid_artifact" &&
         code !== "legacy_artifact_requires_migration" &&
@@ -438,9 +456,10 @@ async function paperInputFromItem(
   item: any,
   fallbackLibraryId: number,
   broker: ZoteroHostCapabilityBroker,
+  noteKey?: string,
 ): Promise<ReferenceSidecarInput> {
   const libraryId = normalizeLibraryId(item?.libraryID, fallbackLibraryId);
-  const notes = await childNotes(item, broker);
+  const notes = await childNotes(item, broker, noteKey);
   return {
     libraryId,
     itemKey: cleanString(item?.key),
@@ -1315,6 +1334,64 @@ function hostArtifactContent(
       };
 }
 
+async function readHostArtifactNote(
+  locator: ReturnType<typeof decodeArtifactLocator>,
+  broker: ZoteroHostCapabilityBroker,
+) {
+  const item = itemByLibraryAndKey(locator.libraryId, locator.itemKey);
+  if (!isVisibleTopLevelRegular(item)) return undefined;
+  const note = itemByLibraryAndKey(locator.libraryId, locator.noteKey);
+  const noteIsChild =
+    note?.isNote?.() &&
+    !note.deleted &&
+    Number(note.parentItemID || note.parentID) === Number(item.id);
+  if (!noteIsChild) {
+    return {
+      status: "missing" as const,
+      diagnostics: ["artifact_note_not_found"],
+    };
+  }
+  const input = await paperInputFromItem(
+    item,
+    locator.libraryId,
+    broker,
+    locator.noteKey,
+  );
+  return readArtifactsFromRegistryInputs([input], {
+    artifact_types: [locator.artifactType],
+  }).artifacts[0];
+}
+
+export async function resolveZoteroSynthesisTopicDigestRef(
+  paperRef: string,
+  noteKey: string,
+  libraryId?: number,
+): Promise<SynthesisWorkbenchPaperDigestReadRequest["digestRef"]> {
+  const paper = parseHostPaperRef(
+    paperRef,
+    validateHostLibraryId(libraryId ?? paperRef.split(":", 1)[0]),
+  );
+  if (!paper) invalidHostRead("Host paper ref request is invalid");
+  const target = {
+    libraryId: paper.libraryId,
+    itemKey: paper.itemKey,
+    noteKey,
+    artifactType: "digest" as const,
+  };
+  const artifact = await readHostArtifactNote(
+    target,
+    createZoteroHostCapabilityBroker(),
+  );
+  if (artifact?.status !== "available" || !artifact.payload_hash) return;
+  return {
+    paperRef,
+    locator: encodeArtifactLocator(target),
+    payloadHash: artifact.payload_hash,
+    libraryId: target.libraryId,
+    noteKey,
+  };
+}
+
 export function createZoteroSynthesisHostReadPort(
   args: { libraryId?: number } = {},
 ): SynthesisHostReadPortWithControl {
@@ -1669,31 +1746,19 @@ export function createZoteroSynthesisHostReadPort(
         if (!expectedHash) {
           invalidHostRead("Host artifact expectedHash is required");
         }
-        const item = itemByLibraryAndKey(locator.libraryId, locator.itemKey);
-        if (!item || !isVisibleTopLevelRegular(item)) {
+        const artifact = await readHostArtifactNote(locator, snapshotBroker);
+        if (!artifact) {
           return {
             status: "missing" as const,
             diagnostics: ["paper_not_found"],
           };
         }
-        const result = readArtifactsFromRegistryInputs(
-          [await paperInputFromItem(item, locator.libraryId, snapshotBroker)],
-          {
-            paper_refs: [hostPaperRef(locator.libraryId, locator.itemKey)],
-            artifact_types: [locator.artifactType],
-          },
-        );
-        const artifact = result.artifacts.find(
-          (entry) =>
-            entry.artifact_type === locator.artifactType &&
-            cleanString(entry.note_key) === locator.noteKey,
-        );
-        if (!artifact || artifact.status !== "available") {
+        if (artifact.status !== "available") {
           return {
-            status: (artifact?.status === "decode_error"
+            status: (artifact.status === "decode_error"
               ? "decode_error"
               : "missing") as "decode_error" | "missing",
-            diagnostics: [...(artifact?.diagnostics || result.diagnostics)],
+            diagnostics: [...(artifact.diagnostics || [])],
           };
         }
         const currentHash = cleanString(artifact.payload_hash || artifact.hash);

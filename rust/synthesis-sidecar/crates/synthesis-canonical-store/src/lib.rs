@@ -1476,16 +1476,15 @@ impl CanonicalStore {
         let resolvers = legacy_topic_map(&root.join("sidecar/resolvers.json"), "resolvers");
         let paper_sets =
             legacy_topic_map(&root.join("sidecar/resolved-paper-sets.json"), "paper_sets");
-        if let Some(graph_only) = graph_only_topic_ids {
-            if !canonical_topic_ids.is_disjoint(graph_only)
+        if let Some(graph_only) = graph_only_topic_ids
+            && (!canonical_topic_ids.is_disjoint(graph_only)
                 || [&definitions, &resolvers, &paper_sets]
                     .into_iter()
                     .filter_map(|source| source.as_ref().ok())
                     .flat_map(|source| source.keys())
-                    .any(|id| !canonical_topic_ids.contains(id) && !graph_only.contains(id))
-            {
-                return Err("canonical_legacy_topic_sources_mismatch".into());
-            }
+                    .any(|id| !canonical_topic_ids.contains(id) && !graph_only.contains(id)))
+        {
+            return Err("canonical_legacy_topic_sources_mismatch".into());
         }
         let read_topic = |topic_id: &String| {
             let definition = definitions

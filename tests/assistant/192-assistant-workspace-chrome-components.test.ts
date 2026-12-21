@@ -1,5 +1,10 @@
 import { assert } from "chai";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { h, render } from "preact";
+
+import { ACP_BACKEND_PRESETS } from "../../src/modules/acp/chat/acpBackendPresets";
+import { resolveAcpHarnessIcon } from "../../src/shared/acpHarnessIcons";
 import { createAssistantWorkspaceAcpChildHarness } from "../helpers/assistantWorkspaceAcpChildHarness";
 import {
   assistantWorkspaceTestOwner,
@@ -9,11 +14,22 @@ import {
 import type { AssistantElicitationForm } from "../../src/shared/assistantInteractionContract";
 
 import {
+  assertRegionSubtreesPreserved,
+  captureRegionSubtrees,
   createSidebarDomEnvironment,
   installSidebarDomGlobals,
   restoreSidebarDomGlobals,
   subtreeNodes,
 } from "../helpers/sidebarDomEnv";
+import {
+  createAssistantWorkspaceUnownedScope,
+  createLoadingTranscriptRegion,
+  createReadyTranscriptRegion,
+} from "../../src/modules/assistant/publication/assistantWorkspacePublication";
+import {
+  createAssistantWorkspaceTranscriptPage,
+  transcriptPageMetadata,
+} from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication";
 import { MessageCountsRegion } from "../../src/sidebar/components/MessageCountsRegion";
 import { ToolbarRegion } from "../../src/sidebar/components/ToolbarRegion";
 import { BannerRegion } from "../../src/sidebar/components/BannerRegion";
@@ -27,6 +43,9 @@ import { TranscriptRegion } from "../../src/sidebar/components/TranscriptRegion"
 import { ViewModeToggle } from "../../src/sidebar/components/ViewModeToggle";
 import { EmptyStateRegion } from "../../src/sidebar/components/EmptyStateRegion";
 import { AcpModelPicker } from "../../src/sidebar/components/AcpModelPicker";
+import { PopoverMenu } from "../../src/sidebar/components/PopoverMenu";
+import { renderAssistantTranscript } from "../../src/sidebar/assistantTranscriptRenderer.js";
+import { projectAssistantWorkspacePanel } from "../../src/sidebar/assistantPanelModel.js";
 import {
   PanelAction,
   SelectControl,
@@ -447,7 +466,7 @@ describe("ACP child pending requests", function () {
     }
   });
 
-  it("selects an auth method from the Chat hint and keeps the legacy default action", function () {
+  it("selects an auth method from the Chat hint and keeps the legacy default action", async function () {
     const child = workspace("acp-chat");
     const { document, apply, control, click, owner } = child;
     try {
@@ -479,7 +498,11 @@ describe("ACP child pending requests", function () {
         authentication,
       });
       assert.isEmpty(hint.querySelectorAll(".assistant-panel-auth-method"));
-      click("Authenticate");
+      const authButton = document.querySelector<HTMLButtonElement>(
+        ".assistant-banner-expanded-view .assistant-panel-action-authenticate",
+      )!;
+      assert.isOk(authButton);
+      authButton.click();
       const actions = child.actions.filter(
         (entry) => entry.action === "authenticate",
       );
@@ -668,7 +691,7 @@ describe("Assistant Workspace chrome components", function () {
       render(h(ToolbarRegion, { actions, onAction } as never), mount as never);
     }
 
-    it("renders start and end groups with action buttons", function () {
+    it("renders start and end groups with compact action buttons and lazy display popover", function () {
       const mount = environment.document.createElement("div");
       renderToolbarRegion(mount, toolbarActions());
       const start = mount.querySelector(
@@ -677,8 +700,8 @@ describe("Assistant Workspace chrome components", function () {
       const end = mount.querySelector(".assistant-panel-toolbar-group-end")!;
       assert.isOk(start);
       assert.isOk(end);
-      assert.lengthOf(Array.from(start.children), 3);
-      assert.lengthOf(Array.from(end.children), 1);
+      assert.lengthOf(Array.from(start.children), 2);
+      assert.lengthOf(Array.from(end.children), 2);
       const refresh = start.querySelector(
         ".assistant-panel-action-refresh-owners",
       ) as HTMLButtonElement;
@@ -687,9 +710,18 @@ describe("Assistant Workspace chrome components", function () {
       assert.isFalse(refresh.disabled);
       assert.equal(
         end
-          .querySelector("button")!
+          .querySelector(".assistant-panel-action-open-details-drawer")!
           .getAttribute("data-assistant-action-align"),
         "end",
+      );
+      assert.isOk(
+        end.querySelector('[data-assistant-toolbar-popover="display"]'),
+      );
+      assert.isNull(
+        environment.document.body.querySelector(
+          ".assistant-panel-display-mode",
+        ),
+        "display mode popover mounts lazily only when opened",
       );
     });
 
@@ -751,13 +783,22 @@ describe("Assistant Workspace chrome components", function () {
       assert.isNull(updated.getAttribute("aria-busy"));
     });
 
-    it("renders display mode as a radiogroup with roving tabindex", function () {
+    it("renders display mode as a radiogroup with roving tabindex inside its popover", async function () {
       const mount = environment.document.createElement("div");
       const emitted: Array<{ action: string; payload: unknown }> = [];
       renderToolbarRegion(mount, toolbarActions(), (action, payload) => {
         emitted.push({ action, payload });
       });
-      const group = mount.querySelector(".assistant-panel-display-mode")!;
+      const trigger = mount.querySelector<HTMLButtonElement>(
+        '[data-assistant-toolbar-popover="display"]',
+      )!;
+      assert.isOk(trigger);
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const group = environment.document.body.querySelector(
+        ".assistant-panel-display-mode",
+      )!;
+      assert.isOk(group);
       assert.equal(group.getAttribute("role"), "radiogroup");
       const options = Array.from(
         group.querySelectorAll<HTMLButtonElement>(
@@ -781,6 +822,7 @@ describe("Assistant Workspace chrome components", function () {
       options[0].dispatchEvent(event);
       assert.isTrue(event.defaultPrevented);
       assert.equal(emitted.length, 2);
+      render(null, mount as never);
     });
 
     it("keeps the subtree identical for equal action lists", function () {
@@ -802,6 +844,91 @@ describe("Assistant Workspace chrome components", function () {
         mount.querySelector(".assistant-panel-toolbar-group-start"),
       );
       assert.isNull(mount.querySelector(".assistant-panel-toolbar-group-end"));
+    });
+
+    it("groups conversation view-mode with execution display-mode on the right and moves Manage Backends to details", async function () {
+      const projected = projectAssistantWorkspacePanel(
+        {
+          source: "acp-chat",
+          navigation: {
+            selectedOwner: null,
+            selectedGroupId: null,
+            groups: [],
+            entries: [],
+            canCreateOwner: false,
+          },
+          services: { items: [] },
+          selection: {},
+        },
+        {
+          chatDisplayMode: "plain",
+          executionDisplayMode: "live",
+        },
+        {
+          view: "对话视图",
+          plain: "文档流",
+          bubble: "气泡流",
+          assistantPanel: {
+            actions: {
+              sessions: "会话",
+              details: "详情",
+              manageBackends: "管理后端",
+              executionDisplayMode: "执行显示",
+              executionDisplayLive: "实时",
+              executionDisplayBoundary: "按消息",
+              executionDisplaySilent: "静默",
+            },
+          },
+        },
+      );
+      assert.equal(projected.actions.toolbar[0].action, "open-context-drawer");
+      assert.equal(projected.actions.toolbar[1].action, "open-details-drawer");
+      assert.isTrue(
+        projected.actions.toolbar[1].enabled,
+        "details button remains enabled even without a selected owner",
+      );
+      assert.isFalse(
+        projected.actions.toolbar.some(
+          (entry: Record<string, unknown>) =>
+            entry.action === "open-backend-manager",
+        ),
+        "Manage Backends is no longer placed in toolbar actions",
+      );
+      assert.isTrue(
+        projected.actions.details.some(
+          (entry: Record<string, unknown>) =>
+            entry.action === "open-backend-manager" && entry.enabled === true,
+        ),
+        "Manage Backends lives in details drawer actions and stays enabled",
+      );
+
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      renderToolbarRegion(
+        mount,
+        projected.actions.toolbar,
+        (action, payload) => {
+          emitted.push({ action, payload });
+        },
+      );
+      const trigger = mount.querySelector<HTMLButtonElement>(
+        '[data-assistant-toolbar-popover="display"]',
+      )!;
+      assert.isOk(trigger);
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const bubbleRadio =
+        environment.document.body.querySelector<HTMLButtonElement>(
+          '[data-assistant-view-mode="bubble"]',
+        )!;
+      assert.isOk(bubbleRadio);
+      assert.equal(bubbleRadio.getAttribute("role"), "radio");
+      assert.include(bubbleRadio.textContent || "", "气泡流");
+      bubbleRadio.click();
+      assert.deepEqual(emitted, [
+        { action: "set-chat-display-mode", payload: { mode: "bubble" } },
+      ]);
+      render(null, mount as never);
     });
   });
 
@@ -864,31 +991,75 @@ describe("Assistant Workspace chrome components", function () {
       );
     }
 
-    it("renders title, subtitle, meta pills, notice, badge, and indicators", function () {
+    it("opens the source picker from the banner without changing other actions", function () {
+      const mount = environment.document.createElement("div");
+      const calls: unknown[] = [];
+      renderBannerRegion(
+        mount,
+        bannerProps({
+          context: {
+            actions: [
+              {
+                action: "new-conversation",
+                label: "New",
+                payload: { groupId: "old" },
+              },
+              {
+                action: "connect",
+                label: "Connect",
+                payload: { groupId: "old" },
+              },
+            ],
+          },
+        }),
+        (action, payload) => calls.push([action, payload]),
+      );
+      (
+        mount.querySelector(
+          ".assistant-panel-action-new-conversation",
+        ) as HTMLElement
+      ).click();
+      (
+        mount.querySelector(".assistant-panel-action-connect") as HTMLElement
+      ).click();
+      assert.deepEqual(calls, [
+        ["open-conversation-menu", {}],
+        ["connect", { groupId: "old" }],
+      ]);
+    });
+
+    it("renders dual-state collapsed and expanded banner views with metadata, indicators, and notice", function () {
       const mount = environment.document.createElement("div");
       renderBannerRegion(mount, bannerProps());
+      const collapsed = mount.querySelector('[data-banner-view="collapsed"]')!;
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+      assert.isOk(collapsed);
+      assert.isOk(expanded);
+
       assert.equal(
-        mount.querySelector(".assistant-panel-banner-title")!.textContent,
+        collapsed.querySelector(".assistant-panel-banner-title")!.textContent,
         "Literature Chat",
       );
       assert.equal(
-        mount.querySelector(".assistant-panel-banner-subtitle")!.textContent,
+        expanded.querySelector(".assistant-panel-banner-subtitle")!.textContent,
         "claude · default",
       );
-      const pills = mount.querySelectorAll(".assistant-panel-meta-pill");
-      assert.lengthOf(pills, 2);
-      assert.equal(pills[1].querySelector("strong")!.textContent, "mode");
-      assert.equal(pills[1].querySelector("span")!.textContent, "live");
       assert.equal(
         mount.querySelector(".assistant-panel-banner-notice")!.className,
         "assistant-panel-banner-notice is-warning",
       );
-      const badge = mount.querySelector(
+      const badge = expanded.querySelector(
         '[data-assistant-banner-status="running"]',
       )!;
-      assert.equal(badge.textContent, "Running");
+      assert.include(badge.textContent || "", "Running");
       assert.include(badge.className, "is-accent");
-      const indicator = mount.querySelector(
+
+      const pills = expanded.querySelectorAll(".assistant-panel-meta-pill");
+      assert.lengthOf(pills, 2);
+      assert.equal(pills[1].querySelector("strong")!.textContent, "mode");
+      assert.equal(pills[1].querySelector("span")!.textContent, "live");
+
+      const indicator = expanded.querySelector(
         '[data-assistant-indicator-id="usage"]',
       )!;
       assert.equal(
@@ -912,6 +1083,7 @@ describe("Assistant Workspace chrome components", function () {
         ).style.width,
         "40%",
       );
+      render(null, mount as never);
     });
 
     it("omits optional blocks when their content is absent", function () {
@@ -923,10 +1095,15 @@ describe("Assistant Workspace chrome components", function () {
       renderBannerRegion(mount, props);
       assert.isNull(mount.querySelector(".assistant-panel-banner-subtitle"));
       assert.isNull(mount.querySelector(".assistant-panel-banner-notice"));
-      assert.isNull(mount.querySelector(".assistant-panel-banner-status-row"));
-      assert.isNull(mount.querySelector(".assistant-panel-context-selectors"));
-      assert.isNull(mount.querySelector(".assistant-panel-context-actions"));
-      assert.isOk(mount.querySelector(".assistant-panel-banner-meta"));
+      assert.isNull(
+        mount.querySelector('[data-assistant-banner-popover="backend"]'),
+      );
+      assert.isNull(
+        mount.querySelector('[data-assistant-banner-popover="session"]'),
+      );
+      assert.isNull(mount.querySelector(".assistant-banner-expanded-actions"));
+      assert.isNull(mount.querySelector(".assistant-banner-expanded-status"));
+      assert.isOk(mount.querySelector(".assistant-banner-task-compact"));
     });
 
     it("emits model selector changes with the full payload", async function () {
@@ -964,18 +1141,266 @@ describe("Assistant Workspace chrome components", function () {
       render(null, mount as never);
     });
 
-    it("emits context actions on click", function () {
+    it("emits context actions directly from the banner without a nested status popover", function () {
       const mount = environment.document.createElement("div");
       const emitted: Array<{ action: string; payload: unknown }> = [];
       renderBannerRegion(mount, bannerProps(), (action, payload) => {
         emitted.push({ action, payload });
       });
-      (
-        mount.querySelector(
-          ".assistant-panel-context-actions button",
-        ) as HTMLButtonElement
-      ).click();
+      mount
+        .querySelector<HTMLButtonElement>(
+          ".assistant-banner-expanded-actions .assistant-panel-action-refresh-owners",
+        )!
+        .click();
       assert.deepEqual(emitted, [{ action: "refresh-owners", payload: {} }]);
+      render(null, mount as never);
+    });
+
+    it("renders independent backend and session popovers with Harness icons and letter fallback in ACP Chat", async function () {
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      const chatProps = bannerProps({
+        context: {
+          id: "acp-claude-code\nsession-1",
+          title: "ACP Chat",
+          status: "connected",
+          statusLabel: "Connected",
+          statusTone: "success",
+          selectors: [
+            {
+              id: "backend",
+              label: "Backend",
+              value: "acp-claude-code",
+              action: "set-active-backend",
+              options: [
+                { value: "acp-claude-code", label: "Claude Code ACP" },
+                { value: "my-lab-agent", label: "Lab Custom Agent" },
+              ],
+            },
+            {
+              id: "owner",
+              label: "Session",
+              value: "acp-claude-code\nsession-1",
+              action: "set-active-conversation",
+              options: [
+                { value: "acp-claude-code\nsession-1", label: "Paper Review" },
+                {
+                  value: "__show-more__",
+                  label: "Show more...",
+                  sentinel: "show-more",
+                },
+              ],
+            },
+          ],
+          actions: [
+            { action: "new-conversation", label: "New", enabled: true },
+            { action: "connect", label: "Connect", enabled: false },
+            { action: "disconnect", label: "Disconnect", enabled: true },
+            { action: "authenticate", label: "Authenticate", enabled: false },
+            {
+              kind: "switch",
+              action: "set-auto-approve-permissions",
+              label: "Auto-approve",
+              baseLabel: "Auto-approve",
+              stateLabel: "Auto-approve on",
+              checked: true,
+              enabled: true,
+              payload: { enabled: false },
+            },
+          ],
+          indicators: [
+            {
+              id: "acp-connection",
+              tone: "success",
+              label: "Connection",
+              value: "Connected",
+            },
+            {
+              id: "host-bridge",
+              tone: "success",
+              label: "Host Bridge",
+              value: "Ready",
+            },
+          ],
+        },
+        lifecycle: {
+          connectionState: "connected",
+          executionState: "connected",
+        },
+      });
+      renderBannerRegion(mount, chatProps, (action, payload) => {
+        emitted.push({ action, payload });
+      });
+
+      const collapsed = mount.querySelector('[data-banner-view="collapsed"]')!;
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+
+      // Collapsed backend trigger uses icon-only preset asset, no backend label text.
+      const compactBackend = collapsed.querySelector<HTMLButtonElement>(
+        '[data-assistant-banner-popover="backend"]',
+      )!;
+      assert.isOk(compactBackend);
+      assert.equal(
+        compactBackend
+          .querySelector(".assistant-harness-icon-img")
+          ?.getAttribute("src"),
+        "../icons/harness-icons/claude-code.svg",
+      );
+      assert.notInclude(compactBackend.textContent || "", "Claude Code ACP");
+
+      // Disabled authenticate action is hidden; connected state exposes Disconnect only.
+      assert.isNull(
+        collapsed.querySelector(".assistant-panel-action-authenticate"),
+      );
+      assert.isNull(collapsed.querySelector(".assistant-panel-action-connect"));
+      assert.isOk(
+        collapsed.querySelector(".assistant-panel-action-disconnect"),
+      );
+      assert.isOk(
+        collapsed.querySelector(
+          '.assistant-panel-switch-action[data-assistant-switch-state="on"]',
+        ),
+      );
+
+      // Expanded Row 3 omits redundant acp-connection indicator in ACP Chat.
+      assert.isNull(
+        expanded.querySelector(
+          '[data-assistant-indicator-id="acp-connection"]',
+        ),
+      );
+      assert.isOk(
+        expanded.querySelector('[data-assistant-indicator-id="host-bridge"]'),
+      );
+
+      // Open backend popover and verify preset icon + custom letter badge 'L' (from label).
+      compactBackend.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const customOption =
+        environment.document.body.querySelector<HTMLButtonElement>(
+          'button[data-option-value="my-lab-agent"]',
+        )!;
+      assert.isOk(customOption);
+      assert.equal(
+        customOption.querySelector(".assistant-harness-icon-letter")
+          ?.textContent,
+        "L",
+      );
+      assert.equal(
+        customOption.querySelector(".assistant-banner-picker-option-label")
+          ?.textContent,
+        "Lab Custom Agent",
+      );
+      assert.isNull(
+        customOption.querySelector(".assistant-banner-picker-option-sub"),
+      );
+      assert.notInclude(customOption.textContent || "", "my-lab-agent");
+      customOption.click();
+      assert.equal(emitted[0].action, "set-active-backend");
+      assert.equal(
+        (emitted[0].payload as Record<string, unknown>).value,
+        "my-lab-agent",
+      );
+
+      // Open session popover and select sentinel option.
+      const sessionTrigger = collapsed.querySelector<HTMLButtonElement>(
+        '[data-assistant-banner-popover="session"]',
+      )!;
+      sessionTrigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      environment.document.body
+        .querySelector<HTMLButtonElement>(
+          'button[data-assistant-sentinel="show-more"]',
+        )!
+        .click();
+      assert.equal(emitted[1].action, "set-active-conversation");
+      assert.equal(
+        (emitted[1].payload as Record<string, unknown>).value,
+        "__show-more__",
+      );
+      render(null, mount as never);
+    });
+
+    it("resolves every built-in ACP preset to a packaged icon asset or letter fallback", function () {
+      const iconDir = path.resolve(
+        process.cwd(),
+        "addon/content/icons/harness-icons",
+      );
+      for (const preset of ACP_BACKEND_PRESETS) {
+        const profileId = preset.profileIdBase || `acp-${preset.id}`;
+        const resolved = resolveAcpHarnessIcon(`${profileId}-npx-isolated`);
+        if (preset.id === "command-code") {
+          assert.equal(resolved.kind, "letter");
+          assert.equal(resolved.letter, "C");
+        } else {
+          assert.equal(
+            resolved.kind,
+            "asset",
+            `expected asset for ${preset.id}`,
+          );
+          if (resolved.kind === "asset") {
+            assert.isTrue(
+              existsSync(path.join(iconDir, resolved.iconFile)),
+              `missing icon file ${resolved.iconFile} for ${preset.id}`,
+            );
+          }
+        }
+      }
+      // Verify prefix collision ordering (opencode-v2 vs opencode, cursor-agent-acp vs cursor)
+      // and internal `backend-` prefix compatibility for saved preset profiles.
+      assert.equal(
+        resolveAcpHarnessIcon("acp-opencode2-isolated").presetId,
+        "opencode-v2",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("acp-opencode-v2").presetId,
+        "opencode-v2",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("acp-opencode-npx").presetId,
+        "opencode",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("acp-cursor-agent-acp").presetId,
+        "cursor-agent-acp",
+      );
+      assert.equal(
+        resolveAcpHarnessIcon("backend-acp-claude-code-acp-e29l768mbmft")
+          .presetId,
+        "claude-code",
+      );
+      const piResolved = resolveAcpHarnessIcon("acp-pi-acp-npx");
+      assert.equal(piResolved.kind, "asset");
+      if (piResolved.kind === "asset") {
+        assert.equal(piResolved.iconFile, "pi-acp.svg");
+      }
+      const ompResolved = resolveAcpHarnessIcon("acp-oh-my-pi");
+      assert.equal(ompResolved.kind, "asset");
+      if (ompResolved.kind === "asset") {
+        assert.equal(ompResolved.iconFile, "oh-my-pi.svg");
+      }
+      // Custom backend IDs prefer display label and strip internal `backend-acp-` prefixes.
+      const custom = resolveAcpHarnessIcon("zotero-local-proxy");
+      assert.equal(custom.kind, "letter");
+      if (custom.kind === "letter") {
+        assert.equal(custom.letter, "Z");
+        assert.isNull(custom.presetId);
+      }
+      const customGenerated = resolveAcpHarnessIcon(
+        "backend-acp-my-lab-agent-abc123",
+      );
+      assert.equal(customGenerated.kind, "letter");
+      if (customGenerated.kind === "letter") {
+        assert.equal(customGenerated.letter, "M");
+        assert.isNull(customGenerated.presetId);
+      }
+      const customChinese = resolveAcpHarnessIcon("backend-acp-m9x123", {
+        label: "科研助手",
+      });
+      assert.equal(customChinese.kind, "letter");
+      if (customChinese.kind === "letter") {
+        assert.equal(customChinese.letter, "科");
+        assert.isNull(customChinese.presetId);
+      }
     });
 
     it("keeps the subtree identical for equal context and lifecycle", function () {
@@ -1078,7 +1503,7 @@ describe("Assistant Workspace chrome components", function () {
       );
     }
 
-    it("renders the header summary and plan entries", function () {
+    it("starts compact by default and expands plan entries on toggle", async function () {
       const container = environment.document.createElement("div");
       renderPlanRegion(container, planProps());
       assert.equal(
@@ -1090,6 +1515,34 @@ describe("Assistant Workspace chrome components", function () {
           .textContent,
         "Plan",
       );
+      assert.equal(
+        container.querySelector(".assistant-panel-plan-active-step")!
+          .textContent,
+        "Summarize",
+      );
+      assert.lengthOf(
+        container.querySelectorAll(".assistant-panel-plan-entry"),
+        0,
+        "collapsed plan mounts zero step entries by default",
+      );
+      assert.isFalse(container.classList.contains("hidden"));
+      assert.equal(
+        container.getAttribute("data-assistant-plan-active"),
+        "true",
+      );
+      assert.equal(
+        container.getAttribute("data-assistant-plan-working"),
+        "true",
+      );
+
+      const toggle = container.querySelector<HTMLButtonElement>(
+        ".assistant-panel-plan-toggle",
+      )!;
+      assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      toggle.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(toggle.getAttribute("aria-expanded"), "true");
+
       const entries = container.querySelectorAll(".assistant-panel-plan-entry");
       assert.lengthOf(entries, 3);
       assert.include(entries[0].className, "is-completed");
@@ -1105,20 +1558,15 @@ describe("Assistant Workspace chrome components", function () {
         entries[2].querySelector(".assistant-panel-plan-icon")!.textContent,
         "•",
       );
-      assert.isFalse(container.classList.contains("hidden"));
-      assert.equal(
-        container.getAttribute("data-assistant-plan-active"),
-        "true",
-      );
-      assert.equal(
-        container.getAttribute("data-assistant-plan-working"),
-        "true",
-      );
     });
 
-    it("renders the running icon instead of a spinner when idle", function () {
+    it("renders the running icon instead of a spinner when idle", async function () {
       const container = environment.document.createElement("div");
       renderPlanRegion(container, planProps({ interactionKind: "hidden" }));
+      container
+        .querySelector<HTMLButtonElement>(".assistant-panel-plan-toggle")!
+        .click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       const running = container.querySelectorAll(
         ".assistant-panel-plan-entry",
       )[1];
@@ -1133,7 +1581,7 @@ describe("Assistant Workspace chrome components", function () {
       );
     });
 
-    it("prefers active entries over the full list", function () {
+    it("prefers active entries over the full list", async function () {
       const container = environment.document.createElement("div");
       const props = planProps({ interactionKind: "hidden" });
       props.plan = {
@@ -1141,6 +1589,10 @@ describe("Assistant Workspace chrome components", function () {
         activeEntries: [{ title: "Only step", toneClass: "is-running" }],
       };
       renderPlanRegion(container, props);
+      container
+        .querySelector<HTMLButtonElement>(".assistant-panel-plan-toggle")!
+        .click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       const entries = container.querySelectorAll(".assistant-panel-plan-entry");
       assert.lengthOf(entries, 1);
       assert.equal(entries[0].textContent, "•Only step");
@@ -1756,8 +2208,9 @@ describe("Assistant Workspace chrome components", function () {
       assert.equal(replyInput(container).value, "old owner draft");
     });
 
-    it("renders controls and the usage gauge", function () {
+    it("renders unified composer popover controls and the usage gauge", async function () {
       const container = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
       const panel = replyPanel();
       panel.reply = {
         ...panel.reply,
@@ -1766,15 +2219,39 @@ describe("Assistant Workspace chrome components", function () {
             id: "mode",
             label: "Mode",
             value: "live",
-            options: [{ value: "live", label: "Live" }],
+            action: "set-mode",
+            payloadKey: "modeId",
+            options: [
+              { value: "live", label: "Live" },
+              { value: "ask", label: "Ask" },
+            ],
           },
         ],
         showUsageGauge: true,
       };
       panel.usage = { used: 4000, size: 8000 };
-      renderReplyRegion(container, panel);
-      assert.isOk(
-        container.querySelector(".assistant-panel-reply-controls select"),
+      renderReplyRegion(container, panel, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      assert.isOk(container.querySelector(".assistant-panel-composer-box"));
+      const trigger = container.querySelector<HTMLButtonElement>(
+        '.assistant-panel-reply-controls [data-assistant-composer-selector="mode"]',
+      )!;
+      assert.isOk(trigger);
+      assert.equal(trigger.textContent?.trim(), "Live▾");
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const askOption =
+        environment.document.body.querySelector<HTMLButtonElement>(
+          '.assistant-composer-picker-popup [data-option-value="ask"]',
+        )!;
+      assert.isOk(askOption);
+      askOption.click();
+      assert.lengthOf(emitted, 1);
+      assert.equal(emitted[0].action, "set-mode");
+      assert.equal(
+        (emitted[0].payload as Record<string, unknown>).modeId,
+        "ask",
       );
       const gauge = container.querySelector(".assistant-panel-usage-gauge")!;
       assert.equal(
@@ -1787,6 +2264,7 @@ describe("Assistant Workspace chrome components", function () {
         ).style.getPropertyValue("--assistant-usage-percent"),
         "50%",
       );
+      render(null, container as never);
     });
 
     it("keeps the subtree identical for equal reply input", function () {
@@ -2086,6 +2564,158 @@ describe("Assistant Workspace chrome components", function () {
         assert.strictEqual(node, before[index], `node #${index} rebuilt`);
       });
     });
+
+    it("honors collapsed: true sections and copies path/json fields via delegated handler", async function () {
+      const copied: string[] = [];
+      const origClipboard = Object.getOwnPropertyDescriptor(
+        environment.window.navigator,
+        "clipboard",
+      );
+      Object.defineProperty(environment.window.navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            copied.push(text);
+          },
+        },
+      });
+      try {
+        const mount = environment.document.createElement("div");
+        environment.document.body.appendChild(mount);
+        renderDetailsDrawerRegion(
+          mount,
+          detailsSelection({
+            subtitle: "req-42",
+            details: [
+              {
+                id: "paths",
+                title: "Paths",
+                collapsed: false,
+                entries: [
+                  {
+                    id: "workspace",
+                    label: "Workspace",
+                    value: "/tmp/zotero-run-42",
+                    kind: "path",
+                  },
+                ],
+              },
+              {
+                id: "result-json",
+                title: "Result JSON",
+                collapsed: true,
+                entries: [
+                  {
+                    id: "result-json",
+                    label: "Result JSON",
+                    value: '{"ok":true}',
+                    kind: "json",
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        const collapsedDetails = mount.querySelector<HTMLDetailsElement>(
+          'details[data-assistant-details-kind="metadata"]',
+        );
+        assert.isOk(collapsedDetails);
+        assert.isFalse(collapsedDetails!.open);
+        const copyButtons = mount.querySelectorAll<HTMLButtonElement>(
+          '[data-assistant-details-copy="true"]',
+        );
+        assert.lengthOf(copyButtons, 2);
+        copyButtons[0].click();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.deepEqual(copied, ["/tmp/zotero-run-42"]);
+        assert.equal(
+          copyButtons[0].getAttribute("data-assistant-copy-state"),
+          "copied",
+        );
+      } finally {
+        if (origClipboard) {
+          Object.defineProperty(
+            environment.window.navigator,
+            "clipboard",
+            origClipboard,
+          );
+        } else {
+          delete (
+            environment.window.navigator as unknown as Record<string, unknown>
+          ).clipboard;
+        }
+      }
+    });
+
+    // C18: the scoped diagnostic export is an ordinary details action. Its
+    // presence must not make the drawer (or any other managed region) rebuild
+    // on a transcript-only update.
+    it("keeps the export action inside the preserved drawer subtree", function () {
+      const mount = environment.document.createElement("div");
+      renderDetailsDrawerRegion(
+        mount,
+        detailsSelection({
+          actions: [
+            { action: "copy-request-id", label: "Copy ID" },
+            { action: "export-diagnostics", label: "Export diagnostics" },
+          ],
+        }),
+      );
+      const before = subtreeNodes(mount);
+      assert.isOk(
+        mount.querySelector(".assistant-panel-action-export-diagnostics"),
+        "the export action renders its canonical button",
+      );
+      // A transcript revision arriving afterwards must leave the whole drawer
+      // subtree identical, action buttons included.
+      renderDetailsDrawerRegion(
+        mount,
+        detailsSelection({
+          actions: [
+            { action: "copy-request-id", label: "Copy ID" },
+            { action: "export-diagnostics", label: "Export diagnostics" },
+          ],
+        }),
+      );
+      const after = subtreeNodes(mount);
+      assert.equal(after.length, before.length);
+      after.forEach((node, index) => {
+        assert.strictEqual(node, before[index], `node #${index} rebuilt`);
+      });
+    });
+
+    it("emits the task restart consent action without replacing the drawer", function () {
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      const selection = detailsSelection({
+        actions: [
+          {
+            action: "enable-pi-skill-run-restart",
+            label: "Allow unattended restart",
+          },
+        ],
+      });
+      renderDetailsDrawerRegion(mount, selection, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      const before = subtreeNodes(mount);
+      mount
+        .querySelector(".assistant-panel-action-enable-pi-skill-run-restart")!
+        .dispatchEvent(
+          new environment.window.MouseEvent("click", { bubbles: true }),
+        );
+      assert.includeDeepMembers(emitted, [
+        { action: "enable-pi-skill-run-restart", payload: {} },
+      ]);
+      renderDetailsDrawerRegion(mount, selection, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      const after = subtreeNodes(mount);
+      assert.equal(after.length, before.length);
+      after.forEach((node, index) => {
+        assert.strictEqual(node, before[index], `node #${index} rebuilt`);
+      });
+    });
   });
 
   describe("ContextDrawerRegion", function () {
@@ -2175,6 +2805,80 @@ describe("Assistant Workspace chrome components", function () {
         mount as never,
       );
     }
+
+    it("fails closed when a destructive action has no confirmation channel", function () {
+      const mount = environment.document.createElement("div");
+      const actions: string[] = [];
+      const selection = drawerSelection({
+        sections: [
+          {
+            id: "archived",
+            title: "Archived",
+            collapsible: true,
+            collapsed: false,
+            groups: [
+              {
+                backendId: "pi-conversations",
+                backendDisplayName: "Zotero Agent",
+                activeTasks: [],
+                finishedTasks: [
+                  {
+                    key: "conv-1",
+                    title: "Conversation",
+                    terminal: true,
+                    selectable: true,
+                    itemActions: [
+                      {
+                        action: "delete-conversation",
+                        icon: "delete",
+                        enabled: true,
+                        confirm: "Delete permanently?",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      const setConfirm = (value: unknown) => {
+        Object.defineProperty(environment.window, "confirm", {
+          value,
+          configurable: true,
+          writable: true,
+        });
+      };
+      const originalConfirm = environment.window.confirm;
+      try {
+        setConfirm(undefined);
+        renderContextDrawer(mount, selection, (action) => {
+          actions.push(action);
+        });
+        const button = mount.querySelector(
+          ".assistant-workspace-drawer-task-action",
+        ) as HTMLElement | null;
+        assert.ok(button, "expected the destructive action button");
+        button!.click();
+        assert.deepEqual(
+          actions,
+          [],
+          "no confirmation channel must not dispatch",
+        );
+        setConfirm(() => false);
+        button!.click();
+        assert.deepEqual(
+          actions,
+          [],
+          "declined confirmation must not dispatch",
+        );
+        setConfirm(() => true);
+        button!.click();
+        assert.deepEqual(actions, ["delete-conversation"]);
+      } finally {
+        setConfirm(originalConfirm);
+      }
+    });
 
     it("renders sections, groups, and task rows", function () {
       const mount = environment.document.createElement("div");
@@ -3057,5 +3761,1757 @@ describe("Assistant Workspace chrome components", function () {
       );
       assert.isTrue(select.options[1].selected);
     });
+  });
+
+  describe("PopoverMenu", function () {
+    it("mounts zero portal DOM and zero global listeners while closed, and cleans up on close", async function () {
+      const docAdds: string[] = [];
+      const docRemoves: string[] = [];
+      const winAdds: string[] = [];
+      const winRemoves: string[] = [];
+      const trackedDocTypes = new Set(["pointerdown", "keydown", "focusin"]);
+      const trackedWinTypes = new Set(["resize", "scroll"]);
+      const origDocAdd = environment.document.addEventListener.bind(
+        environment.document,
+      );
+      const origDocRemove = environment.document.removeEventListener.bind(
+        environment.document,
+      );
+      const origWinAdd = environment.window.addEventListener.bind(
+        environment.window,
+      );
+      const origWinRemove = environment.window.removeEventListener.bind(
+        environment.window,
+      );
+      environment.document.addEventListener = ((
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) => {
+        if (trackedDocTypes.has(type)) docAdds.push(type);
+        return origDocAdd(type, listener, options);
+      }) as typeof environment.document.addEventListener;
+      environment.document.removeEventListener = ((
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | EventListenerOptions,
+      ) => {
+        if (trackedDocTypes.has(type)) docRemoves.push(type);
+        return origDocRemove(type, listener, options);
+      }) as typeof environment.document.removeEventListener;
+      environment.window.addEventListener = ((
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) => {
+        if (trackedWinTypes.has(type)) winAdds.push(type);
+        return origWinAdd(type, listener, options);
+      }) as typeof environment.window.addEventListener;
+      environment.window.removeEventListener = ((
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | EventListenerOptions,
+      ) => {
+        if (trackedWinTypes.has(type)) winRemoves.push(type);
+        return origWinRemove(type, listener, options);
+      }) as typeof environment.window.removeEventListener;
+
+      const mount = environment.document.createElement("div");
+      environment.document.body.appendChild(mount);
+      render(
+        h(
+          PopoverMenu,
+          {
+            triggerLabel: "Options",
+            triggerContent: "Options",
+            ownerKey: "owner-1",
+          } as never,
+          h("div", { class: "test-popover-body" }, "Menu content"),
+        ),
+        mount as never,
+      );
+      assert.isNull(
+        environment.document.body.querySelector(".assistant-popover-popup"),
+        "closed popover mounts zero portal DOM",
+      );
+      assert.isEmpty(docAdds, "closed popover registers zero doc listeners");
+      assert.isEmpty(winAdds, "closed popover registers zero window listeners");
+
+      const trigger = mount.querySelector("button") as HTMLButtonElement;
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isOk(
+        environment.document.body.querySelector(".assistant-popover-popup"),
+      );
+      assert.includeMembers(docAdds, ["pointerdown", "keydown", "focusin"]);
+      assert.includeMembers(winAdds, ["resize", "scroll"]);
+
+      let focusRestored = false;
+      Object.defineProperty(trigger, "focus", {
+        value: () => {
+          focusRestored = true;
+        },
+      });
+      environment.document.dispatchEvent(
+        new environment.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isNull(
+        environment.document.body.querySelector(".assistant-popover-popup"),
+      );
+      assert.isTrue(focusRestored, "Escape restores focus to trigger");
+      assert.equal(docRemoves.length, docAdds.length);
+      assert.equal(winRemoves.length, winAdds.length);
+      render(null, mount as never);
+    });
+
+    it("dismisses on outside click, owner switch, disablement, and opening another popover", async function () {
+      const mount = environment.document.createElement("div");
+      const sibling = environment.document.createElement("div");
+      environment.document.body.append(mount, sibling);
+      render(
+        h(ToolbarRegion, {
+          actions: [{ action: "refresh", label: "Refresh" }],
+          onAction: () => {},
+        } as never),
+        sibling as never,
+      );
+      const siblingBefore = subtreeNodes(sibling);
+
+      const renderTwo = (ownerKey: string, disabled = false) =>
+        render(
+          h(
+            "div",
+            null,
+            h(
+              PopoverMenu,
+              {
+                triggerLabel: "First",
+                triggerContent: "First",
+                popupClass: "pop-first",
+                ownerKey,
+                disabled,
+              } as never,
+              h("div", null, "First body"),
+            ),
+            h(
+              PopoverMenu,
+              {
+                triggerLabel: "Second",
+                triggerContent: "Second",
+                popupClass: "pop-second",
+                ownerKey,
+              } as never,
+              h("div", null, "Second body"),
+            ),
+          ),
+          mount as never,
+        );
+
+      renderTwo("owner-a");
+      const [first, second] = Array.from(
+        mount.querySelectorAll<HTMLButtonElement>("button"),
+      );
+      first.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isOk(environment.document.body.querySelector(".pop-first"));
+
+      // Opening a second popover dismisses the first.
+      second.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isNull(environment.document.body.querySelector(".pop-first"));
+      assert.isOk(environment.document.body.querySelector(".pop-second"));
+
+      // Outside pointerdown closes active popover.
+      sibling.dispatchEvent(
+        new environment.window.Event("pointerdown", { bubbles: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isNull(environment.document.body.querySelector(".pop-second"));
+
+      // Owner switch closes active popover.
+      first.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isOk(environment.document.body.querySelector(".pop-first"));
+      renderTwo("owner-b");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isNull(environment.document.body.querySelector(".pop-first"));
+
+      // Disablement closes active popover.
+      first.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isOk(environment.document.body.querySelector(".pop-first"));
+      renderTwo("owner-b", true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.isNull(environment.document.body.querySelector(".pop-first"));
+
+      // Sibling region DOM identity remained completely untouched.
+      assert.deepEqual(subtreeNodes(sibling), siblingBefore);
+      render(null, mount as never);
+      render(null, sibling as never);
+    });
+
+    it("clamps above/below within short narrow viewports and coalesces resize into one RAF", async function () {
+      const rafCallbacks: Array<() => void> = [];
+      const origRaf = environment.window.requestAnimationFrame;
+      const origCancelRaf = environment.window.cancelAnimationFrame;
+      environment.window.requestAnimationFrame = ((
+        cb: FrameRequestCallback,
+      ) => {
+        rafCallbacks.push(() => cb(0));
+        return rafCallbacks.length;
+      }) as typeof window.requestAnimationFrame;
+      environment.window.cancelAnimationFrame =
+        (() => {}) as typeof window.cancelAnimationFrame;
+
+      Object.defineProperty(environment.window, "innerHeight", {
+        configurable: true,
+        value: 360,
+      });
+      Object.defineProperty(environment.window, "innerWidth", {
+        configurable: true,
+        value: 260,
+      });
+      const mount = environment.document.createElement("div");
+      environment.document.body.appendChild(mount);
+      render(
+        h(
+          PopoverMenu,
+          {
+            triggerLabel: "Picker",
+            triggerContent: "Picker",
+            preferredPlacement: "above",
+            align: "end",
+            maxWidth: 300,
+          } as never,
+          h("div", null, "Items"),
+        ),
+        mount as never,
+      );
+      const trigger = mount.querySelector("button") as HTMLButtonElement;
+      Object.defineProperty(trigger, "getBoundingClientRect", {
+        value: () => ({
+          top: 310,
+          bottom: 336,
+          left: 180,
+          right: 250,
+          width: 70,
+          height: 26,
+          x: 180,
+          y: 310,
+          toJSON: () => ({}),
+        }),
+      });
+      trigger.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const popup = environment.document.body.querySelector(
+        ".assistant-popover-popup",
+      ) as HTMLElement;
+      assert.isOk(popup);
+      assert.equal(popup.getAttribute("data-popover-placement"), "above");
+      assert.isAtLeast(Number.parseFloat(popup.style.left), 8);
+      assert.isAtMost(Number.parseFloat(popup.style.maxWidth), 244);
+      assert.isAtMost(Number.parseFloat(popup.style.maxHeight), 298);
+
+      // Multiple resize bursts coalesce to one pending RAF.
+      environment.window.dispatchEvent(new environment.window.Event("resize"));
+      environment.window.dispatchEvent(new environment.window.Event("resize"));
+      environment.window.dispatchEvent(new environment.window.Event("resize"));
+      assert.equal(rafCallbacks.length, 1);
+      rafCallbacks.shift()!();
+
+      render(null, mount as never);
+      environment.window.requestAnimationFrame = origRaf;
+      environment.window.cancelAnimationFrame = origCancelRaf;
+    });
+  });
+
+  describe("Transcript renderer enhancements", function () {
+    const sampleItems = [
+      {
+        itemId: "m-1",
+        itemKind: "message",
+        role: "user",
+        text: "Summarize **ConvNeXt** findings.",
+        status: "complete",
+        createdAt: "2026-07-16T09:00:00.000Z",
+      },
+      {
+        itemId: "th-1",
+        itemKind: "thought",
+        text: "Inspecting citation graph and abstract first.",
+        status: "complete",
+        createdAt: "2026-07-16T09:00:01.000Z",
+      },
+      {
+        itemId: "tc-1",
+        itemKind: "tool-call",
+        toolName: "read_file",
+        summary: "abstract.md",
+        status: "completed",
+        createdAt: "2026-07-16T09:00:02.000Z",
+      },
+      {
+        itemId: "tc-2",
+        itemKind: "tool-call",
+        toolName: "search_notes",
+        summary: "convnext",
+        status: "completed",
+        createdAt: "2026-07-16T09:00:03.000Z",
+      },
+      {
+        itemId: "m-2",
+        itemKind: "message",
+        role: "assistant",
+        text: "ConvNeXt modernizes ResNet with depthwise convolutions.",
+        status: "complete",
+        createdAt: "2026-07-16T09:00:04.000Z",
+      },
+    ];
+
+    it("preserves plain (ungrouped tools, expanded thought) vs bubble (grouped tools, collapsed thought) divergence", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      const expandedIds = new Set<string>();
+      const renderMode = (mode: "plain" | "bubble") =>
+        renderAssistantTranscript({
+          container,
+          items: sampleItems,
+          mode,
+          expandedIds,
+          onToggleExpanded: (id: string) => {
+            if (expandedIds.has(id)) expandedIds.delete(id);
+            else expandedIds.add(id);
+            renderMode(mode);
+          },
+          labels: {
+            user: "User",
+            assistant: "Assistant",
+            thinking: "Thought",
+            tool: "Tool",
+            toolActivity: "Tool activity",
+            tools: "tools",
+            copy: "Copy",
+            copied: "Copied",
+            copyMessage: "Copy message",
+          },
+        });
+
+      renderMode("plain");
+      assert.lengthOf(
+        container.querySelectorAll('[data-assistant-item-kind="tool-call"]'),
+        2,
+        "plain mode renders consecutive tool calls individually",
+      );
+      assert.lengthOf(
+        container.querySelectorAll(
+          '[data-assistant-item-kind="tool-activity-group"]',
+        ),
+        0,
+      );
+      const plainThought = container.querySelector(
+        '[data-assistant-item-kind="thought"]',
+      )!;
+      assert.isTrue(
+        plainThought.classList.contains("is-thought-collapsed"),
+        "plain mode collapses thoughts by default with a single-line tail preview",
+      );
+      assert.include(
+        plainThought.querySelector(
+          ".assistant-transcript-thought-preview-track",
+        )!.textContent || "",
+        "Inspecting citation graph and abstract first.",
+      );
+
+      renderMode("bubble");
+      assert.lengthOf(
+        container.querySelectorAll(
+          '[data-assistant-item-kind="tool-activity-group"]',
+        ),
+        1,
+        "bubble mode folds 2+ consecutive tool calls into a tool-activity-group",
+      );
+      const bubbleThought = container.querySelector(
+        '[data-assistant-item-kind="thought"]',
+      )!;
+      assert.isTrue(
+        bubbleThought.classList.contains("is-thought-collapsed"),
+        "bubble mode collapses thoughts by default",
+      );
+      bubbleThought
+        .querySelector<HTMLButtonElement>(
+          '[data-assistant-thought-toggle="true"]',
+        )!
+        .click();
+      assert.isFalse(
+        container
+          .querySelector('[data-assistant-item-kind="thought"]')!
+          .classList.contains("is-thought-collapsed"),
+      );
+    });
+
+    it("keeps collapsed streaming thought preview updated and truncates to the tail window", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      const longPrefix = "A".repeat(320);
+      const streamingThought = {
+        itemId: "thought-stream",
+        itemKind: "thought",
+        status: "streaming",
+        text: `${longPrefix} first tail segment`,
+        createdAt: "2026-07-16T00:00:00.000Z",
+      };
+      renderAssistantTranscript({
+        container,
+        items: [streamingThought],
+        mode: "plain",
+        labels: { thinking: "Thought" },
+      });
+      const row = container.querySelector(
+        '[data-assistant-item-id="thought-stream"]',
+      )!;
+      assert.isTrue(row.classList.contains("is-thought-collapsed"));
+      assert.isTrue(row.classList.contains("is-streaming"));
+      const previewBefore =
+        row.querySelector(".assistant-transcript-thought-preview-track")!
+          .textContent || "";
+      assert.isTrue(previewBefore.startsWith("…"));
+      assert.isTrue(previewBefore.endsWith("first tail segment"));
+
+      renderAssistantTranscript({
+        container,
+        items: [
+          {
+            ...streamingThought,
+            text: `${longPrefix} first tail segment -> newest chunk`,
+          },
+        ],
+        mode: "plain",
+        labels: { thinking: "Thought" },
+      });
+      const previewAfter =
+        row.querySelector(".assistant-transcript-thought-preview-track")!
+          .textContent || "";
+      assert.isTrue(previewAfter.endsWith("newest chunk"));
+    });
+
+    it("measures folded bubble tool groups without misattributing tall message heights", async function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        value: 400,
+      });
+      Object.defineProperty(container, "scrollHeight", {
+        configurable: true,
+        value: 8000,
+      });
+      const bubbleItems = [
+        {
+          itemId: "u-1",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Analyze paper",
+          createdAt: "2026-07-16T00:00:00.000Z",
+        },
+        {
+          itemId: "t-1",
+          itemKind: "tool-call",
+          status: "completed",
+          toolName: "read_file",
+          inputSummary: "a.md",
+          createdAt: "2026-07-16T00:00:01.000Z",
+        },
+        {
+          itemId: "t-2",
+          itemKind: "tool-call",
+          status: "completed",
+          toolName: "read_file",
+          inputSummary: "b.md",
+          createdAt: "2026-07-16T00:00:02.000Z",
+        },
+        {
+          itemId: "t-3",
+          itemKind: "tool-call",
+          status: "completed",
+          toolName: "read_file",
+          inputSummary: "c.md",
+          createdAt: "2026-07-16T00:00:03.000Z",
+        },
+        {
+          itemId: "m-long",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Long detailed synthesis response",
+          createdAt: "2026-07-16T00:00:04.000Z",
+        },
+      ];
+      const page = {
+        ownerKey: "bubble-scroll-owner",
+        pageKey: "bubble-scroll-owner\ntail:80",
+        startCursor: 0,
+        limit: 80,
+        totalVisibleItemCount: bubbleItems.length,
+        previousCursor: null,
+        nextCursor: null,
+        sourceEventSeq: 1,
+        transcriptRevision: 1,
+        items: bubbleItems,
+      };
+      let lastVirtual: {
+        totalHeight: number;
+        positions: Array<{ key: string; height: number; top: number }>;
+      } | null = null;
+      renderAssistantTranscript({
+        container,
+        virtualized: true,
+        ownerKey: page.ownerKey,
+        page,
+        mode: "bubble",
+        variant: "acp-chat",
+        renderMarkdown: (value: string) => value,
+        onRendered: ({ virtual }: { virtual: typeof lastVirtual }) => {
+          lastVirtual = virtual;
+        },
+      });
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          ":scope > .assistant-transcript-row",
+        ),
+      );
+      assert.lengthOf(rows, 3);
+      assert.equal(
+        rows[1].getAttribute("data-assistant-virtual-row-key"),
+        "item:t-1",
+      );
+      assert.equal(
+        rows[2].getAttribute("data-assistant-virtual-row-key"),
+        "item:m-long",
+        "long message keeps its own virtual row key after a folded tool group",
+      );
+      const heightByKey: Record<string, number> = {
+        "item:u-1": 60,
+        "item:t-1": 40,
+        "item:m-long": 6000,
+      };
+      rows.forEach((row) => {
+        const key = row.getAttribute("data-assistant-virtual-row-key") || "";
+        Object.defineProperty(row, "getBoundingClientRect", {
+          configurable: true,
+          value: () => ({ height: heightByKey[key] || 88 }),
+        });
+      });
+      await new Promise<void>((resolve) => {
+        environment.window.requestAnimationFrame(() => {
+          environment.window.requestAnimationFrame(() => resolve());
+        });
+      });
+      container.setAttribute("data-assistant-transcript-stick", "false");
+      container.scrollTop = 2500;
+      renderAssistantTranscript({
+        container,
+        virtualized: true,
+        ownerKey: page.ownerKey,
+        page,
+        mode: "bubble",
+        variant: "acp-chat",
+        renderMarkdown: (value: string) => value,
+        onRendered: ({ virtual }: { virtual: typeof lastVirtual }) => {
+          lastVirtual = virtual;
+        },
+      });
+      await new Promise<void>((resolve) => {
+        environment.window.requestAnimationFrame(() => {
+          environment.window.requestAnimationFrame(() => resolve());
+        });
+      });
+      assert.isOk(lastVirtual);
+      const posByKey = new Map(
+        lastVirtual!.positions.map((pos) => [pos.key, pos]),
+      );
+      assert.equal(posByKey.get("item:u-1")?.height, 60);
+      assert.equal(posByKey.get("item:t-1")?.height, 40);
+      assert.equal(posByKey.get("item:t-2")?.height, 0);
+      assert.equal(posByKey.get("item:t-3")?.height, 0);
+      assert.equal(posByKey.get("item:m-long")?.height, 6000);
+      assert.equal(lastVirtual!.totalHeight, 6100);
+      assert.equal(
+        container.scrollTop,
+        2500,
+        "scrolling partway down a long message is not clamped back up",
+      );
+    });
+
+    it("copies clean message text via container-level delegation with bounded feedback", async function () {
+      const copied: string[] = [];
+      const origClipboard = Object.getOwnPropertyDescriptor(
+        environment.window.navigator,
+        "clipboard",
+      );
+      Object.defineProperty(environment.window.navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            copied.push(text);
+          },
+        },
+      });
+      try {
+        const container = environment.document.createElement("section");
+        environment.document.body.appendChild(container);
+        renderAssistantTranscript({
+          container,
+          items: sampleItems,
+          mode: "plain",
+          labels: {
+            user: "User",
+            assistant: "Assistant",
+            copy: "Copy",
+            copied: "Copied",
+            copyMessage: "Copy message",
+          },
+        });
+        const copyButtons = container.querySelectorAll<HTMLButtonElement>(
+          '[data-assistant-copy-message="true"]',
+        );
+        assert.lengthOf(copyButtons, 2);
+        copyButtons[1].click();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.deepEqual(copied, [
+          "ConvNeXt modernizes ResNet with depthwise convolutions.",
+        ]);
+        assert.equal(
+          copyButtons[1].getAttribute("data-assistant-copy-state"),
+          "copied",
+        );
+        assert.equal(
+          copyButtons[1].querySelector(".assistant-message-copy-label")!
+            .textContent,
+          "Copied",
+        );
+      } finally {
+        if (origClipboard) {
+          Object.defineProperty(
+            environment.window.navigator,
+            "clipboard",
+            origClipboard,
+          );
+        } else {
+          delete (
+            environment.window.navigator as unknown as Record<string, unknown>
+          ).clipboard;
+        }
+      }
+    });
+
+    it("drives scroll-to-bottom button visibility and jump from existing stickiness state", function () {
+      const surface = environment.document.createElement("section");
+      const container = environment.document.createElement("section");
+      const scrollButton = environment.document.createElement("button");
+      scrollButton.setAttribute("data-role", "scroll-to-bottom");
+      scrollButton.className = "asst-scroll-to-bottom hidden";
+      surface.append(container, scrollButton);
+      environment.document.body.appendChild(surface);
+
+      let currentScrollTop = 400;
+      Object.defineProperty(container, "scrollHeight", {
+        configurable: true,
+        get: () => 800,
+      });
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        get: () => 400,
+      });
+      Object.defineProperty(container, "scrollTop", {
+        configurable: true,
+        get: () => currentScrollTop,
+        set: (value: number) => {
+          currentScrollTop = value;
+        },
+      });
+
+      renderAssistantTranscript({
+        container,
+        items: sampleItems,
+        mode: "plain",
+        labels: { scrollToBottom: "Scroll to bottom" },
+      });
+      assert.isTrue(
+        scrollButton.classList.contains("hidden"),
+        "hidden while following tail",
+      );
+      assert.equal(scrollButton.getAttribute("aria-label"), "Scroll to bottom");
+
+      // Scroll upward away from tail.
+      currentScrollTop = 100;
+      container.dispatchEvent(new environment.window.Event("scroll"));
+      assert.equal(
+        container.getAttribute("data-assistant-transcript-stick"),
+        "false",
+      );
+      assert.isFalse(
+        scrollButton.classList.contains("hidden"),
+        "visible when scrolled away from tail",
+      );
+
+      // Clicking jumps back to bottom and hides the button.
+      scrollButton.click();
+      assert.equal(
+        container.getAttribute("data-assistant-transcript-stick"),
+        "true",
+      );
+      assert.equal(currentScrollTop, 800);
+      assert.isTrue(scrollButton.classList.contains("hidden"));
+    });
+  });
+});
+
+// C16 source-specific DOM identity lock. Tests 97 (ACP and SkillRunner) drive
+// the production child through the shared shell harness; Pi Conversations ship
+// through the same shared child (data-source="pi-conversations") and must keep
+// the identical non-transcript identity invariant for a selected owner.
+describe("Pi Conversation managed chrome identity", function () {
+  const piOwner = {
+    source: "pi-conversations" as const,
+    ownerKey: "pi-conv-1",
+    conversationId: "pi-conv-1",
+  };
+
+  // The shared child runtime drives every source; the harness helper's source
+  // union predates the Pi sources, so widen it here instead of editing the
+  // helper or the production runtime.
+  function createPiChildHarness() {
+    return createAssistantWorkspaceAcpChildHarness(
+      piOwner.source as unknown as "acp-chat",
+    );
+  }
+
+  function regionElements(document: Document): Record<string, Node> {
+    return {
+      toolbar: document.querySelector('[data-role="toolbar"]')!,
+      banner: document.querySelector('[data-role="banner"]')!,
+      messageCounter: document.querySelector('[data-role="message-counts"]')!,
+      plan: document.querySelector('[data-role="plan"]')!,
+      hint: document.querySelector('[data-role="interaction"]')!,
+      reply: document.querySelector('[data-role="composer"]')!,
+      drawer: document.querySelector('[data-role="context-drawer"]')!,
+      details: document.querySelector('[data-role="details-drawer"]')!,
+    };
+  }
+
+  function navigationPayload() {
+    return {
+      selectedOwner: piOwner,
+      selectedGroupId: "pi-conversations",
+      groups: [
+        {
+          groupId: "pi-conversations",
+          label: "Zotero Agent",
+          status: "ready",
+          disabledReason: null,
+        },
+      ],
+      entries: [
+        {
+          owner: piOwner,
+          groupId: "pi-conversations",
+          label: "First question",
+          subtitle: null,
+          description: null,
+          groupLabel: "Zotero Agent",
+          status: "idle",
+          backendStatus: null,
+          applyState: null,
+          attention: null,
+          updatedAt: null,
+          messageCount: 0,
+          canArchive: true,
+          submission: null,
+          resumptionPending: false,
+        },
+      ],
+      queuedEntries: [],
+      canCreateOwner: true,
+      notice: null,
+    };
+  }
+
+  function ownerControlPayload() {
+    return {
+      status: "idle",
+      busy: false,
+      hint: { kind: "hidden", message: null },
+      interaction: null,
+      connection: {
+        status: "local",
+        sessionAvailable: true,
+        connected: false,
+        canConnect: false,
+        canDisconnect: false,
+      },
+      execution: { canCancel: false, canInterrupt: false },
+      authentication: {
+        required: false,
+        canAuthenticate: false,
+        methodId: null,
+      },
+      permissionPolicy: { autoApprove: false, canSetAutoApprove: false },
+      badges: null,
+    };
+  }
+
+  it("projects local conversation controls, selectors and archive availability", async function () {
+    const { projectAssistantWorkspacePanel } =
+      await import("../../src/sidebar/assistantPanelModel.js");
+    const panel = projectAssistantWorkspacePanel(
+      {
+        source: "pi-conversations",
+        navigation: navigationPayload(),
+        selection: {
+          owner: piOwner,
+          control: ownerControlPayload(),
+          composer: composerPayload(),
+          presentation: presentationPayload(),
+        },
+      },
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    assert.equal(panel.drawers.contextTitle, "Sessions");
+    assert.isFalse(
+      panel.actions.toolbar.some(
+        (action: any) => action.action === "open-backend-manager",
+      ),
+    );
+    assert.isTrue(
+      panel.actions.details.some(
+        (action: any) => action.action === "open-backend-manager",
+      ),
+    );
+    assert.equal(panel.reply.placeholder, "Ask Zotero Agent");
+    assert.deepEqual(
+      panel.reply.controls.map((entry: any) => entry.id),
+      ["model", "reasoning"],
+    );
+    assert.isTrue(panel.reply.showUsageGauge);
+    assert.isTrue(
+      panel.context.actions.find(
+        (entry: any) => entry.action === "new-conversation",
+      )?.enabled,
+    );
+    assert.isFalse(
+      panel.context.actions.some((entry: any) => /connect/.test(entry.action)),
+    );
+    const tasks = panel.drawers.sections.flatMap((section: any) =>
+      section.groups.flatMap((group: any) => [
+        ...group.activeTasks,
+        ...group.finishedTasks,
+      ]),
+    );
+    assert.isTrue(
+      tasks[0].itemActions.some(
+        (action: any) =>
+          action.action === "archive-conversation" && action.enabled,
+      ),
+    );
+    assert.isFalse(
+      panel.context.indicators.some(
+        (entry: any) => entry.id === "acp-connection",
+      ),
+    );
+    const run = projectAssistantWorkspacePanel(
+      {
+        source: "pi-skill-runs",
+        navigation: { entries: [], groups: [] },
+        selection: {},
+      },
+      {},
+      {},
+    );
+    assert.isFalse(run.reply.showUsageGauge);
+    assert.isFalse(
+      run.context.actions.some((entry: any) =>
+        /connect|new-conversation/.test(entry.action),
+      ),
+    );
+    for (const source of ["pi-conversations", "acp-chat"]) {
+      const empty = projectAssistantWorkspacePanel(
+        { source, navigation: { entries: [], groups: [] }, selection: {} },
+        {},
+        {},
+      );
+      assert.isTrue(
+        empty.context.actions.find(
+          (entry: any) => entry.action === "new-conversation",
+        )?.enabled,
+      );
+    }
+  });
+
+  it("projects a visible Pi concurrency warning that transcript updates preserve", async function () {
+    const { projectAssistantWorkspacePanel } =
+      await import("../../src/sidebar/assistantPanelModel.js");
+    const state = {
+      source: "pi-conversations",
+      navigation: navigationPayload(),
+      services: {
+        items: [
+          {
+            serviceId: "pi-runtime-capacity",
+            label: "Pi concurrency",
+            status: "warning",
+            available: false,
+            message: "7 / 12 active",
+          },
+        ],
+      },
+      selection: {
+        owner: piOwner,
+        control: ownerControlPayload(),
+        composer: composerPayload(),
+        presentation: presentationPayload(),
+      },
+    };
+    const panel = projectAssistantWorkspacePanel(
+      state,
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    const indicator = panel.context.indicators.find(
+      (entry: any) => entry.id === "pi-runtime-capacity",
+    );
+    assert.deepInclude(indicator, {
+      tone: "warning",
+      valueVisible: true,
+      title: "7 / 12 active",
+    });
+
+    const updated = projectAssistantWorkspacePanel(
+      {
+        ...state,
+        selection: {
+          ...state.selection,
+          transcript: {
+            owner: piOwner,
+            status: "ready",
+            transcriptRevision: 2,
+            page: assistantWorkspaceTestPage(piOwner),
+          },
+        },
+      },
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    assert.deepInclude(
+      updated.context.indicators.find(
+        (entry: any) => entry.id === "pi-runtime-capacity",
+      ),
+      { tone: "warning", valueVisible: true },
+    );
+    const cleared = projectAssistantWorkspacePanel(
+      { ...state, services: { items: [] } },
+      {},
+      { composerPlaceholder: "Ask Zotero Agent" },
+    );
+    assert.isFalse(
+      cleared.context.indicators.some(
+        (entry: any) => entry.id === "pi-runtime-capacity",
+      ),
+    );
+  });
+
+  function composerPayload() {
+    return {
+      reply: { status: "enabled" },
+      runtimeOptions: null,
+      resources: [
+        {
+          resourceId: "zotero:1:KEY",
+          kind: "selection",
+          label: "Selected item",
+          detail: null,
+          status: "ready",
+        },
+      ],
+      errors: [],
+    };
+  }
+
+  function messageCountsPayload(revision: number) {
+    return {
+      counts: {
+        scopeKey: "pi-conv-1",
+        executionKey: "turn-1",
+        active: true,
+        current: { assistant: 2, thought: 0, tool: 1 },
+        cumulative: { assistant: 3, thought: 1, tool: 1 },
+        revision,
+        completeness: "complete",
+      },
+    };
+  }
+
+  function presentationPayload() {
+    return {
+      title: "First question",
+      subtitle: null,
+      description: null,
+      notice: null,
+      metadata: [],
+      usage: { used: 12, limit: 32000, costText: null },
+    };
+  }
+
+  function detailsPayload() {
+    return {
+      status: "ready",
+      title: "First question",
+      subtitle: null,
+      sections: [
+        {
+          sectionId: "session",
+          collapsed: false,
+          items: [{ fieldId: "status", value: "idle", format: "text" }],
+        },
+      ],
+      actions: ["compact-conversation", "check-owner-recovery"],
+      error: null,
+    };
+  }
+
+  function readyTranscript(revision: number, answer: string) {
+    const page = createAssistantWorkspaceTranscriptPage({
+      owner: piOwner,
+      anchor: "tail",
+      cursor: 2,
+      limit: 80,
+      totalVisibleItemCount: 2,
+      sourceEventSeq: revision,
+      items: [
+        {
+          itemId: "user-1",
+          itemKind: "message",
+          role: "user",
+          text: "First question",
+          status: "complete",
+        },
+        {
+          itemId: "assistant-1",
+          itemKind: "message",
+          role: "assistant",
+          text: answer,
+          status: "complete",
+        },
+      ],
+    });
+    return createReadyTranscriptRegion(piOwner, page, revision);
+  }
+
+  function streamingDelta(
+    baseRevision: number,
+    revision: number,
+    text: string,
+  ) {
+    // A representative C15 navigation receipt: all seven navigation tools
+    // return the same transcript-only tool-call shape, so one stands in for the
+    // non-transcript DOM identity invariant without duplicating the fixture.
+    const navigationReceipt = {
+      itemId: "tool-zotero_open_item",
+      itemKind: "tool-call",
+      toolCallId: "call-zotero_open_item",
+      title: "zotero_open_item",
+      toolKind: null,
+      toolName: "zotero_open_item",
+      inputSummary: '{"ref":"1:KEY"}',
+      resultSummary: "ok",
+      summary: null,
+      status: "completed",
+    };
+    return {
+      page: transcriptPageMetadata(
+        createAssistantWorkspaceTranscriptPage({
+          owner: piOwner,
+          anchor: "tail",
+          cursor: 3,
+          limit: 80,
+          totalVisibleItemCount: 3,
+          sourceEventSeq: revision,
+          items: [
+            {
+              itemId: "user-1",
+              itemKind: "message",
+              role: "user",
+              text: "First question",
+              status: "complete",
+            },
+            {
+              itemId: "assistant-1",
+              itemKind: "message",
+              role: "assistant",
+              text: "Answer" + text,
+              status: "streaming",
+            },
+            navigationReceipt,
+          ],
+        }),
+      ),
+      baseTranscriptRevision: baseRevision,
+      transcriptRevision: revision,
+      mutations: [
+        { op: "append_text", itemId: "assistant-1", text },
+        { op: "upsert_item", item: navigationReceipt },
+      ],
+    };
+  }
+
+  it("preserves non-transcript regions across a transcript stream and loading stream", function () {
+    const child = createPiChildHarness();
+    try {
+      let sequence = 0;
+      const publish = (args: {
+        owner: unknown;
+        kind: string;
+        payload: unknown;
+        form?: "snapshot" | "delta";
+      }) => {
+        sequence += 1;
+        child.runtime.applyPublication(
+          assistantWorkspaceTestPublication({
+            owner: args.owner as never,
+            kind: args.kind as never,
+            payload: args.payload as never,
+            form: args.form,
+            publicationId: "pi-" + sequence,
+            deliverySequence: sequence,
+          }),
+        );
+      };
+
+      publish({
+        owner: createAssistantWorkspaceUnownedScope("pi-conversations"),
+        kind: "owner-navigation",
+        payload: navigationPayload(),
+      });
+      publish({
+        owner: piOwner,
+        kind: "owner-control",
+        payload: ownerControlPayload(),
+      });
+      publish({
+        owner: piOwner,
+        kind: "message-counts",
+        payload: messageCountsPayload(1),
+      });
+      publish({ owner: piOwner, kind: "composer", payload: composerPayload() });
+      publish({
+        owner: piOwner,
+        kind: "owner-presentation",
+        payload: presentationPayload(),
+      });
+      publish({
+        owner: piOwner,
+        kind: "owner-details",
+        payload: detailsPayload(),
+      });
+      const recoveryCheck = child.document.querySelector<HTMLButtonElement>(
+        ".assistant-panel-action-check-owner-recovery",
+      );
+      const recoveryContinue = child.document.querySelector<HTMLButtonElement>(
+        ".assistant-panel-action-continue-owner-recovery",
+      );
+      assert.isNotNull(recoveryCheck);
+      assert.isNull(recoveryContinue);
+      recoveryCheck!.click();
+      assert.includeMembers(
+        child.actions.map((envelope) => envelope.action as string),
+        ["check-owner-recovery"],
+      );
+      publish({ owner: piOwner, kind: "plan", payload: { items: [] } });
+      publish({
+        owner: piOwner,
+        kind: "permission",
+        payload: {
+          request: {
+            requestId: "mutation-1",
+            approvalKind: "pi-tool",
+            title: "zotero_item_update_metadata",
+            summary: "Update item",
+            tool: { title: "Update item", callId: "mutation-1" },
+            review: {
+              requestedAt: null,
+              command: null,
+              preview: '{"plan":{"revision":1}}',
+            },
+            options: [
+              { optionId: "approve", label: "Allow", description: null },
+            ],
+          },
+        },
+      });
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: readyTranscript(1, "Answer"),
+        form: "snapshot",
+      });
+
+      const regions = regionElements(child.document);
+      Object.entries(regions).forEach(([name, region]) => {
+        assert.ok(region, name + " region is missing");
+      });
+      const baseline = captureRegionSubtrees(regions);
+
+      // A streamed transcript chunk is transcript-only: every other managed
+      // region keeps its exact DOM subtree.
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: streamingDelta(1, 2, " more"),
+        form: "delta",
+      });
+      assertRegionSubtreesPreserved(regions, baseline);
+
+      // An owner/page-first loading stream repaints only the transcript region
+      // before the ready page arrives.
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: createLoadingTranscriptRegion(piOwner, 3),
+        form: "snapshot",
+      });
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: readyTranscript(4, "Answer more"),
+        form: "snapshot",
+      });
+      assertRegionSubtreesPreserved(regions, baseline);
+    } finally {
+      child.dispose();
+    }
+  });
+});
+
+describe("Reply region multi-question interaction flow", function () {
+  let environment: ReturnType<typeof createSidebarDomEnvironment>;
+
+  before(function () {
+    environment = createSidebarDomEnvironment();
+    installSidebarDomGlobals(environment);
+  });
+
+  after(function () {
+    restoreSidebarDomGlobals();
+  });
+
+  function interactionBatch(overrides: Record<string, unknown> = {}) {
+    return {
+      schema: "zotero-agents.user-interaction-batch.v1",
+      batchId: "batch-1",
+      ownerKey: "run-1",
+      turnId: "turn-1",
+      assistantMessageId: "msg-1",
+      status: "collecting",
+      revision: 4,
+      calls: [
+        { toolCallId: "call-1", callIndex: 0, questionIds: ["q-1", "q-2"] },
+      ],
+      questions: [
+        {
+          questionId: "q-1",
+          toolCallId: "call-1",
+          callIndex: 0,
+          questionIndex: 0,
+          kind: "single_select",
+          prompt: "Pick one",
+          header: "Header",
+          hint: null,
+          required: true,
+          options: [
+            { optionId: "o-1", label: "Alpha", value: "a", description: null },
+            { optionId: "o-2", label: "Beta", value: "b", description: null },
+          ],
+          files: [],
+        },
+        {
+          questionId: "q-2",
+          toolCallId: "call-1",
+          callIndex: 0,
+          questionIndex: 1,
+          kind: "text",
+          prompt: "Explain",
+          header: null,
+          hint: null,
+          required: false,
+          options: [],
+          files: [],
+        },
+      ],
+      draftAnswers: {},
+      ...overrides,
+    };
+  }
+
+  function flowPanel(batch: Record<string, unknown> = interactionBatch()) {
+    return {
+      kind: "pi-skill-runs",
+      context: { id: "run-1" },
+      lifecycle: { replyState: "idle" },
+      usage: null,
+      reply: {
+        enabled: true,
+        inputEnabled: true,
+        action: "interrupt-run-turn",
+        controls: [],
+        interactionBatch: batch,
+      },
+    };
+  }
+
+  function renderReply(
+    container: Element,
+    panel: ReturnType<typeof flowPanel>,
+    onAction: (action: string, payload: unknown) => void = () => {},
+  ) {
+    if (!container.isConnected) {
+      environment.document.body.appendChild(container);
+    }
+    render(
+      h(ReplyRegion, {
+        container,
+        panel,
+        onAction,
+        labelOf: (_path: string, fallback: string) => fallback,
+      } as never),
+      container as never,
+    );
+  }
+
+  // Preact batches state updates on a microtask; flush before asserting.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("replaces the composer with a one-question-at-a-time flow", function () {
+    const container = environment.document.createElement("div");
+    renderReply(container, flowPanel());
+    assert.isNull(
+      container.querySelector(".assistant-panel-reply-input"),
+      "the ordinary composer must be replaced while a batch is collecting",
+    );
+    const flow = container.querySelector(".assistant-panel-reply-interaction");
+    assert.ok(flow);
+    assert.equal(
+      flow!.getAttribute("data-assistant-interaction-batch"),
+      "batch-1",
+    );
+    assert.equal(
+      flow!.getAttribute("data-assistant-interaction-status"),
+      "collecting",
+    );
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-interaction-progress-label")!
+        .getAttribute("data-interaction-progress"),
+      "1/2",
+    );
+    assert.equal(
+      container.querySelector(".assistant-panel-interaction-prompt")!
+        .textContent,
+      "Pick one",
+    );
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-interaction-question")!
+        .getAttribute("data-interaction-question-kind"),
+      "single_select",
+    );
+    assert.equal(
+      container.getAttribute("data-assistant-reply-interaction-status"),
+      "collecting",
+    );
+  });
+
+  it("navigates previous/next and reviews every answer", async function () {
+    const container = environment.document.createElement("div");
+    renderReply(container, flowPanel());
+    const next = container.querySelector<HTMLButtonElement>(
+      ".assistant-panel-interaction-next",
+    )!;
+    const prev = container.querySelector<HTMLButtonElement>(
+      ".assistant-panel-interaction-prev",
+    )!;
+    assert.isTrue(prev.disabled, "previous is disabled on the first question");
+    next.click();
+    await tick();
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-interaction-progress-label")!
+        .getAttribute("data-interaction-progress"),
+      "2/2",
+    );
+    assert.equal(
+      container.querySelector(".assistant-panel-interaction-prompt")!
+        .textContent,
+      "Explain",
+    );
+    assert.isFalse(prev.disabled);
+    // Last question: next becomes the Review step.
+    next.click();
+    await tick();
+    assert.equal(
+      container.querySelectorAll(".assistant-panel-interaction-review-item")
+        .length,
+      2,
+    );
+    assert.equal(
+      container
+        .querySelector(
+          "[data-interaction-review-question='q-1'] .assistant-panel-interaction-review-answer",
+        )!
+        .getAttribute("data-interaction-review-answer-kind"),
+      "unanswered",
+    );
+    container
+      .querySelector<HTMLButtonElement>(
+        ".assistant-panel-interaction-review-edit",
+      )!
+      .click();
+    await tick();
+    assert.equal(
+      container.querySelector(".assistant-panel-interaction-prompt")!
+        .textContent,
+      "Pick one",
+    );
+  });
+
+  it("drafts a selection and submits the whole batch atomically", async function () {
+    const container = environment.document.createElement("div");
+    const emitted: Array<{ action: string; payload: Record<string, unknown> }> =
+      [];
+    renderReply(container, flowPanel(), (action, payload) =>
+      emitted.push({ action, payload: payload as Record<string, unknown> }),
+    );
+    const submit = container.querySelector<HTMLButtonElement>(
+      ".assistant-panel-interaction-submit",
+    )!;
+    assert.isTrue(
+      submit.disabled,
+      "submit stays disabled until required answers exist",
+    );
+    const option = container.querySelector<HTMLInputElement>(
+      "[data-interaction-option='o-1']",
+    )!;
+    option.checked = true;
+    option.dispatchEvent(
+      new environment.window.Event("change", { bubbles: true }),
+    );
+    await tick();
+    const draft = emitted.find((entry) => entry.action === "draft");
+    assert.ok(draft, "a selection must persist a durable draft");
+    assert.equal(draft!.payload.batchId, "batch-1");
+    assert.equal(draft!.payload.questionId, "q-1");
+    assert.equal(draft!.payload.baseRevision, 4);
+    assert.isString(draft!.payload.mutationId);
+    assert.deepEqual(draft!.payload.answer, {
+      kind: "single_select",
+      optionId: "o-1",
+      value: "a",
+    });
+    assert.isFalse(submit.disabled);
+    submit.click();
+    await tick();
+    const submitted = emitted.find((entry) => entry.action === "submit");
+    assert.ok(submitted, "submit must emit the atomic whole-batch payload");
+    assert.equal(submitted!.payload.baseRevision, 4);
+    assert.deepEqual(
+      (submitted!.payload.answers as Record<string, unknown>)["q-1"],
+      { kind: "single_select", optionId: "o-1", value: "a" },
+    );
+    // Submit carries only answers that fit a batch question.
+    assert.deepEqual(Object.keys(submitted!.payload.answers as object), [
+      "q-1",
+    ]);
+  });
+
+  it("declines the whole batch and cancels the run separately", function () {
+    const container = environment.document.createElement("div");
+    const emitted: Array<{ action: string; payload: Record<string, unknown> }> =
+      [];
+    renderReply(container, flowPanel(), (action, payload) =>
+      emitted.push({ action, payload: payload as Record<string, unknown> }),
+    );
+    container
+      .querySelector<HTMLButtonElement>(".assistant-panel-interaction-decline")!
+      .click();
+    container
+      .querySelector<HTMLButtonElement>(".assistant-panel-interaction-cancel")!
+      .click();
+    assert.deepEqual(
+      emitted.map((entry) => entry.action),
+      ["decline", "cancel-run"],
+    );
+    assert.equal(emitted[0].payload.batchId, "batch-1");
+    assert.equal(emitted[0].payload.baseRevision, 4);
+    // Cancel is a run/turn action; the owner rejects interrupt-run-turn while
+    // waiting_user, and no synthetic decline is produced.
+    assert.deepEqual(emitted[1].payload, {});
+  });
+
+  it("persists a text draft on input without waiting for blur", async function () {
+    const container = environment.document.createElement("div");
+    const emitted: Array<{ action: string; payload: Record<string, unknown> }> =
+      [];
+    renderReply(container, flowPanel(), (action, payload) =>
+      emitted.push({ action, payload: payload as Record<string, unknown> }),
+    );
+    container
+      .querySelector<HTMLButtonElement>(".assistant-panel-interaction-next")!
+      .click();
+    await tick();
+    const input = container.querySelector<HTMLTextAreaElement>(
+      ".assistant-panel-interaction-input",
+    )!;
+    input.value = "typed now";
+    input.dispatchEvent(
+      new environment.window.Event("input", { bubbles: true }),
+    );
+    await tick();
+    const draft = emitted.find((entry) => entry.action === "draft");
+    assert.ok(
+      draft,
+      "text edits must persist immediately, never on a deferred blur",
+    );
+    assert.equal(draft!.payload.questionId, "q-2");
+    assert.deepEqual(draft!.payload.answer, {
+      kind: "text",
+      text: "typed now",
+    });
+  });
+
+  it("rebases answers onto the accepted revision without resetting navigation", async function () {
+    const container = environment.document.createElement("div");
+    renderReply(container, flowPanel());
+    container
+      .querySelector<HTMLButtonElement>(".assistant-panel-interaction-next")!
+      .click();
+    await tick();
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-interaction-progress-label")!
+        .getAttribute("data-interaction-progress"),
+      "2/2",
+    );
+    // The host accepted another window's draft and republished the canonical
+    // batch at a newer revision; the region adopts it verbatim (no merge).
+    renderReply(
+      container,
+      flowPanel(
+        interactionBatch({
+          revision: 5,
+          draftAnswers: {
+            "q-1": { kind: "single_select", optionId: "o-2", value: "b" },
+          },
+        }),
+      ),
+    );
+    await tick();
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-interaction-progress-label")!
+        .getAttribute("data-interaction-progress"),
+      "2/2",
+      "a revision bump rebases answers without resetting navigation",
+    );
+    container
+      .querySelector<HTMLButtonElement>(".assistant-panel-interaction-prev")!
+      .click();
+    await tick();
+    assert.isTrue(
+      container.querySelector<HTMLInputElement>(
+        "[data-interaction-option='o-2']",
+      )!.checked,
+    );
+  });
+
+  it("keeps an equal batch's DOM and re-seeds on a new batch identity", function () {
+    const container = environment.document.createElement("div");
+    renderReply(container, flowPanel());
+    const before = subtreeNodes(container);
+    // A deep-equal republication (same revision) must not rebuild the flow.
+    renderReply(container, flowPanel(interactionBatch()));
+    assert.deepEqual(subtreeNodes(container), before);
+
+    // A new batch identity re-seeds the answers and progress.
+    const single = interactionBatch({
+      batchId: "batch-2",
+      revision: 1,
+      calls: [{ toolCallId: "call-2", callIndex: 0, questionIds: ["q-9"] }],
+      questions: [
+        {
+          questionId: "q-9",
+          toolCallId: "call-2",
+          callIndex: 0,
+          questionIndex: 0,
+          kind: "confirm",
+          prompt: "Proceed?",
+          header: null,
+          hint: null,
+          required: true,
+          options: [],
+          files: [],
+        },
+      ],
+      draftAnswers: { "q-9": { kind: "confirm", confirmed: true } },
+    });
+    renderReply(container, flowPanel(single));
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-interaction-progress-label")!
+        .getAttribute("data-interaction-progress"),
+      "1/1",
+    );
+    assert.equal(
+      container.querySelector(".assistant-panel-interaction-prompt")!
+        .textContent,
+      "Proceed?",
+    );
+
+    // Leaving the flow restores the ordinary composer.
+    renderReply(container, {
+      ...flowPanel(),
+      reply: {
+        enabled: true,
+        inputEnabled: true,
+        action: "interrupt-run-turn",
+        controls: [],
+        interactionBatch: null,
+      },
+    });
+    assert.ok(container.querySelector(".assistant-panel-reply-input"));
+  });
+
+  it("treats a submitted batch as read-only", function () {
+    const container = environment.document.createElement("div");
+    renderReply(
+      container,
+      flowPanel(interactionBatch({ status: "submitted" })),
+    );
+    assert.equal(
+      container
+        .querySelector(".assistant-panel-reply-interaction")!
+        .getAttribute("data-assistant-interaction-status"),
+      "submitted",
+    );
+    assert.isTrue(
+      container.querySelector<HTMLButtonElement>(
+        ".assistant-panel-interaction-submit",
+      )!.disabled,
+    );
+    assert.isTrue(
+      container.querySelector<HTMLButtonElement>(
+        ".assistant-panel-interaction-decline",
+      )!.disabled,
+    );
+  });
+
+  it("fails closed with a structured boundary state for a malformed batch", function () {
+    const container = environment.document.createElement("div");
+    const emitted: Array<{ action: string; payload: unknown }> = [];
+    const panel = flowPanel();
+    panel.reply = {
+      ...panel.reply,
+      interactionBatch: { batchId: "broken", schema: "nope" },
+    };
+    renderReply(container, panel, (action, payload) =>
+      emitted.push({ action, payload }),
+    );
+    const flow = container.querySelector(".assistant-panel-reply-interaction");
+    assert.ok(flow, "a malformed batch must still replace the composer");
+    assert.isTrue(flow!.classList.contains("is-invalid"));
+    assert.equal(
+      flow!.getAttribute("data-assistant-interaction-error"),
+      "malformed-batch",
+    );
+    assert.isNull(container.querySelector(".assistant-panel-reply-input"));
+    assert.isNull(
+      container.querySelector(".assistant-panel-interaction-submit"),
+    );
+    assert.equal(
+      container.getAttribute("data-assistant-reply-interaction-status"),
+      "invalid",
+    );
+    container
+      .querySelector<HTMLButtonElement>(".assistant-panel-interaction-cancel")!
+      .click();
+    assert.deepEqual(emitted, [{ action: "cancel-run", payload: {} }]);
+  });
+
+  it("routes a file pick to the active question and slot", function () {
+    const container = environment.document.createElement("div");
+    const emitted: Array<{ action: string; payload: unknown }> = [];
+    const filesBatch = interactionBatch({
+      calls: [{ toolCallId: "call-f", callIndex: 0, questionIds: ["q-files"] }],
+      questions: [
+        {
+          questionId: "q-files",
+          toolCallId: "call-f",
+          callIndex: 0,
+          questionIndex: 0,
+          kind: "files",
+          prompt: "Attach sources",
+          header: null,
+          hint: null,
+          required: true,
+          options: [],
+          files: [
+            {
+              slotId: "s-1",
+              name: "paper",
+              required: true,
+              hint: null,
+              accept: ".pdf",
+            },
+            {
+              slotId: "s-2",
+              name: "notes",
+              required: false,
+              hint: null,
+              accept: null,
+            },
+          ],
+        },
+      ],
+      draftAnswers: {},
+    });
+    renderReply(container, flowPanel(filesBatch), (action, payload) =>
+      emitted.push({ action, payload }),
+    );
+    const picks = container.querySelectorAll(
+      ".assistant-panel-interaction-choose-files",
+    );
+    assert.lengthOf(picks, 2, "each declared file slot gets its own picker");
+    (picks[1] as HTMLButtonElement).click();
+    assert.lengthOf(emitted, 1);
+    assert.equal(emitted[0].action, "submit-interaction-files");
+    const pick = emitted[0].payload as Record<string, unknown>;
+    // Exact key set: the child-action router gates on it.
+    assert.deepEqual(Object.keys(pick).sort(), [
+      "baseRevision",
+      "batchId",
+      "mutationId",
+      "questionId",
+      "slotId",
+    ]);
+    assert.equal(pick.batchId, "batch-1");
+    assert.equal(pick.questionId, "q-files");
+    assert.equal(pick.slotId, "s-2");
+    assert.equal(pick.baseRevision, 4);
+    assert.isString(pick.mutationId);
+    assert.isAbove((pick.mutationId as string).length, 0);
   });
 });

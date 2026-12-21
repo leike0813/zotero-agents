@@ -39,6 +39,7 @@ import {
 } from "./backendManagerRenderer";
 
 const PROVIDER_ORDER = ["acp", "skillrunner", "generic-http"];
+const PI_SECTION = "builtin-agent";
 
 export type BackendManagerActionSender = BackendManagerActionHandler;
 
@@ -127,7 +128,13 @@ function labelsOf(
 }
 
 function providerList(snapshot: BackendManagerSnapshot | null) {
-  const providers = (snapshot && snapshot.providers) || [];
+  const providers = ((snapshot && snapshot.providers) || []).slice();
+  if (snapshot?.builtinAgent)
+    providers.push({
+      type: PI_SECTION,
+      label: snapshot.labels.piTitle,
+      title: snapshot.labels.piTitle,
+    });
   return providers.slice().sort((a, b) => {
     const ai = PROVIDER_ORDER.indexOf(a.type);
     const bi = PROVIDER_ORDER.indexOf(b.type);
@@ -303,6 +310,8 @@ export function createBackendManagerController(
             providerTitle: provider.title || provider.label || provider.type,
             hasGenericHttpPresets: genericHttpPresetList(snapshot).length > 0,
             labels,
+            builtinAgent:
+              provider.type === PI_SECTION ? snapshot.builtinAgent : undefined,
             rows: state.rows
               .map((row, index) => ({ row, index }))
               .filter((entry) => entry.row.type === provider.type)
@@ -318,6 +327,7 @@ export function createBackendManagerController(
       footer: {
         status: state.statusMessage,
         labels,
+        showProfileSave: provider?.type !== PI_SECTION,
       },
       acpDialog: state.acpPresetDialog
         ? {
@@ -392,7 +402,8 @@ export function createBackendManagerController(
       ? state.snapshot.rows.map(cleanRow)
       : [];
     syncSkillRunnerReachabilityFromSnapshot();
-    setActiveProviderType(String(state.snapshot.initialProviderType || ""));
+    if (!state.activeProviderType)
+      setActiveProviderType(String(state.snapshot.initialProviderType || ""));
     ensureActiveProvider();
     renderCurrent();
     emitDraftChanged();
@@ -508,7 +519,8 @@ export function createBackendManagerController(
       renderCurrent();
     },
     addRow() {
-      if (!state.activeProviderType) return;
+      if (!state.activeProviderType || state.activeProviderType === PI_SECTION)
+        return;
       state.rows.push(emptyRow(state.activeProviderType));
       emitDraftChanged();
       renderCurrent();
@@ -569,6 +581,7 @@ export function createBackendManagerController(
       deps.sendAction("cancel", { rows: state.rows });
     },
     save() {
+      if (state.activeProviderType === PI_SECTION) return;
       deps.sendAction("save", { rows: state.rows });
     },
     selectAcpDialogPreset(presetId) {
@@ -627,6 +640,9 @@ export function createBackendManagerController(
     },
     openPresetLink(url) {
       deps.sendAction("open-preset-link", { url });
+    },
+    openZoteroAgentSettings() {
+      deps.sendAction("open-zotero-agent-settings", {});
     },
   };
 

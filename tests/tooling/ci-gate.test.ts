@@ -105,7 +105,7 @@ describe("routine test gates", function () {
       "test:synthesis-native:stage1",
       "test:synthesis-rust-sidecar",
       "test:host-bridge:rust",
-      "test:acp-ws-bridge:rust",
+      "test:stdio-bridge:rust",
       "test:zotero:full",
     ]);
     assert.notInclude(scripts, "test");
@@ -128,7 +128,7 @@ describe("routine test gates", function () {
     });
     assert.equal(result, 17);
     assert.equal(invoked.at(-1), "test:zotero:full");
-    assert.include(invoked, "test:acp-ws-bridge:rust");
+    assert.include(invoked, "test:stdio-bridge:rust");
   });
 
   for (const gate of ["pr", "release"] as const) {

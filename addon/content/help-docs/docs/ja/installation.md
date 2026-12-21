@@ -2,7 +2,7 @@
 
 ## システム要件
 
-- **Zotero**: 7.0以降（Zotero 10推奨）
+- **Zotero**: 7.0～10.x
 - **プラットフォーム**: Windows 10以降、macOS 12以降、Linux（x86_64 / x86 / ARM64 / ARM）
 
 > **Zoteroバージョンについて**: 本プラグインはZotero 7、9、10をサポートします。WindowsとLinuxでは代表バージョン7.0.32、9.0.6、10.0.1をテストしています。macOS上のZotero 10は、現時点では非ブロッキングの正式XPIスモークテストが証拠であり、過去のすべてのパッチ版を網羅するものではありません。
@@ -27,14 +27,7 @@
 
 ### ソースからビルド
 
-```bash
-git clone https://github.com/leike0813/zotero-agents.git
-cd zotero-agents
-npm install
-npm run build
-```
-
-ビルド出力は`.scaffold/build/`ディレクトリに配置される。
+ソースからのビルドには Node.js 24 以降が必要です。使用するリビジョンの[ビルド準備手順](https://github.com/leike0813/zotero-agents/blob/dev/.agents/skills/zotero-agents-build-preflight/SKILL.md)に従ってネイティブコンポーネントとワークフローの内容を確認してから、XPI を作成してください。
 
 ## 公式Workflowパッケージのインストール
 
@@ -49,8 +42,8 @@ npm run build
 ### 方法2：環境設定からのインストール
 
 1. **Zotero → 設定 → Zotero Agents**を開く
-2. **Workflow設定**セクションで**公式Workflowパッケージをインストール**をクリック
-3. 更新チャネル（stable / beta / dev）の切り替えや更新の確認もここで可能
+2. 「**公式 Workflow パッケージ**」でチャンネルを選び、「**更新を確認**」をクリックします。
+3. 表示されたパッケージを確認し、「**インストール**」または「**更新**」を選びます。
 
 ### 更新メカニズム
 
@@ -59,6 +52,8 @@ npm run build
 - 更新後にWorkflowリストが自動的にリロードされる
 
 公式Workflowパッケージリポジトリ：[GitHub](https://github.com/leike0813/zotero-agents-workflows) · [Giteeミラー](https://gitee.com/leike0813/zotero-agents-workflows)
+
+プラグインと公式ワークフローパッケージは個別にバージョン管理されています。正式版では `stable` を選び、テスト時には対象の `beta` または `dev` を選びます。インストール済みのパッケージのバージョンとチャンネルは Zotero Agents の設定で確認できます。互換性の警告が出た場合は、表示された理由に沿って Zotero とプラグインの必要バージョンを確認し、更新を再度チェックしてください。更新後、個人ライブラリ内に旧形式の分析結果が見つかった場合は、[ダッシュボード](#doc/dashboard)で移行対象を確認できます。
 
 ## インストールの検証
 

@@ -2,11 +2,11 @@
 
 ## Purpose
 
-Generate literature digests, reference lists, and citation analysis reports from PDF or Markdown attachments.
+Generate literature digests, reference lists, citation analysis reports, and paper scores from PDF or Markdown attachments.
 
 **Literature Analysis is the cornerstone of Agentic literature management** — every ingested paper should be run through this workflow. It establishes a structured knowledge foundation for each paper, and all advanced features such as citation graphs and Topic Synthesis depend on the outputs of this workflow.
 
-This workflow calls the `literature-analysis` skill on the Skill-Runner backend to perform structured analysis of academic papers.
+This workflow runs the `literature-analysis` skill through a configured Skill-Runner or ACP backend to perform structured analysis of academic papers.
 
 :::tip Best Practices
 - **Extract Markdown first**: Before running Literature Analysis, it is recommended to use [MinerU](mineru) to convert PDF to Markdown first. The original Markdown significantly improves AI understanding of paper structure.
@@ -26,25 +26,27 @@ This workflow calls the `literature-analysis` skill on the Skill-Runner backend 
 | Input Unit | Attachment |
 | Accepted Types | `text/markdown`, `text/x-markdown`, `text/plain`, `application/pdf` |
 | Per-parent limit | At most 1 attachment |
+| Source selection | Parent-item selection takes precedence over attachments selected alongside it. Markdown is preferred over PDF. Files are ordered by earliest `createdAt` and then by stable filename; Markdown matching the earliest PDF basename is preferred before other Markdown. |
 
 ### Trigger Methods
 
-- Directly select a PDF or Markdown attachment
-- Select the parent item, and the plugin will automatically expand its first qualifying attachment
+- Directly select a PDF or Markdown attachment when the exact source matters
+- Select the parent item to apply the deterministic source policy above; one source is processed per parent
 
 ## Execution Flow
 
 ```
 1. Build Request
-   └── Upload source file to Skill-Runner
+   └── Upload source file to the selected Skill-Runner or ACP backend
        └── Invoke skill_id: "literature-analysis"
 
-2. Skill-Runner Processing
+2. Backend Processing
    └── Parse document content
-       └── Generate three outputs:
+       └── Generate four outputs:
            ├── digest.md          (Literature Digest)
            ├── references.json    (Reference List)
-           └── citation_analysis.json (Citation Analysis)
+           ├── citation_analysis.json (Citation Analysis)
+           └── literature_score.json (Literature Score)
 
 3. Return Results
    └── Download bundle (zip)
@@ -54,6 +56,12 @@ This workflow calls the `literature-analysis` skill on the Skill-Runner backend 
 ### Execution Mode
 
 Fully automatic, no user intervention required. Simply submit and wait for completion.
+
+### Skip and Retry Behavior
+
+- If all four valid artifacts exist, the workflow is skipped.
+- If digest, references, and citation analysis exist but the score is missing or invalid, only the score is regenerated. The first three notes remain unchanged, and Tag Regulator does not run.
+- If any of the first three artifacts is missing, the full analysis runs.
 
 ### Execution Configuration
 
@@ -71,13 +79,12 @@ Duration mainly depends on whether the reference format is standard — the more
 
 ## Outputs
 
-After execution completes, **3 Zotero Notes** are created under the parent item:
+After a complete execution, **4 Zotero Notes** are created or updated under the parent item:
 
 ### 1. Digest Note
 
 - Type: `data-zs-note-kind="digest"`
 - Content: HTML-rendered literature digest covering research background, methods, results, and conclusions
-- Update strategy: Each execution updates the note with the same name (overwrites if it already exists)
 
 ![Literature Analysis Digest Note](/img/docs/workflows/literature-analysis_digest.png)
 
@@ -89,7 +96,6 @@ The content displayed in the note is **rendered** from backend data. Directly mo
 
 - Type: `data-zs-note-kind="references"`
 - Content: References HTML table (#, Year, Title, Authors, Source, Locator)
-- Update strategy: Each execution updates the note with the same name
 
 ![Literature Analysis References Note](/img/docs/workflows/literature-analysis_references.png)
 
@@ -97,9 +103,14 @@ The content displayed in the note is **rendered** from backend data. Directly mo
 
 - Type: `data-zs-note-kind="citation-analysis"`
 - Content: Citation analysis report including citation context and citation intent classification
-- Update strategy: Each execution updates the note with the same name
 
 ![Literature Analysis Citation Analysis Note](/img/docs/workflows/literature-analysis_citation-analysis.png)
+
+### 4. Literature Score Note
+
+- Type: `data-zs-note-kind="literature-score"`
+- Content: Total score, five-star rating, confidence, confidence-adjusted score, and rubric dimensions; an optional radar chart is included when image capability is available
+- Update strategy: A complete run updates the note with the same name; score-only mode repairs this note without rewriting the first three
 
 ## Parameters
 
@@ -113,13 +124,12 @@ The content displayed in the note is **rendered** from backend data. Directly mo
 
 ## Model Recommendation
 
-🔴 Models with **strong text comprehension** are recommended. If the backend supports subagent delegation (e.g., Claude Code, Codex), digest, references, and citation analysis can be processed in parallel, significantly reducing total time.
+🔴 Models with **strong text comprehension** are recommended. If the backend supports subagent delegation (e.g., Claude Code, Codex), the analysis stages can be processed in parallel, significantly reducing total time.
 
 ## Dependencies
 
-- **Backend**: Skill-Runner service
-- **Backend Configuration**: Configure a Skill-Runner type backend in Backend Manager
-- **Skill**: The `literature-analysis` skill must be deployed on the Skill-Runner
+- **Backend**: Skill-Runner or ACP; select one in the workflow run settings
+- **Skill**: The `literature-analysis` skill must be available to the selected backend
 
 ## Related Workflows
 

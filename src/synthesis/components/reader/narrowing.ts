@@ -287,6 +287,9 @@ export type ReaderClaim = {
   text: string;
   strength: string;
   rationale: string;
+  scope?: string;
+  applicability?: string;
+  limitations?: string;
   sourceRefs: string[];
 };
 
@@ -365,6 +368,8 @@ export type ReaderTimelineEvent = {
   year: number;
   title: string;
   description: string;
+  phase?: string;
+  historicalRole?: string;
   tone: TopicTimelineTone;
   sourceRefs: string[];
 };
@@ -514,20 +519,52 @@ function narrowTaxonomy(
   };
 }
 
+function joinedText(row: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const raw = row[key];
+    if (Array.isArray(raw)) {
+      const parts = stringArray(raw);
+      if (parts.length) return parts.join(" · ");
+      continue;
+    }
+    const text = textValue(raw);
+    if (text) return text;
+  }
+  return "";
+}
+
 function narrowClaims(detail: Record<string, unknown>): ReaderClaim[] {
-  return recordArray(detail.claims).map((claim, index) => ({
-    id: firstText(claim, ["id"], `C${index + 1}`),
-    text: firstText(claim, ["text", "claim", "title", "id"]),
-    strength: firstText(claim, ["strength", "claim_strength", "support_level"]),
-    rationale: firstText(claim, [
-      "analysis",
-      "rationale",
-      "support",
-      "summary",
-      "explanation",
-    ]),
-    sourceRefs: stringArray(claim.source_paper_refs),
-  }));
+  return recordArray(detail.claims).map((claim, index) => {
+    const scope = firstText(claim, ["scope"]) || undefined;
+    const rawApplicability = firstText(claim, ["applicability"]) || undefined;
+    const applicability =
+      rawApplicability &&
+      scope &&
+      textDedupeKey(rawApplicability) === textDedupeKey(scope)
+        ? undefined
+        : rawApplicability;
+    return {
+      id: firstText(claim, ["id"], `C${index + 1}`),
+      text: firstText(claim, ["text", "claim", "title", "id"]),
+      strength: firstText(claim, [
+        "strength",
+        "confidence",
+        "claim_strength",
+        "support_level",
+      ]),
+      rationale: firstText(claim, [
+        "analysis",
+        "rationale",
+        "support",
+        "summary",
+        "explanation",
+      ]),
+      scope,
+      applicability,
+      limitations: joinedText(claim, ["limitations", "caveats"]) || undefined,
+      sourceRefs: stringArray(claim.source_paper_refs),
+    };
+  });
 }
 
 function narrowCompare(
@@ -732,6 +769,10 @@ function narrowTimeline(
           ]) ||
           firstText(event, ["event", "title", "label", "summary"]) ||
           `Event ${index + 1}`,
+        phase: firstText(event, ["phase", "stage"]) || undefined,
+        historicalRole:
+          firstText(event, ["historical_role", "historicalRole", "role"]) ||
+          undefined,
         tone: eventTimelineTone(event),
         sourceRefs: stringArray(event.source_paper_refs),
       }))

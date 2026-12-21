@@ -24,7 +24,7 @@ Agent 도구를 처음 사용하시고 어떤 것을 선택하거나 설치해�
 1. Ensure you have at least one ACP-compatible agent CLI tool installed on your machine
 2. Open **Tools → [Backend Manager](#doc/backends%2Fbackend-manager)**
 3. Switch to the **ACP** tab
-4. Select your agent tool from the **Add from Preset** dropdown, or click **Add ACP** to configure manually
+4. **프리셋에서 ACP 프로필 추가**를 눌러 에이전트를 선택하세요. ACP 프로필을 직접 설정할 수도 있습니다.
 5. Fill in the following fields:
    - **Display Name**: A friendly name (e.g., "My OpenCode")
    - **Command**: Command to start the ACP backend (presets auto-fill, but you can also modify manually)
@@ -49,7 +49,7 @@ Chat/Skills에서 모델 검색, 공급자 펼치기, 즐겨찾기 별표를 사
 
 ## 지원되는 Agent 프리셋
 
-이 플러그인은 여러 내장 프리셋을 제공합니다. **프리셋에서 추가**를 클릭하면 왼쪽에서 Agent를 선택하고 오른쪽에 시작 옵션과 읽기 전용 구성 미리보기가 표시됩니다.
+이 플러그인은 여러 내장 프리셋을 제공합니다. **프리셋에서 ACP 프로필 추가**를 클릭하면 왼쪽에서 Agent를 선택하고 오른쪽에 시작 옵션과 읽기 전용 구성 미리보기가 표시됩니다.
 
 **npx로 시작**을 활성화하면 명령이 `npx <package>` 형식으로 전환되고 Node.js 및 npm 설치가 필요하다는 안내가 표시됩니다. Codex, Claude Code, Factory Droid, Pi ACP, Amp ACP는 기본적으로 npx가 활성화되어 있으며, 다른 프리셋은 기본적으로 설치된 명령을 사용합니다. npx를 활성화하면 프로필 표시 이름에 `(npm)` 접미사가 추가됩니다.
 
@@ -90,11 +90,24 @@ Chat/Skills에서 모델 검색, 공급자 펼치기, 즐겨찾기 별표를 사
 | **Pi ACP** | `npx -y pi-acp@latest` | Pi ACP 어댑터; Pi 코딩 에이전트 CLI가 필요하며 `PI_CODING_AGENT_DIR`를 통한 구성 디렉토리 격리를 지원합니다 |
 | **Amp ACP** | `npx -y amp-acp@latest` | Amp ACP 어댑터; Amp CLI가 필요하며, 격리는 `AMP_ACP_STATE_DIR`를 통해 어댑터의 thread/session 상태만 이동합니다 |
 | **Oh My Pi** | `omp acp` | Oh My Pi ACP 모드; Bun이 필요하며 설치된 명령으로만 제공됩니다 |
+| **Antigravity CLI** | `agy acp` | CLI 1.5.0부터 내장 ACP 모드를 지원합니다. 먼저 CLI에서 로그인하세요. |
+| **IBM Bob** | `bob acp` / `npx -y --package @ibm/bob@latest bob acp` | Bob Shell을 설치하고 로그인하세요. |
+| **Devin** | `devin acp` | 운영체제에 맞는 Devin CLI를 설치하고 로그인하세요. |
+| **Autohand** | `autohand --acp` | Autohand Code의 기본 ACP 모드입니다. 운영체제에 맞는 실행 파일을 사용하세요. |
+| **CoStrict** | `cs acp` / `npx -y --package @costrict/cs@latest cs acp` | 일부 슬래시 명령은 ACP에서 사용할 수 없습니다. [ACP](https://docs.costrict.ai/en/cli/config/acp) · [Install](https://docs.costrict.ai/en/cli/guide/installation/) |
+| **Prime Agent** | `prime-agent --mode acp` | v0.10.5 릴리스 노트에 ACP 모드가 안내되어 있습니다. 데몬 시작 요건을 확인하세요. [CHANGELOG](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md) |
+| **SourceCraft Code Assistant** | `src code -- acp` | Zed 연동을 사용하려면 OpenCode가 설치되어 있어야 합니다. [Zed](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed) |
+| **TRAE CLI (China)** | `traecli acp serve` | 중국용 CLI입니다. TRAE CLI 2.0을 설치하고 로그인하세요. [ACP](https://docs.trae.cn/cli_agent-client-protocol) · [TRAE CLI 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2) |
+| **Command Code** | `npx -y --package command-code@latest cmdc acp` | Windows 셸과 이름이 겹치지 않도록 `cmdc` 별칭을 사용합니다. [ACP](https://commandcode.ai/docs/acp) · [Windows](https://commandcode.ai/docs/windows) |
 | **OpenCode ACP (Legacy)** | `opencode acp` (선택적 npx: `npx -y opencode-ai@1 acp`) | 레거시 OpenCode ACP 프리셋; v1 `{"permission":{"question":"deny"}}` 형식을 유지하고 `OPENCODE_CONFIG_DIR` 격리를 지원합니다 |
 
 OpenCode, Codex, Claude Code, Gemini CLI, Qwen Code 및 Hermes Agent만 테스트되었습니다. 다른 ACP 백엔드의 사용 가능성은 백엔드 구현에 따라 다르며, 이 플러그인은 보장하지 않습니다. 문제가 발생하면 명령 인수 및 환경 변수를 직접 조정해 볼 수 있으며, ACP 프로토콜과 각 백엔드의 공식 문서를 기준으로 합니다.
 
 프리셋 선택 후에도 모든 필드를 수동으로 수정할 수 있습니다. OpenCode 프리셋을 추가하면 새 프로필이 만들어지며 저장된 프로필은 바뀌지 않습니다.
+
+## 에이전트가 요청한 양식
+
+ACP Chat과 대화형 ACP Skills에서 **Review form**을 누르면 입력 패널이 열립니다. **Submit**은 검사를 통과한 현재 입력값을 보냅니다. **Decline**은 응답을 거절하고, **Cancel**이나 Esc는 요청을 취소합니다. 거절하거나 취소하면 입력값을 보내지 않습니다.
 
 ## Environment Variable Configuration Recommendations
 

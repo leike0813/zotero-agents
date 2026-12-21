@@ -24,7 +24,7 @@ Agentツールを初めて使用する方で、どれを選べばよいか、ど
 1. マシンにACP対応のエージェントCLIツールが少なくとも1つインストールされていることを確認
 2. **ツール → [バックエンドマネージャー](#doc/backends%2Fbackend-manager)**を開く
 3. **ACP**タブに切り替える
-4. **プリセットから追加**ドロップダウンからエージェントツールを選択、または**ACPを追加**をクリックして手動で設定
+4. **プリセットからACPプロファイルを追加** をクリックしてエージェントを選択します。手動で ACP プロファイルを設定することもできます。
 5. 以下のフィールドに入力：
    - **表示名**: わかりやすい名前（例：「My OpenCode」）
    - **コマンド**: ACPバックエンドを起動するコマンド（プリセットが自動入力するが、手動で修正も可能）
@@ -49,7 +49,7 @@ Chat/Skills 共通：モデルを検索し、提供元を展開し、星でお�
 
 ## サポートされているエージェントプリセット
 
-プラグインはいくつかの組み込みプリセットを提供する。**プリセットから追加**をクリックすると、左側で Agent を選択し、右側に起動オプションと読み取り専用設定プレビューが表示される。
+プラグインはいくつかの組み込みプリセットを提供する。**プリセットからACPプロファイルを追加**をクリックすると、左側で Agent を選択し、右側に起動オプションと読み取り専用設定プレビューが表示される。
 
 **npx で起動** を有効にすると、コマンドが `npx <package>` 形式に切り替わり、Node.js と npm のインストールが必要である旨のメッセージが表示される。Codex、Claude Code、Factory Droid、Pi ACP、Amp ACP はデフォルトで npx が有効になっている。その他のプリセットはデフォルトでインストール済みコマンドを使用する。npx を有効にすると、Profile 表示名に `(npm)` サフィックスが追加される。
 
@@ -90,11 +90,24 @@ Chat/Skills 共通：モデルを検索し、提供元を展開し、星でお�
 | **Pi ACP** | `npx -y pi-acp@latest` | Pi ACP adapter。Pi コーディングエージェント CLI が必要で、`PI_CODING_AGENT_DIR` による設定ディレクトリの隔離をサポート |
 | **Amp ACP** | `npx -y amp-acp@latest` | Amp ACP adapter。Amp CLI が必要で、隔離は `AMP_ACP_STATE_DIR` により adapter の thread/session 状態のみを移す |
 | **Oh My Pi** | `omp acp` | Oh My Pi ACP モード。Bun が必要で、インストール済みコマンドとしてのみ提供される |
+| **Antigravity CLI** | `agy acp` | CLI 1.5.0 以降のネイティブ ACP モードです。先に CLI でログインします。 |
+| **IBM Bob** | `bob acp` / `npx -y --package @ibm/bob@latest bob acp` | Bob Shell をインストールし、ログインします。 |
+| **Devin** | `devin acp` | 利用する OS 用の Devin CLI をインストールし、ログインします。 |
+| **Autohand** | `autohand --acp` | Autohand Code のネイティブ ACP モードです。対象 OS 用の実行ファイルを使います。 |
+| **CoStrict** | `cs acp` / `npx -y --package @costrict/cs@latest cs acp` | 一部のスラッシュコマンドは ACP 経由では利用できません。 [ACP](https://docs.costrict.ai/en/cli/config/acp) · [Install](https://docs.costrict.ai/en/cli/guide/installation/) |
+| **Prime Agent** | `prime-agent --mode acp` | v0.10.5 のリリースノートで ACP モードが案内されています。デーモンの起動要件を確認してください。 [CHANGELOG](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/CHANGELOG.md) |
+| **SourceCraft Code Assistant** | `src code -- acp` | Zed との連携には OpenCode のインストールが必要です。 [Zed](https://vibe.sourcecraft.dev/portal/docs/en/sourcecraft/operations/zed) |
+| **TRAE CLI (China)** | `traecli acp serve` | 中国向け CLI です。TRAE CLI 2.0 をインストールしてログインします。 [ACP](https://docs.trae.cn/cli_agent-client-protocol) · [TRAE CLI 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2) |
+| **Command Code** | `npx -y --package command-code@latest cmdc acp` | Windows シェルとの名前の競合を避けるため、別名 `cmdc` を使用します。 [ACP](https://commandcode.ai/docs/acp) · [Windows](https://commandcode.ai/docs/windows) |
 | **OpenCode ACP (Legacy)** | `opencode acp`（任意の npx：`npx -y opencode-ai@1 acp`） | 旧版 OpenCode ACP プリセット。v1 の `{"permission":{"question":"deny"}}` 形式を維持し、`OPENCODE_CONFIG_DIR` による隔離をサポート |
 
 OpenCode、Codex、Claude Code、Gemini CLI、Qwen Code、Hermes Agent のみがテスト済み。その他の ACP バックエンドの可用性は各バックエンドの実装に依存し、本プラグインでは保証しない。問題が発生した場合は、コマンド引数や環境変数を自行調整して試みること。ACP プロトコルおよび各バックエンドの公式ドキュメントを准拠とする。
 
 プリセット選択後も、任意のフィールドを手動で修正できる。OpenCode プリセットを追加すると新しいプロファイルが作成され、保存済みプロファイルは変更されない。
+
+## エージェントからのフォーム
+
+ACP Chat と対話型の ACP Skills では、**Review form** で入力パネルを開きます。**Submit** は検証に通った入力値を送信します。**Decline** は回答を拒否し、**Cancel** または Esc はリクエストを取り消します。拒否と取り消しでは入力値を送信しません。
 
 ## 環境変数の設定推奨
 

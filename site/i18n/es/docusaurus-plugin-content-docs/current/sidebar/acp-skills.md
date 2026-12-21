@@ -48,7 +48,9 @@ Cada entrada de tarea muestra información resumida (ID del skill, estado, hora)
 
 ### Archivado
 
-Las tareas completadas se pueden eliminar de la lista mediante el botón de archivar (archivar solo las oculta en la sesión actual y no afecta a los registros de ejecución).
+Las ejecuciones en estado terminal que finalizaron correctamente, fallaron o se cancelaron pueden ocultarse de la navegación de ACP Skills con el botón de archivar. El archivado se conserva entre sesiones y deja intactos el registro de ejecución y la transcripción.
+
+Antes de archivar, desconecta cualquier conversación que se haya abierto para la ejecución después del estado terminal. La acción de archivar no está disponible mientras haya un controlador, prompt, envío de respuesta u operación de conexión activos.
 
 ## Área de contenido principal
 
@@ -79,6 +81,14 @@ El componente de prompt muestra diferentes indicaciones interactivas según el e
 | `running` | Indicador de progreso |
 | `completed` | Confirmación de estado de finalización |
 | `error` | Información de error y sugerencias de resolución |
+
+### Formularios estructurados
+
+Cuando el agente solicita una entrada estructurada, el botón **Review form** abre el formulario en el drawer de interacción. El drawer muestra el título, el mensaje y los campos proporcionados por el agente. Los campos obligatorios se marcan con un asterisco.
+
+**Submit** valida los valores actuales antes de enviarlos. Los campos obligatorios, tipos de valor, opciones permitidas, rangos numéricos, límites de listas y la longitud o el formato del texto deben ser válidos; de lo contrario, el drawer muestra el error junto a cada campo afectado y mueve el foco al primer campo no válido. Los controles se desactivan mientras la respuesta está pendiente. Si el envío falla, el formulario sigue disponible para volver a intentarlo.
+
+**Decline** rechaza explícitamente la solicitud del formulario sin enviar valores de campo. **Cancel** retira la solicitud sin enviar valores. Hacer clic en el fondo del drawer o pulsar Escape también cancela la solicitud.
 
 ### Área de respuesta
 

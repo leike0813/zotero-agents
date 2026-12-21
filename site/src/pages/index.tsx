@@ -135,8 +135,8 @@ const L10N: Record<
           ],
         },
         {
-          title: "文献分析三件套",
-          description: "一次运行生成摘要、参考文献和引文分析，为后续图谱与主题综合打基础。",
+          title: "文献分析笔记",
+          description: "完整分析会生成四份笔记，分别记录摘要、参考文献、引文分析和论文评分。",
           badge: "Literature Analysis",
           images: [
             {
@@ -268,7 +268,7 @@ const L10N: Record<
         },
         {
           title: "Literature Analysis Notes",
-          description: "Generate digest, references, and citation analysis notes as the basis for graph and topic work.",
+          description: "A full analysis creates four notes covering the digest, references, citation analysis, and paper score.",
           badge: "Literature Analysis",
           images: [
             {
@@ -400,7 +400,7 @@ const L10N: Record<
         },
         {
           title: "Notes d'analyse de littérature",
-          description: "Générez des notes de résumé, de références et d'analyse de citations comme base pour le graphe et les sujets.",
+          description: "Une analyse complète produit quatre notes qui présentent le résumé, la bibliographie, l’analyse des citations et l’évaluation de l’article.",
           badge: "Analyse de littérature",
           images: [
             {
@@ -532,7 +532,7 @@ const L10N: Record<
         },
         {
           title: "文献分析ノート",
-          description: "グラフとトピック作業の基盤として、ダイジェスト、参考文献、引用分析ノートを生成します。",
+          description: "完全な分析では、要約、参考文献、引用分析、論文評価の 4 種類のノートを作成します。",
           badge: "文献分析",
           images: [
             {
@@ -600,7 +600,7 @@ const L10N: Record<
         { title: "Zitationsnetzwerk", description: "Referenznetzwerke verwalten und Bibliothekspaper, externe Referenzen und Graphstruktur inspizieren.", badge: "Zitationsgraph", images: [{ src: "/img/docs/synthesis/citation-graph.png", alt: "Synthesis Workbench Zitationsgraph-Ansicht" }] },
         { title: "Assistenten-Seitenleiste", description: "ACP Chat, ACP Skills und SkillRunner-Aufgaben in der Zotero-Seitenleiste verfügbar halten.", badge: "Assistent", images: [{ src: "/img/docs/sidebar/acp-chat.png", alt: "ACP Chat-Panel" }, { src: "/img/docs/sidebar/acp-skills.png", alt: "ACP Skills-Panel" }, { src: "/img/docs/sidebar/skillrunner-tab.png", alt: "SkillRunner-Panel" }] },
         { title: "Themensynthese-Übersicht", description: "Ein Forschungsthema in Zusammenfassungen, Kernaussagen, Vergleiche und Schreibmaterial organisieren.", badge: "Themensynthese", images: [{ src: "/img/docs/workflows/topic-synthesis_overview.png", alt: "Themensynthese Übersichtsseite" }] },
-        { title: "Literaturanalyse-Notizen", description: "Zusammenfassungs-, Referenz- und Zitationsanalyse-Notizen als Grundlage für Graphen- und Themenarbeit erstellen.", badge: "Literaturanalyse", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Literaturanalyse Zusammenfassungsnotiz" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Literaturanalyse Referenznotiz" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Literaturanalyse Zitationsanalysenotiz" }] },
+        { title: "Literaturanalyse-Notizen", description: "Eine vollständige Analyse erstellt vier Notizen zu Zusammenfassung, Literaturverzeichnis, Zitationsanalyse und Bewertung des Artikels.", badge: "Literaturanalyse", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Literaturanalyse Zusammenfassungsnotiz" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Literaturanalyse Referenznotiz" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Literaturanalyse Zitationsanalysenotiz" }] },
         { title: "Themenreferenzen", description: "Nachvollziehbare Referenzen zu einem Thema für Reviews, Vorschläge und Paper-Einleitungen sammeln.", badge: "Referenzen", images: [{ src: "/img/docs/workflows/topic-synthesis_references.png", alt: "Themensynthese Referenzseite" }] },
         { title: "Deep-Reading-Ergebnis", description: "Eine strukturierte Leseseite mit geführter Übersicht, Abschnittsnotizen, Konzepten und Kontext erstellen.", badge: "Deep Reading", images: [{ src: "/img/docs/workflows/literature-deep-reading_1.png", alt: "Literatur Deep Reading Übersichtsseite" }] },
       ],
@@ -630,7 +630,7 @@ const L10N: Record<
         { title: "Red de citas", description: "Gestione redes de referencias e inspeccione artículos de biblioteca, referencias externas y estructura del grafo.", badge: "Grafo de citas", images: [{ src: "/img/docs/synthesis/citation-graph.png", alt: "Vista del grafo de citas Synthesis Workbench" }] },
         { title: "Barra lateral de asistente", description: "Mantenga ACP Chat, ACP Skills y tareas SkillRunner disponibles en la barra lateral de Zotero.", badge: "Asistente", images: [{ src: "/img/docs/sidebar/acp-chat.png", alt: "Panel ACP Chat" }, { src: "/img/docs/sidebar/acp-skills.png", alt: "Panel ACP Skills" }, { src: "/img/docs/sidebar/skillrunner-tab.png", alt: "Panel SkillRunner" }] },
         { title: "Resumen de síntesis de tema", description: "Organice un tema de investigación en resúmenes, afirmaciones clave, comparaciones y material de escritura.", badge: "Síntesis de tema", images: [{ src: "/img/docs/workflows/topic-synthesis_overview.png", alt: "Página de resumen de síntesis de tema" }] },
-        { title: "Notas de análisis de literatura", description: "Genere notas de resumen, referencias y análisis de citas como base para el trabajo de grafos y temas.", badge: "Análisis de literatura", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Nota de resumen de análisis de literatura" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Nota de referencias de análisis de literatura" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Nota de análisis de citas" }] },
+        { title: "Notas de análisis de literatura", description: "Un análisis completo genera cuatro notas con el resumen, las referencias, el análisis de citas y la puntuación del artículo.", badge: "Análisis de literatura", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Nota de resumen de análisis de literatura" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Nota de referencias de análisis de literatura" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Nota de análisis de citas" }] },
         { title: "Referencias del tema", description: "Recoja referencias trazables sobre un tema para revisiones, propuestas e introducciones de artículos.", badge: "Referencias", images: [{ src: "/img/docs/workflows/topic-synthesis_references.png", alt: "Página de referencias de síntesis de tema" }] },
         { title: "Resultado de lectura profunda", description: "Genere una página de lectura estructurada con guía, notas de secciones, conceptos y contexto.", badge: "Lectura profunda", images: [{ src: "/img/docs/workflows/literature-deep-reading_1.png", alt: "Página de resumen de lectura profunda" }] },
       ],
@@ -660,7 +660,7 @@ const L10N: Record<
         { title: "Rete di citazioni", description: "Gestite le reti di riferimenti e ispezionate articoli di libreria, riferimenti esterni e struttura del grafo.", badge: "Grafo citazioni", images: [{ src: "/img/docs/synthesis/citation-graph.png", alt: "Vista grafo citazioni Synthesis Workbench" }] },
         { title: "Barra laterale assistente", description: "Mantenete ACP Chat, ACP Skills e attività SkillRunner disponibili nella barra laterale di Zotero.", badge: "Assistente", images: [{ src: "/img/docs/sidebar/acp-chat.png", alt: "Pannello ACP Chat" }, { src: "/img/docs/sidebar/acp-skills.png", alt: "Pannello ACP Skills" }, { src: "/img/docs/sidebar/skillrunner-tab.png", alt: "Pannello SkillRunner" }] },
         { title: "Panoramica sintesi tema", description: "Organizzate un tema di ricerca in riassunti, affermazioni chiave, confronti e materiale di scrittura.", badge: "Sintesi tema", images: [{ src: "/img/docs/workflows/topic-synthesis_overview.png", alt: "Pagina panoramica sintesi tema" }] },
-        { title: "Note di analisi letteratura", description: "Generare note di riassunto, riferimenti e analisi citazioni come base per il lavoro su grafi e temi.", badge: "Analisi letteratura", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Nota riassunto analisi letteratura" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Nota riferimenti analisi letteratura" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Nota analisi citazioni" }] },
+        { title: "Note di analisi letteratura", description: "L’analisi completa produce quattro note con il riassunto, la bibliografia, l’analisi delle citazioni e la valutazione dell’articolo.", badge: "Analisi letteratura", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Nota riassunto analisi letteratura" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Nota riferimenti analisi letteratura" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Nota analisi citazioni" }] },
         { title: "Riferimenti del tema", description: "Raccogliete riferimenti tracciabili su un tema per revisioni, proposte e introduzioni di articoli.", badge: "Riferimenti", images: [{ src: "/img/docs/workflows/topic-synthesis_references.png", alt: "Pagina riferimenti sintesi tema" }] },
         { title: "Risultato lettura approfondita", description: "Generate una pagina di lettura strutturata con panoramica guidata, note di sezioni, concetti e contesto.", badge: "Lettura approfondita", images: [{ src: "/img/docs/workflows/literature-deep-reading_1.png", alt: "Pagina panoramica lettura approfondita" }] },
       ],
@@ -690,7 +690,7 @@ const L10N: Record<
         { title: "인용 네트워크", description: "참조 네트워크를 관리하고 라이브러리 논문, 외부 참조, 그래프 구조를 조사합니다.", badge: "인용 그래프", images: [{ src: "/img/docs/synthesis/citation-graph.png", alt: "Synthesis Workbench 인용 그래프 뷰" }] },
         { title: "어시스턴트 사이드바", description: "Zotero 사이드바에서 ACP Chat, ACP Skills, SkillRunner 작업을 계속 사용할 수 있습니다.", badge: "어시스턴트", images: [{ src: "/img/docs/sidebar/acp-chat.png", alt: "ACP Chat 패널" }, { src: "/img/docs/sidebar/acp-skills.png", alt: "ACP Skills 패널" }, { src: "/img/docs/sidebar/skillrunner-tab.png", alt: "SkillRunner 패널" }] },
         { title: "토픽 통합 개요", description: "연구 토픽을 요약, 주요 주장, 비교, 집필 자료로 정리합니다.", badge: "토픽 통합", images: [{ src: "/img/docs/workflows/topic-synthesis_overview.png", alt: "토픽 통합 개요 페이지" }] },
-        { title: "문헌 분석 노트", description: "그래프와 토픽 작업의 기반이 될 요약, 참고문헌, 인용 분석 노트를 생성합니다.", badge: "문헌 분석", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "문헌 분석 요약 노트" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "문헌 분석 참고문헌 노트" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "문헌 분석 인용 분석 노트" }] },
+        { title: "문헌 분석 노트", description: "전체 분석을 실행하면 요약, 참고문헌, 인용 분석, 논문 평가 노트가 생성됩니다.", badge: "문헌 분석", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "문헌 분석 요약 노트" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "문헌 분석 참고문헌 노트" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "문헌 분석 인용 분석 노트" }] },
         { title: "토픽 참고문헌", description: "리뷰, 제안, 논문 서론을 위해 토픽 주변의 추적 가능한 참고문헌을 수집합니다.", badge: "참고문헌", images: [{ src: "/img/docs/workflows/topic-synthesis_references.png", alt: "토픽 통합 참고문헌 페이지" }] },
         { title: "심층 독서 결과물", description: "가이드 개요, 섹션 노트, 개념, 컨텍스트가 포함된 구조화된 독서 페이지를 생성합니다.", badge: "심층 독서", images: [{ src: "/img/docs/workflows/literature-deep-reading_1.png", alt: "문헌 심층 독서 개요 페이지" }] },
       ],
@@ -720,7 +720,7 @@ const L10N: Record<
         { title: "Сеть цитирований", description: "Управляйте сетями ссылок и исследуйте статьи библиотеки, внешние ссылки и структуру графа.", badge: "Граф цитирований", images: [{ src: "/img/docs/synthesis/citation-graph.png", alt: "Вид графа цитирований Synthesis Workbench" }] },
         { title: "Боковая панель ассистента", description: "Держите ACP Chat, ACP Skills и задачи SkillRunner доступными в боковой панели Zotero.", badge: "Ассистент", images: [{ src: "/img/docs/sidebar/acp-chat.png", alt: "Панель ACP Chat" }, { src: "/img/docs/sidebar/acp-skills.png", alt: "Панель ACP Skills" }, { src: "/img/docs/sidebar/skillrunner-tab.png", alt: "Панель SkillRunner" }] },
         { title: "Обзор синтеза темы", description: "Организуйте исследовательскую тему в резюме, ключевые утверждения, сравнения и материал для написания.", badge: "Синтез темы", images: [{ src: "/img/docs/workflows/topic-synthesis_overview.png", alt: "Страница обзора синтеза темы" }] },
-        { title: "Заметки анализа литературы", description: "Создавайте заметки резюме, ссылок и анализа цитирований как основу для работы с графами и темами.", badge: "Анализ литературы", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Заметка резюме анализа литературы" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Заметка ссылок анализа литературы" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Заметка анализа цитирований" }] },
+        { title: "Заметки анализа литературы", description: "Полный анализ создаёт четыре заметки с резюме, списком литературы, анализом цитирований и оценкой статьи.", badge: "Анализ литературы", images: [{ src: "/img/docs/workflows/literature-analysis_digest.png", alt: "Заметка резюме анализа литературы" }, { src: "/img/docs/workflows/literature-analysis_references.png", alt: "Заметка ссылок анализа литературы" }, { src: "/img/docs/workflows/literature-analysis_citation-analysis.png", alt: "Заметка анализа цитирований" }] },
         { title: "Ссылки темы", description: "Собирайте отслеживаемые ссылки по теме для обзоров, предложений и введений к статьям.", badge: "Ссылки", images: [{ src: "/img/docs/workflows/topic-synthesis_references.png", alt: "Страница ссылок синтеза темы" }] },
         { title: "Результат глубокого чтения", description: "Создавайте структурированную страницу чтения с направляющим обзором, заметками по разделам, концепциями и контекстом.", badge: "Глубокое чтение", images: [{ src: "/img/docs/workflows/literature-deep-reading_1.png", alt: "Страница обзора глубокого чтения" }] },
       ],

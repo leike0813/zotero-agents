@@ -1,6 +1,6 @@
 # Host Bridge 中文审阅镜像
 
-生成时间：2026-12-02T07:26:56.249Z
+生成时间：2026-12-13T09:48:04.236Z
 
 本目录按发布面所有权保存中文译文；继承内容只在其所有者目录出现一次。有效组成由下表的继承链和文件数表达。
 
@@ -168,7 +168,7 @@
 ## zotero-library-agent
 
 - [zotero-library-agent/skills/zotero-library-agent/references/research-task-model.md](zotero-library-agent/skills/zotero-library-agent/references/research-task-model.md): 研究任务模型：请求槽位、任务形态、handoff 记录与证据契约。
-- [zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md](zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md): 内置 workflow catalog 参考：逐项记录 workflow 的包、选择、选项与结果证据，并同步 import-literature-bundle 的目标库选项与文献评分 schema 枚举。
+- [zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md](zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md): 逐项列出内置工作流的选择条件、可用后端、参数和结果证据，标明支持内置 Pi 的工作流。
 - [zotero-library-agent/skills/zotero-library-agent/SKILL.md](zotero-library-agent/skills/zotero-library-agent/SKILL.md): zotero-library-agent Skill 主文档：将有界研究请求路由到最小任务 Skill，或在跨边界时编排多 Skill 序列。
 - [zotero-library-agent/skills/zotero-library-curation/references/playbook.md](zotero-library-agent/skills/zotero-library-curation/references/playbook.md): 库整理 Playbook：标签规范、去重、附件管理与变更回执。
 - [zotero-library-agent/skills/zotero-library-curation/SKILL.md](zotero-library-agent/skills/zotero-library-curation/SKILL.md): zotero-library-curation Skill：元数据、标签、附件与 note 的整理变更。

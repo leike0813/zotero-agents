@@ -12,11 +12,11 @@ import {
   rebuildSynthesisHostExportDeliveryResult,
   rebuildSynthesisHostRunWorkspaceMaterializationRequest,
 } from "../../packages/synthesis-contracts/src/index";
+import { collectRuntimeFileSourceBytes } from "../../src/modules/runtimeFileTransfer";
 import {
   resetHostBridgeFileRegistryForTests,
   resolveHostBridgeFileDownload,
 } from "../../src/modules/runtimeFileRegistry";
-import { readSizedRuntimeFile } from "../../src/modules/runtimeFileTransfer";
 import {
   createSynthesisHostExportDeliveryPort,
   createSynthesisHostRunWorkspaceMaterializationPort,
@@ -277,7 +277,7 @@ describe("Synthesis Host export delivery port", function () {
         result.delivery.bundle.fileId,
       );
       const zipText = Buffer.from(
-        await readSizedRuntimeFile(download.source),
+        await collectRuntimeFileSourceBytes(download.source),
       ).toString("utf8");
       assert.include(zipText, "runtime/payloads/topic-context.semantic.json");
       assert.include(zipText, '{"ok":true}');

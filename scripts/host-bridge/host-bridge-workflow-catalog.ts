@@ -9,6 +9,22 @@ import type {
   WorkflowPackageManifest,
 } from "../../src/workflows/types";
 
+export const WORKFLOW_CATALOG_SOURCES = [
+  "src/workflows/manifestContract.ts",
+  "src/config/defaults.ts",
+  "scripts/host-bridge/host-bridge-workflow-catalog.ts",
+];
+
+export function isWorkflowCatalogInput(path: string) {
+  return (
+    WORKFLOW_CATALOG_SOURCES.includes(path) ||
+    path === "workflows_builtin/manifest.json" ||
+    (path.startsWith("workflows_builtin/") &&
+      (path.endsWith("/workflow.json") ||
+        path.endsWith("/workflow-package.json")))
+  );
+}
+
 type BuiltinManifest = {
   version: number;
   files: string[];

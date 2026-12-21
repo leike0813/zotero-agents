@@ -12,22 +12,22 @@ Zotero → Impostazioni → Zotero Agents → Host Bridge → **Abilita Server M
 
 Un'unica casella di spunta attiva o disattiva il server. Abilitato per impostazione predefinita.
 
-### Impostazioni non configurabili
+### Impostazioni di rete e delle richieste
 
 | Impostazione | Valore | Motivo |
 |-------------|--------|--------|
-| Indirizzo di ascolto | `127.0.0.1` | Sicurezza: solo loopback |
-| Validazione dell'origine | Rigida | Solo `127.0.0.1`, `localhost`, `[::1]` |
+| Indirizzo di ascolto | Indirizzo Host Bridge | Loopback per impostazione predefinita; la modalità LAN espone l'indirizzo di bind di Host Bridge |
+| Validazione dell'origine | Rigida per impostazione predefinita | Senza modalità LAN vengono accettate solo origini loopback |
 | Limite dimensione richiesta | 1 MB | Protezione della memoria |
 | Protezione scrittura | Abilitata | Tutte le operazioni di scrittura richiedono approvazione |
 
 ## Sicurezza
 
-- **Autenticazione con Bearer Token**: condivide lo stesso token di sessione/master con Host Bridge
-- **Solo loopback**: nessun accesso remoto possibile
-- **Validazione dell'origine**: le richieste cross-origin vengono rifiutate (403)
+- **Autenticazione con Bearer Token**: accetta il token di sessione Host Bridge attivo o il token master
+- **Loopback per impostazione predefinita**: l'accesso remoto segue l'impostazione **Abilita accesso LAN** di Host Bridge
+- **Validazione dell'origine**: le origini non loopback vengono rifiutate con 403 nella modalità loopback predefinita
 - **Limite di 1 MB**: i corpi troppo grandi vengono rifiutati con 413
-- **Coda a thread singolo**: 1 in esecuzione + 8 in attesa, timeout di esecuzione di 45s, timeout di coda di 30s
+- **Ammissione simultanea**: vengono eseguiti fino a 9 gestori di strumenti contemporaneamente, con un timeout di esecuzione di 45 s; le chiamate oltre il limite vengono rifiutate immediatamente senza attendere in una coda
 - **Circuit breaker**: 3 fallimenti in 5 minuti → strumento in pausa per 60s
 
 ## Connessione dei client MCP
@@ -38,7 +38,7 @@ Un'unica casella di spunta attiva o disattiva il server. Abilitato per impostazi
 http://127.0.0.1:<porta>/mcp
 ```
 
-La porta viene assegnata automaticamente (intervallo 26370-26569). Controlla l'endpoint di Host Bridge nelle preferenze per la porta effettiva.
+Per impostazione predefinita, la porta viene assegnata casualmente nell'intervallo 26570–26769. La modalità LAN richiede una porta fissa. Se la porta fissa è abilitata, usa la porta configurata in Host Bridge. Controlla l'indirizzo e la porta effettivi nell'endpoint di Host Bridge in Preferenze.
 
 ### Esempio di configurazione per Claude Desktop
 
@@ -47,7 +47,7 @@ La porta viene assegnata automaticamente (intervallo 26370-26569). Controlla l'e
   "mcpServers": {
     "zotero-skills": {
       "type": "http",
-      "url": "http://127.0.0.1:26370/mcp",
+      "url": "http://127.0.0.1:26570/mcp",
       "headers": {
         "Authorization": "Bearer <your-token>"
       }
@@ -56,7 +56,7 @@ La porta viene assegnata automaticamente (intervallo 26370-26569). Controlla l'e
 }
 ```
 
-Ottieni il token da Preferenze → Host Bridge → **Copia Master Token**.
+Questo esempio usa 26570, il valore predefinito dell'impostazione della porta fissa. Abilita **Usa porta fissa** in Preferenze e sostituisci l'URL con l'endpoint effettivo mostrato lì. Ottieni un token persistente da Preferenze → Host Bridge → **Copia token master** oppure usa il token di sessione Host Bridge attivo.
 
 ### Dettagli del protocollo
 

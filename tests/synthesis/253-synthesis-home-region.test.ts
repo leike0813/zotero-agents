@@ -189,6 +189,24 @@ describe("synthesis workbench HomeRegion (src/synthesis/components)", function (
     assert.ok(root.querySelector(".sync-panel"), "sync panel rendered");
   });
 
+  it("navigates to owning tabs when KPI strip cells are clicked", async function () {
+    const { root, dispatched } = renderHome(
+      projectSynthesisWorkbenchHomeSelection(makeInput()),
+    );
+    const cells = root.querySelectorAll<HTMLButtonElement>(
+      ".insight-grid.syn-kpi-strip .insight-card.syn-kpi-cell",
+    );
+    assert.equal(cells.length, 4);
+    cells.forEach((cell) => cell.click());
+    await flush();
+    assert.deepEqual(dispatched, [
+      { action: "selectTab", payload: { tab: "registry" } },
+      { action: "selectTab", payload: { tab: "artifacts" } },
+      { action: "selectTab", payload: { tab: "graph" } },
+      { action: "selectTab", payload: { tab: "reviews" } },
+    ]);
+  });
+
   it("renders the empty state when there are no topics", function () {
     const { root } = renderHome(
       projectSynthesisWorkbenchHomeSelection(makeInput()),

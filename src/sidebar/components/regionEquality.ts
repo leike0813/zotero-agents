@@ -116,6 +116,9 @@ export function replyStructuralSignature(panel: ReplyPanelLike): unknown {
     clearOnSend: reply.clearOnSend !== false,
     showUsageGauge: reply.showUsageGauge === true,
     controls: Array.isArray(reply.controls) ? reply.controls : [],
+    // Entering/leaving the versioned multi-question interaction flow swaps
+    // the composer shell, so it belongs to the structural tier.
+    interactionFlow: asRecord(reply.interactionBatch) !== null,
   };
 }
 
@@ -135,6 +138,16 @@ export function replyRegionEqualityInput(panel: ReplyPanelLike): unknown {
         ? String(reply.value == null ? "" : reply.value)
         : null,
       usage: reply.showUsageGauge === true ? (panel?.usage ?? null) : null,
+      resources: Array.isArray(reply.resources) ? reply.resources : [],
+      resourceMenu: reply.resourceMenu ?? null,
+      errors: Array.isArray(reply.errors) ? reply.errors : [],
+      sendAdmissionRevision:
+        typeof reply.sendAdmissionRevision === "number"
+          ? reply.sendAdmissionRevision
+          : null,
+      // The batch content drives the one-question flow; every draft/revision
+      // update must re-render the Reply region (and only that region).
+      interactionBatch: reply.interactionBatch ?? null,
     },
   };
 }
@@ -164,8 +177,10 @@ export function permissionDrawerEqualityInput(panel: PanelLike): unknown {
 export function detailsDrawerEqualityInput(panel: PanelLike): unknown {
   const drawers = asRecord(panel?.drawers) || {};
   const actions = asRecord(panel?.actions) || {};
+  const transcriptLabels = panelTranscriptLabels(panel);
   return {
     title: safeText(drawers.detailsTitle),
+    subtitle: safeText(drawers.detailsSubtitle),
     details: Array.isArray(drawers.details) ? drawers.details : [],
     loading: drawers.detailsLoading === true,
     actions: Array.isArray(actions.details) ? actions.details : [],
@@ -174,6 +189,9 @@ export function detailsDrawerEqualityInput(panel: PanelLike): unknown {
       empty: labelOf(panel, "details.empty", "No details."),
       noEntries: labelOf(panel, "details.noEntries", "No entries."),
       title: labelOf(panel, "details.title", "Details"),
+      copy: safeText(transcriptLabels.copy) || "Copy",
+      copied: safeText(transcriptLabels.copied) || "Copied",
+      copyFailed: safeText(transcriptLabels.copyFailed) || "Copy failed",
     },
   };
 }

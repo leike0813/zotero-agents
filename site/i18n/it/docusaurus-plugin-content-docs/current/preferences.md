@@ -98,9 +98,26 @@ Gestisci tutti i profili backend:
 - Aggiungi/modifica/elimina backend
 - Ogni backend può essere configurato con: ID, URL Base, Bearer Token, Timeout
 
+## Vector Retrieval {#vector-retrieval}
+
+Questa sezione configura il servizio di embedding usato da **Ricerca vettoriale** in Synthesis. La scheda **Ricerca vettoriale** del Workbench e questa sezione delle Preferenze salvano le impostazioni tramite lo stesso percorso gestito dall'Host.
+
+1. In **Connessioni**, aggiungi una connessione o selezionane una esistente e assegnale un nome descrittivo. Attiva **Enable vector retrieval**.
+2. Scegli **Protocol**: compatibile OpenAI, Ollama, TEI, Cohere, Voyage o Gemini.
+3. Inserisci **Service URL** e l'ID esatto del **Model ID**. **Rileva modelli** può individuare i modelli pubblicizzati dal catalogo; il rilevamento è facoltativo e i relativi indizi sulle dimensioni non stabiliscono la dimensione effettiva dell'output.
+4. Scegli l'autenticazione: nessuna, **Token Bearer** oppure **Intestazione personalizzata** con il nome dell'header. La chiave API viene archiviata in forma crittografata.
+5. Espandi **Advanced options** quando serve. Imposta **Vector dimensions** solo per i servizi che richiedono una dimensione di output esplicita. Configura **Query prefix**, **Document prefix** e i parametri JSON `common` / `query` / `document` per i modelli che li richiedono.
+6. Espandi **Connessioni principale e di riserva** per scegliere una connessione principale e aggiungere quelle di riserva nell'ordine desiderato. Le connessioni di riserva vengono filtrate in base alla loro identità di codifica applicata prima del routing.
+7. Seleziona **Item metadata**, **Attachment full text**, **Analysis content** e **Include topic sections**. Deselezionando tutte e tre le fonti degli articoli e mantenendo Topic sections si crea un indice composto solo dagli argomenti.
+8. Usa **Save** per salvare offline. Non viene eseguita alcuna richiesta di rete e non parte alcun lavoro di indicizzazione. Usa **Salva e verifica** per salvare la bozza ed eseguire la sonda sintetica query/documento.
+
+Una sonda riuscita registra le dimensioni effettive e la configurazione di richiesta/codifica testata. Una sonda fallita lascia la configurazione salvata ma non verificata. Modificare endpoint o credenziali invalida il test precedente. Modificare prefissi o altre opzioni di codifica applicate cambia l'identità dell'indice e richiede una ricostruzione prima di poter usare la nuova codifica.
+
+I passaggi successivi si svolgono in **Synthesis Workbench → Ricerca vettoriale**. Espandi **Dettagli e manutenzione dell’indice** per **Crea indice**, **Aggiorna indice** o **Ricrea indice**, quindi usa **Ricerca semantica** oppure ispeziona **Contenuto dell’indice**. La sequenza completa di creazione, manutenzione e interrogazione è descritta in [Ricerca vettoriale](synthesis/index-and-citation#vector-search).
+
 ## Sincronizzazione WebDAV
 
-Soluzione di sincronizzazione multi-dispositivo per il Synthesis Workbench, in sostituzione della deprecata Sincronizzazione Git. Vedi [Sincronizzazione WebDAV](synthesis/webdav-sync) per i dettagli.
+Sincronizzazione durevole multi-dispositivo per il Synthesis Workbench. Vedi [Sincronizzazione WebDAV](synthesis/webdav-sync) per i dettagli.
 
 | Impostazione | Tipo | Predefinito | Descrizione |
 |---------|------|---------|-------------|
@@ -112,7 +129,7 @@ Soluzione di sincronizzazione multi-dispositivo per il Synthesis Workbench, in s
 | **Sincronizzazione Automatica** | booleano | `false` | Attiva automaticamente la sincronizzazione dopo ogni modifica |
 | **Riprova Automaticamente** | booleano | `false` | Riprova automaticamente in caso di fallimento |
 
-Pulsanti azione: Salva Impostazioni, Salva Credenziali, Test Connessione.
+Pulsanti azione: Salva Impostazioni, Salva Credenziali, Test Connessione. Le scelte disponibili in caso di conflitto dipendono dalla proprietà `allowedActions` corrente del server; consulta la procedura per i conflitti nella pagina [Sincronizzazione WebDAV](synthesis/webdav-sync#gestione-dei-conflitti).
 
 ![Pagina Impostazioni Sincronizzazione WebDAV](/img/docs/preferences_WebDAV-sync.png)
 
@@ -120,12 +137,12 @@ Pulsanti azione: Salva Impostazioni, Salva Credenziali, Test Connessione.
 
 Visualizza la directory radice di persistenza, l'utilizzo runtime e la diagnostica di integrità:
 
-- **Radice Persistenza**: `<Dati Zotero>/zotero-agents/data/`
-- **Archivio Canonico Synthesis**: SQLite locale + pacchetti persistenti
-- **Dimensioni Directory**: data/, cache/, logs/, tmp/, ecc.
-- **Pannello Diagnostica**: Rileva problemi del filesystem (ad esempio, file WAL non puliti)
+- **Radice Persistenza**: `<Zotero Data>/zotero-agents/`
+- **Alberi di stato e dati**: segnala lo stato della radice, di `data/`, `runtime/`, cache, log, archiviazione temporanea e problemi di integrità
+- **Dimensioni Directory**: mostra l'uso corrente della radice di persistenza e delle relative aree diagnostiche
+- **Pannello Diagnostica**: rileva problemi del filesystem e del database, ad esempio file WAL conservati o errori di integrità
 
-Nota: L'Archivio Canonico Synthesis e i database di stato sono solo diagnostici e non possono essere puliti qui.
+I database di stato, incluso `<Zotero Data>/zotero-agents/state/synthesis.db`, e gli alberi `current` degli argomenti applicati sono solo diagnostici in questo pannello e non possono essere puliti qui.
 
 ![Pagina Gestione Dati Runtime e Persistenza](/img/docs/preferences_storage-and-persistence.png)
 
@@ -151,6 +168,7 @@ Zotero → Impostazioni → Zotero Agents
 │   └── Gestione Token
 ├── Backend Locale SkillRunner
 ├── Gestione Backend
+├── Vector Retrieval
 ├── Sincronizzazione WebDAV
 ├── Dati Runtime
 └── Opzioni Generali

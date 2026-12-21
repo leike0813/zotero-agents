@@ -129,6 +129,9 @@ Workspace fields describe the display projection, not raw storage:
   is the continuity base for transcript delta application.
 - `regionRevision` orders publications for one owner and publication kind.
 - `deliverySequence` orders Shell delivery to one child document generation.
+  The coordinator assigns it when handing a publication to transport. A queued
+  transcript snapshot keeps its publication ID and region revision while it
+  waits for the preceding transcript's terminal acknowledgement.
 
 Snapshot and delta metadata use these meanings identically. Raw Chat
 `transcriptItemCount`, raw Skills `itemCount`, persistence revisions, and

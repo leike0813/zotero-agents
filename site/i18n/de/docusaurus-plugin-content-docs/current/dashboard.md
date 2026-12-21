@@ -66,6 +66,12 @@ Durchsuchen und Verwalten von Workflow-Produkten:
 
 ![Dashboard Produktspeicher](/img/docs/dashboard_products.png)
 
+### Migrations
+
+Beim ersten Start und nach einem Update des Plugins oder der Migrationsregeln prüft Zotero Agents die persönliche Bibliothek auf ältere Referenz- und Zitationsdaten. Dieser Suchlauf liest die Daten nur. Mit **Migration prüfen** öffnen Sie die Treffer. Mit **Später** bleiben sie im Dashboard unter **Migrations** erreichbar.
+
+Prüfen Sie im Assistenten die vorgeschlagene Behandlung je Problemgruppe. Eine Gruppenentscheidung gilt auf allen Seiten, auch für ausgefilterte Einträge. Im Detail eines Eintrags können Sie eine Ausnahme festlegen. Kontrollieren Sie die Auswahl in der Abschlussübersicht und nehmen Sie Einträge aus, die Sie später bearbeiten möchten. Erst mit der Bestätigung werden Änderungen geschrieben. Den Ausgang sehen Sie im Verlauf.
+
 ## Skill-Feedback
 
 Das Skill-Feedback-Panel zeigt die letzten Skill-Run-Feedbacks an:

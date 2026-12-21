@@ -129,6 +129,14 @@ El componente de prompt se muestra cuando se requiere la interacción del usuari
 - **Mensaje de conexión**: Cuando está desconectado, muestra una sugerencia de reconexión
 - **Mensaje de error**: Muestra información del error y acciones de recuperación
 
+### Formularios estructurados
+
+Cuando el agente solicita una entrada estructurada, el botón **Review form** abre el formulario en el drawer de interacción. El drawer muestra el título, el mensaje y los campos proporcionados por el agente. Los campos obligatorios se marcan con un asterisco.
+
+**Submit** valida los valores actuales antes de enviarlos. Los campos obligatorios, tipos de valor, opciones permitidas, rangos numéricos, límites de listas y la longitud o el formato del texto deben ser válidos; de lo contrario, el drawer muestra el error junto a cada campo afectado y mueve el foco al primer campo no válido. Los controles se desactivan mientras la respuesta está pendiente. Si el envío falla, el formulario sigue disponible para volver a intentarlo.
+
+**Decline** rechaza explícitamente la solicitud del formulario sin enviar valores de campo. **Cancel** retira la solicitud sin enviar valores. Hacer clic en el fondo del drawer o pulsar Escape también cancela la solicitud.
+
 ## Área de respuesta
 
 ### Entrada de texto

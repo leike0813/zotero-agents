@@ -129,6 +129,14 @@ Die Prompt-Komponente wird angezeigt, wenn Benutzerinteraktion erforderlich ist:
 - **Verbindungshinweis**: Bei getrennter Verbindung wird eine Empfehlung zur Wiederverbindung angezeigt
 - **Fehlerhinweis**: Zeigt Fehlerinformationen und Wiederherstellungsaktionen an
 
+### Strukturierte Formulare
+
+Wenn der Agent strukturierte Eingaben anfordert, öffnet die Schaltfläche **Review form** das Formular im Interaktions-Drawer. Der Drawer zeigt den vom Agenten vorgegebenen Titel, die Meldung und die Felder. Pflichtfelder sind mit einem Sternchen markiert.
+
+**Submit** prüft die aktuellen Werte vor dem Senden. Pflichtfelder, Werttypen, zulässige Optionen, numerische Bereiche, Listenlimits sowie Textlänge oder Textformat müssen gültig sein; andernfalls zeigt der Drawer den Fehler neben jedem betroffenen Feld an und setzt den Fokus auf das erste ungültige Feld. Während die Antwort aussteht, sind die Bedienelemente deaktiviert. Schlägt das Senden fehl, bleibt das Formular erhalten, damit die Antwort erneut versucht werden kann.
+
+**Decline** lehnt die Formularanfrage ausdrücklich ab, ohne Feldwerte zu senden. **Cancel** zieht die Anfrage zurück, ohne Werte zu senden. Ein Klick auf den Drawer-Hintergrund oder Escape bricht die Anfrage ebenfalls ab.
+
 ## Antwortbereich
 
 ### Texteingabe

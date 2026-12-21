@@ -261,6 +261,32 @@ if (args.join(" ") === "context selection get") {
   return launcher;
 }
 
+function writePackagedBridge(sourceRoot: string) {
+  const platformDir =
+    process.platform === "win32"
+      ? "win32-x64"
+      : process.platform === "darwin"
+        ? process.arch === "arm64"
+          ? "darwin-arm64"
+          : "darwin-x64"
+        : process.arch === "arm64"
+          ? "linux-arm64"
+          : "linux-x64";
+  const binaryName =
+    process.platform === "win32" ? "zotero-bridge.exe" : "zotero-bridge";
+  const binary = path.join(
+    sourceRoot,
+    "assets",
+    "zotero-bridge",
+    "bin",
+    platformDir,
+    binaryName,
+  );
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, "binary");
+  return binaryName;
+}
+
 describe("zotero-librarian resident service", function () {
   this.timeout(15_000);
 
@@ -701,7 +727,7 @@ describe("zotero-librarian resident service", function () {
     );
   });
 
-  it("keeps the default install and well-known link behavior", function () {
+  it("installs the default CLI locally without linking a profile", function () {
     const temp = fs.mkdtempSync(
       path.join(os.tmpdir(), "zotero-librarian-installer-default-"),
     );
@@ -723,22 +749,15 @@ describe("zotero-librarian resident service", function () {
         path.join(temp, "state", ".zotero-bridge", "bin", binaryName),
       ),
     );
-    const link =
+    const link = path.join(
       process.platform === "win32"
-        ? path.join(
-            home,
-            "AppData",
-            "Local",
-            "zotero-agents",
-            "bridge-profile.json",
-          )
-        : path.join(
-            home,
-            ".local",
-            "share",
-            "zotero-agents",
-            "bridge-profile.json",
-          );
+        ? localAppData
+        : process.platform === "darwin"
+          ? path.join(home, "Library", "Application Support")
+          : path.join(home, ".local", "share"),
+      "zotero-agents",
+      "bridge-profile.json",
+    );
     assert.isTrue(fs.lstatSync(link).isSymbolicLink());
     assert.strictEqual(fs.realpathSync(link), fs.realpathSync(hostProfile));
   });

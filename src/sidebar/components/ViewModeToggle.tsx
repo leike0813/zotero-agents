@@ -36,10 +36,11 @@ export const ViewModeToggle = memo(
           return (
             <button
               key={entry.mode}
-              class="asst-button-compact"
+              class="asst-button-compact asst-view-mode-button"
               type="button"
               data-assistant-view-mode={entry.mode}
               aria-label={label}
+              title={label || undefined}
               aria-pressed={pressed ? "true" : "false"}
               onClick={() => onSelect(entry.mode)}
             >

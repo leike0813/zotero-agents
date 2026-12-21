@@ -115,17 +115,39 @@ export const ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS: Record<
   ],
 };
 
+/**
+ * Payload keys a publication kind accepts on top of its required keys.
+ * Adapters that do not carry the optional field may omit it; the exact-key
+ * wire assertion admits the declared superset only. "composer.resources"
+ * carries Pi Conversation one-send composer resources.
+ */
+export const ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS: Record<
+  string,
+  readonly string[]
+> = {
+  "owner-control": ["elicitation"],
+  composer: [
+    "resources",
+    "errors",
+    "sendAdmissionRevision",
+    "interactionBatch",
+  ],
+  "owner-navigation": ["archivedEntries"],
+};
 export function assistantWorkspacePublicationPayloadKeys(
   kind: string,
   payload: unknown,
 ): readonly string[] {
   const keys = ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS[kind] || [];
-  return kind === "owner-control" &&
-    payload &&
-    typeof payload === "object" &&
-    Object.prototype.hasOwnProperty.call(payload, "elicitation")
-    ? [...keys, "elicitation"]
-    : keys;
+  const optional =
+    ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS[kind] || [];
+  const presentOptional =
+    payload && typeof payload === "object"
+      ? optional.filter((key) =>
+          Object.prototype.hasOwnProperty.call(payload, key),
+        )
+      : [];
+  return [...keys, ...presentOptional];
 }
 
 export const ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS: readonly string[] = [
@@ -176,19 +198,36 @@ export type AssistantWorkspaceMessageType =
 // ---------------------------------------------------------------------------
 
 /** Tabs hosted by the Assistant Workspace shell. */
-export type AssistantWorkspaceTab = "skillrunner" | "acp-chat" | "acp-skills";
+export type AssistantWorkspaceTab =
+  | "pi-conversations"
+  | "acp-chat"
+  | "pi-skill-runs"
+  | "acp-skills"
+  | "skillrunner";
 
 export type AssistantWorkspacePublicationSource =
+  | "pi-conversations"
   | "acp-chat"
+  | "pi-skill-runs"
   | "acp-skills"
   | "skillrunner";
 
 export type AssistantWorkspaceOwner =
   | {
+      source: "pi-conversations";
+      ownerKey: string;
+      conversationId: string;
+    }
+  | {
       source: "acp-chat";
       ownerKey: string;
       backendId: string;
       conversationId: string;
+    }
+  | {
+      source: "pi-skill-runs";
+      ownerKey: string;
+      requestId: string;
     }
   | {
       source: "acp-skills";
@@ -328,6 +367,7 @@ export const ASSISTANT_WORKSPACE_SHELL_ACTIONS = {
 
 /** Child -> host control-plane actions handled inline by the child dispatcher. */
 export const ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS = {
+  OPEN_CONVERSATION_MENU: "open-conversation-menu",
   READY: "ready",
   PUBLICATION_ACK: "publication-ack",
   PUBLICATION_RENDER_OBSERVATION: "publication-render-observation",

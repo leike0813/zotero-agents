@@ -56,6 +56,65 @@ function blockerCodes(report: Awaited<ReturnType<typeof analyzeReleaseGate>>) {
 }
 
 describe("release coordinator gate", function () {
+  it("blocks Pi releases without candidate acceptance evidence", async function () {
+    await withPackageVersion("0.9.0", async (packageJsonPath) => {
+      const report = await analyzeReleaseGate({
+        packageJsonPath,
+        targetVersion: "v0.10.0",
+        commandRunner: commandRunner(),
+        testNodeFullPassed: true,
+        lintCheckPassed: true,
+      });
+      assert.include(blockerCodes(report), "pi_acceptance_required");
+    });
+  });
+
+  it("parses the candidate acceptance input without accepting a pass flag", () => {
+    const args = parseReleaseGateCliArgs([
+      "--pi-acceptance",
+      "artifacts/acceptance.json",
+      "--pi-xpi",
+      ".scaffold/build/candidate.xpi",
+    ]);
+    assert.equal(args.piAcceptancePath, "artifacts/acceptance.json");
+    assert.equal(args.piXpiPath, ".scaffold/build/candidate.xpi");
+  });
+
+  it("rejects a reported pass without required items or matching artifact identity", async () => {
+    await withPackageVersion("0.9.0", async (packageJsonPath) => {
+      const root = path.dirname(packageJsonPath);
+      const piAcceptancePath = path.join(root, "summary.json");
+      const piXpiPath = path.join(root, "candidate.xpi");
+      await fs.writeFile(piXpiPath, "unverified artifact");
+      await fs.writeFile(
+        piAcceptancePath,
+        JSON.stringify({
+          schema: "zotero-agents.pi-runtime-acceptance.v1",
+          accepted: true,
+          candidate: {
+            sourceCommit: "a".repeat(40),
+            dirty: false,
+            xpiSha256: "b".repeat(64),
+            version: "0.10.0",
+            capacity: 12,
+          },
+          items: [],
+        }),
+      );
+      const report = await analyzeReleaseGate({
+        packageJsonPath,
+        targetVersion: "v0.10.0",
+        commandRunner: commandRunner(),
+        testNodeFullPassed: true,
+        lintCheckPassed: true,
+        piAcceptancePath,
+        piXpiPath,
+      });
+      assert.include(blockerCodes(report), "pi_acceptance_required");
+      assert.isFalse(report.pi_acceptance?.accepted);
+    });
+  });
+
   it("reports ready_to_release when release gates and remote state are clean", async function () {
     await withPackageVersion("0.5.4", async (packageJsonPath) => {
       const report = await analyzeReleaseGate({
@@ -71,6 +130,41 @@ describe("release coordinator gate", function () {
       assert.equal(report.next_action, "ready_to_release");
       assert.deepEqual(report.blockers, []);
       assert.include(report.suggested_commands, "npm run release -- v0.5.5");
+    });
+  });
+
+  it("allows the first tag for an already committed package version", async function () {
+    await withPackageVersion("0.5.5", async (packageJsonPath) => {
+      const report = await analyzeReleaseGate({
+        packageJsonPath,
+        targetVersion: "v0.5.5",
+        commandRunner: commandRunner(),
+        testNodeFullPassed: true,
+        lintCheckPassed: true,
+        contentPackageReleaseVerified: true,
+      });
+
+      assert.equal(report.next_action, "ready_to_release");
+      assert.include(
+        report.suggested_commands,
+        "git push origin refs/tags/v0.5.5",
+      );
+    });
+  });
+
+  it("blocks a target below the committed package version", async function () {
+    await withPackageVersion("0.5.6", async (packageJsonPath) => {
+      const report = await analyzeReleaseGate({
+        packageJsonPath,
+        targetVersion: "v0.5.5",
+        commandRunner: commandRunner(),
+        testNodeFullPassed: true,
+        lintCheckPassed: true,
+        contentPackageReleaseVerified: true,
+      });
+
+      assert.include(blockerCodes(report), "target_version_not_greater");
+      assert.equal(report.next_action, "resolve_blockers");
     });
   });
 
@@ -181,12 +275,16 @@ describe("release coordinator gate", function () {
     });
   });
 
-  it("routes the unified Host Bridge release workflow to its pipeline", async function () {
+  it("routes catalog contracts and the unified release workflow to the Host Bridge pipeline", async function () {
     await withPackageVersion("0.5.4", async (packageJsonPath) => {
       const report = await analyzeReleaseGate({
         packageJsonPath,
         targetVersion: "v0.5.5",
-        changedFiles: [".github/workflows/release-host-bridge.yml"],
+        changedFiles: [
+          ".github/workflows/release-host-bridge.yml",
+          "src/workflows/manifestContract.ts",
+          "workflows_builtin/example/task/workflow.json",
+        ],
         commandRunner: commandRunner(),
         testNodeFullPassed: true,
         lintCheckPassed: true,
@@ -194,7 +292,12 @@ describe("release coordinator gate", function () {
       });
 
       assert.equal(report.next_action, "run_host_bridge_pipeline");
-      assert.isTrue(report.host_bridge.required);
+      assert.includeMembers(report.host_bridge.matched_files, [
+        ".github/workflows/release-host-bridge.yml",
+        "src/workflows/manifestContract.ts",
+        "workflows_builtin/example/task/workflow.json",
+      ]);
+      assert.isTrue(report.content_package.candidate);
     });
   });
 
@@ -208,6 +311,7 @@ describe("release coordinator gate", function () {
           packageJsonPath,
           targetVersion: "v0.5.5",
           changedFiles: [changedFile],
+          hostBridgeDone: true,
           commandRunner: commandRunner(),
           testNodeFullPassed: true,
           lintCheckPassed: true,

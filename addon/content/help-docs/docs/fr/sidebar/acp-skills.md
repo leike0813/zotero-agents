@@ -48,7 +48,9 @@ Chaque entrée de tâche affiche des informations résumées (ID de compétence,
 
 ### Archivage
 
-Les tâches terminées peuvent être retirées de la liste via le bouton d'archivage (l'archivage les masque uniquement dans la session actuelle et n'affecte pas les enregistrements d'exécution).
+Les exécutions à l'état terminal qui ont réussi, échoué ou été annulées peuvent être masquées de la navigation ACP Skills à l'aide du bouton d'archivage. L'archivage est conservé d'une session à l'autre et laisse intactes la fiche d'exécution et le transcript.
+
+Avant d'archiver, déconnectez toute conversation ouverte pour cette exécution après son état terminal. L'action d'archivage est indisponible lorsqu'un contrôleur, un prompt, l'envoi d'une réponse ou une opération de connexion est en cours.
 
 ## Zone de Contenu Principal
 
@@ -79,6 +81,14 @@ Le composant de prompt affiche différentes invites interactives en fonction du 
 | `running` | Indicateur en cours |
 | `completed` | Confirmation du statut de fin |
 | `error` | Informations d'erreur et suggestions de dépannage |
+
+### Formulaires structurés
+
+Lorsqu'un agent demande une saisie structurée, le bouton **Review form** ouvre le formulaire dans le tiroir d'interaction. Le tiroir affiche le titre, le message et les champs fournis par l'agent. Les champs obligatoires sont signalés par un astérisque.
+
+**Submit** valide les valeurs actuelles avant de les envoyer. Les champs obligatoires, types de valeurs, options autorisées, plages numériques, limites de listes ainsi que la longueur ou le format du texte doivent tous être valides ; sinon, le tiroir affiche l'erreur à côté de chaque champ concerné et place le focus sur le premier champ invalide. Les contrôles sont désactivés tant que la réponse est en attente. Si l'envoi échoue, le formulaire reste disponible pour réessayer.
+
+**Decline** refuse explicitement la demande de formulaire sans envoyer de valeurs de champ. **Cancel** retire la demande sans envoyer de valeurs. Cliquer sur le fond du tiroir ou appuyer sur Échap annule aussi la demande.
 
 ### Zone de Réponse
 

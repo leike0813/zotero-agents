@@ -4,6 +4,7 @@ import { createPortal } from "preact/compat";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { safeText } from "./regionEquality";
+import { claimActivePopover, releaseActivePopover } from "./PopoverMenu";
 
 export type AcpModelPickerOption = {
   value: string;
@@ -119,8 +120,44 @@ export function AcpModelPicker(props: {
 
   useLayoutEffect(() => {
     if (!open) return;
+    const isNested = Boolean(
+      triggerRef.current?.closest?.(".assistant-popover-popup"),
+    );
+    const closeSelf = () => close(false);
+    if (!isNested) {
+      claimActivePopover(closeSelf);
+    }
     updatePlacement();
     searchRef.current?.focus();
+
+    let rafHandle: number | null = null;
+    let rafUsesTimeout = false;
+    const cancelScheduledPlacement = () => {
+      if (rafHandle === null) return;
+      if (rafUsesTimeout) {
+        clearTimeout(rafHandle);
+      } else if (typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafHandle);
+      }
+      rafHandle = null;
+    };
+    const schedulePlacement = () => {
+      if (rafHandle !== null) return;
+      if (typeof window.requestAnimationFrame === "function") {
+        rafUsesTimeout = false;
+        rafHandle = window.requestAnimationFrame(() => {
+          rafHandle = null;
+          updatePlacement();
+        });
+      } else {
+        rafUsesTimeout = true;
+        rafHandle = setTimeout(() => {
+          rafHandle = null;
+          updatePlacement();
+        }, 0) as unknown as number;
+      }
+    };
+
     const onPointerDown = (event: Event) => {
       const target = event.target as Node | null;
       if (
@@ -149,19 +186,23 @@ export function AcpModelPicker(props: {
     };
     const onScroll = (event: Event) => {
       if (popupRef.current?.contains(event.target as Node)) return;
-      updatePlacement();
+      schedulePlacement();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);
-    window.addEventListener("resize", updatePlacement);
+    window.addEventListener("resize", schedulePlacement);
     window.addEventListener("scroll", onScroll, true);
     return () => {
+      cancelScheduledPlacement();
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("focusin", onFocusIn, true);
-      window.removeEventListener("resize", updatePlacement);
+      window.removeEventListener("resize", schedulePlacement);
       window.removeEventListener("scroll", onScroll, true);
+      if (!isNested) {
+        releaseActivePopover(closeSelf);
+      }
     };
   }, [open]);
 
@@ -266,12 +307,21 @@ export function AcpModelPicker(props: {
         type="button"
         class="assistant-panel-select assistant-model-picker-trigger"
         aria-label={label}
+        title={
+          safeText(options.find((option) => option.value === value)?.label) ||
+          value ||
+          label
+        }
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open ? "true" : "false"}
         onClick={() => (open ? close(false) : openPicker())}
       >
-        <span>
+        <span
+          class="zs-icon zs-icon-sm zs-icon-hub assistant-composer-control-icon"
+          aria-hidden="true"
+        />
+        <span class="assistant-composer-control-value">
           {safeText(options.find((option) => option.value === value)?.label) ||
             value ||
             "-"}

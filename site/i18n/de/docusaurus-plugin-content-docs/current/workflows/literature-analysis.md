@@ -2,11 +2,11 @@
 
 ## Zweck
 
-Literatur-Zusammenfassungen, Referenzlisten und Zitationsanalyseberichte aus PDF- oder Markdown-Anhängen erstellen.
+Literaturzusammenfassungen, Referenzlisten, Zitationsanalyseberichte und Paper-Bewertungen aus PDF- oder Markdown-Anhängen erstellen.
 
 **Literature Analysis ist der Grundpfeiler des agentischen Literaturmanagements** — jeder importierte Artikel sollte durch diesen Workflow verarbeitet werden. Er schafft eine strukturierte Wissensgrundlage für jeden Artikel, und alle erweiterten Funktionen wie Zitationsgraphen und Topic Synthesis hängen von den Ausgaben dieses Workflows ab.
 
-Dieser Workflow ruft den Skill `literature-analysis` auf dem Skill-Runner-Backend auf, um eine strukturierte Analyse akademischer Artikel durchzuführen.
+Dieser Workflow führt den Skill `literature-analysis` über ein konfiguriertes Skill-Runner- oder ACP-Backend aus, um akademische Artikel strukturiert zu analysieren.
 
 :::tip Best Practices
 - **Zuerst Markdown extrahieren**: Vor dem Ausführen von Literature Analysis wird empfohlen, [MinerU](mineru) zu verwenden, um PDF zuerst in Markdown umzuwandeln. Das ursprüngliche Markdown verbessert das KI-Verständnis der Papierstruktur erheblich.
@@ -26,25 +26,27 @@ Dieser Workflow ruft den Skill `literature-analysis` auf dem Skill-Runner-Backen
 | Eingabeeinheit | Anhang |
 | Akzeptierte Typen | `text/markdown`, `text/x-markdown`, `text/plain`, `application/pdf` |
 | Pro übergeordnetem Eintrag | Höchstens 1 Anhang |
+| Quellenauswahl | Bei gemeinsamer Auswahl hat der übergeordnete Eintrag Vorrang vor den zusätzlich gewählten Anhängen. Markdown wird gegenüber PDF bevorzugt. Dateien werden nach dem frühesten `createdAt` und anschließend nach einem stabilen Dateinamen sortiert; Markdown, dessen Basename dem des frühesten PDF entspricht, wird vor anderem Markdown bevorzugt. Pro übergeordnetem Eintrag wird eine Quelle verarbeitet. |
 
 ### Auslösemethoden
 
-- Direkt einen PDF- oder Markdown-Anhang auswählen
-- Den übergeordneten Eintrag auswählen, und das Plugin erweitert automatisch seinen ersten qualifizierenden Anhang
+- Direkt einen PDF- oder Markdown-Anhang auswählen, wenn die genaue Quelle wichtig ist
+- Den übergeordneten Eintrag auswählen, um die oben beschriebene deterministische Quellenauswahl anzuwenden; pro übergeordnetem Eintrag wird eine Quelle verarbeitet
 
 ## Ausführungsablauf
 
 ```
 1. Anfrage erstellen
-   └── Quelldatei zu Skill-Runner hochladen
+   └── Quelldatei zum ausgewählten Skill-Runner- oder ACP-Backend hochladen
        └── skill_id: "literature-analysis" aufrufen
 
-2. Skill-Runner-Verarbeitung
+2. Backend-Verarbeitung
    └── Dokumentinhalt parsen
-       └── Drei Ausgaben erstellen:
+       └── Vier Ausgaben erstellen:
            ├── digest.md          (Literatur-Zusammenfassung)
            ├── references.json    (Referenzliste)
-           └── citation_analysis.json (Zitationsanalyse)
+           ├── citation_analysis.json (Zitationsanalyse)
+           └── literature_score.json (Paper-Bewertung)
 
 3. Ergebnisse zurückgeben
    └── Bundle (zip) herunterladen
@@ -54,6 +56,12 @@ Dieser Workflow ruft den Skill `literature-analysis` auf dem Skill-Runner-Backen
 ### Ausführungsmodus
 
 Vollautomatisch, keine Benutzereingriffe erforderlich. Einfach absenden und auf den Abschluss warten.
+
+### Überspringen und erneut ausführen
+
+- Wenn alle vier gültigen Artefakte vorliegen, wird der Workflow übersprungen.
+- Wenn Zusammenfassung, Referenzen und Zitationsanalyse vorliegen, die Bewertung aber fehlt oder ungültig ist, wird nur die Bewertung neu erzeugt. Die ersten drei Notizen bleiben unverändert und Tag Regulator läuft nicht.
+- Wenn eines der ersten drei Artefakte fehlt, läuft die vollständige Analyse.
 
 ### Ausführungskonfiguration
 
@@ -71,13 +79,12 @@ Die Dauer hängt hauptsächlich davon ab, ob das Referenzformat standardisiert i
 
 ## Ausgaben
 
-Nach Abschluss der Ausführung werden **3 Zotero-Notizen** unter dem übergeordneten Eintrag erstellt:
+Nach einem vollständigen Lauf werden **4 Zotero-Notizen** unter dem übergeordneten Eintrag erstellt oder aktualisiert:
 
 ### 1. Zusammenfassungs-Notiz
 
 - Typ: `data-zs-note-kind="digest"`
 - Inhalt: HTML-gerenderte Literatur-Zusammenfassung, die Forschungshintergrund, Methoden, Ergebnisse und Schlussfolgerungen abdeckt
-- Aktualisierungsstrategie: Jede Ausführung aktualisiert die Notiz mit demselben Namen (überschreibt, falls bereits vorhanden)
 
 ![Literature Analysis Zusammenfassungs-Notiz](/img/docs/workflows/literature-analysis_digest.png)
 
@@ -89,7 +96,6 @@ Der in der Notiz angezeigte Inhalt wird aus Backend-Daten **gerendert**. Das dir
 
 - Typ: `data-zs-note-kind="references"`
 - Inhalt: Referenzen-HTML-Tabelle (#, Jahr, Titel, Autoren, Quelle, Locator)
-- Aktualisierungsstrategie: Jede Ausführung aktualisiert die Notiz mit demselben Namen
 
 ![Literature Analysis Referenzen-Notiz](/img/docs/workflows/literature-analysis_references.png)
 
@@ -97,9 +103,14 @@ Der in der Notiz angezeigte Inhalt wird aus Backend-Daten **gerendert**. Das dir
 
 - Typ: `data-zs-note-kind="citation-analysis"`
 - Inhalt: Zitationsanalysebericht einschließlich Zitationskontext und Zitationsabsicht-Klassifikation
-- Aktualisierungsstrategie: Jede Ausführung aktualisiert die Notiz mit demselben Namen
 
 ![Literature Analysis Zitationsanalyse-Notiz](/img/docs/workflows/literature-analysis_citation-analysis.png)
+
+### 4. Paper-Bewertungs-Notiz
+
+- Typ: `data-zs-note-kind="literature-score"`
+- Inhalt: Gesamtpunktzahl, Fünf-Sterne-Bewertung, Konfidenz, konfidenzangepasste Punktzahl und Bewertungsdimensionen; bei verfügbarer Bildfunktion wird ein Radar-Diagramm eingebettet
+- Aktualisierungsstrategie: Ein vollständiger Lauf aktualisiert die Notiz mit demselben Namen; der Modus nur für die Bewertung repariert diese Notiz, ohne die ersten drei zu überschreiben
 
 ## Parameter
 
@@ -113,13 +124,12 @@ Verfügbare Werte für `language`: `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE`, 
 
 ## Modell-Empfehlung
 
-🔴 Modelle mit **starkem Textverständnis** werden empfohlen. Wenn das Backend Subagent-Delegation unterstützt (z. B. Claude Code, Codex), können Zusammenfassung, Referenzen und Zitationsanalyse parallel verarbeitet werden, was die Gesamtzeit erheblich verkürzt.
+🔴 Modelle mit **starkem Textverständnis** werden empfohlen. Wenn das Backend Subagent-Delegation unterstützt (z. B. Claude Code, Codex), können die Analysephasen parallel verarbeitet werden, was die Gesamtzeit erheblich verkürzt.
 
 ## Abhängigkeiten
 
-- **Backend**: Skill-Runner-Dienst
-- **Backend-Konfiguration**: Konfigurieren Sie einen Skill-Runner-Backend-Typ im Backend Manager
-- **Skill**: Der Skill `literature-analysis` muss auf dem Skill-Runner bereitgestellt sein
+- **Backend**: Skill-Runner oder ACP; im Workflow-Ausführungsdialog auswählen
+- **Skill**: Der Skill `literature-analysis` muss für das ausgewählte Backend verfügbar sein
 
 ## Verwandte Workflows
 

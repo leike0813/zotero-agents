@@ -12,22 +12,22 @@ Zotero → Einstellungen → Zotero Agents → Host Bridge → **MCP-Server akti
 
 Ein einzelnes Kontrollkästchen schaltet den Server ein/aus. Standardmäßig aktiviert.
 
-### Nicht konfigurierbare Standardwerte
+### Netzwerk- und Anfrageeinstellungen
 
 | Einstellung | Wert | Grund |
 |---------|-------|--------|
-| Abhöradresse | `127.0.0.1` | Sicherheit: Nur Loopback |
-| Origin-Validierung | Streng | Nur `127.0.0.1`, `localhost`, `[::1]` |
+| Abhöradresse | Host-Bridge-Adresse | Standardmäßig Loopback; der LAN-Modus stellt die Bind-Adresse der Host Bridge bereit |
+| Origin-Validierung | Standardmäßig streng | Ohne LAN-Modus werden nur Loopback-Ursprünge akzeptiert |
 | Anfragengrößenlimit | 1 MB | Speicherschutz |
 | Schreibschutz | Aktiviert | Alle Schreibvorgänge erfordern Genehmigung |
 
 ## Sicherheit
 
-- **Bearer-Token-Auth**: Teilt sich dasselbe Sitzungs-/Master-Token wie Host Bridge
-- **Nur Loopback**: Kein Remote-Zugriff möglich
-- **Origin-Validierung**: Cross-Origin-Anfragen werden abgelehnt (403)
+- **Bearer-Token-Auth**: Akzeptiert das aktive Sitzungstoken der Host Bridge oder das Master-Token
+- **Standardmäßig Loopback**: Der Remote-Zugriff folgt der Einstellung **LAN-Zugriff aktivieren** der Host Bridge
+- **Origin-Validierung**: Nicht-Loopback-Ursprünge werden im standardmäßigen Loopback-Modus mit 403 abgelehnt
 - **1-MB-Obergrenze**: Übergroße Bodies werden mit 413 abgelehnt
-- **Single-Threaded-Warteschlange**: 1 laufend + 8 ausstehend, 45s Laufzeitlimit, 30s Warteschlangentimeout
+- **Gleichzeitige Zulassung**: Bis zu 9 Tool-Handler werden gleichzeitig ausgeführt, mit einem Laufzeitlimit von 45 s; Aufrufe über diesem Limit werden sofort ohne Warteschlange abgelehnt
 - **Schutzschalter**: 3 Fehler in 5 Minuten → Tool für 60s pausiert
 
 ## MCP-Clients verbinden
@@ -38,7 +38,7 @@ Ein einzelnes Kontrollkästchen schaltet den Server ein/aus. Standardmäßig akt
 http://127.0.0.1:<port>/mcp
 ```
 
-Port wird automatisch zugewiesen (Bereich 26370-26569). Prüfen Sie den Host-Bridge-Endpunkt in den Einstellungen für den tatsächlichen Port.
+Standardmäßig wird der Port zufällig aus 26570–26769 zugewiesen. Der LAN-Modus erfordert einen festen Port. Wenn der feste Port aktiviert ist, verwendest du den in Host Bridge konfigurierten Port. Die tatsächliche Adresse und den Port findest du am Host-Bridge-Endpunkt in den Einstellungen.
 
 ### Claude-Desktop-Konfigurationsbeispiel
 
@@ -47,7 +47,7 @@ Port wird automatisch zugewiesen (Bereich 26370-26569). Prüfen Sie den Host-Bri
   "mcpServers": {
     "zotero-skills": {
       "type": "http",
-      "url": "http://127.0.0.1:26370/mcp",
+      "url": "http://127.0.0.1:26570/mcp",
       "headers": {
         "Authorization": "Bearer <ihr-token>"
       }
@@ -56,7 +56,7 @@ Port wird automatisch zugewiesen (Bereich 26370-26569). Prüfen Sie den Host-Bri
 }
 ```
 
-Rufen Sie das Token unter Einstellungen → Host Bridge → **Master-Token kopieren** ab.
+Dieses Beispiel verwendet 26570, den Standardwert der Einstellung für den festen Port. Aktiviere **Feste Portnummer verwenden** in den Einstellungen und ersetze die URL durch den dort angezeigten tatsächlichen Endpunkt. Ein dauerhaftes Token erhältst du unter Einstellungen → Host Bridge → **Master-Token kopieren**; alternativ kannst du das aktive Sitzungstoken der Host Bridge verwenden.
 
 ### Protokolldetails
 

@@ -449,8 +449,8 @@ fn bounded_citation_compute_text(
     )
 }
 
-fn citation_compute_node(record: &CitationNodeRecord) -> Map<String, Value> {
-    let mut node = Map::from_iter([
+fn citation_compute_node_identity(record: &CitationNodeRecord) -> Map<String, Value> {
+    Map::from_iter([
         (
             "nodeId".into(),
             Value::String(record.literature_item_id.clone()),
@@ -459,7 +459,11 @@ fn citation_compute_node(record: &CitationNodeRecord) -> Map<String, Value> {
             "kind".into(),
             Value::String(citation_node_kind(record).into()),
         ),
-    ]);
+    ])
+}
+
+fn citation_compute_node(record: &CitationNodeRecord) -> Map<String, Value> {
+    let mut node = citation_compute_node_identity(record);
     if let Some(title) = bounded_citation_compute_text(
         &record.title,
         CITATION_GRAPH_COMPUTE_TITLE_MAX_CHARS,
@@ -782,11 +786,33 @@ impl CitationGraphComputePort for NativeCitationGraphComputePort {
         };
         emit_debug(|| diagnostic("layout-worker-started", "started"));
         let started_at = Instant::now();
+        let fields =
+            &crate::runtime_worker::compute_schema()["$defs"]["LayoutRequestNode"]["properties"];
+        let text_limit = |field: &str| {
+            fields[field]["maxLength"]
+                .as_u64()
+                .expect("layout node text capacity") as usize
+        };
+        let title_limit = CITATION_GRAPH_COMPUTE_TITLE_MAX_CHARS.min(text_limit("title"));
+        let year_limit = text_limit("year");
         let worker_request = serde_json::json!({
             "graphHash":request.expected_graph_hash,
             "algorithm":request.preset,
             "nodes":nodes.iter().map(|node| {
-                let mut projected = citation_compute_node(node);
+                let mut projected = citation_compute_node_identity(node);
+                for (field, text, limit) in [
+                    ("title", node.title.as_str(), title_limit),
+                    ("year", node.year.as_str(), year_limit),
+                ] {
+                    let single_line = text.replace(char::is_control, " ");
+                    if let Some(text) = bounded_citation_compute_text(
+                        &single_line,
+                        limit,
+                        CITATION_GRAPH_COMPUTE_TEXT_MAX_UTF16,
+                    ) {
+                        projected.insert(field.into(), Value::String(text.trim_end().to_owned()));
+                    }
+                }
                 projected.insert(
                     "initialX".into(),
                     Value::from(citation_initial_coordinate(&node.literature_item_id,"x")?),

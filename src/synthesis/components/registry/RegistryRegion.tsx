@@ -21,6 +21,7 @@ import {
 } from "./RegistryTables";
 import {
   isRegistryOperationPending,
+  registryEnumLabel,
   registryFilterOptionLabel,
   registryLocalizedValue,
   registryToneFor,
@@ -97,6 +98,10 @@ function RegistrySidecarCommands(props: {
   );
 }
 
+const REGISTRY_SCOPE_OPTIONS: ReadonlyArray<
+  SynthesisRegistrySelection["filters"]["scope"]
+> = ["all", "library", "referenced"];
+
 function RegistryIndexFilters(props: {
   selection: SynthesisRegistrySelection;
   t: SynthesisRegistryText;
@@ -105,52 +110,35 @@ function RegistryIndexFilters(props: {
   const { selection, t, onAction } = props;
   const scope = selection.filters.scope || "library";
   return (
-    <div class="filters">
+    <div class="filters registry-filters">
       <RegistryFilterInput
         value={selection.filters.search}
         placeholder={t("synthesis-search")}
         debounceMs={300}
         onValue={(search) => onAction("setFilters", { registry: { search } })}
       />
-      <RegistrySelect
-        options={[
-          [
-            "library",
-            registryFilterOptionLabel(
-              t,
-              "synthesis-filter-scope",
-              "scope",
-              "library",
-            ),
-          ],
-          [
-            "referenced",
-            registryFilterOptionLabel(
-              t,
-              "synthesis-filter-scope",
-              "scope",
-              "referenced",
-            ),
-          ],
-          [
-            "all",
-            registryFilterOptionLabel(
-              t,
-              "synthesis-filter-scope",
-              "scope",
-              "all",
-            ),
-          ],
-        ]}
-        value={scope}
-        onChange={(value) =>
-          onAction("setFilters", {
-            registry: {
-              scope: value as SynthesisRegistrySelection["filters"]["scope"],
-            },
-          })
-        }
-      />
+      <div
+        class="syn-seg-control registry-scope-tabs"
+        role="tablist"
+        aria-label={t("synthesis-filter-scope")}
+      >
+        {REGISTRY_SCOPE_OPTIONS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            class={scope === option ? "active" : ""}
+            aria-selected={scope === option ? "true" : "false"}
+            onClick={() =>
+              onAction("setFilters", {
+                registry: { scope: option },
+              })
+            }
+          >
+            {registryEnumLabel(t, "scope", option)}
+          </button>
+        ))}
+      </div>
       {scope !== "referenced" ? (
         <RegistrySelect
           options={[
@@ -270,30 +258,34 @@ function RegistryIndexFilters(props: {
           }
         />
       )}
-      <RegistryCacheBadge selection={selection} t={t} />
-      <RegistrySidecarCommands
-        selection={selection}
-        t={t}
-        onAction={onAction}
-      />
-      <RegistryActionButton
-        t={t}
-        label={t("synthesis-canonical-revise-title")}
-        onClick={() =>
-          onAction("setFilters", {
-            registry: { activeIndexTool: "revise_canonicals" },
-          })
-        }
-      />
-      {selection.cacheStatus === "failed" ? (
+      <div class="registry-toolbar-actions">
+        <RegistryCacheBadge selection={selection} t={t} />
+        <RegistrySidecarCommands
+          selection={selection}
+          t={t}
+          onAction={onAction}
+        />
         <RegistryActionButton
           t={t}
-          label={t("synthesis-action-retry")}
+          label={t("synthesis-canonical-revise-title")}
           onClick={() =>
-            onAction("hostCommand", { command: "retryReferenceSidecarRefresh" })
+            onAction("setFilters", {
+              registry: { activeIndexTool: "revise_canonicals" },
+            })
           }
         />
-      ) : null}
+        {selection.cacheStatus === "failed" ? (
+          <RegistryActionButton
+            t={t}
+            label={t("synthesis-action-retry")}
+            onClick={() =>
+              onAction("hostCommand", {
+                command: "retryReferenceSidecarRefresh",
+              })
+            }
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -305,22 +297,30 @@ function RegistryCanonicalToolFilters(props: {
 }) {
   const { selection, t, onAction } = props;
   return (
-    <div class="filters">
-      <RegistryActionButton
-        t={t}
-        label={t("synthesis-action-back-to-index")}
+    <div class="filters registry-filters">
+      <button
+        type="button"
+        class="zs-back-link"
         onClick={() =>
           onAction("setFilters", {
             registry: { activeIndexTool: "none", selectedCanonicalRowId: "" },
           })
         }
-      />
-      <RegistryCacheBadge selection={selection} t={t} />
-      <RegistrySidecarCommands
-        selection={selection}
-        t={t}
-        onAction={onAction}
-      />
+      >
+        <span
+          class="zs-icon zs-icon-sm zs-icon-arrow-back"
+          aria-hidden="true"
+        />
+        <span>{t("synthesis-action-back-to-index")}</span>
+      </button>
+      <div class="registry-toolbar-actions">
+        <RegistryCacheBadge selection={selection} t={t} />
+        <RegistrySidecarCommands
+          selection={selection}
+          t={t}
+          onAction={onAction}
+        />
+      </div>
     </div>
   );
 }

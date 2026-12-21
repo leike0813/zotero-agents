@@ -51,7 +51,7 @@ export function ArtifactReaderPanel(props: {
 
   return (
     <div class="reader-panel immersive-reader">
-      <div class="reader-header">
+      <div class="reader-header zs-panel-header">
         <button
           type="button"
           class="zs-back-link"

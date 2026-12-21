@@ -14,7 +14,7 @@ Sie können die offiziellen Pakete auch jederzeit über **Zotero → Einstellung
 
 ### ACP-Backend (empfohlen)
 
-Dies ist die empfohlene Vorgehensweise — solange Sie ein ACP-kompatibles Agent-Tool auf Ihrem Rechner installiert haben, ist keine zusätzliche Konfiguration erforderlich.
+ACP eignet sich, wenn Sie bereits einen kompatiblen Agenten verwenden. Prüfen Sie vor dem Hinzufügen im Backend-Manager, welche Installation und Anmeldung das Preset voraussetzt.
 
 1. Öffnen Sie **Extras → [Backend Manager](#doc/backends%2Fbackend-manager)**
 2. Wechseln Sie zum Reiter **ACP**
@@ -39,8 +39,8 @@ Der MinerU-Workflow kann PDFs in Markdown umwandeln und ist damit der ideale Vor
 
 1. Besuchen Sie [mineru.net](https://mineru.net), um ein Konto zu registrieren, und fordern Sie ein API-Token unter **API → API Management** an
 2. Öffnen Sie **Extras → [Backend Manager](#doc/backends%2Fbackend-manager)**
-3. Wechseln Sie zum Reiter **Generic HTTP** und klicken Sie auf **Add Generic HTTP**
-4. Füllen Sie die Felder aus: Display Name `MinerU Official` · Base URL `https://mineru.net` · Authentication `bearer` · Auth Token: fügen Sie Ihr API-Token ein · Timeout `600000`
+3. Wechseln Sie zum Reiter **Generic HTTP**, klicken Sie auf **Generic HTTP Profil aus Voreinstellung hinzufügen** und wählen Sie `MinerU Official`
+4. Ersetzen Sie den Token-Platzhalter durch Ihr API-Token und behalten Sie Authentication `bearer` sowie Timeout `600000` bei
 5. Klicken Sie auf **Save** in der unteren rechten Ecke
 
 → Details siehe [MinerU-Benutzerhandbuch](#doc/workflows%2Fmineru)
@@ -65,21 +65,26 @@ Suchen Sie die neu generierte `.md`-Datei in der Zotero-Anhangliste und **doppel
 
 → Details siehe [Integrierter Markdown-Reader](#doc/markdown-reader)
 
+Prüfen Sie vor dem Start eines Workflows im Ausführungsdialog, ob Backend, Modell und Modus korrekt gewählt sind. Verarbeiten Sie beim ersten MinerU-Lauf zunächst ein Paper und öffnen Sie den erzeugten Markdown-Anhang zur Kontrolle, bevor Sie einen Stapel starten.
+
 ### Schritt 3: Literaturanalyse durchführen
 
-Klicken Sie mit der rechten Maustaste auf dieses Paper (oder direkt auf den `.md`-Anhang) und wählen Sie **Zotero Agents → Literature Analysis**. Der Agent generiert automatisch drei Artefakte; nach Abschluss erscheinen drei Notizanhänge unter dem Eintrag:
+Klicken Sie mit der rechten Maustaste auf dieses Paper (oder direkt auf den `.md`-Anhang) und wählen Sie **Zotero Agents → Literature Analysis**. Ein vollständiger Lauf erzeugt vier Artefakte und legt vier Notizen unter dem Eintrag an oder aktualisiert sie:
 
 | Notiz | Inhalt |
 |-------|--------|
 | **Digest** | Paper-Zusammenfassung — Forschungshintergrund, Methoden, Ergebnisse und Schlussfolgerungen |
 | **References** | Strukturierte Referenzen — eine tabellarische Zitationsliste |
 | **Citation Analysis** | Zitationsanalysebericht — Zitationskontext und Klassifizierung der Zitationsabsicht |
+| **Literature Score** | Paper-Bewertung — Gesamtpunktzahl, Konfidenz und Bewertungsdimensionen |
+
+Der Workflow überspringt einen Eintrag, wenn alle vier gültigen Ergebnisse vorliegen. Fehlt nur die Bewertung oder ist sie ungültig, wird ausschließlich die Bewertung neu erzeugt; die übrigen Notizen bleiben unverändert. Fehlt eines der ersten drei Ergebnisse, läuft die vollständige Analyse.
 
 → Details siehe [Literaturanalyse](#doc/workflows%2Fliterature-analysis)
 
 ### Schritt 4: Interaktiver Literatur-Explainer
 
-Wenn Sie Fragen zu diesem Paper haben, klicken Sie mit der rechten Maustaste und wählen Sie **Zotero Agents → Literature Explainer**. Die Seitenleiste öffnet automatisch das Chat-Panel, in dem Sie frei mit dem Agenten über den Inhalt des Papers kommunizieren können. Die Antworten des Agenten durchlaufen ein Verifizierungs-Gate, sodass Sie sich keine Sorgen über Erfindungen machen müssen. Nach dem Gespräch wird die Q&A-Aufzeichnung als Lernnotizen generiert.
+Wenn Sie Fragen zu diesem Paper haben, klicken Sie mit der rechten Maustaste und wählen Sie **Zotero Agents → Literature Explainer**. Die Seitenleiste öffnet das Chat-Panel, in dem Sie mit dem Agenten über den Inhalt des Papers sprechen können. Antworten werden anhand von Quellenbelegen geprüft; Zitate und Unsicherheitsmarkierungen lassen Sie die Grundlage prüfen und selbst entscheiden, worauf Sie sich stützen. Bitten Sie im Gespräch um eine Lernnotiz, wenn Sie die Ergebnisse festhalten möchten.
 
 → Details siehe [Literatur-Explainer](#doc/workflows%2Fliterature-explainer)
 
@@ -93,7 +98,7 @@ Wenn Sie ein wichtiges Paper gründlich und systematisch lesen möchten, klicken
 
 Sobald Ihre Bibliothek eine gewisse Größe erreicht hat und die relevanten Papers alle einer Literaturanalyse und Tag-Normalisierung unterzogen wurden, können Sie eine Themensynthese erstellen.
 
-Führen Sie **Create Topic Synthesis** über das Dashboard aus, geben Sie eine Beschreibung Ihrer Forschungsrichtung ein, und der Agent identifiziert automatisch relevante Papers in Ihrer Bibliothek und generiert einen äußerst strengen, präzisen und umfassenden Synthesebericht. Dieser Bericht basiert ausschließlich auf Ihren Bibliotheksinhalten und ist weitaus präziser und zuverlässiger als generische KI-Antworten.
+Starten Sie im Dashboard **Create Topic Synthesis** und formulieren Sie Ihre Forschungsfrage. Prüfen Sie anhand der Quellen im Bericht, welche Arbeiten die Aussagen stützen und wo Ihre Bibliothek Lücken aufweist.
 
 → Details siehe [Themensynthese](#doc/workflows%2Ftopic-synthesis)
 

@@ -1,5 +1,6 @@
 import { assert } from "chai";
 import { createZoteroHostAcquisition } from "../../src/modules/zoteroHost/zoteroHostAcquisition";
+import { createPiAcquisitionTools } from "../../src/modules/piAcquisitionTools";
 import { listNativeAcquisitionProfiles } from "../../src/modules/zoteroHost/zoteroHostAcquisitionNative";
 import {
   issueAcquisitionGrant,
@@ -19,6 +20,43 @@ function confirmedGrant(input: Parameters<typeof issueAcquisitionGrant>[0]) {
 }
 
 describe("Zotero native acquisition owner", function () {
+  it("exposes only live Pi task acquisition operations and rechecks a frozen tool", async function () {
+    const owner = { kind: "pi-skill-run" as const, ownerId: "pi-task" };
+    const scope = {
+      ...owner,
+      grantId: issueAcquisitionGrant({ ...owner, isLive: () => true }),
+    };
+    let calls = 0;
+    const api = {
+      profiles: async () => {
+        calls++;
+        return { profiles: [] };
+      },
+    } as ReturnType<typeof createZoteroHostAcquisition>;
+    try {
+      assert.isEmpty(createPiAcquisitionTools(api, undefined));
+      const tools = createPiAcquisitionTools(api, scope);
+      assert.notInclude(
+        tools.map((tool) => tool.name),
+        "zotero_acquisition_sign_out_profile",
+      );
+      const list = tools.find(
+        (tool) => tool.name === "zotero_acquisition_profiles",
+      )!;
+      const context = { signal: new AbortController().signal, onUpdate() {} };
+      assert.include(await list.execute({}, context), {
+        status: "completed",
+        effectCertainty: "confirmed_complete",
+      });
+      revokeAcquisitionGrant(scope.grantId);
+      assert.isEmpty(createPiAcquisitionTools(api, scope));
+      assert.equal((await list.execute({}, context)).status, "failed");
+      assert.equal(calls, 1);
+    } finally {
+      revokeAcquisitionGrant(scope.grantId);
+    }
+  });
+
   let cloneDescriptor: PropertyDescriptor | undefined;
   beforeEach(function () {
     cloneDescriptor = Object.getOwnPropertyDescriptor(

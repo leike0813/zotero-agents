@@ -83,7 +83,7 @@ Oben auf der ACP-Registerkarte befindet sich eine Schaltfläche **Aus Preset hin
 
 Der Vorschaubereich ist schreibgeschützt und enthält Profil-ID, Anzeigename, Befehl, Parameter, Umgebungsvariablen und Agent Family. Die hinzugefügte Konfigurationszeile kann weiterhin als normales ACP-Backend bearbeitet werden.
 
-Beispiele für die Standardbefehle der Presets; vollständiger Katalog der 28 Presets, Installationsanforderungen und Isolationsumfang siehe [ACP-Voreinstellungen](./acp.md).
+Beispiele für die Standardbefehle der Presets; vollständiger Preset-Katalog, Installationsanforderungen und Isolationsumfang siehe [ACP-Voreinstellungen](./acp.md).
 
 <!-- prettier-ignore -->
 | Voreinstellung | Standardbefehl | Beschreibung |

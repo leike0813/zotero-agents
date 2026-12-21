@@ -49,6 +49,8 @@ Workflows können über vier Backend-Typen ausgeführt werden:
 | **Generic HTTP** | `generic-http.request.v1` / `generic-http.steps.v1` | HTTP-API-Aufrufe |
 | **Pass-through** | `pass-through.run.v1` | Rein lokale Vorgänge, kein Remote-Backend erforderlich |
 
+Workflows mit einem Skill-Runner-Vertrag können ein Skill-Runner- oder ACP-Backend verwenden. Wählen Sie vor dem Absenden Backend, Modell und Modus in den Workflow-Ausführungseinstellungen.
+
 ## Offizielles Workflow-Paket
 
 Offizielle Workflows werden als **eigenständige Pakete** veröffentlicht und installiert, entkoppelt vom Plugin selbst. Installationsmethoden:
@@ -66,10 +68,10 @@ Das Plugin enthält eine Reihe offizieller Workflows, nach Funktion gruppiert:
 
 | Workflow | Zweck | Eingabe | Backend | Docs |
 |---------|------|------|------|------|
-| **Literature Analysis** ⭐ | Zusammenfassung, Referenzen und Zitationsanalyse aus PDF/MD erstellen. Kann in Tag-Regulierung kaskadieren | Anhang | Skill-Runner | [Details](#doc/workflows%2Fliterature-analysis) |
+| **Literature Analysis** ⭐ | Zusammenfassung, Referenzen, Zitationsanalyse und Paper-Bewertung aus PDF/MD erstellen. Kann in Tag-Regulierung kaskadieren | Anhang | Skill-Runner / ACP | [Details](#doc/workflows%2Fliterature-analysis) |
 | **Literature Metadata Curator** | Bibliografische Metadaten für einen Zotero-Eintrag abfragen, korrigieren und vervollständigen | Übergeordneter Eintrag | Skill-Runner | [Details](#doc/workflows%2Fliterature-metadata-curator) |
 | **Literature Translator** | Akademische Literatur mit Glossarverwaltung und Qualitätsprüfung übersetzen | Anhang | Skill-Runner | [Details](#doc/workflows%2Fliterature-translator) |
-| **Interactive Literature Explainer** | Multi-Turn-Dialog mit KI für tiefes Literaturverständnis, mit überprüften Antworten zur Vermeidung von Halluzinationen | Anhang | Skill-Runner | [Details](#doc/workflows%2Fliterature-explainer) |
+| **Interactive Literature Explainer** | Mehrstufige Literatur-Q&A mit nachprüfbaren Quellenbelegen, Zitaten und Unsicherheitsmarkierungen | Anhang | Skill-Runner / ACP | [Details](#doc/workflows%2Fliterature-explainer) |
 | **Deep Reading** | Strukturierte Deep-Reading-HTML-Ansicht mit Übersetzungsunterstützung erstellen | Anhang | ACP | [Details](#doc/workflows%2Fliterature-deep-reading) |
 | **Literature Search & Ingest** | Die KI akademische Literatur suchen und direkt in Zotero importieren lassen | Workflow | ACP | [Details](#doc/workflows%2Fliterature-search-ingest) |
 | **Collection Collector** | Vorhandene Literatur aus der Bibliothek für eine bestehende Collection nach angegebenem Umfang auswählen | Workflow | ACP | [Details](#doc/workflows%2Fcollection-collector) |

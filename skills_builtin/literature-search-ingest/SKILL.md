@@ -11,6 +11,8 @@ description: Search literature, curate metadata, and ingest papers with public o
 
 本 Skill 以 `interactive` 模式运行。使用合法公开来源进行发现和三路线 PDF 探测；主代理通过 `zotero-bridge` 查询 Zotero/Synthesis、执行批准的入库，并在任务具有 Host acquisition grant 时使用用户本机的机构访问权限补取 PDF。用户在 Zotero 窗口完成登录与验证码；凭证、会话、签名下载地址和正文留在本机。外部浏览器自动化、Zotero Connector、CDP、凭证导出、验证码绕过、Sci-Hub、LibGen 不属于本流程。
 
+在 Built-in Pi Skill Run 中，按当前工具目录的输入 schema 调用原生工具。用 `zotero_literature_ingest` 提交每篇获批论文。任务获准采集时，阶段 55 的各个 `acquisition <leaf>` 操作对应 `zotero_acquisition_<leaf>`。下载就绪后，将返回的 `fileId` 和同一条目的 `placement: {kind: "child", parentRef}` 交给 `zotero_attachment_import`，单独取得附件审批。分别保存这两个工具返回的含 `outcome`、`receipt` 和 `result` 的成功结果，供入库脚本校验操作和父条目。没有采集工具时按阶段 55 记录缺全文状态。
+
 ## 输入
 
 从运行器工作区的 `runtime/input.json` 读取输入，不从对话记忆重建参数。

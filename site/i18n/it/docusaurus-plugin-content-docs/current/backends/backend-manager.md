@@ -83,7 +83,7 @@ Nella parte superiore della scheda ACP c'è un pulsante **Aggiungi da preset**. 
 
 L'area di anteprima è in sola lettura e include ID profilo, nome visualizzato, comando, parametri, variabili d'ambiente e famiglia agent. La riga di configurazione aggiunta può comunque essere modificata come un normale backend ACP.
 
-Esempi di comandi predefiniti dei preset; vedi [Preset ACP](./acp.md) per il catalogo completo dei 28 preset, i requisiti di installazione e l'ambito di isolamento.
+Esempi di comandi predefiniti dei preset; vedi [Preset ACP](./acp.md) per il catalogo completo dei preset, i requisiti di installazione e l'ambito di isolamento.
 
 <!-- prettier-ignore -->
 | Preset | Comando predefinito | Descrizione |

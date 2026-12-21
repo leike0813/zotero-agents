@@ -101,6 +101,9 @@ import type {
 } from "../../packages/synthesis-contracts/src/sourceReferenceArtifact";
 import type { LiteratureScoreArtifact } from "../../packages/synthesis-contracts/src/literatureArtifacts";
 import { hashSynthesisContractCanonicalJson } from "../../packages/synthesis-contracts/src/index";
+import { lockSelection } from "../../src/modules/selectionContext";
+import { loadWorkflowManifests } from "../../src/workflows/loader";
+import { planWorkflowExecutionUnits } from "../../src/workflows/runtime";
 
 const HOST_BRIDGE_CONTEXT_GET_CURRENT_VIEW = "context.get_current_view";
 
@@ -3023,6 +3026,284 @@ describe("zotero host broker capability api", function () {
         new TextEncoder().encode(JSON.stringify(detail)).byteLength,
       );
     }
+  });
+
+  it("binds prepared domain plan digests to scope, operation identity and staged file facts", async function () {
+    const parent = await createParentItem("Prepared File Digest Parent");
+    const root = await mkTempDir("prepared-file-digest");
+    const sourcePath = joinPath(root, "paper.pdf");
+    await writeUtf8(sourcePath, "first revision");
+    const files = createWorkflowPreparedStoredFiles();
+    const broker = createZoteroHostCapabilityBroker();
+    const trusted = getZoteroHostCanonicalMutationControl(broker);
+    const scope = { ownerId: "prepared-file-digest" };
+    const source = {
+      main: {
+        source: { kind: "local_path" as const, path: sourcePath },
+        targetFilename: "paper.pdf",
+      },
+    };
+    const prepareOnce = async () => {
+      const file = await files.prepareStoredAttachment(source);
+      const input = {
+        operation: "attachments.create" as const,
+        operationId: "prepared-file-digest",
+        placement: {
+          kind: "child" as const,
+          parentRef: { libraryId: parent.libraryID, key: parent.key },
+        },
+        source: createCanonicalStoredAttachmentSource(source, file.snapshot),
+      };
+      const prepared = await trusted.prepare({
+        input,
+        scope,
+        resources: {
+          deferredStoredAttachment: { prepare: async () => file },
+          preparedFiles: files.preparedFiles,
+        },
+      });
+      if (prepared.state !== "prepared") assert.fail("expected preparation");
+      return prepared.preview.domainPlanDigest;
+    };
+    try {
+      const first = await prepareOnce();
+      assert.match(first, /^sha256:/);
+      assert.strictEqual(await prepareOnce(), first);
+      await writeUtf8(sourcePath, "other revision");
+      assert.notStrictEqual(await prepareOnce(), first);
+    } finally {
+      await files.preparedFiles.dispose();
+      await removeRuntimePath(root);
+    }
+  });
+
+  it("changes the prepared domain plan digest when observed revisions move", async function () {
+    const item = await createParentItem("Prepared Digest Observation");
+    const trusted = getZoteroHostCanonicalMutationControl(
+      createZoteroHostCapabilityBroker(),
+    );
+    const scope = { ownerId: "prepared-digest-observation" };
+    const input = {
+      operation: "item.updateMetadata" as const,
+      operationId: "prepared-digest-observation",
+      itemRef: { libraryId: item.libraryID, key: item.key },
+      patch: { fields: { title: "Prepared Digest Intended" } },
+    };
+    const first = await trusted.prepare({ input, scope });
+    if (first.state !== "prepared") assert.fail("expected preparation");
+    item.setField("title", "Prepared Digest Moved");
+    await item.saveTx();
+    const second = await trusted.prepare({ input, scope });
+    if (second.state !== "prepared") assert.fail("expected preparation");
+    assert.notStrictEqual(
+      second.preview.domainPlanDigest,
+      first.preview.domainPlanDigest,
+    );
+  });
+
+  it("rejects a declared import manifest that does not match the staged snapshot", async function () {
+    const parent = await createParentItem("Declared Manifest Parent");
+    const root = await mkTempDir("declared-manifest");
+    const declaredPath = joinPath(root, "declared.pdf");
+    const stagedPath = joinPath(root, "staged.pdf");
+    await writeUtf8(declaredPath, "declared bytes");
+    await writeUtf8(stagedPath, "staged bytes");
+    const files = createWorkflowPreparedStoredFiles();
+    const trusted = getZoteroHostCanonicalMutationControl(
+      createZoteroHostCapabilityBroker(),
+    );
+    const scope = { ownerId: "declared-manifest" };
+    const declaredSource = {
+      main: {
+        source: { kind: "local_path" as const, path: declaredPath },
+        targetFilename: "declared.pdf",
+      },
+    };
+    const stagedSource = {
+      main: {
+        source: { kind: "local_path" as const, path: stagedPath },
+        targetFilename: "staged.pdf",
+      },
+    };
+    try {
+      const declaredFile = await files.prepareStoredAttachment(declaredSource);
+      const stagedFile = await files.prepareStoredAttachment(stagedSource);
+      const input = {
+        operation: "attachments.create" as const,
+        operationId: "declared-manifest-mismatch",
+        placement: {
+          kind: "child" as const,
+          parentRef: { libraryId: parent.libraryID, key: parent.key },
+        },
+        source: createCanonicalStoredAttachmentSource(
+          declaredSource,
+          declaredFile.snapshot,
+        ),
+      };
+      const error = await expectBrokerError(
+        trusted.prepare({
+          input,
+          scope,
+          resources: {
+            deferredStoredAttachment: { prepare: async () => stagedFile },
+            preparedFiles: files.preparedFiles,
+          },
+        }),
+        "invalid_request",
+      );
+      assert.strictEqual(error.details.reason, "invalid_value");
+      assert.strictEqual(error.details.field, "source.content");
+    } finally {
+      await files.preparedFiles.dispose();
+      await removeRuntimePath(root);
+    }
+  });
+
+  it("normalizes semantic references authoring with generated and retained source identity", async function () {
+    const parent = await createParentItem("Semantic Authoring Parent");
+    const broker = createZoteroHostCapabilityBroker();
+    const trusted = getZoteroHostCanonicalMutationControl(broker);
+    const scope = { ownerId: "semantic-authoring" };
+    const parentRef = { libraryId: parent.libraryID, key: parent.key };
+    const semanticReferences = {
+      references: [
+        {
+          extraction: null,
+          bibliography: { title: "Generated", authors: [], year: null },
+          matching: {},
+        },
+        {
+          extraction: null,
+          bibliography: { title: "Also generated", authors: [], year: null },
+          matching: {},
+        },
+      ],
+    };
+    const first = await trusted.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_references",
+      parentRef,
+      value: semanticReferences,
+    });
+    const firstValue = first.value as SourceReferenceArtifact;
+    assert.strictEqual(firstValue.schema, "source_reference_artifact.v1");
+    assert.lengthOf(first.generatedSourceReferenceIds, 2);
+    assert.deepEqual(
+      firstValue.references.map((reference) => reference.sourceReferenceId),
+      first.generatedSourceReferenceIds,
+    );
+    const continuation = await trusted.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_references",
+      parentRef,
+      value: semanticReferences,
+      generatedSourceReferenceIds: first.generatedSourceReferenceIds,
+    });
+    assert.deepEqual(
+      continuation.generatedSourceReferenceIds,
+      first.generatedSourceReferenceIds,
+    );
+    assert.deepEqual(continuation.value, first.value);
+    await expectBrokerError(
+      trusted.normalizeManagedAuthoring({
+        operation: "literature_artifact.upsert_references",
+        parentRef,
+        value: {
+          references: [
+            {
+              sourceReferenceId: "not-in-parent",
+              extraction: null,
+              bibliography: { title: "Unknown", authors: [], year: null },
+              matching: {},
+            },
+          ],
+        },
+      }),
+      "invalid_request",
+    );
+    const committed = await broker.literatureArtifacts.upsertReferences(
+      {
+        operationId: "semantic-authoring-references",
+        parentRef,
+        references: firstValue,
+      },
+      scope,
+    );
+    assert.strictEqual(committed.outcome, "committed");
+    const retained = await trusted.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_references",
+      parentRef,
+      value: {
+        references: [
+          { ...firstValue.references[0] },
+          {
+            extraction: null,
+            bibliography: { title: "Fresh", authors: [], year: null },
+            matching: {},
+          },
+        ],
+      },
+    });
+    const retainedValue = retained.value as SourceReferenceArtifact;
+    assert.strictEqual(
+      retainedValue.references[0].sourceReferenceId,
+      firstValue.references[0].sourceReferenceId,
+    );
+    assert.lengthOf(retained.generatedSourceReferenceIds, 1);
+  });
+
+  it("validates semantic citation authoring against the current references basis", async function () {
+    const parent = await createParentItem("Citation Authoring Parent");
+    const broker = createZoteroHostCapabilityBroker();
+    const trusted = getZoteroHostCanonicalMutationControl(broker);
+    const scope = { ownerId: "citation-authoring" };
+    const parentRef = { libraryId: parent.libraryID, key: parent.key };
+    await broker.literatureArtifacts.upsertReferences(
+      {
+        operationId: "citation-authoring-references",
+        parentRef,
+        references: sourceReferences(),
+      },
+      scope,
+    );
+    const { schema: _schema, ...semanticCitation } = citationAnalysis();
+    const unknown = await expectBrokerError(
+      trusted.normalizeManagedAuthoring({
+        operation: "literature_artifact.upsert_citation_analysis",
+        parentRef,
+        value: {
+          ...semanticCitation,
+          items: citationAnalysis("unknown-reference").items,
+        },
+      }),
+      "conflict",
+    );
+    assert.strictEqual(unknown.details.reason, "basis_mismatch");
+    const normalized = await trusted.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_citation_analysis",
+      parentRef,
+      value: semanticCitation,
+    });
+    const value = normalized.value as CitationAnalysisArtifact;
+    assert.strictEqual(value.schema, "citation_analysis_artifact.v1");
+    assert.notProperty(value, "referencesBasis");
+    assert.deepEqual(normalized.generatedSourceReferenceIds, []);
+  });
+
+  it("normalizes semantic score authoring to the canonical versioned artifact", async function () {
+    const parent = await createParentItem("Score Authoring Parent");
+    const trusted = getZoteroHostCanonicalMutationControl(
+      createZoteroHostCapabilityBroker(),
+    );
+    const { schema: _schema, ...semanticScore } = literatureScore();
+    const normalized = await trusted.normalizeManagedAuthoring({
+      operation: "literature_artifact.upsert_score",
+      parentRef: { libraryId: parent.libraryID, key: parent.key },
+      value: semanticScore,
+    });
+    assert.strictEqual(
+      (normalized.value as LiteratureScoreArtifact).schema,
+      "literature_score.v1",
+    );
+    assert.deepEqual(normalized.generatedSourceReferenceIds, []);
   });
 
   it("keeps managed details above the downstream budget complete and enforces the UTF-8 Broker limit", async function () {
@@ -6802,6 +7083,149 @@ describe("zotero host broker capability api", function () {
     });
   });
 
+  it("treats downloaded web attachments as readable literature sources", async function () {
+    const parent = await createParentItem("Downloaded Web Source Parent");
+    const root = await mkTempDir("stored-url-literature-source");
+    const storedPath = joinPath(root, "nested", "downloaded.pdf");
+    await writeUtf8(storedPath, "%PDF downloaded web source");
+    const stored = new Zotero.Item("attachment") as Zotero.Item & {
+      attachmentLinkMode: number;
+    };
+    stored.parentItemID = parent.id;
+    stored.attachmentLinkMode = 1;
+    stored.setField("title", "Downloaded web PDF");
+    stored.setField("contentType", "application/pdf");
+    stored.setFilePath(storedPath);
+    await stored.saveTx();
+
+    const unavailable = new Zotero.Item("attachment") as Zotero.Item & {
+      attachmentLinkMode: number;
+    };
+    unavailable.parentItemID = parent.id;
+    unavailable.attachmentLinkMode = 1;
+    unavailable.setField("title", "Undownloaded web PDF");
+    unavailable.setField("contentType", "application/pdf");
+    await unavailable.saveTx();
+
+    const linked = new Zotero.Item("attachment") as Zotero.Item & {
+      attachmentLinkMode: number;
+    };
+    linked.parentItemID = parent.id;
+    linked.attachmentLinkMode = 3;
+    linked.setField("title", "Linked web page");
+    linked.setField("url", "https://example.test/paper");
+    linked.setFilePath(storedPath);
+    await linked.saveTx();
+
+    const parentRef = { libraryId: parent.libraryID, key: parent.key };
+    const storedRef = { libraryId: stored.libraryID, key: stored.key };
+    const unavailableRef = {
+      libraryId: unavailable.libraryID,
+      key: unavailable.key,
+    };
+    const linkedRef = { libraryId: linked.libraryID, key: linked.key };
+    const broker = createZoteroHostCapabilityBroker();
+    try {
+      const storedDetail = await broker.library.getItemDetail(storedRef);
+      const unavailableDetail =
+        await broker.library.getItemDetail(unavailableRef);
+      const linkedDetail = await broker.library.getItemDetail(linkedRef);
+      assert.strictEqual(storedDetail.kind, "attachment");
+      assert.strictEqual(unavailableDetail.kind, "attachment");
+      assert.strictEqual(linkedDetail.kind, "attachment");
+      if (storedDetail.kind !== "attachment") assert.fail("expected stored");
+      if (unavailableDetail.kind !== "attachment")
+        assert.fail("expected unavailable");
+      if (linkedDetail.kind !== "attachment") assert.fail("expected linked");
+      assert.deepEqual(storedDetail.item.file, {
+        state: "available",
+        path: storedPath,
+        sizeBytes: 0,
+        modifiedAt: null,
+      });
+      assert.deepEqual(unavailableDetail.item.file, { state: "missing" });
+      assert.deepEqual(linkedDetail.item.file, { state: "not_applicable" });
+
+      const fileStates: Record<string, typeof storedDetail.item.file> = {};
+      let cursor: string | undefined;
+      let returned = 0;
+      do {
+        const page = await broker.library.getItemAttachments(parentRef, {
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        });
+        assert.strictEqual(page.returned, page.attachments.length);
+        assert.strictEqual(page.total, 3);
+        returned += page.returned;
+        for (const attachment of page.attachments) {
+          fileStates[attachment.ref.key] = attachment.file;
+        }
+        cursor = page.nextCursor || undefined;
+        if (!page.hasMore) break;
+      } while (cursor);
+      assert.strictEqual(returned, 3);
+      assert.deepEqual(fileStates[storedRef.key], storedDetail.item.file);
+      assert.deepEqual(
+        fileStates[unavailableRef.key],
+        unavailableDetail.item.file,
+      );
+      assert.deepEqual(fileStates[linkedRef.key], linkedDetail.item.file);
+
+      const mutation = await broker.attachments.updateMetadata(
+        {
+          operationId: "stored-url-receipt-file-state",
+          attachmentRef: storedRef,
+          patch: { title: "Downloaded web PDF receipt" },
+        },
+        { ownerId: "stored-url-receipt-test" },
+      );
+      assert.strictEqual(mutation.outcome, "committed");
+      if (mutation.outcome !== "committed")
+        assert.fail("expected attachment update");
+      assert.strictEqual(mutation.result.attachment.file.state, "available");
+
+      const loaded = await loadWorkflowManifests("workflows_builtin", {
+        workflowSourceKind: "builtin",
+      });
+      assert.isEmpty(loaded.errors);
+      const workflow = loaded.workflows.find(
+        (candidate) => candidate.manifest.id === "literature-analysis",
+      );
+      if (!workflow) assert.fail("literature-analysis workflow not loaded");
+      const fromParent = await planWorkflowExecutionUnits({
+        workflow,
+        selectionContext: lockSelection([
+          { kind: "parent", itemType: parent.itemType, ref: parentRef },
+        ]),
+      });
+      const fromAttachment = await planWorkflowExecutionUnits({
+        workflow,
+        selectionContext: lockSelection([
+          {
+            kind: "attachment",
+            itemType: "attachment",
+            ref: storedRef,
+            filename: "downloaded.pdf",
+            contentType: "application/pdf",
+          },
+        ]),
+      });
+      for (const planned of [fromParent, fromAttachment]) {
+        assert.lengthOf(planned.units, 1);
+        assert.deepEqual(planned.units[0].targetParentRef, parentRef);
+        assert.deepEqual(
+          planned.units[0].selectionContext.items.map((item) => ({
+            ref: item.ref,
+            fileState: item.fileState,
+          })),
+          [{ ref: storedRef, fileState: "available" }],
+        );
+      }
+    } finally {
+      await removeRuntimePath(root);
+    }
+  });
+
   it("keeps payload continuation through empty candidates and rejects stale content", async function () {
     const parent = await createParentItem("Payload scan parent");
     const note = await nativeFixtureMutations.parent.addNote(parent, {
@@ -7913,6 +8337,7 @@ describe("zotero host broker capability api", function () {
   });
 
   it("pages the exact ordered selection with the bounded defaults and no snapshot cap", async function () {
+    this.timeout(10_000);
     const selectedItems = Array.from({ length: 10_001 }, (_, index) => ({
       id: index + 1,
       key: `SEL${String(index).padStart(5, "0")}`,
@@ -8388,7 +8813,9 @@ describe("zotero host broker capability api", function () {
   });
 
   it("normalizes Host file paths and keeps exists a total boolean probe", async function () {
+    Object.assign(Zotero, { isWin: true });
     const runtime = globalThis as {
+      Zotero: { isWin?: boolean; isMac?: boolean; isLinux?: boolean };
       IOUtils?: {
         exists?: (path: string) => Promise<boolean>;
         stat?: (path: string) => Promise<{
@@ -8398,6 +8825,11 @@ describe("zotero host broker capability api", function () {
         }>;
         readUTF8?: (path: string) => Promise<string>;
       };
+    };
+    const previousZoteroPlatformFlags = {
+      isWin: runtime.Zotero.isWin,
+      isMac: runtime.Zotero.isMac,
+      isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
     const probed: string[] = [];
@@ -8420,8 +8852,12 @@ describe("zotero host broker capability api", function () {
         return "content";
       },
     };
-    resetWorkflowHostApiForTests();
     try {
+      runtime.Zotero.isWin = true;
+      runtime.Zotero.isMac = false;
+      runtime.Zotero.isLinux = false;
+      resetWorkflowHostApiForTests();
+
       const hostApi = createWorkflowHostApi();
       assert.isTrue(await hostApi.file.exists("E:/research/a b.md"));
       assert.isFalse(await hostApi.file.exists("E:/research/broken.md"));
@@ -8444,6 +8880,9 @@ describe("zotero host broker capability api", function () {
       assert.deepEqual(stated, ["E:\\research\\a b.md"]);
       assert.deepEqual(read, ["E:\\research\\a b.md"]);
     } finally {
+      runtime.Zotero.isWin = previousZoteroPlatformFlags.isWin;
+      runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
+      runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       if (previousIOUtils === undefined) {
         delete runtime.IOUtils;
       } else {

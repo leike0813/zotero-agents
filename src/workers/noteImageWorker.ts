@@ -120,13 +120,12 @@ worker.onmessage = async ({ data }) => {
       return;
     } else {
       const { bytes, mimeType } = data;
-      bitmap = await worker.createImageBitmap(
-        new Blob([bytes], { type: mimeType }),
-      );
+      const source = new Blob([bytes], { type: mimeType });
+      bitmap = await worker.createImageBitmap(source);
       width = bitmap.width;
       height = bitmap.height;
       if (options.preserveSourceBytes) {
-        output = new Blob([bytes], { type: mimeType });
+        output = source;
       } else {
         const scale = Math.min(
           1,

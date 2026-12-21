@@ -833,7 +833,8 @@ pub fn prepare_production_schema(database_path: &Path, backup_root: &Path) -> Re
 pub use legacy_ts_migration::LegacyProductionTopicInventory;
 #[cfg(any(test, feature = "test-support"))]
 pub use legacy_ts_migration::{
-    create_legacy_test_database, insert_legacy_test_topic_graph_rows, read_test_topic_graph_rows,
+    create_legacy_test_database, insert_legacy_test_topic_graph_rows,
+    insert_legacy_test_topic_interest, read_test_topic_graph_rows,
 };
 
 pub fn legacy_production_topic_inventory(

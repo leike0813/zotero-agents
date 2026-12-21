@@ -129,6 +129,14 @@ The prompt component is displayed when user interaction is required:
 - **Connection Prompt**: When disconnected, shows a reconnection suggestion
 - **Error Prompt**: Shows error information and recovery actions
 
+### Structured Forms
+
+When the agent asks for structured input, a **Review form** button opens the form in the interaction drawer. The drawer shows the agent's title, message, and fields. Required fields are marked with an asterisk.
+
+**Submit** validates the current values before sending them. Required fields, value types, permitted choices, numeric ranges, list limits, and text length or format must all be valid; otherwise the drawer shows the error beside each affected field and moves focus to the first invalid field. The controls are disabled while the response is pending. A send failure leaves the form available so the response can be tried again.
+
+**Decline** explicitly refuses the form request without sending field values. **Cancel** withdraws the request without sending values. Clicking the drawer backdrop or pressing Escape also cancels the request.
+
 ## Reply Area
 
 ### Text Input

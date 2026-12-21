@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isHostBridgeCliBuildInputPath } from "./host-bridge-cli-release-governance.mjs";
+import { isWorkflowCatalogInput } from "./host-bridge-workflow-catalog";
 import {
   hostBridgeSkillGeneratedRoot,
   loadHostBridgeSurfaceDefinitions,
@@ -24,6 +26,7 @@ export type HostBridgeReleaseChangePlan = {
     libraryAgent: boolean;
     librarianProfile: boolean;
   };
+  patchCandidates: HostBridgeReleaseChangePlan["surfaces"];
   generatedOnly: string[];
 };
 
@@ -103,6 +106,10 @@ function isGenerated(path: string) {
 const PIPELINE_ONLY_PATHS = new Set([
   ".github/workflows/release-host-bridge.yml",
   "scripts/host-bridge/check-zotero-bridge-cli-binary-identity.mjs",
+  "scripts/host-bridge/check-plugin-host-bridge-assets.ts",
+  "scripts/host-bridge/host-bridge-release-set.ts",
+  "scripts/host-bridge/host-bridge-semantic-review-context.ts",
+  "scripts/host-bridge/materialize-host-bridge-surfaces.ts",
   "scripts/host-bridge/dispatch-host-bridge-release.ts",
   "scripts/host-bridge/host-bridge-cli-release-governance.mjs",
   "scripts/host-bridge/host-bridge-release-plan.ts",
@@ -116,34 +123,29 @@ const PIPELINE_ONLY_PATHS = new Set([
 export function classifyHostBridgeReleaseChanges(
   changedFiles: string[],
 ): HostBridgeReleaseChangePlan {
-  const files = uniqueSorted(changedFiles).filter((path) =>
-    [
-      ".github/workflows/release-host-bridge.yml",
-      "package.json",
-      "contracts/host-bridge/",
-      "releases/host-bridge/",
-      "rust/zotero-bridge/",
-      "skills_src/zotero-bridge-cli/",
-      "skills_src/zotero-library-agent/",
-      "addon/content/host-bridge-skills/",
-      "profiles_src/hermes/zotero-librarian/",
-      "profiles/hermes/zotero-librarian/",
-      "workflows_builtin/",
-      "scripts/host-bridge/",
-    ].some((prefix) => path === prefix || path.startsWith(prefix)),
+  const files = uniqueSorted(changedFiles).filter(
+    (path) =>
+      isWorkflowCatalogInput(path) ||
+      isHostBridgeCliBuildInputPath(path) ||
+      [
+        ".github/workflows/release-host-bridge.yml",
+        "package.json",
+        "contracts/host-bridge/",
+        "releases/host-bridge/",
+        "rust/zotero-bridge/",
+        "skills_src/zotero-bridge-cli/",
+        "skills_src/zotero-library-agent/",
+        "addon/content/host-bridge-skills/",
+        "profiles_src/hermes/zotero-librarian/",
+        "profiles/hermes/zotero-librarian/",
+        "workflows_builtin/",
+        "scripts/host-bridge/",
+      ].some((prefix) => path === prefix || path.startsWith(prefix)),
   );
   const sourceFiles = files.filter(
     (path) => !isGenerated(path) && !PIPELINE_ONLY_PATHS.has(path),
   );
-  const cliBinaryInputs = files.some(
-    (path) =>
-      path.startsWith("rust/zotero-bridge/src/") ||
-      path === "rust/zotero-bridge/Cargo.toml" ||
-      path === "rust/zotero-bridge/Cargo.lock" ||
-      path === "rust/zotero-bridge/cli-build-recipe.json" ||
-      path === "scripts/host-bridge/build-zotero-bridge-cli.mjs" ||
-      path === "scripts/host-bridge/package-zotero-bridge-cli.mjs",
-  );
+  const cliBinaryInputs = files.some(isHostBridgeCliBuildInputPath);
   const installers = sourceFiles.some(
     (path) =>
       path.startsWith("rust/zotero-bridge/scripts/") ||
@@ -152,31 +154,35 @@ export function classifyHostBridgeReleaseChanges(
   const cliBundle = sourceFiles.some(
     (path) =>
       path.startsWith("skills_src/zotero-bridge-cli/") ||
-      path.startsWith("scripts/host-bridge/"),
+      (path.startsWith("scripts/host-bridge/") &&
+        !isHostBridgeCliBuildInputPath(path) &&
+        !isWorkflowCatalogInput(path)),
   );
   const libraryAgent = sourceFiles.some(
     (path) =>
+      isWorkflowCatalogInput(path) ||
       path.startsWith("skills_src/zotero-library-agent/") ||
       path.startsWith("skills_src/zotero-bridge-cli/"),
   );
   const librarianProfile = sourceFiles.some(
     (path) =>
       path.startsWith("profiles_src/hermes/zotero-librarian/") ||
-      path.startsWith("skills_src/zotero-library-agent/") ||
-      path.startsWith("skills_src/zotero-bridge-cli/") ||
-      path.startsWith("workflows_builtin/") ||
       path === "scripts/host-bridge/render-host-bridge-surfaces.ts",
   );
+  const patchCandidates = {
+    cliBundle: cliBundle || installers,
+    libraryAgent: libraryAgent || installers,
+    librarianProfile: librarianProfile || libraryAgent,
+  };
   return {
     schema: "host-bridge.release-plan.v1",
     changedFiles: files,
     cliBinaryInputs,
     installers,
-    surfaces: {
-      cliBundle: cliBundle || cliBinaryInputs || installers,
-      libraryAgent: libraryAgent || cliBinaryInputs || installers,
-      librarianProfile: librarianProfile || cliBinaryInputs,
-    },
+    patchCandidates,
+    surfaces: cliBinaryInputs
+      ? { cliBundle: true, libraryAgent: true, librarianProfile: true }
+      : patchCandidates,
     generatedOnly: files.filter(isGenerated),
   };
 }
@@ -368,9 +374,9 @@ function listFiles(root: string, relativePath: string): string[] {
   const absolute = join(root, relativePath);
   if (!existsSync(absolute)) return [];
   if (statSync(absolute).isFile()) return [normalize(relativePath)];
-  return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) =>
-    listFiles(root, join(relativePath, entry.name)),
-  );
+  return readdirSync(absolute, { withFileTypes: true })
+    .filter((entry) => entry.name !== "__pycache__")
+    .flatMap((entry) => listFiles(root, join(relativePath, entry.name)));
 }
 
 export function contentDigest(root: string, paths: string[]) {

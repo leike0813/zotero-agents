@@ -156,6 +156,9 @@ import type {
 import {
   attachReferencesBasis,
   compactCitationAnalysisSnippets,
+  generateSourceReferenceId,
+  SOURCE_REFERENCE_ARTIFACT_SCHEMA,
+  CITATION_ANALYSIS_ARTIFACT_SCHEMA,
   validateCitationAgainstReferences,
   validateCitationAnalysisArtifact,
   validateSourceReferenceArtifact,
@@ -164,6 +167,8 @@ import {
 } from "../../packages/synthesis-contracts/src/sourceReferenceArtifact";
 import { renderCitationAnalysisMarkdown } from "../../packages/synthesis-application/src/referenceProjection";
 import {
+  LITERATURE_SCORE_SCHEMA,
+  LITERATURE_SCORE_V2_SCHEMA,
   validateLiteratureScoreArtifact,
   type LiteratureScoreArtifact,
 } from "../../packages/synthesis-contracts/src/literatureArtifacts";
@@ -564,6 +569,21 @@ export type ZoteroHostArtifactReadinessItemDto = Pick<
   ref: ZoteroHostItemRefInput;
 };
 
+/**
+ * Trusted in-process control for the seven navigation capabilities.
+ *
+ * `onEffectStarted` is notified synchronously immediately before the Broker's
+ * first UI effect (including a Reader tab reservation or loaded-Reader
+ * selection) and only after the captured window and caller signal are
+ * revalidated. Callers use it to distinguish a confirmed no-effect failure
+ * from an unknown one, because a late cancellation must not roll back, replay
+ * or negate an effect that already started. It never enters portable DTOs,
+ * durable evidence or model-visible schemas.
+ */
+export type ZoteroNavigationCallControl = WorkflowCallControl & {
+  onEffectStarted?: () => void;
+};
+
 export type ZoteroHostArtifactReadinessOptions = Readonly<{
   /** Consume generated artifacts only; skip the parent attachment scan. */
   generatedOnly?: boolean;
@@ -579,30 +599,32 @@ export interface ZoteroHostCapabilityBroker {
     ): Promise<SelectedItemsPageDto>;
   };
   readonly navigation: {
-    focusZotero(control?: WorkflowCallControl): Promise<NavigationResult>;
+    focusZotero(
+      control?: ZoteroNavigationCallControl,
+    ): Promise<NavigationResult>;
     selectLibraryView(
       view: NavigationLibraryViewRef,
-      control?: WorkflowCallControl,
+      control?: ZoteroNavigationCallControl,
     ): Promise<NavigationResult>;
     selectCollection(
       ref: ZoteroHostCollectionRefInput,
-      control?: WorkflowCallControl,
+      control?: ZoteroNavigationCallControl,
     ): Promise<NavigationResult>;
     selectSavedSearch(
       ref: PortableSavedSearchRef,
-      control?: WorkflowCallControl,
+      control?: ZoteroNavigationCallControl,
     ): Promise<NavigationResult>;
     revealItems(
       input: NavigationSelectionInputDto,
-      control?: WorkflowCallControl,
+      control?: ZoteroNavigationCallControl,
     ): Promise<NavigationResult>;
     openItem(
       ref: ZoteroHostItemRefInput,
-      control?: WorkflowCallControl,
+      control?: ZoteroNavigationCallControl,
     ): Promise<NavigationResult>;
     openReaderLocation(
       input: ReaderLocation,
-      control?: WorkflowCallControl,
+      control?: ZoteroNavigationCallControl,
     ): Promise<NavigationResult>;
   };
   readonly library: {
@@ -893,6 +915,30 @@ export type ZoteroHostCanonicalMutationControl = Readonly<{
     control?: WorkflowCallControl;
     onPreparedFileOwnershipTransferred?: () => void;
   }): Promise<MutationExecutionResult<MutationResultByOperation[K]>>;
+  /**
+   * Normalize a semantic managed-artifact authoring value against the parent's
+   * current canonical artifact. New Source Reference IDs are Broker-generated
+   * once per logical call and returned so the caller can persist them and reuse
+   * them on approval continuations. No storage operation or parallel writer is
+   * exposed; the returned value is the only canonical projection.
+   */
+  normalizeManagedAuthoring(args: {
+    operation: ZoteroHostManagedAuthoringOperation;
+    parentRef: ZoteroHostItemRefInput;
+    value: JsonValue;
+    generatedSourceReferenceIds?: readonly string[];
+    control?: WorkflowCallControl;
+  }): Promise<ZoteroHostManagedAuthoringResult>;
+}>;
+
+export type ZoteroHostManagedAuthoringOperation =
+  | "literature_artifact.upsert_references"
+  | "literature_artifact.upsert_citation_analysis"
+  | "literature_artifact.upsert_score";
+
+export type ZoteroHostManagedAuthoringResult = Readonly<{
+  value: JsonValue;
+  generatedSourceReferenceIds: string[];
 }>;
 
 type PreparedCanonicalMutationRecord = Readonly<{
@@ -1878,11 +1924,7 @@ async function canonicalAttachmentSummary(
   const base = canonicalBase(item);
   const linkMode = canonicalAttachmentLinkMode(item);
   let path = pathOverride || "";
-  if (
-    pathOverride === undefined &&
-    linkMode !== "linked_url" &&
-    linkMode !== "stored_url"
-  ) {
+  if (pathOverride === undefined && linkMode !== "linked_url") {
     try {
       path = String((await (item as any).getFilePathAsync?.()) || "").trim();
     } catch {
@@ -1901,13 +1943,16 @@ async function canonicalAttachmentSummary(
       canonicalField(item, "contentType") ||
       null,
     linkMode,
-    fileState:
-      linkMode === "linked_url" || linkMode === "stored_url"
-        ? "not_applicable"
-        : path
-          ? "available"
-          : "missing",
+    fileState: attachmentFileStateForPath(linkMode, path),
   };
+}
+
+function attachmentFileStateForPath(
+  linkMode: AttachmentItemSummaryDto["linkMode"],
+  path: string,
+): AttachmentItemSummaryDto["fileState"] {
+  if (linkMode === "linked_url") return "not_applicable";
+  return path ? "available" : "missing";
 }
 
 function canonicalAnnotationSummary(
@@ -2145,7 +2190,7 @@ async function readAttachmentPathOutsideHostSlice(
   item: Zotero.Item,
   linkMode: AttachmentItemSummaryDto["linkMode"],
 ) {
-  if (linkMode === "linked_url" || linkMode === "stored_url") return "";
+  if (linkMode === "linked_url") return "";
   try {
     return String((await (item as any).getFilePathAsync?.()) || "").trim();
   } catch (error) {
@@ -3760,7 +3805,7 @@ function base64ToBytes(value: string) {
   return bytes;
 }
 
-function blobFromBytes(bytes: Uint8Array, mimeType: string) {
+function blobFromBytes(bytes: Uint8Array<ArrayBuffer>, mimeType: string) {
   const BlobCtor = (globalThis as { Blob?: typeof Blob }).Blob;
   if (!BlobCtor) {
     throw new Error("Blob constructor is unavailable");
@@ -3770,7 +3815,7 @@ function blobFromBytes(bytes: Uint8Array, mimeType: string) {
 
 function buildWorkbenchPayloadImageBytes(envelope: Record<string, unknown>) {
   const imageBytes = base64ToBytes(PAYLOAD_IMAGE_BASE64);
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = buildWorkbenchPayloadPngBytes(imageBytes, envelope);
   } catch (error) {
@@ -7951,6 +7996,179 @@ function normalizeManagedSemanticRequest(
   };
 }
 
+function managedAuthoringValueObject(
+  value: JsonValue,
+): Record<string, JsonValue> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, JsonValue>)
+    : null;
+}
+
+/**
+ * Broker-owned normalization for the reviewed semantic managed-artifact
+ * authoring tools. The caller passes the current canonical artifact fields
+ * without an artifact schema or stored basis; this returns the complete
+ * versioned canonical artifact plus the Source Reference IDs the Broker
+ * generated for entries that arrived without one. Generated IDs are supplied
+ * back on approval continuations and reused in missing-entry order; explicit
+ * IDs must already belong to the parent's current References artifact.
+ */
+async function normalizeManagedArtifactAuthoring(args: {
+  operation: ZoteroHostManagedAuthoringOperation;
+  parentRef: ZoteroHostItemRefInput;
+  value: JsonValue;
+  generatedSourceReferenceIds?: readonly string[];
+  control?: WorkflowCallControl;
+}): Promise<ZoteroHostManagedAuthoringResult> {
+  const operation = args.operation;
+  const parentRef = canonicalItemRef(args.parentRef);
+  const invalid = (field: string): never => {
+    throw capabilityError(
+      "invalid_request",
+      "managed artifact authoring value is invalid",
+      { reason: "invalid_value", field, operation },
+    );
+  };
+  if (operation === "literature_artifact.upsert_references") {
+    const value = managedAuthoringValueObject(args.value);
+    const rawReferences = value?.references;
+    if (!Array.isArray(rawReferences) || rawReferences.length === 0) {
+      return invalid("references");
+    }
+    const current = await managedSingleton(
+      parentRef,
+      "references",
+      args.control,
+    );
+    const retained = new Set<string>();
+    if (current.inspection?.kind === "managed") {
+      const stored = validateSourceReferenceArtifact(
+        current.inspection.payload,
+      );
+      if (stored.ok) {
+        for (const reference of stored.value.references) {
+          retained.add(reference.sourceReferenceId);
+        }
+      }
+    }
+    const supplied = (args.generatedSourceReferenceIds || []).filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    );
+    let suppliedCursor = 0;
+    const generatedSourceReferenceIds: string[] = [];
+    const seen = new Set<string>();
+    const references = rawReferences.map((rawReference) => {
+      const reference = managedAuthoringValueObject(rawReference);
+      if (!reference) return invalid("references");
+      const explicit = reference.sourceReferenceId;
+      let sourceReferenceId: string;
+      if (typeof explicit === "string" && explicit.length > 0) {
+        sourceReferenceId = explicit;
+        if (!retained.has(sourceReferenceId)) {
+          throw capabilityError(
+            "invalid_request",
+            "retained source reference is unknown to the parent artifact",
+            {
+              reason: "invalid_value",
+              field: "references.sourceReferenceId",
+              operation,
+            },
+          );
+        }
+      } else if (explicit === undefined || explicit === null) {
+        sourceReferenceId =
+          supplied[suppliedCursor] ?? generateSourceReferenceId();
+        suppliedCursor += 1;
+        generatedSourceReferenceIds.push(sourceReferenceId);
+      } else {
+        return invalid("references.sourceReferenceId");
+      }
+      if (seen.has(sourceReferenceId)) {
+        throw capabilityError(
+          "invalid_request",
+          "source reference IDs must be unique",
+          {
+            reason: "duplicate_value",
+            field: "references.sourceReferenceId",
+            operation,
+          },
+        );
+      }
+      seen.add(sourceReferenceId);
+      return { ...reference, sourceReferenceId } as JsonValue;
+    });
+    const validated = validateSourceReferenceArtifact({
+      schema: SOURCE_REFERENCE_ARTIFACT_SCHEMA,
+      references,
+    } as unknown as JsonValue);
+    if (!validated.ok) return invalid("references");
+    return {
+      value: validated.value as unknown as JsonValue,
+      generatedSourceReferenceIds,
+    };
+  }
+  if (operation === "literature_artifact.upsert_citation_analysis") {
+    const value = managedAuthoringValueObject(args.value);
+    if (!value) return invalid("citationAnalysis");
+    const { schema: _schema, referencesBasis: _basis, ...canonical } = value;
+    const validated = validateCitationAnalysisArtifact({
+      schema: CITATION_ANALYSIS_ARTIFACT_SCHEMA,
+      ...canonical,
+    });
+    if (!validated.ok) return invalid("citationAnalysis");
+    const current = await managedSingleton(
+      parentRef,
+      "references",
+      args.control,
+    );
+    if (current.inspection?.kind !== "managed") {
+      throw capabilityError(
+        "conflict",
+        "citation analysis requires references",
+        { reason: "basis_mismatch", kind: "note" },
+      );
+    }
+    const stored = validateSourceReferenceArtifact(current.inspection.payload);
+    if (!stored.ok) {
+      throw capabilityError(
+        "invalid_request",
+        "stored references artifact is invalid",
+        { reason: "invalid_schema", field: "references", operation },
+      );
+    }
+    const against = validateCitationAgainstReferences(
+      validated.value,
+      stored.value,
+    );
+    if (!against.ok) {
+      throw capabilityError(
+        "conflict",
+        "citation analysis references are stale",
+        { reason: "basis_mismatch", kind: "note" },
+      );
+    }
+    return {
+      value: validated.value as unknown as JsonValue,
+      generatedSourceReferenceIds: [],
+    };
+  }
+  const value = managedAuthoringValueObject(args.value);
+  if (!value) return invalid("score");
+  const { schema: _schema, ...canonical } = value;
+  const validated = validateLiteratureScoreArtifact({
+    schema:
+      "literature_classification" in canonical
+        ? LITERATURE_SCORE_V2_SCHEMA
+        : LITERATURE_SCORE_SCHEMA,
+    ...canonical,
+  });
+  if (!validated.ok) return invalid("score");
+  return {
+    value: validated.value as unknown as JsonValue,
+    generatedSourceReferenceIds: [],
+  };
+}
+
 type AnalysisArtifactReplacement = {
   ref: ZoteroHostItemRefInput;
   revision: string;
@@ -9128,6 +9346,58 @@ function preparedPreviewInput(
   return preview as MutationPreviewRequestByOperation[MutationPreviewOperation];
 }
 
+type DeclaredStoredAttachmentContent = Extract<
+  MutationRequestByOperation["attachments.create"]["source"],
+  { kind: "stored_file" }
+>["content"];
+
+function declaredStoredAttachmentManifest(
+  input: MutationRequestByOperation[MutationOperation],
+): DeclaredStoredAttachmentContent | undefined {
+  if (
+    (input.operation === "attachments.create" ||
+      input.operation === "attachments.replaceFile") &&
+    input.source.kind === "stored_file"
+  ) {
+    return input.source.content;
+  }
+  return undefined;
+}
+
+// The declared manifest follows the canonical contract shape (prefixed
+// sha256), while a staged snapshot reports bare hex. Compare the exact bytes
+// facts, not a blanket object hash, so a matching declaration is admitted and
+// a changed declaration fails before any effect.
+function assertPreparedStoredAttachmentMatches(
+  declared: DeclaredStoredAttachmentContent,
+  snapshot: PreparedStoredAttachment["snapshot"],
+): void {
+  const canonicalSha = (value: string) => value.replace(/^sha256:/, "");
+  const sameFile = (
+    left: { relativePath: string; sizeBytes: number; sha256: string },
+    right: { relativePath: string; sizeBytes: number; sha256: string },
+  ) =>
+    left.relativePath === right.relativePath &&
+    left.sizeBytes === right.sizeBytes &&
+    canonicalSha(left.sha256) === canonicalSha(right.sha256);
+  const declaredCompanions = [...declared.companions].sort((left, right) =>
+    left.relativePath.localeCompare(right.relativePath),
+  );
+  const matches =
+    sameFile(declared.main, snapshot.main) &&
+    declaredCompanions.length === snapshot.companions.length &&
+    declaredCompanions.every((companion, index) =>
+      sameFile(companion, snapshot.companions[index]),
+    );
+  if (!matches) {
+    throw capabilityError(
+      "invalid_request",
+      "declared attachment content does not match the staged file snapshot",
+      { reason: "invalid_value", field: "source.content" },
+    );
+  }
+}
+
 function isDestructivePreviewRequest(
   input: MutationRequestByOperation[MutationOperation],
 ): input is
@@ -9964,20 +10234,34 @@ function createCanonicalMutationControl(): ZoteroHostCanonicalMutationControl {
               args.control,
             )
           : undefined;
+      const declaredAttachmentManifest = declaredStoredAttachmentManifest(
+        args.input,
+      );
+      if (declaredAttachmentManifest && preparedStoredAttachment) {
+        assertPreparedStoredAttachmentMatches(
+          declaredAttachmentManifest,
+          preparedStoredAttachment.snapshot,
+        );
+      }
+      const scope = canonicalMutationScope(args.scope);
+      const semanticDigest = hashSynthesisContractCanonicalJson(input);
+      const observationDigest =
+        hashSynthesisContractCanonicalJson(observations);
+      const planDigest = destructivePrepared
+        ? destructivePrepared.planDigest
+        : trashPrepared
+          ? hashSynthesisContractCanonicalJson(trashPrepared.result)
+          : hashSynthesisContractCanonicalJson(preview.plan);
       const prepared = Object.freeze({}) as PreparedCanonicalMutation<
         typeof args.input.operation
       >;
       records.set(prepared, {
         operation: args.input.operation,
-        scope: canonicalMutationScope(args.scope),
-        semanticDigest: hashSynthesisContractCanonicalJson(input),
+        scope,
+        semanticDigest,
         observations,
-        observationDigest: hashSynthesisContractCanonicalJson(observations),
-        planDigest: destructivePrepared
-          ? destructivePrepared.planDigest
-          : trashPrepared
-            ? hashSynthesisContractCanonicalJson(trashPrepared.result)
-            : hashSynthesisContractCanonicalJson(preview.plan),
+        observationDigest,
+        planDigest,
         ...(destructivePrepared ? { destructivePrepared } : {}),
         ...(trashPrepared ? { trashPrepared } : {}),
         ...(ingestPrepared ? { ingestPrepared } : {}),
@@ -9999,7 +10283,19 @@ function createCanonicalMutationControl(): ZoteroHostCanonicalMutationControl {
       });
       return {
         state: "prepared",
-        preview: preview as MutationPreviewResult<
+        preview: {
+          ...preview,
+          domainPlanDigest: hashSynthesisContractCanonicalJson({
+            scope,
+            operationId: args.input.operationId,
+            semanticDigest,
+            observationDigest,
+            planDigest,
+            ...(preparedStoredAttachment
+              ? { preparedFileSnapshot: preparedStoredAttachment.snapshot }
+              : {}),
+          }),
+        } as MutationPreviewResult<
           MutationPlanByOperation[typeof args.input.operation]
         >,
         prepared,
@@ -10275,6 +10571,9 @@ function createCanonicalMutationControl(): ZoteroHostCanonicalMutationControl {
         }
       });
     },
+
+    normalizeManagedAuthoring: (args) =>
+      normalizeManagedArtifactAuthoring(args),
   }) as ZoteroHostCanonicalMutationControl;
 }
 
@@ -13924,6 +14223,7 @@ async function canonicalAttachmentResult(attachment: Zotero.Item) {
           : linkMode === 3
             ? "linked_url"
             : "embedded_image";
+  const fileState = attachmentFileStateForPath(semanticLinkMode, path);
   return strictJsonObject({
     ref,
     parentRef: parent
@@ -13956,9 +14256,9 @@ async function canonicalAttachmentResult(attachment: Zotero.Item) {
     linkMode: semanticLinkMode,
     role: semanticLinkMode === "embedded_image" ? "note_image" : "ordinary",
     file:
-      semanticLinkMode === "linked_url"
+      fileState === "not_applicable"
         ? { state: "not_applicable" }
-        : path
+        : fileState === "available"
           ? { state: "available", path, sizeBytes: 0, modifiedAt: null }
           : { state: "missing" },
   });
@@ -17289,11 +17589,29 @@ function navigationWindow(control: WorkflowCallControl = {}) {
   return resolveNavigationPane(control);
 }
 
+/**
+ * Final synchronous boundary before the first UI effect: re-resolve the
+ * captured window and caller signal (both may have been invalidated by
+ * getters or await points already crossed) and require the same window before
+ * notifying the trusted observer and dispatching the effect.
+ */
+function notifyNavigationEffectStarted(
+  control: ZoteroNavigationCallControl,
+  win: unknown,
+) {
+  const resolved = resolveNavigationPane(control);
+  if (resolved.win !== win) {
+    throw navigationUnavailableError("Zotero pane navigation is unavailable");
+  }
+  control.onEffectStarted?.();
+}
+
 async function focusZotero(
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   throwIfWorkflowCallCanceled(control);
   const { win } = navigationWindow(control);
+  notifyNavigationEffectStarted(control, win);
   win.restore?.();
   win.focus?.();
   return { outcome: "focus_dispatched" };
@@ -17392,7 +17710,7 @@ function viewUnsupportedError() {
 
 async function selectLibraryView(
   view: NavigationLibraryViewRef,
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   assertLibraryViewRef(view);
   throwIfWorkflowCallCanceled(control);
@@ -17413,6 +17731,7 @@ async function selectLibraryView(
   ) {
     throw viewUnsupportedError();
   }
+  notifyNavigationEffectStarted(control, win);
   await activateNavigationLibraryPane(win);
   if (
     ["retracted", "publications"].includes(view.view) &&
@@ -17428,7 +17747,7 @@ async function selectLibraryView(
 
 async function selectSavedSearch(
   ref: PortableSavedSearchRef,
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   assertSavedSearchRef(ref);
   throwIfWorkflowCallCanceled(control);
@@ -17443,6 +17762,7 @@ async function selectSavedSearch(
     throw navigationUnavailableError(
       "Zotero pane cannot select saved searches",
     );
+  notifyNavigationEffectStarted(control, win);
   await activateNavigationLibraryPane(win);
   await selectNavigationTreeRow(tree, `S${id}`, true);
   assertNavigationTreeSelection(win, (row) => {
@@ -17459,7 +17779,7 @@ async function selectSavedSearch(
 
 async function selectCollectionCanonical(
   ref: ZoteroHostCollectionRefInput,
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   assertPortableRef(ref, "collection");
   throwIfWorkflowCallCanceled(control);
@@ -17470,6 +17790,7 @@ async function selectCollectionCanonical(
   const collectionId = parsePositiveInteger((collection as any).id);
   if (!collectionId || typeof tree?.selectByID !== "function")
     throw navigationUnavailableError("Zotero collection has no native id");
+  notifyNavigationEffectStarted(control, win);
   await activateNavigationLibraryPane(win);
   await selectNavigationTreeRow(tree, `C${collectionId}`, true);
   const target = canonicalCollectionRef(collection);
@@ -17487,7 +17808,7 @@ async function selectCollectionCanonical(
 
 async function revealItems(
   input: NavigationSelectionInputDto,
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   assertNavigationObject(input, ["items"]);
   if (
@@ -17560,8 +17881,10 @@ async function revealItems(
   if (itemIds.some((id) => !id)) {
     throw navigationUnavailableError("Zotero item has no native id");
   }
+  notifyNavigationEffectStarted(control, win);
   await activateNavigationLibraryPane(win);
   let itemTree: any = pane.itemsView || tree.itemTreeView;
+  await itemTree.waitForLoad?.();
   let selected = await itemTree.selectItems(itemIds);
   if (selected !== itemIds.length) {
     if (typeof itemTree?.setFilter === "function") {
@@ -17583,6 +17906,7 @@ async function revealItems(
     if (typeof itemTree?.selectItems !== "function") {
       throw navigationUnavailableError("Zotero pane cannot select items");
     }
+    await itemTree.waitForLoad?.();
     selected = await itemTree.selectItems(itemIds);
   }
   if (selected !== itemIds.length) {
@@ -17608,13 +17932,14 @@ async function revealItems(
 
 async function openCanonicalItem(
   ref: ZoteroHostItemRefInput,
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   throwIfWorkflowCallCanceled(control);
   const item = requireItem(ref);
   const { win, pane } = navigationWindow(control);
   if (typeof pane.viewItems !== "function")
     throw navigationUnavailableError("Zotero pane cannot open items");
+  notifyNavigationEffectStarted(control, win);
   await activateNavigationLibraryPane(win);
   await pane.viewItems([item]);
   await restoreAndFocusNavigationWindow(win);
@@ -17623,7 +17948,7 @@ async function openCanonicalItem(
 
 async function openReaderLocation(
   location: ReaderLocation,
-  control: WorkflowCallControl = {},
+  control: ZoteroNavigationCallControl = {},
 ): Promise<NavigationResult> {
   if (!location || typeof location !== "object")
     throw capabilityError("invalid_request", "reader location is invalid", {
@@ -17819,6 +18144,7 @@ async function openReaderLocation(
       if (navigationWindow(control).win !== win) {
         throw readerLocationUnsupported();
       }
+      notifyNavigationEffectStarted(control, win);
       effectStarted = true;
       win.restore?.();
       win.focus?.();
@@ -17875,6 +18201,7 @@ async function openReaderLocation(
   if (!effectStarted) {
     const exact = navigationWindow(control);
     if (exact.win !== win) throw readerLocationUnsupported();
+    notifyNavigationEffectStarted(control, win);
   } else if (win.closed || control.target?.resolveAndValidate?.() !== win) {
     throw readerLocationUnsupported();
   }

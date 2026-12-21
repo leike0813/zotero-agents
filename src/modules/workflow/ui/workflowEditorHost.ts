@@ -332,7 +332,7 @@ function applyFooterVisibility(args: {
   for (const selector of footerSelectors) {
     let nodes: Element[] = [];
     try {
-      nodes = Array.from(doc.querySelectorAll(selector));
+      nodes = Array.from<Element>(doc.querySelectorAll(selector));
     } catch {
       nodes = [];
     }
@@ -349,7 +349,7 @@ function applyFooterVisibility(args: {
   }
   let buttons: Element[] = [];
   try {
-    buttons = Array.from(doc.querySelectorAll("button"));
+    buttons = Array.from<Element>(doc.querySelectorAll("button"));
   } catch {
     buttons = [];
   }

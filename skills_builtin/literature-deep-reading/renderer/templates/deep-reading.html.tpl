@@ -20,12 +20,22 @@
       <div class="zotero-viewer-warning" data-zotero-viewer-warning>
         {{STATIC_VIEWER_WARNING}}
       </div>
-      <nav class="modes" aria-label="阅读模式">
-        <button type="button" data-mode="original">原文</button>
-        <button type="button" data-mode="translated">译文</button>
-        <button type="button" data-mode="compare">对照</button>
-        <button type="button" data-mode="focus">专注</button>
-      </nav>
+      <div class="topbar-controls">
+        <nav class="modes" aria-label="阅读模式">
+          <button type="button" data-mode="original">原文</button>
+          <button type="button" data-mode="translated">译文</button>
+          <button type="button" data-mode="compare">对照</button>
+          <button type="button" data-mode="focus">专注</button>
+        </nav>
+        <div class="theme-switch" data-theme-switch role="group" aria-label="阅读主题">
+          <button type="button" data-reading-theme="light" aria-pressed="true">浅色</button>
+          <button type="button" data-reading-theme="warm" aria-pressed="false">轻暖</button>
+          <button type="button" data-reading-theme="dark" aria-pressed="false">深色</button>
+        </div>
+        <button type="button" class="companion-toggle" data-companion-toggle aria-pressed="true">
+          收起伴读
+        </button>
+      </div>
     </header>
     <noscript>
       <div class="zotero-viewer-warning is-static">

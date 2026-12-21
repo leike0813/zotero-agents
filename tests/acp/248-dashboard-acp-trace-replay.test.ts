@@ -140,18 +140,18 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
       "1. ACP Trace Recorder",
     );
     assert.ok(
-      recorder.querySelector(".error-banner.profiler-sensitive-warning"),
+      container.querySelector(".dash-diag-banner.profiler-sensitive-warning"),
       "sensitive warning banner renders",
     );
     const source = recorder.querySelector<HTMLSelectElement>(
-      "select.select-input.profiler-input",
+      "select.dash-select.profiler-input",
     )!;
     assert.ok(source, "trace type select exists");
     assert.equal(source.querySelectorAll("option").length, 2);
     assert.equal(source.value, "acp-chat-conversation");
     assert.isFalse(source.disabled, "idle recorder leaves controls enabled");
     const numberInputs = recorder.querySelectorAll<HTMLInputElement>(
-      ".acp-trace-advanced-fields input[type='number']",
+      ".trace-details input[type='number']",
     );
     assert.equal(numberInputs.length, 3);
     assert.equal(numberInputs[0].value, "268435456");
@@ -210,12 +210,13 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
     const recorder = container.querySelector(
       '[data-region-content="dashboard-acp-trace-recorder"]',
     )!;
-    assert.equal(
-      recorder.querySelector(".mono.profiler-saved-path")?.textContent,
-      "Recording bound target; events: 42; bytes: 4096; active turns: 2; active requests: 1; completion: pending",
-    );
-    assert.equal(
-      recorder.querySelector(".acp-trace-binding")?.textContent,
+    const telemetryText =
+      recorder.querySelector(".telemetry-inline")?.textContent || "";
+    assert.include(telemetryText, "42");
+    assert.include(telemetryText, "4096");
+    assert.include(telemetryText, "pending");
+    assert.include(
+      recorder.querySelector(".acp-trace-binding")?.textContent || "",
       "b1 / c1 / s1 (resume)",
     );
     const buttons = Array.from(
@@ -228,8 +229,7 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
       ["Finish after Current Turn", "Cancel Recording", "Open Folder"],
     );
     assert.isTrue(
-      recorder.querySelector<HTMLSelectElement>("select.select-input")!
-        .disabled,
+      recorder.querySelector<HTMLSelectElement>("select.dash-select")!.disabled,
       "non-idle recorder locks configuration controls",
     );
     buttons[0].click();
@@ -272,7 +272,10 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
     assert.equal(surfaces.length, 3);
     const slots = replay.querySelectorAll(".acp-replay-matrix-slot");
     assert.equal(slots.length, 9);
-    assert.equal(slots[0].textContent, "1. warm-up · pending");
+    assert.equal(
+      slots[0].querySelector(".acp-replay-slot-main")?.textContent,
+      "1. warm-up · pending",
+    );
     assert.equal(slots[0].getAttribute("data-state"), "pending");
 
     const start = replay.querySelector<HTMLButtonElement>(
@@ -287,7 +290,7 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
       ".profiler-trace-control input",
     )!;
     const phase = replay.querySelectorAll<HTMLInputElement>(
-      ".profiler-fields input.text-input",
+      ".trace-form-grid input.dash-input",
     )[1];
     input(tracePath, "/tmp/trace.ndjson", "input");
     input(phase, "governance round 2", "input");
@@ -315,7 +318,7 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
     ]);
 
     const cadence = replay.querySelector<HTMLSelectElement>(
-      ".profiler-fields select.select-input",
+      ".trace-form-grid select.dash-select",
     )!;
     input(cadence, "burst", "change");
     await flush();
@@ -488,7 +491,7 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
 
     const evidence = replay.querySelector("details.acp-trace-replay-details")!;
     assert.ok(evidence, "evidence details render");
-    const terms = Array.from(evidence.querySelectorAll("dt")).map(
+    const terms = Array.from(evidence.querySelectorAll(".dash-kv-k")).map(
       (node) => node.textContent,
     );
     assert.deepEqual(terms, [
@@ -561,6 +564,42 @@ describe("dashboard acp trace & replay region (AcpTraceReplayRegion)", function 
     assert.equal(
       container.querySelectorAll("section.panel.profiler-capture-panel").length,
       0,
+    );
+  });
+
+  it("renders structured capture telemetry chips and quick-copy bars for binding and saved path", function () {
+    renderSelection(
+      makeSelection({
+        state: "saved",
+        eventCount: 15,
+        contentBytes: 1024,
+        completion: "complete",
+        savedPath: "/tmp/acp-trace.ndjson",
+        binding: {
+          sourceKind: "acp-chat-conversation",
+          backendId: "b1",
+          conversationId: "c1",
+          sessionId: "s1",
+          attachKind: "resume",
+        },
+      }),
+    );
+    const recorder = container.querySelector(
+      '[data-region-content="dashboard-acp-trace-recorder"]',
+    )!;
+    const telemetryCells = recorder.querySelectorAll(
+      ".telemetry-inline > span",
+    );
+    assert.equal(telemetryCells.length, 6);
+    const copyBars = recorder.querySelectorAll(".path-copy-row");
+    assert.equal(copyBars.length, 2, "binding and saved path render copy bars");
+    assert.include(
+      recorder.querySelector(".acp-trace-binding")?.textContent || "",
+      "b1 / c1 / s1 (resume)",
+    );
+    assert.include(
+      copyBars[1].querySelector(".path-copy-row-text")?.textContent || "",
+      "/tmp/acp-trace.ndjson",
     );
   });
 });

@@ -1,6 +1,7 @@
 import type { BackendInstance } from "../backends/types";
 import type { ProviderExecutionResult } from "./contracts";
 import { AcpProvider } from "./acp/provider";
+import { BuiltinPiProvider } from "./builtin-pi/provider";
 import { GenericHttpProvider } from "./generic-http/provider";
 import { PassThroughProvider } from "./pass-through/provider";
 import { appendRuntimeLog } from "../modules/runtimeLogManager";
@@ -11,21 +12,23 @@ import {
   assertRequestKindProviderCompatible,
 } from "./requestContracts";
 import { SkillRunnerProvider } from "./skillrunner/provider";
-import type {
-  Provider,
-  ProviderOrchestrationContext,
-  ProviderProgressEvent,
-} from "./types";
+import type { Provider, ProviderExecuteArgs } from "./types";
 
 let providers: Provider[] | null = null;
 
 function createDefaultProviders(): Provider[] {
-  return [
+  const providers: Provider[] = [
     new SkillRunnerProvider(),
     new AcpProvider(),
     new GenericHttpProvider(),
     new PassThroughProvider(),
   ];
+  // Compile-time Pi entry: the measurement-only control build excludes the
+  // Built-in Pi provider and its whole module graph.
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    providers.push(new BuiltinPiProvider());
+  }
+  return providers;
 }
 
 function getProviders() {
@@ -152,14 +155,9 @@ export function resolveProvider(args: {
   return matched;
 }
 
-export async function executeWithProvider(args: {
-  requestKind: string;
-  request: unknown;
-  backend: BackendInstance;
-  providerOptions?: Record<string, unknown>;
-  onProgress?: (event: ProviderProgressEvent) => void;
-  orchestrationContext?: ProviderOrchestrationContext;
-}): Promise<ProviderExecutionResult> {
+export async function executeWithProvider(
+  args: ProviderExecuteArgs,
+): Promise<ProviderExecutionResult> {
   const provider = resolveProvider(args);
   assertProviderRequestDispatchContract({
     requestKind: args.requestKind,

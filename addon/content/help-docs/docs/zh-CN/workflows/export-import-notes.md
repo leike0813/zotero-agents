@@ -2,7 +2,7 @@
 
 ## 用途
 
-导出和导入 `literature-analysis` 生成的三种结构化笔记（摘要、参考文献、引文分析），方便在 Zotero 实例之间迁移。
+导出和导入 `literature-analysis` 生成的四种结构化笔记（摘要、参考文献、引文分析、论文评分），方便在 Zotero 实例之间迁移。
 
 :::info 编辑分析结果
 [文献分析](#doc/workflows%2Fliterature-analysis)生成的笔记内容是从后台数据**渲染**出来的，直接修改笔记内容不会改变后台数据。如果你需要修改分析结果，正确的做法是：**导出笔记** → 修改导出的文件 → 使用**导入笔记**重新导入。
@@ -21,7 +21,7 @@
 | 约束类型 | 说明 |
 |---------|------|
 | 输入单元 | 父条目（parent） |
-| 选择方式 | 支持父条目与三类 note 混选 |
+| 选择方式 | 支持父条目与四类 note 混选 |
 | 多选行为 | 多选时只弹一次导出目录选择窗口 |
 
 ### 导出产物
@@ -32,6 +32,7 @@
 | `references.json` | 参考文献列表 JSON |
 | `citation_analysis.json` | 引文分析数据 JSON |
 | `citation_analysis.md` | 引文分析报告 Markdown |
+| `literature_score.json` | 原始论文评分 JSON |
 | `representative_image.jpg` | 代表图（如 digest note 含 embedded-image 时） |
 
 代表图以 `zs:representative-image:v1` Markdown 注释块插入 `digest.md`，使用同目录相对路径引用。图片导出失败不会阻塞文本与 JSON 产物的导出。
@@ -58,10 +59,10 @@
 
 ```
 1. 选择导入目录
-   └── 目录中应包含 digest.md、references.json、citation_analysis.json
+   └── 目录中可包含 digest.md、references.json、citation_analysis.json、literature_score.json 中的一个或多个
 
 2. 结构校验
-   └── references.json 和 citation_analysis.json 在进入候选前完成结构校验
+   └── references.json、citation_analysis.json 和 literature_score.json 在进入候选前完成结构校验
        └── 校验失败会给出提示，不会阻塞其他产物的导入
 
 3. 图片解析
@@ -82,4 +83,4 @@
 
 ## 相关工作流
 
-- [文献分析](#doc/workflows%2Fliterature-analysis) — 生成可导出的三类笔记
+- [文献分析](#doc/workflows%2Fliterature-analysis) — 生成可导出的四类笔记

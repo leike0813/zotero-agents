@@ -1,6 +1,6 @@
 # Home 仪表板
 
-Home 是打开 Synthesis Workbench 时首先看到的页面。它提供了文献库的综合概览、同步状态以及热门主题入口。
+Home 是打开 Synthesis Workbench 时首先看到的页面。它汇总文献库覆盖情况、同步与语义检索服务、待审核工作以及热门主题。
 
 ![Synthesis Home 仪表板](/img/docs/synthesis/home.png)
 
@@ -14,31 +14,25 @@ Home 是打开 Synthesis Workbench 时首先看到的页面。它提供了文献
 | **主题数** | 已创建的 Topic 综合数量 |
 | **图谱节点** | 引文图谱中的节点总数（库内论文 + 外部引用） |
 | **图谱边** | 引文图谱中的引用关系总数 |
-| **同步状态** | WebDAV/Git 同步的运行状态 |
+| **同步状态** | WebDAV 同步当前的队列状态 |
 
 这些指标帮助您快速了解文献库的结构化程度和综合进度。
 
-## 同步面板
+## 同步与检索
 
-如果配置了 [WebDAV 同步](webdav-sync)，Home 页面会显示同步状态面板：
+Home 为 WebDAV 同步和语义检索分别提供一张卡片。
 
 ### WebDAV 同步
 
-- **同步状态**：idle / queued / syncing / blocked_conflict / failed
-- **最后同步时间**
-- **远程 HEAD 标识**
-- **操作按钮**：手动同步、暂停/恢复、重试
+同步卡片显示当前队列状态，例如 Ready、Queued、Syncing、Paused、Disabled、存在未处理冲突或失败。**Ready** 表示当前未发现待处理的同步工作，并不证明某次同步已经成功。
 
-冲突时面板显示冲突详情和操作选项（`keep_local`、`clear_after_manual_edit`）。
+可用按钮来自服务器当前返回的 `allowedActions`。已配置且未暂停的队列通常会提供 **WebDAV Sync now**、**Pause WebDAV** 和 **Resume WebDAV**，失败后还会提供 **Retry WebDAV**。资产发生冲突时，通过 **Resolve conflicts** 查看受影响资产；各冲突选项在实际界面中的条件和影响见 [WebDAV 同步冲突处理](webdav-sync#conflict-handling)。
 
-关于 WebDAV 同步的详细配置和用法，参见 [WebDAV 同步](webdav-sync)。
+自动同步和自动重试默认关闭。自动同步在规范写入后使用五秒尾随防抖；自动重试依次等待 60 秒、5 分钟、15 分钟和 30 分钟，重启后不会恢复定时器。
 
-:::warning 自动同步提示
-WebDAV 同步的自动同步功能尚未经过充分测试。建议当前阶段**仅使用手动同步**，待后续版本完善后再开启自动同步。
-:::
+### 语义检索
 
-### Git 同步（已弃用）
-
+**语义检索** 卡片显示向量检索是否启用、是否已发布索引、当前活动与待应用的模型/维度身份、发布状态、来源组进度以及覆盖缺口和失败数量。点击卡片中的设置入口可打开 **Zotero → 设置 → Zotero Agents → 向量检索**。完整的配置、构建和查询步骤见 [向量搜索](index-and-citation#vector-search)。
 
 ## Review Items 面板
 

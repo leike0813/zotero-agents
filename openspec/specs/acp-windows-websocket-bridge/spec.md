@@ -120,26 +120,58 @@ consumer.
 
 ### Requirement: ACP bridge SHALL authenticate local WebSocket clients
 
-The bridge SHALL listen only on localhost and require a random token in the
-WebSocket URL before accepting ACP transport traffic.
+The shared stdio bridge SHALL listen only on localhost and require a random
+token in the WebSocket URL before accepting ACP transport traffic.
 
 #### Scenario: Valid token connects
 
 - **GIVEN** the plugin starts the bridge with a random token
-- **WHEN** the plugin connects to `ws://127.0.0.1:<port>/v1/acp?token=<token>`
+- **WHEN** the plugin connects to `ws://127.0.0.1:<port>/v1/stdio?token=<token>`
 - **THEN** the bridge SHALL accept the WebSocket handshake.
 
 #### Scenario: Missing or wrong token is rejected
 
 - **WHEN** a WebSocket request omits the token or supplies a different token
 - **THEN** the bridge SHALL reject the request
-- **AND** it SHALL NOT spawn an ACP backend child process.
+- **AND** it SHALL NOT spawn a child process.
 
 #### Scenario: Non-local interface is not used
 
 - **WHEN** the plugin starts the bridge daemon
 - **THEN** the bridge SHALL bind to `127.0.0.1`
 - **AND** the ready file SHALL advertise only that loopback endpoint.
+
+### Requirement: ACP SHALL consume the shared long-lived process contract
+
+ACP SHALL retain its public transport and connection adapter behavior while
+delegating Windows child launch, byte streams, stdin EOF, wait, and
+termination to the platform process interface. Existing POSIX ACP
+process-group lifecycle behavior SHALL remain intact.
+
+#### Scenario: ACP launches through the platform process seam
+
+- **WHEN** ACP launches a resolved backend on Windows Zotero
+- **THEN** it SHALL use the platform long-lived process interface
+- **AND** its diagnostics SHALL still identify the selected transport and
+  child lifecycle.
+
+#### Scenario: POSIX ACP lifecycle remains validated
+
+- **WHEN** ACP launches a backend on Linux or macOS Zotero
+- **THEN** its existing validated process-group cleanup and transport
+  diagnostics SHALL remain available.
+
+#### Scenario: ACP closes stdin before shutdown
+
+- **WHEN** ACP requests stdin EOF
+- **THEN** it SHALL NOT close the WebSocket or report the child terminated
+  merely because stdin closed.
+
+#### Scenario: Bridge disconnects before exit evidence
+
+- **WHEN** the WebSocket disconnects and no child exit has been observed
+- **THEN** ACP SHALL report unknown exit outcome rather than confirmed cleanup
+  kill.
 
 ### Requirement: Windows bridge transport SHALL fail explicitly when unavailable
 
@@ -187,7 +219,7 @@ Windows WebSocket bridge transport startup SHALL observe the adapter startup can
 - **THEN** only the canceled launch's socket and waiter SHALL be closed
 - **AND** the other launch SHALL be able to receive its own acknowledgment and complete.
 
-### Requirement: Windows ACP bridge builds SHALL carry source-bound evidence
+### Requirement: Windows stdio bridge builds SHALL carry source-bound evidence
 
 The Windows build entry SHALL bind its output checksum and size to a content fingerprint of current Rust sources, Cargo manifests and lockfile, and build/package logic. It SHALL use locked dependencies and issue evidence only after successful compilation with unchanged inputs. Packaging SHALL verify and preserve this evidence.
 
@@ -208,9 +240,9 @@ The Windows build entry SHALL bind its output checksum and size to a content fin
 - **THEN** packaging SHALL fail before replacing packaged assets
 - **AND** it SHALL require a Windows rebuild rather than certifying the old executable against current source.
 
-### Requirement: Windows ACP bridge freshness SHALL have a read-only command
+### Requirement: Windows stdio bridge freshness SHALL have a read-only command
 
-The repository SHALL expose `check:acp-ws-bridge-freshness` on all development platforms. It SHALL return JSON and a nonzero exit status for absent or invalid evidence, stale build inputs, or inconsistent binary/checksum identity. Freshness SHALL depend on relevant content rather than HEAD or timestamps.
+The repository SHALL expose `check:stdio-bridge-freshness` on all development platforms. It SHALL return JSON and a nonzero exit status for absent or invalid evidence, stale build inputs, or inconsistent binary/checksum identity. Freshness SHALL depend on relevant content rather than HEAD or timestamps.
 
 #### Scenario: Current source and verified output agree
 

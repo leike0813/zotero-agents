@@ -107,10 +107,30 @@
         "hoverEdgeLimit": { "type": "integer", "minimum": 0, "maximum": 20000 },
         "topicScopeCursor": { "$ref": "#/$defs/Cursor" },
         "topicScopeLimit": { "type": "integer", "minimum": 1, "maximum": 250 },
-        "maxNodes": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "pattern": "^[0-9]+$" }] },
-        "max_nodes": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "pattern": "^[0-9]+$" }] },
-        "maxEdges": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^[0-9]+$" }] },
-        "max_edges": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^[0-9]+$" }] },
+        "maxNodes": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "string", "pattern": "^[0-9]+$" }
+          ]
+        },
+        "max_nodes": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "string", "pattern": "^[0-9]+$" }
+          ]
+        },
+        "maxEdges": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "string", "pattern": "^[0-9]+$" }
+          ]
+        },
+        "max_edges": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "string", "pattern": "^[0-9]+$" }
+          ]
+        },
         "sourcePaperRefs": { "$ref": "#/$defs/PaperReferences" },
         "source_paper_refs": { "$ref": "#/$defs/PaperReferences" },
         "paperRefs": { "$ref": "#/$defs/PaperReferences" },
@@ -124,13 +144,19 @@
         "maxExternalNodes": {
           "oneOf": [
             { "type": "integer", "minimum": 0, "maximum": 250 },
-            { "type": "string", "pattern": "^(0|[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|250)$" }
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|250)$"
+            }
           ]
         },
         "max_external_nodes": {
           "oneOf": [
             { "type": "integer", "minimum": 0, "maximum": 250 },
-            { "type": "string", "pattern": "^(0|[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|250)$" }
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|250)$"
+            }
           ]
         }
       }
@@ -424,10 +450,14 @@
         },
         "windowStatus": { "enum": ["loading", "complete", "paused", "failed"] },
         "roleOptions": { "$ref": "#/$defs/StringArray" },
-            "nodeLimit": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
-            "edgeLimit": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
-            "nodeCursor": { "type": "string", "maxLength": 4096 },
-            "edgeCursor": { "type": "string", "maxLength": 4096 },
+        "nodeLimit": {
+          "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+        },
+        "edgeLimit": {
+          "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+        },
+        "nodeCursor": { "type": "string", "maxLength": 4096 },
+        "edgeCursor": { "type": "string", "maxLength": 4096 },
         "responseBudgetBytes": {
           "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
         }
@@ -484,7 +514,9 @@
             "hover_only_edge_count"
           ],
           "properties": {
-            "semantic_slice": { "enum": ["library_and_shared_external", "source_paper_cluster"] },
+            "semantic_slice": {
+              "enum": ["library_and_shared_external", "source_paper_cluster"]
+            },
             "displayed_node_count": {
               "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
             },
@@ -532,11 +564,21 @@
             "scope": { "enum": ["overview", "topic"] },
             "policy": { "$ref": "#/$defs/ClusterPolicy" },
             "source_paper_refs": { "$ref": "#/$defs/StringArray" },
-            "source_count": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
-            "external_count": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
-            "edge_count": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
-            "canonical_reference_count": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
-            "unresolved_count": { "$ref": "common.schema.json#/$defs/safeNonNegativeInteger" },
+            "source_count": {
+              "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+            },
+            "external_count": {
+              "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+            },
+            "edge_count": {
+              "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+            },
+            "canonical_reference_count": {
+              "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+            },
+            "unresolved_count": {
+              "$ref": "common.schema.json#/$defs/safeNonNegativeInteger"
+            },
             "stale": { "type": "boolean" }
           }
         }

@@ -1,8 +1,11 @@
-# backend-manager-ui Specification
+# Backend Manager UI
 
 ## Purpose
-TBD - created by archiving change embed-skillrunner-management-ui. Update Purpose after archive.
+
+Provides the Zotero Backend Manager interface for Backend Profiles and the independent Built-in Agent Provider configuration page.
+
 ## Requirements
+
 ### Requirement: Backend Manager MUST expose SkillRunner management-page entry
 系统 MUST 在 Backend Manager 的 SkillRunner profile 行提供“进入管理页面”动作，用于直接打开对应后端的管理 UI。  
 对于插件托管本地后端 `local-skillrunner-backend`，Backend Manager SHALL 隐藏该行，避免用户误编辑；保存时 SHALL 保留该托管后端配置。
@@ -239,6 +242,42 @@ placeholder, or default timeout metadata.
 - **THEN** Backend Manager SHALL append an empty editable Generic HTTP row
 - **AND** existing auth token validation and persistence behavior SHALL be
   preserved.
+
+### Requirement: Backend Manager SHALL expose independent Built-in Agent configuration
+
+Backend Manager SHALL retain a read-only fixed-backend Zotero Agent status and an action opening or focusing its independent settings window. All detailed model, authentication, MCP, search and maintenance editing SHALL belong to that window. Settings actions SHALL persist independently of Backend Profile rows and SHALL leave ACP, SkillRunner and Generic HTTP actions unchanged.
+
+#### Scenario: Save a Pi configuration
+- **WHEN** the user saves or disables a Pi configuration in the independent settings window
+- **THEN** Pi state is updated while existing Backend Profile configuration and drafts remain unchanged
+
+#### Scenario: Open settings while Backend Profiles are unsaved
+- **WHEN** the user opens Zotero Agent settings from Backend Manager
+- **THEN** its independent window opens without saving or discarding Backend Profile drafts
+
+#### Scenario: No usable configuration exists
+- **WHEN** the catalog or saved selection is incomplete or unavailable
+- **THEN** the summary displays its basic state and offers configuration rather than an execution action
+
+### Requirement: Built-in Agent page manages ChatGPT registrations and plan use
+
+The Zotero Agent configuration interface SHALL offer Continue with ChatGPT, distinct saved registration selection, reauthorization, cancellation, sign out/removal and explicit model refresh in its independent settings window rather than detailed Backend Manager forms. The interface SHALL expose only safe request-bound status, active registration and plan permission, welcome confirmation and Manage Usage. Active authorization SHALL retain its original request until completion or explicit cancellation.
+
+#### Scenario: Plan permission missing
+- **WHEN** a verified login lacks direct-plan scope
+- **THEN** the page preserves login and offers explicit consent while blocking inference
+
+#### Scenario: Login completes after window closes
+- **WHEN** an authorization owner is closed
+- **THEN** late result cannot replace another registration or publish into the closed window
+
+### Requirement: Recovery and task consent preserve managed regions
+
+Registration pause recovery SHALL be user-triggered and permit one trial; tasks SHALL separately expose explicit continuation and bounded task restart consent defaulting off in their existing task surfaces. Account/directory status in the configuration interface SHALL preserve drafts and unrelated region identity. Transcript-only changes SHALL not rebuild chrome or add transcript revisions to its signatures.
+
+#### Scenario: Streaming while consent details are unchanged
+- **WHEN** transcript chunks arrive with unchanged task consent and Details state
+- **THEN** Details and all unrelated managed regions preserve DOM identity
 
 
 ### Requirement: OpenCode presets SHALL distinguish major versions

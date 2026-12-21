@@ -1,25 +1,25 @@
 # Manuscript Literature Framing
 
-## Purpose
+## 목적
 
-Assist in writing the Introduction and Related Work sections of an academic paper. Through interactive dialogue, clarify the paper's positioning, collect relevant literature, analyze writing frameworks, and generate LaTeX drafts.
+학술 논문의 서론과 관련 연구 절 작성을 지원합니다. 대화를 통해 논문의 위치를 명확히 하고, 관련 문헌을 수집하며, 작성 프레임워크를 분석한 뒤 LaTeX 초안을 생성합니다.
 
-## Use Cases
+## 사용 사례
 
-- Drafting a paper and needing to organize the literature framework
-- Determining the paper's positioning and innovations
-- Generating LaTeX drafts for Introduction and Related Work sections
+- 논문을 작성하면서 문헌 프레임워크를 구성해야 할 때
+- 논문의 위치와 독창성을 결정해야 할 때
+- 서론 및 관련 연구 절의 LaTeX 초안을 생성해야 할 때
 
-## Input Constraints
+## 입력 제약
 
-| Constraint Type | Description |
+| 제약 유형 | 설명 |
 |---------|------|
-| Input Unit | workflow (no items need to be selected) |
-| Trigger Method | Run directly from Dashboard |
+| 입력 단위 | workflow (항목을 선택할 필요 없음) |
+| 실행 방법 | 대시보드에서 직접 실행 |
 
-## Execution Flow
+## 실행 흐름
 
-This workflow runs interactively, proceeding through the following stages:
+이 Workflow는 대화형으로 실행되며 다음 단계를 거칩니다:
 
 ```
 1. Paper Information Confirmation
@@ -44,69 +44,69 @@ This workflow runs interactively, proceeding through the following stages:
        └── Include citation mapping and evidence inventory
 ```
 
-### Interaction Details
+### 상호작용 세부 사항
 
-- Each stage requires user confirmation before proceeding
-- The user can adjust direction during the conversation
-- Progress can be monitored in the Dashboard
+- 각 단계는 진행하기 전에 사용자 확인이 필요합니다
+- 사용자는 대화 중에 방향을 조정할 수 있습니다
+- 대시보드에서 진행 상황을 확인할 수 있습니다
 
-## Estimated Duration
+## 예상 소요 시간
 
-Depends on the number of conversation turns and the size of the literature library. The AI analysis stage takes approximately 5-10 minutes, plus user confirmation time for each stage.
+대화 횟수와 문헌 라이브러리 규모에 따라 달라집니다. AI 분석 단계에는 약 5-10분이 걸리며, 각 단계에서 사용자 확인을 기다리는 시간이 추가됩니다.
 
-## Outputs
+## 출력
 
-After execution completes, artifacts can be written to Zotero (as notes) via the Apply Result hook or downloaded:
+실행이 완료되면 결과물은 Apply Result 훅을 통해 Zotero 노트로 기록하거나 다운로드할 수 있습니다:
 
-| Artifact | Format | Description |
+| 결과물 | 형식 | 설명 |
 |------|------|------|
-| `introduction.tex` | LaTeX | Introduction draft |
-| `related-work.tex` | LaTeX | Related Work draft |
-| `framing-analysis.json` | JSON | Multi-perspective framework analysis |
-| `writing-plan.json` | JSON | Writing plan |
-| `evidence-inventory.json` | JSON | Evidence/citation inventory |
-| `citation-map.json` | JSON | Citation mapping relationships |
-| `intent-brief.json` | JSON | Paper positioning summary |
+| `introduction.tex` | LaTeX | 서론 초안 |
+| `related-work.tex` | LaTeX | 관련 연구 초안 |
+| `framing-analysis.json` | JSON | 다각도 프레임워크 분석 |
+| `writing-plan.json` | JSON | 작성 계획 |
+| `evidence-inventory.json` | JSON | 근거/인용 목록 |
+| `citation-map.json` | JSON | 인용 매핑 관계 |
+| `intent-brief.json` | JSON | 논문 포지셔닝 요약 |
 
-:::tip Accessing Artifacts
-Generated LaTeX drafts and other artifacts can be found in the **Dashboard's artifact area**. You can directly place the artifacts into your LaTeX manuscript or export them for further processing.
+:::tip 결과물 확인
+생성된 LaTeX 초안과 기타 결과물은 **대시보드의 결과물 영역**에서 확인할 수 있습니다. 결과물을 LaTeX 원고에 바로 배치하거나 후속 처리를 위해 내보낼 수 있습니다.
 :::
 
-## Parameters
+## 파라미터
 
-| Parameter | Type | Description | Default |
+| 파라미터 | 유형 | 설명 | 기본값 |
 |------|------|------|--------|
-| `paperTitle` | string | Paper title | — |
-| `language` | string | Output language | `auto` |
-| `targetVenue` | string | Target journal/venue (optional) | Empty |
-| `articleType` | string | Article type | `original research` |
-| `stylePreference` | string | Writing style preference (optional) | Empty |
+| `paperTitle` | string | 논문 제목 | — |
+| `language` | string | 출력 언어 | `auto` |
+| `targetVenue` | string | 대상 학술지/학회(선택 사항) | 비어 있음 |
+| `articleType` | string | 논문 유형 | `original research` |
+| `stylePreference` | string | 문체 선호(선택 사항) | 비어 있음 |
 
-### Writing Style Examples
+### 문체 예시
 
-- `concise`: Concise style
-- `IEEE-like`: IEEE style
-- `Nature-like`: Nature style
-- `Chinese draft`: Chinese draft
+- `concise`: 간결한 문체
+- `IEEE-like`: IEEE식 문체
+- `Nature-like`: Nature식 문체
+- `Chinese draft`: 중국어 초안
 
-## Dependencies
+## 의존성
 
-- **Backend**: ACP backend
-- **Zotero Library**: Requires related paper items in the library
+- **백엔드**: ACP 백엔드
+- **Zotero 라이브러리**: 라이브러리에 관련 논문 항목이 있어야 합니다
 
-:::tip Recommended Workflow
-For best results, it is recommended to complete the following preparation before running this workflow:
-1. Collect and ingest a sufficient number of related papers
-2. Run [Literature Analysis](literature-analysis) + [Tag Regulator](tag-regulator) on all papers
-3. Run Advance Matching in the Synthesis Workbench and handle approval items
-4. Create several related [Topic Syntheses](topic-synthesis)
+:::tip 권장 Workflow
+최상의 결과를 얻으려면 이 Workflow를 실행하기 전에 다음 준비를 완료하는 것이 좋습니다:
+1. 관련 논문을 충분히 수집해 라이브러리에 추가합니다
+2. 모든 논문에 [Literature Analysis](literature-analysis)와 [Tag Regulator](tag-regulator)를 실행합니다
+3. Synthesis Workbench에서 Advance Matching을 실행하고 승인 항목을 처리합니다
+4. 관련 [Topic Synthesis](topic-synthesis)를 여러 개 생성합니다
 :::
 
-## Model Recommendation
+## 모델 권장 사항
 
-🟡 Models with **long context** are recommended. Writing Introduction and Related Work requires integrating digests, citation analysis, and Topic Synthesis results from a large number of papers, placing high demands on the context window.
+🟡 **긴 컨텍스트**를 갖춘 모델을 권장합니다. 서론과 관련 연구를 작성하려면 다수의 논문에서 생성한 다이제스트, 인용 분석, Topic Synthesis 결과를 통합해야 하므로 컨텍스트 윈도가 커야 합니다.
 
-## Related Workflows
+## 관련 Workflow
 
-- [Literature Analysis](literature-analysis) — Establish a structured knowledge foundation for papers
-- [Topic Synthesis](topic-synthesis) — Create topic syntheses first, then write the paper based on analysis results
+- [Literature Analysis](literature-analysis) — 논문을 위한 구조화된 지식 기반을 구축합니다
+- [Topic Synthesis](topic-synthesis) — 토픽 통합을 먼저 생성한 후 분석 결과를 바탕으로 논문을 작성합니다

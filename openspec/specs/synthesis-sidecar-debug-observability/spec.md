@@ -54,12 +54,18 @@ Production SHALL invoke a bounded, sanitized failure recorder only from failed l
 
 ### Requirement: Debug Dashboard SHALL present actionable correlated event detail
 
-The debug-only Synthesis Sidecar Dashboard SHALL render lifecycle and operation statuses with the shared semantic status badge system. A selected event SHALL expose a compact structured summary and the complete selected/related JSON payload, and JSON copy SHALL provide visible success or failure feedback.
+The debug-only Synthesis Sidecar Dashboard SHALL render a compact lifecycle status header, a 4-item summary metric strip, a single-row filter toolbar, an anti-squeeze trace list preserving trace row identity, and a tree-structured Causal Trace detail panel where lifecycle and operation statuses use the shared semantic badge system. Each span SHALL support expandable structured `facts` inspection without crowding the timeline, and JSON copy SHALL provide visible success or failure feedback.
 
 #### Scenario: Event timeline is displayed
 - **WHEN** started, succeeded, and failed events are present
 - **THEN** their statuses use accent, success, and error badge tones respectively
-- **AND** the selected event summary exposes only available identifiers and capacity fields
+- **AND** the trace table keeps outcome badges, short trace identifiers, timestamps, and counts readable without column squeeze
+- **AND** the selected causal trace panel renders parent/child spans with clear hierarchy and exposes only available identifiers, metrics, and capacity fields.
+
+#### Scenario: User expands span facts in Causal Trace detail
+- **WHEN** a span in the selected Causal Trace carries structured facts or metrics metadata
+- **THEN** the detail panel SHALL allow expanding and collapsing that span's formatted JSON facts locally without clearing the selected trace or rebuilding unchanged trace rows
+- **AND** spans without facts SHALL remain compact without empty expandable blocks.
 
 #### Scenario: Citation Graph layout failure is selected
 - **WHEN** a failed layout worker or mutation-result event is selected

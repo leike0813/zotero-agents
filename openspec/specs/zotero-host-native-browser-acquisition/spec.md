@@ -26,7 +26,7 @@ Host SHALL maintain named authentication profiles in the current Zotero profile 
 - **AND** task acquisition permission alone SHALL NOT authorize sign-out, account switching, or profile deletion.
 
 ### Requirement: Browser acquisition SHALL require a trusted live task grant
-Host SHALL admit acquisition operations only with a Host-issued grant bound to a live authorized ACP or SkillRunner task. Task approval SHALL cover acquisition for approved papers without per-action prompts. Acquisition permission SHALL be independent of mutation auto-approval.
+Host SHALL admit acquisition operations only with a Host-issued grant bound to a live authorized ACP, SkillRunner, or Built-in Pi Skill Run. Task approval SHALL cover acquisition for approved papers without per-action prompts. Acquisition permission SHALL be independent of mutation auto-approval.
 
 #### Scenario: Approved task uses existing institution access
 - **WHEN** a valid task opens a page for an ingested parent and its source facts

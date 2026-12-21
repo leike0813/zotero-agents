@@ -428,13 +428,18 @@ Topics and Index SHALL keep mounted rows proportional to the viewport and bounde
 
 ### Requirement: Offline exports retain independent interaction
 
-Standalone graph and topic exports SHALL render their supplied envelopes without requiring a live host and SHALL preserve local graph, reader and navigation interactions.
+Standalone graph and topic exports SHALL render their supplied envelopes without requiring a live host, SHALL preserve local graph, reader, timeline, digest, and navigation interactions, and SHALL render cleanly in both light and dark themes using the shared `--zs-*` / `--syn-*` styling without depending on hosted Workbench shell or chrome containers.
 
 #### Scenario: Export opens without Zotero
 
 - **WHEN** a user opens an exported topic or embedded graph with no host bridge
-- **THEN** its local navigation, graph selection and report content remain usable
+- **THEN** its local navigation, graph selection, timeline/digest inspection, and report content remain usable
 - **AND** local interactions do not attempt host maintenance.
+
+#### Scenario: Export renders under light and dark color schemes
+
+- **WHEN** a standalone topic export or standalone graph export opens in light or dark mode
+- **THEN** surfaces, controls, legends, reading prose, and inspector drawers SHALL maintain readable contrast and overflow-free layout without requiring hosted sidebar or statusbar mounts.
 
 ### Requirement: Workbench uses independent Preact region composition
 
@@ -527,13 +532,19 @@ Workbench SHALL resolve i18n message keys during projection/rendering and SHALL 
 
 ### Requirement: Hosted and offline Workbench builds have separate composition
 
-Hosted Workbench, standalone topic export and deep-reading graph export SHALL use separate entries. Offline entries SHALL import only their required graph/reader modules and local interactions, preserve usable export layouts, and keep their consumer asset paths stable. Source and built-in graph templates SHALL be synchronized.
+Hosted Workbench, standalone topic export, standalone topic slides export, and deep-reading graph export SHALL use separate entries. Offline entries SHALL import only their required modules, preserve usable export layouts, and keep consumer asset paths stable. Standard topic export and topic slides export SHALL stay bidirectionally isolated in bundle dependencies and stylesheets, and graph templates SHALL stay synchronized.
 
 #### Scenario: An offline artifact loads without a host
 
-- **WHEN** a topic export or embedded graph initializes from its supplied envelope
+- **WHEN** a topic export, topic slides export, or embedded graph initializes from its supplied envelope
 - **THEN** it SHALL render at the available content width using its export layout
 - **AND** it SHALL NOT need the complete hosted renderer or a live host bridge.
+
+#### Scenario: Standard topic export and slides export stay bidirectionally isolated
+
+- **WHEN** the offline bundles are built
+- **THEN** `standaloneTopicApp.ts` (`topic-export.bundle.js`) SHALL NOT import slide compiler, slide view, or `slides.css` dependencies
+- **AND** `standaloneTopicSlidesApp.ts` (`topic-slides-export.bundle.js`) SHALL NOT import `ReaderRegion`, `sections.tsx`, `GraphRegion`, `TimelineIsland`, `EvidenceDrawer`, or hosted Workbench shell modules.
 
 ### Requirement: Migration regression preserves surface parity and rendering evidence
 
@@ -568,14 +579,12 @@ The hosted Workbench document, its page stylesheet, and its application bundle S
 
 ### Requirement: Workbench SHALL use the shared page-chrome layer
 
-Synthesis Workbench SHALL take its control, text-scale, spacing and status-badge
-tokens, and its panel header, back entry, empty-state and badge patterns, from
-the shared page-chrome layer loaded by both page documents. It SHALL NOT keep a
-Workbench-private duplicate of those tokens, and its status chips SHALL keep
-their semantic variant colors in both themes.
-
-Home overview, service, and Focused Topics cards SHALL use the shared neutral
-card treatment and shared page-chrome tokens.
+Synthesis Workbench SHALL source control, text-scale, spacing, status-badge
+tokens, and panel-header, back-entry, empty-state, and badge patterns from the
+shared page-chrome layer without private duplicates. Status chips SHALL keep
+semantic colors across themes, Home cards SHALL use shared neutral styling, and
+surface tiers SHALL derive from `--zs-*` via Gecko 115-compatible
+`color-mix(in srgb, ...)` without forbidden CSS features.
 
 #### Scenario: Workbench renders a status chip
 
@@ -590,6 +599,17 @@ card treatment and shared page-chrome tokens.
   page-chrome layer
 - **THEN** Workbench controls and status chips SHALL pick up the change without
   editing a Workbench-private palette.
+
+#### Scenario: Workbench renders under Zotero host theme flattening
+
+- **WHEN** Synthesis Workbench loads in Zotero 7 (Gecko 115 ESR) or Zotero 9/10
+  (Gecko 140 ESR) in light or dark mode
+- **THEN** canvas, sidebar, card surfaces, elevated panels, and hairline borders
+  SHALL remain visually distinct through `color-mix(in srgb, ...)` tokens
+  grounded in `--zs-*`
+- **AND** stylesheets SHALL NOT rely on unsupported CSS features such as
+  `:has()`, `backdrop-filter`, HTML Popover API, CSS Anchor Positioning,
+  `@starting-style`, `light-dark()`, or `transition: all`.
 
 ### Requirement: Workbench surfaces SHALL own one primary content scroll region
 
@@ -1044,3 +1064,97 @@ Empty, whole and half-filled rating stars SHALL use one geometric outline indepe
 
 - **WHEN** a parent has a rating requiring a half star
 - **THEN** the filled half SHALL align with its outline at supported display scaling.
+
+### Requirement: Synthesis sidebar SHALL group navigation tabs and surface cached review counts
+
+Synthesis Workbench sidebar navigation SHALL render flat, low-noise list rows with a crisp active accent indicator, organize the eight navigation tabs in their preserved order into two lightweight localized sections (Knowledge Synthesis and Retrieval & Governance), support expanded and collapsed icon-rail states with readable tooltips, and display an optional open-review count badge derived solely from already-loaded cached snapshot data without issuing host reads.
+
+#### Scenario: Sidebar renders grouped navigation in expanded and collapsed states
+
+- **WHEN** the hosted Synthesis Workbench renders its sidebar navigation
+- **THEN** the eight tabs SHALL appear in their preserved order under the Knowledge Synthesis group (Home, Topics, Concepts, Citation Graph) and the Retrieval & Governance group (Index, Vector Search, Tags, Review)
+- **AND** collapsing the sidebar to icon-rail mode SHALL hide section headings and text labels while preserving each tab's accessible label, tooltip title, and active accent indicator.
+
+#### Scenario: Sidebar surfaces open review count from cached snapshot state
+
+- **WHEN** already-loaded cached Home or Review snapshot data reports a positive open-review count
+- **THEN** the Review navigation item SHALL display a compact read-only count badge reflecting that value
+- **AND** rendering the sidebar SHALL NOT trigger additional host reads, wire actions, or maintenance work when review counts are not yet loaded.
+
+### Requirement: Synthesis outer chrome SHALL preserve multi-root isolation and flat control hierarchy
+
+Synthesis Workbench topbar, Sidecar runtime indicator, and fixed bottom action statusbar SHALL maintain independent Preact region isolation and flat desktop-console chrome. View-level primary actions and secondary-view back links SHALL remain inside each surface's fixed panel header rather than moving into the topbar region.
+
+#### Scenario: Topbar and Sidecar indicator render independently of business surfaces
+
+- **WHEN** the user switches between Workbench tabs or opens the Sidecar runtime details popover
+- **THEN** the topbar SHALL display the active view title alongside the native `<details>` Sidecar runtime indicator without hoisting business-surface primary buttons or Reader back links into the topbar
+- **AND** updating chrome statusbar progress or opening the background jobs popover SHALL NOT rebuild unrelated mounted business surfaces or persistent graph containers.
+
+### Requirement: Synthesis Home SHALL present a semantic KPI strip and low-noise service cards
+
+Synthesis Home SHALL render its four Library Overview metrics as a responsive semantic KPI strip with direct tab navigation, style the Sync and Semantic Retrieval service cards and Focused Topics grid with low-noise neutral surfaces while preserving the existing runtime-privacy boundary and single shared Preferences entry, and present all five WebDAV conflict-resolution strategies cleanly in the conflict dialog.
+
+#### Scenario: Home sections render with semantic KPI strip
+
+- **WHEN** Synthesis Home renders
+- **THEN** Library Overview, the Sync and Semantic Retrieval panels, and Focused Topics SHALL appear in their preserved order
+- **AND** the four Library Overview metrics SHALL render as a compact semantic KPI strip with tabular figures and direct navigation to their owning tabs
+- **AND** the service panels SHALL sit side by side on wide viewports and stack cleanly on narrow widths without exposing addresses, paths, model identifiers, dimensions, timestamps, raw diagnostics, or logs.
+
+#### Scenario: WebDAV conflict resolution preserves all strategies
+
+- **WHEN** WebDAV Sync reports unresolved file conflicts and the user opens the conflict resolution dialog from Home
+- **THEN** the dialog SHALL present localized conflict metadata (remote path and base/local/remote hashes when supplied) and all five host-supported resolution strategies (`keep_local`, `save_remote_copy`, `clear_after_manual_edit`, `use_remote`, `mark_needs_attention`) without clipping or wrapping action controls.
+
+### Requirement: Synthesis core discovery surfaces SHALL use unified panel headers and anti-squeeze layouts
+
+Topics (including Topic Graph), Vector Search (Retrieval Explorer), and Concepts surfaces SHALL render their titles, mode switchers, and primary view actions inside each surface's fixed `.zs-panel-header` under L0–L4 single-scroll ownership. Filter toolbars, virtualized grids/lists, and data tables SHALL prevent column squeeze and preserve bounded virtualization, bounded alias chips, and open-only review filtering.
+
+#### Scenario: Topics and Topic Graph switch modes cleanly
+
+- **WHEN** the user switches Topics between Grid, List, and Graph modes or switches Topic Graph between `hierarchy`, `neighborhood`, and `unplaced`
+- **THEN** the fixed panel header SHALL retain the segmented mode switcher, `Create Topic`, sort/filter controls, and deleted-topic cleanup action without moving actions into the Workbench topbar
+- **AND** Grid and List modes SHALL preserve bounded windowed rendering, planned/stale lifecycle actions, and anti-squeeze metadata/action alignment
+- **AND** Topic Graph SHALL preserve its four relation-type legend items, right inspector panel, and open-only inline relation review queue.
+
+#### Scenario: Retrieval Explorer renders semantic search and indexed browse modes
+
+- **WHEN** the user uses Vector Search in Semantic Search or Indexed Content mode
+- **THEN** the fixed panel header SHALL keep the independent Preferences entry and segmented mode switcher outside the scrollable results region
+- **AND** Semantic Search SHALL preserve Papers/Topics target switching, cursor pagination, and localized error-code banners
+- **AND** Indexed Content SHALL preserve library/source/status filters, expandable fragment slices, and the collapsible Retrieval Maintenance sub-panel without nested primary scrollbars.
+
+#### Scenario: Concepts table and inline review panel prevent squeeze
+
+- **WHEN** Concepts renders in a narrow or standard Workbench pane
+- **THEN** the fixed header and toolbar SHALL keep search, status filter, concept-overlay toggle, stale-cache notice, and batch-delete bar aligned without overlap
+- **AND** `.concept-table-wrap` SHALL serve as the single primary scroll region with horizontal scroll fallback and non-wrapping status/count/action cells while keeping at most three visible alias chips plus one `+N` overflow chip per row
+- **AND** the collapsible inline concept review panel SHALL remain a bounded secondary area preserving merge-target selection and queue pagination.
+
+### Requirement: Synthesis heavy workbenches SHALL preserve state machines under anti-squeeze low-noise chrome
+
+Citation Graph, Index (including Canonical Revision Workbench and Index Review Drawer), Tags, and Review Center SHALL adopt unified low-noise desktop console chrome and anti-squeeze layouts while preserving persistent WebGL mounts, measured windowed virtualization, Index session LRU and pagination anchors, Tags density/bulk/import workflows, and Review Center's queued batch decision workflow.
+
+#### Scenario: Citation Graph updates chrome without resetting WebGL state
+
+- **WHEN** Citation Graph renders its refined search/filter bar, separate cache-rebuild and layout-rebuild actions, zoom controls, combined size/halo/direction legend, and inspector drawer
+- **THEN** switching tabs or updating chrome state SHALL keep the persistent Sigma WebGL mount and camera intact without recreating the canvas container
+- **AND** explicit Search submit, Clear reset, continuation-page merging, and hidden-target citation evidence inspection SHALL remain unchanged.
+
+#### Scenario: Index and Canonical Revision Workbench render large datasets without squeeze
+
+- **WHEN** the user browses Index (`all` / `library` / `referenced` scopes and 6-state binding filters), expands parent references, or opens Canonical Revision Workbench or Index Review Drawer
+- **THEN** fixed headers, filter rows, and the bottom icon pagination bar SHALL remain pinned while parent rows and expanded references scroll smoothly inside their measured virtual window preserving visible-row anchor stability, four artifact icons, and shared five-star rating cells
+- **AND** Canonical Revision Workbench SHALL preserve its alphabetical jump bar, windowed rows, multi-select merge picker, pending queue, and side-by-side edit/compare drawer without column squeeze.
+
+#### Scenario: Tags workbench keeps windowed density, bulk staging, and bounded import preview
+
+- **WHEN** the user switches Tags between Controlled Vocabulary and Staged Inbox, toggles compact/comfortable density, edits entries inline, or opens the tag import conflict preview
+- **THEN** `.tags-table-wrap` SHALL scroll as the single primary scroll region with measured windowed rows, non-wrapping actions/validation badges, and preserved staged bulk promote/discard/clear controls
+- **AND** the import conflict preview SHALL remain a bounded secondary panel (`max-height: 45%`) preserving merge strategy selection.
+
+#### Scenario: Review Center preserves queued batch decision workflow and manual target picker
+
+- **WHEN** the user reviews items across Reference Match, Concepts, and Topic Graph in Review Center
+- **THEN** queuing decisions (`Queue` -> `Apply Pending` / `Clear Pending`), all six reference decision actions (including `reverse_accept` and `manual_target`), the anchored manual target picker overlay, cluster canonical merge evidence cards, and `open` / `accepted` / `all` terminal filters SHALL remain functionally intact with anti-squeeze row alignment.

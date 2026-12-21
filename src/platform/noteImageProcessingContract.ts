@@ -12,7 +12,7 @@ export type NoteImageRadarDimension = {
 };
 
 export type NoteImageProcessingBytesRequest = {
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   mimeType: string;
   radar?: never;
   options: NoteImageProcessingOptions;
@@ -36,7 +36,7 @@ export function isNoteImageRadarRequest(
 }
 
 export type NoteImageProcessingResult = {
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   mimeType: "image/jpeg" | "image/png";
   width: number;
   height: number;

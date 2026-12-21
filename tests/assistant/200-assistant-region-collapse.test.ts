@@ -10,6 +10,7 @@ import {
   autoCollapsed,
   createRegionCollapseController,
   effectiveCollapsed,
+  isRegionForceCollapsed,
   nextOverride,
   resolveAutoStage,
   type CollapseRegionName,
@@ -40,48 +41,53 @@ describe("Assistant Workspace region collapse", function () {
   describe("resolveAutoStage", function () {
     it("classifies heights into stages from scratch", function () {
       assert.equal(resolveAutoStage(800, 0), 0);
-      assert.equal(resolveAutoStage(681, 0), 0);
-      assert.equal(resolveAutoStage(620, 0), 1);
-      assert.equal(resolveAutoStage(540, 0), 2);
-      assert.equal(resolveAutoStage(500, 0), 2);
-      assert.equal(resolveAutoStage(440, 0), 3);
-      assert.equal(resolveAutoStage(300, 0), 3);
+      assert.equal(resolveAutoStage(541, 0), 0);
+      assert.equal(resolveAutoStage(480, 0), 1);
+      assert.equal(resolveAutoStage(400, 0), 2);
+      assert.equal(resolveAutoStage(360, 0), 2);
+      assert.equal(resolveAutoStage(340, 0), 3);
+      assert.equal(resolveAutoStage(260, 0), 3);
     });
 
     it("deepens immediately when an enter threshold is crossed", function () {
-      assert.equal(resolveAutoStage(500, 0), 2);
-      assert.equal(resolveAutoStage(430, 1), 3);
+      assert.equal(resolveAutoStage(390, 0), 2);
+      assert.equal(resolveAutoStage(330, 1), 3);
     });
 
     it("holds the previous stage inside the hysteresis band", function () {
       // Above the enter threshold but below the exit threshold: no change.
-      assert.equal(resolveAutoStage(650, 1), 1);
-      assert.equal(resolveAutoStage(560, 2), 2);
-      assert.equal(resolveAutoStage(470, 3), 3);
+      assert.equal(resolveAutoStage(510, 1), 1);
+      assert.equal(resolveAutoStage(430, 2), 2);
+      assert.equal(resolveAutoStage(370, 3), 3);
     });
 
     it("recovers only after crossing the exit threshold", function () {
-      assert.equal(resolveAutoStage(681, 1), 0);
-      assert.equal(resolveAutoStage(601, 2), 1);
-      assert.equal(resolveAutoStage(501, 3), 2);
+      assert.equal(resolveAutoStage(541, 1), 0);
+      assert.equal(resolveAutoStage(461, 2), 1);
+      assert.equal(resolveAutoStage(401, 3), 2);
       // Recovery cascades through multiple stages in one step.
-      assert.equal(resolveAutoStage(720, 3), 0);
+      assert.equal(resolveAutoStage(600, 3), 0);
     });
   });
 
   describe("override state machine", function () {
-    it("derives auto collapse flags from the stage", function () {
-      assert.isFalse(autoCollapsed("banner", 0));
+    it("derives auto collapse flags from the stage with banner collapsed by default", function () {
+      assert.isTrue(autoCollapsed("banner", 0));
       assert.isTrue(autoCollapsed("banner", 1));
+      assert.isFalse(isRegionForceCollapsed("banner", 0));
+      assert.isTrue(isRegionForceCollapsed("banner", 1));
       assert.isFalse(autoCollapsed("composer", 1));
       assert.isTrue(autoCollapsed("composer", 2));
       assert.isFalse(autoCollapsed("toolbar", 2));
       assert.isTrue(autoCollapsed("toolbar", 3));
     });
 
-    it("lets a manual override win over the auto stage", function () {
-      assert.isTrue(effectiveCollapsed(null, "banner", 1));
-      assert.isFalse(effectiveCollapsed(false, "banner", 3));
+    it("lets manual overrides win except when banner is height-force-collapsed", function () {
+      assert.isTrue(effectiveCollapsed(null, "banner", 0));
+      assert.isFalse(effectiveCollapsed(false, "banner", 0));
+      assert.isTrue(effectiveCollapsed(false, "banner", 1));
+      assert.isTrue(effectiveCollapsed(false, "banner", 3));
+      assert.isFalse(effectiveCollapsed(false, "composer", 2));
       assert.isTrue(effectiveCollapsed(true, "toolbar", 0));
     });
 
@@ -147,22 +153,40 @@ describe("Assistant Workspace region collapse", function () {
         : null;
     }
 
-    it("creates a labelled toggle button inside each region container", function () {
+    it("creates a labelled toggle button inside each region container with banner collapsed by default", function () {
       const { regions } = setup();
       for (const name of ["toolbar", "banner", "composer"] as const) {
         const button = toggleOf(regions[name]);
         assert.exists(button, `${name} toggle exists`);
-        assert.equal(button!.getAttribute("aria-expanded"), "true");
         assert.equal(button!.getAttribute("data-collapse-region"), name);
-        assert.equal(button!.getAttribute("aria-label"), `Collapse ${name}`);
-        assert.equal(button!.getAttribute("title"), `Collapse ${name}`);
+        const expectCollapsed = name === "banner";
+        assert.equal(
+          button!.getAttribute("aria-expanded"),
+          expectCollapsed ? "false" : "true",
+        );
+        assert.equal(
+          button!.getAttribute("aria-label"),
+          expectCollapsed ? `Expand ${name}` : `Collapse ${name}`,
+        );
+        assert.equal(
+          button!.getAttribute("title"),
+          expectCollapsed ? `Expand ${name}` : `Collapse ${name}`,
+        );
       }
+      assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isFalse(
+        regions.toolbar!.classList.contains("is-region-collapsed"),
+      );
+      assert.isFalse(
+        regions.composer!.classList.contains("is-region-collapsed"),
+      );
     });
 
     it("toggles the collapsed class on the target region only", function () {
       const { regions, controller } = setup();
+      // Banner starts collapsed; toggling expands only the banner.
       controller.toggle("banner");
-      assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
       assert.isFalse(
         regions.toolbar!.classList.contains("is-region-collapsed"),
       );
@@ -170,25 +194,38 @@ describe("Assistant Workspace region collapse", function () {
         regions.composer!.classList.contains("is-region-collapsed"),
       );
       const button = toggleOf(regions.banner)!;
-      assert.equal(button.getAttribute("aria-expanded"), "false");
-      assert.equal(button.getAttribute("aria-label"), "Expand banner");
+      assert.equal(button.getAttribute("aria-expanded"), "true");
+      assert.equal(button.getAttribute("aria-label"), "Collapse banner");
     });
 
     it("returns to auto mode when toggled back to the auto value", function () {
       const { regions, controller } = setup();
       controller.toggle("banner");
-      assert.isTrue(controller.getOverride("banner"));
+      assert.isFalse(controller.getOverride("banner"));
       controller.toggle("banner");
       assert.isNull(controller.getOverride("banner"));
-      assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
     });
 
-    it("collapses regions by stage and keeps manual overrides sticky", function () {
+    it("force-collapses banner when height is constrained and restores prior expansion once recovered", function () {
       const { root, regions, controller } = setup();
-      controller.setViewportHeight(500);
+      // User expands banner while height is unconstrained.
+      controller.toggle("banner");
+      assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isFalse(controller.isForceCollapsed("banner"));
+
+      // Dropping to stage 2 (<= 400px) forces banner collapsed & locks its toggle.
+      controller.setViewportHeight(380);
       assert.equal(controller.getStage(), 2);
       assert.equal(root.getAttribute("data-collapse-stage"), "2");
+      assert.equal(root.getAttribute("data-banner-forced-collapse"), "true");
       assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isTrue(controller.isForceCollapsed("banner"));
+      assert.isTrue(toggleOf(regions.banner)!.disabled);
+      assert.equal(
+        toggleOf(regions.banner)!.getAttribute("data-collapse-forced"),
+        "true",
+      );
       assert.isTrue(
         regions.composer!.classList.contains("is-region-collapsed"),
       );
@@ -196,17 +233,34 @@ describe("Assistant Workspace region collapse", function () {
         regions.toolbar!.classList.contains("is-region-collapsed"),
       );
 
-      // Manual expand of the banner survives deeper auto stages.
+      // Attempting to expand banner while forced-collapsed is ignored.
       controller.toggle("banner");
-      assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
+
+      // Manual expand of composer still survives deeper auto stages.
+      controller.toggle("composer");
+      assert.isFalse(
+        regions.composer!.classList.contains("is-region-collapsed"),
+      );
       controller.setViewportHeight(300);
       assert.equal(controller.getStage(), 3);
       assert.isTrue(regions.toolbar!.classList.contains("is-region-collapsed"));
-      assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
+      assert.isFalse(
+        regions.composer!.classList.contains("is-region-collapsed"),
+      );
 
-      // Auto recovery still respects the override.
-      controller.setViewportHeight(720);
+      // Hysteresis band (510px) keeps banner force-collapsed until > 540px.
+      controller.setViewportHeight(510);
+      assert.equal(controller.getStage(), 1);
+      assert.isTrue(regions.banner!.classList.contains("is-region-collapsed"));
+
+      // Recovering past 540px unlocks banner and restores the user's expanded state.
+      controller.setViewportHeight(600);
       assert.equal(controller.getStage(), 0);
+      assert.equal(root.getAttribute("data-banner-forced-collapse"), "false");
+      assert.isFalse(controller.isForceCollapsed("banner"));
+      assert.isFalse(toggleOf(regions.banner)!.disabled);
+      assert.isFalse(regions.banner!.classList.contains("is-region-collapsed"));
       assert.isFalse(
         regions.toolbar!.classList.contains("is-region-collapsed"),
       );

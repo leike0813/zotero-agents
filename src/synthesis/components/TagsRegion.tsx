@@ -732,12 +732,12 @@ function TagsTableShell(props: {
   }
   return (
     <div
-      class={`tags-table-wrap ${props.className}`}
+      class={`tags-table-wrap syn-table-frame ${props.className}`}
       ref={props.scrollRef}
       onScroll={props.onScroll}
       onFocusIn={props.onFocusIn}
     >
-      <table class="tags-table">
+      <table class="tags-table syn-table">
         <thead>
           <tr>
             {props.headers.map((header, index) => (
@@ -808,6 +808,7 @@ function HostCommandButton(props: {
   args?: Record<string, unknown>;
   active?: boolean;
   disabled?: boolean;
+  className?: string;
   pendingKeys: ReadonlySet<string>;
   onAction: SynthesisWorkbenchTagsActionHandler;
 }) {
@@ -816,8 +817,13 @@ function HostCommandButton(props: {
     props.args || {},
   );
   const pending = Boolean(key) && props.pendingKeys.has(key);
-  const className =
-    `${props.active ? "active" : ""}${pending ? " is-busy" : ""}`.trim();
+  const className = [
+    props.active ? "active" : "",
+    pending ? "is-busy" : "",
+    props.className || "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <button
       type="button"
@@ -968,7 +974,7 @@ function TagsSummaryBar(props: {
 }) {
   const { t, selection, pendingKeys, onAction } = props;
   return (
-    <div class="tags-summary-bar">
+    <div class="tags-summary-bar zs-panel-header">
       <div class="tags-summary-primary">
         <div class="tags-summary-metrics">
           <SummaryMetric
@@ -1167,6 +1173,7 @@ function VocabularyTableRow(props: {
             {props.editing ? (
               <button
                 type="button"
+                class="primary"
                 onClick={(event) => {
                   event.preventDefault();
                   props.onApplyDraft(readDraft());
@@ -1188,6 +1195,7 @@ function VocabularyTableRow(props: {
             {!builtin ? (
               <button
                 type="button"
+                class="danger"
                 onClick={(event) => {
                   event.preventDefault();
                   props.onDelete();
@@ -1361,7 +1369,7 @@ function VocabularySubview(
   const editing = selection.editingVocabularyTag;
   return (
     <div class="tags-subview">
-      <div class="panel-header panel-toolbar">
+      <div class="panel-header panel-toolbar zs-panel-header tags-filter-bar">
         <div class="filters">
           <input
             data-synthesis-control-key="tags.search"
@@ -1807,7 +1815,7 @@ function StagedInboxSubview(props: SubviewProps) {
   };
   return (
     <div class="tags-subview">
-      <div class="panel-header panel-toolbar">
+      <div class="panel-header panel-toolbar zs-panel-header tags-filter-bar">
         <div class="filters">
           <input
             data-synthesis-control-key="tags.stagedSearch"
@@ -1831,6 +1839,7 @@ function StagedInboxSubview(props: SubviewProps) {
           />
           <button
             type="button"
+            class="danger"
             disabled={!selection.stagedCount}
             onClick={(event) => {
               event.preventDefault();
@@ -1871,6 +1880,7 @@ function StagedInboxSubview(props: SubviewProps) {
         </span>
         <HostCommandButton
           t={t}
+          className="primary"
           label={t("synthesis-action-promote-selected")}
           command="promoteStagedTagSuggestions"
           args={{ tags: selectedVisible }}
@@ -1880,6 +1890,7 @@ function StagedInboxSubview(props: SubviewProps) {
         />
         <HostCommandButton
           t={t}
+          className="danger"
           label={t("synthesis-action-discard-selected")}
           command="discardStagedTagSuggestions"
           args={{ tags: selectedVisible }}
@@ -1889,6 +1900,7 @@ function StagedInboxSubview(props: SubviewProps) {
         />
         <button
           type="button"
+          class="ghost"
           disabled={selectedVisible.length === 0}
           onClick={(event) => {
             event.preventDefault();
@@ -2168,6 +2180,7 @@ function TagImportPanel(props: {
             <Fragment>
               <HostCommandButton
                 t={t}
+                className="primary"
                 label={t("synthesis-action-merge-non-conflicting")}
                 command="applyTagVocabularyImport"
                 args={{ payload: draft, action: "merge-non-conflicting" }}
@@ -2188,6 +2201,7 @@ function TagImportPanel(props: {
           ) : null}
           <HostCommandButton
             t={t}
+            className={preview ? "" : "primary"}
             label={t("synthesis-action-preview-import")}
             command="previewTagVocabularyImport"
             args={{ payload: draft }}
@@ -2197,6 +2211,7 @@ function TagImportPanel(props: {
           />
           <button
             type="button"
+            class="ghost"
             onClick={(event) => {
               event.preventDefault();
               props.onClose(signature);

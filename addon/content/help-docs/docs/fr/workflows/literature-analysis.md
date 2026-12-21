@@ -2,11 +2,11 @@
 
 ## Objectif
 
-Générer des résumés de littérature, des listes de références et des rapports d'analyse de citation à partir de pièces jointes PDF ou Markdown.
+À partir du PDF ou du Markdown, le workflow produit un résumé, une bibliographie, une analyse des citations et une évaluation de l’article.
 
 **Literature Analysis est la pierre angulaire de la gestion littéraire agentique** — chaque article ingéré devrait être traité par ce workflow. Il établit une base de connaissances structurée pour chaque article, et toutes les fonctionnalités avancées telles que les graphes de citation et la Topic Synthesis dépendent des sorties de ce workflow.
 
-Ce workflow appelle la compétence `literature-analysis` sur le backend Skill-Runner pour effectuer une analyse structurée des articles académiques.
+Dans les paramètres d’exécution, choisissez le backend Skill-Runner ou ACP, le modèle et le mode avant de lancer le workflow.
 
 :::tip Bonnes Pratiques
 - **Extraire le Markdown d'abord** : Avant d'exécuter Literature Analysis, il est recommandé d'utiliser [MinerU](#doc/workflows%2Fmineru) pour convertir d'abord le PDF en Markdown. Le Markdown original améliore significativement la compréhension par l'IA de la structure de l'article.
@@ -30,21 +30,22 @@ Ce workflow appelle la compétence `literature-analysis` sur le backend Skill-Ru
 ### Méthodes de Déclenchement
 
 - Sélectionner directement une pièce jointe PDF ou Markdown
-- Sélectionner la notice parente, et le plugin déploiera automatiquement sa première pièce jointe éligible
+- La sélection de la notice parente prime sur les pièces jointes sélectionnées avec elle. Pour cette notice, les fichiers sont classés du plus ancien au plus récent selon `createdAt`, puis par nom en cas d’égalité. Le workflow prend le Markdown dont le nom sans extension correspond au premier PDF, à défaut le premier Markdown disponible, puis le premier PDF s’il n’y a aucun Markdown.
 
 ## Flux d'Exécution
 
 ```
 1. Construire la Requête
-   └── Téléverser le fichier source vers Skill-Runner
+   └── Téléverser la source vers le backend choisi
        └── Invoquer skill_id: "literature-analysis"
 
-2. Traitement Skill-Runner
+2. Traitement par le backend
    └── Analyser le contenu du document
-       └── Générer trois sorties :
+       └── Résultats d’une analyse complète
            ├── digest.md          (Résumé Littéraire)
            ├── references.json    (Liste de Références)
-           └── citation_analysis.json (Analyse de Citation)
+           ├── citation_analysis.json (Analyse de Citation)
+           └── literature_score.json (Évaluation de l’article)
 
 3. Renvoyer les Résultats
    └── Télécharger le bundle (zip)
@@ -54,6 +55,8 @@ Ce workflow appelle la compétence `literature-analysis` sur le backend Skill-Ru
 ### Mode d'Exécution
 
 Entièrement automatique, aucune intervention utilisateur requise. Soumettez et attendez la fin.
+
+Si les quatre résultats sont disponibles et le score valide, l’analyse est ignorée. Si seul le score manque ou est invalide, le workflow recalcule le score sans modifier les trois autres notes ni lancer Tag Regulator. Si le résumé, les références ou l’analyse des citations manquent, il relance l’analyse complète.
 
 ### Configuration d'Exécution
 
@@ -71,13 +74,12 @@ La durée dépend principalement de la standardisation du format des référence
 
 ## Sorties
 
-Une fois l'exécution terminée, **3 Notes Zotero** sont créées sous la notice parente :
+Une analyse complète crée ou met à jour quatre notes sous la notice parente.
 
 ### 1. Note Résumé
 
 - Type : `data-zs-note-kind="digest"`
 - Contenu : Résumé littéraire rendu en HTML couvrant le contexte de recherche, les méthodes, les résultats et les conclusions
-- Stratégie de mise à jour : Chaque exécution met à jour la note portant le même nom (écrase si elle existe déjà)
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_digest.webp" alt="Note Résumé de Literature Analysis" title="Note Résumé de Literature Analysis" loading="lazy" /><figcaption>Note Résumé de Literature Analysis</figcaption></figure>
 
@@ -89,7 +91,6 @@ Le contenu affiché dans la note est **rendu** à partir des données du backend
 
 - Type : `data-zs-note-kind="references"`
 - Contenu : Table HTML des références (#, Année, Titre, Auteurs, Source, Localisation)
-- Stratégie de mise à jour : Chaque exécution met à jour la note portant le même nom
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_references.webp" alt="Note Références de Literature Analysis" title="Note Références de Literature Analysis" loading="lazy" /><figcaption>Note Références de Literature Analysis</figcaption></figure>
 
@@ -97,9 +98,14 @@ Le contenu affiché dans la note est **rendu** à partir des données du backend
 
 - Type : `data-zs-note-kind="citation-analysis"`
 - Contenu : Rapport d'analyse de citation incluant le contexte de citation et la classification de l'intention de citation
-- Stratégie de mise à jour : Chaque exécution met à jour la note portant le même nom
 
 <figure class="zs-doc-figure"><img src="chrome://zotero-skills/content/help-docs/assets/img/docs/workflows/literature-analysis_citation-analysis.webp" alt="Note Analyse de Citation de Literature Analysis" title="Note Analyse de Citation de Literature Analysis" loading="lazy" /><figcaption>Note Analyse de Citation de Literature Analysis</figcaption></figure>
+
+### 4. Évaluation de l’article
+
+`data-zs-note-kind="literature-score"`
+
+Le score comprend une appréciation sur cinq étoiles, le niveau de confiance, un score ajusté selon cette confiance et le détail par critère. Un graphique radar peut accompagner la note si les images sont prises en charge.
 
 ## Paramètres
 
@@ -117,9 +123,7 @@ Valeurs disponibles pour `language` : `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `de-DE
 
 ## Dépendances
 
-- **Backend** : Service Skill-Runner
-- **Configuration du Backend** : Configurer un backend de type Skill-Runner dans le Gestionnaire de Backends
-- **Compétence** : La compétence `literature-analysis` doit être déployée sur le Skill-Runner
+- Le backend choisi doit disposer de la compétence `literature-analysis`
 
 ## Workflows Associés
 

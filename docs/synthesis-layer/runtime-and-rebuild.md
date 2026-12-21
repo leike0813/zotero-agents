@@ -215,6 +215,7 @@ The full data-boundary decision is in [Library SSOT and Sidecar Cache](./library
 
 - Zotero Library metadata is paged or resolved by stable ref through the Host read port when correctness matters.
 - Source artifact scans return descriptors only; content is read one opaque locator at a time with the scanned hash.
+- Topic Digest references can identify the source with a paper ref and Zotero note key. Workbench resolves incomplete references to the exact managed child note, then supplies its opaque locator and payload hash to the normal guarded read. Workflow paths are run-local metadata. A missing, moved, or unreadable note leaves that digest unavailable.
 - Representative-image enrichment is opt-in and best-effort. It reads only a requested digest note, requires a note-child image attachment, limits decoded content to 2 MiB, and never makes digest markdown availability depend on the image result.
 - Remote export delivery accepts at most 256 text entries, 5 MiB per entry, and 50 MiB total; archive paths are relative and unique, and no local temporary path crosses the Host port.
 - Citation Graph layout compute accepts the deterministic default projection at up to 20,000 nodes and 80,000 endpoint-closed edges, never holds the library write lock during kernel execution, and requires a matching full graph hash at promotion.

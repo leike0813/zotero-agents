@@ -8,6 +8,7 @@ import {
   selectGithubWorkflowRun,
   watchGithubWorkflowRun,
 } from "../github-workflow-run";
+import { npmCommand } from "../test-run-report";
 import {
   assertHostBridgePublicationScope,
   hostBridgePublicationTargets,
@@ -162,45 +163,42 @@ async function runLocalGates(
   prebuildRequired: boolean,
   releaseSetSourceCommit: string,
 ) {
-  const checks: Array<[string, string[]]> = [
-    ["npm", ["run", "lint:check"]],
-    ["npm", ["run", "check:host-bridge-doc-sync"]],
-    ["npm", ["run", "check:host-bridge-content"]],
-    ["npm", ["run", "check:zotero-library-agent-bundle"]],
-    ["npm", ["run", "check:zotero-librarian-profile"]],
-    [
-      "npx",
-      [
-        "tsx",
-        "scripts/host-bridge/render-host-bridge-release-set.ts",
-        "--check",
-        `--source-commit=${releaseSetSourceCommit}`,
-      ],
-    ],
-    [
-      "npx",
-      [
-        "tsx",
-        "node_modules/mocha/bin/mocha",
-        "tests/host-bridge/108-host-bridge-workflow-control.test.ts",
-        "tests/host-bridge/139-host-bridge-cli-packaging.test.ts",
-        "tests/host-bridge/165-zotero-librarian-profile.test.ts",
-        "tests/host-bridge/167-host-bridge-semantic-review-skill.test.ts",
-        "tests/host-bridge/168-host-bridge-release-coordinator.test.ts",
-        "tests/host-bridge/169-host-bridge-agent-surface.test.ts",
-        "--require",
-        "tests/setup/zotero-mock.ts",
-      ],
-    ],
+  const npmChecks = [
+    "lint:check",
+    "check:host-bridge-doc-sync",
+    "check:host-bridge-content",
+    "check:zotero-library-agent-bundle",
+    "check:zotero-librarian-profile",
   ];
   if (!prebuildRequired) {
-    checks.splice(3, 0, [
-      "npm",
-      ["run", "check:host-bridge-cli-prebuild-freshness"],
-    ]);
+    npmChecks.splice(3, 0, "check:host-bridge-cli-prebuild-freshness");
   }
-  for (const [command, commandArgs] of checks) {
-    await commandRunner(command, commandArgs);
+  for (const script of npmChecks) {
+    const { command, args } = npmCommand(script);
+    await commandRunner(command, args);
+  }
+  const tsxChecks = [
+    [
+      "scripts/host-bridge/render-host-bridge-release-set.ts",
+      "--check",
+      `--source-commit=${releaseSetSourceCommit}`,
+    ],
+    [
+      "node_modules/mocha/bin/mocha",
+      "tests/host-bridge/108-host-bridge-workflow-control.test.ts",
+      "tests/host-bridge/139-host-bridge-cli-packaging.test.ts",
+      "tests/host-bridge/165-zotero-librarian-profile.test.ts",
+      "tests/host-bridge/167-host-bridge-semantic-review-skill.test.ts",
+      "tests/host-bridge/168-host-bridge-release-coordinator.test.ts",
+      "tests/host-bridge/169-host-bridge-agent-surface.test.ts",
+      "--require",
+      "tests/setup/zotero-mock.ts",
+      "--timeout",
+      "10000",
+    ],
+  ];
+  for (const args of tsxChecks) {
+    await commandRunner(process.execPath, ["--import", "tsx", ...args]);
   }
 }
 

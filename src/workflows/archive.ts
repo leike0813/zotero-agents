@@ -73,11 +73,17 @@ export type WorkflowArchiveApi = {
     control?: WorkflowCallControl,
   ) => Promise<WorkflowArchiveMeasureResultDto & { targetPath: string }>;
   withExtractedZip: <T>(
-    input: { sourcePath: string },
+    input: { sourcePath: string; limits?: WorkflowArchiveExtractionLimits },
     control: WorkflowCallControl,
     callback: (archive: WorkflowExtractedArchive) => Promise<T> | T,
   ) => Promise<T>;
 };
+
+export type WorkflowArchiveExtractionLimits = Readonly<{
+  entryBytes?: number;
+  totalBytes?: number;
+  depth?: number;
+}>;
 
 type ValidatedArchiveEntry = {
   name: string;
@@ -138,6 +144,46 @@ export const WORKFLOW_ARCHIVE_LIMITS = Object.freeze({
   entryNameLength: 1024,
   depth: 64,
 });
+
+type ResolvedExtractionLimits = {
+  entries: number;
+  entryNameLength: number;
+  entryBytes: number;
+  totalBytes: number;
+  depth: number;
+};
+
+// Callers may only tighten the fixed archive defaults; a supplied bound is
+// clamped to the default so extraction can never be widened through this seam.
+function resolveExtractionLimits(
+  limits?: WorkflowArchiveExtractionLimits,
+): ResolvedExtractionLimits {
+  const bound = (value: number | undefined, cap: number, field: string) => {
+    if (value === undefined) return cap;
+    if (!Number.isSafeInteger(value) || value <= 0)
+      throw invalidRequest(
+        "invalid_value",
+        "Archive extraction limit is invalid",
+        field,
+      );
+    return Math.min(value, cap);
+  };
+  return {
+    entries: WORKFLOW_ARCHIVE_LIMITS.entries,
+    entryNameLength: WORKFLOW_ARCHIVE_LIMITS.entryNameLength,
+    entryBytes: bound(
+      limits?.entryBytes,
+      WORKFLOW_ARCHIVE_LIMITS.entryBytes,
+      "limits.entryBytes",
+    ),
+    totalBytes: bound(
+      limits?.totalBytes,
+      WORKFLOW_ARCHIVE_LIMITS.totalBytes,
+      "limits.totalBytes",
+    ),
+    depth: bound(limits?.depth, WORKFLOW_ARCHIVE_LIMITS.depth, "limits.depth"),
+  };
+}
 
 function invalidRequest(
   reason:
@@ -241,7 +287,10 @@ function entryBytes(content: ValidatedArchiveEntry["content"]) {
       : null;
 }
 
-export function normalizeWorkflowArchiveEntryName(rawName: unknown) {
+export function normalizeWorkflowArchiveEntryName(
+  rawName: unknown,
+  maxDepth: number = WORKFLOW_ARCHIVE_LIMITS.depth,
+) {
   const source = String(rawName || "")
     .replace(/\\/g, "/")
     .trim();
@@ -272,8 +321,8 @@ export function normalizeWorkflowArchiveEntryName(rawName: unknown) {
       "name",
     );
   }
-  if (parts.length > WORKFLOW_ARCHIVE_LIMITS.depth) {
-    throw resourceLimited("depth", WORKFLOW_ARCHIVE_LIMITS.depth, parts.length);
+  if (parts.length > maxDepth) {
+    throw resourceLimited("depth", maxDepth, parts.length);
   }
   return parts.join("/");
 }
@@ -1081,6 +1130,8 @@ async function readZipTail(sourcePath: string, sourceSize: number) {
 export async function inspectWorkflowZip(
   sourcePath: string,
   storedOnly = false,
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
+  control?: WorkflowCallControl,
 ): Promise<WorkflowZipInspection> {
   const source = await inspectRuntimeFileSource(sourcePath);
   if (!Number.isSafeInteger(source.size) || source.size < 0) {
@@ -1165,8 +1216,8 @@ export async function inspectWorkflowZip(
     centralSize = readU64(record, 40, "ZIP64 directory size");
     centralStart = readU64(record, 48, "ZIP64 directory offset");
   }
-  if (count > WORKFLOW_ARCHIVE_LIMITS.entries) {
-    throw resourceLimited("entries", WORKFLOW_ARCHIVE_LIMITS.entries, count);
+  if (count > limits.entries) {
+    throw resourceLimited("entries", limits.entries, count);
   }
   const centralEnd = centralStart + centralSize;
   if (
@@ -1194,6 +1245,7 @@ export async function inspectWorkflowZip(
   let cursor = centralStart;
   let totalBytes = 0;
   for (let index = 0; index < count; index += 1) {
+    assertWorkflowCallNotCanceled(control);
     if (cursor + ZIP_CENTRAL_HEADER_BYTES > centralEnd) {
       throw invalidRequest("invalid_format", "Truncated ZIP central directory");
     }
@@ -1230,7 +1282,7 @@ export async function inspectWorkflowZip(
     const decodedName = decoder.decode(entry.rawName);
     const directory = decodedName.endsWith("/");
     const portableName = directory ? decodedName.slice(0, -1) : decodedName;
-    const name = normalizeWorkflowArchiveEntryName(portableName);
+    const name = normalizeWorkflowArchiveEntryName(portableName, limits.depth);
     const mode = readU32(header, 38) >>> 16;
     const fileType = mode & 0xf000;
     if (
@@ -1255,12 +1307,12 @@ export async function inspectWorkflowZip(
         { memberOrOperation: "archive.withExtractedZip" },
       );
     }
-    if (entry.uncompressedSize > WORKFLOW_ARCHIVE_LIMITS.entryBytes) {
-      throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.entryBytes);
+    if (entry.uncompressedSize > limits.entryBytes) {
+      throw resourceLimited("bytes", limits.entryBytes);
     }
     totalBytes += entry.uncompressedSize;
-    if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
-      throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.totalBytes);
+    if (totalBytes > limits.totalBytes) {
+      throw resourceLimited("bytes", limits.totalBytes);
     }
     const localHeader = await readZipRange(
       sourcePath,
@@ -1402,11 +1454,13 @@ async function extractStoredZip(
 async function inspectGeckoZip(
   sourcePath: string,
   runtime: NonNullable<ReturnType<typeof resolveGeckoArchiveReaderRuntime>>,
+  control?: WorkflowCallControl,
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
 ): Promise<ArchiveExtractionInspection> {
   const reader = runtime.factory.createInstance(runtime.interfaceId);
   reader.open(runtime.file.pathToFile(toRuntimeNativeFsPath(sourcePath)));
   try {
-    return inspectOpenGeckoWorkflowZip(reader);
+    return await inspectOpenGeckoWorkflowZip(reader, control, limits);
   } finally {
     reader.close();
   }
@@ -1414,6 +1468,8 @@ async function inspectGeckoZip(
 
 export async function inspectOpenGeckoWorkflowZip(
   reader: WorkflowGeckoZipReader,
+  control?: WorkflowCallControl,
+  limits: ResolvedExtractionLimits = resolveExtractionLimits(),
 ): Promise<ArchiveExtractionInspection> {
   const files: string[] = [];
   const relativePaths: ArchiveExtractionInspection["relativePaths"] = [];
@@ -1422,6 +1478,7 @@ export async function inspectOpenGeckoWorkflowZip(
   const pathTracker = createArchivePathTracker();
   let totalBytes = 0;
   while (names.hasMore()) {
+    assertWorkflowCallNotCanceled(control);
     const raw = names.getNext();
     const data =
       raw && typeof raw === "object" && "data" in raw
@@ -1431,23 +1488,24 @@ export async function inspectOpenGeckoWorkflowZip(
     if (!name) {
       throw invalidRequest("invalid_format", "ZIP entry name is empty");
     }
-    if (name.length > WORKFLOW_ARCHIVE_LIMITS.entryNameLength) {
+    if (name.length > limits.entryNameLength) {
       throw resourceLimited(
         "path_length",
-        WORKFLOW_ARCHIVE_LIMITS.entryNameLength,
+        limits.entryNameLength,
         name.length,
       );
     }
-    if (relativePaths.length >= WORKFLOW_ARCHIVE_LIMITS.entries) {
+    if (relativePaths.length >= limits.entries) {
       throw resourceLimited(
         "entries",
-        WORKFLOW_ARCHIVE_LIMITS.entries,
+        limits.entries,
         relativePaths.length + 1,
       );
     }
     const directory = name.endsWith("/");
     const normalized = normalizeWorkflowArchiveEntryName(
       directory ? name.slice(0, -1) : name,
+      limits.depth,
     );
     trackUniqueEntryName(
       pathTracker,
@@ -1483,13 +1541,13 @@ export async function inspectOpenGeckoWorkflowZip(
       if (
         !Number.isSafeInteger(entryBytes) ||
         entryBytes < 0 ||
-        entryBytes > WORKFLOW_ARCHIVE_LIMITS.entryBytes
+        entryBytes > limits.entryBytes
       ) {
-        throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.entryBytes);
+        throw resourceLimited("bytes", limits.entryBytes);
       }
       totalBytes += entryBytes;
-      if (totalBytes > WORKFLOW_ARCHIVE_LIMITS.totalBytes) {
-        throw resourceLimited("bytes", WORKFLOW_ARCHIVE_LIMITS.totalBytes);
+      if (totalBytes > limits.totalBytes) {
+        throw resourceLimited("bytes", limits.totalBytes);
       }
       files.push(normalized);
     }
@@ -1600,7 +1658,7 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
       return { ...measurement, targetPath };
     },
     async withExtractedZip<T>(
-      input: { sourcePath: string },
+      input: { sourcePath: string; limits?: WorkflowArchiveExtractionLimits },
       control: WorkflowCallControl,
       callback: (archive: WorkflowExtractedArchive) => Promise<T> | T,
     ) {
@@ -1620,14 +1678,15 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
           "sourcePath",
         );
       }
+      const limits = resolveExtractionLimits(input?.limits);
       return withCompatibleWorkflowZipSource(
         sourcePath,
         control,
         async (compatibleSourcePath) => {
           const geckoRuntime = resolveGeckoArchiveReaderRuntime();
           const inspection = geckoRuntime
-            ? await inspectGeckoZip(compatibleSourcePath, geckoRuntime)
-            : await inspectWorkflowZip(compatibleSourcePath, true);
+            ? await inspectGeckoZip(compatibleSourcePath, geckoRuntime, control, limits)
+            : await inspectWorkflowZip(compatibleSourcePath, true, limits, control);
           return withArchiveTemporaryDirectory(
             {
               category: "workflow-archive-extract",
@@ -1673,7 +1732,7 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
                 const measureEntries = async (entryNamesInput: string[]) => {
                   requireActive();
                   const entryNames = (entryNamesInput || []).map(
-                    normalizeWorkflowArchiveEntryName,
+                    (name) => normalizeWorkflowArchiveEntryName(name, limits.depth),
                   );
                   if (new Set(entryNames).size !== entryNames.length) {
                     throw invalidRequest(

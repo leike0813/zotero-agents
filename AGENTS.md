@@ -111,7 +111,7 @@
 │   ├── fixtures/             # 测试 fixtures
 │   ├── setup/                # 测试环境初始化
 │   └── mock-skillrunner/     # Mock Skill-Runner 服务
-├── scripts/                  # 构建、治理与运维脚本（按交付域分组：host-bridge、content-package、acp-ws-bridge、synthesis、system-e2e、internal）
+├── scripts/                  # 构建、治理与运维脚本（按交付域分组：host-bridge、content-package、stdio-bridge、synthesis、system-e2e、internal）
 ├── skills_builtin/           # 内置 Skill 定义（26 个 skill 目录；literature-analysis / literature-explainer / literature-translator 是 submodule）
 ├── skills_src/               # Skill 模板与合约源码
 │   ├── topic-synthesis/      # topic-synthesis 合约、运行时、模板
@@ -130,7 +130,7 @@
 ├── profiles_src/             # Hermes Profile 源文件
 ├── contracts/                # Host Bridge 与 Synthesis sidecar 跨语言契约
 ├── releases/                 # 受治理的发布身份与 receipt
-├── rust/                     # Zotero Bridge、ACP WS Bridge 与 Synthesis sidecar
+├── rust/                     # Zotero Bridge、stdio Bridge 与 Synthesis sidecar
 ├── artifacts/                # 开发过程工件（设计评审、审计报告、playbook 等）
 ├── assets/                   # 共享资产（Skill Runner 输出合约 Python 库、站点图片）
 ├── feeds/                    # 内容订阅 feed
@@ -146,6 +146,16 @@
 └── README.md                 # 项目说明
 ```
 
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in this repository's GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+This is a single-context repository using a root `CONTEXT.md` and root `docs/adr/`. See `docs/agents/domain.md`.
+
 # 注意事项
 
 - **如无必要，勿增实体！**
@@ -160,7 +170,7 @@
 - Agent 执行插件 build 前，必须使用 [zotero-agents-build-preflight](.agents/skills/zotero-agents-build-preflight/SKILL.md) 核验并同步所需原生二进制、Host Bridge 配套技能、内置技能与共享生成物；全部必需组件取得当前同步证据后再继续构建。
 - 普通 `npm run build` 必须在帮助文档生成和 XPI 打包前运行 `npm run check:synthesis-sidecar-runtime-freshness`；七个平台的 Synthesis sidecar bundle 缺失、损坏或指纹漂移时停止构建。
 - 内置内容同步后，preflight 必须运行 `npm run check:content-package-release -- --current-branch`：`main` 检查 stable/beta，所有 `dev` 开头的分支检查 dev；其他分支和 detached HEAD 需明确范围。内容漂移或证据不足阻止 build，普通 build 不授予发布权限；实机测试还须安装对应频道的当前内容包。
-- Windows ACP bridge 的 fresh 判定以 `npm run check:acp-ws-bridge-freshness` 为准：它校验当前 ACP crate 与构建/打包脚本 fingerprint、二进制、`.sha256` 与 build record 三件一致，`sourceHead` 仅用于追溯。证据缺失或指纹不符时须在 Windows 重建（`npm run prebuild:acp-ws-bridge`），不能用手工日期或 HEAD 推断 fresh。
+- Windows stdio bridge 的 fresh 判定以 `npm run check:stdio-bridge-freshness` 为准：它校验中性 stdio bridge crate 与构建/打包脚本 fingerprint、二进制、`.sha256` 与 build record 三件一致，`sourceHead` 仅用于追溯。证据缺失或指纹不符时须在 Windows 重建（`npm run prebuild:stdio-bridge`），不能用手工日期或 HEAD 推断 fresh。
 - preflight 全部 fresh 后默认直接运行一次目标 build（默认 `npm run build`），无需另行确认；显式只读或仅准备请求停在准备结果；本 skill 由外层 build 流程调用时交回该流程继续原命令。
 
 ## E2E 测试约束
@@ -276,6 +286,12 @@
 
 - ACP 依赖准备由 `src/modules/acp/skillRun/acpRuntimeDependencyPreparation.ts` 统一串行调度；只共享执行上下文相同的在途工作，任务启动前仍须验证。启动预热只消费有效 workflow/Skill catalog，使用 managed cwd 与 `--isolated --no-project`；动态 hook Skill 按需准备。修改取消、超时或预热生命周期时，须验证独立 waiter 取消、排队总预算、部分输出保留与有界关闭。
 
+# 长驻 stdio 进程硬约束
+
+- `src/platform/longLivedProcess.ts` 接收已解析的 executable、argv、cwd 与经过调用方整理的 environment，统一持有长驻子进程的 stdin/stdout/stderr、EOF、wait、termination 与证据；领域调用方不得把 ACP transport 当成通用进程接口。
+- Zotero Windows 使用 `src/platform/windowsStdioBridgeService.ts` 管理单例 loopback broker，Linux/macOS 使用晚绑定 Mozilla Subprocess；插件运行时不得依赖 Node.js。stdout/stderr 必须分离且有界，stdin EOF 不等于终止进程。
+- 断线、取消、超时或发出 kill 请求不能独自证明子进程已退出；缺少观察或等效证据时只能报告 unknown。Windows 新协议与 asset 改动必须用对应源码生成新二进制并在真实宿主验证，不能把旧二进制换名。
+
 # ACP Transcript Projection硬约束
 
 - ACP Chat / ACP Skills 的 transcript projection 不得假设后端已经正确整流 assistant message chunks；插件侧必须按协议语义维护稳定的 assistant text segment。
@@ -341,6 +357,119 @@
 - `maintenance-started` 按 operation 只发布一次：initial/retry insert winner 发布，continue 不发布。所有 success、failure、cancel、timeout、spawn failure 与 restart classification 只能由 terminal compare-and-set winner 发布 `maintenance-terminal`；后续 trace 必须按 operation ID 解除 originating trace 的 active pin。
 - maintenance interface 只返回 typed operation view/receipt，不得向 wire adapter、Workbench 或 Host observation 暴露 `OperationRecord`、持久化 basis 或 diagnostics storage 格式。分页缓存、Host receipt inference 和进程内事件不得成为 durable operation 正确性的事实源。
 
+# Pi Synthesis 工具硬约束
+
+- Pi 的 Synthesis 能力由 `piSynthesisToolCatalog.ts` 独立投影 canonical Client 和协议 payload schema，Conversation 与 Skill Run 共用；不得消费 Host Bridge registry/policy 或绕经 MCP。工具目录冻结保持离线，Client 仅在调用时解析。
+- Synthesis 普通读取保持 50 KiB 上限和 canonical DTO；Topic context 显式文件交付、planning context JSON 与 filtered artifact 目录统一经 C08 owner 工作区发布。目录必须有界校验、私有 staging 和原子提交，保留相对路径与 manifest；Gateway 文件工具必须声明可信的 owner 输出资源键。
+- Synthesis 维护工具只负责授权后的单次提交与 durable operation/call/turn 关联；受理不表示后台完成。状态通过 `synthesis.operation.get` 显式读取，不自动轮询、重试或重放，也不复用 Broker mutation observer。
+
+# 内置 Pi Provider 执行硬约束
+
+- Pi Skill Run 的全文采集授权来自已准入工作流的 `execution.zoteroHostAccess` 声明。每次采集和附件导入都要核对活跃任务；下载文件只可挂到同一授权下已确认的父条目。文献入库和附件导入各走既有 Gateway 写入审批。取消、删除、终态与关闭时撤销授权，重启后不得凭历史记录恢复授权。
+
+- `src/modules/piProviderExecution.ts` 只接受 C03 已解析的冻结选择快照；每次调用仅读取该快照引用的加密凭据，显式无密钥的 OpenAI 兼容自定义端点在发请求前移除授权头。本地端点须先通过调用方的 Local Network 授权。
+- Provider 响应正文、头、原生异常和密钥不得进入 `PiRuntime` 终态、Backend Manager 快照、页面消息或日志；失败只传项目自有的结构化码。连接测试须由用户动作触发，并按请求 ID 关联结果。
+- 插件浏览器包只允许精确的 `provider-env.js → node:fs` 不可达导入 guard；其它 Node/Bun builtin 继续由浏览器构建拒绝。Provider 版本或导入图变动后，重跑构建和真实 Zotero 定向用例。
+- ChatGPT 模型发现经 `piModelCatalog.ts` 使用所选注册查询官方 `/v1/models`；登录、用户切换注册或显式刷新触发网络，配置加载保持离线。发现事实按凭据身份隔离，删除与替换更新目录 revision 并拒绝迟到结果；上下文须有 SIWC 适用的可靠事实，缺失输出上限保持未知，由已知上下文约束输出预留。
+- `piChatGPTAuth.ts` 持有 profile 稳定 host ID、独立注册、浏览器 PKCE 授权与每次授权的原生 loopback callback；ID token 经官方 JWKS 验签，并验证 issuer、audience、expiry、nonce 和 returning identity。活动注册的重复连接保留当前请求，实际 direct scope 与首次欢迎确认共同决定推理准入。
+- 刷新按注册 single-flight，已发出轮换不因单个等待者取消而丢弃；凭据 CAS 与持久轮换标记阻止删除、替换、退出和 shutdown 后的迟到写入。退出协调最新 refresh token 的撤销，未证实的远端效果保持 unknown，本地清理与认证关闭共用既有 15 秒 shutdown deadline。
+- ChatGPT 只经官方 OpenAI Responses 执行，`piChatGPTProvider.ts` 在 Pi payload/stream hooks 上持有 SIWC 最终 wire、工具命名空间和实际 terminal 证据；只有实际 `response.completed` 且结果校验成功才能交付工具批次。部分文本可见但不进入正常 context，用量保留 complete/partial/unknown，订阅价格保持未知。
+- 订阅额度耗尽按注册持久暂停所有新推理；只有用户显式连接探测的一次实际 completed 请求能解除暂停，不调度计时探测或自动恢复任务。自动 503 重试只限输出前，最多两次，沿用原 turn deadline/lease，每次物理请求各自记录 canonical invocation；搜索和额度恢复探测不重试。
+- 独立公共模型目录由 `piModelCatalog.ts` 持有 current/previous/seed、已采用 overlay、账户发现及发布串行；`piModelCatalogData.ts` 与其共享元数据模块 `src/shared/piModelMetadata.ts` 是插件与维护工具共同使用的归一化事实源。配置加载保持离线，公共 HTTP 使用实际 Runtime 版本、30 秒和 8 MiB 上限；自动检查按上次尝试计时，间隔四小时。
+- 公共成功空快照替换整个公共目录；失败保留已采用数据。恢复先持久化再关闭自动更新，既有退休事实继续生效。overlay 只覆盖显式字段且不能放宽限制；源文件丢失时保留已采用声明，直到显式移除。账户事实按凭据身份隔离，身份替换及 shutdown 后的迟到结果不能发布。
+- 连接目标由版本化 binding 持有，目录更新不得改变已保存连接的 API/端点或重新绑定凭据。原目标无法可靠迁移时保留配置、默认选择和凭据，以 `repairRequired` 阻止新 turn；既有已配置描述独立保留，不进入公共推荐目录。
+
+# Pi Turn Preparation 硬约束
+
+- 每次 Pi 模型调用前由 `piTurnPreparation.ts` 从 C02 canonical transcript 的已选活动路径重建 context；同一 turn 的续调用沿用冻结的模型、工具和资源事实。C02 持有 transcript 与压缩 CAS，C07 持有工具合同。
+- 压缩只在已结算的 durable 边界运行，保留完整语义单元和当前 turn 输入；摘要经 schema、覆盖范围、摘要输入和预算校验后，凭 revision 与 active leaf 提交。失败保留原路径。
+- 普通模型与压缩调用前先持久化版本化 preparation record，只记录安全引用、摘要、版本和 token 统计；完整消息、凭据、授权头和用户文件绝对路径留在各自事实源或暂态 context 中。
+- 每个 turn 的适用模型元数据在调用前冻结，canonical selection 仅保存安全事实及 binding revision，preparation 与 invocation 引用该记录。新 turn 重新校验 owner 上次实际选择；同一 turn 的工具续调用和自动压缩沿用冻结事实。
+- 模型调用按 main/compaction/title 目的记录实际用量，费用仅按当次冻结费率估算；缺失用量或价格保持未知，聚合保留不完整状态。历史投影不得使用当前目录重算费用。
+
+# Pi Skill Run 执行硬约束
+
+- `piSkillRun.ts` 只由 Workflow 的 `builtin-pi` / `skillrunner.job.v1` admission 创建 owner。模式在 admission 固定；新 ACP 与 Pi 请求共享 `skillRunPreparation.ts` / `skillRunFinalizer.ts` v1，缺少版本的既有 ACP owner 保持 legacy。
+- 成功必须通过独占、schema 有效的 `submit_skill_result` 单次封存；provider outcome、Workflow ApplyReceipt 与 terminal ack 各自持久化。取消不能覆盖封存结果，未知或未结算效果不得重放。
+- `ask_user` 仅用于 Interactive，由共享 `userInteractionContract.ts` 定义多问题、owner 文件引用与 revision CAS；普通工具结算后才能发布等待。Interrupt 保持原 request 并暂停，继续仅接受文本。
+- LoopGuard 按整个 run 累积，在完整批次预检后、首次效果前持久化实际 dispatch 数；被拒、待审批与更新审批不消耗执行额度。known-owner recovery 本身不调度 model/tool；只有此前 running 且安全检查点有效的 run 由 `piRuntimeLifecycle` 启动路径在后台 lane 自动续跑，启动发现、进程清理与回收门槛都由该生命周期持有。
+- ChatGPT Skill Run 的无人值守重启还须具备默认关闭、绑定原任务和注册身份的 canonical 同意；启动前重新验证账户准入。Send、Workflow admission 和显式继续只授权当前连续执行，不能代替未来重启同意；账户身份变化须重新授权，未结算效果仍不得重放。
+
+# Pi Runtime Lifecycle 硬约束
+
+- Pi Runtime 的 canonical event callback 必须 await 并在失败时阻止后续模型/工具派发；终态写入失败仍须只交付一次安全失败结果。迟到的工具物理证据写入失败必须保留 unknown hold。Provider 物理重试与普通调用共用调用次数准入，前次 terminal/usage 证据须先收敛。
+- Conversation 与 Skill Run 审批产生的工具效果必须取得剩余预算 lease、关联取消信号并保留物理占用；长执行不得占用 owner 命令串行队列。拒绝审批本身不消耗执行槽。
+- Pi owner 写事务只能在自身串行锁范围复用 canonical inspection，索引为可重建投影；默认尾页须同时满足条数/字节限制并保留最新可见记录。失败、取消和超时前已可见文本须以 incomplete-visible 保留并排除于正常模型上下文。
+- `src/modules/piRuntimeLifecycle.ts` 统一协调进程准入、活动预算、维护串行与 shutdown deadline。前台与后台 lane 合计最多 12 个活动 turn、后台最多 10 个；lane 内保持 FIFO，控制操作绕过准入，嵌套 provider/tool 调用继承既有 lease 而不额外占槽。
+- Pi 性能告警按实际占槽显示：7–12 槽持续可见，回落到 6 槽时清除。满载后的请求排队等待所属 lane 的空槽。修改准入、告警或容量探针时，按 [Pi 实机验收](docs/dev/pi-runtime-acceptance.md) 区分构建硬上限与最终候选的六并发负载。
+- Conversation 与 Interactive Skill Run 使用 foreground lane；Auto Skill Run（含显式继续）及安全启动续跑使用 background lane。模式在 admission 固定，所有续调用继承当前 turn 的 lease。
+- 物理占用与逻辑结果分离：超时、取消或进程重启只有在执行器实际结算后才释放容量、资源 claim 与 owner 文件；进程重启不证明孤儿执行器已退出，物理占用 hold 阻止清理与按龄删除。
+- 每个 owner 以 version 1 的 canonical `execution_checkpoint`（`turnId`、`budgetMs`、`activeMs`、`remainingMs`、`resumeEligible`）持久化活动预算；active 时间用单调时钟，不含排队、durable 等待与停机时间。Conversation 上限 2 小时，Skill Run 累积上限 8 小时，Workflow 只能下调不能上调；检查点先于容量释放提交、只为其所在 turn 说话，重启不补足预算。预算事实是 canonical 持久条目，与可重建的运行时状态缓存无关。
+- 启动 inventory 取 canonical owner 目录与 registry 身份的并集，严格、有界、串行读取；全局枚举或记账失败时保持 Skill Run admission 关闭，单个 owner 损坏只隔离自身且其 reservation 继续计入。reservation barrier 在放行新 Skill Run 前按原始 submission/unit 身份恢复 Workflow 占用且不调用原 execute 回调。
+- 恢复串行处理单个 owner：只自动修复 torn tail，committed 损坏原样保留；唯一自动调度是此前 running、安全检查点有效、效果已知且 reservation 已恢复的 Skill Run 由生命周期启动路径经后台 lane 续跑；其余 waiting/suspended/recovery 状态与 Conversation 都不调度 model/tool。无法证明的效果保持 unknown，迟到 Broker 证据以原 invocation 追加且每个 invocation 至多一次，不重写 started/unknown 事实；证据解析后 Conversation 与 Skill Run 都只经显式继续恢复。
+- shutdown 先同步关闭准入与调度，所有 owner/executor/transport/audit 等待共享同一个 15 秒绝对 deadline；到期保留未证明的资源与 pending cleanup，迟到回调不得重开基础设施或改变已封存结果。
+- 维护串行且不重叠：启动时先完成 recovery（含 unknown 对账）再执行首轮清理；之后每天一次的 daily maintenance 只跑 cleanup，不轮询 Broker/operation 状态。Conversation 不按龄删除；terminal 且 archived/removed 的 Skill Run 才在 30 天后清理，存在 execution、unknown/repair、receipt、apply 或物理占用 hold 时保留。删除先标记后移除，成功只在既有 SQLite 留下最小 deletion receipt，失败保留 `cleanup_pending` 幂等重试，外部目录与独立产物不受影响。
+
+# Pi Zotero Mutation 硬约束
+
+- `zoteroNativeToolCatalog.ts` 只投影审阅过的业务操作；`dryRun` 由 adapter 消费，模型不得提交 operation identity、revision、prepared resource 或 artifact storage wrapper。
+- Gateway 的 domain preflight 必须在整个 batch 的 effect 前完成。审批绑定实际计划、当前对象事实和不可变附件快照；事实变化返回可继续的新 pending 请求，并保持原 source turn/call identity。拒绝不得执行。
+- 附件 import/replace 只接受当前 owner 的普通 Workspace 文件，经 C08 私有 staging 和 canonical Broker 写入 managed storage。prepared 对象留在进程内，每个退出路径须清理或保留 cleanup pending。
+- operation identity、生成的 Source Reference IDs 和完整 domain receipt 各在 canonical transcript 中保存一次；这些事实由 `piTurnPreparation.ts` 的非 context 分类排除。模型接收有界语义结果与 receipt identity，Gateway receipt 只引用 domain evidence；未知效果不得自动重放。
+
+# Pi Settings Configuration 硬约束
+
+- 内置 Agent 的连接、模型卡片、注册、来源和维护由独立 Zotero Agent 设置窗口编排；Backend Manager 仅持有固定后端摘要与打开入口。页面只依赖共享 wire contract，领域持久化仍归既有 owner。
+- `piProviderConfiguration.ts` 的连接与模型卡片分别拥有稳定 ID，卡片显式引用连接，默认用途引用实际卡片 ID；新增与编辑模型的目标必须由 payload 明确区分，不能由对象 ID 是否命中某张卡片推断。
+- 设置窗口的 Pi 动态导入必须置于 `__PI_RUNTIME_ENABLED__` 的可裁剪正向条件内；控制构建的插件入口图必须排除 Pi owner 和 SDK，惰性导入本身不构成构建排除证据。
+
+# Pi MCP Tool Sources 硬约束
+
+- 出站 MCP 源由 `piMcpSourceRegistry.ts` 保存 profile 配置；加密密钥只放在 `piCredentialStore.ts` 的 `mcp-source` 命名空间。保存源保持离线；每个 turn 由 `piMcpToolSources.ts` 发现已启用且已配置来源的工具，校验描述符、schema 与名称后冻结有界目录，源或描述符变化必须重新校验。
+- HTTP 源使用官方 MCP v2 浏览器客户端，stdio 仅经 `PiMcpStdioTransport` 与 C09 长驻进程适配器；不得把 Node MCP stdio 客户端或旧版 SDK 导入插件包。Local Network 和明文私网端点先完成源级审批，跨 origin 重定向拒绝。
+- 每个 Pi turn 的 MCP 工具必须经 C07 Gateway 冻结、分类、授权、调度和记录。已发送的工具调用不得自动重放；失联或超时只能报告未知效果。结果先归一化并有界化，再进入 transcript 或 receipt。
+
+# Pi Brokered Web 硬约束
+
+- `piOutboundNetworkPolicy.ts` 是 Web/MCP 出站地址分类的事实源；每次 DNS 的全部 A/AAAA、元数据、Local Network origin 和每次重定向都必须校验，实际 peer 证据缺失时失败关闭。匿名 fetch 不携带凭据、Cookie 或 Referer。
+- `piBrokeredWebTools.ts` 只提供固定的 `web_search` / `web_fetch`；来源顺序、模型配置与凭据 revision 按 turn 冻结。每个来源只发送一次搜索；取消、策略/合同失败或未知效果停止 fallback，逐来源 started/terminal 事实由 canonical transcript 持久化。
+- 原生 grounded search 使用官方 OpenAI 的 API-key / ChatGPT 配置与 Anthropic API-key 配置；ChatGPT 复用共享 SIWC stream 解析与有界官方 OpenAI 网络操作，Anthropic 固定官方 Messages API 和基础服务器搜索。每个来源只派发一次；没有实际 completed 搜索及引用证据不得报告成功，不得从答案猜测引用。
+- curated MCP 调用前校验策展工具的描述符和 schema；Brave 启动前读取实际安装包 name/version。保存来源保持离线；用户显式测试仅执行指定的已保存来源，与启用状态和 turn 回退链独立，启用或顺序变化保留适用证据，目标、认证或模型身份变化使证据失效。Web 结果始终是 `external_untrusted` 数据，正文和投影有界，密钥、头与原生异常不得进入回执。
+
+# Pi Trusted Native Execution 硬约束
+
+- `src/modules/piTrustedNativeExecution.ts` 持有内置 Pi 文件、搜索、Shell 与 owner managed-file 语义；工具定义经 C07 Gateway 冻结，异步 canonical 路径分类必须在策略判定和调度前完成，执行前重新核验。路径身份无法证明时隐藏受影响工具。
+- Restricted Broker 只在进程内读取已验证的 Workspace Scope，不能触及 owner 私有目录或启动子进程。Windows 路径必须检查每段原始 reparse 属性，不能依赖 `nsIFile.isSymlink()`。
+- Native Shell 使用 Mozilla Subprocess 的替换环境、固定的安全 PATH、owner HOME/TEMP 和有界输出/超时；无法证明停止时报告 `unknown`，不得自动重放。不得用继承宿主环境的通用长时进程适配器执行 Agent Shell。
+- owner managed-file manifest 原子提交，只持久化源身份摘要、revision 摘要、大小、复制时 SHA-256 与受管文件名，不持久化源路径；同源同指纹复用受管副本，源改变时保留旧代。生成输出按文件、调用和 owner 配额提交。
+
+# Pi 检索工具所有权硬约束
+
+- 内置 Pi 目录的三个检索工具所有权固定：`library.search_items`（`zotero_library_search_items`）由 Native 目录调用 Broker `library.searchItems`；`synthesis.search_evidence`（`zotero_synthesis_search_evidence`）与 `topics.search`（`zotero_topics_search`）由独立 Synthesis 目录调用 Client `searchEvidence` 与 `topics.search`。两类目录独立组合，冻结目录时不解析 Synthesis Client 或启动 sidecar。
+- 三个检索工具声明 `bounded-read`，复用 canonical protocol schema 本地化导出，原样透出 canonical 状态、coverage、issues 与 opaque cursor；不缓存、不自动重试、不转换游标、不暴露源路径，超限走既有 `resource_limited`。
+- 列表、readiness audit 与遍历的枚举输入是 `filter`；`query` 只属于独立检索契约，两者不得互相别名或转换。
+
+# Pi Conversation 接线约束
+
+- `src/modules/piConversation.ts` 组合 owner、Provider、Preparation、Gateway 与受管资源；canonical JSONL 持有完整历史，SQLite 只投影可重建的标量。每次模型调用从已选路径准备，同一 turn 的模型、工具和资源冻结。
+- Pi 导航仅向前台 interactive Conversation 投影，经 Gateway 的 foreground descriptor 与 single-per-batch 约束准入；同批多个导航全部拒绝，独立读调用仍可执行。来源窗口授权由 Workspace router 捕获并随原 turn 保留至续审批，窗口、文档、source 或 owner 切换后永久失效；新 turn 重新绑定，授权不进入模型或持久化事实。
+- 共享 composer 以 owner 的 `sendAdmissionRevision` 增长确认持久化接纳；发送前检查、取消或失败必须保留未接纳草稿。取消抑制迟到模型文本，同时保留已结算的工具结果与 receipt；无法提交历史或证明工具效应时进入 `recovery_required`，不能自动重放。
+- Conversation 用户文件经有界分块读取形成不可变 managed ref，原路径留在暂态输入；配额计算不能在扫描不完整时报告成功。标题独立调用仅使用有界首条输入与资源显示事实，归档允许结果写回，手动 rename 与删除通过 revision/generation 拒绝迟到结果。
+- `src/shared/assistantWorkspaceSourceRegistry.ts` 是 lane/source 描述符事实源；每个 Workspace 窗口在内存中记住 lane 及各 lane 的 source。Pi UI 使用现有 publication 与区域 renderer，owner-first/page-first 和非 transcript DOM identity 约束保持有效。
+
+# Pi Runtime Audit 与诊断导出硬约束
+
+- `src/shared/piFailureContract.ts` 是失败分类与严重度的唯一事实源。一次观察只产生一个 `PiFailureCore`，由持有模块写入自己的 canonical transcript；上层只引用同一个 `failureId`，不得重新分类或复述原因。未登记的 code 按 `error` / `execution` / 不可重试处理，不得降级为 info。
+- `src/modules/piRuntimeAudit.ts` 是唯一审计 sink。生产者只提供 operation、origin、owner 和结构化属性，tier、severity、允许来源与允许属性由模块内单一 operation 表决定；`failureCode` 只参与 severity 查询，canonical 失败正文不得进入审计。
+- 每个事实只在其事实持有模块记录一次，且在对应 canonical 提交之后入队；传播层和 UI 不得重复记录。带 `PiOwnerRef` 的事实写入该 owner 受管 Workspace 的 `runtime-audit/audit.ndjson`，无 owner 的事实进入既有 Runtime Log 保留策略。
+- Conversation 的审计根为 `<ownerDir>/workspace`；Skill Run 的审计根只能来自其 canonical `skill_run_workspace` / `skill_run_prepared` 条目，不得接受调用方传入的工作区路径。
+- 存储与队列上限是模块常量，仅测试重置可覆盖：单 owner 64 MiB / 50,000 条 / 单条 64 KiB，待写队列 1 MiB 或 1,000 条，导出未压缩 96 MiB。达到上限原子压缩到两个目标的 75%，并记录 gap。溢出、超大条目和写失败只累加有界 gap 计数，`record` 不得向执行抛错。
+- 审计在既有 Native owner 配额锁下写入，并可通过模块私有回调仅回收审计数据；不得删除 canonical 或业务数据。缺少配额证据时以 gap 失败审计接纳。
+- `exportDiagnostics(scope, targetPath)` 只写用户选定路径，并复用既有原子 ZIP writer。owner 范围含该 owner 审计加按关联身份与时间窗筛选的全局日志；global 范围只含无 owner 的事实与日志，且不扫描任何 owner 目录。导出经队列 barrier 与日志快照后基于临时副本组装，不持有 owner 执行；超预算时优先保留 manifest、结构化失败与完整性信息，先裁全局日志再裁 owner 审计，且不得裁剪来源。
+- 审计模块以返回值报告失败而不抛错。用户触发的导出必须把失败交回所属界面的既有本地错误通道：Pi Conversation 走 composer 错误，Pi Skill Run 只走 surface notice，不得进入 coordinator 或运行终态；Zotero Agent 设置走诊断维护分区。三者都不得改变运行的终态结果。
+- 导出入口只有两处：所选 Pi owner 的 Details drawer（scoped）与独立 Zotero Agent 设置的诊断维护分区（global）。保存路径由宿主 picker 决定，取消选路径不执行导出也不发布结果；导出绑定动作到达时捕获的 owner，picker 打开期间切换选择不得改写目标。入口是普通详情按钮，不新增 managed region，transcript、loading 与 streaming 更新仍须保持其它 region 的 DOM identity。
+- 诊断保持被动：不得新增 health 面板、定时巡检、主动探针、存活端点或后台导出。Diagnostic Mode 与 `PI_RUNTIME_AUDIT_DEBUG_ENABLED` 只放宽记录时刻的 tier 准入，不调度任何动作。
+
 # Workflow Host Runtime Adaptation硬约束
 
 - `src/modules/runtimePersistence.ts` 是跨运行时文件系统 adapter 选择的唯一事实源；Workflow Host、输入物化、图片准备、附件导入等模块不得自行选择 `IOUtils`、`OS.File`、Node filesystem 或 Components stream。
@@ -363,6 +492,7 @@
 - 授权下载走原生文件通道，解析仅在明确大小上限和可终止 Worker deadline 下使用整文件缓冲。literature-search-ingest 主 Agent 持有 core／acquisition／attachment 回执；applyResult 只根据已确认成果和当前可用 PDF 投影状态，不执行后置下载。
 
 - 七项 navigation 必须使用 request admission 捕获的可信窗口，effect 前重新验证；缺失/失效即失败，不能退回 ambient window。Library selection 验证 exact target，Reader location 只向 captured window 的 built-in tab 提交。effect 开始后的取消不回滚、不报告无副作用取消、不自动重放；interactive scope 免逐次审批，automated/invalid scope 在审批路由前拒绝。
+- `ZoteroNavigationCallControl.onEffectStarted` 是 Broker 首次 UI effect 前的同步可信通知，通知前必须再次核验取消与同一窗口。Pi catalog 只据此区分 pre-effect 与 unknown，成功依 Broker 声明的完成边界；不得复制树选择、Reader 或原生打开语义。
 - Reader 冷初始化使用 captured window 自有 tab 与原生 existing-tab 路径；tab identity 仅属私有兼容实现，打开前跨主窗口校验唯一性并禁用全局 Reader 复用。预建 tab 已是 UI effect，初始化失败不得自动重试或关闭别窗 tab 来补偿。
 - Ingest identity 候选由原生 Search 编译 SQL 合并去重后在源端 LIMIT 26，超过 25 整体拒绝。最终 identity/revision 检查与 metadata create 共用一个 Host slice 和原生 transaction；已审批 identity 变化必须 stale/conflict，不能隐式改成复用。网络、文件准备与审批保持槽外，事务内不得嵌套 saveTx；该保证不覆盖绕过 Broker/原生事务的裸宿主 writer。
 - Canonical mutation 的 scope/operationId/kind/semantic digest admission 与终态证据由 `zoteroHostMutationAuthority.ts` 和 `pluginStateStore.ts` 的 SQLite 记录持有；仅 durable insert winner 执行。重放先于资源准备，重启遗留 started 归 unknown，普通终态证据保留 30 天后只清 evidence，永久保留 identity binding；unknown/repair_required 不按龄删除。

@@ -407,7 +407,24 @@ export type BackendManagerActionName =
   | "open-nodejs-download"
   | "open-preset-link"
   | "add-acp-preset"
-  | "add-generic-http-preset";
+  | "add-generic-http-preset"
+  // Launch the independent Zotero Agent settings window. This is the only
+  // built-in Agent action here: detailed configuration belongs to that
+  // window's own owner, not to Backend Manager.
+  | "open-zotero-agent-settings";
+
+/**
+ * Fixed registry facts for the built-in Agent backend. This summary never
+ * carries catalog, credential, authentication, MCP, search or maintenance
+ * state, and it never subscribes to those owners.
+ */
+export type BackendManagerBuiltinAgentSnapshot = {
+  id: string;
+  type: string;
+  displayName: string;
+  /** Synthetic local target of the built-in backend; never configurable. */
+  baseUrl: string;
+};
 
 export type BackendManagerActionPayloadMap = {
   ready: DashboardEmptyActionPayload;
@@ -444,6 +461,7 @@ export type BackendManagerActionPayloadMap = {
     presetId: string;
     rows: BackendManagerDialogDraftRow[];
   }>;
+  "open-zotero-agent-settings": DashboardEmptyActionPayload;
 };
 
 export type BackendManagerActionPayload<
@@ -608,12 +626,19 @@ export type DashboardRuntimeLogFilters = {
   runId?: string;
 };
 
+export type DashboardBackendHealth = "online" | "degraded" | "offline";
+
 export type DashboardTabDescriptor = {
   key: string;
   label: string;
+  displayName?: string;
   group: "system" | "backend";
   backendId?: string;
   backendType?: string;
+  health?: DashboardBackendHealth;
+  activeCount?: number;
+  badgeCount?: number;
+  badgeTone?: "accent" | "warn" | "danger";
   disabled?: boolean;
   disabledReason?: string;
 };
@@ -629,6 +654,7 @@ export type DashboardTaskSummary = {
 export type DashboardHomeWorkflowEntry = {
   workflowId: string;
   workflowLabel: string;
+  description?: string;
   providerId: string;
   configurable: boolean;
   official: boolean;
@@ -650,6 +676,9 @@ export type DashboardBackendView = {
   backendId: string;
   backendType: string;
   backendBaseUrl: string;
+  backendEndpoint?: string;
+  backendHealth?: DashboardBackendHealth;
+  activeCount?: number;
   selectedSubview?: "runs" | "management";
   managementUiUrl?: string;
   title: string;

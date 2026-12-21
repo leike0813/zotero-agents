@@ -552,15 +552,17 @@ export async function verifyRuntimeFileSource(
   return inspected;
 }
 
-export async function readSizedRuntimeFile(source: RuntimeFileTransferSource) {
+export async function collectRuntimeFileSourceBytes(
+  source: RuntimeFileTransferSource,
+) {
   return withTransferSlot(async () => {
     const bytes = new Uint8Array(source.size);
     let offset = 0;
     const bytesRead = await readRuntimeFileChunks(source.path, (chunk) => {
-      if (offset + chunk.byteLength > bytes.byteLength)
+      if (offset + chunk.byteLength > source.size)
         throw new RuntimeFileTransferError(
           "runtime_file_changed",
-          "File grew during transfer",
+          "Runtime file exceeded its declared size",
         );
       observeChunk(chunk.byteLength, "copy");
       bytes.set(chunk, offset);
@@ -569,7 +571,7 @@ export async function readSizedRuntimeFile(source: RuntimeFileTransferSource) {
     if (bytesRead !== source.size)
       throw new RuntimeFileTransferError(
         "runtime_file_changed",
-        "File shrank during transfer",
+        "Runtime file size changed",
       );
     return bytes;
   });

@@ -182,6 +182,14 @@ export function createDashboardChromeRenderer(
   const handleTaskTableScroll = (scrollKey: string, scrollTop: number) => {
     deps.onTaskTableScroll?.(scrollKey, scrollTop);
   };
+  let lastRoot: HTMLElement | null = null;
+  const handleToggleSidebarCollapsed = (collapsed: boolean) => {
+    const target =
+      lastRoot ??
+      deps.root ??
+      (typeof document === "undefined" ? null : document.getElementById("app"));
+    target?.classList.toggle("is-sidebar-collapsed", collapsed);
+  };
 
   function renderPanel(panel: DashboardPanel | null): void {
     lastPanel = panel;
@@ -189,6 +197,7 @@ export function createDashboardChromeRenderer(
       deps.root ??
       (typeof document === "undefined" ? null : document.getElementById("app"));
     if (!root) return;
+    lastRoot = root;
     const skeleton = ensureDashboardSkeleton(root);
 
     const tabbarMount = ensureRegionMount(skeleton.tabbar, "tabbar");
@@ -198,6 +207,7 @@ export function createDashboardChromeRenderer(
           ? h(TabBarRegion, {
               selection: dashboardTabBarEqualityInput(panel),
               onSelectTab: handleSelectTab,
+              onToggleSidebarCollapsed: handleToggleSidebarCollapsed,
             })
           : null,
         tabbarMount,
@@ -308,6 +318,7 @@ export function createDashboardChromeRenderer(
         ? h(AcpTraceReplayRegion, {
             selection: acpTraceReplaySelection,
             onAction: deps.dispatchAction,
+            onToast: toast,
           })
         : null,
     );

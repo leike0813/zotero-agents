@@ -3,7 +3,7 @@
 See `proposal.md`. `hostBridgeServer.ts` currently owns the correct external
 seam and listener lifecycle, but also contains request parsing, response
 transfer, centralized admission, a second state-changing path classifier, and
-five route families. ADR 0001 requires Host Bridge to retain listener and route
+five route families. ADR 0004 requires Host Bridge to retain listener and route
 ownership and forbids barrel or compatibility forwarding paths. Existing route
 tests already cross `handleHostBridgeHttpRequestForTests`; socket tests cross the
 real listener seam.

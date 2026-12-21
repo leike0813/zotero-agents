@@ -65,6 +65,7 @@ export function HostCommandButton(props: {
   command: SynthesisWorkbenchHostCommandName;
   args?: Record<string, unknown>;
   active?: boolean;
+  variant?: "primary" | "danger" | "ghost";
   disabled?: boolean;
   iconOnly?: boolean;
   icon?: "create" | "update";
@@ -75,8 +76,13 @@ export function HostCommandButton(props: {
   const operationKey = topicsHostCommandOperationKey(props.command, props.args);
   const pending =
     !!operationKey && props.pendingOperationKeys.includes(operationKey);
-  const className =
-    `${props.active ? "active" : ""}${pending ? " is-busy" : ""}`.trim();
+  const className = [
+    props.variant || "",
+    props.active ? "active" : "",
+    pending ? "is-busy" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const labelKey = topicHostCommandLabelKey(props.command);
   const operationLabel = labelKey ? props.t(labelKey) : props.command;
   return (

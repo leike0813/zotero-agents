@@ -30,7 +30,7 @@ Four sibling modules own the task, run/sequence, mutation-authority, and literat
 
 The root owns the fixed schema order, `plugin_meta`, legacy-pref clearing, separated-run reset, cross-family transactions, test inspection, and initialization publication. Private family modules receive the selected SQL adapter and never open connections or select runtimes.
 
-Alternatives rejected: one file per table creates shallow modules; grouping by CRUD operation preserves poor locality; moving all implementation behind a re-export-only index violates ADR 0001 and fails the deletion test.
+Alternatives rejected: one file per table creates shallow modules; grouping by CRUD operation preserves poor locality; moving all implementation behind a re-export-only index violates ADR 0004 and fails the deletion test.
 
 ### Node SQLite replaces the Map SQL interpreter
 

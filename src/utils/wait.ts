@@ -1,3 +1,5 @@
+import { resolveRuntimeWindowCandidates } from "./runtimeBridge";
+
 export type PromiseSettlementWatchdog = {
   clear: () => void;
 };
@@ -24,10 +26,19 @@ type NativeAbortController = {
 
 type NativeAbortControllerConstructor = new () => NativeAbortController;
 
-export function resolveNativeAbortControllerConstructor() {
-  const AbortControllerCtor = (globalThis as Record<string, unknown>)[
-    "AbortController"
-  ];
+export function resolveNativeAbortControllerConstructor(owner?: object | null) {
+  const AbortControllerCtor =
+    (owner as Record<string, unknown> | null | undefined)?.[
+      "AbortController"
+    ] ??
+    (globalThis as Record<string, unknown>)["AbortController"] ??
+    (
+      resolveRuntimeWindowCandidates().find(
+        (candidate) =>
+          typeof (candidate as typeof globalThis).AbortController ===
+          "function",
+      ) as typeof globalThis | undefined
+    )?.AbortController;
   return typeof AbortControllerCtor === "function"
     ? (AbortControllerCtor as NativeAbortControllerConstructor)
     : undefined;

@@ -19,6 +19,13 @@ export function mountStandaloneGraph(
   vendors: CitationGraphVendors = synthesisGraphVendors as unknown as CitationGraphVendors,
 ) {
   if (!envelope.snapshot) return () => {};
+  const addedBodyClass =
+    typeof document !== "undefined" &&
+    document.body &&
+    !document.body.classList.contains("synthesis-standalone-export");
+  if (addedBodyClass) {
+    document.body.classList.add("synthesis-standalone-export");
+  }
   root.classList.add(
     "standalone-graph-export-root",
     "standalone-graph-export-main",
@@ -87,6 +94,9 @@ export function mountStandaloneGraph(
       "standalone-graph-export-root",
       "standalone-graph-export-main",
     );
+    if (addedBodyClass && typeof document !== "undefined") {
+      document.body?.classList.remove("synthesis-standalone-export");
+    }
     window.removeEventListener("pagehide", dispose);
   };
   window.addEventListener("pagehide", dispose);

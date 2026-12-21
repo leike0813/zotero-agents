@@ -1849,9 +1849,7 @@
         "schema": "literature_score.v2",
         "rubric_id": "default.v1",
         "literature_classification": {
-          "disciplines": [
-            "synthetic history"
-          ],
+          "disciplines": ["synthetic history"],
           "profile_id": "interpretive_historical",
           "confidence": "high",
           "reason": "Synthetic historical source interpretation."
@@ -2039,9 +2037,7 @@
         "schema": "literature_score.v2",
         "rubric_id": "default.v1",
         "literature_classification": {
-          "disciplines": [
-            "synthetic history"
-          ],
+          "disciplines": ["synthetic history"],
           "profile_id": "unknown",
           "confidence": "high",
           "reason": "Synthetic historical source interpretation."

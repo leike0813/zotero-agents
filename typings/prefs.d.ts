@@ -9,6 +9,10 @@ declare namespace _ZoteroTypes {
     PluginPrefsMap: {
       "skillRunnerEndpoint": string;
       "backendsConfigJson": string;
+      "piProviderConfigurationJson": string;
+      "piCredentialEncryptedJson": string;
+      "piMcpSourceRegistryJson": string;
+      "piWebSourcesJson": string;
       "workflowSettingsJson": string;
       "skillRunnerModelCacheJson": string;
       "skillRunnerDeferredTasksJson": string;
@@ -21,6 +25,7 @@ declare namespace _ZoteroTypes {
       "skillRunnerLocalRuntimeStateJson": string;
       "tagVocabularyStagedJson": string;
       "literatureMigrationOnboardingMarkerJson": string;
+      "seenReleaseAnnouncementsJson": string;
       "collectSkillRunFeedbackEnabled": boolean;
       "markdownReaderEnabled": boolean;
       "assistantStreamingRenderEnabled": boolean;

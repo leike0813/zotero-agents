@@ -6,7 +6,10 @@ import type { BackendInstance } from "../../../backends/types";
 import { getStringOrFallback } from "../../../utils/locale";
 import { resolveAddonRef } from "../../../utils/runtimeBridge";
 
-import { subscribeAssistantExecutionDisplayMode } from "../publication/assistantExecutionDisplayPolicy";
+import {
+  getAssistantExecutionDisplayMode,
+  subscribeAssistantExecutionDisplayMode,
+} from "../publication/assistantExecutionDisplayPolicy";
 import { openBackendManagerDialog } from "../../workflow/settings/backendManager";
 
 import {
@@ -21,13 +24,26 @@ import {
   isPureAcpChatBackgroundChange,
 } from "../../acp/chat/acpChatWorkspaceSurface";
 import { AssistantWorkspacePublicationRuntime } from "../publication/assistantWorkspacePublicationRuntime";
-import { buildAssistantWorkspacePublicationLabels } from "../publication/assistantWorkspacePublicationLabels";
+import {
+  buildAssistantWorkspaceNavigationLabels,
+  buildAssistantWorkspacePublicationLabels,
+} from "../publication/assistantWorkspacePublicationLabels";
+import {
+  ASSISTANT_WORKSPACE_SOURCE_REGISTRY,
+  DEFAULT_ASSISTANT_WORKSPACE_SOURCE_ID,
+  isAssistantWorkspaceSourceId,
+  type AssistantWorkspaceSourceId,
+} from "../../../shared/assistantWorkspaceSourceRegistry";
 import {
   getActiveAcpChatOwner,
   subscribeAcpChatWorkspaceChanges,
 } from "../../acp/chat/acpSessionManager";
 
 import type { AcpSidebarTarget } from "../../acpTypes";
+import type { AssistantWorkspacePublicationAdapter } from "../publication/assistantWorkspacePublicationRuntime";
+import type { createPiConversationCoordinator } from "../../piConversation";
+import type { PiRuntimeCapacityState } from "../../piRuntimeLifecycle";
+import type { createPiSkillRunCoordinator } from "../../piSkillRun";
 import {
   listAcpSkillRunSummaries,
   subscribeAcpSkillRunWorkspaceChanges,
@@ -93,8 +109,10 @@ import type {
   AssistantWorkspaceShellActionEnvelope,
 } from "../../../shared/assistantActionContract";
 import {
+  buildPiLocalNetworkAuthorizer,
   configureAssistantWorkspaceActionRouterShellHost,
   handleChildAction,
+  invalidateAssistantWorkspacePiNavigationTargets,
 } from "./assistantWorkspaceActionRouter";
 import {
   getAssistantReplySubmission,
@@ -117,10 +135,12 @@ import {
   postAssistantWorkspacePublicationConfiguration,
   preloadAcpChatBackendsForWorkspaceInit,
   publishAssistantWorkspaceStatePulse,
+  readAssistantWorkspaceServiceStatus,
   recordWorkspacePublicationAck,
   registerWorkspacePublication,
   scheduleAcpChatPublications,
   scheduleAcpSkillRunPublications,
+  schedulePiSkillRunPublications,
   schedulePostSnapshot,
   scheduleSkillRunnerPublications,
   transcriptRebasePageRequest,
@@ -181,6 +201,10 @@ export type AssistantWorkspaceHostRuntime = {
   removeAcpChatPanelSubscription?: () => void;
   removeReplySubmissionSubscription?: () => void;
   removeAcpSkillRunSubscription?: () => void;
+  removePiSkillRunSubscription?: () => void;
+  removePiConversationSubscription?: () => void;
+  removePiRuntimeCapacitySubscription?: () => void;
+  readPiRuntimeCapacity?: () => PiRuntimeCapacityState;
   removeAcpModelFavoritesSubscription?: () => void;
   removeSkillRunnerWorkspaceSubscription?: () => void;
   removeTaskSubscription?: () => void;
@@ -204,6 +228,8 @@ export type AssistantWorkspaceHostRuntime = {
     target: AcpSidebarTarget;
     promise: Promise<boolean>;
   } | null;
+  /** Sticky-stale flag of the host's current Pi navigation binding. */
+  invalidatePiNavigation?: () => void;
   childInitDeliveries: Map<
     AssistantWorkspaceTab,
     { documentGeneration: string; target: AcpSidebarTarget }
@@ -228,7 +254,7 @@ export type AssistantWorkspaceHostRuntime = {
   >;
   publicationCoordinator?: AssistantWorkspacePublicationCoordinator;
   publicationRuntime?: AssistantWorkspacePublicationRuntime;
-  lastAcpSkillWaitingToastKeys: Set<string>;
+  skillRunWaitingToastKeys: Map<string, Set<string>>;
   readyTabs: Set<AssistantWorkspaceTab>;
 };
 type SkillRunnerSidebarRefreshRequest = {
@@ -266,12 +292,11 @@ const hosts = new WeakMap<
 >();
 const FRAME_WINDOW_WAIT_TIMEOUT_MS = 2000;
 const SHELL_HANDSHAKE_INTERVAL_MS = 500;
-const DEFAULT_TAB: AssistantWorkspaceTab = "acp-chat";
-const ASSISTANT_WORKSPACE_TABS: AssistantWorkspaceTab[] = [
-  "acp-chat",
-  "acp-skills",
-  "skillrunner",
-];
+const DEFAULT_TAB: AssistantWorkspaceTab =
+  DEFAULT_ASSISTANT_WORKSPACE_SOURCE_ID;
+const ASSISTANT_WORKSPACE_TABS: AssistantWorkspaceTab[] = Object.keys(
+  ASSISTANT_WORKSPACE_SOURCE_REGISTRY,
+) as AssistantWorkspaceTab[];
 const ASSISTANT_WORKSPACE_BRIDGE_KEY = ASSISTANT_WORKSPACE_SHELL_BRIDGE_KEY;
 const localize = getStringOrFallback;
 
@@ -289,6 +314,65 @@ export function resolveAssistantWorkspaceAuditLogLevel(args: {
     : null;
 }
 
+// Compile-time Pi entry: the Pi Conversation and Skill Run graphs reach the
+// Assistant Workspace through this injected binding, which the dynamically
+// imported Pi registration fills. The measurement-only control build never
+// imports that registration, so no Pi module enters its entry graph.
+type PiConversationCoordinator = ReturnType<
+  typeof createPiConversationCoordinator
+>;
+type PiSkillRunCoordinator = ReturnType<typeof createPiSkillRunCoordinator>;
+
+type PiAssistantWorkspaceBindings = {
+  conversationsSurface: () => {
+    adapter: AssistantWorkspacePublicationAdapter<
+      "pi-conversations",
+      any,
+      any,
+      any
+    >;
+  };
+  conversationCoordinator: () => PiConversationCoordinator;
+  skillRunsSurface: () => {
+    adapter: AssistantWorkspacePublicationAdapter<
+      "pi-skill-runs",
+      any,
+      any,
+      any
+    >;
+  };
+  skillRunCoordinator: () => PiSkillRunCoordinator;
+  listSkillRuns: PiSkillRunCoordinator["list"];
+  subscribeSkillRuns: PiSkillRunCoordinator["subscribe"];
+  readPiRuntimeCapacity: () => PiRuntimeCapacityState;
+  subscribePiRuntimeCapacity: (
+    listener: (state: PiRuntimeCapacityState) => void,
+  ) => () => void;
+  selectSkillRun: (requestId: string) => Promise<void> | void;
+  setSkillRunActionNotice: (requestId: string, code: string | null) => void;
+};
+
+let piAssistantWorkspaceBindings: PiAssistantWorkspaceBindings | undefined;
+
+export function setPiAssistantWorkspaceBindings(
+  bindings: PiAssistantWorkspaceBindings,
+) {
+  piAssistantWorkspaceBindings = bindings;
+}
+
+function requirePiAssistantWorkspaceBindings(): PiAssistantWorkspaceBindings {
+  if (!piAssistantWorkspaceBindings) {
+    throw new Error("pi_assistant_workspace_bindings_unavailable");
+  }
+  return piAssistantWorkspaceBindings;
+}
+
+if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+  void import("../../piAssistantWorkspaceRegistration").then((module) =>
+    module.registerPiAssistantWorkspaceSurfaces(),
+  );
+}
+
 configureAssistantWorkspacePublicationShellHost({
   logAssistantWorkspaceDebug,
   postShellMessage,
@@ -298,13 +382,49 @@ configureAssistantWorkspacePublicationShellHost({
   getWorkspaceHost: (win) => hosts.get(win),
 });
 configureAssistantWorkspaceActionRouterShellHost({
+  piConversationsSurface: () =>
+    requirePiAssistantWorkspaceBindings().conversationsSurface(),
+  piConversationCoordinator: () =>
+    requirePiAssistantWorkspaceBindings().conversationCoordinator(),
+  piSkillRunsSurface: () =>
+    requirePiAssistantWorkspaceBindings().skillRunsSurface(),
+  piSkillRunCoordinator: () =>
+    requirePiAssistantWorkspaceBindings().skillRunCoordinator(),
+  // C18 diagnostic export stays a lazy edge: the audit module is only loaded
+  // when the user actually triggers an export from a product surface.
+  exportPiDiagnostics: async (args) => {
+    if (
+      typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+      __PI_RUNTIME_ENABLED__
+    ) {
+      const { exportDiagnostics } = await import("../../piRuntimeAudit");
+      return exportDiagnostics(args.scope, args.targetPath);
+    }
+    throw new Error("pi_runtime_control_build");
+  },
+  setPiSkillRunActionNotice: (requestId, code) =>
+    requirePiAssistantWorkspaceBindings().setSkillRunActionNotice(
+      requestId,
+      code,
+    ),
+  localizeString: (key, fallback) => localize(key as any, fallback),
   openBackendManager: openBackendManagerDialog,
+  // Lazy edge: the independent settings window owner composes the Pi settings
+  // graph, which must stay out of the sidebar entry graph until it is opened.
+  openZoteroAgentSettings: async (args) => {
+    const { openZoteroAgentSettings } =
+      await import("../../workflow/settings/zoteroAgentSettings");
+    await openZoteroAgentSettings({ window: args.window });
+  },
   logAssistantWorkspaceDebug,
   closeActiveSidebarHost,
   normalizeTab,
   resolveCurrentShellWindow,
+  isHostAlive: (host) => hosts.get(host.win) === host,
 });
-
+// Interactive Pi Skill Run admission focuses once through the coordinator's
+// launch hook; the snapshot window main captured at admission wins, and only
+// a missing snapshot falls back to the current main window.
 function logAssistantWorkspaceDebug(
   host: AssistantWorkspaceHostRuntime,
   stage: string,
@@ -471,39 +591,84 @@ function countWaitingTasks() {
   });
 }
 
-function maybeShowAcpSkillWaitingToasts(host: AssistantWorkspaceHostRuntime) {
-  const waitingRuns = listAcpSkillRunSummaries({ activeOnly: true }).filter(
-    (run) => {
-      const normalized = normalizeStatus(run.status, "running");
-      return (
-        normalized === "waiting_user" ||
-        normalized === "waiting_auth" ||
-        !!run.pendingPermission
-      );
-    },
-  );
+type SkillRunWaitingToastEntry = {
+  requestId: string;
+  status: string;
+  pendingPermission: boolean;
+  label: string;
+  relatedHandles?: Record<string, unknown>;
+};
+
+/**
+ * Q204: Pi and ACP Skill Runs share one waiting-notification policy and the
+ * same toast/Hub pipeline. Only the owner-state projection differs per source,
+ * and each source keeps its own deduplication key set.
+ */
+function maybeShowSkillRunWaitingToasts(
+  host: AssistantWorkspaceHostRuntime,
+  source: "acp-skill-run" | "pi-skill-run",
+  entries: SkillRunWaitingToastEntry[],
+) {
+  const previousKeys =
+    host.skillRunWaitingToastKeys.get(source) || new Set<string>();
   const nextKeys = new Set<string>();
-  for (const run of waitingRuns) {
-    const normalized = normalizeStatus(run.status, "running");
-    const key = `${run.requestId}:${run.pendingPermission ? "permission" : normalized}`;
+  for (const entry of entries) {
+    const normalized = normalizeStatus(entry.status, "running");
+    const waiting =
+      normalized === "waiting_user" ||
+      normalized === "waiting_auth" ||
+      entry.pendingPermission;
+    if (!waiting) continue;
+    const key = `${entry.requestId}:${entry.pendingPermission ? "permission" : normalized}`;
     nextKeys.add(key);
-    if (host.lastAcpSkillWaitingToastKeys.has(key)) {
+    if (previousKeys.has(key)) {
       continue;
     }
     showWorkflowToast({
-      text: `${run.workflowLabel || run.taskName || run.skillId || "ACP Skill"} needs your input.`,
+      text: `${entry.label} needs your input.`,
       type: "default",
       semantic: "waiting",
       owner: "acp-sidebar",
-      scope: "acp-skill-run",
-      displayGroupKey: `acp-skill-run:${key}:waiting`,
+      scope: source,
+      displayGroupKey: `${source}:${key}:waiting`,
+      relatedHandles: entry.relatedHandles,
+    });
+  }
+  host.skillRunWaitingToastKeys.set(source, nextKeys);
+}
+
+function maybeShowAcpSkillWaitingToasts(host: AssistantWorkspaceHostRuntime) {
+  maybeShowSkillRunWaitingToasts(
+    host,
+    "acp-skill-run",
+    listAcpSkillRunSummaries({ activeOnly: true }).map((run) => ({
+      requestId: run.requestId,
+      status: String(run.status || ""),
+      pendingPermission: !!run.pendingPermission,
+      label: run.workflowLabel || run.taskName || run.skillId || "ACP Skill",
       relatedHandles: {
         skillRunId: run.requestId,
         workflowRunId: run.runId,
       },
-    });
-  }
-  host.lastAcpSkillWaitingToastKeys = nextKeys;
+    })),
+  );
+}
+
+async function maybeShowPiSkillRunWaitingToasts(
+  host: AssistantWorkspaceHostRuntime,
+) {
+  const owners = await requirePiAssistantWorkspaceBindings().listSkillRuns();
+  maybeShowSkillRunWaitingToasts(
+    host,
+    "pi-skill-run",
+    owners.map((owner) => ({
+      requestId: owner.requestId,
+      status: String(owner.status || ""),
+      pendingPermission: owner.status === "waiting_permission",
+      label: owner.taskName || owner.skillId || "Pi Skill Run",
+      relatedHandles: { skillRunId: owner.requestId },
+    })),
+  );
 }
 
 function updateAssistantAttentionIndicator(
@@ -538,6 +703,7 @@ function deactivateTarget(
   }
   if (host.activeTarget === target) {
     deactivateWorkspacePublicationRuntime(host);
+    invalidateAssistantWorkspacePiNavigationTargets(host);
     host.activeTarget = null;
     setShellActiveTarget(host, null);
   }
@@ -931,12 +1097,25 @@ function postShellInit(
     activeTarget: host.activeTarget,
     scopeKey: host.scopeKey,
     surfaceConfiguration: assistantWorkspaceAcpRuntimeConfiguration(),
-    surfaceLabels: {
-      "acp-chat": buildAssistantWorkspacePublicationLabels("acp-chat"),
-      "acp-skills": buildAssistantWorkspacePublicationLabels("acp-skills"),
-      skillrunner: buildAssistantWorkspacePublicationLabels("skillrunner"),
-    },
+    surfaceLabels: buildAssistantWorkspacePublicationLabelsMap(),
+    navigationLabels: buildAssistantWorkspaceNavigationLabels(),
   });
+}
+
+function buildAssistantWorkspacePublicationLabelsMap(): Record<
+  AssistantWorkspaceSourceId,
+  ReturnType<typeof buildAssistantWorkspacePublicationLabels>
+> {
+  const labels = {} as Record<
+    AssistantWorkspaceSourceId,
+    ReturnType<typeof buildAssistantWorkspacePublicationLabels>
+  >;
+  for (const sourceId of Object.keys(
+    ASSISTANT_WORKSPACE_SOURCE_REGISTRY,
+  ) as AssistantWorkspaceSourceId[]) {
+    labels[sourceId] = buildAssistantWorkspacePublicationLabels(sourceId);
+  }
+  return labels;
 }
 
 function installMessageBridge(host: AssistantWorkspaceHostRuntime) {
@@ -1234,6 +1413,11 @@ async function handleShellAction(
   }
   if (action === "set-tab") {
     const tab = normalizeTab(payload.tab);
+    if (host.activeTab !== tab) {
+      // Leaving the presented source permanently invalidates any Pi navigation
+      // target bound to the previous Workspace interaction.
+      invalidateAssistantWorkspacePiNavigationTargets(host);
+    }
     host.activeTab = tab;
     if (tab !== "skillrunner") {
       clearSkillRunnerSidebarRefresh(host);
@@ -1252,10 +1436,7 @@ async function handleShellAction(
 
 function normalizeTab(value: unknown): AssistantWorkspaceTab {
   const text = String(value || "").trim();
-  if (text === "skillrunner" || text === "acp-skills" || text === "acp-chat") {
-    return text;
-  }
-  return DEFAULT_TAB;
+  return isAssistantWorkspaceSourceId(text) ? text : DEFAULT_TAB;
 }
 
 function attachSkillRunnerToShell(
@@ -1370,7 +1551,7 @@ async function dockAssistantWorkspaceShell(
     );
     return false;
   }
-  if (frame.parentElement !== dock.container) {
+  if (frame.parentNode !== dock.container) {
     dock.container.appendChild(frame);
   }
   const frameWindow = await waitForShellFrameWindow(host);
@@ -1403,6 +1584,8 @@ function commitAssistantWorkspaceTarget(
     "Assistant Workspace target commit started.",
     { target },
   );
+  if (host.activeTarget !== target)
+    invalidateAssistantWorkspacePiNavigationTargets(host);
   host.activeTarget = target;
   clearAssistantWorkspaceInitPublicationState(host, "target-commit");
   setShellActiveTarget(host, target);
@@ -1553,6 +1736,8 @@ async function activateTarget(
       deactivateTarget(host, "library");
       return false;
     }
+    if (host.activeTarget !== "library")
+      invalidateAssistantWorkspacePiNavigationTargets(host);
     host.activeTarget = "library";
     logAssistantWorkspaceDebug(
       host,
@@ -1593,6 +1778,8 @@ async function activateTarget(
     deactivateTarget(host, "reader");
     return false;
   }
+  if (host.activeTarget !== "reader")
+    invalidateAssistantWorkspacePiNavigationTargets(host);
   host.activeTarget = "reader";
   logAssistantWorkspaceDebug(
     host,
@@ -1639,13 +1826,23 @@ export function installAssistantWorkspaceSidebarShell(
       loaded: false,
       ready: false,
     },
-    lastAcpSkillWaitingToastKeys: new Set<string>(),
+    skillRunWaitingToastKeys: new Map<string, Set<string>>(),
     readyTabs: new Set<AssistantWorkspaceTab>(),
   };
   host.publicationCoordinator = new AssistantWorkspacePublicationCoordinator({
     scopeKey: host.scopeKey,
     getActiveOwner(source) {
       if (!host.activeTarget || host.activeTab !== source) return null;
+      if (source === "pi-conversations") {
+        return requirePiAssistantWorkspaceBindings()
+          .conversationsSurface()
+          .adapter.selectedOwner();
+      }
+      if (source === "pi-skill-runs") {
+        return requirePiAssistantWorkspaceBindings()
+          .skillRunsSurface()
+          .adapter.selectedOwner();
+      }
       if (source === "acp-chat") {
         const active = getActiveAcpChatOwner();
         return active.backendId && active.conversationId
@@ -1685,6 +1882,34 @@ export function installAssistantWorkspaceSidebarShell(
       const target = host.activeTarget;
       if (!target || host.activeTab !== owner.source) return;
       const request = transcriptRebasePageRequest(owner, pageKey);
+      if (owner.source === "pi-conversations") {
+        const adapter =
+          requirePiAssistantWorkspaceBindings().conversationsSurface().adapter;
+        if (adapter.selectedOwner()?.ownerKey !== owner.ownerKey) return;
+        void host.publicationRuntime?.requestTranscriptPage({
+          adapter,
+          owner,
+          context: undefined,
+          request: { cursor: request.cursor, limit: request.limit },
+          cause: "rebase",
+          force: true,
+        });
+        return;
+      }
+      if (owner.source === "pi-skill-runs") {
+        const adapter =
+          requirePiAssistantWorkspaceBindings().skillRunsSurface().adapter;
+        if (adapter.selectedOwner()?.ownerKey !== owner.ownerKey) return;
+        void host.publicationRuntime?.requestTranscriptPage({
+          adapter,
+          owner,
+          context: undefined,
+          request: { cursor: request.cursor, limit: request.limit },
+          cause: "rebase",
+          force: true,
+        });
+        return;
+      }
       if (owner.source === "acp-chat") {
         if (getActiveAcpChatOwnerKey() !== owner.ownerKey) return;
         void host.publicationRuntime?.requestTranscriptPage({
@@ -1839,6 +2064,23 @@ export function installAssistantWorkspaceSidebarShell(
       },
     },
   });
+  const piBindings = piAssistantWorkspaceBindings;
+  if (piBindings) {
+    host.readPiRuntimeCapacity = piBindings.readPiRuntimeCapacity;
+    host.removePiRuntimeCapacitySubscription =
+      piBindings.subscribePiRuntimeCapacity((capacity) => {
+        const tab = host.activeTab;
+        if (
+          !host.activeTarget ||
+          (tab !== "pi-conversations" && tab !== "pi-skill-runs")
+        )
+          return;
+        host.publicationRuntime?.publishServiceStatus(
+          tab,
+          readAssistantWorkspaceServiceStatus(capacity),
+        );
+      });
+  }
   mountLibraryPane(host);
   mountReaderPane(host);
   host.removeAcpChatPanelSubscription = subscribeAcpChatWorkspaceChanges(
@@ -1871,13 +2113,33 @@ export function installAssistantWorkspaceSidebarShell(
                 kinds: ["owner-control", "composer"],
                 cause: "steady-state",
               })
-            : runtime?.publishRegions({
-                adapter: SKILLRUNNER_WORKSPACE_ADAPTER,
-                owner,
-                context: undefined,
-                kinds: ["owner-control", "composer"],
-                cause: "steady-state",
-              });
+            : owner.source === "pi-conversations"
+              ? runtime?.publishRegions({
+                  adapter:
+                    requirePiAssistantWorkspaceBindings().conversationsSurface()
+                      .adapter,
+                  owner,
+                  context: undefined,
+                  kinds: ["owner-control", "composer"],
+                  cause: "steady-state",
+                })
+              : owner.source === "pi-skill-runs"
+                ? runtime?.publishRegions({
+                    adapter:
+                      requirePiAssistantWorkspaceBindings().skillRunsSurface()
+                        .adapter,
+                    owner,
+                    context: undefined,
+                    kinds: ["owner-control", "composer"],
+                    cause: "steady-state",
+                  })
+                : runtime?.publishRegions({
+                    adapter: SKILLRUNNER_WORKSPACE_ADAPTER,
+                    owner,
+                    context: undefined,
+                    kinds: ["owner-control", "composer"],
+                    cause: "steady-state",
+                  });
       void pending?.catch((error) =>
         appendRuntimeLog({
           level: "warn",
@@ -1901,6 +2163,29 @@ export function installAssistantWorkspaceSidebarShell(
       scheduleAcpSkillRunPublications(host, change);
     },
   );
+  host.removePiSkillRunSubscription =
+    requirePiAssistantWorkspaceBindings().subscribeSkillRuns((change) => {
+      const backgroundOnly = change.kinds.every(
+        (kind) => kind === "transcript" || kind === "resources",
+      );
+      if (!backgroundOnly) {
+        void maybeShowPiSkillRunWaitingToasts(host);
+        updateAssistantAttentionIndicator(host);
+      }
+      schedulePiSkillRunPublications(host, change);
+    });
+  host.removePiConversationSubscription = requirePiAssistantWorkspaceBindings()
+    .conversationCoordinator()
+    .subscribe((change) => {
+      if (change.kinds.some((kind) => kind !== "transcript"))
+        updateAssistantAttentionIndicator(host);
+      host.publicationRuntime?.schedule({
+        adapter:
+          requirePiAssistantWorkspaceBindings().conversationsSurface().adapter,
+        change,
+        context: { executionDisplayMode: getAssistantExecutionDisplayMode() },
+      });
+    });
   host.removeAcpModelFavoritesSubscription = subscribeAcpModelFavorites(
     (backendId) => {
       void publishAcpModelFavorites(host, backendId).catch((error) => {
@@ -2005,6 +2290,9 @@ export function removeAssistantWorkspaceSidebarShell(
   host.removeAcpChatPanelSubscription?.();
   host.removeReplySubmissionSubscription?.();
   host.removeAcpSkillRunSubscription?.();
+  host.removePiSkillRunSubscription?.();
+  host.removePiConversationSubscription?.();
+  host.removePiRuntimeCapacitySubscription?.();
   host.removeAcpModelFavoritesSubscription?.();
   host.removeSkillRunnerWorkspaceSubscription?.();
   host.removeTaskSubscription?.();
@@ -2046,7 +2334,10 @@ export async function openAssistantWorkspaceSidebar(args?: {
   const host = installAssistantWorkspaceSidebarShell(win);
   const hasExplicitTab = Boolean(args && "tab" in args && args.tab);
   if (hasExplicitTab) {
-    host.activeTab = normalizeTab(args?.tab);
+    const explicitTab = normalizeTab(args?.tab);
+    if (host.activeTab !== explicitTab)
+      invalidateAssistantWorkspacePiNavigationTargets(host);
+    host.activeTab = explicitTab;
     if (host.activeTab !== "skillrunner") {
       clearSkillRunnerSidebarRefresh(host);
       detachSkillRunnerFromShell(host, "open-non-skillrunner-tab");
@@ -2062,6 +2353,9 @@ export async function openAssistantWorkspaceSidebar(args?: {
   if (host.activeTab === "acp-skills" && args?.requestId) {
     await selectAcpSkillRun(args.requestId);
   }
+  if (host.activeTab === "pi-skill-runs" && args?.requestId) {
+    await requirePiAssistantWorkspaceBindings().selectSkillRun(args.requestId);
+  }
   const target = args?.target || resolvePreferredTarget(win);
   const activated = await activateTarget(host, target);
   if (activated && host.activeTab === "skillrunner") {
@@ -2071,6 +2365,29 @@ export async function openAssistantWorkspaceSidebar(args?: {
     });
   }
   return activated;
+}
+
+// A Pi Skill Run focuses Assistant Workspace at most once, at Interactive
+// admission. Later state changes (waiting, permission, recovery, terminal)
+// only publish; they never focus.
+// ponytail: process-lifetime set, one short id per admitted run.
+const focusedPiSkillRunRequests = new Set<string>();
+
+export async function focusPiSkillRunWorkspace(
+  requestId: string,
+  window?: _ZoteroTypes.MainWindow,
+) {
+  const id = String(requestId || "").trim();
+  if (!id || focusedPiSkillRunRequests.has(id)) return false;
+  focusedPiSkillRunRequests.add(id);
+  const win =
+    window || (Zotero.getMainWindow?.() as _ZoteroTypes.MainWindow | undefined);
+  if (!win) return false;
+  return openAssistantWorkspaceSidebar({
+    window: win,
+    tab: "pi-skill-runs",
+    requestId: id,
+  });
 }
 
 export function closeAssistantWorkspaceSidebar(args?: {
@@ -2123,6 +2440,7 @@ export async function toggleAssistantWorkspaceSidebar(args?: {
     if (args?.tab) {
       const requestedTab = normalizeTab(args.tab);
       if (requestedTab !== host.activeTab) {
+        invalidateAssistantWorkspacePiNavigationTargets(host);
         host.activeTab = requestedTab;
         if (host.activeTab !== "skillrunner") {
           clearSkillRunnerSidebarRefresh(host);

@@ -38,6 +38,7 @@ export type RuntimePersistencePaths = {
   root: string;
   runtimeRoot: string;
   dataDir: string;
+  piOwnersDir: string;
   synthesisDataRoot: string;
   stateDir: string;
   /** Workflow/plugin runtime database for task rows, ACP/SkillRunner ledgers, and product metadata. */
@@ -1144,6 +1145,7 @@ export function getRuntimePersistencePaths(
     root,
     runtimeRoot,
     dataDir,
+    piOwnersDir: joinPath(dataDir, "pi", "owners"),
     synthesisDataRoot: joinPath(dataDir, "synthesis"),
     stateDir,
     stateDbPath: joinPath(stateDir, SQLITE_FILE_NAME),
@@ -1215,6 +1217,184 @@ async function tryNodeFs() {
     return await dynamicImport("fs/promises");
   } catch {
     return null;
+  }
+}
+
+/** Rejects unresolved links instead of allowing a lexical workspace check to authorize another file. */
+export async function resolveRuntimePathIdentity(args: {
+  root: string;
+  path: string;
+  allowMissing?: boolean;
+}): Promise<{ path: string; exists: boolean; canonicalKey: string }> {
+  const root = normalizeNativeLocalPath(args.root);
+  const input = normalizeNativeLocalPath(args.path);
+  if (
+    !root ||
+    !input ||
+    !isAbsolutePathLike(root) ||
+    isNonNativeAbsolutePath(root)
+  )
+    throw new Error("pi_path_invalid");
+  const normalizedRoot = root.replace(/[\\/]+$/, "");
+  const rootForComparison = normalizedRoot.replace(/\\/g, "/");
+  const inputForComparison = input.replace(/\\/g, "/");
+  const windows = detectRuntimePlatform() === "win32";
+  const comparedRoot = windows
+    ? rootForComparison.toLowerCase()
+    : rootForComparison;
+  const comparedInput = windows
+    ? inputForComparison.toLowerCase()
+    : inputForComparison;
+  const absolute = /^(?:[A-Za-z]:)?\//.test(inputForComparison);
+  const relative = absolute
+    ? comparedInput.startsWith(`${comparedRoot}/`)
+      ? inputForComparison.slice(rootForComparison.length + 1)
+      : comparedInput === comparedRoot
+        ? ""
+        : null
+    : inputForComparison;
+  if (
+    relative === null ||
+    (relative && relative.split("/").some((s) => s === ".." || s === "." || !s))
+  )
+    throw new Error("pi_path_outside_workspace");
+  const parts = relative ? relative.split("/") : [];
+  const fs = await tryNodeFs();
+  if (fs?.realpath && fs?.lstat) {
+    const canonicalRoot = await fs.realpath(normalizedRoot);
+    let path = canonicalRoot;
+    let exists = true;
+    for (const part of parts) {
+      path = joinPath(path, part);
+      if (!exists) continue;
+      try {
+        const info = await fs.lstat(path);
+        if (info.isSymbolicLink()) throw new Error("pi_path_link_unverified");
+      } catch (error) {
+        if ((error as { code?: string }).code !== "ENOENT") throw error;
+        exists = false;
+      }
+    }
+    if (!exists && !args.allowMissing) throw new Error("pi_path_missing");
+    return {
+      path,
+      exists,
+      canonicalKey:
+        windows || detectRuntimePlatform() === "darwin"
+          ? path.toLowerCase()
+          : path,
+    };
+  }
+  const runtime = globalThis as {
+    ChromeUtils?: { importESModule?: (url: string) => { ctypes?: any } };
+    Components?: {
+      classes?: Record<string, { createInstance: (iface: unknown) => any }>;
+      interfaces?: { nsIFile?: unknown };
+    };
+  };
+  const file = runtime.Components?.classes?.[
+    "@mozilla.org/file/local;1"
+  ]?.createInstance(runtime.Components.interfaces?.nsIFile);
+  if (!file?.initWithPath || !file?.normalize || !file?.append)
+    throw new Error("pi_path_inspection_unavailable");
+  file.initWithPath(normalizedRoot);
+  file.normalize();
+  if (!file.exists() || !file.isDirectory()) throw new Error("pi_path_missing");
+  let windowsLibrary:
+    | {
+        close: () => void;
+        declare: (...args: unknown[]) => (path: string) => unknown;
+      }
+    | undefined;
+  let windowsAttributes:
+    | ((path: string) => { attributes: number; error: number })
+    | undefined;
+  if (windows) {
+    try {
+      const ctypes = runtime.ChromeUtils?.importESModule?.(
+        "resource://gre/modules/ctypes.sys.mjs",
+      ).ctypes;
+      windowsLibrary = ctypes.open("kernel32.dll");
+      const getAttributes = windowsLibrary!.declare(
+        "GetFileAttributesW",
+        ctypes.winapi_abi,
+        ctypes.uint32_t,
+        ctypes.jschar.ptr,
+      );
+      windowsAttributes = (path) => ({
+        attributes: Number(getAttributes(path)),
+        error: Number(ctypes.winLastError),
+      });
+    } catch {
+      windowsLibrary?.close();
+      throw new Error("pi_path_inspection_unavailable");
+    }
+  }
+  function rejectLink(candidate: any) {
+    if (windows) {
+      let result: { attributes: number; error: number };
+      try {
+        result = windowsAttributes!(candidate.path);
+      } catch {
+        throw new Error("pi_path_inspection_unavailable");
+      }
+      if (result.attributes === 0xffffffff) {
+        if (result.error === 2 || result.error === 3) return false;
+        throw new Error("pi_path_inspection_unavailable");
+      }
+      if (!Number.isInteger(result.attributes))
+        throw new Error("pi_path_inspection_unavailable");
+      // GetFileAttributesW exposes reparse points that nsIFile.isSymlink misses.
+      if (result.attributes & 0x400) throw new Error("pi_path_link_unverified");
+      return true;
+    } else {
+      try {
+        if (candidate.isSymlink()) throw new Error("pi_path_link_unverified");
+      } catch (error) {
+        if (String(error).includes("pi_path_link_unverified")) throw error;
+        try {
+          if (!candidate.exists()) return false;
+        } catch {
+          /* Existing paths still need a link proof. */
+        }
+        throw new Error("pi_path_inspection_unavailable");
+      }
+      try {
+        return candidate.exists();
+      } catch {
+        throw new Error("pi_path_inspection_unavailable");
+      }
+    }
+  }
+  try {
+    if (windows) {
+      let ancestor = file;
+      while (ancestor) {
+        if (!rejectLink(ancestor))
+          throw new Error("pi_path_inspection_unavailable");
+        const parent = ancestor.parent;
+        if (!parent || parent.path === ancestor.path) break;
+        ancestor = parent;
+      }
+    } else rejectLink(file);
+    let exists = true;
+    for (const part of parts) {
+      file.append(part);
+      if (!exists) continue;
+      exists = rejectLink(file);
+    }
+    if (!exists && !args.allowMissing) throw new Error("pi_path_missing");
+    const path = file.path as string;
+    return {
+      path,
+      exists,
+      canonicalKey:
+        windows || detectRuntimePlatform() === "darwin"
+          ? path.toLowerCase()
+          : path,
+    };
+  } finally {
+    windowsLibrary?.close();
   }
 }
 
@@ -2267,6 +2447,7 @@ export async function replaceRuntimeTextFileAtomically(
 type RuntimePathStat = {
   exists: boolean;
   isDir: boolean;
+  isFile: boolean;
   isSymlink?: boolean;
   size: number;
   lastModified?: number;
@@ -2297,7 +2478,7 @@ async function statRuntimePathInternal(
 ): Promise<RuntimePathStat> {
   const path = normalizeString(pathRaw);
   if (!path) {
-    return { exists: false, isDir: false, size: 0 };
+    return { exists: false, isDir: false, isFile: false, size: 0 };
   }
   const runtime = globalThis as {
     IOUtils?: {
@@ -2326,6 +2507,7 @@ async function statRuntimePathInternal(
         exists: true,
         isSymlink,
         isDir: String(stat.type || "").toLowerCase() === "directory",
+        isFile: String(stat.type || "").toLowerCase() === "regular",
         size: Math.max(0, Number(stat.size || 0) || 0),
         lastModified:
           Math.max(
@@ -2335,7 +2517,7 @@ async function statRuntimePathInternal(
       };
     } catch (error) {
       if (surfaceErrors) throw error;
-      return { exists: false, isDir: false, size: 0 };
+      return { exists: false, isDir: false, isFile: false, size: 0 };
     }
   }
   if (isNonNativeAbsolutePath(path)) {
@@ -2344,7 +2526,7 @@ async function statRuntimePathInternal(
         "Runtime path cannot be inspected on this platform",
       );
     }
-    return { exists: false, isDir: false, size: 0 };
+    return { exists: false, isDir: false, isFile: false, size: 0 };
   }
   const fs = await tryNodeFs();
   if (fs) {
@@ -2357,12 +2539,13 @@ async function statRuntimePathInternal(
         isSymlink,
         isDir:
           typeof stat.isDirectory === "function" ? stat.isDirectory() : false,
+        isFile: typeof stat.isFile === "function" ? stat.isFile() : false,
         size: Math.max(0, Number(stat.size || 0) || 0),
         lastModified: Math.max(0, Number(stat.mtimeMs || 0) || 0) || undefined,
       };
     } catch (error) {
       if (surfaceErrors) throw error;
-      return { exists: false, isDir: false, size: 0 };
+      return { exists: false, isDir: false, isFile: false, size: 0 };
     }
   }
   if (surfaceErrors) {
@@ -2370,7 +2553,12 @@ async function statRuntimePathInternal(
       "No runtime path stat API is available",
     );
   }
-  return { exists: await runtimePathExists(path), isDir: false, size: 0 };
+  return {
+    exists: await runtimePathExists(path),
+    isDir: false,
+    isFile: false,
+    size: 0,
+  };
 }
 
 export function statRuntimePath(pathRaw: string): Promise<RuntimePathStat> {
@@ -2560,6 +2748,29 @@ export async function removeRuntimePath(pathRaw: string) {
     };
   };
   let attempt: (() => Promise<void>) | null = null;
+  const removeWithIo = async (target: string): Promise<void> => {
+    const options = {
+      recursive: true,
+      ignoreAbsent: true,
+      retryReadonly: true,
+    };
+    try {
+      await runtime.IOUtils!.remove!(toRuntimeNativeFsPath(target), options);
+    } catch (error) {
+      // Gecko's readonly retry applies only to the removed path, not children.
+      if (
+        getPlatform() !== "win32" ||
+        !(await statRuntimePathStrict(target)).isDir
+      ) {
+        throw error;
+      }
+      await resolveRuntimePathIdentity({ root: target, path: target });
+      for (const child of await listRuntimeChildrenStrict(target)) {
+        await removeWithIo(child);
+      }
+      await runtime.IOUtils!.remove!(toRuntimeNativeFsPath(target), options);
+    }
+  };
   if (
     typeof runtime.IOUtils?.remove === "function" &&
     typeof runtime.IOUtils.exists === "function" &&
@@ -2567,11 +2778,7 @@ export async function removeRuntimePath(pathRaw: string) {
       () => false,
     ))
   ) {
-    attempt = () =>
-      runtime.IOUtils!.remove!(toRuntimeNativeFsPath(path), {
-        recursive: true,
-        ignoreAbsent: true,
-      });
+    attempt = () => removeWithIo(path);
   } else {
     const fs = await tryNodeFs();
     if (fs) {
@@ -2590,11 +2797,7 @@ export async function removeRuntimePath(pathRaw: string) {
       ) {
         return false;
       }
-      attempt = () =>
-        runtime.IOUtils!.remove!(toRuntimeNativeFsPath(path), {
-          recursive: true,
-          ignoreAbsent: true,
-        });
+      attempt = () => removeWithIo(path);
     } else if (typeof runtime.OS?.File?.removeDir === "function") {
       attempt = () =>
         runtime.OS!.File!.removeDir!(toRuntimeNativeFsPath(path), {

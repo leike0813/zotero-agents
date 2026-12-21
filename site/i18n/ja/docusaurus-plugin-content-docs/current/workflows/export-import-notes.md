@@ -2,7 +2,7 @@
 
 ## 目的
 
-`literature-analysis`によって生成された3種類の構造化ノート（ダイジェスト、参考文献リスト、引用分析）をエクスポート・インポートし、Zoteroインスタンス間の移行を容易にします。
+`literature-analysis` の 4 種類のノート（要約、参考文献、引用分析、論文評価）をエクスポートし、別の Zotero ライブラリにインポートできます。
 
 :::info 分析結果の編集について
 [Literature Analysis](literature-analysis)によって生成されたノートは、バックエンドデータから**レンダリング**されたものです。ノート内容を直接変更しても、バックエンドデータは変更されません。分析結果を編集するには、以下の手順を行います: **ノートをエクスポート** → エクスポートされたファイルを修正 → **ノートをインポート**して再インポート。
@@ -21,7 +21,7 @@
 | 制約タイプ | 説明 |
 |---------|------|
 | 入力ユニット | 親アイテム |
-| 選択方法 | 親アイテムと3種類のノートの混合選択に対応 |
+| 選択方法 | 親アイテムと4種類のノートの混合選択に対応 |
 | 複数選択の動作 | 複数選択時、エクスポートディレクトリ選択ダイアログは1回のみ表示 |
 
 ### エクスポートされる成果物
@@ -32,6 +32,7 @@
 | `references.json` | 参考文献リストJSON |
 | `citation_analysis.json` | 引用分析データJSON |
 | `citation_analysis.md` | 引用分析レポートMarkdown |
+| `literature_score.json` | 論文評価 (JSON) |
 | `representative_image.jpg` | 代表画像（ダイジェストノートに埋め込み画像が含まれる場合） |
 
 代表画像は`zs:representative-image:v1`のMarkdownコメントブロックとして`digest.md`に挿入され、同じディレクトリの相対パスで参照されます。画像のエクスポートに失敗しても、テキストおよびJSON成果物のエクスポートはブロックされません。
@@ -58,10 +59,10 @@
 
 ```
 1. インポートディレクトリの選択
-   └── ディレクトリにはdigest.md、references.json、citation_analysis.jsonが含まれている必要がある
+   └── フォルダー内に次のファイルが 1 つ以上あれば読み込み可能 (digest.md, references.json, citation_analysis.json, literature_score.json)
 
 2. 構造検証
-   └── references.jsonとcitation_analysis.jsonは候補になる前に構造検証を受ける
+   └── 見つかった JSON ファイルを個別に構造検証 (references.json, citation_analysis.json, literature_score.json)
        └── 検証失敗は警告を表示するが、他の成果物のインポートはブロックしない
 
 3. 画像解析
@@ -82,4 +83,4 @@
 
 ## 関連Workflow
 
-- [Literature Analysis](literature-analysis) — エクスポート可能な3種類のノートを生成
+- [Literature Analysis](literature-analysis) — エクスポート可能な4種類のノートを生成

@@ -15,7 +15,7 @@ env:
 
 jobs:
   prepare-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       GITHUB_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
       GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
@@ -24,6 +24,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
 
       - name: Initialize content submodules
         run: git submodule update --init --checkout -- skills_builtin/literature-analysis skills_builtin/literature-explainer skills_builtin/literature-translator
@@ -95,8 +97,23 @@ jobs:
 
       - name: Prepare builtin Skill Python runtime
         uses: ./.github/actions/setup-builtin-skill-python
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Acquire the pinned Linux Zotero test host
+        shell: bash
+        run: |
+          host="$(npx --no-install tsx scripts/run-zotero-compatibility-matrix.ts acquire --target zotero-10-linux-x64)"
+          binary_path="$(jq -er .binaryPath <<< "$host")"
+          printf 'ZOTERO_PLUGIN_ZOTERO_BIN_PATH=%s\n' "$binary_path" >> "$GITHUB_ENV"
+          jq -r '.target.version' <<< "$host"
       - name: Execute release gate
         run: npm run test:gate:release
+      - name: Upload Node test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-node-test-failures
+          path: artifacts/test-diagnostics/node/**/failures.md
 
       - name: Verify content package release
         run: npm run check:content-package-release
@@ -156,6 +173,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Setup Synthesis sidecar toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -168,9 +187,7 @@ jobs:
       - name: Prepare current-source sidecar once
         env:
           ZOTERO_COMPAT_LANE: release
-        run: >-
-          npm run test:zotero:compatibility:prepare --
-          --build-root "$GITHUB_WORKSPACE/.scaffold/build"
+        run: npm run test:zotero:compatibility:prepare
       - name: Upload platform E2E candidate
         uses: actions/upload-artifact@v4
         with:
@@ -366,6 +383,8 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
         with:
           node-version: 24
+          auto-install: "false"
+      - run: npm ci
       - name: Download verified release candidate
         uses: actions/download-artifact@v5
         with:
