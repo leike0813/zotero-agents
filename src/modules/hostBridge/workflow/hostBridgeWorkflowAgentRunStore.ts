@@ -44,6 +44,7 @@ export type HostBridgeAgentRunPreparedRequest = {
   bundlePath: string;
   request: unknown;
   definitionBinding?: WorkflowExecutionBinding;
+  managedPi?: HostBridgeAgentRunPreparedRequest["managedAcp"];
   managedAcp?: {
     requestId: string;
     stepId?: string;
@@ -59,7 +60,7 @@ export type HostBridgeAgentRunPreparedRequest = {
 
 export type ManagedWorkflowExecutionAssignment =
   | {
-      kind: "acp";
+      kind: "acp" | "builtin-pi";
       requestId: string;
       stepId?: string;
       effect: "workflow" | "step-output";
@@ -74,9 +75,10 @@ export type ManagedWorkflowExecutionAssignment =
 export function managedWorkflowExecutionAssignment(
   request: Pick<
     HostBridgeAgentRunPreparedRequest,
-    "managedAcp" | "managedSkillRunner"
+    "managedAcp" | "managedSkillRunner" | "managedPi"
   >,
 ): ManagedWorkflowExecutionAssignment | null {
+  if (request.managedPi) return { kind: "builtin-pi", ...request.managedPi };
   if (request.managedAcp) {
     return { kind: "acp", ...request.managedAcp };
   }

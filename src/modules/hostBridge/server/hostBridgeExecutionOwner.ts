@@ -84,6 +84,11 @@ export function trustedAcpExecutionOwner(requestId: string) {
   });
 }
 
+export function trustedPiExecutionOwner(requestId: string) {
+  if (!requestId.trim()) throw permissionDenied();
+  return ownerFingerprint({ type: "builtin-pi", requestId });
+}
+
 export function trustedSkillRunnerExecutionOwner(runKey: string) {
   if (!runKey) {
     throw new HostBridgeExecutionOwnerError(

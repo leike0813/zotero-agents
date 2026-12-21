@@ -11,6 +11,7 @@ import { executeWithProvider } from "../../providers/registry";
 import {
   ACP_SKILL_RUN_REQUEST_KIND,
   ACP_BACKEND_TYPE,
+  BUILTIN_PI_BACKEND_TYPE,
   DEFAULT_BACKEND_TYPE,
   SKILLRUNNER_SEQUENCE_REQUEST_KIND,
 } from "../../config/defaults";
@@ -387,17 +388,15 @@ export function runWorkflowExecutionSeam(
     const declaration =
       args.prepared.workflow.manifest.execution?.zoteroHostAccess;
     if (
-      dispatch.backend.type === "builtin-pi" &&
+      dispatch.backend.type === BUILTIN_PI_BACKEND_TYPE &&
       declaration?.acquisition &&
       declaration.required !== false
     ) {
-      return resolved.executeWithProvider({
-        ...dispatch,
-        workflowAcquisition: true,
-      });
+      dispatch = { ...dispatch, workflowAcquisition: true };
     }
     if (
-      dispatch.backend.type === ACP_BACKEND_TYPE &&
+      (dispatch.backend.type === ACP_BACKEND_TYPE ||
+        dispatch.backend.type === BUILTIN_PI_BACKEND_TYPE) &&
       [ACP_SKILL_RUN_REQUEST_KIND, "skillrunner.job.v1"].includes(
         dispatch.requestKind,
       )
@@ -409,9 +408,16 @@ export function runWorkflowExecutionSeam(
         orchestrationContext: {
           ...context,
           prepareWorkflowExecution: async (requestId) => {
-            const { prepareManagedAcpWorkflowExecution } =
+            const {
+              prepareManagedAcpWorkflowExecution,
+              prepareManagedPiWorkflowExecution,
+            } =
               await import("../hostBridge/workflow/hostBridgeWorkflowControl");
-            return prepareManagedAcpWorkflowExecution({
+            const prepare =
+              dispatch.backend.type === BUILTIN_PI_BACKEND_TYPE
+                ? prepareManagedPiWorkflowExecution
+                : prepareManagedAcpWorkflowExecution;
+            return prepare({
               requestId,
               workflow: args.prepared.workflow,
               request: dispatch.request,
@@ -664,7 +670,8 @@ export function runWorkflowExecutionSeam(
         providerOptions: {
           ...(args.prepared.executionContext.providerOptions || {}),
           ...(args.prepared.executionContext.sourceWindow &&
-          args.prepared.executionContext.backend.type === "builtin-pi"
+          args.prepared.executionContext.backend.type ===
+            BUILTIN_PI_BACKEND_TYPE
             ? { originWindow: args.prepared.executionContext.sourceWindow }
             : {}),
         },

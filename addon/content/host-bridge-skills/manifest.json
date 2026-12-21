@@ -3,7 +3,7 @@
   "cli": {
     "version": "0.5.3-dev.0",
     "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
-    "commandCatalogChecksum": "ef9f886c481e1438b42bab59309e658cf89719528af7da82d1ce770de6b1c56e"
+    "commandCatalogChecksum": "affd6cfb75a6b61adc02b94587d2e7f36c1d01fa0a96edf2ad6a1cf47205563c"
   },
   "surfaces": [
     {
@@ -966,5 +966,5 @@
       "sha256": "80856d3847f4bb62b41f0384394bc3cfc59691c8490b2b2a683aaa1b42ae4136"
     }
   ],
-  "aggregateSha256": "84e83a9f0816d6129bbdc5ccbe75e6dbf829958200b5482be1dca6ab8c4fb724"
+  "aggregateSha256": "c07a4d9356631827f297a15b76246639ae646d35841b0885f243a37f0d41dea6"
 }

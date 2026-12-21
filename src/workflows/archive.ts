@@ -1489,11 +1489,7 @@ export async function inspectOpenGeckoWorkflowZip(
       throw invalidRequest("invalid_format", "ZIP entry name is empty");
     }
     if (name.length > limits.entryNameLength) {
-      throw resourceLimited(
-        "path_length",
-        limits.entryNameLength,
-        name.length,
-      );
+      throw resourceLimited("path_length", limits.entryNameLength, name.length);
     }
     if (relativePaths.length >= limits.entries) {
       throw resourceLimited(
@@ -1538,11 +1534,10 @@ export async function inspectOpenGeckoWorkflowZip(
     let entryBytes = 0;
     if (!directory) {
       entryBytes = Number(metadata?.realSize);
-      if (
-        !Number.isSafeInteger(entryBytes) ||
-        entryBytes < 0 ||
-        entryBytes > limits.entryBytes
-      ) {
+      if (!Number.isSafeInteger(entryBytes) || entryBytes < 0) {
+        throw invalidRequest("invalid_format", "Archive entry size is invalid");
+      }
+      if (entryBytes > limits.entryBytes) {
         throw resourceLimited("bytes", limits.entryBytes);
       }
       totalBytes += entryBytes;
@@ -1685,8 +1680,18 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
         async (compatibleSourcePath) => {
           const geckoRuntime = resolveGeckoArchiveReaderRuntime();
           const inspection = geckoRuntime
-            ? await inspectGeckoZip(compatibleSourcePath, geckoRuntime, control, limits)
-            : await inspectWorkflowZip(compatibleSourcePath, true, limits, control);
+            ? await inspectGeckoZip(
+                compatibleSourcePath,
+                geckoRuntime,
+                control,
+                limits,
+              )
+            : await inspectWorkflowZip(
+                compatibleSourcePath,
+                true,
+                limits,
+                control,
+              );
           return withArchiveTemporaryDirectory(
             {
               category: "workflow-archive-extract",
@@ -1731,8 +1736,8 @@ export function createWorkflowArchiveApi(): WorkflowArchiveApi {
                 const entrySet = new Set(entries);
                 const measureEntries = async (entryNamesInput: string[]) => {
                   requireActive();
-                  const entryNames = (entryNamesInput || []).map(
-                    (name) => normalizeWorkflowArchiveEntryName(name, limits.depth),
+                  const entryNames = (entryNamesInput || []).map((name) =>
+                    normalizeWorkflowArchiveEntryName(name, limits.depth),
                   );
                   if (new Set(entryNames).size !== entryNames.length) {
                     throw invalidRequest(

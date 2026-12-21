@@ -211,8 +211,58 @@ export async function verifyWorkflowSubmissionBundle(
     throw invalid("Accepted workflow result changed in storage");
 }
 
+export type WorkflowArtifactWorkspace = { root: string; artifacts: string[] };
+
+async function copyWorkspaceArtifacts(
+  workspace: WorkflowArtifactWorkspace,
+  path: string,
+  total: number,
+) {
+  const artifacts = new Set(workspace.artifacts);
+  if (
+    !isAbsolutePathLike(workspace.root) ||
+    artifacts.size + 2 > limits.entries
+  )
+    throw invalid("Invalid artifact workspace");
+  const names = new Set<string>();
+  for (const relative of artifacts) {
+    const key = relative.toLowerCase();
+    if (
+      normalizeWorkflowArchiveEntryName(relative) !== relative ||
+      relative.includes(":") ||
+      /^(result|bundle)(\/|$)/.test(key) ||
+      names.has(key)
+    )
+      throw invalid("Invalid artifact path");
+    names.add(key);
+    const source = joinPath(workspace.root, relative);
+    await checkAncestors(source);
+    const file = await statRuntimePathStrict(source);
+    total += file.size;
+    if (
+      file.isDir ||
+      file.size > limits.entryBytes ||
+      total > limits.totalBytes
+    )
+      throw invalid("Artifact exceeds submission limits");
+    const space = await reserveRuntimeTransferSpace(path, file.size + 65536);
+    try {
+      await copyRuntimeFile({
+        sourcePath: source,
+        targetPath: joinPath(path, relative),
+      });
+      await space.consumed(file.size);
+    } finally {
+      space.release();
+    }
+  }
+}
+
 export async function stageWorkflowSubmissionBundle(
-  sourcePath: string | { inlineJson: string } | { jsonFile: string },
+  sourcePath:
+    | string
+    | { inlineJson: string; workspace?: WorkflowArtifactWorkspace }
+    | { jsonFile: string },
   resultJsonPath: string,
 ) {
   if (
@@ -256,8 +306,15 @@ export async function stageWorkflowSubmissionBundle(
         } finally {
           reservation.release();
         }
-      } else
+      } else {
         await writeRuntimeTextFileStrict(resultPath, sourcePath.inlineJson);
+        if (sourcePath.workspace)
+          await copyWorkspaceArtifacts(
+            sourcePath.workspace,
+            path,
+            new TextEncoder().encode(sourcePath.inlineJson).byteLength,
+          );
+      }
       await writeRuntimeTextFileStrict(
         joinPath(path, "bundle", namespace, "manifest.json"),
         JSON.stringify({ namespace }),

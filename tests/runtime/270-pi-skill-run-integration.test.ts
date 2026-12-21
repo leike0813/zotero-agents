@@ -664,6 +664,114 @@ describe("Pi Skill Run integration", function () {
     );
   });
 
+  it("delivers a managed Pi result to the bound workflow through the tool gateway", async function () {
+    const {
+      installRuntimeBridgeOverrideForTests,
+      resetRuntimeBridgeOverrideForTests,
+    } = await import("../../src/utils/runtimeBridge");
+    const { prepareManagedPiWorkflowExecution } =
+      await import("../../src/modules/hostBridge/workflow/hostBridgeWorkflowControl");
+    const { buildSelectionContext } =
+      await import("../../src/modules/selectionContext");
+    let effects = 0;
+    const workflow = {
+      manifest: {
+        schemaVersion: 2,
+        id: "test-workflow",
+        label: "Pi",
+        provider: "pass-through",
+        version: "1.0.0",
+        hooks: { applyResult: "apply" },
+      },
+      packageId: "test-package",
+      rootDir: root,
+      workflowSourceKind: "user",
+      buildStrategy: "hook",
+      hooks: {
+        applyResult: async () => {
+          effects++;
+        },
+      },
+    } as import("../../src/workflows/types").LoadedWorkflow;
+    const loaded = {
+      workflows: [workflow],
+      manifests: [workflow.manifest],
+      warnings: [],
+      errors: [],
+      diagnostics: [],
+    };
+    installRuntimeBridgeOverrideForTests({
+      addon: {
+        data: {
+          workflow: {
+            loaded,
+            loadedFromUser: loaded,
+            workflowSourceById: { "test-workflow": "user" },
+          },
+        },
+      },
+    });
+    const args = request();
+    let executionRef = "";
+    args.orchestrationContext!.prepareWorkflowExecution = async (requestId) => {
+      executionRef = await prepareManagedPiWorkflowExecution({
+        requestId,
+        workflow,
+        request: { input: {} },
+        selectionContext: await buildSelectionContext([]),
+        aggregateChild: false,
+      });
+      return executionRef;
+    };
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "acquire",
+                  name: "workflow_execution_acquire",
+                  arguments: { executionRef },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "workflow_execution_submit_result",
+                  arguments: { executionRef, result: { answer: 42 } },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    try {
+      const result = await coordinator.execute(args);
+      assert.isNotEmpty(executionRef);
+      if (result.status !== "succeeded")
+        assert.fail("Expected managed delivery");
+      assert.equal(result.workflowExecutionRef, executionRef);
+      await coordinator.claimApply(result.requestId);
+      const restarted = createPiSkillRunCoordinator({ root });
+      await restarted.reconcile();
+      const model = await restarted.readModel(result.requestId);
+      assert.equal(model.applyReceipt?.status, "succeeded");
+      assert.isOk(model.terminalAck);
+      await restarted.dispose();
+      assert.equal(effects, 1);
+    } finally {
+      await coordinator.dispose();
+      resetRuntimeBridgeOverrideForTests();
+    }
+  });
+
   it("seals explicit output and keeps apply/ack independent from cancellation and recovery", async function () {
     let invocations = 0;
     const coordinator = createPiSkillRunCoordinator({
