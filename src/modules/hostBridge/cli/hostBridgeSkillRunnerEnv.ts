@@ -269,6 +269,7 @@ async function buildRemoteSkillRunnerHostBridgeRuntimeEnv(args: {
 }
 
 export async function buildSkillRunnerHostBridgeRuntimeEnv(args?: {
+  executionOnly?: boolean;
   status?: HostBridgeStatusSnapshot;
   token?: string;
   backendUrl?: string;
@@ -321,6 +322,7 @@ export async function buildSkillRunnerHostBridgeRuntimeEnv(args?: {
     args.scope,
     result.endpoint,
     token,
+    args.executionOnly,
   );
   result.env.ZOTERO_BRIDGE_TOKEN = taskToken;
   result.env.ZOTERO_BRIDGE_SCOPE = JSON.stringify(args.scope);

@@ -49,8 +49,42 @@ export type HostBridgeAgentRunPreparedRequest = {
     stepId?: string;
     effect: "workflow" | "step-output";
   };
+  managedSkillRunner?: {
+    runKey: string;
+    stepId?: string;
+    effect: "workflow" | "step-output";
+  };
   executionRef?: string;
 };
+
+export type ManagedWorkflowExecutionAssignment =
+  | {
+      kind: "acp";
+      requestId: string;
+      stepId?: string;
+      effect: "workflow" | "step-output";
+    }
+  | {
+      kind: "skillrunner-run";
+      runKey: string;
+      stepId?: string;
+      effect: "workflow" | "step-output";
+    };
+
+export function managedWorkflowExecutionAssignment(
+  request: Pick<
+    HostBridgeAgentRunPreparedRequest,
+    "managedAcp" | "managedSkillRunner"
+  >,
+): ManagedWorkflowExecutionAssignment | null {
+  if (request.managedAcp) {
+    return { kind: "acp", ...request.managedAcp };
+  }
+  if (request.managedSkillRunner) {
+    return { kind: "skillrunner-run", ...request.managedSkillRunner };
+  }
+  return null;
+}
 
 export type HostBridgeAgentRunApplyReceipt = {
   schema: "host-bridge.agent-apply-receipt.v2";

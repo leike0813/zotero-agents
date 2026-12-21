@@ -4,6 +4,7 @@ import {
   getSkillRunnerRunRecord,
   getSkillRunnerRunRecordByRequest,
 } from "../skillRunner/run/skillRunnerRunStore";
+import { getWorkflowExecutionReceiptForRecovery } from "./workflowAgentExecution";
 import type { WorkflowRunState } from "./contracts";
 import { getSequenceRunState } from "./sequenceStateStore";
 
@@ -30,6 +31,7 @@ export type WorkflowJobTerminalResolution =
       outcome: Readonly<{
         terminalState: "succeeded" | "failed" | "canceled";
         requestId?: string;
+        submissionId?: string;
         reason?: string;
       }>;
     }>;
@@ -166,7 +168,11 @@ export function resolveWorkflowJobTerminalResolution(args: {
   }
   const jobResult =
     job.result && typeof job.result === "object" && !Array.isArray(job.result)
-      ? (job.result as { requestId?: unknown; status?: unknown })
+      ? (job.result as {
+          requestId?: unknown;
+          status?: unknown;
+          workflowExecutionRef?: unknown;
+        })
       : undefined;
   const resultStatus = jobResult ? String(jobResult.status || "").trim() : "";
   const localSucceededReady =
@@ -199,13 +205,16 @@ export function resolveWorkflowJobTerminalResolution(args: {
     ) {
       return {
         kind: "pending",
-        slotStatus: resolveSequenceSlotStatus({
-          state: sequenceState,
-          backendId,
-          backendType,
-          jobRequestId,
-          fallback: localSlotStatus,
-        }),
+        slotStatus:
+          sequenceState?.status === "waiting_dependency"
+            ? "running"
+            : resolveSequenceSlotStatus({
+                state: sequenceState,
+                backendId,
+                backendType,
+                jobRequestId,
+                fallback: localSlotStatus,
+              }),
       };
     }
     if (
@@ -256,6 +265,52 @@ export function resolveWorkflowJobTerminalResolution(args: {
             requestId,
           })
         : null) || runKeyRecord;
+    const resultExecutionRef = String(
+      jobResult?.workflowExecutionRef ||
+        (resultStatus === "deferred" ? record?.workflowExecutionRef : "") ||
+        "",
+    ).trim();
+    const terminalJob =
+      job.state === "succeeded" ||
+      job.state === "failed" ||
+      job.state === "canceled";
+    if (
+      !isSequenceRequest &&
+      terminalJob &&
+      record?.workflowExecutionRef &&
+      resultExecutionRef === record.workflowExecutionRef
+    ) {
+      const receipt =
+        getWorkflowExecutionReceiptForRecovery(resultExecutionRef);
+      if (receipt?.status === "succeeded") {
+        if (receipt.evidence?.effect === "step-output") {
+          return resultStatus === "succeeded"
+            ? { kind: "local-ready", slotStatus: "succeeded" }
+            : { kind: "pending", slotStatus: "running" };
+        }
+        return {
+          kind: "canonical-ready",
+          slotStatus: "succeeded",
+          outcome: {
+            terminalState: "succeeded",
+            requestId: record.requestId || requestId || undefined,
+            submissionId: receipt.submissionId,
+          },
+        };
+      }
+      if (receipt?.status === "failed" || receipt?.status === "canceled") {
+        return {
+          kind: "canonical-ready",
+          slotStatus: receipt.status,
+          outcome: {
+            terminalState: receipt.status,
+            requestId: record.requestId || requestId || undefined,
+            submissionId: receipt.submissionId,
+            reason: receipt.diagnostic || `workflow apply ${receipt.status}`,
+          },
+        };
+      }
+    }
     canonicalSlotStatus =
       (isSequenceRequest ? record?.status : runKeyRecord?.status) ||
       "unobserved";

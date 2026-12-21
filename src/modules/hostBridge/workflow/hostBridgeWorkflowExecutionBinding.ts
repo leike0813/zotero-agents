@@ -20,7 +20,10 @@ import {
 } from "../../runtimeFileTransfer";
 import { collectOutputBundleArtifactPaths } from "../../workflowExecution/artifactManifest";
 import type { BundleReader } from "../../workflowExecution/bundleIO";
-import type { HostBridgeAgentRunPreparedRequest } from "./hostBridgeWorkflowAgentRunStore";
+import {
+  managedWorkflowExecutionAssignment,
+  type HostBridgeAgentRunPreparedRequest,
+} from "./hostBridgeWorkflowAgentRunStore";
 import { WORKFLOW_INPUT_MATERIALIZATION_BYTES } from "./hostBridgeWorkflowResources";
 
 export type BoundInputFile = {
@@ -108,6 +111,7 @@ export async function buildWorkflowExecutionBinding(
   files: BoundInputFile[] = [],
   registry?: PluginSkillRegistrySnapshot,
 ): Promise<WorkflowExecutionBinding> {
+  const managed = managedWorkflowExecutionAssignment(prepared);
   const request = record(prepared.request);
   const steps = Array.isArray(request.steps) ? request.steps.map(record) : [];
   const finalId =
@@ -144,7 +148,7 @@ export async function buildWorkflowExecutionBinding(
   return {
     workflowId: workflow.manifest.id,
     stepId:
-      prepared.managedAcp?.stepId ??
+      managed?.stepId ??
       (typeof final?.id === "string" ? final.id : prepared.agentRequestId),
     definition: await digestWorkflowJson([
       workflow.packageId,
@@ -169,7 +173,7 @@ export async function buildWorkflowExecutionBinding(
     resultSkill,
     outputSchema,
     expectedArtifacts:
-      prepared.managedAcp?.effect === "step-output"
+      managed?.effect === "step-output"
         ? []
         : (workflow.manifest.result?.expects?.artifacts ?? []),
   };

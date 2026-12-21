@@ -9,7 +9,10 @@ import {
   openRunResultBundleReader,
 } from "./bundleIO";
 import { createWorkflowResultContext } from "./resultContext";
-import { applySkillRunnerRunEvent } from "../skillRunner/run/skillRunnerRunStore";
+import {
+  applySkillRunnerRunEvent,
+  getSkillRunnerRunRecordByRequest,
+} from "../skillRunner/run/skillRunnerRunStore";
 import type { WorkflowApplySummary, WorkflowRunState } from "./contracts";
 import {
   resolveTargetParentRefFromRequest,
@@ -307,6 +310,32 @@ export async function runWorkflowApplySeam(
       const terminalOutcome = terminalResolution.outcome;
       const terminalRequestId =
         terminalOutcome.requestId || providerRequestId || undefined;
+      if (
+        terminalOutcome.submissionId &&
+        terminalOutcome.terminalState === "succeeded" &&
+        terminalRequestId &&
+        job?.meta.backendType === "skillrunner"
+      ) {
+        const runner = getSkillRunnerRunRecordByRequest({
+          backendId: String(job.meta.backendId || ""),
+          requestId: terminalRequestId,
+        });
+        const observed = job.result as RunResultLike | undefined;
+        if (
+          runner?.workflowExecutionRef &&
+          (runner.workflowExecutionRef === observed?.workflowExecutionRef ||
+            (observed?.status === "deferred" &&
+              !observed.workflowExecutionRef)) &&
+          runner.apply.state !== "succeeded"
+        ) {
+          applySkillRunnerRunEvent({
+            type: "apply.succeeded",
+            backendId: runner.backendId,
+            requestId: terminalRequestId,
+            source: "workflow-execution-canonical-receipt",
+          });
+        }
+      }
       if (terminalOutcome.terminalState === "succeeded") {
         succeeded += 1;
         jobOutcomes.push({
@@ -316,6 +345,13 @@ export async function runWorkflowApplySeam(
           terminalState: "succeeded",
           jobId,
           requestId: terminalRequestId,
+          ...(terminalOutcome.submissionId
+            ? {
+                structuredApplyResult: {
+                  submissionId: terminalOutcome.submissionId,
+                },
+              }
+            : {}),
         });
       } else {
         failed += 1;
@@ -650,22 +686,44 @@ export async function runWorkflowApplySeam(
       const assignment =
         getHostBridgeAgentRunRecord(runId) ??
         getExpiredHostBridgeAgentRunRecord(runId);
+      const isSkillRunner = job.meta.backendType === "skillrunner";
+      const runner =
+        isSkillRunner && result.requestId
+          ? getSkillRunnerRunRecordByRequest({
+              backendId: String(job.meta.backendId),
+              requestId: result.requestId,
+            })
+          : null;
       const owned =
         assignment?.workflowId === args.runState.workflow.manifest.id &&
         assignment.requests.some(
           (r) =>
             r.executionRef === ref &&
-            r.managedAcp?.effect === "workflow" &&
-            r.managedAcp.requestId === result.requestId,
+            (isSkillRunner
+              ? runner?.workflowExecutionRef === ref &&
+                r.managedSkillRunner?.effect === "workflow" &&
+                r.managedSkillRunner.runKey === runner.runKey
+              : r.managedAcp?.effect === "workflow" &&
+                r.managedAcp.requestId === result.requestId),
         );
       const receipt = owned && getWorkflowExecutionReceiptForRecovery(ref);
       const state =
         receipt && receipt.status === "succeeded" ? "succeeded" : "failed";
-      markAcpSkillRunApplyResult({ requestId: result.requestId, state });
-      await detachAcpSkillRunControllerAfterApplyResult({
-        requestId: result.requestId,
-        state,
-      });
+      if (isSkillRunner) {
+        if (runner)
+          applySkillRunnerRunEvent({
+            type: state === "succeeded" ? "apply.succeeded" : "apply.failed",
+            backendId: runner.backendId,
+            requestId: result.requestId,
+            source: "workflow-execution-delivery",
+          });
+      } else {
+        markAcpSkillRunApplyResult({ requestId: result.requestId, state });
+        await detachAcpSkillRunControllerAfterApplyResult({
+          requestId: result.requestId,
+          state,
+        });
+      }
       if (state === "succeeded" && receipt) {
         succeeded++;
         jobOutcomes.push({

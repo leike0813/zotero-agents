@@ -3,6 +3,7 @@ import { listBackendInstancesSync } from "../../../backends/registry";
 import { DEFAULT_BACKEND_TYPE } from "../../../config/defaults";
 import type { JobRecord, JobState } from "../../../jobQueue/manager";
 import { SkillRunnerClient } from "../../../providers/skillrunner/client";
+import { settleSkillRunnerWorkflowDelivery } from "../../../providers/skillrunner/workflowDelivery";
 import { maybeObserveSkillRunnerAutoReplyRun } from "./skillRunnerAutoReplyObserver";
 import { executeWithProvider as executeWithProviderFromRegistry } from "../../../providers/registry";
 import type { ProviderExecutionResult } from "../../../providers/contracts";
@@ -27,6 +28,7 @@ import { createWorkflowResultContext } from "../../workflowExecution/resultConte
 import { resolveTargetParentRefFromRequest } from "../../workflowExecution/requestMeta";
 import {
   acceptCompletedSequenceStep,
+  pauseFailedSequenceWorkspaceStep,
   sequenceTerminalStepOwnsApply,
   type ApplySequenceStepResult,
 } from "../../workflowExecution/sequenceRuntime";
@@ -224,6 +226,7 @@ function resolveExecutionModeFromRequest(request: unknown) {
 function setRequestState(args: {
   record: SkillRunnerRunRecord;
   state: JobState;
+  backendStatus?: "succeeded" | "failed" | "canceled";
   error?: string;
   source: string;
 }) {
@@ -237,6 +240,7 @@ function setRequestState(args: {
           runKey: args.record.runKey,
           backendId: args.record.backendId,
           status: args.state as "succeeded" | "failed" | "canceled",
+          backendStatus: args.backendStatus,
           error: args.error,
           updatedAt,
           payload: {
@@ -855,7 +859,7 @@ async function applySequenceTerminalStep(args: {
   source: string;
   uiFocusPolicy?: ContinuationUiFocusPolicy;
   onSequenceStepFocus?: ContinuationSequenceStepFocusHandler;
-}) {
+}): Promise<ProviderExecutionResult | void> {
   const requestId = normalizeString(args.result.requestId);
   const stepIndex = args.sequenceState.steps.findIndex(
     (step) => normalizeString(step.requestId) === requestId,
@@ -944,6 +948,21 @@ async function applySequenceTerminalStep(args: {
         onProgress,
         orchestrationContext,
       }),
+    ...(args.record.workflowExecutionRef
+      ? {
+          prepareWorkflowExecution: async ({ runKey, request, stepId }) => {
+            const { prepareRecoveredSkillRunnerSequenceExecution } =
+              await import("../../hostBridge/workflow/hostBridgeWorkflowControl");
+            return prepareRecoveredSkillRunnerSequenceExecution(
+              args.record.workflowExecutionRef!,
+              args.record.runKey,
+              runKey,
+              stepId,
+              request,
+            );
+          },
+        }
+      : {}),
     onProgress: (event) => {
       const persisted = persistContinuationStepJob({
         record: args.record,
@@ -971,10 +990,12 @@ async function applySequenceTerminalStep(args: {
       }
     },
   });
-  if (continuationResult.status === "succeeded") {
-    const terminalState =
-      getSequenceRunState(args.sequenceState.sequenceRunId) ||
-      args.sequenceState;
+  const terminalState =
+    getSequenceRunState(args.sequenceState.sequenceRunId) || args.sequenceState;
+  if (
+    continuationResult.status === "succeeded" &&
+    terminalState.status === "completed"
+  ) {
     await applySequenceRootResultIfNeeded({
       record: args.record,
       backend: args.backend,
@@ -983,6 +1004,7 @@ async function applySequenceTerminalStep(args: {
       source: args.source,
     });
   }
+  return continuationResult;
 }
 
 function markSequenceDeferred(args: {
@@ -1086,12 +1108,24 @@ async function continueSkillRunnerForegroundRunNow(args: {
   });
   let result: ProviderExecutionResult;
   try {
-    result = await client.settleExistingRun({
-      requestId,
-      fetchType,
-      poll: resolvePollOptions(request),
-      skillId: record.skillId,
-    });
+    result = await client.settleExistingRun(
+      {
+        requestId,
+        fetchType,
+        poll: resolvePollOptions(request),
+        skillId: record.skillId,
+      },
+      record.workflowExecutionRef
+        ? {
+            workflowDelivery: (snapshot) =>
+              settleSkillRunnerWorkflowDelivery({
+                ...snapshot,
+                runKey: record.runKey,
+                executionRef: record.workflowExecutionRef!,
+              }),
+          }
+        : undefined,
+    );
   } catch (error) {
     const message = compactError(error);
     if (!isNonRecoverableSkillRunnerFailure(error)) {
@@ -1191,10 +1225,27 @@ async function continueSkillRunnerForegroundRunNow(args: {
     setRequestState({
       record,
       state: result.status,
+      backendStatus: result.backendStatus,
       error,
       source,
     });
+    if (record.workflowExecutionRef && result.status === "failed") {
+      applySkillRunnerRunEvent({
+        type: "apply.failed",
+        runKey: record.runKey,
+        backendId: record.backendId,
+        requestId,
+        error,
+        source,
+      });
+    }
     if (sequenceState) {
+      const workspaceDependencyPaused = pauseFailedSequenceWorkspaceStep({
+        sequenceState,
+        stepResult: result,
+      });
+      if (workspaceDependencyPaused)
+        return { status: "waiting", result: workspaceDependencyPaused };
       markSequenceTerminalFailure({
         sequenceState,
         status: result.status,
@@ -1206,12 +1257,41 @@ async function continueSkillRunnerForegroundRunNow(args: {
   setRequestState({
     record,
     state: "succeeded",
+    backendStatus: result.backendStatus,
     source,
   });
   const succeededResult = result as Extract<
     ProviderExecutionResult,
     { status: "succeeded" }
   >;
+  if (record.workflowExecutionRef) {
+    applySkillRunnerRunEvent({
+      type:
+        succeededResult.workflowExecutionEffect === "workflow"
+          ? "apply.succeeded"
+          : "apply.skipped",
+      runKey: record.runKey,
+      backendId: record.backendId,
+      requestId,
+      updatedAt: nowIso(),
+      source: "workflow-execution-delivery",
+    });
+    if (sequenceState) {
+      const sequenceResult = await applySequenceTerminalStep({
+        record,
+        backend,
+        sequenceState,
+        result: succeededResult,
+        source,
+        uiFocusPolicy: args.uiFocusPolicy,
+        onSequenceStepFocus: args.onSequenceStepFocus,
+      });
+      if (sequenceResult?.status === "deferred") {
+        return { status: "waiting", result: sequenceResult };
+      }
+    }
+    return { status: "succeeded", result: succeededResult };
+  }
   if (sequenceState) {
     await applySequenceTerminalStep({
       record,
