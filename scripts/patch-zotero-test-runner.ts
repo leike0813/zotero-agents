@@ -42,7 +42,8 @@ const SUITE_SEND_ANCHOR = `    await send({ type: "suite", data: { title: suite.
 const SUITE_END_SEND_ANCHOR = `    await send({ type: "suite end", data: { title: suite.title, root: suite.root, indents } });`;
 const PENDING_SEND_ANCHOR = `    await send({ type: "pending", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, indents: indents + 1 } });`;
 const PASS_SEND_ANCHOR = `    await send({ type: "pass", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, indents: indents + 1 } });`;
-const FAIL_SEND_ANCHOR = `    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error, indents: indents + 1 } });`;
+const FAIL_ERROR = `{ message: String(error?.message ?? error), stack: error?.stack, actual: error?.actual, expected: error?.expected, showDiff: error?.showDiff, operator: error?.operator }`;
+const FAIL_SEND_ANCHOR = `    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error: ${FAIL_ERROR}, indents: indents + 1 } });`;
 const END_SEND_ANCHOR = `    await send({
       type: "end",
       data: { passed: passed, failed: failed, aborted: aborted, str, indents },
@@ -311,7 +312,7 @@ function buildFailDebugBlock() {
       },
     }));
     __zsScheduleProgressEvent(__zsEvent(
-      { type: "fail", data: { title: test.title, fulltest: test.fullTitle(), caseId: test.systemE2ECase && test.systemE2ECase.caseId, duration: test.duration, error, indents: indents + 1 } },
+      { type: "fail", data: { title: test.title, fulltest: test.fullTitle(), caseId: test.systemE2ECase && test.systemE2ECase.caseId, duration: test.duration, error: ${FAIL_ERROR}, indents: indents + 1 } },
       __zsFailureTiming,
     ));`);
 }

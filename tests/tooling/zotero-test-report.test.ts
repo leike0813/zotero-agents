@@ -57,7 +57,7 @@ function Reporter(runner) {
   runner.on("fail", async function (test, error) {
     failed++;
     dump(indent() + test.title + "\n");
-    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error, indents: indents + 1 } });
+    await send({ type: "fail", data: { title: test.title, fulltest: test.fullTitle(), duration: test.duration, error: { message: String(error?.message ?? error), stack: error?.stack, actual: error?.actual, expected: error?.expected, showDiff: error?.showDiff, operator: error?.operator }, indents: indents + 1 } });
   });
 
   runner.on("end", async function () {
@@ -285,10 +285,9 @@ describe("zotero test report", function () {
       await sink.close();
     }
 
-    assert.isTrue(
-      run.mainEvents.some((event) => event.type === "fail"),
-      "the runner page still reports failures to its own sink",
-    );
+    const failed = run.mainEvents.find((event) => event.type === "fail");
+    assert.equal(failed?.data.error.message, "boom");
+    assert.include(failed?.data.error.stack, "boom");
     assert.isFalse(
       run.prefs.some(([, value]) => value === sink.url),
       "the report url never reuses the System E2E preference",
