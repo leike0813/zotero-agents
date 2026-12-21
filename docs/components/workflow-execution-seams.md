@@ -241,6 +241,19 @@ validated result and its managed artifacts in Host storage. The receipt can
 advance during the backend run. A repeated delivery of equivalent content
 returns its existing submission identity, including after reconnecting.
 
+Managed built-in Pi Skill Runs bind their request ID before the first turn.
+The Pi gateway projects the four MCP workflow operations in process, with the
+assigned reference fixed in each tool schema. The Host derives the owner from
+the active Pi request. No CLI process or external MCP credential is needed.
+Standalone Skill Runs continue to use `submit_skill_result`.
+
+Pi seals validated business JSON before handing it to the Host. Only declared
+workspace-relative artifacts enter the managed bundle. After acceptance Pi
+waits for the Host receipt. The apply seam verifies the assignment and records
+the outcome without repeating the hook. On restart a successful Host receipt
+can settle an interrupted Pi claim. A step-output receipt proves delivery
+only, so the sequence or aggregate still owns its final apply.
+
 The Host Bridge agent-run adapter takes custody of the whole approved batch
 before dispatching individual package hooks. A repeat POST for an identical
 batch returns its recorded result or a receipt URL while processing. After a

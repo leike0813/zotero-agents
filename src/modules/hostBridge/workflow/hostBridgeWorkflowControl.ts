@@ -3,6 +3,7 @@ import { getSkillRunnerRunRecord } from "../../skillRunner/run/skillRunnerRunSto
 import { resolveWorkflowUpload } from "./hostBridgeWorkflowFiles";
 import {
   trustedAcpExecutionOwner,
+  trustedPiExecutionOwner,
   trustedSkillRunnerExecutionOwner,
 } from "../server/hostBridgeExecutionOwner";
 import { getVisibleLoadedWorkflowEntries } from "../../workflow/catalog/workflowVisibility";
@@ -53,6 +54,7 @@ import {
 } from "../../workflowExecution/workflowAgentExecution";
 import {
   stageWorkflowSubmissionBundle,
+  type WorkflowArtifactWorkspace,
   verifyWorkflowSubmissionBundle,
 } from "../../workflowExecution/managedSubmissionBundle";
 import {
@@ -1842,7 +1844,7 @@ async function applyManagedAgentBundle(
     requestId:
       managed?.kind === "skillrunner-run"
         ? getSkillRunnerRunRecord(managed.runKey)?.requestId
-        : (prepared.managedAcp?.requestId ?? prepared.agentRequestId),
+        : (managed?.requestId ?? prepared.agentRequestId),
     ...(managed?.kind === "skillrunner-run"
       ? { fetchType: "bundle" as const }
       : {}),
@@ -1852,8 +1854,8 @@ async function applyManagedAgentBundle(
     bundleDir: path,
     responseJson: {
       provider:
-        managed?.kind === "acp"
-          ? "acp"
+        managed?.kind === "acp" || managed?.kind === "builtin-pi"
+          ? managed.kind
           : managed?.kind === "skillrunner-run"
             ? "skillrunner"
             : "agent-run",
@@ -1906,10 +1908,11 @@ type StagedAgentBundle = Awaited<
 async function prepareAgentSubmission(
   result: HostBridgeWorkflowAgentApplyResultRef,
   prepared: HostBridgeAgentRunPreparedRequest,
+  workspace?: WorkflowArtifactWorkspace,
 ) {
   let source: Parameters<typeof stageWorkflowSubmissionBundle>[0];
   if (!("bundle" in result))
-    source = { inlineJson: JSON.stringify(result.result) };
+    source = { inlineJson: JSON.stringify(result.result), workspace };
   else if (result.bundle.kind === "local_path") source = result.bundle.path;
   else {
     const upload = await resolveWorkflowUpload(
@@ -1941,6 +1944,7 @@ export function openAssignedWorkflowExecution(
   caller: {
     getExecutionOwner: () => Promise<string>;
     scope?: HostBridgePermissionScope | null;
+    piWorkspace?: WorkflowArtifactWorkspace;
   },
 ) {
   const runId = executionRef.split("/")[0];
@@ -2034,7 +2038,8 @@ export function openAssignedWorkflowExecution(
     prepare: async (result: unknown) => {
       const agentRequestId = assigned.agentRequestId;
       const bundle = await prepareAgentSubmission(
-        isObject(result) &&
+        !assigned.managedPi &&
+          isObject(result) &&
           result.kind === "managed_file" &&
           typeof result.fileId === "string"
           ? {
@@ -2043,6 +2048,7 @@ export function openAssignedWorkflowExecution(
             }
           : { agentRequestId, result },
         assigned,
+        assigned.managedPi ? caller.piWorkspace : undefined,
       );
       const prior = getWorkflowExecutionReceiptForRecovery(executionRef);
       if (
@@ -2095,7 +2101,9 @@ async function prepareManagedWorkflowExecution(
     stepId?: string;
     aggregateChild: boolean;
   },
-  owner: ManagedWorkflowExecutionOwner,
+  owner:
+    | ManagedWorkflowExecutionOwner
+    | { kind: "builtin-pi"; requestId: string },
 ) {
   const preparedRequests = buildAgentRunPreparedRequests({
     workflow: args.workflow,
@@ -2109,8 +2117,8 @@ async function prepareManagedWorkflowExecution(
   const [prepared] = handoff.preparedRequests;
   const effect =
     args.stepId || args.aggregateChild ? "step-output" : "workflow";
-  if (owner.kind === "acp") {
-    prepared.managedAcp = {
+  if (owner.kind !== "skillrunner-run") {
+    prepared[owner.kind === "acp" ? "managedAcp" : "managedPi"] = {
       requestId: owner.requestId,
       stepId: args.stepId,
       effect,
@@ -2131,7 +2139,9 @@ async function prepareManagedWorkflowExecution(
   const record = createHostBridgeAgentRunRecord({
     executionOwner: await (owner.kind === "acp"
       ? trustedAcpExecutionOwner(owner.requestId)
-      : trustedSkillRunnerExecutionOwner(owner.runKey)),
+      : owner.kind === "builtin-pi"
+        ? trustedPiExecutionOwner(owner.requestId)
+        : trustedSkillRunnerExecutionOwner(owner.runKey)),
     workflowId: args.workflow.manifest.id,
     selection: refs.length ? { kind: "items", items: refs } : { kind: "none" },
     inputFiles,
@@ -2154,6 +2164,27 @@ export function prepareManagedAcpWorkflowExecution(args: {
   });
 }
 
+export function prepareManagedPiWorkflowExecution(
+  args: Parameters<typeof prepareManagedAcpWorkflowExecution>[0],
+) {
+  return prepareManagedWorkflowExecution(
+    { ...args, request: managedSkillRequest(args.request) },
+    {
+      kind: "builtin-pi",
+      requestId: args.requestId,
+    },
+  );
+}
+
+function managedSkillRequest(input: unknown) {
+  const request = { ...requestRecord(input) };
+  // Only business inputs and the feedback flag belong in custody.
+  delete request.runtime_options;
+  if (requestCollectsSkillRunFeedback(input))
+    request.runtime_options = { [SKILL_RUN_FEEDBACK_RUNTIME_OPTION]: true };
+  return request;
+}
+
 export function prepareManagedSkillRunnerWorkflowExecution(args: {
   runKey: string;
   workflow: LoadedWorkflow;
@@ -2162,13 +2193,8 @@ export function prepareManagedSkillRunnerWorkflowExecution(args: {
   stepId?: string;
   aggregateChild: boolean;
 }) {
-  const request = { ...requestRecord(args.request) };
-  // Run configuration can contain credentials. Only business inputs belong in custody.
-  delete request.runtime_options;
-  if (requestCollectsSkillRunFeedback(args.request))
-    request.runtime_options = { [SKILL_RUN_FEEDBACK_RUNTIME_OPTION]: true };
   return prepareManagedWorkflowExecution(
-    { ...args, request },
+    { ...args, request: managedSkillRequest(args.request) },
     {
       kind: "skillrunner-run",
       runKey: args.runKey,

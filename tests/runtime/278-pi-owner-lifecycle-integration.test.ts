@@ -560,7 +560,13 @@ describe("Pi owner lifecycle integration", function () {
       const pending = coordinator.execute(args);
       try {
         await prepared;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (mode === "interactive")
+          await withDeadlockTimeout(
+            pending,
+            "foreground run blocked by background leases",
+            5000,
+          );
+        else await new Promise((resolve) => setTimeout(resolve, 100));
         assert.equal(dispatched, mode === "auto" ? 0 : 1);
         assert.isAtMost(lifecycle.activeCount, 4);
       } finally {

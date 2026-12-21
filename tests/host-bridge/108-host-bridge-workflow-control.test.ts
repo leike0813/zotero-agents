@@ -1598,6 +1598,49 @@ describe("host bridge workflow control", function () {
     }
   });
 
+  it("binds Pi delivery to its owner and applies a retried submission once", async function () {
+    const { prepareManagedPiWorkflowExecution, openAssignedWorkflowExecution } =
+      await import("../../src/modules/hostBridge/workflow/hostBridgeWorkflowControl");
+    const { trustedPiExecutionOwner } =
+      await import("../../src/modules/hostBridge/server/hostBridgeExecutionOwner");
+    const { buildSelectionContext } =
+      await import("../../src/modules/selectionContext");
+    const entry = workflow("managed-pi");
+    let effects = 0;
+    entry.hooks.applyResult = async () => {
+      effects++;
+    };
+    installWorkflowRegistryForTests([entry]);
+    const parent = new Zotero.Item("journalArticle");
+    await parent.saveTx();
+    const ref = await prepareManagedPiWorkflowExecution({
+      requestId: "pi-1",
+      workflow: entry,
+      request: { input: {}, parameter: {} },
+      selectionContext: await buildSelectionContext([portableItemRef(parent)]),
+      aggregateChild: false,
+    });
+    const open = (id: string) =>
+      openAssignedWorkflowExecution(ref, {
+        getExecutionOwner: () => trustedPiExecutionOwner(id),
+      });
+    assert.equal(
+      (
+        await open("other")
+          .acquire()
+          .catch((e) => e)
+      ).code,
+      "permission_denied",
+    );
+    assert.equal((await open("pi-1").acquire()).context.executionRef, ref);
+    await open("pi-1").submitResult({ answer: 42 });
+    const receipt = await open("pi-1").waitForProcessing();
+    assert.equal(receipt?.status, "succeeded");
+    assert.deepEqual(await open("pi-1").submitResult({ answer: 42 }), receipt);
+    assert.deepEqual(await open("pi-1").getSubmission(), receipt);
+    assert.equal(effects, 1);
+  });
+
   it("consumes the assigned ACP result across recovery and rejects final text without delivery", async function () {
     const { buildSelectionContext } =
       await import("../../src/modules/selectionContext");

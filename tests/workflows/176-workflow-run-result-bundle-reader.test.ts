@@ -451,6 +451,41 @@ describe("managed workflow submission bundle", function () {
     await fs.rm(runtimeRoot, { recursive: true, force: true });
   });
 
+  it("copies only declared Pi artifacts and protects the result envelope", async function () {
+    const source = await mkTempRoot();
+    const resultPath = "result/pi/result.json";
+    const stage = (artifacts: string[]) =>
+      stageWorkflowSubmissionBundle(
+        {
+          inlineJson: JSON.stringify({ answer: 42 }),
+          workspace: { root: source, artifacts },
+        },
+        resultPath,
+      );
+    try {
+      await fs.mkdir(path.join(source, "artifacts"));
+      await fs.writeFile(path.join(source, "artifacts/report.md"), "report");
+      await fs.writeFile(path.join(source, "private.txt"), "private");
+      const staged = await stage(["artifacts/report.md"]);
+      try {
+        assert.equal(
+          await fs.readFile(
+            path.join(staged.path, "artifacts/report.md"),
+            "utf8",
+          ),
+          "report",
+        );
+        await assertPathMissing(path.join(staged.path, "private.txt"));
+      } finally {
+        await staged.dispose();
+      }
+      for (const unsafe of ["../private.txt", resultPath])
+        await expectRejected(() => stage([unsafe]));
+    } finally {
+      await fs.rm(source, { recursive: true, force: true });
+    }
+  });
+
   it("takes directory custody before the source disappears and disposes only its owned root", async function () {
     const source = await mkTempRoot();
     try {

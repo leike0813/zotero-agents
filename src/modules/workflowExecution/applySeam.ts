@@ -838,8 +838,11 @@ export async function runWorkflowApplySeam(
               ? runner?.workflowExecutionRef === ref &&
                 r.managedSkillRunner?.effect === "workflow" &&
                 r.managedSkillRunner.runKey === runner.runKey
-              : r.managedAcp?.effect === "workflow" &&
-                r.managedAcp.requestId === result.requestId),
+              : job.meta.backendType === BUILTIN_PI_BACKEND_TYPE
+                ? r.managedPi?.effect === "workflow" &&
+                  r.managedPi.requestId === builtinPiApplyTarget
+                : r.managedAcp?.effect === "workflow" &&
+                  r.managedAcp.requestId === result.requestId),
         );
       const receipt = owned && getWorkflowExecutionReceiptForRecovery(ref);
       const state =
@@ -852,6 +855,17 @@ export async function runWorkflowApplySeam(
             requestId: result.requestId,
             source: "workflow-execution-delivery",
           });
+      } else if (job.meta.backendType === BUILTIN_PI_BACKEND_TYPE) {
+        if (builtinPiApplyTarget) {
+          await builtinPiApply?.recordPiSkillRunApplyReceipt?.(
+            builtinPiApplyTarget,
+            { status: state },
+          );
+          await builtinPiApply?.acknowledgePiSkillRunTerminal?.(
+            builtinPiApplyTarget,
+            `${args.runState.runId}:${job.id}`,
+          );
+        }
       } else {
         markAcpSkillRunApplyResult({ requestId: result.requestId, state });
         await detachAcpSkillRunControllerAfterApplyResult({
