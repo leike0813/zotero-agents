@@ -8,10 +8,12 @@ import {
 import { resolvePiChatGPTAccess } from "./piChatGPTAuth";
 import { PiModelStreamFailure } from "./piRuntime";
 import { classifyPiEndpoint } from "./piProviderConfiguration";
-import type {
-  PiCatalog,
-  PiCatalogModel,
-  PiCatalogSourceState,
+import {
+  PI_API_AUTH_VARIANTS,
+  type PiCatalog,
+  type PiCatalogModel,
+  type PiCatalogSourceState,
+  type PiExecutionApi,
 } from "../shared/piProviderContract";
 export type { PiCatalog, PiCatalogModel } from "../shared/piProviderContract";
 import { readRuntimeEnv } from "../platform/env";
@@ -35,6 +37,7 @@ import {
   PI_PUBLIC_CATALOG_MAX_BYTES,
   PI_PUBLIC_CATALOG_TIMEOUT_MS,
   PI_PUBLIC_CATALOG_INTERVAL_MS,
+  PI_SUPPORTED_CATALOG_APIS,
 } from "./piModelCatalogData";
 
 const CACHE_VERSION = 2;
@@ -607,15 +610,23 @@ export function normalizePiModelOverlay(
           model.id === id &&
           (!raw.baseUrl || model.baseUrl === string(raw.baseUrl)),
       );
-      const api = raw.api || source.api || original?.api;
-      if (api !== "openai-responses" && api !== "openai-completions")
-        throw new Error("Overlay requires an explicit OpenAI API dialect");
+      const api = string(raw.api || source.api || original?.api);
+      if (!PI_SUPPORTED_CATALOG_APIS.has(api))
+        throw new Error("Overlay requires a supported execution API dialect");
       const baseUrl = classifyPiEndpoint(
         string(raw.baseUrl || source.baseUrl || original?.baseUrl),
       ).baseUrl;
+      const supportedApiAuth = PI_API_AUTH_VARIANTS[api as PiExecutionApi] || [
+        "api-key",
+      ];
+      const defaultOverlayAuth = supportedApiAuth.filter(
+        (variant) => variant !== "chatgpt",
+      );
       const authVariants: NonNullable<PiCatalogModel["authVariants"]> =
         raw.authVariants === undefined
-          ? ["none", "api-key"]
+          ? defaultOverlayAuth.length
+            ? defaultOverlayAuth
+            : ["api-key"]
           : (knownStringArray(
               raw.authVariants,
               new Set(["none", "api-key", "chatgpt"]),

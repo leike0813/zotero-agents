@@ -37,6 +37,7 @@ import type {
   PiCatalogSourceState,
   PiConnectionRemoval,
   PiCredentialMetadata,
+  PiCustomModelDeclaration,
   PiModelAvailability,
   PiModelConfiguration,
   PiProviderConnection,
@@ -169,6 +170,8 @@ export type ZoteroAgentSettingsModelConfiguration = PiModelConfiguration & {
   availability: PiModelAvailability;
   /** Supplemental limits from an adopted overlay are in effect. */
   overlayApplied?: boolean;
+  /** True when the card carries an explicit user-declared custom model. */
+  isCustom?: boolean;
   /**
    * Identity of the connection target, authentication and card bindings. The
    * page compares it to keep a test result across rename-only edits and drop it
@@ -547,6 +550,8 @@ export type ZoteroAgentSettingsActionPayloadMap = {
     modelId: string;
     reasoning?: PiReasoningLevel;
     enabled?: boolean;
+    /** Explicit custom model declaration for built-in or custom connections. */
+    customModel?: PiCustomModelDeclaration;
     /** Adding: the connection that receives the new card. */
     connectionId?: string;
     /** Editing: the card whose options are saved. */

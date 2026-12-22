@@ -128,7 +128,9 @@ export type ChoiceOption = {
 // A controlled menu with mouse and keyboard parity. A Zotero dialog cannot
 // raise a native select popup, and a provider or model choice has to show one
 // unavailable entry together with its reason, so this is a listbox rather than
-// a native control.
+// a native control. The menu stays inside the .zs-choice subtree (preserving
+// DOM queries) while positioning via fixed viewport coordinates so it escapes
+// overflow containers and flips/clamps within the window bounds.
 export function Choice(props: {
   label: string;
   value: string;
@@ -136,16 +138,33 @@ export function Choice(props: {
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [filter, setFilter] = useState("");
+  const [placement, setPlacement] = useState<"bottom" | "top">("bottom");
+  const [menuStyle, setMenuStyle] = useState<Record<string, string>>({});
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const selected =
     props.options.find((option) => option.value === props.value) ??
     props.options[0];
+  const showSearch = props.searchable ?? props.options.length > 12;
+  const query = showSearch ? filter.trim().toLowerCase() : "";
+  const visibleOptions = query
+    ? props.options.filter(
+        (option) =>
+          option.label.toLowerCase().includes(query) ||
+          option.value.toLowerCase().includes(query) ||
+          (option.description || "").toLowerCase().includes(query),
+      )
+    : props.options;
 
   useEffect(() => {
     // A deferred effect can run after the page's document is gone; there is no
@@ -158,10 +177,80 @@ export function Choice(props: {
     return () => document.removeEventListener("mousedown", close, true);
   }, [open]);
 
+  // Compute viewport-clamped fixed coordinates on open, filter change, resize,
+  // and ancestor scroll so menus never overflow the window or get clipped.
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const updatePosition = (closeIfOutOfView: boolean) => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const viewportW = window.innerWidth || 1120;
+      const viewportH = window.innerHeight || 760;
+      const hasBox = rect.width > 0 || rect.height > 0;
+      if (
+        closeIfOutOfView &&
+        hasBox &&
+        (rect.bottom < 0 ||
+          rect.top > viewportH ||
+          rect.right < 0 ||
+          rect.left > viewportW)
+      ) {
+        setOpen(false);
+        return;
+      }
+      const margin = 8;
+      const gap = 4;
+      const spaceBelow = Math.max(0, viewportH - rect.bottom - margin - gap);
+      const spaceAbove = Math.max(0, rect.top - margin - gap);
+      const openUp = hasBox && spaceBelow < 180 && spaceAbove > spaceBelow;
+      const availableH = hasBox ? (openUp ? spaceAbove : spaceBelow) : 240;
+      const maxHeight = Math.max(96, Math.min(260, availableH || 240));
+      const maxWidth = Math.max(140, viewportW - margin * 2);
+      const measuredW = menuRef.current?.getBoundingClientRect().width || 0;
+      const desiredW = Math.min(Math.max(rect.width, measuredW, 120), maxWidth);
+      const left = hasBox
+        ? Math.max(margin, Math.min(rect.left, viewportW - desiredW - margin))
+        : margin;
+      setPlacement(openUp ? "top" : "bottom");
+      setMenuStyle({
+        position: "fixed",
+        left: `${Math.round(left)}px`,
+        ...(openUp
+          ? {
+              top: "auto",
+              bottom: `${Math.round(Math.max(margin, viewportH - rect.top + gap))}px`,
+            }
+          : {
+              top: `${Math.round(Math.min(viewportH - margin - 48, rect.bottom + gap))}px`,
+              bottom: "auto",
+            }),
+        minWidth: `${Math.round(Math.min(Math.max(rect.width, 120), maxWidth))}px`,
+        maxWidth: `${Math.round(maxWidth)}px`,
+        maxHeight: `${Math.round(maxHeight)}px`,
+      });
+    };
+    updatePosition(false);
+    const onResize = () => updatePosition(false);
+    const onScroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      updatePosition(true);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, visibleOptions.length]);
+
   // Opening always starts on the current value, so a keyboard user lands on
   // what is selected rather than on the first row.
   useLayoutEffect(() => {
-    if (!open || typeof document === "undefined") return;
+    if (!open || typeof document === "undefined") {
+      setFilter("");
+      return;
+    }
     const index = props.options.findIndex(
       (option) => option.value === selected?.value,
     );
@@ -170,10 +259,11 @@ export function Choice(props: {
 
   useLayoutEffect(() => {
     if (!open || typeof document === "undefined") return;
+    if (document.activeElement === searchRef.current) return;
     optionRefs.current[activeIndex]?.focus();
   }, [open, activeIndex]);
 
-  const enabledIndexes = props.options
+  const enabledIndexes = visibleOptions
     .map((option, index) => (option.disabled ? -1 : index))
     .filter((index) => index >= 0);
 
@@ -223,11 +313,16 @@ export function Choice(props: {
         }}
       >
         <span>{selected?.label || props.placeholder || ""}</span>
-        <span aria-hidden="true">▾</span>
+        <span class="zs-choice-caret" aria-hidden="true">
+          ▾
+        </span>
       </button>
       {open && (
         <div
-          class="zs-choice-menu"
+          ref={menuRef}
+          class={"zs-choice-menu is-" + placement}
+          data-placement={placement}
+          style={menuStyle}
           role="listbox"
           aria-label={props.label}
           onKeyDown={(event) => {
@@ -235,6 +330,19 @@ export function Choice(props: {
               event.preventDefault();
               setOpen(false);
               triggerRef.current?.focus();
+              return;
+            }
+            if (event.target === searchRef.current) {
+              if (event.key === "ArrowDown" && enabledIndexes.length) {
+                event.preventDefault();
+                const first = enabledIndexes[0];
+                setActiveIndex(first);
+                optionRefs.current[first]?.focus();
+              } else if (event.key === "Enter" && enabledIndexes.length) {
+                event.preventDefault();
+                const option = visibleOptions[enabledIndexes[0]];
+                if (option) choose(option);
+              }
               return;
             }
             if (event.key === "ArrowDown") {
@@ -259,36 +367,58 @@ export function Choice(props: {
             }
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault();
-              const option = props.options[activeIndex];
+              const option = visibleOptions[activeIndex];
               if (option) choose(option);
             }
           }}
         >
-          {props.options.map((option, index) => (
-            <button
-              key={option.value}
-              ref={(node) => {
-                optionRefs.current[index] = node;
-              }}
-              type="button"
-              role="option"
-              aria-selected={option.value === props.value}
-              aria-disabled={option.disabled ? "true" : undefined}
-              tabIndex={index === activeIndex ? 0 : -1}
-              disabled={option.disabled}
-              title={option.description}
-              data-testid={
-                (props.testId || "choice") + "-option-" + option.value
-              }
-              onMouseEnter={() => !option.disabled && setActiveIndex(index)}
-              onClick={() => choose(option)}
-            >
-              <span>{option.label}</span>
-              {option.description && (
-                <small class="muted">{option.description}</small>
-              )}
-            </button>
-          ))}
+          {showSearch && (
+            <div class="zs-choice-search-wrap">
+              <input
+                ref={searchRef}
+                type="text"
+                class="zs-choice-search"
+                value={filter}
+                placeholder={props.searchPlaceholder || "Filter..."}
+                aria-label={props.searchPlaceholder || "Filter options"}
+                data-testid={(props.testId || "choice") + "-search"}
+                onInput={(event) => {
+                  setFilter((event.currentTarget as HTMLInputElement).value);
+                  setActiveIndex(0);
+                }}
+              />
+            </div>
+          )}
+          <div class="zs-choice-options">
+            {visibleOptions.map((option, index) => (
+              <button
+                key={option.value}
+                ref={(node) => {
+                  optionRefs.current[index] = node;
+                }}
+                type="button"
+                role="option"
+                aria-selected={option.value === props.value}
+                aria-disabled={option.disabled ? "true" : undefined}
+                tabIndex={index === activeIndex ? 0 : -1}
+                disabled={option.disabled}
+                title={option.description}
+                data-testid={
+                  (props.testId || "choice") + "-option-" + option.value
+                }
+                onMouseEnter={() => !option.disabled && setActiveIndex(index)}
+                onClick={() => choose(option)}
+              >
+                <span>{option.label}</span>
+                {option.description && (
+                  <small class="muted">{option.description}</small>
+                )}
+              </button>
+            ))}
+            {visibleOptions.length === 0 && (
+              <div class="zs-choice-empty muted">No match</div>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -301,19 +431,25 @@ export function Field(props: {
   onInput: (value: string) => void;
   onCommit?: (value: string) => void;
   type?: string;
+  min?: string | number;
+  step?: string | number;
   placeholder?: string;
   help?: string;
   ariaLabel?: string;
   testId?: string;
   disabled?: boolean;
+  readOnly?: boolean;
 }) {
   return (
     <label class="zs-field">
       <span>{props.label}</span>
       <input
         type={props.type || "text"}
+        min={props.min}
+        step={props.step}
         value={props.value}
         disabled={props.disabled}
+        readOnly={props.readOnly}
         placeholder={props.placeholder}
         aria-label={props.ariaLabel || props.label}
         autocomplete="off"

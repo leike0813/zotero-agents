@@ -36,6 +36,7 @@ export type SettingsPage =
 export type NavSelection = {
   labels: ZoteroAgentSettingsLabels;
   page: SettingsPage;
+  collapsed: boolean;
   groups: {
     label: string;
     items: { id: SettingsPage; label: string; badge?: string }[];
@@ -96,6 +97,8 @@ export type ModelCardView = {
   name: string;
   note: string;
   overlayApplied: boolean;
+  isCustom: boolean;
+  canEdit: boolean;
   availability: { label: string; tone: Tone };
   reasoning: {
     value: string;
@@ -517,10 +520,48 @@ export type LeaveSelection = {
   failure: string | null;
 };
 
+export type CustomModelDraftFields = {
+  modelId: string;
+  name: string;
+  contextWindow: string;
+  maxTokens: string;
+  supportsImage: boolean;
+  supportsTools: boolean;
+  supportsReasoning: boolean;
+  reasoningLevels: PiReasoningLevel[];
+};
+
+export type CustomModelFormSelection = {
+  editing: boolean;
+  modelId: string;
+  name: string;
+  contextWindow: string;
+  maxTokens: string;
+  supportsImage: boolean;
+  supportsTools: boolean;
+  supportsReasoning: boolean;
+  reasoningLevels: readonly PiReasoningLevel[];
+  problem: string | null;
+  canSave: boolean;
+  saveLabel: string;
+};
+
+export type CustomModelEditorSelection = {
+  title: string;
+  connectionId: string;
+  configurationId: string;
+  form: CustomModelFormSelection;
+  cancelLabel: string;
+  pending: boolean;
+  failure: string | null;
+};
+
 export type ModelPickerSelection = {
   title: string;
   providerLabel: string;
   connectionId: string;
+  mode: "directory" | "custom";
+  allowCustom: boolean;
   query: string;
   counts: string;
   models: CatalogModelRow[];
@@ -531,6 +572,7 @@ export type ModelPickerSelection = {
     page: number;
     pageCount: number;
   };
+  custom: CustomModelFormSelection | null;
   closeLabel: string;
   pending: boolean;
   /** Feedback for an add that has not settled yet. */
@@ -552,6 +594,7 @@ export type DialogSelection =
   | { kind: "confirm"; value: ConfirmSelection }
   | { kind: "test"; value: TestConfirmSelection }
   | { kind: "model-picker"; value: ModelPickerSelection }
+  | { kind: "custom-model-editor"; value: CustomModelEditorSelection }
   | null;
 
 /**
@@ -666,6 +709,7 @@ export type McpEntryOperation =
 
 export type ZoteroAgentSettingsHandlers = {
   navigate(page: SettingsPage): void;
+  toggleNavCollapsed(): void;
   openConnectionMethods(): void;
   startAddConnection(kind: "chatgpt" | "api-key" | "custom"): void;
   selectConnection(id: string): void;
@@ -686,8 +730,16 @@ export type ZoteroAgentSettingsHandlers = {
   acceptWelcome(registrationId: string): void;
   openUsage(registrationId: string): void;
   openModelPicker(connectionId: string): void;
+  setModelPickerMode(
+    mode: "directory" | "custom",
+    prefillModelId?: string,
+  ): void;
   setModelPickerQuery(query: string): void;
   addModelFromPicker(modelId: string): void;
+  openCustomModelEditor(cardId: string): void;
+  patchCustomModelDraft(patch: Partial<CustomModelDraftFields>): void;
+  toggleCustomModelReasoningLevel(level: PiReasoningLevel): void;
+  saveCustomModelDraft(): void;
   assignPurpose(cardId: string, key: PurposeKey, value?: string): void;
   setCardReasoning(cardId: string, reasoning: string): void;
   requestModelTest(cardId: string): void;

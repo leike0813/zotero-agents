@@ -40,9 +40,11 @@
 
 ### 模型连接与模型卡片
 
-连接拥有自己的 ID、名称、provider、认证变体、凭据或 ChatGPT 注册引用、启用状态与显式目标输入；模型卡片以稳定 ID 引用连接，并持有自己的 model、reasoning 与目标相关绑定。多个卡片共享一个连接，不会再次要求输入密钥。公共服务选择只提供已有执行器支持的连接；要求当前执行器未实现的账号或网关参数的服务显示不可配置原因。
+连接拥有自己的 ID、名称、provider、认证变体、凭据或 ChatGPT 注册引用、启用状态与显式目标输入；模型卡片以稳定 ID 引用连接，并持有自己的 model、reasoning、可选的卡片级自定义模型声明（`customModel`）与目标相关绑定。多个卡片共享一个连接，不会再次要求输入密钥。公共服务选择只提供已有执行器支持的连接；要求当前执行器未实现的账号或网关参数的服务显示不可配置原因。
 
-自定义端点的 API 选项使用 `PiExecutionApi`，认证组合由共享 `PI_API_AUTH_VARIANTS` 投影。无密钥连接使用支持 `none` 的 OpenAI Chat Completions API。本地连接的保存确认按 origin 持久化并回显，换 origin 后失效；实际调用仍由调用方提供其作用域内的 Local Network 授权。
+非 ChatGPT 连接（包括所有内建 API Key 服务商及自定义端点）均可在添加模型弹窗中切换至「自定义模型」手动添加目录外模型 ID，并显式声明上下文窗口、最大输出、图像输入、工具调用与推理档位；已添加的自定义模型卡片支持直接编辑能力参数。修改模型能力参数或切换连接目标时刷新绑定世代并失效旧测试证据，仅改显示名保留测试证据。ChatGPT 订阅连接继续只接受账号发现列表中的模型。
+
+自定义端点的 API 选项使用全部四种已支持 `PiExecutionApi`（`openai-responses`、`openai-completions`、`anthropic-messages`、`google-generative-ai`），认证组合由共享 `PI_API_AUTH_VARIANTS` 投影。无密钥连接仅提供支持 `none` 的 OpenAI Chat Completions API。本地连接的保存确认按 origin 持久化并回显，换 origin 后失效；实际调用仍由调用方提供其作用域内的 Local Network 授权。`models.yml` overlay 同步支持全部四种已支持执行协议。
 
 默认用途是卡片上的动作：通用、会话、Skill Run 与标题。缺少会话或 Skill Run 选择时继承通用默认，缺少标题选择时关闭 provider 生成标题。不存在目录回退或首个可用模型的隐式选择。
 
@@ -84,11 +86,11 @@ turn 冻结仍只选启用且合格的来源，并保持原生搜索对实际模
 
 ## 区域组件与文案
 
-`src/dashboard/components/ZoteroAgentSettingsControls.tsx` 提供 `Button`、`Badge`、`Banner`、`Switch`、`Choice`、`Field`、`TextArea`、`Header` 与 `Modal`，都是受控组件，不持有领域状态。`Choice` 是自绘 listbox 而非原生 `select`，因为 Zotero 对话框无法弹出原生选择菜单，而 provider 与模型选项需要把不可用条目与其原因一起展示。`text(labels, key, fallback)` 统一走 `labelText`：`labels` 命中则用译文，空值或回显的 `task-dashboard-*` 键则用显式英文兜底，因此缺失翻译时页面仍可读。
+`src/dashboard/components/ZoteroAgentSettingsControls.tsx` 提供 `Button`、`Badge`、`Banner`、`Switch`、`Choice`、`Field`、`TextArea`、`Header` 与 `Modal`，都是受控组件，不持有领域状态。`Choice` 是自绘 listbox 而非原生 `select`，因为 Zotero 对话框无法弹出原生选择菜单，而 provider 与模型选项需要把不可用条目与其原因一起展示；菜单通过 `position: fixed` 与视口边界计算自动上下翻转、水平夹紧并支持长列表筛选，避免在小窗口或滚动容器内溢出或被裁切。`text(labels, key, fallback)` 统一走 `labelText`：`labels` 命中则用译文，空值或回显的 `task-dashboard-*` 键则用显式英文兜底，因此缺失翻译时页面仍可读。
 
-控件的排版、颜色与间距取自 `addon/content/shared/page-chrome.css` 的共享 token，页面样式只描述本窗口布局。
+控件的排版、颜色、5 层表面层次（`--zs-canvas / --zs-sidebar / --zs-surface / --zs-surface-elev / --zs-surface-warm`）与间距取自 `addon/content/shared/page-chrome.css`，导航图标复用 `addon/content/shared/icons.css`，与 Dashboard、Synthesis Workbench 及 Assistant Workspace 保持同一套设计系统；页面样式只描述本窗口布局。
 
-窗口布局以 `artifacts/pi-agent-runtime/settings-prototype/revision-7.html` 为固定参照。模型工作台的四个默认用途摘要位于连接列表和连接详情上方；连接列表与详情始终保持双栏，小窗口只收窄栏宽。页头、摘要与导航保持固定，详情独立滚动。添加连接在当前页面打开连接方式选择弹窗，再进入对应编辑表单。
+窗口布局保持 `revision-7` 的页面职责、信息层级与动作流。模型工作台的四个默认用途摘要位于连接列表和连接详情上方；连接列表与详情始终保持双栏，小窗口收窄栏宽且支持折叠左侧主导航。页头、摘要与导航保持固定，详情独立滚动。添加连接在当前页面打开连接方式选择弹窗，再进入对应编辑表单。
 
 页面控制器使用的语义文案名通过 `zoteroAgentSettingsLabels.ts` 映射到 Fluent 消息。语言文件键齐全并不能证明页面使用了译文；静态控件必须同时有映射，动态状态在投影时转为用户可读文案，不能直接显示配置字段码或目录内部身份。
 

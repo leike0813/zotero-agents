@@ -214,6 +214,15 @@ export type PiProviderConnection = {
     baseUrl: string;
   };
 };
+export type PiCustomModelDeclaration = {
+  name?: string;
+  contextWindow: number;
+  maxTokens: number;
+  input: readonly ("text" | "image")[];
+  supportsTools: boolean;
+  reasoning: readonly PiReasoningLevel[];
+};
+
 /**
  * A model configuration card. It owns the model, its reasoning level and the
  * target-specific description admitted for exactly this connection target; the
@@ -225,6 +234,8 @@ export type PiModelConfiguration = {
   modelId: string;
   enabled: boolean;
   reasoning?: PiReasoningLevel;
+  /** Explicit user-declared model facts scoped to this card and its connection. */
+  customModel?: PiCustomModelDeclaration;
   /** Bumped when the admitted description for this card changes. */
   binding?: {
     revision: number;

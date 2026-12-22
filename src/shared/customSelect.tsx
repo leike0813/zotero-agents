@@ -31,24 +31,146 @@ function toText(value: unknown): string {
 }
 
 const MENU_VIEWPORT_HEURISTIC_PX = 200;
+const MENU_VIEWPORT_MARGIN_PX = 8;
+const MENU_TRIGGER_GAP_PX = 4;
 
-// Vendor heuristic: flip the menu upwards when it would overflow the
-// viewport bottom (assuming a 200px max menu height) and there is room above.
-function shouldOpenUp(trigger: HTMLElement | null): boolean {
+type MenuPlacement = {
+  openUp: boolean;
+  style: Record<string, string>;
+};
+
+// Compute viewport-safe menu coordinates. When the trigger has real layout
+// geometry, switch to fixed viewport positioning so the menu escapes
+// overflow:auto/hidden containers (e.g. Backend Manager / dialogs) and stays
+// clamped inside the window bounds.
+function computeMenuPlacement(
+  trigger: HTMLElement | null,
+  menu: HTMLElement | null,
+): MenuPlacement {
   if (!trigger || typeof window === "undefined") {
-    return false;
+    return {
+      openUp: false,
+      style: {
+        top: "100%",
+        bottom: "auto",
+        marginTop: "4px",
+        marginBottom: "0",
+      },
+    };
   }
   const rect = trigger.getBoundingClientRect();
-  return (
-    rect.bottom + MENU_VIEWPORT_HEURISTIC_PX > window.innerHeight &&
-    rect.top > MENU_VIEWPORT_HEURISTIC_PX
+  const viewportW = window.innerWidth || 1024;
+  const viewportH = window.innerHeight || 768;
+  const hasBox = rect.width > 0 || rect.height > 0;
+  const spaceBelow = Math.max(
+    0,
+    viewportH - rect.bottom - MENU_VIEWPORT_MARGIN_PX - MENU_TRIGGER_GAP_PX,
   );
+  const spaceAbove = Math.max(
+    0,
+    rect.top - MENU_VIEWPORT_MARGIN_PX - MENU_TRIGGER_GAP_PX,
+  );
+  const openUp =
+    (rect.bottom + MENU_VIEWPORT_HEURISTIC_PX > viewportH &&
+      rect.top > MENU_VIEWPORT_HEURISTIC_PX) ||
+    (hasBox && spaceBelow < 160 && spaceAbove > spaceBelow);
+
+  if (!hasBox) {
+    return {
+      openUp,
+      style: openUp
+        ? { top: "auto", bottom: "100%", marginTop: "0", marginBottom: "4px" }
+        : { top: "100%", bottom: "auto", marginTop: "4px", marginBottom: "0" },
+    };
+  }
+
+  const availableH = openUp ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(96, Math.min(240, availableH || 220));
+  const maxWidth = Math.max(120, viewportW - MENU_VIEWPORT_MARGIN_PX * 2);
+  const measuredW = menu?.getBoundingClientRect().width || 0;
+  const desiredW = Math.min(Math.max(rect.width, measuredW, 100), maxWidth);
+  const left = Math.max(
+    MENU_VIEWPORT_MARGIN_PX,
+    Math.min(rect.left, viewportW - desiredW - MENU_VIEWPORT_MARGIN_PX),
+  );
+  return {
+    openUp,
+    style: {
+      position: "fixed",
+      left: `${Math.round(left)}px`,
+      right: "auto",
+      ...(openUp
+        ? {
+            top: "auto",
+            bottom: `${Math.round(
+              Math.max(
+                MENU_VIEWPORT_MARGIN_PX,
+                viewportH - rect.top + MENU_TRIGGER_GAP_PX,
+              ),
+            )}px`,
+          }
+        : {
+            top: `${Math.round(
+              Math.min(
+                viewportH - MENU_VIEWPORT_MARGIN_PX - 48,
+                rect.bottom + MENU_TRIGGER_GAP_PX,
+              ),
+            )}px`,
+            bottom: "auto",
+          }),
+      minWidth: `${Math.round(Math.min(rect.width, maxWidth))}px`,
+      maxWidth: `${Math.round(maxWidth)}px`,
+      maxHeight: `${Math.round(maxHeight)}px`,
+      marginTop: "0",
+      marginBottom: "0",
+    },
+  };
 }
 
-function menuInlineStyle(openUp: boolean) {
-  return openUp
-    ? { top: "auto", bottom: "100%", marginTop: "0", marginBottom: "4px" }
-    : { top: "100%", bottom: "auto", marginTop: "4px", marginBottom: "0" };
+function useMenuViewportSync(
+  open: boolean,
+  triggerRef: { current: HTMLElement | null },
+  menuRef: { current: HTMLElement | null },
+  onUpdate: (placement: MenuPlacement) => void,
+  onOutOfView: () => void,
+) {
+  const updateRef = useRef(onUpdate);
+  updateRef.current = onUpdate;
+  const outRef = useRef(onOutOfView);
+  outRef.current = onOutOfView;
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const sync = (checkBounds: boolean) => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const hasBox = rect.width > 0 || rect.height > 0;
+      if (
+        checkBounds &&
+        hasBox &&
+        (rect.bottom < 0 ||
+          rect.top > (window.innerHeight || 768) ||
+          rect.right < 0 ||
+          rect.left > (window.innerWidth || 1024))
+      ) {
+        outRef.current();
+        return;
+      }
+      updateRef.current(computeMenuPlacement(trigger, menuRef.current));
+    };
+    sync(false);
+    const onResize = () => sync(false);
+    const onScroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      sync(true);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, triggerRef, menuRef]);
 }
 
 // Closes the menu on any click outside the component root. The listener is
@@ -99,8 +221,11 @@ export type CustomSelectProps = {
 export function CustomSelect(props: CustomSelectProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [openUp, setOpenUp] = useState(false);
+  const [placement, setPlacement] = useState<MenuPlacement>(() =>
+    computeMenuPlacement(null, null),
+  );
   const disabled = props.disabled === true;
 
   const closeMenu = () => setOpen(false);
@@ -111,11 +236,12 @@ export function CustomSelect(props: CustomSelectProps) {
     if (open) {
       setOpen(false);
     } else {
-      setOpenUp(shouldOpenUp(triggerRef.current));
+      setPlacement(computeMenuPlacement(triggerRef.current, menuRef.current));
       setOpen(true);
     }
   };
   useOutsideClickClose(rootRef, open, closeMenu);
+  useMenuViewportSync(open, triggerRef, menuRef, setPlacement, closeMenu);
 
   const options = Array.isArray(props.options) ? props.options : [];
   const matched = options.find(
@@ -167,8 +293,9 @@ export function CustomSelect(props: CustomSelectProps) {
         <span class="custom-select-trigger-label">{current.label}</span>
       </div>
       <div
-        class={`custom-select-menu${open ? " open" : ""}${openUp ? " open-up" : ""}`}
-        style={menuInlineStyle(openUp)}
+        ref={menuRef}
+        class={`custom-select-menu${open ? " open" : ""}${placement.openUp ? " open-up" : ""}`}
+        style={open ? placement.style : undefined}
       >
         {options.map((option) => (
           <div
@@ -232,8 +359,11 @@ function multiSelectTriggerText(
 export function CustomMultiSelect(props: CustomMultiSelectProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [openUp, setOpenUp] = useState(false);
+  const [placement, setPlacement] = useState<MenuPlacement>(() =>
+    computeMenuPlacement(null, null),
+  );
   // Apply-on-close draft: edits while the menu is open never reach the
   // parent; closing the menu applies the draft once as a fresh array.
   const [draft, setDraft] = useState<string[]>([]);
@@ -250,11 +380,18 @@ export function CustomMultiSelect(props: CustomMultiSelectProps) {
       closeMenuAndApply();
     } else {
       setDraft(normalizeMultiValues(props.values));
-      setOpenUp(shouldOpenUp(triggerRef.current));
+      setPlacement(computeMenuPlacement(triggerRef.current, menuRef.current));
       setOpen(true);
     }
   };
   useOutsideClickClose(rootRef, open, closeMenuAndApply);
+  useMenuViewportSync(
+    open,
+    triggerRef,
+    menuRef,
+    setPlacement,
+    closeMenuAndApply,
+  );
 
   const options = Array.isArray(props.options) ? props.options : [];
   // While closed the display follows the controlled props; while open it
@@ -284,8 +421,9 @@ export function CustomMultiSelect(props: CustomMultiSelectProps) {
         {multiSelectTriggerText(options, effectiveValues, props.placeholder)}
       </div>
       <div
-        class={`custom-select-menu${open ? " open" : ""}${openUp ? " open-up" : ""}`}
-        style={menuInlineStyle(openUp)}
+        ref={menuRef}
+        class={`custom-select-menu${open ? " open" : ""}${placement.openUp ? " open-up" : ""}`}
+        style={open ? placement.style : undefined}
       >
         {options.map((option) => {
           const value = toText(option.value);

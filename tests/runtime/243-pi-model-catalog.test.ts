@@ -1047,4 +1047,46 @@ describe("Pi model catalog", function () {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it("accepts anthropic-messages and google-generative-ai declarations in models.yml overlays", function () {
+    const models = normalizePiModelOverlay(
+      [
+        "providers:",
+        "  minimax-cn:",
+        "    api: anthropic-messages",
+        "    baseUrl: https://api.minimaxi.com/anthropic",
+        "    models:",
+        "      - id: MiniMax-M3.1-Flash",
+        "        name: MiniMax M3.1 Flash",
+        "        contextWindow: 1000000",
+        "        maxTokens: 128000",
+        "        input: [text]",
+        "        supportsTools: true",
+        "        reasoning: [off, low, medium, high]",
+        "  google:",
+        "    api: google-generative-ai",
+        "    baseUrl: https://generativelanguage.googleapis.com/v1beta",
+        "    models:",
+        "      - id: gemini-custom-preview",
+        "        contextWindow: 1048576",
+        "        maxTokens: 65536",
+        "        input: [text, image]",
+        "        supportsTools: true",
+      ].join("\n"),
+      [],
+    );
+    assert.lengthOf(models, 2);
+    assert.equal(models[0].api, "anthropic-messages");
+    assert.deepEqual(models[0].authVariants, ["api-key"]);
+    assert.equal(models[1].api, "google-generative-ai");
+    assert.deepEqual(models[1].authVariants, ["api-key"]);
+    assert.throws(
+      () =>
+        normalizePiModelOverlay(
+          "providers:\n  x:\n    api: bedrock-converse-stream\n    baseUrl: https://example.com\n    models:\n      - id: m\n",
+          [],
+        ),
+      /supported execution API/i,
+    );
+  });
 });

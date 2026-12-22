@@ -51,6 +51,7 @@ import {
 } from "../shared/zoteroAgentSettingsWireContract";
 import type { PiMcpSourceInput } from "../shared/piMcpSourceContract";
 import type {
+  PiCustomModelDeclaration,
   PiExecutionApi,
   PiReasoningLevel,
 } from "../shared/piProviderContract";
@@ -60,6 +61,9 @@ import type {
   AccountView,
   CatalogModelRow,
   ConnectionDraftFields,
+  CustomModelDraftFields,
+  CustomModelEditorSelection,
+  CustomModelFormSelection,
   DialogSelection,
   MaintenanceSection,
   McpDraftFields,
@@ -147,6 +151,7 @@ type ActiveDialog =
   | { kind: "mcp-json" }
   | { kind: "web-editor" }
   | { kind: "model-picker" }
+  | { kind: "custom-model-editor" }
   | {
       kind: "confirm";
       id: string;
@@ -191,9 +196,16 @@ type WebDraft = {
   baseline: string;
 };
 
+type CustomModelDraft = {
+  connectionId: string;
+  configurationId?: string;
+  fields: CustomModelDraftFields;
+};
+
 type SettingsState = {
   snapshot: ZoteroAgentSettingsSnapshot | null;
   page: SettingsPage;
+  navCollapsed: boolean;
   selectedConnectionId: string;
   status: StatusSelection;
   pending: Record<string, PendingRequest>;
@@ -210,9 +222,15 @@ type SettingsState = {
   mcpDraft: McpDraft | null;
   mcpJsonDraft: McpJsonDraft | null;
   webDraft: WebDraft | null;
+  customModelDraft: CustomModelDraft | null;
   dialog: ActiveDialog;
   leave: LeaveTrigger | null;
-  modelPicker: { connectionId: string; query: string; offset: number } | null;
+  modelPicker: {
+    connectionId: string;
+    mode: "directory" | "custom";
+    query: string;
+    offset: number;
+  } | null;
   catalogProvider: string;
   catalogQuery: string;
   catalogOffset: number;
@@ -260,7 +278,7 @@ function isValidEndpoint(value: string): boolean {
   }
 }
 
-// A custom endpoint speaks one of the OpenAI-shaped execution APIs, and the
+// A custom endpoint speaks any execution API this build implements, and the
 // executor's own admission table decides which authentication each of them
 // takes. The form projects that table instead of holding a second rule: a
 // keyless connection has no authorization to send, so only an API that admits
@@ -268,12 +286,38 @@ function isValidEndpoint(value: string): boolean {
 const CUSTOM_DIALECTS: readonly PiExecutionApi[] = [
   "openai-responses",
   "openai-completions",
+  "anthropic-messages",
+  "google-generative-ai",
 ];
 
-const CUSTOM_DIALECT_LABELS: Readonly<Record<string, string>> = {
+const CUSTOM_DIALECT_LABELS: Readonly<Record<PiExecutionApi, string>> = {
   "openai-responses": "OpenAI Responses",
   "openai-completions": "OpenAI Chat Completions",
+  "anthropic-messages": "Anthropic Messages",
+  "google-generative-ai": "Google Generative AI",
 };
+
+const CUSTOM_MODEL_REASONING_OPTIONS: readonly PiReasoningLevel[] = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+function defaultCustomModelFields(modelId = ""): CustomModelDraftFields {
+  return {
+    modelId,
+    name: "",
+    contextWindow: "128000",
+    maxTokens: "16384",
+    supportsImage: false,
+    supportsTools: true,
+    supportsReasoning: true,
+    reasoningLevels: ["low", "medium", "high"],
+  };
+}
 
 function dialectsFor(
   authVariant: "none" | "api-key",
@@ -340,6 +384,7 @@ export function createZoteroAgentSettingsController(
   const state: SettingsState = {
     snapshot: null,
     page: "overview",
+    navCollapsed: false,
     selectedConnectionId: "",
     status: null,
     pending: {},
@@ -351,6 +396,7 @@ export function createZoteroAgentSettingsController(
     mcpDraft: null,
     mcpJsonDraft: null,
     webDraft: null,
+    customModelDraft: null,
     dialog: null,
     leave: null,
     modelPicker: null,
@@ -492,8 +538,8 @@ export function createZoteroAgentSettingsController(
           registrationLabel: registration(existing.registrationId)?.label || "",
           baseUrl: existing.baseUrl || "",
           api:
-            existing.api === "openai-completions"
-              ? "openai-completions"
+            existing.api && CUSTOM_DIALECTS.includes(existing.api)
+              ? existing.api
               : "openai-responses",
           enabled: existing.enabled,
           keyless: existing.authVariant === "none",
@@ -1468,6 +1514,7 @@ export function createZoteroAgentSettingsController(
         // The card exists only once the owner adopted the model, so the picker
         // closes on that result and not when the request was sent.
         state.modelPicker = null;
+        state.customModelDraft = null;
         state.dialog = null;
         setStatus(
           text(
@@ -1478,6 +1525,13 @@ export function createZoteroAgentSettingsController(
           "success",
         );
         return;
+      }
+      if (
+        state.dialog?.kind === "custom-model-editor" &&
+        state.customModelDraft?.configurationId === payload.objectId
+      ) {
+        state.customModelDraft = null;
+        state.dialog = null;
       }
       setStatus(
         text(labels(), "modelSaved", "Model options saved."),
@@ -1687,6 +1741,8 @@ export function createZoteroAgentSettingsController(
             "Configured for this connection target",
           ),
       overlayApplied: card.binding?.model?.provenance?.source === "overlay",
+      isCustom: !!card.isCustom || !!card.customModel,
+      canEdit: (!!card.isCustom || !!card.customModel) && !isPending(card.id),
       availability: {
         label: card.availability.usable
           ? text(labels(), "modelUsable", "Usable")
@@ -1964,6 +2020,7 @@ export function createZoteroAgentSettingsController(
     return {
       labels: labels(),
       page: state.page,
+      collapsed: state.navCollapsed,
       groups: [
         {
           label: "",
@@ -3436,6 +3493,10 @@ export function createZoteroAgentSettingsController(
     if (dialog.kind === "model-picker") {
       return { kind: "model-picker", value: buildModelPicker() };
     }
+    if (dialog.kind === "custom-model-editor") {
+      const value = buildCustomModelEditor();
+      return value ? { kind: "custom-model-editor", value } : null;
+    }
     if (dialog.kind === "test") {
       const card = cardById(dialog.targetId);
       const connection = card ? connectionById(card.connectionId) : undefined;
@@ -3485,6 +3546,118 @@ export function createZoteroAgentSettingsController(
     return { kind: "confirm", value: buildConfirm(dialog) };
   }
 
+  function parseCustomModelDraft(fields: CustomModelDraftFields): {
+    declaration?: PiCustomModelDeclaration;
+    modelId: string;
+    problem: string | null;
+  } {
+    const modelId = fields.modelId.trim();
+    if (!modelId || modelId.length > 256 || /[\r\n]/.test(modelId)) {
+      return {
+        modelId,
+        problem: text(
+          labels(),
+          "customModelProblemId",
+          "Enter a valid model ID.",
+        ),
+      };
+    }
+    const contextWindow = Number(fields.contextWindow.trim());
+    if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) {
+      return {
+        modelId,
+        problem: text(
+          labels(),
+          "customModelProblemContext",
+          "Context window must be a positive integer.",
+        ),
+      };
+    }
+    const maxTokens = Number(fields.maxTokens.trim());
+    if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) {
+      return {
+        modelId,
+        problem: text(
+          labels(),
+          "customModelProblemMaxTokens",
+          "Max output tokens must be a positive integer.",
+        ),
+      };
+    }
+    const activeLevels = fields.supportsReasoning
+      ? CUSTOM_MODEL_REASONING_OPTIONS.filter((level) =>
+          fields.reasoningLevels.includes(level),
+        )
+      : [];
+    if (fields.supportsReasoning && !activeLevels.length) {
+      return {
+        modelId,
+        problem: text(
+          labels(),
+          "customModelProblemReasoning",
+          "Select at least one reasoning level, or disable reasoning support.",
+        ),
+      };
+    }
+    const name = fields.name.trim();
+    return {
+      modelId,
+      problem: null,
+      declaration: {
+        ...(name ? { name } : {}),
+        contextWindow,
+        maxTokens,
+        input: fields.supportsImage ? ["text", "image"] : ["text"],
+        supportsTools: fields.supportsTools,
+        reasoning: fields.supportsReasoning
+          ? (["off", ...activeLevels] as PiReasoningLevel[])
+          : (["off"] as PiReasoningLevel[]),
+      },
+    };
+  }
+
+  function buildCustomModelForm(
+    draft: CustomModelDraft,
+  ): CustomModelFormSelection {
+    const { fields } = draft;
+    const parsed = parseCustomModelDraft(fields);
+    const editing = !!draft.configurationId;
+    const pendingKey = draft.configurationId || draft.connectionId;
+    return {
+      editing,
+      modelId: fields.modelId,
+      name: fields.name,
+      contextWindow: fields.contextWindow,
+      maxTokens: fields.maxTokens,
+      supportsImage: fields.supportsImage,
+      supportsTools: fields.supportsTools,
+      supportsReasoning: fields.supportsReasoning,
+      reasoningLevels: fields.reasoningLevels,
+      problem: parsed.problem,
+      canSave: !parsed.problem && !isPending(pendingKey, "pi-upsert-model"),
+      saveLabel: editing
+        ? text(labels(), "saveChanges", "Save changes")
+        : text(labels(), "customModelAddAction", "Add custom model"),
+    };
+  }
+
+  function buildCustomModelEditor(): CustomModelEditorSelection | null {
+    const draft = state.customModelDraft;
+    if (!draft?.configurationId) return null;
+    const card = cardById(draft.configurationId);
+    return {
+      title:
+        text(labels(), "customModelEditTitle", "Edit custom model · ") +
+        (card?.name || draft.fields.modelId),
+      connectionId: draft.connectionId,
+      configurationId: draft.configurationId,
+      form: buildCustomModelForm(draft),
+      cancelLabel: text(labels(), "cancel", "Cancel"),
+      pending: isPending(draft.configurationId, "pi-upsert-model"),
+      failure: state.failures[draft.configurationId] || null,
+    };
+  }
+
   function buildModelPicker() {
     const picker = state.modelPicker;
     if (!picker) {
@@ -3492,27 +3665,46 @@ export function createZoteroAgentSettingsController(
         title: "",
         providerLabel: "",
         connectionId: "",
+        mode: "directory" as const,
+        allowCustom: false,
         query: "",
         counts: "",
         models: [],
         emptyHint: null,
         paging: { canPrevious: false, canNext: false, page: 1, pageCount: 1 },
+        custom: null,
         closeLabel: text(labels(), "backToWorkbench", "Back to workbench"),
         pending: false,
         failure: null,
       };
     }
     const connection = connectionById(picker.connectionId);
+    const allowCustom = !!connection && connection.kind !== "chatgpt";
+    const mode = allowCustom ? picker.mode : "directory";
     const models = catalogRows(
       picker.connectionId,
       pickerModelsQuery()?.models || [],
     );
+    const customDraft =
+      allowCustom &&
+      state.customModelDraft &&
+      state.customModelDraft.connectionId === picker.connectionId &&
+      !state.customModelDraft.configurationId
+        ? state.customModelDraft
+        : allowCustom
+          ? {
+              connectionId: picker.connectionId,
+              fields: defaultCustomModelFields(),
+            }
+          : null;
     return {
       title:
         text(labels(), "pickerTitle", "Add model · ") +
         (connection?.providerLabel || connection?.provider || ""),
       providerLabel: connection?.providerLabel || connection?.provider || "",
       connectionId: picker.connectionId,
+      mode,
+      allowCustom,
       query: picker.query,
       counts: text(
         labels(),
@@ -3524,6 +3716,7 @@ export function createZoteroAgentSettingsController(
         ? null
         : text(labels(), "catalogEmpty", "No model matches."),
       paging: catalogPaging(),
+      custom: customDraft ? buildCustomModelForm(customDraft) : null,
       closeLabel: text(labels(), "backToWorkbench", "Back to workbench"),
       pending: isPending(picker.connectionId, "pi-upsert-model"),
       failure: state.failures[picker.connectionId] || null,
@@ -3770,6 +3963,10 @@ export function createZoteroAgentSettingsController(
 
   const handlers: ZoteroAgentSettingsHandlers = {
     navigate,
+    toggleNavCollapsed() {
+      state.navCollapsed = !state.navCollapsed;
+      render();
+    },
     openConnectionMethods() {
       requestLeaveThen({ kind: "cancel" }, () => {
         state.dialog = { kind: "connection-methods" };
@@ -3889,13 +4086,55 @@ export function createZoteroAgentSettingsController(
       render();
     },
     openModelPicker(connectionId) {
-      state.modelPicker = { connectionId, query: "", offset: 0 };
+      const connection = connectionById(connectionId);
+      state.modelPicker = {
+        connectionId,
+        mode: "directory",
+        query: "",
+        offset: 0,
+      };
+      state.customModelDraft =
+        connection && connection.kind !== "chatgpt"
+          ? { connectionId, fields: defaultCustomModelFields() }
+          : null;
       state.dialog = { kind: "model-picker" };
       dispatch("pi-catalog-query", connectionId, {
         connectionId,
-        provider: connectionById(connectionId)?.provider,
+        provider: connection?.provider,
         offset: 0,
       });
+      render();
+    },
+    setModelPickerMode(mode, prefillModelId) {
+      if (!state.modelPicker) return;
+      const connection = connectionById(state.modelPicker.connectionId);
+      if (mode === "custom" && (!connection || connection.kind === "chatgpt"))
+        return;
+      state.modelPicker = { ...state.modelPicker, mode };
+      if (mode === "custom") {
+        if (
+          !state.customModelDraft ||
+          state.customModelDraft.connectionId !==
+            state.modelPicker.connectionId ||
+          state.customModelDraft.configurationId
+        ) {
+          state.customModelDraft = {
+            connectionId: state.modelPicker.connectionId,
+            fields: defaultCustomModelFields(prefillModelId || ""),
+          };
+        } else if (
+          prefillModelId &&
+          !state.customModelDraft.fields.modelId.trim()
+        ) {
+          state.customModelDraft = {
+            ...state.customModelDraft,
+            fields: {
+              ...state.customModelDraft.fields,
+              modelId: prefillModelId,
+            },
+          };
+        }
+      }
       render();
     },
     setModelPickerQuery(query) {
@@ -3923,6 +4162,80 @@ export function createZoteroAgentSettingsController(
         connectionId: picker.connectionId,
       });
       setStatus(text(labels(), "addingModel", "Adding the model..."));
+      render();
+    },
+    openCustomModelEditor(cardId) {
+      const card = cardById(cardId);
+      const custom = card?.customModel;
+      if (!card || !custom) return;
+      const levels = custom.reasoning.filter(
+        (level): level is PiReasoningLevel => level !== "off",
+      );
+      state.customModelDraft = {
+        connectionId: card.connectionId,
+        configurationId: card.id,
+        fields: {
+          modelId: card.modelId,
+          name: custom.name || "",
+          contextWindow: String(custom.contextWindow),
+          maxTokens: String(custom.maxTokens),
+          supportsImage: custom.input.includes("image"),
+          supportsTools: custom.supportsTools,
+          supportsReasoning: levels.length > 0,
+          reasoningLevels: levels.length ? levels : ["low", "medium", "high"],
+        },
+      };
+      state.dialog = { kind: "custom-model-editor" };
+      render();
+    },
+    patchCustomModelDraft(patch) {
+      if (!state.customModelDraft) return;
+      state.customModelDraft = {
+        ...state.customModelDraft,
+        fields: { ...state.customModelDraft.fields, ...patch },
+      };
+      render();
+    },
+    toggleCustomModelReasoningLevel(level) {
+      if (!state.customModelDraft || level === "off") return;
+      const current = state.customModelDraft.fields.reasoningLevels;
+      const exists = current.includes(level);
+      const next = exists
+        ? current.filter((item) => item !== level)
+        : CUSTOM_MODEL_REASONING_OPTIONS.filter(
+            (item) => item === level || current.includes(item),
+          );
+      state.customModelDraft = {
+        ...state.customModelDraft,
+        fields: {
+          ...state.customModelDraft.fields,
+          reasoningLevels: next,
+        },
+      };
+      render();
+    },
+    saveCustomModelDraft() {
+      const draft = state.customModelDraft;
+      if (!draft) return;
+      const connection = connectionById(draft.connectionId);
+      if (!connection || connection.kind === "chatgpt") return;
+      const parsed = parseCustomModelDraft(draft.fields);
+      if (!parsed.declaration || parsed.problem) return;
+      const objectId = draft.configurationId || draft.connectionId;
+      delete state.failures[objectId];
+      dispatch("pi-upsert-model", objectId, {
+        provider: connection.provider,
+        modelId: parsed.modelId,
+        ...(draft.configurationId
+          ? { configurationId: draft.configurationId }
+          : { connectionId: draft.connectionId }),
+        customModel: parsed.declaration,
+      });
+      setStatus(
+        draft.configurationId
+          ? text(labels(), "savingModel", "Saving model options...")
+          : text(labels(), "addingModel", "Adding the model..."),
+      );
       render();
     },
     assignPurpose(cardId, key, value) {
