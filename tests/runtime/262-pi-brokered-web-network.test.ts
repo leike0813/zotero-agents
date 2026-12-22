@@ -1,4 +1,6 @@
 import { assert } from "chai";
+import { getPref, setPref } from "../../src/utils/prefs";
+import { listNotificationHubEvents } from "../../src/modules/notificationHub";
 import {
   installRuntimeBridgeOverrideForTests,
   resetRuntimeBridgeOverrideForTests,
@@ -11,9 +13,10 @@ import {
   assertPiOutboundResolvedAllowed,
   classifyPiOutboundAddress,
   classifyPiOutboundUrl,
-} from "../../src/modules/piOutboundNetworkPolicy";
+} from "../../src/shared/piOutboundNetworkPolicy";
 import {
   createPiBrokeredMcpFetch,
+  inspectPiBrokeredWebUrl,
   createMozillaPiNativeTransport,
   requestPiBrokeredWebHttp,
   requestPiBrokeredWebOperation,
@@ -352,6 +355,106 @@ describe("Pi outbound network policy", function () {
         }),
       /pi_network_cleartext_credential_denied/,
     );
+  });
+
+  it("shares revocable Fake-IP compatibility across inspection, HTTP and MCP", async function () {
+    const previous = getPref("piFakeIpCompatibility");
+    const url = "https://search.example.org/mcp";
+    const origin = new URL(url).origin;
+    const fake = "198.18.0.35";
+    const deps = () => ({
+      transport: fakeTransport({
+        addresses: [fake],
+        hops: [{ peerAddress: fake, status: 200, body: "ok" }],
+      }),
+    });
+    const http = () => requestPiBrokeredWebHttp({ url }, deps());
+    const mcp = createPiBrokeredMcpFetch({ origin }, deps());
+    try {
+      setPref("piFakeIpCompatibility", false);
+      assert.equal(await codeOf(http), "pi_network_fake_ip_approval_required");
+      assert.isTrue(
+        listNotificationHubEvents().notifications.some(
+          (event) =>
+            event.source === "pi-network" &&
+            !event.text?.includes("search.example.org"),
+        ),
+      );
+      setPref("piFakeIpCompatibility", true);
+      assert.equal(
+        (await inspectPiBrokeredWebUrl(url, deps())).location,
+        "public",
+      );
+      assert.equal((await http()).status, 200);
+      assert.equal((await mcp(url)).status, 200);
+      setPref("piFakeIpCompatibility", false);
+      assert.equal(
+        await codeOf(() => mcp(url)),
+        "pi_network_fake_ip_approval_required",
+      );
+    } finally {
+      setPref("piFakeIpCompatibility", previous);
+    }
+  });
+
+  it("keeps literal, mixed, redirected and unrelated private peers protected", async function () {
+    const previous = getPref("piFakeIpCompatibility");
+    const fake = "198.19.255.254";
+    const url = "https://example.org/";
+    try {
+      setPref("piFakeIpCompatibility", true);
+      for (const [target, addresses, peerAddress, code] of [
+        ["https://" + fake, [fake], fake, "pi_network_local_approval_required"],
+        [
+          url,
+          [fake, "192.168.1.1"],
+          fake,
+          "pi_network_local_approval_required",
+        ],
+        [url, [fake, "169.254.169.254"], fake, "pi_network_metadata_denied"],
+        [url, [fake], "127.0.0.1", "pi_network_peer_denied"],
+        [url, [fake], "198.18.0.3", "pi_network_peer_denied"],
+        [url, [PUBLIC_ADDRESS], fake, "pi_network_peer_denied"],
+      ] as const) {
+        assert.equal(
+          await codeOf(() =>
+            requestPiBrokeredWebHttp(
+              { url: target },
+              {
+                transport: fakeTransport({
+                  addresses: [...addresses],
+                  hops: [{ peerAddress }],
+                }),
+              },
+            ),
+          ),
+          code,
+        );
+      }
+      assert.equal(
+        await codeOf(() =>
+          requestPiBrokeredWebHttp(
+            { url },
+            {
+              transport: fakeTransport({
+                addresses: (host) =>
+                  host === "example.org" ? [fake] : ["10.1.1.1"],
+                hops: [
+                  {
+                    peerAddress: fake,
+                    status: 302,
+                    headers: { location: "https://other.example/" },
+                  },
+                ],
+              }),
+            },
+          ),
+        ),
+        "pi_network_local_approval_required",
+      );
+    } finally {
+      setPref("piFakeIpCompatibility", previous);
+    }
   });
 
   it("denies a public host that resolves to a private or missing address", function () {

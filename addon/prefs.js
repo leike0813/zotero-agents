@@ -4,6 +4,7 @@ pref("piProviderConfigurationJson", "");
 pref("piCredentialEncryptedJson", "");
 pref("piMcpSourceRegistryJson", "");
 pref("piWebSourcesJson", "");
+pref("piFakeIpCompatibility", false);
 pref("workflowSettingsJson", "");
 pref("skillRunnerModelCacheJson", "");
 pref("skillRunnerDeferredTasksJson", "");

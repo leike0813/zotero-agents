@@ -23,6 +23,7 @@ export type PiOutboundUrlFacts = {
 };
 
 export type PiOutboundAddressFacts = {
+  benchmark: boolean;
   address: string;
   family: 4 | 6;
   location: PiOutboundUrlLocation;
@@ -183,6 +184,14 @@ export function isPiMetadataAddress(parsed: ParsedAddress): boolean {
   return false;
 }
 
+function isBenchmarkAddress(parsed: ParsedAddress): boolean {
+  return (
+    parsed.family === 4 &&
+    parsed.octets[0] === 198 &&
+    (parsed.octets[1] === 18 || parsed.octets[1] === 19)
+  );
+}
+
 function addressLocation(parsed: ParsedAddress): PiOutboundUrlLocation {
   if (parsed.family === 4) {
     const [a, b] = parsed.octets;
@@ -194,7 +203,7 @@ function addressLocation(parsed: ParsedAddress): PiOutboundUrlLocation {
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19)) ||
+      isBenchmarkAddress(parsed) ||
       (a === 192 && b === 0) ||
       (a === 192 && b === 0 && parsed.octets[2] === 2) ||
       (a === 198 && b === 51) ||
@@ -219,6 +228,7 @@ export function classifyPiOutboundAddress(raw: string): PiOutboundAddressFacts {
   const metadata = isPiMetadataAddress(parsed);
   return {
     address: addressText(parsed),
+    benchmark: isBenchmarkAddress(parsed),
     family: parsed.family,
     location: metadata ? "private" : addressLocation(parsed),
     metadata,
@@ -270,7 +280,29 @@ export function classifyPiOutboundUrl(raw: string): PiOutboundUrlFacts {
   };
 }
 
+function isFakeIpCandidate(
+  url: PiOutboundUrlFacts,
+  address: PiOutboundAddressFacts,
+) {
+  return (
+    address.benchmark &&
+    url.scheme === "https:" &&
+    url.location === "public" &&
+    !url.ipLiteral &&
+    url.hostname.includes(".")
+  );
+}
+
+export function isPiLocalEndpoint(value: string): boolean {
+  try {
+    return classifyPiOutboundUrl(value).location !== "public";
+  } catch {
+    return false;
+  }
+}
+
 export type PiOutboundPolicyInput = {
+  fakeIpCompatibility?: boolean;
   facts: PiOutboundUrlFacts;
   credentialed: boolean;
   localNetworkApprovedOrigin?: string;
@@ -318,11 +350,13 @@ export function assertPiOutboundUrlAllowed(input: PiOutboundPolicyInput): void {
 export function classifyPiOutboundResolvedLocation(input: {
   facts: PiOutboundUrlFacts;
   addresses: readonly string[];
+  fakeIpCompatibility?: boolean;
 }): PiOutboundUrlLocation {
   assertPiOutboundUrlShapeAllowed(input.facts);
   const addresses = input.addresses || [];
   if (!addresses.length) deny("pi_network_address_unavailable");
   let location: PiOutboundUrlLocation = "public";
+  let synthetic = false;
   for (const raw of addresses) {
     let facts: PiOutboundAddressFacts;
     try {
@@ -331,10 +365,16 @@ export function classifyPiOutboundResolvedLocation(input: {
       deny("pi_network_address_denied");
     }
     if (facts.metadata) deny("pi_network_metadata_denied");
+    if (isFakeIpCandidate(input.facts, facts)) {
+      synthetic = true;
+      continue;
+    }
     if (facts.location === "loopback") location = "loopback";
     else if (facts.location === "private" && location !== "loopback")
       location = "private";
   }
+  if (synthetic && location === "public" && !input.fakeIpCompatibility)
+    deny("pi_network_fake_ip_approval_required");
   return location;
 }
 
@@ -347,10 +387,7 @@ export function assertPiOutboundResolvedAllowed(
   input: PiOutboundPolicyInput & { addresses: readonly string[] },
 ): PiOutboundUrlLocation {
   assertPiOutboundUrlAllowed(input);
-  const location = classifyPiOutboundResolvedLocation({
-    facts: input.facts,
-    addresses: input.addresses,
-  });
+  const location = classifyPiOutboundResolvedLocation(input);
   if (location !== "public") {
     requireLocalApproval(input);
     if (
@@ -372,6 +409,7 @@ export function assertPiOutboundResolvedAllowed(
  */
 export function assertPiOutboundPeerAllowed(
   input: PiOutboundPolicyInput & {
+    addresses: readonly string[];
     peerAddress?: string;
     expected: PiOutboundUrlLocation;
   },
@@ -379,6 +417,15 @@ export function assertPiOutboundPeerAllowed(
   if (!input.peerAddress) deny("pi_network_peer_unavailable");
   const peer = classifyPiOutboundAddress(input.peerAddress);
   if (peer.metadata) deny("pi_network_metadata_denied");
+  if (
+    input.expected === "public" &&
+    input.fakeIpCompatibility &&
+    isFakeIpCandidate(input.facts, peer) &&
+    input.addresses.some(
+      (raw) => classifyPiOutboundAddress(raw).address === peer.address,
+    )
+  )
+    return;
   if (peer.location !== "public" && input.expected === "public")
     deny("pi_network_peer_denied");
   if (input.expected !== "public" && peer.location === "public")

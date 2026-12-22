@@ -2789,3 +2789,8 @@ synthesis-slides-current-judgment = Текущая оценка
 synthesis-slides-supporting-evidence = Подтверждающие источники
 synthesis-slides-more-papers = ещё +%count%
 synthesis-slides-shortcuts-hint = ← → Листать · G Обзор · E Источники
+# Built-in Agent settings window: Fake-IP compatibility
+zotero-agent-settings-fake-ip-compatibility = Разрешить совместимость с Fake-IP прокси
+zotero-agent-settings-fake-ip-compatibility-help = Если включено, встроенные сетевые инструменты принимают синтетические адреса прокси для публичных HTTPS-сервисов. Для реальных частных и локальных адресов по-прежнему требуется отдельное разрешение.
+zotero-agent-settings-fake-ip-required = Возможно, адрес выдан прокси Fake-IP. Если вы доверяете прокси, включите совместимость с Fake-IP в настройках встроенного агента.
+zotero-agent-settings-fake-ip-action = Открыть настройку Fake-IP

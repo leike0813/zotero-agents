@@ -393,6 +393,31 @@ describe("Zotero Agent settings host admission and lifetime", function () {
     session.dispose();
   });
 
+  it("persists only an explicit boolean for Fake-IP compatibility", async function () {
+    const previous = getPref("piFakeIpCompatibility");
+    const owner = await createZoteroAgentSettingsOwner();
+    const save = (enabled: unknown) =>
+      owner.dispatch(
+        {
+          action: "pi-set-fake-ip-compatibility",
+          requestId: "fake-ip",
+          objectId: "window",
+          payload: { enabled },
+        },
+        new AbortController().signal,
+      );
+    try {
+      assert.isTrue((await save(true)).ok);
+      assert.isFalse((await save("false")).ok);
+      assert.isTrue((await owner.snapshot()).fakeIpCompatibility);
+      assert.isTrue((await save(false)).ok);
+      assert.isFalse((await owner.snapshot()).fakeIpCompatibility);
+    } finally {
+      owner.dispose();
+      setPref("piFakeIpCompatibility", previous);
+    }
+  });
+
   it("keeps submitted secrets out of structured failure feedback", async function () {
     const frame = {};
     const messages: any[] = [];

@@ -1,3 +1,4 @@
+import { PiOutboundNetworkError } from "../../src/shared/piOutboundNetworkPolicy";
 import { assert } from "chai";
 import { getPref, setPref } from "../../src/utils/prefs";
 import {
@@ -821,6 +822,28 @@ describe("Pi MCP Tool Sources runtime", function () {
       }),
     );
   }
+
+  it("rechecks HTTP access on explicit tests even with a cached catalog", async function () {
+    let blocked = false;
+    const runtime = createPiMcpToolSources({
+      openClient: async () => ({
+        listTools: async () => {
+          if (blocked)
+            throw new PiOutboundNetworkError(
+              "pi_network_fake_ip_approval_required",
+            );
+          return { tools: [] };
+        },
+        callTool: async () => ({}),
+        close: async () => undefined,
+      }),
+    });
+    await save({ id: "proxy" });
+    await runtime.testSource("proxy");
+    blocked = true;
+    const error = await runtime.testSource("proxy").catch((cause) => cause);
+    assert.equal(error.code, "pi_network_fake_ip_approval_required");
+  });
 
   it("never replays a dispatched call and reports an unknown outcome", async function () {
     let calls = 0;

@@ -101,7 +101,9 @@ npm run test:zotero:e2e
 
 该组依次验证生产 Conversation 流式持久化、真实 namespace 函数调用及完整上下文结果续调用、经 sealed network 的原生搜索与服务提供的引用。函数只处理固定合成值，搜索只使用公开查询。发现没有声明工具能力时，测试副本经生产 overlay refresh 为同一官方 SIWC 目标补上 [官方已支持的 namespaced function 协议](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，创建临时验收卡；上下文继续采用账户发现事实，输出上限不补造。这是明确的测试声明，不是模型发现字段；原生搜索仍须由真实服务完成才通过。配置默认用途和搜索来源仅在副本内临时调整，结束后恢复；副本目录包含临时目录声明，不回写来源。
 
-脱敏观察写入 `ZOTERO_PI_LIVE_OBSERVATION_PATH`，包括实际 HTTP 状态、completed、用量完整性、namespace/续请求契约和引用是否存在；不保留响应正文、凭据、账号标识或引用内容。自定义 debug 事件不属于 system-E2E manifest 的存储合同，因此独立观察文件必须随 receipt 一起保留。若代理 DNS 返回 `198.18.0.0/15` Fake-IP，sealed network 会按非公网地址要求本地网络授权；应修正代理解析并重测，不能将普通文本探测通过视为搜索通过。
+脱敏观察写入 `ZOTERO_PI_LIVE_OBSERVATION_PATH`，包括实际 HTTP 状态、completed、用量完整性、namespace/续请求契约和引用是否存在；不保留响应正文、凭据、账号标识或引用内容。自定义 debug 事件不属于 system-E2E manifest 的存储合同，因此独立观察文件必须随 receipt 一起保留。
+
+可信代理 DNS 返回 `198.18.0.0/15` 时，按关闭、开启、再次关闭 Fake-IP 兼容的顺序测试同一来源。关闭时应收到 `pi_network_fake_ip_approval_required`，开启时须核对搜索结果。混合私网解析、元数据和未出现在本次 DNS 结果中的 Fake-IP 对端仍须被拦截。不能将普通文本探测通过视为搜索通过。
 
 MiniMax token plan（中国区）通过宿主环境变量 `MINIMAX_CN_API_KEY` 读取密钥；测试只在 profile 副本内保存加密凭据，密钥不写入环境 fixture、日志或工件。中国区 OpenAI 兼容端点为 `https://api.minimax.cn/v1`，模型为 `MiniMax-M3.1-Flash-Preview`；使用 `low`，协议字段为 `reasoning_effort`，省略时官方默认为 `max`，见 [官方 Text Generation 指南](https://platform.minimax.cn/docs/guides/text-generation)。目录中缺少模型时，测试经生产 refresh 通道加载受控 overlay，声明 1M 上下文、128K 输出预算和思考档位；这些属于测试配置，不是在线模型发现。smoke 断言冻结选择与流式持久化，线格式由 Provider 接口测试验证。其自动观察可供 `manual:api-key` 的人工验收参考，仍需候选绑定和 confirmer：
 

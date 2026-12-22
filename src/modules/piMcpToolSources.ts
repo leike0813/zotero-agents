@@ -403,6 +403,12 @@ export function createPiMcpToolSources(
     );
     if (!source) throw new Error("mcp_source_missing");
     if (signal?.aborted) throw new Error("mcp_canceled");
+    // An explicit HTTP test must observe current DNS and proxy policy.
+    const cached = connections.get(id);
+    if (source.transport === "http" && cached) cached.dirty = true;
+    return readSourceTools(source, signal);
+  }
+  async function readSourceTools(source: PiMcpSource, signal?: AbortSignal) {
     return Promise.all(
       (await discover(source, signal)).map(async (tool) => ({
         ...tool,
@@ -425,9 +431,9 @@ export function createPiMcpToolSources(
     }
     const tools: PiMcpCatalogTool[] = [];
     for (const source of sources) {
-      let discovered: Awaited<ReturnType<typeof testSource>>;
+      let discovered: Awaited<ReturnType<typeof readSourceTools>>;
       try {
-        discovered = await testSource(source.id);
+        discovered = await readSourceTools(source);
       } catch {
         continue;
       }

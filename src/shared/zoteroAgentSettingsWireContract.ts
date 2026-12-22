@@ -400,6 +400,7 @@ export type ZoteroAgentSettingsSnapshot = {
    * applicability rule and a credential replacement invalidates the evidence.
    */
   mcpTestIdentity?: Readonly<Record<string, string>>;
+  fakeIpCompatibility: boolean;
   webSources: readonly ZoteroAgentSettingsWebSource[];
   webCredentials: readonly PiCredentialMetadata[];
   catalog: ZoteroAgentSettingsCatalog;
@@ -477,6 +478,7 @@ export type ZoteroAgentSettingsActionName =
   | "pi-mcp-import"
   | "pi-mcp-export"
   // Search
+  | "pi-set-fake-ip-compatibility"
   | "pi-web-save-sources"
   | "pi-web-test-source";
 
@@ -511,6 +513,7 @@ export const ZOTERO_AGENT_SETTINGS_ACTION_NAMES = [
   "pi-mcp-preview-import",
   "pi-mcp-import",
   "pi-mcp-export",
+  "pi-set-fake-ip-compatibility",
   "pi-web-save-sources",
   "pi-web-test-source",
 ] as const satisfies readonly ZoteroAgentSettingsActionName[];
@@ -662,6 +665,9 @@ export type ZoteroAgentSettingsActionPayloadMap = {
     }[];
   }>;
   "pi-mcp-export": ZoteroAgentSettingsEmptyPayload;
+  "pi-set-fake-ip-compatibility": ZoteroAgentSettingsActionPayloadShape<{
+    enabled: boolean;
+  }>;
   "pi-web-save-sources": ZoteroAgentSettingsActionPayloadShape<{
     sources: ZoteroAgentSettingsWebSourceInput[];
     /** One submitted key; never projected back. */
@@ -772,6 +778,7 @@ export type ZoteroAgentSettingsActionResultPayloadMap = {
     /** Connection structure only; empty authentication slots. */
     document: string;
   };
+  "pi-set-fake-ip-compatibility": ZoteroAgentSettingsEmptyPayload;
   "pi-web-save-sources": ZoteroAgentSettingsEmptyPayload;
   "pi-web-test-source": ZoteroAgentSettingsSourceTestOutcome;
 };

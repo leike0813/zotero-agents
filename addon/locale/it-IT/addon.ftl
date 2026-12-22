@@ -2791,3 +2791,8 @@ synthesis-slides-current-judgment = Valutazione attuale
 synthesis-slides-supporting-evidence = Evidenze di supporto
 synthesis-slides-more-papers = +%count% altri
 synthesis-slides-shortcuts-hint = ← → Naviga · G Panoramica · E Evidenze
+# Built-in Agent settings window: Fake-IP compatibility
+zotero-agent-settings-fake-ip-compatibility = Consenti compatibilità Fake-IP del proxy
+zotero-agent-settings-fake-ip-compatibility-help = Se attivato, gli strumenti di rete integrati accettano gli indirizzi sintetici del proxy per i servizi HTTPS pubblici. Gli indirizzi privati e locali richiedono ancora un'autorizzazione separata.
+zotero-agent-settings-fake-ip-required = L’indirizzo potrebbe provenire da un proxy Fake-IP. Se ritieni affidabile il proxy, attiva la compatibilità Fake-IP nelle impostazioni dell’Agente integrato.
+zotero-agent-settings-fake-ip-action = Apri impostazione Fake-IP

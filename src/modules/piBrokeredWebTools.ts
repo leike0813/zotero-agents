@@ -34,7 +34,7 @@ import {
 import {
   classifyPiOutboundUrl,
   PiOutboundNetworkError,
-} from "./piOutboundNetworkPolicy";
+} from "../shared/piOutboundNetworkPolicy";
 import type { PiCredentialMaterial } from "../shared/piProviderContract";
 import type {
   PiGatewayToolDefinition,
@@ -633,13 +633,16 @@ function normalizeSources(value: unknown): PiWebSource[] {
         throw new Error("web_cleartext_credential_denied");
       raw = { ...raw, endpoint: facts.url };
     }
+    // Discard the old Exa-only grant without invalidating the saved registry.
+    if (
+      raw.kind === "exa-mcp" &&
+      raw.localNetworkApprovedOrigin === PI_EXA_ORIGIN
+    )
+      raw = { ...raw, localNetworkApprovedOrigin: undefined };
     if (
       raw.localNetworkApprovedOrigin !== undefined &&
-      (typeof raw.localNetworkApprovedOrigin !== "string" ||
-        (raw.kind === "exa-mcp"
-          ? PI_EXA_ORIGIN
-          : raw.endpoint && new URL(raw.endpoint).origin) !==
-          raw.localNetworkApprovedOrigin)
+      (!raw.endpoint ||
+        new URL(raw.endpoint).origin !== raw.localNetworkApprovedOrigin)
     )
       throw new Error("web_source_invalid");
     seen.add(raw.id);
@@ -1070,7 +1073,6 @@ export function createPiBrokeredWebTools(options: Options = {}) {
                   : "https://mcp.tavily.com/mcp/",
             }),
         enabled: true,
-        localNetworkApproval: source.localNetworkApprovedOrigin,
         credentialSlots: secret ? { [slot]: source.credentialId! } : {},
         authentication:
           slot === "Authorization"
@@ -1738,13 +1740,8 @@ export function createPiBrokeredWebTools(options: Options = {}) {
               effects.push("code-execution", "host-control");
               keys.push(`web:${source.id}`);
             }
-            const endpoint =
-              source.kind === "searxng"
-                ? source.endpoint
-                : source.kind === "exa-mcp" &&
-                  source.localNetworkApprovedOrigin;
-            if (endpoint) {
-              const facts = await inspect(endpoint);
+            if (source.kind === "searxng" && source.endpoint) {
+              const facts = await inspect(source.endpoint);
               if (facts.location !== "public") {
                 if (source.localNetworkApprovedOrigin !== facts.origin)
                   fail("policy_denied", true);

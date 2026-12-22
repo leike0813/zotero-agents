@@ -2789,3 +2789,8 @@ synthesis-slides-current-judgment = 当前判断
 synthesis-slides-supporting-evidence = 支撑文献
 synthesis-slides-more-papers = +%count% 篇
 synthesis-slides-shortcuts-hint = ← → 翻页 · G 总览 · E 证据
+# Built-in Agent settings window: Fake-IP compatibility
+zotero-agent-settings-fake-ip-compatibility = 兼容 Fake-IP 代理
+zotero-agent-settings-fake-ip-compatibility-help = 仅在确认代理可信时开启，以允许内置网络工具通过代理访问公网 HTTPS 服务；真实私网和本地地址仍需单独授权。
+zotero-agent-settings-fake-ip-required = 域名可能解析到了代理分配的 Fake-IP。若你使用的是可信代理，请在“内置 Agent 设置 → 开始使用”中开启“兼容 Fake-IP 代理”后重试。
+zotero-agent-settings-fake-ip-action = 打开 Fake-IP 设置

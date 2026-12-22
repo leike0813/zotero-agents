@@ -2797,3 +2797,8 @@ synthesis-slides-current-judgment = 현재 판단
 synthesis-slides-supporting-evidence = 뒷받침 문헌
 synthesis-slides-more-papers = +%count%편 더 보기
 synthesis-slides-shortcuts-hint = ← → 이동 · G 전체 보기 · E 근거
+# Built-in Agent settings window: Fake-IP compatibility
+zotero-agent-settings-fake-ip-compatibility = 프록시 Fake-IP 호환성 허용
+zotero-agent-settings-fake-ip-compatibility-help = 활성화하면 내장 네트워크 도구가 공개 HTTPS 서비스에 대해 프록시가 반환한 합성 주소를 수락합니다. 실제 사설 및 로컬 주소는 계속 별도 승인이 필요합니다.
+zotero-agent-settings-fake-ip-required = 프록시에서 반환한 Fake-IP일 수 있습니다. 신뢰할 수 있는 프록시를 사용 중이라면 내장 Agent 설정에서 Fake-IP 호환성을 켜세요.
+zotero-agent-settings-fake-ip-action = Fake-IP 설정 열기

@@ -2790,3 +2790,9 @@ synthesis-slides-current-judgment = Current Judgment
 synthesis-slides-supporting-evidence = Supporting Evidence
 synthesis-slides-more-papers = +%count% more
 synthesis-slides-shortcuts-hint = ← → Navigate · G Overview · E Evidence
+
+# Built-in Agent settings window: Fake-IP compatibility
+zotero-agent-settings-fake-ip-compatibility = Fake-IP proxy compatibility
+zotero-agent-settings-fake-ip-compatibility-help = Enable only if you trust your proxy. Built-in network tools will accept synthetic addresses for public HTTPS services. Private and local addresses still need their own approval.
+zotero-agent-settings-fake-ip-required = The address may be a proxy-generated Fake-IP. If you trust your proxy, enable Fake-IP proxy compatibility under Built-in Agent settings → Get started and retry.
+zotero-agent-settings-fake-ip-action = Open Fake-IP setting

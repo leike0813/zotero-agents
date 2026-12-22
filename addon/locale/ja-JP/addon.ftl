@@ -2797,3 +2797,8 @@ synthesis-slides-current-judgment = 現在の見解
 synthesis-slides-supporting-evidence = 裏付け文献
 synthesis-slides-more-papers = 他 +%count% 件
 synthesis-slides-shortcuts-hint = ← → 移動 · G 一覧 · E 根拠
+# Built-in Agent settings window: Fake-IP compatibility
+zotero-agent-settings-fake-ip-compatibility = プロキシの Fake-IP 互換を許可
+zotero-agent-settings-fake-ip-compatibility-help = 有効にすると、組み込みネットワークツールは公開 HTTPS サービスに対してプロキシが返す合成アドレスを受け入れます。実際のプライベートおよびローカルアドレスには引き続き個別の承認が必要です。
+zotero-agent-settings-fake-ip-required = プロキシが返した Fake-IP の可能性があります。信頼できるプロキシを使用している場合は、内蔵 Agent の設定で Fake-IP 互換性を有効にしてください。
+zotero-agent-settings-fake-ip-action = Fake-IP 設定を開く
