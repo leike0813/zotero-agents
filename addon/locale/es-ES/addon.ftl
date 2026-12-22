@@ -1054,6 +1054,7 @@ zotero-agent-settings-search-test-completed = La prueba de búsqueda de esta fue
 zotero-agent-settings-search-test-available = Conexión correcta · { $count } herramientas disponibles
 zotero-agent-settings-search-test-incomplete = La respuesta no se completó, por lo que no se confirma la disponibilidad
 zotero-agent-settings-search-test-failed = La prueba falló; revise la configuración e inténtelo de nuevo
+zotero-agent-settings-search-local-approval-required = El servicio se resuelve en una dirección local. Compruebe el proxy o permita el acceso local en la configuración de la fuente.
 zotero-agent-settings-search-test-untested = Aún sin probar
 zotero-agent-settings-search-connection = Conexión de búsqueda
 zotero-agent-settings-search-connection-help = Elija una conexión de modelo guardada

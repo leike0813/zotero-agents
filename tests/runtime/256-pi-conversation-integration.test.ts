@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { readOwnerAudit } from "./piOwnerAuditRead";
@@ -284,6 +285,13 @@ describe("Pi Conversation integration", function () {
     assert.lengthOf(failures, 1);
     const failureId = (failures[0].payload as { failureId: string }).failureId;
     assert.isString(failureId);
+    const logs = listRuntimeLogs({
+      conversationId: id,
+      failureId,
+      levels: ["error"],
+    });
+    assert.lengthOf(logs, 1);
+    assert.notInclude(JSON.stringify(logs), "private-provider-canary");
     if (result.status === "failed")
       assert.equal(result.failure.failureId, failureId);
     const terminal = entries.find((entry) => entry.kind === "turn_terminal");

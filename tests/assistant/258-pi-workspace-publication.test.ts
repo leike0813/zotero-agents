@@ -4,6 +4,10 @@ import path from "node:path";
 import { assert } from "chai";
 
 import { createPiConversationCoordinator } from "../../src/modules/piConversation";
+import {
+  beginAssistantReplySubmission,
+  linkAssistantReplySubmissionTranscript,
+} from "../../src/modules/assistant/workspace/assistantWorkspaceReplySubmission";
 import { createPiSkillRunCoordinator } from "../../src/modules/piSkillRun";
 import {
   createPiConversationWorkspaceOwner,
@@ -397,7 +401,15 @@ describe("Pi Conversation workspace publication", function () {
     const changes: Parameters<typeof adapter.mapChange>[0][] = [];
     coordinator.subscribe((change) => changes.push(change));
 
-    const sent = await coordinator.send(id, "First question");
+    beginAssistantReplySubmission(owner, "first");
+    const sent = await coordinator.send(
+      id,
+      "First question",
+      undefined,
+      undefined,
+      (itemId) =>
+        linkAssistantReplySubmissionTranscript(owner, itemId, "first"),
+    );
     assert.equal((await sent.result).status, "completed");
     const navigation = await adapter.readOwnerNavigation();
     assert.equal(navigation.entries[0].messageCount, 2);
@@ -420,6 +432,16 @@ describe("Pi Conversation workspace publication", function () {
     });
     assert.equal(region.status, "ready");
     assert.isOk(region.page);
+    const control = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.include(control["owner-control"]!.replySubmission, {
+      actionId: "first",
+      phase: "accepted",
+      transcriptItemId: region.page!.items.find((item) => item.role === "user")!
+        .itemId,
+    });
     const texts = region
       .page!.items.map((item) => item.text)
       .filter((text): text is string => typeof text === "string");

@@ -1248,6 +1248,59 @@ describe("zotero agent settings page (src/dashboard)", function () {
     await flush();
   });
 
+  it("settles an Exa network denial and saves a keyless SearXNG independently", function () {
+    const snapshot = baseSnapshot();
+    snapshot.webSources = [
+      {
+        id: "exa",
+        kind: "exa-mcp",
+        label: "Exa",
+        enabled: true,
+        billable: false,
+        configured: true,
+      },
+      {
+        id: "searxng",
+        kind: "searxng",
+        label: "SearXNG",
+        enabled: false,
+        billable: false,
+        configured: false,
+      },
+    ];
+    const page = createPage(snapshot);
+    const handlers = page.controller.handlers;
+    handlers.navigate("search");
+    handlers.requestTestWebSource("exa");
+    handlers.runModelTest(false);
+    const test = page.actions.find(
+      (entry) => entry.action === "pi-web-test-source",
+    )!;
+    page.settle(test, false, "pi_network_local_approval_required");
+    assert.isFalse(
+      (byTestId(page.root, "search-test-exa") as HTMLButtonElement).disabled,
+    );
+    assert.include(page.root.textContent, "pi_network_local_approval_required");
+    handlers.editWebSource("searxng");
+    typeAndCommit(
+      page.root,
+      "web-editor-endpoint",
+      "https://search.example.org",
+    );
+    click(page.root, "web-editor-save");
+    const save = page.actions.find(
+      (entry) => entry.action === "pi-web-save-sources",
+    )!;
+    assert.equal(save.objectId, "searxng");
+    assert.notProperty(save.payload, "secret");
+    page.settle(save);
+    handlers.editWebSource("exa");
+    assert.include(
+      byTestId(page.root, "web-editor-local")!.textContent,
+      "mcp.exa.ai",
+    );
+  });
+
   it("reorders search sources by saving the whole saved order", function () {
     const snapshot = baseSnapshot();
     snapshot.webSources = [

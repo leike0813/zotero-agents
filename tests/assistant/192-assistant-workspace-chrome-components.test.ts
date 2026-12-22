@@ -4789,7 +4789,7 @@ describe("Pi Conversation managed chrome identity", function () {
     const page = createAssistantWorkspaceTranscriptPage({
       owner: piOwner,
       anchor: "tail",
-      cursor: 2,
+      cursor: 0,
       limit: 80,
       totalVisibleItemCount: 2,
       sourceEventSeq: revision,
@@ -4870,16 +4870,23 @@ describe("Pi Conversation managed chrome identity", function () {
     };
   }
 
-  it("preserves non-transcript regions across a transcript stream and loading stream", function () {
+  type PiPublication = {
+    owner: unknown;
+    kind: string;
+    payload: unknown;
+    form?: "snapshot" | "delta";
+  };
+
+  function withPiChild(
+    run: (
+      child: ReturnType<typeof createPiChildHarness>,
+      publish: (args: PiPublication) => void,
+    ) => void,
+  ) {
     const child = createPiChildHarness();
     try {
       let sequence = 0;
-      const publish = (args: {
-        owner: unknown;
-        kind: string;
-        payload: unknown;
-        form?: "snapshot" | "delta";
-      }) => {
+      const publish = (args: PiPublication) => {
         sequence += 1;
         child.runtime.applyPublication(
           assistantWorkspaceTestPublication({
@@ -4909,6 +4916,62 @@ describe("Pi Conversation managed chrome identity", function () {
         payload: messageCountsPayload(1),
       });
       publish({ owner: piOwner, kind: "composer", payload: composerPayload() });
+      run(child, publish);
+    } finally {
+      child.dispose();
+    }
+  }
+
+  it("merges a Pi echo by identity and allows the same question again", function () {
+    withPiChild((child, publish) => {
+      function send() {
+        const input = child.replyInput() as HTMLTextAreaElement;
+        input.value = "First question";
+        input.dispatchEvent(
+          new child.document.defaultView!.Event("input", { bubbles: true }),
+        );
+        (child.replyButton() as HTMLButtonElement).click();
+      }
+      send();
+      const actions = () =>
+        child.actions.filter((entry) => entry.action === "send-prompt");
+      assert.lengthOf(actions(), 1);
+      const transcript = child.document.querySelector(
+        '[data-role="transcript"]',
+      )!;
+      const questions = () =>
+        transcript.textContent!.split("First question").length - 1;
+      assert.equal(questions(), 1);
+      publish({
+        owner: piOwner,
+        kind: "owner-control",
+        payload: {
+          ...ownerControlPayload(),
+          replySubmission: {
+            actionId: actions()[0].actionId,
+            phase: "accepted",
+            transcriptItemId: "user-1",
+            error: null,
+            displayText: null,
+          },
+        },
+      });
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: readyTranscript(1, "Answer"),
+        form: "snapshot",
+      });
+      assert.equal(questions(), 1);
+      assert.match(transcript.textContent!, /First question[\s\S]*Answer/);
+      send();
+      assert.lengthOf(actions(), 2);
+      assert.equal(questions(), 2);
+    });
+  });
+
+  it("preserves non-transcript regions across a transcript stream and loading stream", function () {
+    withPiChild((child, publish) => {
       publish({
         owner: piOwner,
         kind: "owner-presentation",
@@ -4992,9 +5055,7 @@ describe("Pi Conversation managed chrome identity", function () {
         form: "snapshot",
       });
       assertRegionSubtreesPreserved(regions, baseline);
-    } finally {
-      child.dispose();
-    }
+    });
   });
 });
 

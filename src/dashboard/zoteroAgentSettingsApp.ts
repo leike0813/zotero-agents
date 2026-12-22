@@ -57,6 +57,7 @@ import type {
 } from "../shared/piProviderContract";
 import { PI_API_AUTH_VARIANTS } from "../shared/piProviderContract";
 import { isPiFailureCode } from "../shared/piFailureContract";
+import { PI_EXA_ORIGIN } from "../shared/piWebSourceContract";
 import type {
   AccountView,
   CatalogModelRow,
@@ -118,7 +119,12 @@ export type ZoteroAgentSettingsControllerDeps = {
   renderView: (view: ZoteroAgentSettingsView) => void;
 };
 
-type PendingRequest = { action: string; requestId: string; label: string };
+type PendingRequest = {
+  action: string;
+  requestId: string;
+  label: string;
+  bindingIdentity?: string;
+};
 
 type ModelTestRecord = {
   requestId: string;
@@ -128,7 +134,6 @@ type ModelTestRecord = {
 };
 
 type SourceTestRecord = {
-  requestId: string;
   bindingIdentity?: string;
   outcome: ZoteroAgentSettingsSourceTestOutcome;
 };
@@ -475,6 +480,12 @@ export function createZoteroAgentSettingsController(
     // one will never answer: replace its pending entry instead of stacking.
     const requestId = nextId(action);
     state.pending[objectId] = { action, requestId, label: action };
+    if (action === "pi-web-test-source")
+      state.pending[objectId].bindingIdentity =
+        webSource(objectId)?.bindingIdentity;
+    if (action === "pi-mcp-test-source")
+      state.pending[objectId].bindingIdentity =
+        state.snapshot?.mcpTestIdentity?.[objectId];
     deps.sendAction(action, requestId, objectId, payload);
     return requestId;
   }
@@ -814,8 +825,7 @@ export function createZoteroAgentSettingsController(
       args:
         parseStringArray(draft.fields.args) ||
         (source.args ? [...source.args] : undefined),
-      localNetworkApproved:
-        draft.fields.localApproved || source.localNetworkApproved,
+      localNetworkApproved: draft.fields.localApproved,
       codeExecutionApproved:
         draft.fields.codeExecutionApproved || source.codeExecutionApproved,
     };
@@ -1269,6 +1279,22 @@ export function createZoteroAgentSettingsController(
     );
   }
 
+  function sourceFailureText(code: string | undefined): string {
+    const message =
+      code === "pi_network_local_approval_required"
+        ? text(
+            labels(),
+            "searchLocalApprovalRequired",
+            "This service resolves to a local address. Check your proxy or allow local access in its settings.",
+          )
+        : text(
+            labels(),
+            "searchTestFailed",
+            "Source test failed. Check the configuration and try again.",
+          );
+    return code ? `${message} (${code})` : message;
+  }
+
   function modelTestFailureText(code: string | undefined): string {
     const message = failureText(code);
     return code && isPiFailureCode(code) ? `${message} (${code})` : message;
@@ -1291,6 +1317,37 @@ export function createZoteroAgentSettingsController(
     delete pendingAfter[payload.objectId];
     if (state.auth && state.auth.objectId === payload.objectId) {
       state.auth = null;
+    }
+    if (
+      payload.action === "pi-web-test-source" ||
+      payload.action === "pi-mcp-test-source"
+    ) {
+      const result = payload.result as
+        | ZoteroAgentSettingsSourceTestOutcome
+        | undefined;
+      const outcome: ZoteroAgentSettingsSourceTestOutcome = {
+        ...result,
+        status:
+          payload.ok && result?.status === "available"
+            ? "available"
+            : result?.status === "unavailable"
+              ? "unavailable"
+              : "failed",
+        code: payload.code || result?.code,
+      };
+      state.sourceTests[payload.objectId] = {
+        bindingIdentity: outcome.bindingIdentity || entry.bindingIdentity,
+        outcome,
+      };
+      const available = outcome.status === "available";
+      setStatus(
+        available
+          ? text(labels(), "sourceTestAvailable", "The source answered.")
+          : sourceFailureText(outcome.code),
+        available ? "success" : "warning",
+      );
+      render();
+      return;
     }
     if (!payload.ok) {
       // A failed action keeps its object, its draft and any submitted secret,
@@ -1439,25 +1496,6 @@ export function createZoteroAgentSettingsController(
               "The request did not complete. Configuration and default purposes are kept, and the pause stays.",
             ),
         outcome.completed ? "success" : "warning",
-      );
-      return;
-    }
-    if (
-      payload.action === "pi-mcp-test-source" ||
-      payload.action === "pi-web-test-source"
-    ) {
-      const outcome = result as unknown as ZoteroAgentSettingsSourceTestOutcome;
-      const record = state.sourceTests[payload.objectId];
-      if (record) {
-        record.outcome = outcome;
-        record.bindingIdentity =
-          outcome.bindingIdentity || record.bindingIdentity;
-      }
-      setStatus(
-        outcome.status === "available"
-          ? text(labels(), "sourceTestAvailable", "The source answered.")
-          : failureText(outcome.code),
-        outcome.status === "available" ? "success" : "warning",
       );
       return;
     }
@@ -2346,7 +2384,9 @@ export function createZoteroAgentSettingsController(
                 : "warning") as Tone,
             }
           : null,
-        testDetail: test?.outcome.code ? failureText(test.outcome.code) : null,
+        testDetail: test?.outcome.code
+          ? sourceFailureText(test.outcome.code)
+          : null,
         canTest: !missingSecret && !isPending(source.id, "pi-mcp-test-source"),
         testPending: isPending(source.id, "pi-mcp-test-source"),
         editLabel: text(labels(), "editSource", "Edit source"),
@@ -2446,7 +2486,7 @@ export function createZoteroAgentSettingsController(
               }
             : null,
           testDetail: test?.outcome.code
-            ? failureText(test.outcome.code)
+            ? sourceFailureText(test.outcome.code)
             : test?.outcome.possibleUsage
               ? text(
                   labels(),
@@ -3383,7 +3423,8 @@ export function createZoteroAgentSettingsController(
             }
           : null,
       localApproval:
-        !isNative && isLocalEndpoint(fields.endpoint)
+        source.kind === "exa-mcp" ||
+        (!isNative && isLocalEndpoint(fields.endpoint))
           ? {
               checked: fields.localApproved,
               label: text(
@@ -3391,7 +3432,8 @@ export function createZoteroAgentSettingsController(
                 "allowLocalSearch",
                 "Allow access to this local search service",
               ),
-              address: fields.endpoint,
+              address:
+                source.kind === "exa-mcp" ? PI_EXA_ORIGIN : fields.endpoint,
             }
           : null,
       executable:
@@ -3453,6 +3495,7 @@ export function createZoteroAgentSettingsController(
           (!!selected && (!!fields.searchModelId || !!selected.modelId))) &&
         (isNative ||
           source.kind === "exa-mcp" ||
+          source.kind === "searxng" ||
           !!fields.secret.trim() ||
           !!source.credentialId) &&
         !(source.kind === "searxng" && !isValidEndpoint(fields.endpoint)),
@@ -4483,11 +4526,6 @@ export function createZoteroAgentSettingsController(
       render();
     },
     requestTestMcpSource(id) {
-      state.sourceTests[id] = {
-        requestId: "",
-        bindingIdentity: mcpTestIdentity(mcpSource(id)!),
-        outcome: { status: "failed" },
-      };
       state.dialog = { kind: "test", targetId: id, domain: "mcp" };
       render();
     },
@@ -4564,12 +4602,6 @@ export function createZoteroAgentSettingsController(
       render();
     },
     requestTestWebSource(id) {
-      const source = webSource(id);
-      state.sourceTests[id] = {
-        requestId: "",
-        bindingIdentity: source?.bindingIdentity,
-        outcome: { status: "failed" },
-      };
       state.dialog = { kind: "test", targetId: id, domain: "web" };
       render();
     },

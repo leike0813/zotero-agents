@@ -1,3 +1,4 @@
+import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import {
   ASSISTANT_WORKSPACE_ACTION_REGISTRY,
@@ -1260,6 +1261,7 @@ describe("pi conversation navigation target binding", function () {
     target: CapturedTarget;
   }> = [];
   let sendFailure: unknown;
+  let startupFailure = false;
   let hostAlive = true;
   let selectedId = "conv-1";
   let shellWindow: Record<string, unknown> | null = { id: "shell-1" };
@@ -1275,8 +1277,11 @@ describe("pi conversation navigation target binding", function () {
       message: string,
       _authorize: unknown,
       target: CapturedTarget,
+      admitted: (itemId: string) => void,
     ) => {
       if (sendFailure) throw sendFailure;
+      admitted("user-1");
+      if (startupFailure) throw new Error("runtime_failed");
       sent.push({ conversationId, message, target });
     },
     setComposerError: () => undefined,
@@ -1335,9 +1340,33 @@ describe("pi conversation navigation target binding", function () {
   beforeEach(function () {
     sent.length = 0;
     sendFailure = undefined;
+    startupFailure = false;
     hostAlive = true;
     selectedId = "conv-1";
     shellWindow = { id: "shell-1" };
+  });
+
+  it("requests details only for the selected Pi conversation", async function () {
+    const requested: string[] = [];
+    const host = {
+      ...createHost({}),
+      publicationRuntime: {
+        requestOwnerDetails: ({ owner }: { owner: { ownerKey: string } }) =>
+          requested.push(owner.ownerKey),
+      },
+    };
+    for (const id of ["conv-2", "conv-1"]) {
+      await handleChildAction(
+        host as never,
+        "library" as never,
+        {
+          ...sendEnvelope(id),
+          action: "request-owner-details",
+          payload: {},
+        } as never,
+      );
+    }
+    assert.deepEqual(requested, ["conv-1"]);
   });
 
   it("passes a non-serializable fourth target returning only the source window", async function () {
@@ -1356,9 +1385,26 @@ describe("pi conversation navigation target binding", function () {
     assert.equal(JSON.stringify(target), "{}");
     assert.strictEqual(target.resolveAndValidate(), win);
     assert.equal(
+      getAssistantReplySubmission(piOwnerOf("conv-1"))?.transcriptItemId,
+      "user-1",
+    );
+    assert.equal(
       getAssistantReplySubmission(piOwnerOf("conv-1"))?.phase,
       "accepted",
     );
+  });
+
+  it("keeps an admitted prompt accepted if runtime startup fails", async function () {
+    startupFailure = true;
+    await handleChildAction(
+      createHost({}) as never,
+      "library" as never,
+      sendEnvelope() as never,
+    );
+    assert.include(getAssistantReplySubmission(piOwnerOf("conv-1")), {
+      phase: "accepted",
+      transcriptItemId: "user-1",
+    });
   });
 
   it("settles a failed Pi send with its stable action error", async function () {
@@ -1366,9 +1412,16 @@ describe("pi conversation navigation target binding", function () {
     await handleChildAction(
       createHost({ id: "win-a" }) as never,
       "library" as never,
-      sendEnvelope() as never,
+      { ...sendEnvelope(), actionId: "failed-send" } as never,
     );
     const submission = getAssistantReplySubmission(piOwnerOf("conv-1"));
+    const logs = listRuntimeLogs({
+      component: "pi-conversation",
+      operation: "send-prompt",
+      requestId: "failed-send",
+    });
+    assert.lengthOf(logs, 1);
+    assert.notInclude(JSON.stringify(logs), "provider details");
     assert.equal(submission?.phase, "failed");
     assert.equal(submission?.error, "pi_conversation_action_failed");
   });

@@ -1054,6 +1054,7 @@ zotero-agent-settings-search-test-completed = 이 소스의 검색 테스트가 
 zotero-agent-settings-search-test-available = 연결 정상 · 도구 { $count }개 사용 가능
 zotero-agent-settings-search-test-incomplete = 응답이 완료되지 않아 사용 가능 여부를 확인할 수 없습니다
 zotero-agent-settings-search-test-failed = 테스트에 실패했습니다. 설정을 확인한 뒤 다시 시도하십시오
+zotero-agent-settings-search-local-approval-required = 서비스가 로컬 주소로 확인됩니다. 프록시를 확인하거나 소스 설정에서 로컬 접근을 허용하세요.
 zotero-agent-settings-search-test-untested = 아직 테스트하지 않음
 zotero-agent-settings-search-connection = 검색에 사용할 연결
 zotero-agent-settings-search-connection-help = 저장된 모델 연결을 선택하십시오
