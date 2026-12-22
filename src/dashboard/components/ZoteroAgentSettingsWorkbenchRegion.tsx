@@ -33,8 +33,15 @@ function ModelCard(props: {
   return (
     <article class="zs-card zs-model-card" data-testid={"card-" + card.id}>
       <div class="zs-row zs-spread">
-        <div>
-          <strong>{card.name}</strong>
+        <div class="zs-model-card-title">
+          <div class="zs-row zs-model-card-heading">
+            <strong>{card.name}</strong>
+            {card.isCustom && (
+              <Badge tone="info">
+                {text(labels, "customModelBadge", "Custom")}
+              </Badge>
+            )}
+          </div>
           <small class="muted">{card.note}</small>
           {card.overlayApplied && (
             <small class="muted" data-testid={"card-overlay-" + card.id}>
@@ -111,6 +118,17 @@ function ModelCard(props: {
           {card.test ? card.test.label : text(labels, "testNone", "Not tested")}
         </Badge>
         <div class="zs-row">
+          {card.isCustom && (
+            <Button
+              labels={labels}
+              small
+              disabled={!card.canEdit}
+              testId={"edit-model-" + card.id}
+              onClick={() => handlers.openCustomModelEditor(card.id)}
+            >
+              {text(labels, "editModel", "Edit")}
+            </Button>
+          )}
           <Button
             labels={labels}
             small

@@ -863,4 +863,177 @@ describe("Pi provider configuration", function () {
     });
     assert.isFalse(unusableRow.supported);
   });
+
+  it("supports card-level custom models on built-in and custom connections while rejecting ChatGPT", function () {
+    const minimaxEntry = {
+      provider: "minimax-cn",
+      id: "MiniMax-M3",
+      name: "MiniMax M3",
+      api: "anthropic-messages" as const,
+      baseUrl: "https://api.minimaxi.com/anthropic",
+      contextWindow: 1_000_000,
+      maxTokens: 512_000,
+      input: ["text"] as const,
+      supportsTools: true,
+      reasoning: ["off", "low", "high"] as const,
+      source: "bundled" as const,
+    };
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-minimax",
+        label: "MiniMax CN",
+        provider: "minimax-cn",
+        credentialRef: "key-a",
+      }),
+    );
+    upsertPiModelConfiguration(
+      card({
+        id: "card-m31",
+        connectionId: "conn-minimax",
+        modelId: "MiniMax-M3.1-Flash",
+        reasoning: "low",
+        customModel: {
+          name: "MiniMax M3.1 Flash",
+          contextWindow: 1_000_000,
+          maxTokens: 128_000,
+          input: ["text"],
+          supportsTools: true,
+          reasoning: ["off", "low", "high"],
+        },
+      }),
+      { models: [minimaxEntry] },
+    );
+
+    const selected = resolvePiModelSelection({
+      kind: "conversation",
+      catalog: { revision: "rev-empty", models: [] },
+      credentials,
+      explicit: select("card-m31"),
+    });
+    assert.equal(selected.provider, "minimax-cn");
+    assert.equal(selected.api, "anthropic-messages");
+    assert.equal(selected.baseUrl, "https://api.minimaxi.com/anthropic");
+    assert.equal(selected.modelId, "MiniMax-M3.1-Flash");
+    assert.equal(selected.policy.contextWindow, 1_000_000);
+    assert.equal(selected.policy.maxTokens, 128_000);
+    assert.isTrue(selected.policy.supportsTools);
+    assert.equal(selected.reasoning, "low");
+
+    const identityBefore = piModelConfigurationBindingIdentity({
+      configurationId: "card-m31",
+    });
+    // Renaming a custom model preserves its binding identity.
+    upsertPiModelConfiguration(
+      card({
+        id: "card-m31",
+        connectionId: "conn-minimax",
+        modelId: "MiniMax-M3.1-Flash",
+        reasoning: "low",
+        customModel: {
+          name: "MiniMax M3.1 Flash (Renamed)",
+          contextWindow: 1_000_000,
+          maxTokens: 128_000,
+          input: ["text"],
+          supportsTools: true,
+          reasoning: ["off", "low", "high"],
+        },
+      }),
+      { models: [minimaxEntry] },
+    );
+    assert.equal(
+      piModelConfigurationBindingIdentity({ configurationId: "card-m31" }),
+      identityBefore,
+    );
+
+    // Changing declared capabilities advances binding revision.
+    upsertPiModelConfiguration(
+      card({
+        id: "card-m31",
+        connectionId: "conn-minimax",
+        modelId: "MiniMax-M3.1-Flash",
+        reasoning: "low",
+        customModel: {
+          name: "MiniMax M3.1 Flash (Renamed)",
+          contextWindow: 2_000_000,
+          maxTokens: 128_000,
+          input: ["text", "image"],
+          supportsTools: true,
+          reasoning: ["off", "low", "high"],
+        },
+      }),
+      { models: [minimaxEntry] },
+    );
+    assert.notEqual(
+      piModelConfigurationBindingIdentity({ configurationId: "card-m31" }),
+      identityBefore,
+    );
+
+    // Custom endpoints can declare anthropic-messages and custom models.
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-custom-anthropic",
+        label: "Custom Anthropic",
+        provider: "openai",
+        authVariant: "api-key",
+        credentialRef: "key-a",
+        api: "anthropic-messages",
+        baseUrl: "https://proxy.example.test/anthropic",
+      }),
+    );
+    upsertPiModelConfiguration(
+      card({
+        id: "card-custom-a",
+        connectionId: "conn-custom-anthropic",
+        modelId: "MiniMax-M4",
+        reasoning: "off",
+        customModel: {
+          contextWindow: 512_000,
+          maxTokens: 64_000,
+          input: ["text"],
+          supportsTools: true,
+          reasoning: ["off"],
+        },
+      }),
+    );
+    const customSelected = resolvePiModelSelection({
+      kind: "conversation",
+      catalog: { revision: "rev-empty", models: [] },
+      credentials,
+      explicit: select("card-custom-a"),
+    });
+    assert.equal(customSelected.api, "anthropic-messages");
+    assert.equal(
+      customSelected.baseUrl,
+      "https://proxy.example.test/anthropic",
+    );
+    assert.equal(customSelected.modelId, "MiniMax-M4");
+
+    // ChatGPT subscription connections reject custom model declarations.
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-chatgpt",
+        provider: "openai",
+        authVariant: "chatgpt",
+        credentialRef: "reg-1",
+      }),
+    );
+    assert.throws(
+      () =>
+        upsertPiModelConfiguration(
+          card({
+            id: "card-chatgpt-custom",
+            connectionId: "conn-chatgpt",
+            modelId: "gpt-custom",
+            customModel: {
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              input: ["text"],
+              supportsTools: true,
+              reasoning: ["off"],
+            },
+          }),
+        ),
+      /ChatGPT connections do not accept custom model declarations/i,
+    );
+  });
 });

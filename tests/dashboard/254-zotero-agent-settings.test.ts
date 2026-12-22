@@ -1672,4 +1672,157 @@ describe("zotero agent settings page (src/dashboard)", function () {
       "the revision the preview was prepared against is the concurrency basis",
     );
   });
+
+  it("allows adding and editing card-level custom models on non-ChatGPT connections", function () {
+    const snapshot = withConnection();
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    click(page.root, "add-model-conn-1");
+    assert.ok(byTestId(page.root, "model-picker-tab-custom"));
+    click(page.root, "model-picker-tab-custom");
+    type(page.root, "custom-model-id", "MiniMax-M3.1-Flash");
+    type(page.root, "custom-model-name", "MiniMax M3.1 Flash");
+    type(page.root, "custom-model-context", "1000000");
+    type(page.root, "custom-model-max-tokens", "128000");
+    click(page.root, "model-picker-custom-save");
+
+    const add = page.actions.find(
+      (entry) =>
+        entry.action === "pi-upsert-model" &&
+        entry.payload.modelId === "MiniMax-M3.1-Flash",
+    );
+    assert.ok(add, "custom model submission dispatches pi-upsert-model");
+    assert.equal(add!.payload.connectionId, "conn-1");
+    assert.deepEqual(add!.payload.customModel, {
+      name: "MiniMax M3.1 Flash",
+      contextWindow: 1_000_000,
+      maxTokens: 128_000,
+      input: ["text"],
+      supportsTools: true,
+      reasoning: ["off", "low", "medium", "high"],
+    });
+    page.settle(add!, true);
+    assert.isNull(byTestId(page.root, "model-picker"));
+
+    // Simulate snapshot with the persisted custom card and edit it.
+    const nextSnapshot = withConnection();
+    nextSnapshot.state.configurations.push({
+      id: "card-custom-1",
+      connectionId: "conn-1",
+      provider: "openai",
+      modelId: "MiniMax-M3.1-Flash",
+      name: "MiniMax M3.1 Flash",
+      enabled: true,
+      reasoning: "low",
+      reasoningLevels: ["off", "low", "medium", "high"],
+      availability: { usable: true },
+      isCustom: true,
+      customModel: {
+        name: "MiniMax M3.1 Flash",
+        contextWindow: 1_000_000,
+        maxTokens: 128_000,
+        input: ["text"],
+        supportsTools: true,
+        reasoning: ["off", "low", "medium", "high"],
+      },
+    });
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: nextSnapshot },
+    });
+    click(page.root, "edit-model-card-custom-1");
+    assert.ok(byTestId(page.root, "custom-model-editor"));
+    type(page.root, "custom-model-max-tokens", "256000");
+    click(page.root, "custom-model-editor-save");
+
+    const edit = page.actions.find(
+      (entry) =>
+        entry.action === "pi-upsert-model" &&
+        entry.payload.configurationId === "card-custom-1",
+    );
+    assert.ok(
+      edit,
+      "editing a custom card sends configurationId + customModel",
+    );
+    assert.equal(
+      (edit!.payload.customModel as { maxTokens: number }).maxTokens,
+      256_000,
+    );
+    page.settle(edit!, true);
+    assert.isNull(byTestId(page.root, "custom-model-editor"));
+  });
+
+  it("offers all four execution APIs for keyed custom connections and preserves anthropic-messages on edit", async function () {
+    const snapshot = baseSnapshot();
+    snapshot.state.connections = [
+      {
+        id: "conn-custom",
+        kind: "custom",
+        label: "Custom Proxy",
+        provider: "openai",
+        authVariant: "api-key",
+        credentialRef: "cred-custom",
+        enabled: true,
+        baseUrl: "https://proxy.example.test/anthropic",
+        api: "anthropic-messages",
+        availability: { code: "ready", ready: true },
+        discovery: { status: "idle" },
+        modelCount: 0,
+      },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    click(page.root, "edit-conn-custom");
+    const dialect = byTestId(page.root, "connection-editor-dialect")!;
+    (dialect.querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    const values = Array.from(dialect.querySelectorAll('[role="option"]')).map(
+      (node) => node.getAttribute("data-testid"),
+    );
+    assert.includeMembers(values, [
+      "connection-editor-dialect-option-openai-responses",
+      "connection-editor-dialect-option-openai-completions",
+      "connection-editor-dialect-option-anthropic-messages",
+      "connection-editor-dialect-option-google-generative-ai",
+    ]);
+    assert.equal(
+      dialect
+        .querySelector(
+          '[data-testid="connection-editor-dialect-option-anthropic-messages"]',
+        )
+        ?.getAttribute("aria-selected"),
+      "true",
+      "existing anthropic-messages dialect is preserved when editing",
+    );
+  });
+
+  it("flips Choice dropdowns upward near the viewport bottom and clamps inside bounds", async function () {
+    const snapshot = withConnection();
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    const reasoning = byTestId(page.root, "reasoning-card-1")!;
+    const trigger = reasoning.querySelector("button") as HTMLButtonElement;
+    const viewportH = window.innerHeight || 768;
+    const viewportW = window.innerWidth || 1024;
+    trigger.getBoundingClientRect = () =>
+      ({
+        top: viewportH - 36,
+        bottom: viewportH - 8,
+        left: viewportW - 70,
+        right: viewportW - 6,
+        width: 64,
+        height: 28,
+        x: viewportW - 70,
+        y: viewportH - 36,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    trigger.click();
+    await flush();
+    const menu = reasoning.querySelector(".zs-choice-menu") as HTMLElement;
+    assert.ok(menu, "choice menu opened");
+    assert.equal(menu.getAttribute("data-placement"), "top");
+    assert.equal(menu.style.position, "fixed");
+    const left = parseFloat(menu.style.left);
+    assert.isAtLeast(left, 8);
+    assert.isAtMost(left, viewportW - 8);
+  });
 });

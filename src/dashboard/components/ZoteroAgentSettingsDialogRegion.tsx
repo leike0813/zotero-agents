@@ -6,11 +6,16 @@
 
 import { memo } from "preact/compat";
 import { equalBySignature } from "../../shared/regionEquality";
-import type { PiExecutionApi } from "../../shared/piProviderContract";
+import type {
+  PiExecutionApi,
+  PiReasoningLevel,
+} from "../../shared/piProviderContract";
 import type {
   BindingEntryView,
   ConfirmSelection,
   ConnectionEditorSelection,
+  CustomModelEditorSelection,
+  CustomModelFormSelection,
   LeaveSelection,
   McpEditorSelection,
   McpJsonSelection,
@@ -1022,8 +1027,158 @@ function LeaveDialog(props: {
   );
 }
 
-function ModelPickerDialog(props: {
-  selection: ModelPickerSelection;
+const CUSTOM_REASONING_LEVELS: readonly {
+  level: PiReasoningLevel;
+  fallback: string;
+}[] = [
+  { level: "minimal", fallback: "Minimal" },
+  { level: "low", fallback: "Low" },
+  { level: "medium", fallback: "Medium" },
+  { level: "high", fallback: "High" },
+  { level: "xhigh", fallback: "Very high" },
+  { level: "max", fallback: "Max" },
+];
+
+function CustomModelForm(props: {
+  form: CustomModelFormSelection;
+  labels: SettingsLabels;
+  handlers: ZoteroAgentSettingsHandlers;
+  pending: boolean;
+}) {
+  const { form, labels, handlers, pending } = props;
+  return (
+    <fieldset
+      class="zs-fields"
+      disabled={pending}
+      data-testid="custom-model-form"
+    >
+      <div class="zs-form-grid">
+        <Field
+          label={text(labels, "customModelId", "Model ID")}
+          value={form.modelId}
+          placeholder="MiniMax-M3.1-Flash"
+          readOnly={form.editing}
+          disabled={form.editing}
+          testId="custom-model-id"
+          onInput={(value) =>
+            handlers.patchCustomModelDraft({ modelId: value })
+          }
+        />
+        <Field
+          label={text(labels, "customModelName", "Display name (optional)")}
+          value={form.name}
+          placeholder={form.modelId || "MiniMax M3.1 Flash"}
+          testId="custom-model-name"
+          onInput={(value) => handlers.patchCustomModelDraft({ name: value })}
+        />
+        <Field
+          label={text(
+            labels,
+            "customModelContextWindow",
+            "Context window (tokens)",
+          )}
+          type="number"
+          min={1}
+          step={1024}
+          value={form.contextWindow}
+          testId="custom-model-context"
+          onInput={(value) =>
+            handlers.patchCustomModelDraft({ contextWindow: value })
+          }
+        />
+        <Field
+          label={text(labels, "customModelMaxTokens", "Max output tokens")}
+          type="number"
+          min={1}
+          step={1024}
+          value={form.maxTokens}
+          testId="custom-model-max-tokens"
+          onInput={(value) =>
+            handlers.patchCustomModelDraft({ maxTokens: value })
+          }
+        />
+      </div>
+      <div class="zs-row zs-custom-model-toggles">
+        <Switch
+          checked={form.supportsTools}
+          ariaLabel={text(
+            labels,
+            "customModelSupportsTools",
+            "Supports tool calls",
+          )}
+          testId="custom-model-tools"
+          onChange={(checked) =>
+            handlers.patchCustomModelDraft({ supportsTools: checked })
+          }
+        >
+          {text(labels, "customModelSupportsTools", "Supports tool calls")}
+        </Switch>
+        <Switch
+          checked={form.supportsImage}
+          ariaLabel={text(
+            labels,
+            "customModelSupportsImage",
+            "Supports image input",
+          )}
+          testId="custom-model-image"
+          onChange={(checked) =>
+            handlers.patchCustomModelDraft({ supportsImage: checked })
+          }
+        >
+          {text(labels, "customModelSupportsImage", "Supports image input")}
+        </Switch>
+        <Switch
+          checked={form.supportsReasoning}
+          ariaLabel={text(
+            labels,
+            "customModelSupportsReasoning",
+            "Supports reasoning",
+          )}
+          testId="custom-model-reasoning"
+          onChange={(checked) =>
+            handlers.patchCustomModelDraft({ supportsReasoning: checked })
+          }
+        >
+          {text(labels, "customModelSupportsReasoning", "Supports reasoning")}
+        </Switch>
+      </div>
+      {form.supportsReasoning && (
+        <div class="zs-field">
+          <span>
+            {text(labels, "customModelReasoningLevels", "Reasoning levels")}
+          </span>
+          <div class="zs-level-pills" data-testid="custom-model-levels">
+            {CUSTOM_REASONING_LEVELS.map(({ level, fallback }) => {
+              const active = form.reasoningLevels.includes(level);
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  class={"zs-filter-pill" + (active ? " active" : "")}
+                  aria-pressed={active}
+                  data-testid={"custom-model-level-" + level}
+                  onClick={() =>
+                    handlers.toggleCustomModelReasoningLevel(level)
+                  }
+                >
+                  {fallback}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {form.problem && (
+        <Banner tone="warning" testId="custom-model-problem">
+          {form.problem}
+        </Banner>
+      )}
+    </fieldset>
+  );
+}
+
+function CustomModelEditorDialog(props: {
+  selection: CustomModelEditorSelection;
   labels: SettingsLabels;
   handlers: ZoteroAgentSettingsHandlers;
 }) {
@@ -1031,49 +1186,178 @@ function ModelPickerDialog(props: {
   return (
     <Modal
       title={selection.title}
-      wide
-      testId="model-picker"
+      testId="custom-model-editor"
       footer={
-        <Button
-          labels={labels}
-          testId="model-picker-close"
-          onClick={() => handlers.cancelDialog()}
-        >
-          {selection.closeLabel}
-        </Button>
+        <div class="zs-row">
+          <Button
+            labels={labels}
+            disabled={selection.pending}
+            testId="custom-model-editor-cancel"
+            onClick={() => handlers.cancelDialog()}
+          >
+            {selection.cancelLabel}
+          </Button>
+          <Button
+            labels={labels}
+            primary
+            disabled={!selection.form.canSave || selection.pending}
+            testId="custom-model-editor-save"
+            onClick={() => handlers.saveCustomModelDraft()}
+          >
+            {selection.form.saveLabel}
+          </Button>
+        </div>
       }
     >
       <div class="zs-stack">
-        <p class="muted">{selection.counts}</p>
-        <Field
-          label={text(labels, "searchModels", "Search models")}
-          value={selection.query}
-          testId="model-picker-query"
-          onInput={(value) => handlers.setModelPickerQuery(value)}
+        <CustomModelForm
+          form={selection.form}
+          labels={labels}
+          handlers={handlers}
+          pending={selection.pending}
         />
-        {selection.models.map((model) => (
-          <div class="zs-model-row" key={model.key}>
-            <div>
-              <strong>{model.name}</strong>
-              <small class="muted">{model.detail}</small>
-            </div>
+        {selection.failure && (
+          <Banner tone="warning" testId="custom-model-editor-failure">
+            {selection.failure}
+          </Banner>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function ModelPickerDialog(props: {
+  selection: ModelPickerSelection;
+  labels: SettingsLabels;
+  handlers: ZoteroAgentSettingsHandlers;
+}) {
+  const { selection, labels, handlers } = props;
+  const isCustom = selection.allowCustom && selection.mode === "custom";
+  return (
+    <Modal
+      title={selection.title}
+      wide
+      testId="model-picker"
+      footer={
+        <div class="zs-row">
+          <Button
+            labels={labels}
+            disabled={selection.pending}
+            testId="model-picker-close"
+            onClick={() => handlers.cancelDialog()}
+          >
+            {selection.closeLabel}
+          </Button>
+          {isCustom && selection.custom && (
             <Button
               labels={labels}
-              small
-              disabled={model.addDisabled}
-              testId={"picker-add-" + model.key}
-              onClick={() =>
-                handlers.addModelFromPicker(
-                  model.key.split("/")[1] || model.key,
-                )
-              }
+              primary
+              disabled={!selection.custom.canSave || selection.pending}
+              testId="model-picker-custom-save"
+              onClick={() => handlers.saveCustomModelDraft()}
             >
-              {model.addLabel}
+              {selection.custom.saveLabel}
             </Button>
+          )}
+        </div>
+      }
+    >
+      <div class="zs-stack">
+        {selection.allowCustom && (
+          <div class="zs-row zs-spread">
+            <div
+              class="zs-seg-control"
+              role="tablist"
+              aria-label={text(labels, "pickerModeLabel", "Model source")}
+            >
+              <button
+                type="button"
+                role="tab"
+                class={selection.mode === "directory" ? "active" : ""}
+                aria-selected={selection.mode === "directory"}
+                data-testid="model-picker-tab-directory"
+                onClick={() => handlers.setModelPickerMode("directory")}
+              >
+                {text(labels, "pickerTabDirectory", "Directory models")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class={selection.mode === "custom" ? "active" : ""}
+                aria-selected={selection.mode === "custom"}
+                data-testid="model-picker-tab-custom"
+                onClick={() =>
+                  handlers.setModelPickerMode("custom", selection.query.trim())
+                }
+              >
+                {text(labels, "pickerTabCustom", "Custom model")}
+              </button>
+            </div>
+            <small class="muted">{selection.counts}</small>
           </div>
-        ))}
-        {selection.emptyHint && (
-          <small class="muted">{selection.emptyHint}</small>
+        )}
+        {!selection.allowCustom && <p class="muted">{selection.counts}</p>}
+        {isCustom && selection.custom ? (
+          <CustomModelForm
+            form={selection.custom}
+            labels={labels}
+            handlers={handlers}
+            pending={selection.pending}
+          />
+        ) : (
+          <>
+            <Field
+              label={text(labels, "searchModels", "Search models")}
+              value={selection.query}
+              testId="model-picker-query"
+              onInput={(value) => handlers.setModelPickerQuery(value)}
+            />
+            {selection.models.map((model) => (
+              <div class="zs-model-row" key={model.key}>
+                <div>
+                  <strong>{model.name}</strong>
+                  <small class="muted">{model.detail}</small>
+                </div>
+                <Button
+                  labels={labels}
+                  small
+                  disabled={model.addDisabled}
+                  testId={"picker-add-" + model.key}
+                  onClick={() =>
+                    handlers.addModelFromPicker(
+                      model.key.split("/")[1] || model.key,
+                    )
+                  }
+                >
+                  {model.addLabel}
+                </Button>
+              </div>
+            ))}
+            {selection.emptyHint && (
+              <div class="zs-row zs-spread">
+                <small class="muted">{selection.emptyHint}</small>
+                {selection.allowCustom && (
+                  <Button
+                    labels={labels}
+                    small
+                    testId="model-picker-empty-custom"
+                    onClick={() =>
+                      handlers.setModelPickerMode(
+                        "custom",
+                        selection.query.trim(),
+                      )
+                    }
+                  >
+                    {text(
+                      labels,
+                      "customModelAddFromEmpty",
+                      "Add as custom model",
+                    )}
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
         )}
         {selection.pending && (
           <p role="status" class="muted" data-testid="model-picker-pending">
@@ -1217,6 +1501,14 @@ function renderDialog(
     case "model-picker":
       return (
         <ModelPickerDialog
+          selection={dialog.value}
+          labels={labels}
+          handlers={handlers}
+        />
+      );
+    case "custom-model-editor":
+      return (
+        <CustomModelEditorDialog
           selection={dialog.value}
           labels={labels}
           handlers={handlers}
