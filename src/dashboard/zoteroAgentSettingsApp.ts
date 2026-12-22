@@ -57,7 +57,7 @@ import type {
 } from "../shared/piProviderContract";
 import { PI_API_AUTH_VARIANTS } from "../shared/piProviderContract";
 import { isPiFailureCode } from "../shared/piFailureContract";
-import { PI_EXA_ORIGIN } from "../shared/piWebSourceContract";
+import { isPiLocalEndpoint } from "../shared/piOutboundNetworkPolicy";
 import type {
   AccountView,
   CatalogModelRow,
@@ -240,6 +240,8 @@ type SettingsState = {
   catalogQuery: string;
   catalogOffset: number;
   maintenanceFeedback: Record<string, { tone: Tone; text: string }>;
+  fakeIpFailure: string | null;
+  focusFakeIp: boolean;
   windowClosed: boolean;
 };
 
@@ -260,10 +262,6 @@ function fingerprint(value: unknown): string {
   } catch {
     return String(value);
   }
-}
-
-function isLocalEndpoint(value: string): boolean {
-  return /localhost|127\.0\.0\.1|\[::1\]/i.test(value || "");
 }
 
 function isAbsolutePath(value: string): boolean {
@@ -409,6 +407,8 @@ export function createZoteroAgentSettingsController(
     catalogQuery: "",
     catalogOffset: 0,
     maintenanceFeedback: {},
+    fakeIpFailure: null,
+    focusFakeIp: false,
     windowClosed: false,
   };
 
@@ -518,7 +518,7 @@ export function createZoteroAgentSettingsController(
         : undefined,
       enabled: fields.enabled,
       requiresLocalNetwork:
-        draft.kind === "custom" ? isLocalEndpoint(fields.baseUrl) : undefined,
+        draft.kind === "custom" ? isPiLocalEndpoint(fields.baseUrl) : undefined,
       acceptLocalNetwork: fields.localApproved || undefined,
       acceptRepair: fields.acceptRepair || undefined,
     };
@@ -745,7 +745,7 @@ export function createZoteroAgentSettingsController(
           "mcpProblemUrl",
           "Enter a valid http or https address.",
         );
-      if (isLocalEndpoint(input.url || "") && !draft.fields.localApproved)
+      if (isPiLocalEndpoint(input.url || "") && !draft.fields.localApproved)
         return text(
           labels(),
           "mcpProblemLocal",
@@ -1003,7 +1003,10 @@ export function createZoteroAgentSettingsController(
   }
 
   function navigate(page: SettingsPage): void {
-    if (page === state.page) return;
+    if (page === state.page) {
+      render();
+      return;
+    }
     requestLeave({
       kind: "navigate",
       page,
@@ -1068,7 +1071,10 @@ export function createZoteroAgentSettingsController(
     if (draft.kind === "chatgpt") return !!draft.registrationId;
     if (draft.kind === "custom") {
       if (!isValidEndpoint(draft.fields.baseUrl.trim())) return false;
-      if (isLocalEndpoint(draft.fields.baseUrl) && !draft.fields.localApproved)
+      if (
+        isPiLocalEndpoint(draft.fields.baseUrl) &&
+        !draft.fields.localApproved
+      )
         return false;
     }
     const existing = connectionById(draft.id);
@@ -1281,22 +1287,30 @@ export function createZoteroAgentSettingsController(
 
   function sourceFailureText(code: string | undefined): string {
     const message =
-      code === "pi_network_local_approval_required"
+      code === "pi_network_fake_ip_approval_required"
         ? text(
             labels(),
-            "searchLocalApprovalRequired",
-            "This service resolves to a local address. Check your proxy or allow local access in its settings.",
+            "searchFakeIpRequired",
+            "If you use a trusted Fake-IP proxy, enable Fake-IP proxy compatibility in Built-in Agent settings.",
           )
-        : text(
-            labels(),
-            "searchTestFailed",
-            "Source test failed. Check the configuration and try again.",
-          );
+        : code === "pi_network_local_approval_required"
+          ? text(
+              labels(),
+              "searchLocalApprovalRequired",
+              "This service resolves to a local address. Check your proxy or allow local access in its settings.",
+            )
+          : text(
+              labels(),
+              "searchTestFailed",
+              "Source test failed. Check the configuration and try again.",
+            );
     return code ? `${message} (${code})` : message;
   }
 
   function modelTestFailureText(code: string | undefined): string {
     const message = failureText(code);
+    if (code === "pi_network_fake_ip_approval_required")
+      return sourceFailureText(code);
     return code && isPiFailureCode(code) ? `${message} (${code})` : message;
   }
 
@@ -1352,6 +1366,12 @@ export function createZoteroAgentSettingsController(
     if (!payload.ok) {
       // A failed action keeps its object, its draft and any submitted secret,
       // so the user can fix the cause and retry without retyping.
+      if (payload.action === "pi-set-fake-ip-compatibility") {
+        state.fakeIpFailure = failureText(payload.code);
+        setStatus(failureText(payload.code), "warning");
+        render();
+        return;
+      }
       state.failures[payload.objectId] = failureText(payload.code);
       if (payload.action === "pi-test-connection") {
         const record = state.modelTests[payload.objectId];
@@ -1608,6 +1628,11 @@ export function createZoteroAgentSettingsController(
       );
       return;
     }
+    if (payload.action === "pi-set-fake-ip-compatibility") {
+      state.fakeIpFailure = null;
+      setStatus(text(labels(), "statusSaved", "Saved"), "success");
+      return;
+    }
     if (payload.action === "close-window") {
       state.windowClosed = true;
       setStatus(text(labels(), "windowClosing", "Closing..."));
@@ -1840,6 +1865,8 @@ export function createZoteroAgentSettingsController(
                   "The request did not complete; the pause stays.",
                 )
         : null,
+      fakeIpRequired:
+        test?.failureCode === "pi_network_fake_ip_approval_required",
       canTest: ready || paused,
       testLabel: paused
         ? text(labels(), "testAndResume", "Test and resume")
@@ -2113,6 +2140,15 @@ export function createZoteroAgentSettingsController(
         ?.availability.ready;
     return {
       labels: labels(),
+      fakeIpCompatibility: {
+        enabled: !!state.snapshot?.fakeIpCompatibility,
+        pending: isPending(
+          ZOTERO_AGENT_SETTINGS_SCOPES.window,
+          "pi-set-fake-ip-compatibility",
+        ),
+        failure: state.fakeIpFailure,
+        focused: state.focusFakeIp,
+      },
       hero: {
         title: !connections().length
           ? text(labels(), "heroEmpty", "Get Built-in Agent ready")
@@ -2387,6 +2423,8 @@ export function createZoteroAgentSettingsController(
         testDetail: test?.outcome.code
           ? sourceFailureText(test.outcome.code)
           : null,
+        fakeIpRequired:
+          test?.outcome.code === "pi_network_fake_ip_approval_required",
         canTest: !missingSecret && !isPending(source.id, "pi-mcp-test-source"),
         testPending: isPending(source.id, "pi-mcp-test-source"),
         editLabel: text(labels(), "editSource", "Edit source"),
@@ -2494,6 +2532,8 @@ export function createZoteroAgentSettingsController(
                   "This test may have produced provider charges.",
                 )
               : null,
+          fakeIpRequired:
+            test?.outcome.code === "pi_network_fake_ip_approval_required",
         };
       }),
       failure: null,
@@ -3002,7 +3042,7 @@ export function createZoteroAgentSettingsController(
             }
           : null,
       localApproval:
-        draft.kind === "custom" && isLocalEndpoint(fields.baseUrl)
+        draft.kind === "custom" && isPiLocalEndpoint(fields.baseUrl)
           ? {
               checked: fields.localApproved,
               label: text(
@@ -3144,7 +3184,7 @@ export function createZoteroAgentSettingsController(
       envLabel: text(labels(), "mcpEnv", "Environment variables"),
       addEnvLabel: text(labels(), "addEnv", "Add variable"),
       localApproval:
-        !isStdio && isLocalEndpoint(fields.address)
+        !isStdio && isPiLocalEndpoint(fields.address)
           ? {
               checked: fields.localApproved,
               label: text(
@@ -3423,8 +3463,9 @@ export function createZoteroAgentSettingsController(
             }
           : null,
       localApproval:
-        source.kind === "exa-mcp" ||
-        (!isNative && isLocalEndpoint(fields.endpoint))
+        !isNative &&
+        source.kind !== "exa-mcp" &&
+        isPiLocalEndpoint(fields.endpoint)
           ? {
               checked: fields.localApproved,
               label: text(
@@ -3432,8 +3473,7 @@ export function createZoteroAgentSettingsController(
                 "allowLocalSearch",
                 "Allow access to this local search service",
               ),
-              address:
-                source.kind === "exa-mcp" ? PI_EXA_ORIGIN : fields.endpoint,
+              address: fields.endpoint,
             }
           : null,
       executable:
@@ -4006,6 +4046,25 @@ export function createZoteroAgentSettingsController(
 
   const handlers: ZoteroAgentSettingsHandlers = {
     navigate,
+    toggleFakeIpCompatibility(enabled) {
+      state.focusFakeIp = false;
+      if (state.snapshot && !!state.snapshot.fakeIpCompatibility === enabled) {
+        state.fakeIpFailure = null;
+        render();
+        return;
+      }
+      state.fakeIpFailure = null;
+      dispatch(
+        "pi-set-fake-ip-compatibility",
+        ZOTERO_AGENT_SETTINGS_SCOPES.window,
+        { enabled },
+      );
+      setStatus(text(labels(), "saving", "Saving..."));
+      render();
+    },
+    consumeFakeIpFocus() {
+      state.focusFakeIp = false;
+    },
     toggleNavCollapsed() {
       state.navCollapsed = !state.navCollapsed;
       render();
@@ -4605,6 +4664,11 @@ export function createZoteroAgentSettingsController(
       state.dialog = { kind: "test", targetId: id, domain: "web" };
       render();
     },
+    goToFakeIpCompatibility() {
+      state.dialog = null;
+      state.focusFakeIp = true;
+      navigate("overview");
+    },
     setCatalogProvider(provider) {
       state.catalogProvider = provider;
       state.catalogOffset = 0;
@@ -4667,7 +4731,22 @@ export function createZoteroAgentSettingsController(
   function handleMessage(event: { source?: unknown; data?: unknown }): void {
     const message = event.data;
     if (isZoteroAgentSettingsSnapshotMessage(message)) {
+      const previous = state.snapshot;
       state.snapshot = message.payload;
+      if (
+        message.payload.fakeIpCompatibility &&
+        !previous?.fakeIpCompatibility
+      ) {
+        state.fakeIpFailure = null;
+        const code = "pi_network_fake_ip_approval_required";
+        for (const [id, record] of Object.entries(state.sourceTests)) {
+          if (record.outcome.code === code) delete state.sourceTests[id];
+        }
+        for (const [id, record] of Object.entries(state.modelTests)) {
+          if (record.failureCode === code) delete state.modelTests[id];
+        }
+        if (state.status?.text === sourceFailureText(code)) state.status = null;
+      }
       // A page that already shows a connection keeps showing it; the first
       // snapshot simply selects the first connection.
       render();

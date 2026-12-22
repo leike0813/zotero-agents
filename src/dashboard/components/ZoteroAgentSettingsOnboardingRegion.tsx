@@ -5,13 +5,21 @@
 // saved and offers the next explicit action.
 
 import { memo } from "preact/compat";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { equalBySignature } from "../../shared/regionEquality";
 import type {
   OverviewSelection,
   SettingsPage,
   ZoteroAgentSettingsHandlers,
 } from "./ZoteroAgentSettingsView";
-import { Badge, Button, Header, text } from "./ZoteroAgentSettingsControls";
+import {
+  Badge,
+  Banner,
+  Button,
+  Header,
+  Switch,
+  text,
+} from "./ZoteroAgentSettingsControls";
 
 export const OverviewRegion = memo(
   function OverviewRegion(props: {
@@ -20,6 +28,12 @@ export const OverviewRegion = memo(
   }) {
     const { selection, handlers } = props;
     const { labels } = selection;
+    const fakeIpRef = useRef<HTMLDivElement | null>(null);
+    useLayoutEffect(() => {
+      if (!selection.fakeIpCompatibility.focused) return;
+      fakeIpRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+      handlers.consumeFakeIpFocus();
+    }, [selection.fakeIpCompatibility.focused]);
     return (
       <div class="zs-content" data-testid="overview-content">
         <Header
@@ -34,6 +48,57 @@ export const OverviewRegion = memo(
           <div class="zs-hero">
             <h2>{selection.hero.title}</h2>
             <p class="muted">{selection.hero.description}</p>
+          </div>
+          <div
+            ref={fakeIpRef}
+            class="zs-card zs-stack"
+            data-testid="fake-ip-compatibility"
+          >
+            <Switch
+              checked={selection.fakeIpCompatibility.enabled}
+              disabled={selection.fakeIpCompatibility.pending}
+              ariaLabel={text(
+                labels,
+                "fakeIpCompatibilityLabel",
+                "Fake-IP proxy compatibility",
+              )}
+              testId="fake-ip-compatibility-toggle"
+              onChange={(checked) =>
+                handlers.toggleFakeIpCompatibility(checked)
+              }
+            >
+              <strong>
+                {text(
+                  labels,
+                  "fakeIpCompatibilityLabel",
+                  "Fake-IP proxy compatibility",
+                )}
+              </strong>
+            </Switch>
+            <small class="muted">
+              {text(
+                labels,
+                "fakeIpCompatibilityHelp",
+                "Enable only if you trust your Fake-IP proxy. Private and local addresses still require separate approval.",
+              )}
+            </small>
+            {selection.fakeIpCompatibility.failure && (
+              <Banner tone="warning" testId="fake-ip-compatibility-failure">
+                {selection.fakeIpCompatibility.failure}{" "}
+                <Button
+                  labels={labels}
+                  small
+                  testId="fake-ip-compatibility-retry"
+                  onClick={() =>
+                    handlers.toggleFakeIpCompatibility(
+                      !selection.fakeIpCompatibility.enabled,
+                    )
+                  }
+                >
+                  {text(labels, "retryAction", "Retry")}
+                </Button>
+              </Banner>
+            )}
           </div>
           <ol
             class="zs-steps"

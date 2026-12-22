@@ -7,6 +7,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   piCredentialEncryptedJson: string;
   piMcpSourceRegistryJson: string;
   piWebSourcesJson: string;
+  piFakeIpCompatibility: boolean;
   workflowSettingsJson: string;
   taskDashboardHistoryJson: string;
   runtimeLogsJson: string;

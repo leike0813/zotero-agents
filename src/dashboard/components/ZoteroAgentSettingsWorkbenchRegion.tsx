@@ -155,6 +155,18 @@ function ModelCard(props: {
           {card.testDetail}
         </p>
       )}
+      {card.fakeIpRequired && (
+        <div class="zs-row">
+          <Button
+            labels={labels}
+            small
+            testId={"model-fake-ip-" + card.id}
+            onClick={() => handlers.goToFakeIpCompatibility()}
+          >
+            {text(labels, "fakeIpCompatibilityAction", "Open Fake-IP setting")}
+          </Button>
+        </div>
+      )}
     </article>
   );
 }

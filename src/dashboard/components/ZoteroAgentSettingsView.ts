@@ -49,6 +49,12 @@ export type StatusSelection = { text: string; tone: Tone } | null;
 
 export type OverviewSelection = {
   labels: ZoteroAgentSettingsLabels;
+  fakeIpCompatibility: {
+    enabled: boolean;
+    pending: boolean;
+    failure: string | null;
+    focused: boolean;
+  };
   hero: { title: string; description: string };
   steps: {
     id: string;
@@ -113,6 +119,7 @@ export type ModelCardView = {
   }[];
   test: { label: string; tone: Tone } | null;
   testDetail: string | null;
+  fakeIpRequired: boolean;
   canTest: boolean;
   testLabel: string;
   testPending: boolean;
@@ -196,6 +203,7 @@ export type McpSourceCardView = {
   admission: { tone: Tone; text: string };
   test: { label: string; tone: Tone } | null;
   testDetail: string | null;
+  fakeIpRequired: boolean;
   canTest: boolean;
   testPending: boolean;
   editLabel: string;
@@ -229,6 +237,7 @@ export type WebSourceRowView = {
   testPending: boolean;
   test: { label: string; tone: Tone } | null;
   testDetail: string | null;
+  fakeIpRequired: boolean;
 };
 
 export type SearchSelection = {
@@ -710,6 +719,8 @@ export type McpEntryOperation =
 export type ZoteroAgentSettingsHandlers = {
   navigate(page: SettingsPage): void;
   toggleNavCollapsed(): void;
+  toggleFakeIpCompatibility(enabled: boolean): void;
+  consumeFakeIpFocus(): void;
   openConnectionMethods(): void;
   startAddConnection(kind: "chatgpt" | "api-key" | "custom"): void;
   selectConnection(id: string): void;
@@ -768,6 +779,7 @@ export type ZoteroAgentSettingsHandlers = {
   toggleWebSourceEnabled(id: string, enabled: boolean): void;
   moveWebSource(id: string, offset: number): void;
   requestTestWebSource(id: string): void;
+  goToFakeIpCompatibility(): void;
   setCatalogProvider(provider: string): void;
   setCatalogQuery(query: string): void;
   moveCatalogPage(delta: number): void;

@@ -10,12 +10,10 @@ import type {
   ZoteroAgentSettingsSnapshot,
   ZoteroAgentSettingsModelsQuery,
 } from "../../../shared/zoteroAgentSettingsWireContract";
-import {
-  PI_EXA_ORIGIN,
-  PI_WEB_SOURCE_BILLABLE,
-} from "../../../shared/piWebSourceContract";
+import { PI_WEB_SOURCE_BILLABLE } from "../../../shared/piWebSourceContract";
+import { getPref, setPref } from "../../../utils/prefs";
 import { getPiProviderConnectionSupport } from "../../piProviderExecution";
-import { classifyPiOutboundUrl } from "../../piOutboundNetworkPolicy";
+import { classifyPiOutboundUrl } from "../../../shared/piOutboundNetworkPolicy";
 import { buildZoteroAgentSettingsLabels } from "./zoteroAgentSettingsLabels";
 
 type Request = {
@@ -198,6 +196,7 @@ export async function createZoteroAgentSettingsOwner(
           ]),
       ),
       mcpCredentials: credentials.listPiCredentials("mcp-source"),
+      fakeIpCompatibility: getPref("piFakeIpCompatibility") === true,
       webSources: web
         .getPiBrokeredWebTools()
         .listSources()
@@ -261,6 +260,12 @@ export async function createZoteroAgentSettingsOwner(
   ): Promise<Record<string, unknown>> {
     if (closed || signal.aborted) return { ok: false, code: "canceled" };
     const { action, payload, requestId } = request;
+    if (action === "pi-set-fake-ip-compatibility") {
+      if (request.objectId !== "window" || typeof payload.enabled !== "boolean")
+        return { ok: false, code: "invalid_request" };
+      setPref("piFakeIpCompatibility", payload.enabled);
+      return { ok: true };
+    }
     if (action === "pi-upsert-configuration") {
       const raw =
         payload.connection as import("../../../shared/zoteroAgentSettingsWireContract").ZoteroAgentSettingsConnectionInput;
@@ -739,13 +744,11 @@ export async function createZoteroAgentSettingsOwner(
         args: source.args,
         codeExecutionApproved: source.codeExecutionApproved === true,
         localNetworkApprovedOrigin:
-          source.localNetworkApproved !== true
-            ? undefined
-            : source.kind === "exa-mcp"
-              ? PI_EXA_ORIGIN
-              : source.endpoint
-                ? classifyPiOutboundUrl(source.endpoint).origin
-                : undefined,
+          source.localNetworkApproved === true &&
+          source.kind === "searxng" &&
+          source.endpoint
+            ? classifyPiOutboundUrl(source.endpoint).origin
+            : undefined,
       }));
       const submission = payload.secret as
         | { sourceId: string; secret: string }

@@ -2,7 +2,7 @@ import { getPref, setPref } from "../utils/prefs";
 import {
   PiOutboundNetworkError,
   classifyPiOutboundUrl,
-} from "./piOutboundNetworkPolicy";
+} from "../shared/piOutboundNetworkPolicy";
 import { commitPiCredentialChanges } from "./piCredentialStore";
 import { getPiCredentialRevision } from "./piCredentialStore";
 import type {

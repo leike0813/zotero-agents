@@ -429,6 +429,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # Pi Brokered Web 硬约束
 
+- Fake-IP 兼容默认关闭，所有内置 Web 和 HTTP MCP 请求共用同一开关。仅公网 HTTPS 域名解析到 `198.18.0.0/15` 且合成对端匹配本次 DNS 证据时适用，不能代替真实内网授权。
+
 - `piOutboundNetworkPolicy.ts` 是 Web/MCP 出站地址分类的事实源；每次 DNS 的全部 A/AAAA、元数据、Local Network origin 和每次重定向都必须校验，实际 peer 证据缺失时失败关闭。匿名 fetch 不携带凭据、Cookie 或 Referer。
 - `piBrokeredWebTools.ts` 只提供固定的 `web_search` / `web_fetch`；来源顺序、模型配置与凭据 revision 按 turn 冻结。每个来源只发送一次搜索；取消、策略/合同失败或未知效果停止 fallback，逐来源 started/terminal 事实由 canonical transcript 持久化。
 - 原生 grounded search 使用官方 OpenAI 的 API-key / ChatGPT 配置与 Anthropic API-key 配置；ChatGPT 复用共享 SIWC stream 解析与有界官方 OpenAI 网络操作，Anthropic 固定官方 Messages API 和基础服务器搜索。每个来源只派发一次；没有实际 completed 搜索及引用证据不得报告成功，不得从答案猜测引用。

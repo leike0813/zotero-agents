@@ -32,6 +32,7 @@ function baseSnapshot(): ZoteroAgentSettingsSnapshot {
     mcpSources: [],
     mcpCredentials: [],
     mcpTestIdentity: {},
+    fakeIpCompatibility: false,
     webSources: [],
     webCredentials: [],
     catalog: {
@@ -340,6 +341,157 @@ describe("zotero agent settings page (src/dashboard)", function () {
       page.actions.filter((entry) => entry.action === "pi-set-defaults").length,
       0,
       "onboarding assigns no default purpose",
+    );
+  });
+
+  it("toggles global Fake-IP compatibility on the overview and keeps a failed change recoverable", function () {
+    const page = createPage(baseSnapshot());
+    const toggle = byTestId(
+      page.root,
+      "fake-ip-compatibility-toggle",
+    ) as HTMLInputElement;
+    assert.ok(toggle, "the overview exposes one global Fake-IP switch");
+    assert.equal(toggle.checked, false, "the switch defaults to off");
+
+    toggle.click();
+    const request = page.actions.find(
+      (entry) => entry.action === "pi-set-fake-ip-compatibility",
+    );
+    assert.ok(request, "changing the switch sends the global action");
+    assert.equal(request!.objectId, "window");
+    assert.deepEqual(request!.payload, { enabled: true });
+
+    page.settle(request!, false, "persistence_failed");
+    assert.ok(byTestId(page.root, "fake-ip-compatibility-failure"));
+    assert.equal(
+      (byTestId(page.root, "fake-ip-compatibility-toggle") as HTMLInputElement)
+        .checked,
+      false,
+      "a failed change returns the visible switch to the saved value",
+    );
+
+    click(page.root, "fake-ip-compatibility-retry");
+    const retry = page.actions
+      .filter((entry) => entry.action === "pi-set-fake-ip-compatibility")
+      .at(-1)!;
+    assert.deepEqual(retry.payload, { enabled: true });
+    page.settle(retry);
+    assert.isNull(byTestId(page.root, "fake-ip-compatibility-failure"));
+    const updated = baseSnapshot();
+    updated.fakeIpCompatibility = true;
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: updated },
+    });
+    assert.equal(
+      (byTestId(page.root, "fake-ip-compatibility-toggle") as HTMLInputElement)
+        .checked,
+      true,
+    );
+    assert.isNull(byTestId(page.root, "fake-ip-compatibility-failure"));
+  });
+
+  it("points Fake-IP approval failures at the global switch, not real private-network approvals", function () {
+    const snapshot = baseSnapshot();
+    snapshot.mcpSources = [
+      {
+        id: "mcp-1",
+        label: "Research tools",
+        transport: "http",
+        url: "https://tools.example.test/mcp",
+        enabled: true,
+        authentication: { kind: "none" },
+        bindings: [],
+      },
+    ];
+    snapshot.webSources = [
+      {
+        id: "exa",
+        kind: "exa-mcp",
+        label: "Exa",
+        enabled: true,
+        billable: false,
+        configured: true,
+      },
+    ];
+    const page = createPage(snapshot);
+    const handlers = page.controller.handlers;
+
+    handlers.navigate("search");
+    handlers.requestTestWebSource("exa");
+    handlers.runModelTest(false);
+    const webTest = page.actions
+      .filter((entry) => entry.action === "pi-web-test-source")
+      .at(-1)!;
+    page.settle(webTest, false, "pi_network_fake_ip_approval_required");
+    assert.include(
+      page.root.textContent,
+      "pi_network_fake_ip_approval_required",
+    );
+    const searchJump = byTestId(page.root, "search-fake-ip-exa");
+    assert.ok(searchJump, "the search test offers the settings jump");
+    const enabled = { ...snapshot, fakeIpCompatibility: true };
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: enabled },
+    });
+    handlers.navigate("search");
+    assert.isNull(
+      byTestId(page.root, "search-fake-ip-exa"),
+      "an enabled snapshot clears the stale Fake-IP guidance",
+    );
+    handlers.navigate("overview");
+    handlers.toggleFakeIpCompatibility(false);
+    const disable = page.actions
+      .filter((entry) => entry.action === "pi-set-fake-ip-compatibility")
+      .at(-1)!;
+    page.settle(disable, false, "persistence_failed");
+    click(page.root, "fake-ip-compatibility-retry");
+    const retry = page.actions.at(-1)!;
+    assert.deepEqual(retry.payload, { enabled: false });
+    page.settle(retry);
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: snapshot },
+    });
+    handlers.navigate("search");
+    handlers.requestTestWebSource("exa");
+    handlers.runModelTest(false);
+    const retest = page.actions
+      .filter((entry) => entry.action === "pi-web-test-source")
+      .at(-1)!;
+    page.settle(retest, false, "pi_network_fake_ip_approval_required");
+    assert.ok(byTestId(page.root, "search-fake-ip-exa"));
+    click(page.root, "search-fake-ip-exa");
+    assert.ok(byTestId(page.root, "settings-page-overview"));
+    assert.equal(
+      document.activeElement,
+      byTestId(page.root, "fake-ip-compatibility-toggle"),
+      "the jump focuses the global switch",
+    );
+
+    handlers.navigate("mcp");
+    handlers.requestTestMcpSource("mcp-1");
+    handlers.runModelTest(false);
+    const mcpTest = page.actions
+      .filter((entry) => entry.action === "pi-mcp-test-source")
+      .at(-1)!;
+    page.settle(mcpTest, false, "pi_network_fake_ip_approval_required");
+    assert.ok(byTestId(page.root, "mcp-fake-ip-mcp-1"));
+
+    handlers.requestTestMcpSource("mcp-1");
+    handlers.runModelTest(false);
+    const privateTest = page.actions
+      .filter((entry) => entry.action === "pi-mcp-test-source")
+      .at(-1)!;
+    page.settle(privateTest, false, "pi_network_local_approval_required");
+    assert.include(page.root.textContent, "pi_network_local_approval_required");
+    assert.isNull(
+      byTestId(page.root, "mcp-fake-ip-mcp-1"),
+      "a real private-network failure does not offer Fake-IP compatibility",
+    );
+
+    handlers.editWebSource("exa");
+    assert.isNull(
+      byTestId(page.root, "web-editor-local"),
+      "Exa does not expose a per-source local-network switch",
     );
   });
 
@@ -1295,10 +1447,7 @@ describe("zotero agent settings page (src/dashboard)", function () {
     assert.notProperty(save.payload, "secret");
     page.settle(save);
     handlers.editWebSource("exa");
-    assert.include(
-      byTestId(page.root, "web-editor-local")!.textContent,
-      "mcp.exa.ai",
-    );
+    assert.isNull(byTestId(page.root, "web-editor-local"));
   });
 
   it("reorders search sources by saving the whole saved order", function () {

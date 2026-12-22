@@ -11,7 +11,7 @@ import {
 } from "../../src/modules/piCredentialStore";
 import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
 import { piWebSourceTestEvidenceApplies } from "../../src/shared/piWebSourceContract";
-import { PiOutboundNetworkError } from "../../src/modules/piOutboundNetworkPolicy";
+import { PiOutboundNetworkError } from "../../src/shared/piOutboundNetworkPolicy";
 import { JSDOM } from "jsdom";
 import { freezePiToolGatewayTurn } from "../../src/modules/piToolGateway";
 import {
@@ -183,37 +183,29 @@ describe("Pi Brokered Web Tools", function () {
     setPref("piWebSourcesJson", prior as string);
   });
 
-  it("requires explicit origin-bound approval when Exa resolves locally", async function () {
+  it("discards the previous Exa grant without losing other sources", async function () {
     const seen: (string | undefined)[] = [];
     const service = createPiBrokeredWebTools({
-      inspect: async () => ({
-        origin: "https://mcp.exa.ai",
-        location: "private",
-      }),
       openMcp: async (source) => {
         seen.push(source.localNetworkApproval);
-        throw new PiOutboundNetworkError("pi_network_local_approval_required");
+        throw new PiOutboundNetworkError(
+          "pi_network_fake_ip_approval_required",
+        );
       },
     });
-    const denied = await service.testSource("exa", "denied");
-    assert.equal(denied.code, "pi_network_local_approval_required");
     const sources = service.listSources();
     const exa = sources.find((source) => source.id === "exa")!;
     exa.localNetworkApprovedOrigin = "https://other.example";
     assert.throws(() => service.saveSources(sources));
     exa.localNetworkApprovedOrigin = "https://mcp.exa.ai";
-    service.saveSources(sources);
-    await service.testSource("exa", "approved");
-    assert.deepEqual(seen, [undefined, "https://mcp.exa.ai"]);
-    const [search] = service.definitions(
-      await service.freezeForTurn(),
-      async () => {},
-    );
-    const classification = await search.classify({ query: "test" });
-    assert.include(classification.effects, "local-network");
-    assert.include(
-      classification.authorizationKeys,
-      "network:https://mcp.exa.ai",
+    setPref("piWebSourcesJson", JSON.stringify(sources));
+    const denied = await service.testSource("exa", "denied");
+    assert.equal(denied.code, "pi_network_fake_ip_approval_required");
+    assert.deepEqual(seen, [undefined]);
+    assert.lengthOf(service.listSources(), sources.length);
+    assert.isUndefined(
+      service.listSources().find((s) => s.id === "exa")
+        ?.localNetworkApprovedOrigin,
     );
   });
 

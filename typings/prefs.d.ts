@@ -13,6 +13,7 @@ declare namespace _ZoteroTypes {
       "piCredentialEncryptedJson": string;
       "piMcpSourceRegistryJson": string;
       "piWebSourcesJson": string;
+      "piFakeIpCompatibility": boolean;
       "workflowSettingsJson": string;
       "skillRunnerModelCacheJson": string;
       "skillRunnerDeferredTasksJson": string;
