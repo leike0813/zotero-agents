@@ -183,6 +183,40 @@ describe("Pi Brokered Web Tools", function () {
     setPref("piWebSourcesJson", prior as string);
   });
 
+  it("requires explicit origin-bound approval when Exa resolves locally", async function () {
+    const seen: (string | undefined)[] = [];
+    const service = createPiBrokeredWebTools({
+      inspect: async () => ({
+        origin: "https://mcp.exa.ai",
+        location: "private",
+      }),
+      openMcp: async (source) => {
+        seen.push(source.localNetworkApproval);
+        throw new PiOutboundNetworkError("pi_network_local_approval_required");
+      },
+    });
+    const denied = await service.testSource("exa", "denied");
+    assert.equal(denied.code, "pi_network_local_approval_required");
+    const sources = service.listSources();
+    const exa = sources.find((source) => source.id === "exa")!;
+    exa.localNetworkApprovedOrigin = "https://other.example";
+    assert.throws(() => service.saveSources(sources));
+    exa.localNetworkApprovedOrigin = "https://mcp.exa.ai";
+    service.saveSources(sources);
+    await service.testSource("exa", "approved");
+    assert.deepEqual(seen, [undefined, "https://mcp.exa.ai"]);
+    const [search] = service.definitions(
+      await service.freezeForTurn(),
+      async () => {},
+    );
+    const classification = await search.classify({ query: "test" });
+    assert.include(classification.effects, "local-network");
+    assert.include(
+      classification.authorizationKeys,
+      "network:https://mcp.exa.ai",
+    );
+  });
+
   it("loads offline with only Exa enabled and preserves frozen explicit ordering", async function () {
     let requests = 0;
     const service = createPiBrokeredWebTools({

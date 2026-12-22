@@ -1054,6 +1054,7 @@ zotero-agent-settings-search-test-completed = Проверка поиска эт
 zotero-agent-settings-search-test-available = Подключение в порядке · доступно инструментов: { $count }
 zotero-agent-settings-search-test-incomplete = Ответ не был получен полностью, поэтому доступность не подтверждена
 zotero-agent-settings-search-test-failed = Проверка не удалась; проверьте конфигурацию и повторите попытку
+zotero-agent-settings-search-local-approval-required = Служба разрешается в локальный адрес. Проверьте прокси или разрешите локальный доступ в настройках источника.
 zotero-agent-settings-search-test-untested = Ещё не проверялось
 zotero-agent-settings-search-connection = Подключение поиска
 zotero-agent-settings-search-connection-help = Выберите сохранённое подключение к модели

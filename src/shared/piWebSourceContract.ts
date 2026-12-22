@@ -2,6 +2,8 @@
 // Web domain owner. This file holds only DTOs, the canonical curated source
 // catalog, and the service seam; it performs no network or preference access.
 
+export const PI_EXA_ORIGIN = "https://mcp.exa.ai";
+
 export type PiWebSourceKind =
   | "exa-mcp"
   | "tavily-mcp"

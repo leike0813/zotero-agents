@@ -1,3 +1,4 @@
+import { getAssistantReplySubmission } from "./assistant/workspace/assistantWorkspaceReplySubmission";
 import {
   getPiConversationCoordinator,
   type PiConversationChange,
@@ -212,6 +213,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
         readers: {
           "owner-control": () =>
             createWorkspaceOwnerControl({
+              replySubmission: getAssistantReplySubmission(owner),
               status: model.status,
               busy,
               hint: {

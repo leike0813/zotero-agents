@@ -1,3 +1,4 @@
+import { appendRuntimeLog } from "../../runtimeLogManager";
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
 import { resolveAcpWorkspaceElicitation } from "../../acp/acpWorkspaceElicitation";
 import {
@@ -6,6 +7,7 @@ import {
   failAssistantReplySubmission,
   finishAssistantReplySubmission,
   getAssistantReplySubmission,
+  linkAssistantReplySubmissionTranscript,
 } from "./assistantWorkspaceReplySubmission";
 import { setAcpModelFavorite } from "../../acp/acpModelFavorites";
 import {
@@ -975,6 +977,7 @@ export function buildPiLocalNetworkAuthorizer(host: {
 async function handlePiConversationAction(
   ctx: AssistantWorkspaceHostActionContext,
   action: string,
+  actionId: string,
 ) {
   const { host, owner, payload } = ctx;
   const coordinator = shellHost.piConversationCoordinator();
@@ -1012,17 +1015,26 @@ async function handlePiConversationAction(
       const code = piConversationFailureCode(error, failureCode);
       // Only the stable project-owned code crosses the log/UI boundary; the
       // raw error message never does.
-      shellHost.logAssistantWorkspaceDebug(
-        host,
-        "pi-conversation-action-failed",
-        "Pi Conversation action failed.",
-        { tab: "pi-conversations", action, code },
-      );
+      appendRuntimeLog({
+        level: "error",
+        scope: "system",
+        component: "pi-conversation",
+        operation: action,
+        stage: "failed",
+        conversationId,
+        requestId: actionId,
+        message: "Pi conversation action failed.",
+        details: { code },
+      });
       setComposerError(code);
       refreshComposer();
       return code;
     }
   };
+  if (action === "request-owner-details") {
+    await runLocal(() => requestOwnerDetailsForSource("pi-conversations", ctx));
+    return;
+  }
   if (action === "export-diagnostics") {
     if (conversationId) {
       await runLocal(() =>
@@ -1043,21 +1055,10 @@ async function handlePiConversationAction(
   }
   if (action === "new-conversation") {
     let status = "unavailable";
-    try {
+    const errorCode = await runLocal(async () => {
       status = (await coordinator.create()).status;
-    } catch (error) {
-      shellHost.logAssistantWorkspaceDebug(
-        host,
-        "pi-conversation-create-failed",
-        "Pi Conversation creation failed.",
-        {
-          tab: "pi-conversations",
-          code: piConversationFailureCode(error),
-        },
-      );
-      return;
-    }
-    if (status === "created") return;
+    });
+    if (errorCode || status === "created") return;
     const message = shellHost.localizeString(
       "assistant-workspace-pi-new-unavailable" as never,
       "No usable built-in agent configuration is available yet. Configure one now?",
@@ -1112,18 +1113,22 @@ async function handlePiConversationAction(
         failAssistantReplySubmission(owner, "conversation_unavailable");
       return;
     }
+    let admitted = false;
     const errorCode = await runLocal(() =>
       coordinator.send(
         conversationId,
         message,
         authorizeLocalNetwork,
         buildPiNavigationTarget(host, conversationId),
+        (itemId) => {
+          admitted = true;
+          if (owner)
+            linkAssistantReplySubmissionTranscript(owner, itemId, actionId);
+        },
       ),
     );
-    if (owner) {
-      if (errorCode) failAssistantReplySubmission(owner, errorCode);
-      else acceptAssistantReplySubmission(owner);
-    }
+    if (owner && errorCode && !admitted)
+      failAssistantReplySubmission(owner, errorCode);
     return;
   }
   if (action === "cancel") {
@@ -2128,7 +2133,7 @@ export async function handleChildAction(
       return;
     }
     if (tab === "pi-conversations") {
-      await handlePiConversationAction(ctx, action);
+      await handlePiConversationAction(ctx, action, actionId);
       return;
     }
     if (tab === "pi-skill-runs") {

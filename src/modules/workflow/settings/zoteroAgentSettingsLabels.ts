@@ -407,6 +407,7 @@ export const ZOTERO_AGENT_SETTINGS_LABEL_KEYS = [
   "zotero-agent-settings-search-test-available",
   "zotero-agent-settings-search-test-incomplete",
   "zotero-agent-settings-search-test-failed",
+  "zotero-agent-settings-search-local-approval-required",
   "zotero-agent-settings-search-test-untested",
   "zotero-agent-settings-search-connection",
   "zotero-agent-settings-search-connection-help",
@@ -742,6 +743,9 @@ export const ZOTERO_AGENT_SETTINGS_PAGE_LABEL_ALIASES = {
   webModel: "zotero-agent-settings-search-model",
   webPickModel: "zotero-agent-settings-search-model-select",
   allowLocalSearch: "zotero-agent-settings-search-allow-local",
+  searchLocalApprovalRequired:
+    "zotero-agent-settings-search-local-approval-required",
+  searchTestFailed: "zotero-agent-settings-search-test-failed",
   webExecutable: "zotero-agent-settings-search-executable",
   webArgs: "zotero-agent-settings-search-args",
   replaceSearchKey: "zotero-agent-settings-search-key-replace",

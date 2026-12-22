@@ -1056,6 +1056,7 @@ zotero-agent-settings-search-test-completed = 此来源搜索测试完成
 zotero-agent-settings-search-test-available = 连接正常 · { $count } 个工具可用
 zotero-agent-settings-search-test-incomplete = 响应未完成，尚不能确认可用
 zotero-agent-settings-search-test-failed = 测试失败，可检查配置后重试
+zotero-agent-settings-search-local-approval-required = 此服务解析到本地地址。请检查代理设置，或在该来源的配置中允许本地访问。
 zotero-agent-settings-search-test-untested = 尚未测试
 zotero-agent-settings-search-connection = 搜索使用的连接
 zotero-agent-settings-search-connection-help = 选择已保存的模型连接

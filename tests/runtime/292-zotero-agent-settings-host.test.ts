@@ -1,3 +1,4 @@
+import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import { createZoteroAgentSettingsSession } from "../../src/modules/workflow/settings/zoteroAgentSettings";
 import { createZoteroAgentSettingsOwner } from "../../src/modules/workflow/settings/zoteroAgentSettingsPiAccess";
@@ -415,6 +416,12 @@ describe("Zotero Agent settings host admission and lifetime", function () {
     });
     assert.equal(messages[0].payload.code, "settings_action_failed");
     assert.notInclude(JSON.stringify(messages), "private submitted key");
+    const logs = listRuntimeLogs({
+      component: "pi-settings",
+      requestId: "save-1",
+    });
+    assert.lengthOf(logs, 1);
+    assert.notInclude(JSON.stringify(logs), "private submitted key");
     session.dispose();
   });
 

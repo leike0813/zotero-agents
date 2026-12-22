@@ -21,6 +21,7 @@ import {
   flushOwner as flushPiRuntimeAuditOwner,
   record as recordPiRuntimeAudit,
 } from "./piRuntimeAudit";
+import { appendRuntimeLog } from "./runtimeLogManager";
 import { loadPiModelCatalog } from "./piModelCatalog";
 import { listPiCredentials } from "./piCredentialStore";
 import {
@@ -1700,6 +1701,18 @@ export function createPiConversationCoordinator(options: Options = {}) {
               : "idle";
       if (result.status === "failed") {
         current.failure ||= result.failure.code;
+        appendRuntimeLog({
+          level: "error",
+          scope: "system",
+          component: "pi-conversation",
+          operation: "turn",
+          stage: "failed",
+          conversationId,
+          turnId,
+          failureId,
+          message: "Pi conversation turn failed.",
+          details: { code: current.failure },
+        });
         if (
           [
             "recovery_required",
@@ -1780,6 +1793,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
     text: string,
     authorizeLocalNetwork?: LocalNetworkAuthorizer,
     navigationTarget?: WorkflowCallControl["target"],
+    onAdmitted?: (itemId: string) => void,
   ) {
     const current = idle(conversationId);
     // Bind this interaction once; a validator can only retain its original window.
@@ -1928,6 +1942,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         options.root,
       );
       checkPreflight();
+      const userItemId = id("user");
       const admission = await admitPiConversationTurn(
         ref(conversationId),
         {
@@ -1938,7 +1953,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
           },
           entries: [
             {
-              entryId: id("user"),
+              entryId: userItemId,
               kind: "message",
               payload: json({ role: "user", text, resources: accepted }),
             },
@@ -1958,6 +1973,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       admittedTurnId = turnId;
       current.sendAdmissionRevision += 1;
       drafts.delete(conversationId);
+      onAdmitted?.(userItemId);
       emit(conversationId, ["resources"]);
       for (const entry of admission.entries) {
         const item = messageItem(entry);

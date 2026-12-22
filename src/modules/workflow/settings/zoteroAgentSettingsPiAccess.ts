@@ -10,7 +10,10 @@ import type {
   ZoteroAgentSettingsSnapshot,
   ZoteroAgentSettingsModelsQuery,
 } from "../../../shared/zoteroAgentSettingsWireContract";
-import { PI_WEB_SOURCE_BILLABLE } from "../../../shared/piWebSourceContract";
+import {
+  PI_EXA_ORIGIN,
+  PI_WEB_SOURCE_BILLABLE,
+} from "../../../shared/piWebSourceContract";
 import { getPiProviderConnectionSupport } from "../../piProviderExecution";
 import { classifyPiOutboundUrl } from "../../piOutboundNetworkPolicy";
 import { buildZoteroAgentSettingsLabels } from "./zoteroAgentSettingsLabels";
@@ -736,9 +739,13 @@ export async function createZoteroAgentSettingsOwner(
         args: source.args,
         codeExecutionApproved: source.codeExecutionApproved === true,
         localNetworkApprovedOrigin:
-          source.localNetworkApproved && source.endpoint
-            ? classifyPiOutboundUrl(source.endpoint).origin
-            : undefined,
+          source.localNetworkApproved !== true
+            ? undefined
+            : source.kind === "exa-mcp"
+              ? PI_EXA_ORIGIN
+              : source.endpoint
+                ? classifyPiOutboundUrl(source.endpoint).origin
+                : undefined,
       }));
       const submission = payload.secret as
         | { sourceId: string; secret: string }

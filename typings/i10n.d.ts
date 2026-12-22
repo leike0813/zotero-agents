@@ -3040,6 +3040,7 @@ export type FluentMessageId =
   | 'zotero-agent-settings-search-key-replace'
   | 'zotero-agent-settings-search-key-saved'
   | 'zotero-agent-settings-search-key-scope'
+  | 'zotero-agent-settings-search-local-approval-required'
   | 'zotero-agent-settings-search-model'
   | 'zotero-agent-settings-search-model-help'
   | 'zotero-agent-settings-search-model-select'
