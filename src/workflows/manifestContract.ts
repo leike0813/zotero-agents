@@ -44,11 +44,12 @@ export function compatibleBackendTypesForManifest(
   }
   if (providerType === ACP_BACKEND_TYPE) {
     return requestKind === "skillrunner.sequence.v1"
-      ? [ACP_BACKEND_TYPE, "skillrunner"]
+      ? [ACP_BACKEND_TYPE, "skillrunner", BUILTIN_PI_BACKEND_TYPE]
       : [ACP_BACKEND_TYPE];
   }
   if (providerType === "skillrunner") {
-    return requestKind === "skillrunner.job.v1"
+    return requestKind === "skillrunner.job.v1" ||
+      requestKind === "skillrunner.sequence.v1"
       ? ["skillrunner", ACP_BACKEND_TYPE, BUILTIN_PI_BACKEND_TYPE]
       : ["skillrunner", ACP_BACKEND_TYPE];
   }

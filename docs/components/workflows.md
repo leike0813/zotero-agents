@@ -514,6 +514,11 @@ describe`、`workflow validate-input`、`workflow profile describe` 与
 
 ### skillrunner.sequence.v1 关键约束
 
+文献分析、深度阅读以及创建和更新主题综合均可在工作流设置中选择内建 Agent。
+Pi 使用 Agent 设置中的 Skill Run 默认模型，未设置时继承通用默认。各步独立提交结果，
+`reuse-workflow` 沿用同一次执行的工作区。等待回答或权限审批时，在 Assistant Workspace
+继续当前步骤。已完成的步骤保留产物和写回回执。
+
 - `request.sequence.steps[]` 至少包含 1 个 step
 - 每个 step 必须声明 `id`、`skill_id`、`mode`
 - 每个 step 的 `skill_id` 必须存在于有效 plugin skill registry，且对应 skill

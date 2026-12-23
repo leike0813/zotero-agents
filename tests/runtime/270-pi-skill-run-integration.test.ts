@@ -3,6 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { assert } from "chai";
 import { createPiSkillRunCoordinator } from "../../src/modules/piSkillRun";
+import { runWorkflowExecutionSeam } from "../../src/modules/workflowExecution/runSeam";
+import { runWorkflowApplySeam } from "../../src/modules/workflowExecution/applySeam";
+import { createLocalizedMessageFormatter } from "../../src/modules/workflowExecution/messageFormatter";
 import {
   inspectPiOwner,
   appendPiOwnerFact,
@@ -76,7 +79,12 @@ describe("Pi Skill Run integration", function () {
     },
     orchestrationContext: { workflowId: "test-workflow", jobId: "test-job" },
   });
-  async function prepare(args: ProviderExecuteArgs & { requestId: string }) {
+  async function prepare(
+    args: ProviderExecuteArgs & {
+      requestId: string;
+      workspace?: Awaited<ReturnType<typeof createAcpSkillRunnerWorkspace>>;
+    },
+  ) {
     const skillDir = path.join(root, "skill");
     await fs.mkdir(skillDir, { recursive: true });
     await fs.writeFile(
@@ -89,12 +97,14 @@ describe("Pi Skill Run integration", function () {
       path.join(skillDir, "assets", "output.schema.json"),
       JSON.stringify({ type: "object", additionalProperties: true }),
     );
-    const workspace = await createAcpSkillRunnerWorkspace({
-      requestId: args.requestId,
-      backendId: "builtin-pi",
-      skillId: "test",
-      rootDir: root,
-    });
+    const workspace =
+      args.workspace ??
+      (await createAcpSkillRunnerWorkspace({
+        requestId: args.requestId,
+        backendId: "builtin-pi",
+        skillId: "test",
+        rootDir: root,
+      }));
     return prepareSkillRun({
       request: args.request as { skill_id: string },
       workspace,
@@ -116,6 +126,156 @@ describe("Pi Skill Run integration", function () {
         diagnostics: [],
       },
       runnerJson: {},
+    });
+  }
+
+  for (const outerApply of [false, true]) {
+    it(`runs a Pi sequence with shared files and ${outerApply ? "outer apply after interaction" : "one apply per step"}`, async function () {
+      this.timeout(20000);
+      const workspaces: string[] = [];
+      let ask = outerApply;
+      const coordinator = createPiSkillRunCoordinator({
+        root,
+        prepare: async (args) => {
+          const prepared = await prepare(args);
+          workspaces.push(prepared.workspace.workspaceDir);
+          return prepared;
+        },
+        resolveModel: async () => model,
+        definitions: async () => [],
+        execution: () =>
+          createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: [
+                  ask
+                    ? {
+                        callId: "ask",
+                        name: "ask_user",
+                        arguments: {
+                          questions: [{ kind: "text", prompt: "Your answer?" }],
+                        },
+                      }
+                    : {
+                        callId: "submit",
+                        name: "submit_skill_result",
+                        arguments: {
+                          protocolVersion: 1,
+                          result: { answer: 42 },
+                        },
+                      },
+                ],
+              },
+            ],
+          }),
+      });
+      const workflow = {
+        manifest: { id: "test-workflow", provider: "skillrunner" },
+      };
+      const applied: string[] = [];
+      const kind = "skillrunner.sequence.v1";
+      const run = runWorkflowExecutionSeam(
+        {
+          prepared: {
+            workflow: workflow as any,
+            candidateSkipped: 0,
+            skillDisplayById: {},
+            requests: [
+              {
+                kind,
+                final_step_id: "second",
+                targetParentRef: { libraryId: 1, key: "PARENT01" },
+                steps: ["first", "second"].map((id) => ({
+                  id,
+                  skill_id: "deterministic",
+                  mode: outerApply && id === "first" ? "interactive" : "auto",
+                  apply_result: outerApply
+                    ? undefined
+                    : { workflow_id: "test-workflow" },
+                })),
+              },
+            ],
+            executionContext: {
+              requestKind: kind,
+              providerId: "builtin-pi",
+              backend: request().backend,
+            },
+          } as any,
+        },
+        {
+          openAssistantWorkspaceSidebar: async () => undefined,
+          focusSkillRunnerWorkspace: () => undefined,
+          getPiSkillRunCoordinator: () => coordinator,
+          getLoadedWorkflowEntries: () => [workflow as any],
+          executeWithProvider: async (args) => {
+            const result = await coordinator.execute(args);
+            if (result.status === "deferred") {
+              ask = false;
+              const batch = (await coordinator.readModel(result.requestId))
+                .interactionBatch!;
+              void coordinator.submitInteraction(result.requestId, {
+                batchId: batch.batchId,
+                baseRevision: batch.revision,
+                mutationId: "answer",
+                answers: {
+                  [batch.questions[0].questionId]: { kind: "text", text: "ok" },
+                },
+              });
+            }
+            return result;
+          },
+          executeSequenceStepApply: async ({ runResult }) => {
+            applied.push(runResult.requestId);
+            return {};
+          },
+        },
+      );
+      await run.idlePromise;
+      if (outerApply) {
+        assert.lengthOf(workspaces, 2);
+        const summary = await runWorkflowApplySeam(
+          {
+            runState: run,
+            messageFormatter: createLocalizedMessageFormatter(),
+          },
+          {
+            loadPiSkillRunApplyModule: async () => ({
+              claimPiSkillRunApply: coordinator.claimApply,
+              recordPiSkillRunApplyReceipt: coordinator.recordApplyReceipt,
+              acknowledgePiSkillRunTerminal: coordinator.acknowledgeTerminal,
+              readPiSkillRunProviderResult: coordinator.readProviderResult,
+            }),
+            executeApplyResult: async ({ runResult }) => {
+              for (const step of (runResult as any).sequence.steps)
+                applied.push(step.request_id);
+              return {};
+            },
+          },
+        );
+        assert.equal(
+          summary.succeeded,
+          1,
+          JSON.stringify(summary.failureReasons),
+        );
+      }
+      assert.lengthOf(applied, 2);
+      assert.notEqual(applied[0], applied[1]);
+      assert.lengthOf(workspaces, 2);
+      assert.equal(workspaces[0], workspaces[1]);
+      for (const id of applied) {
+        assert.equal(
+          coordinator.readProviderProjection(id)?.applyState,
+          outerApply && id === applied[0] ? "skipped" : "succeeded",
+        );
+        const owner = await inspectPiOwner(
+          { kind: "skill_run", ownerId: id },
+          root,
+        );
+        assert.lengthOf(
+          owner.entries.filter((e) => e.kind === "skill_run_terminal_ack"),
+          1,
+        );
+      }
     });
   }
 

@@ -1,4 +1,9 @@
 import fs from "node:fs/promises";
+import {
+  getSequenceRunState,
+  initializeSequenceRunState,
+  applySequenceRunEvent,
+} from "../../src/modules/workflowExecution/sequenceStateStore";
 import os from "node:os";
 import path from "node:path";
 import { assert } from "chai";
@@ -668,101 +673,163 @@ describe("Pi owner lifecycle integration", function () {
     await coordinator.dispose();
   });
 
-  it("restores a durable Workflow reservation before admitting new Skill Runs", async function () {
-    const queue = new WorkflowSubmissionQueue({
-      now: () => "2026-10-01T00:00:00.000Z",
-      createSubmissionId: () => "test-submission" as never,
-      createQueueId: () => "test-queue-1" as never,
-    });
-    queue.start();
-    // The reservation only exists because a real Workflow unit is admitted
-    // and held while the run executes.
-    let releaseUnit!: () => void;
-    const held = new Promise<void>((resolve) => {
-      releaseUnit = resolve;
-    });
-    queue.enqueueSubmission({
-      backend: { backendType: "builtin-pi", backendId: "builtin-pi" },
-      workflow: { workflowId: "test-workflow", workflowLabel: "Test workflow" },
-      units: [
-        {
-          unit: { unitId: "unit-1" },
-          display: {
-            unitId: "unit-1",
-            order: 0,
-            taskName: "Test task",
-            inputUnitIdentity: "item:1",
-            memberIdentities: ["item:1"],
-            memberCount: 1,
-          },
+  for (const sequence of [false, true]) {
+    it(`restores a durable Workflow reservation for a Pi ${sequence ? "sequence" : "job"} before admitting new Skill Runs`, async function () {
+      const queue = new WorkflowSubmissionQueue({
+        now: () => "2026-10-01T00:00:00.000Z",
+        createSubmissionId: () => "test-submission" as never,
+        createQueueId: () => "test-queue-1" as never,
+      });
+      queue.start();
+      // The reservation only exists because a real Workflow unit is admitted
+      // and held while the run executes.
+      let releaseUnit!: () => void;
+      const held = new Promise<void>((resolve) => {
+        releaseUnit = resolve;
+      });
+      queue.enqueueSubmission({
+        backend: { backendType: "builtin-pi", backendId: "builtin-pi" },
+        workflow: {
+          workflowId: "test-workflow",
+          workflowLabel: "Test workflow",
         },
-      ],
-      maxConcurrency: 1,
-      executeUnit: async () => {
-        await held;
-        return { status: "succeeded" as const };
-      },
-    });
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    const coordinator = createPiSkillRunCoordinator({
-      root,
-      queue,
-      prepare: prepareFor(root),
-      resolveModel: async () => model,
-      definitions: async () => [],
-      execution: () =>
-        createPiTextProviderSource({ steps: [{ text: "done" }] }),
-    });
-    const result = await coordinator.execute(skillRunArgs());
-    const history = await inspectPiOwner(
-      { kind: "skill_run", ownerId: result.requestId },
-      root,
-    );
-    const reservation = history.entries.find(
-      (entry) => entry.kind === "skill_run_reservation",
-    );
-    assert.isDefined(reservation, "admission records its Workflow reservation");
-    const payload = reservation!.payload as {
-      submissionId: string;
-      submissionUnitId: string;
-      ownerId: string;
-    };
-    assert.equal(payload.submissionId, "test-submission");
-    assert.equal(payload.submissionUnitId, "test-queue-1");
-    assert.equal(payload.ownerId, result.requestId);
-    await coordinator.dispose();
-    releaseUnit();
+        units: [
+          {
+            unit: { unitId: "unit-1" },
+            display: {
+              unitId: "unit-1",
+              order: 0,
+              taskName: "Test task",
+              inputUnitIdentity: "item:1",
+              memberIdentities: ["item:1"],
+              memberCount: 1,
+            },
+          },
+        ],
+        maxConcurrency: 1,
+        executeUnit: async () => {
+          await held;
+          return { status: "succeeded" as const };
+        },
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const coordinator = createPiSkillRunCoordinator({
+        root,
+        queue,
+        prepare: prepareFor(root),
+        resolveModel: async () => model,
+        definitions: async () => [],
+        execution: () =>
+          createPiTextProviderSource({ steps: [{ text: "done" }] }),
+      });
+      const args = skillRunArgs();
+      if (sequence) {
+        initializeSequenceRunState({
+          workflowRunId: "test-sequence",
+          workflowId: "test-workflow",
+          jobId: "test-job",
+          backend: args.backend,
+          request: {
+            kind: "skillrunner.sequence.v1",
+            final_step_id: "second",
+            steps: ["first", "second"].map((id) => ({
+              id,
+              skill_id: "deterministic",
+              mode: "auto",
+            })),
+          },
+        });
+        Object.assign(args.orchestrationContext!, {
+          workflowRunId: "test-sequence",
+          sequenceStepId: "first",
+          sequenceStepIndex: 0,
+          skillId: "deterministic",
+          sequenceWorkspaceMode: "new",
+        });
+        const previous = await coordinator.execute(args);
+        await coordinator.claimApply(previous.requestId);
+        await coordinator.recordApplyReceipt(previous.requestId, {
+          status: "skipped",
+        });
+        await coordinator.acknowledgeTerminal(
+          previous.requestId,
+          previous.requestId,
+        );
+        Object.assign(args.orchestrationContext!, {
+          sequenceStepId: "second",
+          sequenceStepIndex: 1,
+          sequenceWorkspaceMode: "reuse",
+        });
+      }
+      const result = await coordinator.execute(args);
+      if (sequence) {
+        applySequenceRunEvent({
+          type: "sequence.step.request_created",
+          sequenceRunId: "test-sequence",
+          stepIndex: 1,
+          requestId: result.requestId,
+        });
+      }
+      const history = await inspectPiOwner(
+        { kind: "skill_run", ownerId: result.requestId },
+        root,
+      );
+      const reservation = history.entries.find(
+        (entry) => entry.kind === "skill_run_reservation",
+      );
+      assert.isDefined(
+        reservation,
+        "admission records its Workflow reservation",
+      );
+      const payload = reservation!.payload as {
+        submissionId: string;
+        submissionUnitId: string;
+        ownerId: string;
+      };
+      assert.equal(payload.submissionId, "test-submission");
+      assert.equal(payload.submissionUnitId, "test-queue-1");
+      const expectedOwner = sequence ? "test-sequence" : result.requestId;
+      assert.equal(payload.ownerId, expectedOwner);
+      await coordinator.dispose();
+      releaseUnit();
 
-    const restored = new WorkflowSubmissionQueue({
-      now: () => "2026-10-01T00:00:00.000Z",
+      const restored = new WorkflowSubmissionQueue({
+        now: () => "2026-10-01T00:00:00.000Z",
+      });
+      restored.start();
+      let dispatched = 0;
+      const afterRestart = createPiSkillRunCoordinator({
+        root,
+        queue: restored,
+        prepare: prepareFor(root),
+        resolveModel: async () => model,
+        definitions: async () => [],
+        execution: () => {
+          dispatched++;
+          return createPiTextProviderSource({ steps: [{ text: "replayed" }] });
+        },
+      });
+      const accounted = await afterRestart.restoreReservations();
+      assert.isTrue(accounted, "durable reservations were restored");
+      assert.equal(
+        restored.getReservation("test-queue-1")?.ownerId,
+        expectedOwner,
+        "the original reservation identity is adopted",
+      );
+      assert.equal(dispatched, 0, "a restored reservation never dispatches");
+      if (sequence) {
+        assert.equal(result.status, "failed");
+        await afterRestart.reconcile();
+        assert.equal(getSequenceRunState("test-sequence")?.status, "failed");
+        assert.isUndefined(restored.getReservation("test-queue-1"));
+      }
+      assert.isFalse(
+        restored.isPiAdmissionBlocked,
+        "a trustworthy inventory reopens builtin-pi admission",
+      );
+      await afterRestart.dispose();
     });
-    restored.start();
-    let dispatched = 0;
-    const afterRestart = createPiSkillRunCoordinator({
-      root,
-      queue: restored,
-      prepare: prepareFor(root),
-      resolveModel: async () => model,
-      definitions: async () => [],
-      execution: () => {
-        dispatched++;
-        return createPiTextProviderSource({ steps: [{ text: "replayed" }] });
-      },
-    });
-    const accounted = await afterRestart.restoreReservations();
-    assert.isTrue(accounted, "durable reservations were restored");
-    assert.equal(
-      restored.getReservation("test-queue-1")?.ownerId,
-      result.requestId,
-      "the original reservation identity is adopted",
-    );
-    assert.equal(dispatched, 0, "a restored reservation never dispatches");
-    assert.isFalse(
-      restored.isPiAdmissionBlocked,
-      "a trustworthy inventory reopens builtin-pi admission",
-    );
-    await afterRestart.dispose();
-  });
+  }
 
   it("reconciles a running Skill Run without replaying its unknown tool work", async function () {
     // A run interrupted mid-flight: dispatched, still running, with a tool

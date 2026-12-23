@@ -191,7 +191,10 @@ type Options = {
   /** Authoritative outcome source for an explicit recovery check. */
   observeOperation?: PiOwnerOperationObserver;
   prepare?: (
-    args: ProviderExecuteArgs & { requestId: string },
+    args: ProviderExecuteArgs & {
+      requestId: string;
+      workspace: AcpSkillRunnerWorkspace;
+    },
   ) => Promise<PreparedSkillRun>;
   resolveModel?: (selection?: PiSelection) => Promise<PiModelSelectionSnapshot>;
   execution?: (model: PiModelSelectionSnapshot) => Execution;
@@ -332,6 +335,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   let disposed = false;
   const states = new Map<string, State>();
   const listeners = new Set<(change: PiSkillRunChange) => void>();
+  const sequenceWaiters = new Map<
+    string,
+    (result?: ProviderExecutionResult) => void
+  >();
+  const restoredSequenceSteps = new Set<string>();
   const commands = new Map<string, Promise<unknown>>();
   const lifecycle = options.lifecycle ?? getPiRuntimeLifecycle();
   const queue = options.queue ?? workflowSubmissionQueue;
@@ -351,7 +359,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     if (!descriptor) return undefined;
     return Object.freeze({
       ...descriptor,
-      ownerId: descriptor.ownerId || requestId,
+      ownerId: args.orchestrationContext?.sequenceStepId
+        ? args.orchestrationContext.workflowRunId || requestId
+        : descriptor.ownerId || requestId,
     });
   };
   const restoredSlots = new Map<string, WorkflowSubmissionSlotCoordinator>();
@@ -994,6 +1004,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       "details",
       "resources",
     ]);
+    sequenceWaiters.get(state.requestId)?.(state.outcome);
+    if (restoredSequenceSteps.delete(state.requestId))
+      void resumeSequence(state);
     return state.outcome!;
   }
   const deferred = (state: State): ProviderExecutionResult => ({
@@ -1081,6 +1094,16 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         backendId: "builtin-pi",
         skillId: request.skill_id,
         requestId,
+        ...(args.orchestrationContext?.sequenceWorkspaceMode &&
+        args.orchestrationContext.workflowRunId
+          ? {
+              workflowWorkspace: {
+                mode: args.orchestrationContext.sequenceWorkspaceMode,
+                workflowRunId:
+                  "builtin-pi:" + args.orchestrationContext.workflowRunId,
+              },
+            }
+          : {}),
         ...(args.orchestrationContext?.workflowId
           ? { workflowId: args.orchestrationContext.workflowId }
           : {}),
@@ -1136,7 +1159,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         };
       }
       const prepared = options.prepare
-        ? await options.prepare({ ...args, requestId })
+        ? await options.prepare({ ...args, requestId, workspace })
         : (
             await (
               await import("./skillRunPreparation")
@@ -3047,7 +3070,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       restoredSlots.set(
         reservation.submissionUnitId,
         target.restoreReservation(
-          Object.freeze({ ...reservation, ownerId: owner.ownerId }),
+          Object.freeze({
+            ...reservation,
+            ownerId: reservation.ownerId || owner.ownerId,
+          }),
         ),
       );
       return true;
@@ -3247,6 +3273,36 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     }
   }
 
+  async function resumeSequence(state: State): Promise<void> {
+    const slot =
+      state.reservation &&
+      restoredSlots.get(state.reservation.submissionUnitId);
+    if (disposed || lifecycle.closed || !state.outcome || !state.workflow)
+      return;
+    try {
+      const { recoverPiSequence } =
+        await import("./workflowExecution/piSequenceRecovery");
+      await recoverPiSequence(
+        api,
+        state.workflow,
+        state.outcome,
+        async () =>
+          !disposed &&
+          !lifecycle.closed &&
+          !!slot &&
+          (await slot.ensureSlot("host-apply")),
+      );
+    } catch {
+      if (!disposed && !lifecycle.closed && !state.terminalAck) {
+        await setStatus(
+          state,
+          "recovery_required",
+          "pi_sequence_recovery_required",
+        );
+      }
+    }
+  }
+
   async function reconcile(
     overrides: {
       root?: string;
@@ -3274,6 +3330,14 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       if (state.deleting) {
         summary.retained++;
         continue;
+      }
+      if (
+        state.workflow?.sequenceStepId &&
+        !state.outcome &&
+        !state.sealed &&
+        !sequenceWaiters.has(state.requestId)
+      ) {
+        restoredSequenceSteps.add(state.requestId);
       }
       if (
         ["waiting_user", "waiting_permission", "suspended"].includes(
@@ -3319,6 +3383,16 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         // remaining holds are judged.
         if (state.sealed && !state.outcome) {
           await finalize(state);
+        }
+        if (
+          state.workflow?.sequenceStepId &&
+          state.outcome &&
+          !state.applyReceipt
+        ) {
+          if (state.outcome.status === "succeeded") void resumeSequence(state);
+          else await resumeSequence(state);
+          summary.retained++;
+          continue;
         }
         if (state.outcome && state.applyReceipt && state.terminalAck) {
           await releaseRestoredSlot(state);
@@ -3468,7 +3542,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     return result;
   }
 
-  async function claimApply(requestId: string) {
+  async function claimApply(requestId: string): Promise<{
+    status: "claimed" | "terminal" | "recovery_required";
+    applyKey: string;
+    receipt?: ApplyReceipt;
+  }> {
     const state = await load(requestId);
     let status: "claimed" | "terminal" | "recovery_required" =
       "recovery_required";
@@ -3589,6 +3667,18 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
    */
   async function releaseRestoredSlot(state: State) {
     if (!state.reservation || !state.terminalAck || !state.applyReceipt) return;
+    if (!restoredSlots.has(state.reservation.submissionUnitId)) return;
+    if (state.workflow?.sequenceStepId) {
+      const { getSequenceRunState } =
+        await import("./workflowExecution/sequenceStateStore");
+      const sequence = getSequenceRunState(state.workflow.workflowRunId || "");
+      if (
+        !sequence ||
+        !["completed", "failed", "canceled"].includes(sequence.status) ||
+        sequence.steps[sequence.currentStepIndex]?.requestId !== state.requestId
+      )
+        return;
+    }
     if (state.applyReceipt.status === "claimed") return;
     if (leases.get(state.requestId)) return;
     const assessment = await assessPiOwnerRecovery(
@@ -3643,7 +3733,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const reservation =
       state.reservation &&
       queue.getReservation(state.reservation.submissionUnitId);
-    if (!reservation || reservation.ownerId !== state.requestId) return null;
+    const ownerId = state.workflow?.sequenceStepId
+      ? state.workflow.workflowRunId
+      : state.requestId;
+    if (!reservation || !ownerId || reservation.ownerId !== ownerId)
+      return null;
     const assessment = await assessPiOwnerRecovery(
       ref(state.requestId),
       options.root,
@@ -3826,7 +3920,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       emit(requestId, kinds);
     });
   }
-  return {
+  const api = {
     get selectedId() {
       return selectedId;
     },
@@ -3841,6 +3935,18 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       return () => listeners.delete(listener);
     },
     execute,
+    async waitForSequenceOutcome(requestId: string) {
+      const state = await load(requestId);
+      if (state.outcome || disposed) return state.outcome;
+      if (sequenceWaiters.has(requestId))
+        throw new Error("pi_sequence_already_waiting");
+      return new Promise<ProviderExecutionResult | undefined>((resolve) => {
+        sequenceWaiters.set(requestId, (outcome) => {
+          sequenceWaiters.delete(requestId);
+          resolve(outcome);
+        });
+      });
+    },
     list,
     readModel,
     readPage,
@@ -3943,6 +4049,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       ),
     async dispose() {
       disposed = true;
+      for (const resolve of sequenceWaiters.values()) resolve();
       for (const state of states.values()) {
         if (state.acquisition)
           revokeAcquisitionGrant(state.acquisition.grantId);
@@ -3981,6 +4088,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       listeners.clear();
     },
   };
+  return api;
 }
 let singleton: ReturnType<typeof createPiSkillRunCoordinator> | undefined;
 /** A closed process never reopens: the getter refuses until a test resets it. */

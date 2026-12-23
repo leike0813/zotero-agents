@@ -8,6 +8,7 @@ import { appendRuntimeLog } from "../runtimeLogManager";
 import { collectSkillRunFeedbackSidecar } from "../skillRunner/run/skillRunFeedback";
 import { openRunResultBundleReader } from "./bundleIO";
 import { createWorkflowResultContext } from "./resultContext";
+import { createSequenceApplyContext } from "./applySeam";
 
 function normalizeString(value: unknown) {
   return String(value || "").trim();
@@ -24,7 +25,7 @@ export async function executeSequenceStepApply(args: {
   request: unknown;
   runResult: Extract<ProviderExecutionResult, { status: "succeeded" }> &
     Record<string, unknown>;
-  sequenceStep: {
+  sequenceStep?: {
     id: string;
     index: number;
     workflowId: string;
@@ -35,6 +36,7 @@ export async function executeSequenceStepApply(args: {
   runtime?: Partial<WorkflowRuntimeContext>;
 }) {
   const requestId = normalizeString(args.runResult.requestId);
+  const resources: Awaited<ReturnType<typeof openRunResultBundleReader>>[] = [];
   let bundleResource:
     | Awaited<ReturnType<typeof openRunResultBundleReader>>
     | undefined;
@@ -49,13 +51,23 @@ export async function executeSequenceStepApply(args: {
       bundleReader,
       manifest: args.workflow.manifest,
     });
+    const sequence = args.sequenceStep
+      ? undefined
+      : await createSequenceApplyContext({
+          result: args.runResult,
+          manifest: args.workflow.manifest,
+          resources,
+        });
+    const runResult = sequence
+      ? { ...args.runResult, sequence }
+      : args.runResult;
     const applied = await executeApplyResult({
       workflow: args.workflow,
       parent: args.parent,
       bundleReader,
       resultContext,
       request: args.request,
-      runResult: args.runResult,
+      runResult,
       sequenceStep: args.sequenceStep,
       runtime: args.runtime,
     });
@@ -65,12 +77,13 @@ export async function executeSequenceStepApply(args: {
       runResult: args.runResult,
       resultContext,
       bundleReader,
-      jobId: args.sequenceStep.id,
+      jobId: args.sequenceStep?.id || requestId,
       sequenceStep: args.sequenceStep,
       appendRuntimeLog,
     });
     return applied;
   } finally {
+    for (const resource of resources) await resource.dispose();
     await bundleResource?.dispose();
   }
 }

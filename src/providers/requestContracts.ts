@@ -48,6 +48,10 @@ const PROVIDER_REQUEST_CONTRACTS: Record<
         providerType: DEFAULT_BACKEND_TYPE,
         backendType: DEFAULT_BACKEND_TYPE,
       },
+      {
+        providerType: BUILTIN_PI_BACKEND_TYPE,
+        backendType: BUILTIN_PI_BACKEND_TYPE,
+      },
     ],
     validatePayload: validateSkillRunnerSequencePayload,
   },

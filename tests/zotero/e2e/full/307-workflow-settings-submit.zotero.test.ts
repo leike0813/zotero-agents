@@ -1,6 +1,7 @@
 import { assert } from "chai";
 import { config } from "../../../../package.json";
 import type { BackendInstance } from "../../../../src/backends/types";
+import { builtinPiBackendInstance } from "../../../../src/backends/registry";
 import { computeAcpBackendConfigFingerprint } from "../../../../src/backends/identity";
 import { buildAcpRuntimeOptionsCache } from "../../../../src/modules/acp/transport/acpBackendProbe";
 import { loadWorkflowManifests } from "../../../../src/workflows/loader";
@@ -91,6 +92,86 @@ describe("Workflow settings real submission form", function () {
     (globalThis as any).addon = previousAddon;
     (globalThis as any).ztoolkit = previousToolkit;
   });
+
+  systemE2ECase(
+    "workflow-settings-submit-pi-sequence-selection",
+    undefined,
+    "WS-Pi selects Built-in Pi for literature analysis through the real form",
+    async function () {
+      const workflow = (
+        await loadWorkflowManifests(
+          readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR"),
+        )
+      ).workflows.find((entry) => entry.manifest.id === "literature-analysis");
+      assert.isOk(workflow);
+      const key = `${config.prefsPrefix}.workflowSettingsJson`;
+      const previous = Zotero.Prefs.get(key, true);
+      let win: Window | undefined;
+      try {
+        const [acp] = settingsBackends();
+        const pending = openWorkflowSettingsWebDialog({
+          workflow: workflow!,
+          candidateBackends: [acp, builtinPiBackendInstance()],
+          initialDraft: { backendId: acp.id },
+        });
+        win = await waitFor(settingsWindow);
+        const doc = await waitFor(() => {
+          const frame = win!.document.querySelector(
+            '[data-zs-role="workflow-settings-dialog-frame"]',
+          ) as HTMLIFrameElement;
+          const content = frame?.contentDocument;
+          return content?.querySelector(
+            ".settings-banner-profile .custom-select-trigger",
+          )
+            ? content
+            : null;
+        });
+        doc
+          .querySelector<HTMLElement>(
+            ".settings-banner-profile .custom-select-trigger",
+          )!
+          .click();
+        const pi = await waitFor(() =>
+          Array.from(
+            doc.querySelectorAll<HTMLElement>(
+              ".settings-banner-profile .custom-select-option",
+            ),
+          ).find((option) => option.textContent?.includes("builtin-pi")),
+        );
+        pi.click();
+        await waitFor(() =>
+          doc.querySelector(
+            '[data-workflow-settings-field-key="autoApprovePiPermissions"] input',
+          ),
+        );
+        const persist = doc.querySelector<HTMLInputElement>(
+          '.settings-footer input[type="checkbox"]',
+        )!;
+        if (!persist.checked) persist.click();
+        Array.from(
+          doc.querySelectorAll<HTMLButtonElement>(".settings-actions button"),
+        )
+          .at(-1)!
+          .click();
+        const result = await pending;
+        if (result.status !== "confirmed")
+          throw new Error("workflow_settings_not_confirmed");
+        assert.isTrue(result.persist);
+        assert.equal(result.executionOptions.backendId, "builtin-pi");
+        updateWorkflowSettings(workflow!.manifest.id, result.executionOptions);
+        const context = await resolveWorkflowExecutionContext({
+          workflow: workflow!,
+        });
+        assert.equal(context.backend.type, "builtin-pi");
+        assert.equal(context.providerId, "builtin-pi");
+        assert.equal(context.requestKind, "skillrunner.sequence.v1");
+      } finally {
+        if (win && !win.closed) win.close();
+        if (previous === undefined) Zotero.Prefs.clear(key, true);
+        else Zotero.Prefs.set(key, previous, true);
+      }
+    },
+  );
 
   systemE2ECase(
     "workflow-settings-submit-planned-topic",
