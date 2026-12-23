@@ -261,12 +261,13 @@ function buildAggregateRequestIndexSet(runState: WorkflowRunState) {
   return indexes;
 }
 
-async function createSequenceApplyContext(args: {
+export async function createSequenceApplyContext(args: {
   result: RunResultLike;
   manifest: WorkflowRunState["workflow"]["manifest"];
-  deps: ApplySeamDeps;
+  deps?: ApplySeamDeps;
   resources: RunResultBundleHandle[];
 }) {
+  const deps = args.deps ?? defaultApplySeamDeps;
   const steps = getSequenceSteps(args.result);
   if (steps.length === 0) {
     return undefined;
@@ -288,12 +289,12 @@ async function createSequenceApplyContext(args: {
       String(stepResult.requestId || "").trim() ||
       String(step.request_id || "").trim() ||
       "sequence-step";
-    const resource = await args.deps.openRunResultBundleReader({
+    const resource = await deps.openRunResultBundleReader({
       result: stepResult,
       requestId,
     });
     args.resources.push(resource);
-    const resultContext = await args.deps.createWorkflowResultContext({
+    const resultContext = await deps.createWorkflowResultContext({
       runResult: stepResult,
       bundleReader: resource.bundleReader,
       manifest: args.manifest,
@@ -494,7 +495,9 @@ export async function runWorkflowApplySeam(
         if (ownerResult && ownerResult.status !== "deferred") {
           // The owner sealed the outcome; the Workflow owns the apply.
           job.state = "succeeded";
-          job.result = ownerResult as RunResultLike;
+          if (!(job.result as RunResultLike | undefined)?.sequence) {
+            job.result = ownerResult as RunResultLike;
+          }
           builtinPiApplyTarget = builtinPiRequestId;
           builtinPiApply = applyModule;
         }
@@ -1024,6 +1027,12 @@ export async function runWorkflowApplySeam(
             status: "failed",
             code: "workflow_apply_failed",
           })
+          .catch(() => undefined);
+        await builtinPiApply
+          ?.acknowledgePiSkillRunTerminal?.(
+            builtinPiApplyTarget,
+            `${args.runState.runId}:${job.id}`,
+          )
           .catch(() => undefined);
       }
       const structuredApplyResult =

@@ -8,10 +8,10 @@ TBD - created by archiving change m2-baseline. Update Purpose after archive.
 系统 MUST 基于 `requestKind + backend.type` 选择可执行 Provider，避免
 workflow 与后端协议强耦合。
 
-#### Scenario: SkillRunner job is remote SkillRunner only
+#### Scenario: SkillRunner job admits remote SkillRunner and Built-in Pi
 
 - **WHEN** request kind is `skillrunner.job.v1`
-- **THEN** the compatible provider/backend pair SHALL be `skillrunner`.
+- **THEN** the provider and backend SHALL both be `skillrunner` or both be `builtin-pi`.
 - **AND** ACP backends SHALL NOT accept this request kind directly.
 
 #### Scenario: ACP skill run is ACP only
@@ -129,6 +129,12 @@ recoverable plugin-side diagnostic instead of terminal backend failure.
 
 The ACP execution path SHALL support workflow workspace intent for skill runs
 launched by `skillrunner.sequence.v1`.
+
+#### Scenario: Built-in Pi sequence remains Host-orchestrated
+
+- **WHEN** an ACP or SkillRunner manifest declares `skillrunner.sequence.v1`
+- **THEN** the settings form and runtime SHALL accept the canonical `builtin-pi` backend
+- **AND** the Host SHALL dispatch only validated `skillrunner.job.v1` steps to Pi
 
 #### Scenario: SkillRunner sequence remains frontend-orchestrated
 

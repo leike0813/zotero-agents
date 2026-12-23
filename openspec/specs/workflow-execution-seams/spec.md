@@ -833,7 +833,7 @@ Terminal observation and result application SHALL inspect the canonical ACP run 
 
 ### Requirement: Sequence workflow completion MUST be root-owned
 
-Workflow terminal observation, result application, and finish-summary settlement for `skillrunner.sequence.v1` SHALL be owned by the sequence root for both ACP and SkillRunner backends. A concrete step lifecycle record MUST NOT independently terminalize its parent workflow.
+Workflow terminal observation, result application, and finish-summary settlement for `skillrunner.sequence.v1` SHALL be owned by the sequence root for ACP, SkillRunner and Built-in Pi. A concrete step lifecycle record MUST NOT independently terminalize its parent workflow.
 
 #### Scenario: Non-final step does not settle the workflow
 

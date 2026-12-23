@@ -138,7 +138,7 @@ as pending evidence.
 
 Apply summary inspects job outcomes and reports workflow-level completion.
 
-For `skillrunner.sequence.v1` on both ACP and SkillRunner backends, the
+For `skillrunner.sequence.v1` on ACP, SkillRunner and Built-in Pi, the
 sequence root exclusively owns workflow terminal settlement. Terminal or
 applied child-step records remain step lifecycle facts while the root is
 running; they cannot complete the submission, invoke outer `applyResult`, or
@@ -173,6 +173,20 @@ jobs are resolved.
 
 The tracker is summary state only. It is not the source of truth for
 SkillRunner run state, sequence state, or apply state.
+
+## Built-in Pi sequence execution
+
+One Workflow submission unit owns the reservation across steps. Each step
+creates a Pi Skill Run with its own request ID, prepared inputs, budget,
+permission state, apply receipt and acknowledgement. The Host passes the
+workspace intent separately from the job payload. A reused workspace keeps
+separate result namespaces, including repeated calls to the same Skill.
+
+An interactive wait keeps the current step open. After a restart, the Host
+checks the persisted sequence, step identity and restored slot before accepting
+the sealed outcome. An unconfirmed apply claim requires recovery. A terminal
+step without its own apply hook hands the complete sequence result to the
+outer workflow. Other steps acknowledge their own applied or skipped result.
 
 ## SkillRunner Sequence Runtime
 

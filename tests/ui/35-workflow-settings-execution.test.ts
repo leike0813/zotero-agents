@@ -2698,6 +2698,7 @@ describe("workflow settings execution", function () {
         "acp-opencode",
         "skillrunner-alt",
         "skillrunner-primary",
+        "builtin-pi",
       ]);
       assert.isFalse(profileIds.includes("generic-http-local"));
     },
@@ -2800,6 +2801,26 @@ describe("workflow settings execution", function () {
       assert.equal(context.backend.id, "skillrunner-primary");
       assert.equal(context.backend.type, "skillrunner");
       assert.equal(context.providerId, "skillrunner");
+      assert.equal(context.requestKind, "skillrunner.sequence.v1");
+    },
+  );
+
+  itNodeOnly(
+    "resolves skillrunner sequence workflow selection to Built-in Pi provider",
+    async function () {
+      updateWorkflowSettings("literature-analysis", {
+        backendId: "builtin-pi",
+      });
+      const loaded = await loadWorkflowManifests(workflowsPath());
+      const workflow = loaded.workflows.find(
+        (entry) => entry.manifest.id === "literature-analysis",
+      );
+      assert.isOk(workflow);
+      const context = await resolveWorkflowExecutionContext({
+        workflow: workflow!,
+      });
+      assert.equal(context.backend.type, "builtin-pi");
+      assert.equal(context.providerId, "builtin-pi");
       assert.equal(context.requestKind, "skillrunner.sequence.v1");
     },
   );

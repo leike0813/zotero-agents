@@ -1,9 +1,11 @@
 import {
   ACP_BACKEND_TYPE,
   ACP_SKILL_RUN_REQUEST_KIND,
+  BUILTIN_PI_BACKEND_TYPE,
   DEFAULT_BACKEND_TYPE,
 } from "../../config/defaults";
 import { normalizeNativeLocalPath } from "../../utils/path";
+import { resolveRuntimePathIdentity } from "../runtimePersistence";
 import {
   buildHostBridgeSelectionBundlePath,
   buildSkillRunnerUploadMapping,
@@ -60,6 +62,11 @@ export type SequenceStepSucceededObserver = (args: {
 }) => void | Promise<void>;
 
 export type SequenceStepLifecycleAdapter = {
+  waitForOutcome?: (
+    requestId: string,
+  ) => Promise<ProviderExecutionResult | undefined>;
+  claimStepApply?: (requestId: string) => Promise<void>;
+  settleUnsuccessfulStep?: (requestId: string) => Promise<void>;
   settleStep: (
     args: Parameters<SequenceStepSucceededObserver>[0] & {
       finalStep: boolean;
@@ -449,7 +456,7 @@ function resolveStepOutput(result: ProviderExecutionResult) {
   return result.responseJson;
 }
 
-function applyHandoffBindings(args: {
+async function applyHandoffBindings(args: {
   step: SkillRunnerSequenceStepV1;
   previousStepId: string;
   outputsByStep: Map<string, StepOutput>;
@@ -509,7 +516,24 @@ function applyHandoffBindings(args: {
     if (typeof value === "undefined") {
       continue;
     }
-    if (binding.kind === "file") {
+    if (
+      args.backendType === BUILTIN_PI_BACKEND_TYPE &&
+      sourceOutput &&
+      (binding.kind === "file" ||
+        (target.scope === "input" &&
+          target.path.length === 1 &&
+          typeof value === "string" &&
+          isAbsoluteLocalPath(value)))
+    ) {
+      const path = normalizeString(value);
+      if (!path && !required) continue;
+      value = (
+        await resolveRuntimePathIdentity({
+          root: resolveResultWorkspaceDir(sourceOutput.result),
+          path: path.replace(/^\.\//, ""),
+        })
+      ).path;
+    } else if (binding.kind === "file") {
       const filePath = normalizeString(value);
       if (!filePath && required) {
         throw new Error(
@@ -554,7 +578,14 @@ function applyHandoffBindings(args: {
   return fileBindings;
 }
 
-function buildStepRequest(args: {
+function stepWorkspaceMode(step: SkillRunnerSequenceStepV1, index: number) {
+  return (step.workspace || (index === 0 ? "new" : "reuse-workflow")) ===
+    "reuse-workflow"
+    ? "reuse"
+    : "new";
+}
+
+async function buildStepRequest(args: {
   sequence: SkillRunnerSequenceRequestV1;
   step: SkillRunnerSequenceStepV1;
   stepIndex: number;
@@ -563,19 +594,16 @@ function buildStepRequest(args: {
   outputsByStep: Map<string, StepOutput>;
   backendType?: string;
   workspaceRequestId?: string;
-}): SequenceStepRequest {
+}): Promise<SequenceStepRequest> {
   const input = cloneRecord(args.step.input);
   const parameter = {
     ...cloneRecord(args.sequence.parameter),
     ...cloneRecord(args.step.parameter),
   };
-  const declaredWorkspace =
-    args.step.workspace || (args.stepIndex === 0 ? "new" : "reuse-workflow");
-  const workspaceMode =
-    declaredWorkspace === "reuse-workflow" ? "reuse" : "new";
+  const workspaceMode = stepWorkspaceMode(args.step, args.stepIndex);
   let skillRunnerFileBindings: SkillRunnerWorkspaceFileBinding[] = [];
   if (args.stepIndex > 0) {
-    skillRunnerFileBindings = applyHandoffBindings({
+    skillRunnerFileBindings = await applyHandoffBindings({
       step: args.step,
       previousStepId: args.previousStepId,
       outputsByStep: args.outputsByStep,
@@ -612,8 +640,14 @@ function buildStepRequest(args: {
     ...(args.sequence.poll ? { poll: { ...args.sequence.poll } } : {}),
     fetch_type: args.step.fetch_type || "result",
   };
-  if (normalizeString(args.backendType) === DEFAULT_BACKEND_TYPE) {
-    if (workspaceMode === "reuse") {
+  if (
+    args.backendType === DEFAULT_BACKEND_TYPE ||
+    args.backendType === BUILTIN_PI_BACKEND_TYPE
+  ) {
+    if (
+      args.backendType === DEFAULT_BACKEND_TYPE &&
+      workspaceMode === "reuse"
+    ) {
       const requestId = normalizeString(args.workspaceRequestId);
       if (!requestId) {
         throw new Error(
@@ -794,7 +828,8 @@ function findReusableSkillRunnerRequestId(args: {
 }
 
 function resolveStepRequestKind(backendType: string) {
-  return backendType === DEFAULT_BACKEND_TYPE
+  return backendType === DEFAULT_BACKEND_TYPE ||
+    backendType === BUILTIN_PI_BACKEND_TYPE
     ? "skillrunner.job.v1"
     : ACP_SKILL_RUN_REQUEST_KIND;
 }
@@ -1215,6 +1250,12 @@ async function applyAndSettleSuccessfulSequenceStep(args: {
   syncSkillRunnerRunApplyState?: boolean;
 }) {
   let applyError: unknown;
+  if (
+    args.step.apply_result &&
+    !args.state.steps[args.stepIndex]?.applyResult
+  ) {
+    await args.lifecycle?.claimStepApply?.(args.stepResult.requestId);
+  }
   try {
     await applySequenceStepIfNeeded({
       state: args.state,
@@ -1443,7 +1484,11 @@ async function acceptCompletedSequenceStepNow(
       `sequence step request identity conflict: sequenceRunId=${state.sequenceRunId}; stepIndex=${args.stepIndex}; existingRequestId=${existingRequestId}; requestId=${requestId}`,
     );
   }
-  if (state.status === "completed") {
+  if (
+    state.status === "completed" &&
+    (state.backendType !== BUILTIN_PI_BACKEND_TYPE ||
+      stepState.lifecycleSettledAt)
+  ) {
     return buildTerminalSequenceResultFromState(state);
   }
   if (state.status === "failed" || state.status === "canceled") {
@@ -1472,7 +1517,7 @@ async function acceptCompletedSequenceStepNow(
     });
   }
   const outputsByStep = outputsByStepFromState(state);
-  const stepRequest = buildStepRequest({
+  const stepRequest = await buildStepRequest({
     sequence: state.request,
     step,
     stepIndex: args.stepIndex,
@@ -1599,10 +1644,11 @@ async function executeSequenceFromState(args: {
   const backendType = normalizeString(args.backend.type);
   if (
     backendType !== ACP_BACKEND_TYPE &&
-    backendType !== DEFAULT_BACKEND_TYPE
+    backendType !== DEFAULT_BACKEND_TYPE &&
+    backendType !== BUILTIN_PI_BACKEND_TYPE
   ) {
     throw new Error(
-      `skillrunner.sequence.v1 is only supported on ACP or SkillRunner backends; got ${backendType || "unknown"}`,
+      `Unsupported sequence backend: ${backendType || "unknown"}`,
     );
   }
   const stepRequestKind = resolveStepRequestKind(backendType);
@@ -1639,7 +1685,7 @@ async function executeSequenceFromState(args: {
       index,
     );
     const dispatchStep = requestForDispatch.steps[index] || step;
-    const stepRequest = buildStepRequest({
+    const stepRequest = await buildStepRequest({
       sequence: requestForDispatch,
       step: dispatchStep,
       stepIndex: index,
@@ -1685,6 +1731,9 @@ async function executeSequenceFromState(args: {
         sequenceStepId: step.id,
         sequenceStepIndex: index,
         skillId: step.skill_id,
+        ...(backendType === BUILTIN_PI_BACKEND_TYPE
+          ? { sequenceWorkspaceMode: stepWorkspaceMode(step, index) }
+          : {}),
         finalStepId: args.state.request.final_step_id,
         submissionId: args.submissionId,
         submissionUnitId: args.submissionUnitId,
@@ -1865,7 +1914,14 @@ async function executeSequenceFromState(args: {
         backendStatus: stepResult.backendStatus,
         ...stepProgressContext,
       });
-      return sequenceDeferredResult;
+      const resumed = await args.lifecycle?.waitForOutcome?.(resultRequestId);
+      if (!resumed || resumed.status === "deferred")
+        return sequenceDeferredResult;
+      stepResult = resumed;
+      applySequenceRunEvent({
+        type: "sequence.run.continuing",
+        sequenceRunId: args.state.sequenceRunId,
+      });
     }
     if (stepResult.status !== "succeeded") {
       const terminalError =
@@ -1880,6 +1936,7 @@ async function executeSequenceFromState(args: {
         status: stepResult.status === "canceled" ? "canceled" : "failed",
         error: terminalError,
       });
+      await args.lifecycle?.settleUnsuccessfulStep?.(resultRequestId);
       args.onProgress?.({
         type:
           stepResult.status === "canceled"
@@ -2016,7 +2073,17 @@ export async function executeSkillRunnerSequence(args: {
     executionArgs.parentWorkflowRunId = args.parentWorkflowRunId;
     executionArgs.semanticTraceContext = args.semanticTraceContext;
   }
-  return executeSequenceFromState(executionArgs);
+  const execution = executeSequenceFromState(executionArgs);
+  if (state.backendType !== BUILTIN_PI_BACKEND_TYPE) return execution;
+  return execution.catch((error) => {
+    applySequenceRunEvent({
+      type: "sequence.run.terminal",
+      sequenceRunId: state.sequenceRunId,
+      status: "failed",
+      error: stringifyUnknownError(error),
+    });
+    throw error;
+  });
 }
 
 async function continueSequenceFromIndex(args: {

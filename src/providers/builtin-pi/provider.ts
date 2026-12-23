@@ -7,6 +7,7 @@ import type { ProviderExecutionResult } from "../contracts";
 import {
   BUILTIN_PI_BACKEND_TYPE,
   BUILTIN_PI_REQUEST_KIND,
+  SKILLRUNNER_SEQUENCE_REQUEST_KIND,
 } from "../../config/defaults";
 
 /**
@@ -111,12 +112,17 @@ export class BuiltinPiProvider implements Provider {
   supports(args: ProviderSupportsArgs) {
     return (
       String(args.backend.type || "").trim() === BUILTIN_PI_BACKEND_TYPE &&
-      String(args.requestKind || "").trim() === BUILTIN_PI_REQUEST_KIND
+      [BUILTIN_PI_REQUEST_KIND, SKILLRUNNER_SEQUENCE_REQUEST_KIND].includes(
+        String(args.requestKind || "").trim(),
+      )
     );
   }
 
   async execute(args: ProviderExecuteArgs): Promise<ProviderExecutionResult> {
-    if (!this.supports(args)) {
+    if (
+      !this.supports(args) ||
+      String(args.requestKind || "").trim() !== BUILTIN_PI_REQUEST_KIND
+    ) {
       throw new Error(
         "Unsupported request kind/backend for BuiltinPiProvider: requestKind=" +
           args.requestKind +

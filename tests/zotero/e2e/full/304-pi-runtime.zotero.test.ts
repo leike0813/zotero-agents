@@ -336,6 +336,74 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
     assert.equal(result.result, "passed");
   });
 
+  systemE2ECase(
+    "workflow-pi-sequence",
+    undefined,
+    "WS-Pi executes two Auto steps through the local Pi provider",
+    async function () {
+      const root = piRoot("pi-sequence");
+      const fixture = await createPiCapacityFixture({ root });
+      const coordinator = getPiSkillRunCoordinator();
+      const previous = String(getPref("skillDir") || "");
+      const before = new Set(
+        (await coordinator.list()).map((run) => run.requestId),
+      );
+      try {
+        setPref("skillDir", fixture.skillsRoot);
+        await configurePiLocalProviderProfile({
+          overlayPath: joinNativePath(root, "models.yml"),
+          endpoint: piEndpoint(),
+        });
+        const workflow = (
+          await loadWorkflowManifests(fixture.workflowDir)
+        ).workflows.find((entry) => entry.manifest.id === fixture.workflowId)!;
+        workflow.manifest.request = {
+          kind: "skillrunner.sequence.v1",
+          sequence: {
+            steps: ["first", "second"].map((id) => ({
+              id,
+              skill_id: PI_CAPACITY_SKILL_ID,
+              mode: "auto" as const,
+            })),
+          },
+        };
+        workflow.manifest.result = {
+          ...workflow.manifest.result,
+          final_step_id: "second",
+        };
+        await executeWorkflowFromCurrentSelection({
+          win: Zotero.getMainWindow(),
+          workflow,
+          executionOptionsOverride: { backendId: BUILTIN_PI_BACKEND_ID },
+        });
+        const owners = (await coordinator.list()).filter(
+          (run) => !before.has(run.requestId),
+        );
+        assert.lengthOf(owners, 2);
+        const runs = await Promise.all(
+          owners.map((run) => coordinator.readModel(run.requestId)),
+        );
+        assert.sameMembers(
+          runs.map((run) => run.applyReceipt?.status),
+          ["skipped", "succeeded"],
+        );
+        assert.isTrue(
+          runs.every((run) => run.status === "succeeded" && !!run.terminalAck),
+        );
+        assert.equal(runs[0].workspaceLabel, runs[1].workspaceLabel);
+      } finally {
+        setPref("skillDir", previous);
+        for (const run of await coordinator.list()) {
+          if (before.has(run.requestId) || run.skillId !== PI_CAPACITY_SKILL_ID)
+            continue;
+          if (!run.canArchive) await coordinator.cancel(run.requestId);
+          await coordinator.archive(run.requestId);
+          await coordinator.deleteRun(run.requestId);
+        }
+      }
+    },
+  );
+
   // prettier-ignore
   systemE2ECase("PI-03", "PI", "PI-03 seals an Auto Skill Run through the workflow admission path", async function () {
     if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();

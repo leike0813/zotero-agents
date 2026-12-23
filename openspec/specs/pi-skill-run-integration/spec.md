@@ -15,6 +15,16 @@ Only validated `skillrunner.job.v1` Workflow requests SHALL create Pi Skill Runs
 - **WHEN** model configuration is unavailable after builtin-pi admission
 - **THEN** the same request owner contains a structured failure and no model/tool dispatch
 
+### Requirement: Pi sequence steps retain Workflow ownership
+
+Each Pi sequence step SHALL have an independent request owner under the same Workflow reservation. Reusing the workspace SHALL retain separate result namespaces. The Host SHALL verify file handoffs against the producing workspace and claim each declared apply effect before writing.
+
+#### Scenario: A step waits for user input across restart
+
+- **WHEN** a waiting step resumes and seals its outcome
+- **THEN** the Host SHALL verify its sequence and step identity and resume under the restored submission slot
+- **AND** it SHALL preserve acknowledged results and hold unconfirmed apply effects without replay
+
 ### Requirement: New ACP and Pi runs share frozen preparation and finalization
 
 New ACP and Pi requests SHALL use v1 preparation/finalization, with immutable Prepared Skill provenance, inputs/resources and output schema reused throughout continuation. Existing ACP records without a version SHALL remain legacy for their entire lifetime. External SkillRunner persistence and behavior SHALL remain unchanged. Result finalization SHALL validate owner-bound artifacts and expose sanitized `zotero-agents.skill-run-response.v1` responseJson and the actual Skill output as resultJson.

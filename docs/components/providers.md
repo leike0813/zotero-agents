@@ -145,7 +145,7 @@
 - 支持 request kind：
   - `acp.prompt.v1`：向 ACP agent 发送单轮 prompt
   - `acp.skill.run.v1`：在 ACP 后端执行 skill run
-  - `skillrunner.sequence.v1`：执行多步序列，由 workflow 运行时按目标 backend 编译为 ACP skill run 或 SkillRunner job step，provider 层不直接处理 sequence request
+  - `skillrunner.sequence.v1` 由 Workflow 运行时逐步编译。ACP 接收 `acp.skill.run.v1`，SkillRunner 和内建 Pi 接收 `skillrunner.job.v1`。Provider 只执行单步请求。
 - `acp.prompt.v1` 语义：
   - 通过 sidecar global chat surface 处理
   - 支持 `hostContext` 传递上下文
@@ -155,7 +155,8 @@
   - 支持 `runtime_options.workspace` 模式（`"new"` / `"reuse"`，句柄字段为 `workflow_run_id`）
   - 读取旧 ACP 请求时仍接受 `runtime_options.workflow_workspace` 作为 legacy fallback
 - `skillrunner.sequence.v1` 语义：
-  - 作为 ACP / SkillRunner 兼容工作流编排的序列请求
+  - ACP 和 SkillRunner 声明的序列可在执行前选择内建 Pi。整个序列使用同一后端。
+  - Pi 通过 Host 编排上下文传递工作区意图。上传映射在本地校验前解析为绝对路径，跨步骤文件必须位于来源工作区内。
   - ACP backend step 使用 `runtime_options.workspace.workflow_run_id`
   - SkillRunner backend step 使用 `runtime_options.workspace.request_id`
   - SkillRunner step 0 不带 workspace reuse；step N 复用上一成功 SkillRunner step 的后端 `request_id`

@@ -417,6 +417,28 @@ describe("builtin Workflow to Skill request contracts", function () {
         );
       }
       const skillIds = evidence.map((row) => row.skillId);
+      if (
+        [
+          "literature-analysis",
+          "literature-deep-reading",
+          "create-topic-synthesis",
+          "update-topic-synthesis",
+        ].includes(workflowId)
+      ) {
+        const pi = await validateBuiltinSkillRequests({
+          workflowId,
+          request: request as Parameters<
+            typeof validateBuiltinSkillRequests
+          >[0]["request"],
+          workspaceDir: root,
+          hostApi,
+          sequenceBackend: "builtin-pi",
+        });
+        assert.deepEqual(
+          pi.map((row) => row.skillId),
+          skillIds,
+        );
+      }
       if (workflowId === "literature-analysis" && fixture !== "score-only") {
         assert.deepEqual(
           skillIds,

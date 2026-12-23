@@ -177,6 +177,14 @@ function resolveSequenceSlotStatus(args: {
     });
     return record?.status || "unobserved";
   }
+  if (args.backendType === BUILTIN_PI_BACKEND_TYPE) {
+    const active = args.state?.steps[args.state.currentStepIndex]?.requestId;
+    return active
+      ? normalizeBuiltinPiSlotStatus(
+          readPiSkillRunProviderProjection(active)?.status,
+        )
+      : args.fallback;
+  }
   if (args.backendType === "acp") {
     const requestId = stepRequestId || args.jobRequestId;
     if (!requestId) {
@@ -228,6 +236,19 @@ export function resolveWorkflowJobTerminalResolution(args: {
       `${args.workflowRunId}-${args.jobId}`,
     );
     if (
+      backendType === BUILTIN_PI_BACKEND_TYPE &&
+      sequenceState?.status !== "failed" &&
+      sequenceState?.status !== "canceled"
+    ) {
+      // The step can seal before its apply receipt and the queue's root result exist.
+      if (job.state === "failed" || job.state === "canceled") {
+        return { kind: "local-ready", slotStatus: job.state };
+      }
+      if (sequenceState?.status === "completed" && !localSucceededReady) {
+        return { kind: "pending", slotStatus: "running" };
+      }
+    }
+    if (
       !sequenceState ||
       (sequenceState.status !== "completed" &&
         sequenceState.status !== "failed" &&
@@ -258,10 +279,14 @@ export function resolveWorkflowJobTerminalResolution(args: {
       };
     }
     requestId =
+      sequenceState.steps.find(
+        (step) => step.stepId === sequenceState.terminalStepId,
+      )?.requestId ||
       [...sequenceState.steps]
         .reverse()
         .map((step) => String(step.requestId || "").trim())
-        .find(Boolean) || "";
+        .find(Boolean) ||
+      "";
     if (!requestId) {
       return {
         kind: "pending",

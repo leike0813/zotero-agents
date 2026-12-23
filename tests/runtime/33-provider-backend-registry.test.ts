@@ -1286,7 +1286,7 @@ describe("provider/backend registry", function () {
     const backends = await listBackendsForWorkflow(workflow);
     assert.sameMembers(
       Array.from(new Set(backends.map((entry) => entry.type))),
-      ["acp", "skillrunner"],
+      ["acp", "skillrunner", "builtin-pi"],
     );
     const backendIds = backends.map((entry) => entry.id);
     assert.includeMembers(backendIds, ["acp-local", "skillrunner-primary"]);
@@ -1576,7 +1576,7 @@ describe("provider/backend registry", function () {
     assert.isUndefined(builtinPi[0].auth);
   });
 
-  it("resolves the built-in Pi provider for skillrunner.job.v1 only", function () {
+  it("resolves Built-in Pi for jobs and sequences while keeping sequence execution unsupported", async function () {
     const backend = {
       id: BUILTIN_PI_BACKEND_ID,
       type: "builtin-pi" as const,
@@ -1587,11 +1587,22 @@ describe("provider/backend registry", function () {
       backend,
     });
     assert.equal(provider.id, "builtin-pi");
-    assert.throws(
-      () =>
-        resolveProvider({ requestKind: "skillrunner.sequence.v1", backend }),
-      /backend_type_mismatch|provider_backend_mismatch/i,
-    );
+    const sequenceProvider = resolveProvider({
+      requestKind: "skillrunner.sequence.v1",
+      backend,
+    });
+    assert.equal(sequenceProvider.id, "builtin-pi");
+    let thrown: unknown;
+    try {
+      await sequenceProvider.execute({
+        requestKind: "skillrunner.sequence.v1",
+        request: { kind: "skillrunner.sequence.v1", steps: [] },
+        backend,
+      } as any);
+    } catch (error) {
+      thrown = error;
+    }
+    assert.match(String(thrown), /Unsupported request kind\/backend/);
   });
 
   it("delegates built-in Pi mode admission to the owner but rejects malformed SkillRunner mode", async function () {
@@ -1696,7 +1707,7 @@ describe("provider/backend registry", function () {
     }
   });
 
-  it("offers the built-in Pi backend only to SkillRunner job workflows", async function () {
+  it("offers the built-in Pi backend to SkillRunner job and sequence workflows", async function () {
     setBackendsConfig({ schemaVersion: 2, backends: [] });
 
     const jobWorkflow = buildWorkflow({
@@ -1713,12 +1724,12 @@ describe("provider/backend registry", function () {
     assert.equal(resolved.id, BUILTIN_PI_BACKEND_ID);
 
     const sequenceWorkflow = buildWorkflow({
-      id: "skillrunner-sequence-no-pi",
+      id: "skillrunner-sequence-pi-compatible",
       provider: "skillrunner",
       requestKind: "skillrunner.sequence.v1",
     });
     const sequenceBackends = await listBackendsForWorkflow(sequenceWorkflow);
-    assert.notInclude(
+    assert.include(
       sequenceBackends.map((entry) => entry.type),
       "builtin-pi",
     );
