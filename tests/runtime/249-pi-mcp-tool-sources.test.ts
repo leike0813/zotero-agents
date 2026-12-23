@@ -1091,9 +1091,7 @@ describe("Pi MCP Tool Sources runtime", function () {
           ],
           authorizedEffects: ["bounded-read"],
           authorizedKeys: [],
-          maxCalls: 2,
           maxConcurrent: 1,
-          maxCost: 2,
         },
         hooks: {
           recordStarted: async () => {},
@@ -1148,9 +1146,7 @@ describe("Pi MCP Tool Sources runtime", function () {
           "external-mutation",
         ],
         authorizedKeys: ["mcp:gateway"],
-        maxCalls: 2,
         maxConcurrent: 1,
-        maxCost: 2,
       },
       hooks: {
         recordStarted: async () => {

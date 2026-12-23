@@ -828,6 +828,9 @@ export async function createZoteroAgentSettingsOwner(
       const timeout = setTimeout(cancel, 30_000);
       const perform = async (permit?: object) => {
         for await (const _ of createPiProviderModelSource(selection, {
+          testToolSchema:
+            selection.api === "anthropic-messages" &&
+            selection.provider === "minimax-cn",
           disableChatGPTRetries: true,
           chatGPTResumePermit: permit,
           authorizeLocalNetwork:

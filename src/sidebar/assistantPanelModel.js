@@ -1698,7 +1698,11 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       payload: { methodId: safeText(chatAuth.methodId) },
     });
   }
-  if (source.source === "acp-chat" && owner && control.permissionPolicy) {
+  if (
+    (source.source === "acp-chat" || source.source === "pi-conversations") &&
+    owner &&
+    control.permissionPolicy
+  ) {
     const enabled = control.permissionPolicy.autoApprove === true;
     contextActions.push({
       kind: "switch",

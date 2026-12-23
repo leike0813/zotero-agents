@@ -549,6 +549,8 @@ workflow-settings-provider-option-acp-reasoning-effort-title = Überlegungsaufwa
 workflow-settings-provider-option-acp-reasoning-effort-description = Überlegungsaufwand, der aus ACP-Modellvarianten abgeleitet wird. Der Runner löst ihn vor dem Prompting in die rohe ACP-Modell-ID auf.
 workflow-settings-provider-option-acp-auto-approve-permissions-title = ACP-Berechtigungsanfragen automatisch genehmigen
 workflow-settings-provider-option-acp-auto-approve-permissions-description = ACP-Backend-Tool-Berechtigungsanfragen für diese ACP Skill-Ausführung automatisch genehmigen.
+workflow-settings-provider-option-pi-auto-approve-permissions-title = Pi-Berechtigungsanfragen automatisch genehmigen
+workflow-settings-provider-option-pi-auto-approve-permissions-description = Pi-Backend-Tool-Berechtigungsanfragen für diese Pi Skill-Ausführung automatisch genehmigen.
 workflow-settings-run-option-auto-approve-zotero-writes-title = Zotero-Schreibvorgänge automatisch genehmigen
 workflow-settings-run-option-auto-approve-zotero-writes-description = Gilt nur für Zotero-Schreibaktionen in der aktuellen Workflow-Ausführung. Workflow-Übermittlung erfordert weiterhin Genehmigung, sofern Host Bridge-Schreibgenehmigungen nicht global deaktiviert sind, und diese Option wird nicht als Standardparameter gespeichert.
 

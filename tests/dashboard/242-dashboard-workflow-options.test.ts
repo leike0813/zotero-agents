@@ -13,6 +13,7 @@ import {
 } from "../helpers/sidebarDomEnv";
 import {
   WorkflowOptionsRegion,
+  isWarningProviderOptionKey,
   type DashboardWorkflowOptionsSelection,
   type DashboardWorkflowOptionsTexts,
   type WorkflowSettingsDescriptorView,
@@ -34,6 +35,14 @@ import {
   clearSkillRunnerModelCache,
   upsertSkillRunnerModelCacheEntry,
 } from "../../src/providers/skillrunner/modelCache";
+
+describe("workflow option warning keys", function () {
+  it("marks ACP and Pi permission auto-approval as high risk", function () {
+    assert.isTrue(isWarningProviderOptionKey("autoApproveAcpPermissions"));
+    assert.isTrue(isWarningProviderOptionKey("autoApprovePiPermissions"));
+    assert.isFalse(isWarningProviderOptionKey("hard_timeout_seconds"));
+  });
+});
 
 type CapturedAction = { action: string; payload: Record<string, unknown> };
 

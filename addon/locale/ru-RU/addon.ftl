@@ -549,6 +549,8 @@ workflow-settings-provider-option-acp-reasoning-effort-title = Усилия ра
 workflow-settings-provider-option-acp-reasoning-effort-description = Усилия рассуждения, полученные из вариантов моделей ACP. Runner разрешает их в исходный ID модели ACP перед подсказкой.
 workflow-settings-provider-option-acp-auto-approve-permissions-title = Автоматически одобрять запросы разрешений ACP
 workflow-settings-provider-option-acp-auto-approve-permissions-description = Автоматически одобрять запросы разрешений инструментов бэкенда ACP для этого запуска навыка ACP.
+workflow-settings-provider-option-pi-auto-approve-permissions-title = Автоматически одобрять запросы разрешений Pi
+workflow-settings-provider-option-pi-auto-approve-permissions-description = Автоматически одобрять запросы разрешений инструментов бэкенда Pi для этого запуска навыка Pi.
 workflow-settings-run-option-auto-approve-zotero-writes-title = Автоматически одобрять операции записи Zotero
 workflow-settings-run-option-auto-approve-zotero-writes-description = Применяется только к действиям записи Zotero в текущем запуске воркфлоу. Отправка воркфлоу всё равно требует одобрения, если подтверждение записи Host Bridge не отключено глобально, и этот параметр не сохраняется как параметр по умолчанию.
 

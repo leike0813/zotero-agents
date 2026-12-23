@@ -256,6 +256,53 @@ describe("Pi owner recovery inventory and hold-safe cleanup", function () {
     assert.equal(other.state, "ready");
   });
 
+  it("reconciles a failed private traversal only after proving there is no output or staging residue", async function () {
+    const ref = conversation("private-traversal");
+    await createPiOwner(ref, root);
+    const dir = piOwnerPaths(ref, root).dir;
+    await fs.mkdir(path.join(dir, "staging"));
+    const residue = path.join(dir, "staging", "draft.ndjson");
+    await fs.writeFile(residue, "pending");
+    const call = {
+      owner: ref,
+      turnId: "turn-1",
+      callId: "call-1",
+      capabilityId: "library.traverse_items",
+      name: "zotero_library_traverse_items",
+      effects: ["bounded-read", "workspace-mutation"],
+    };
+    for (const [kind, payload] of [
+      ["tool_call_started", call],
+      [
+        "tool_call_receipt",
+        { ...call, outcome: "state_unknown", effectCertainty: "unknown" },
+      ],
+      [
+        "tool_result",
+        {
+          callId: call.callId,
+          name: call.name,
+          status: "state_unknown",
+          effectCertainty: "unknown",
+          text: JSON.stringify({ failure: { code: "internal_error" } }),
+        },
+      ],
+      ["turn_terminal", { turnId: call.turnId, status: "state_unknown" }],
+    ] as const) {
+      await appendPiOwnerFact(
+        ref,
+        { kind, turnId: call.turnId, payload },
+        root,
+      );
+    }
+    const check = () => reconcilePiOwnerOperationEvidence(ref, root);
+    assert.lengthOf((await check()).unresolved, 1);
+    await fs.unlink(residue);
+    assert.lengthOf((await check()).resolved, 1);
+    assert.isFalse((await assessPiOwnerRecovery(ref, root)).hasHolds);
+    assert.lengthOf((await check()).resolved, 0);
+  });
+
   it("preserves an unresolved tool call as an unknown outcome hold", async function () {
     const ref = skillRun("unresolved-tool");
     await admitSkillRun("unresolved-tool", root, [

@@ -593,7 +593,7 @@ async function project(snapshot: PiTurnTranscriptSnapshot): Promise<Projected> {
   const path = extendSelectedPathTail(snapshot, selectedPath(snapshot));
   const callIdentity = (item: PiTranscriptEntry, callId: unknown) =>
     `${item.turnId ?? ""}\n${String(callId ?? "")}`;
-  const resolvedCalls = new Set(
+  const resolvedCalls = new Map(
     path
       .filter((item) => {
         if (
@@ -615,9 +615,13 @@ async function project(snapshot: PiTurnTranscriptSnapshot): Promise<Projected> {
             payload.state === "settled")
         );
       })
-      .map((item) =>
-        callIdentity(item, (item.payload as Record<string, unknown>).callId),
-      ),
+      .map((item) => {
+        const payload = item.payload as Record<string, unknown>;
+        return [
+          callIdentity(item, payload.callId),
+          payload.effectCertainty,
+        ] as const;
+      }),
   );
   const units: Unit[] = [];
   const started = new Set<string>();
@@ -696,20 +700,34 @@ async function project(snapshot: PiTurnTranscriptSnapshot): Promise<Projected> {
         typeof payload.text !== "string"
       )
         fail("transcript_integrity_failed");
-      if (
+      const unknown =
         payload.status === "state_unknown" ||
-        payload.effectCertainty === "unknown"
+        payload.effectCertainty === "unknown";
+      if (
+        unknown &&
+        resolvedCalls.get(callIdentity(item, payload.callId)) !==
+          "confirmed_none"
       )
         fail("recovery_required");
-      if (!["completed", "failed", "canceled"].includes(String(payload.status)))
+      if (
+        !unknown &&
+        !["completed", "failed", "canceled"].includes(String(payload.status))
+      )
         fail("preparation_waiting");
       pending.unit.messages.push({
         role: "tool",
-        text: payload.text,
+        text: unknown
+          ? JSON.stringify({
+              callId: payload.callId,
+              name: payload.name,
+              status: "failed",
+              effectCertainty: "confirmed_none",
+            })
+          : payload.text,
         entryIds: [item.entryId],
         callId: payload.callId,
         name: payload.name,
-        isError: payload.status !== "completed",
+        isError: unknown || payload.status !== "completed",
       });
       pending.unit.entryIds.push(item.entryId);
       pending.calls.delete(payload.callId);
@@ -866,6 +884,14 @@ function assemble(input: PiTurnPreparationInput) {
       seen.set(source.text, block);
       blocks.push(block);
     }
+  }
+  if (input.frozen.tools.tools.length) {
+    blocks.push({
+      kind: "instruction",
+      sourceRefs: ["pi:parallel-tools:v1"],
+      digest: "pi:parallel-tools:v1",
+      text: "Request independent reads and searches together in one response so they can run in parallel. Wait for prerequisite results before dependent calls. Keep conflicting writes and exclusive actions separate.",
+    });
   }
   if (
     input.frozen.tools.tools.some(

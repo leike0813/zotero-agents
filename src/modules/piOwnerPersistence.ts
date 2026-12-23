@@ -81,7 +81,7 @@ import type {
 } from "../workflows/types";
 import type { ZoteroHostMutationCallerScope } from "./zoteroHostMutationAuthority";
 import { record as recordPiRuntimeAudit } from "./piRuntimeAudit";
-import { joinPath } from "../utils/path";
+import { getBaseName, joinPath } from "../utils/path";
 
 export {
   getPiConversationCleanupReceipt,
@@ -1172,13 +1172,70 @@ export type PiOwnerEvidenceReconciliation = {
   unresolved: PiUnresolvedOperation[];
 };
 
-/**
- * Reconcile original tool invocations against authoritative Broker evidence.
- * The Broker is observed, never invoked: a settled observation is appended as
- * a late canonical fact under the original invocation identity, and anything
- * that is running, unavailable, unbound or unreachable stays an unresolved
- * hold. No execution path is reachable from here, so no replay is possible.
- */
+// A synchronous traversal can only publish a private managed file. Neither
+// a missing receipt nor a timeout proves that the writer has stopped.
+async function reconcileFailedTraversal(
+  ref: PiOwnerRef,
+  root: string | undefined,
+  entries: readonly PiTranscriptEntry[],
+  { turnId, callId }: PiUnresolvedOperation,
+) {
+  const capabilityId = "library.traverse_items";
+  const facts = entries.filter(
+    (entry) =>
+      entry.turnId === turnId &&
+      (entry.payload as { callId?: string } | null)?.callId === callId,
+  );
+  const receipt = facts.find((entry) => entry.kind === "tool_call_receipt")
+    ?.payload as
+    | { capabilityId?: string; outcome?: string; effectCertainty?: string }
+    | undefined;
+  const result = facts.find((entry) => entry.kind === "tool_result")
+    ?.payload as { name?: string; status?: string; text?: string } | undefined;
+  if (
+    receipt?.capabilityId !== capabilityId ||
+    receipt.outcome !== "state_unknown" ||
+    receipt.effectCertainty !== "unknown" ||
+    result?.name !== "zotero_library_traverse_items" ||
+    result.status !== "state_unknown" ||
+    !result.text ||
+    facts.some((entry) => entry.kind === "tool_call_physical_evidence")
+  )
+    return false;
+  const dir = piOwnerPaths(ref, root).dir;
+  try {
+    if (JSON.parse(result.text)?.failure?.code !== "internal_error")
+      return false;
+    const staging = joinPath(dir, "staging");
+    const children: string[] = await listRuntimeChildrenStrict(dir);
+    if (
+      children.some((child) =>
+        ["files", "managed-files.json"].includes(
+          getBaseName(child).toLowerCase(),
+        ),
+      ) ||
+      !(await statRuntimePathStrict(staging)).isDir ||
+      (await listRuntimeChildrenStrict(staging)).length
+    )
+      return false;
+  } catch {
+    return false;
+  }
+  await recordPiToolPhysicalEvidence(
+    ref,
+    {
+      turnId,
+      callId,
+      capabilityId,
+      state: "settled",
+      outcome: { status: "failed", effectCertainty: "confirmed_none" },
+    },
+    root,
+  );
+  return true;
+}
+
+/** Observe private outputs or Broker receipts without replaying the call. */
 export async function reconcilePiOwnerOperationEvidence(
   ref: PiOwnerRef,
   root?: string,
@@ -1198,7 +1255,11 @@ export async function reconcilePiOwnerOperationEvidence(
     // Without a bound operation identity there is nothing authoritative to
     // ask, so the hold stands rather than being cleared by assumption.
     if (!operation.operationId) {
-      unresolved.push(operation);
+      if (
+        await reconcileFailedTraversal(ref, root, inspection.entries, operation)
+      )
+        settled.push(operation);
+      else unresolved.push(operation);
       continue;
     }
     let observation: MutationOperationObservation;
@@ -1480,6 +1541,7 @@ export type PiConversationMetadataPatch = {
   titleSource?: PiConversationTitleSource;
   selection?: string | null;
   lifecycle?: PiConversationLifecycle;
+  autoApprove?: boolean;
 };
 export type PiConversationMetadataExpectation = {
   generation?: number;
@@ -1853,6 +1915,16 @@ function piConversationProjectionFor(
           ? "state_unknown"
           : (status ?? outcome);
     }
+    if (
+      entry.kind === "tool_call_physical_evidence" &&
+      entry.turnId === latestTurnId &&
+      latestTurnStatus === "state_unknown" &&
+      payload?.capabilityId === "library.traverse_items" &&
+      payload.effectCertainty === "confirmed_none" &&
+      !piUnresolvedOperations(payload.owner as PiOwnerRef, inspection.entries)
+        .length
+    )
+      latestTurnStatus = "failed";
     const contribution = readPiUsageContribution(
       entry.kind,
       entry.entryId,
@@ -1993,6 +2065,8 @@ export function updatePiConversationMetadata(
   }
   if (patch.selection !== undefined)
     next.selection = normalizeConversationSelection(patch.selection);
+  if (patch.autoApprove !== undefined)
+    next.autoApprove = patch.autoApprove === true;
   if (patch.lifecycle !== undefined) {
     const target = patch.lifecycle;
     if (

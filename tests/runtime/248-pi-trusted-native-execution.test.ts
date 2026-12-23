@@ -316,10 +316,13 @@ describe("Pi Trusted Native execution", function () {
   });
 
   it("commits bounded staged text and discards an interrupted output", async function () {
-    const root = await mkdtemp(join(tmpdir(), "pi-native-text-"));
+    const base = await mkdtemp(join(tmpdir(), "pi-native-text-"));
+    const ownerRoot = join(base, "owner");
+    const root = join(ownerRoot, "workspace");
+    await mkdir(root, { recursive: true });
     const native = await createPiTrustedNativeExecution({
       workspaceRoot: root,
-      ownerRoot: join(root, ".owner"),
+      ownerRoot,
       mode: "restricted",
     });
     const output = await native.beginGeneratedTextOutput(".ndjson");
@@ -336,26 +339,60 @@ describe("Pi Trusted Native execution", function () {
     await interrupted.append("unfinished");
     await interrupted.discard();
     await interrupted.discard();
+    assert.deepEqual(
+      await readdir(join(ownerRoot, "staging")).catch(() => []),
+      [],
+    );
     const manifest = await readFile(
-      join(root, ".owner", "managed-files.json"),
+      join(ownerRoot, "managed-files.json"),
       "utf8",
     );
     assert.notInclude(manifest, "unfinished");
   });
 
-  it("commits generated output into an owner path and rejects an escaping stage", async function () {
-    const root = await mkdtemp(join(tmpdir(), "pi-native-generated-"));
+  it("rejects a linked staging directory before creating a generated file", async function () {
+    const ownerRoot = await mkdtemp(join(tmpdir(), "pi-native-linked-"));
+    const workspaceRoot = join(ownerRoot, "workspace");
+    await mkdir(workspaceRoot);
+    await symlink(workspaceRoot, join(ownerRoot, "staging"), directoryLinkType);
+    const native = await createPiTrustedNativeExecution({
+      workspaceRoot,
+      ownerRoot,
+      mode: "restricted",
+    });
+    await expectFailure(
+      () => native.beginGeneratedTextOutput(".ndjson"),
+      /pi_path_link_unverified/,
+    );
+    assert.deepEqual(await readdir(workspaceRoot), []);
+  });
+
+  it("commits generated output from sibling private staging and rejects other sources", async function () {
+    const base = await mkdtemp(join(tmpdir(), "pi-native-generated-"));
+    const ownerRoot = join(base, "owner");
+    const root = join(ownerRoot, "workspace");
+    await mkdir(root, { recursive: true });
+    await mkdir(join(ownerRoot, "staging"));
     const outside = await mkdtemp(join(tmpdir(), "pi-native-outside-"));
-    const stagedPath = join(root, "draft.md");
+    const stagedPath = join(ownerRoot, "staging", "draft.md");
     await writeFile(stagedPath, "generated");
     const native = await createPiTrustedNativeExecution({
       workspaceRoot: root,
-      ownerRoot: join(root, ".owner"),
+      ownerRoot,
       mode: "restricted",
     });
     const committed = await native.commitGeneratedOutputs([{ stagedPath }]);
     assert.lengthOf(committed, 1);
-    assert.include(committed[0], join(root, ".owner", "files"));
+    assert.include(committed[0], join(ownerRoot, "files"));
+    assert.equal(await readFile(committed[0], "utf8"), "generated");
+    await writeFile(join(root, "workspace-draft.md"), "workspace");
+    await expectFailure(
+      () =>
+        native.commitGeneratedOutputs([
+          { stagedPath: join(root, "workspace-draft.md") },
+        ]),
+      /pi_path_outside_workspace/,
+    );
     try {
       await native.commitGeneratedOutputs([
         { stagedPath: join(outside, "escape.md") },
@@ -364,6 +401,18 @@ describe("Pi Trusted Native execution", function () {
     } catch (error) {
       assert.include(String(error), "pi_path_");
     }
+    await symlink(
+      outside,
+      join(ownerRoot, "staging", "linked"),
+      directoryLinkType,
+    );
+    await expectFailure(
+      () =>
+        native.commitGeneratedOutputs([
+          { stagedPath: join(ownerRoot, "staging", "linked", "escape.md") },
+        ]),
+      /pi_path_link_unverified/,
+    );
   });
 
   it("runs Shell with a replacement environment and returns bounded output evidence", async function () {

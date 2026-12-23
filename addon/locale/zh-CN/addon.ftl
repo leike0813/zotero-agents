@@ -549,6 +549,8 @@ workflow-settings-provider-option-acp-reasoning-effort-title = 推理强度
 workflow-settings-provider-option-acp-reasoning-effort-description = 从 ACP 模型变体派生的推理强度。Runner 会在发送 prompt 前将其解析为原始 ACP 模型 ID。
 workflow-settings-provider-option-acp-auto-approve-permissions-title = 自动批准 ACP 权限请求
 workflow-settings-provider-option-acp-auto-approve-permissions-description = 自动批准本次 ACP Skill run 中的 ACP 后端工具权限请求。
+workflow-settings-provider-option-pi-auto-approve-permissions-title = 自动批准 Pi 权限请求
+workflow-settings-provider-option-pi-auto-approve-permissions-description = 自动批准本次 Pi Skill run 中的 Pi 后端工具权限请求。
 workflow-settings-run-option-auto-approve-zotero-writes-title = 自动批准 Zotero 写入
 workflow-settings-run-option-auto-approve-zotero-writes-description = 仅对当前 Workflow run 的 Zotero 写入动作生效；除非已全局关闭 Host Bridge 写入审批，否则 Workflow 提交本身仍需要审批；此选项不会保存为默认参数。
 

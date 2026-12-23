@@ -144,6 +144,62 @@ describe("Pi Conversation integration", function () {
     await coordinator.dispose();
   });
 
+  it("auto-approves only the enabled conversation's authorized effects", async function () {
+    let writes = 0;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              text: "Write",
+              toolCalls: [
+                { callId: "auto-write", name: "write_auto", arguments: {} },
+              ],
+            },
+            { text: "Done" },
+          ],
+        }),
+      definitions: async () => [
+        {
+          capabilityId: "test.auto-write",
+          name: "write_auto",
+          description: "Write after auto approval",
+          schema: { type: "object", additionalProperties: false },
+          minimumEffects: ["workspace-mutation"],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: ["workspace-mutation"],
+            authorizationKeys: ["workspace:auto"],
+            resourceKeys: ["workspace:auto"],
+            cost: 1,
+          }),
+          execute: async () => {
+            writes++;
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+            };
+          },
+        },
+      ],
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    assert.isFalse((await coordinator.readModel(id)).autoApprove);
+    coordinator.setAutoApprovePermissions(id, true);
+    assert.isTrue((await coordinator.readModel(id)).autoApprove);
+    assert.equal(
+      (await (await coordinator.send(id, "Write")).result).status,
+      "completed",
+    );
+    assert.equal(writes, 1);
+    coordinator.setAutoApprovePermissions(id, false);
+    assert.isFalse((await coordinator.readModel(id)).autoApprove);
+    await coordinator.dispose();
+  });
+
   it("records durable maintenance acceptance from the independent catalog under the original turn", async function () {
     const operation = {
       schema: "synthesis.maintenance_operation.v1" as const,
@@ -1031,6 +1087,10 @@ describe("Pi Conversation integration", function () {
 
   it("routes an entire tool batch through the Gateway and prepares the continuation", async function () {
     let effects = 0;
+    let release!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const coordinator = createPiConversationCoordinator({
       root,
       resolveModel: async () => model,
@@ -1041,6 +1101,7 @@ describe("Pi Conversation integration", function () {
               text: "Reading",
               toolCalls: [
                 { callId: "read-1", name: "read_fact", arguments: {} },
+                { callId: "read-2", name: "read_fact", arguments: {} },
               ],
             },
             { text: "Finished" },
@@ -1061,7 +1122,8 @@ describe("Pi Conversation integration", function () {
             cost: 1,
           }),
           execute: async () => {
-            effects++;
+            if (++effects === 2) release();
+            await bothStarted;
             return {
               status: "completed",
               effectCertainty: "not_applicable",
@@ -1077,7 +1139,7 @@ describe("Pi Conversation integration", function () {
       (await (await coordinator.send(id, "Read fact")).result).status,
       "completed",
     );
-    assert.equal(effects, 1);
+    assert.equal(effects, 2);
     const entries = (
       await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
     ).entries;
@@ -1087,11 +1149,11 @@ describe("Pi Conversation integration", function () {
     );
     assert.equal(
       entries.filter((entry) => entry.kind === "tool_result").length,
-      1,
+      2,
     );
     assert.equal(
       entries.filter((entry) => entry.kind === "tool_call_receipt").length,
-      1,
+      2,
     );
     await coordinator.dispose();
   });

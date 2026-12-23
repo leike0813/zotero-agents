@@ -406,6 +406,20 @@ describe("provider/backend registry", function () {
     });
   });
 
+  it("preserves explicit Pi permission auto-approval without a runtime cache", function () {
+    const provider = resolveProviderById("builtin-pi");
+    const normalized = provider.normalizeRuntimeOptions?.(
+      { autoApprovePiPermissions: true },
+      {
+        id: "builtin-pi",
+        type: "builtin-pi",
+        baseUrl: "local://builtin-pi",
+      },
+    );
+
+    assert.deepEqual(normalized, { autoApprovePiPermissions: true });
+  });
+
   it("keeps legal explicit ACP selections ahead of a different backend current", function () {
     const provider = resolveProviderById("acp");
     const normalized = provider.normalizeRuntimeOptions?.(

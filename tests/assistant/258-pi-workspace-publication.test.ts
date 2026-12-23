@@ -209,6 +209,20 @@ describe("Pi Conversation workspace publication", function () {
     assert.lengthOf(navigation.entries, 1);
     assert.equal(navigation.entries[0].owner.conversationId, id);
     assert.equal(publicationError(owner, "owner-navigation", navigation), null);
+    const control = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(control["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+    coordinator.setAutoApprovePermissions(id, true);
+    const enabled = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.isTrue(enabled["owner-control"]!.permissionPolicy.autoApprove);
 
     assert.deepEqual(
       parseAssistantWorkspaceTranscriptPageRequest({

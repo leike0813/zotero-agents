@@ -549,6 +549,8 @@ workflow-settings-provider-option-acp-reasoning-effort-title = Reasoning effort
 workflow-settings-provider-option-acp-reasoning-effort-description = Reasoning effort derived from ACP model variants. The runner resolves it to the raw ACP model id before prompting.
 workflow-settings-provider-option-acp-auto-approve-permissions-title = Auto-approve ACP permission requests
 workflow-settings-provider-option-acp-auto-approve-permissions-description = Automatically approve ACP backend tool permission requests for this ACP Skill run.
+workflow-settings-provider-option-pi-auto-approve-permissions-title = Auto-approve Pi permission requests
+workflow-settings-provider-option-pi-auto-approve-permissions-description = Automatically approve Pi backend tool permission requests for this Pi Skill run.
 workflow-settings-run-option-auto-approve-zotero-writes-title = Auto-approve Zotero writes
 workflow-settings-run-option-auto-approve-zotero-writes-description = Applies only to Zotero write actions in the current workflow run. Workflow submission still requires approval unless Host Bridge write approval is globally disabled, and this option is not saved as a default parameter.
 

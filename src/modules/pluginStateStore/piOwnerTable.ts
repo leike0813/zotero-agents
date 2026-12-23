@@ -255,6 +255,7 @@ export type PiConversationMetadata = {
   titleRevision: number;
   lifecycle: PiConversationLifecycle;
   selection: string | null;
+  autoApprove: boolean;
   generation: number;
   createdAt: string;
   updatedAt: string;
@@ -306,6 +307,7 @@ export type PiConversationReadFacts = PiConversationProjection & {
 };
 
 const METADATA_SCALAR_COLUMNS: [string, string][] = [
+  ["auto_approve", "INTEGER NOT NULL DEFAULT 0"],
   ["message_user_count", "INTEGER NOT NULL DEFAULT 0"],
   ["message_assistant_count", "INTEGER NOT NULL DEFAULT 0"],
   ["tool_result_count", "INTEGER NOT NULL DEFAULT 0"],
@@ -373,7 +375,7 @@ function nullableText(value: unknown): string | null {
 }
 
 const METADATA_COLUMNS =
-  "conversation_id, title, title_source, title_revision, lifecycle, selection, generation, created_at, updated_at";
+  "conversation_id, title, title_source, title_revision, lifecycle, selection, auto_approve, generation, created_at, updated_at";
 
 function toMetadata(row: Record<string, unknown>): PiConversationMetadata {
   return {
@@ -388,6 +390,7 @@ function toMetadata(row: Record<string, unknown>): PiConversationMetadata {
       row.selection === null || row.selection === undefined
         ? null
         : String(row.selection),
+    autoApprove: Number(row.auto_approve ?? 0) === 1,
     generation: Number(row.generation ?? 1),
     createdAt: String(row.created_at ?? ""),
     updatedAt: String(row.updated_at ?? ""),
@@ -476,6 +479,7 @@ export function createPiConversationMetadataTables(
             title_revision=@titleRevision,
             lifecycle=@lifecycle,
             selection=@selection,
+            auto_approve=@autoApprove,
             generation=@generation,
             updated_at=@updatedAt
           WHERE conversation_id=@id`,
@@ -486,6 +490,7 @@ export function createPiConversationMetadataTables(
             titleRevision: next.titleRevision,
             lifecycle: next.lifecycle,
             selection: next.selection,
+            autoApprove: next.autoApprove ? 1 : 0,
             generation: next.generation,
             updatedAt: next.updatedAt,
           },

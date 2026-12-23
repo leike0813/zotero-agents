@@ -363,6 +363,9 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # 内置 Pi Provider 执行硬约束
 
+- Pi 工具自动审批默认关闭。Conversation 按会话保存并在新请求时读取，Skill Run 从工作流提交选项 `autoApprovePiPermissions` 取得并在准入时固定。审批仅作用于已通过系统策略检查的工具请求，不能替代全文采集授权、Local Network 连接授权或无人值守重启同意。
+- MiniMax 中国区 Anthropic Messages 请求必须保留工具 Schema 中的本地引用及其定义。HTTP 失败详情只允许显示状态码、白名单错误类别、数字码与格式受限的请求标识，禁止透传服务端自由文本。
+
 - Pi Skill Run 的全文采集授权来自已准入工作流的 `execution.zoteroHostAccess` 声明。每次采集和附件导入都要核对活跃任务；下载文件只可挂到同一授权下已确认的父条目。文献入库和附件导入各走既有 Gateway 写入审批。取消、删除、终态与关闭时撤销授权，重启后不得凭历史记录恢复授权。
 
 - `src/modules/piProviderExecution.ts` 只接受 C03 已解析的冻结选择快照；每次调用仅读取该快照引用的加密凭据，显式无密钥的 OpenAI 兼容自定义端点在发请求前移除授权头。本地端点须先通过调用方的 Local Network 授权。
@@ -379,6 +382,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # Pi Turn Preparation 硬约束
 
+- 旧遍历结果只有在同一 turn 和 call 的迟到证据确认 `confirmed_none` 后才能作为失败工具结果进入新一轮上下文。保留原始未知回执，不重放操作。
+
 - 每次 Pi 模型调用前由 `piTurnPreparation.ts` 从 C02 canonical transcript 的已选活动路径重建 context；同一 turn 的续调用沿用冻结的模型、工具和资源事实。C02 持有 transcript 与压缩 CAS，C07 持有工具合同。
 - 压缩只在已结算的 durable 边界运行，保留完整语义单元和当前 turn 输入；摘要经 schema、覆盖范围、摘要输入和预算校验后，凭 revision 与 active leaf 提交。失败保留原路径。
 - 普通模型与压缩调用前先持久化版本化 preparation record，只记录安全引用、摘要、版本和 token 统计；完整消息、凭据、授权头和用户文件绝对路径留在各自事实源或暂态 context 中。
@@ -390,12 +395,12 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - `piSkillRun.ts` 只由 Workflow 的 `builtin-pi` / `skillrunner.job.v1` admission 创建 owner。模式在 admission 固定；新 ACP 与 Pi 请求共享 `skillRunPreparation.ts` / `skillRunFinalizer.ts` v1，缺少版本的既有 ACP owner 保持 legacy。
 - 成功必须通过独占、schema 有效的 `submit_skill_result` 单次封存；provider outcome、Workflow ApplyReceipt 与 terminal ack 各自持久化。取消不能覆盖封存结果，未知或未结算效果不得重放。
 - `ask_user` 仅用于 Interactive，由共享 `userInteractionContract.ts` 定义多问题、owner 文件引用与 revision CAS；普通工具结算后才能发布等待。Interrupt 保持原 request 并暂停，继续仅接受文本。
-- LoopGuard 按整个 run 累积，在完整批次预检后、首次效果前持久化实际 dispatch 数；被拒、待审批与更新审批不消耗执行额度。known-owner recovery 本身不调度 model/tool；只有此前 running 且安全检查点有效的 run 由 `piRuntimeLifecycle` 启动路径在后台 lane 自动续跑，启动发现、进程清理与回收门槛都由该生命周期持有。
+- Pi LoopGuard 仅按重复工具批次熔断，跨等待、中断和续跑保留循环历史。模型调用和工具调用不设次数上限，独立工具有界并行，资源冲突串行。known-owner recovery 本身不调度 model/tool；只有此前 running 且安全检查点有效的 run 由 `piRuntimeLifecycle` 启动路径在后台 lane 自动续跑，启动发现、进程清理与回收门槛都由该生命周期持有。
 - ChatGPT Skill Run 的无人值守重启还须具备默认关闭、绑定原任务和注册身份的 canonical 同意；启动前重新验证账户准入。Send、Workflow admission 和显式继续只授权当前连续执行，不能代替未来重启同意；账户身份变化须重新授权，未结算效果仍不得重放。
 
 # Pi Runtime Lifecycle 硬约束
 
-- Pi Runtime 的 canonical event callback 必须 await 并在失败时阻止后续模型/工具派发；终态写入失败仍须只交付一次安全失败结果。迟到的工具物理证据写入失败必须保留 unknown hold。Provider 物理重试与普通调用共用调用次数准入，前次 terminal/usage 证据须先收敛。
+- Pi Runtime 的 canonical event callback 必须 await 并在失败时阻止后续模型/工具派发；终态写入失败仍须只交付一次安全失败结果。迟到的工具物理证据写入失败必须保留 unknown hold。Provider 物理重试与普通调用共用剩余执行时限，前次 terminal/usage 证据须先收敛。
 - Conversation 与 Skill Run 审批产生的工具效果必须取得剩余预算 lease、关联取消信号并保留物理占用；长执行不得占用 owner 命令串行队列。拒绝审批本身不消耗执行槽。
 - Pi owner 写事务只能在自身串行锁范围复用 canonical inspection，索引为可重建投影；默认尾页须同时满足条数/字节限制并保留最新可见记录。失败、取消和超时前已可见文本须以 incomplete-visible 保留并排除于正常模型上下文。
 - `src/modules/piRuntimeLifecycle.ts` 统一协调进程准入、活动预算、维护串行与 shutdown deadline。前台与后台 lane 合计最多 12 个活动 turn、后台最多 10 个；lane 内保持 FIFO，控制操作绕过准入，嵌套 provider/tool 调用继承既有 lease 而不额外占槽。
