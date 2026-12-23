@@ -1,13 +1,13 @@
 {
   "schema": "synthesis-sidecar-runtime-bundle.v3",
-  "bundleId": "98e90ba90ac253b4befea8e1c0b18a4eea5751e81b8f61a261552012259d1249",
+  "bundleId": "e7b49e375e144302b7deacc4a5b88ab6c2255de33853a4c6d08e841269eb07c9",
   "implementation": "rust-native",
   "serviceVersion": "0.1.0",
   "protocolVersion": "synthesis-sidecar.v1",
   "target": "darwin-x64",
   "targetTriple": "x86_64-apple-darwin",
   "executable": "synthesis-sidecar",
-  "buildFingerprint": "6b4704436e68287f2b6b69bb61b10b31758a43f317647b5de74dbee47b755afa",
+  "buildFingerprint": "712944ef39f41a4765f847ddb87319bc51d8f73675869ea173b24d802dfa310d",
   "capabilities": [
     "system.handshake",
     "system.shutdown",
@@ -21,7 +21,7 @@
     "compute.citation_graph_build",
     "compute.citation_graph_build_transfer"
   ],
-  "createdAt": "2026-12-21T14:14:28.000Z",
+  "createdAt": "2026-12-23T16:19:27.000Z",
   "expiresAt": null,
   "provenance": {
     "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
@@ -51,7 +51,7 @@
     {
       "path": "synthesis-sidecar",
       "bytes": 9009728,
-      "sha256": "08010aff26daf38f0cb37ed720f9303693a056a042a7cb02dafdd3c1344e010c",
+      "sha256": "7ae143e53f424270241910ca57c161b43a7b6f670f1594decaa5c0749546eccc",
       "executable": true
     }
   ]

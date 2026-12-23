@@ -1,13 +1,13 @@
 {
   "schema": "synthesis-sidecar-runtime-bundle.v3",
-  "bundleId": "8c74eee4a7b69b8d22250a6649c8108c27c3a293083d8dff654b0b398f8c79d7",
+  "bundleId": "6b3998dce325f01d247a94364d41cccce743257e402d0bbd75a2650e15ff2e45",
   "implementation": "rust-native",
   "serviceVersion": "0.1.0",
   "protocolVersion": "synthesis-sidecar.v1",
   "target": "linux-x86",
   "targetTriple": "i686-unknown-linux-gnu",
   "executable": "synthesis-sidecar",
-  "buildFingerprint": "6b4704436e68287f2b6b69bb61b10b31758a43f317647b5de74dbee47b755afa",
+  "buildFingerprint": "712944ef39f41a4765f847ddb87319bc51d8f73675869ea173b24d802dfa310d",
   "capabilities": [
     "system.handshake",
     "system.shutdown",
@@ -21,7 +21,7 @@
     "compute.citation_graph_build",
     "compute.citation_graph_build_transfer"
   ],
-  "createdAt": "2026-12-21T14:14:28.000Z",
+  "createdAt": "2026-12-23T16:19:27.000Z",
   "expiresAt": null,
   "provenance": {
     "sourceFingerprint": "af83018eae168584f6817cf916840d89d1066a622b81dfd62b4721319b4b28c1",
@@ -51,7 +51,7 @@
     {
       "path": "synthesis-sidecar",
       "bytes": 10388276,
-      "sha256": "94793d828738f83ff02971791407eae05a1f6e1cca0b67c9a43d9e962a69404d",
+      "sha256": "a1f04175659219b2b9b03498fe2d1dffe565ec63ceef3fb837178d03c92515b2",
       "executable": true
     }
   ]
