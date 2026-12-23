@@ -3029,14 +3029,14 @@ describe("workflow: literature-analysis", function () {
           imagePath.replace(/\\/g, "/"),
         );
         assert.equal(applied.representative_image?.compressedBytes, 120 * 1024);
-        assert.include(
-          digestNote.getNote(),
-          'data-zs-block="representative-image"',
+        const noteHtml = digestNote.getNote();
+        assert.include(noteHtml, 'data-zs-block="representative-image"');
+        assert.isBelow(
+          noteHtml.indexOf('data-zs-block="representative-image"'),
+          noteHtml.indexOf('<div data-zs-view="digest-html">'),
+          "representative image must precede digest body text",
         );
-        assert.notInclude(
-          digestNote.getNote(),
-          'data-zs-payload="digest-markdown"',
-        );
+        assert.notInclude(noteHtml, 'data-zs-payload="digest-markdown"');
         assert.match(digestNote.getNote(), /data-attachment-key="[A-Z0-9]+"/);
         await assertStoredPayloadExists(digestNote, "digest-markdown");
         const logEntry = representativeLogs.find(
