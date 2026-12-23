@@ -991,7 +991,7 @@ describe("Assistant Workspace chrome components", function () {
       );
     }
 
-    it("opens the source picker from the banner without changing other actions", function () {
+    it("opens the backend menu only when new-conversation specifies opensMenu and dispatches directly otherwise", function () {
       const mount = environment.document.createElement("div");
       const calls: unknown[] = [];
       renderBannerRegion(
@@ -1002,6 +1002,7 @@ describe("Assistant Workspace chrome components", function () {
               {
                 action: "new-conversation",
                 label: "New",
+                opensMenu: true,
                 payload: { groupId: "old" },
               },
               {
@@ -1014,17 +1015,42 @@ describe("Assistant Workspace chrome components", function () {
         }),
         (action, payload) => calls.push([action, payload]),
       );
-      (
-        mount.querySelector(
-          ".assistant-panel-action-new-conversation",
-        ) as HTMLElement
-      ).click();
+      const menuBtn = mount.querySelector(
+        ".assistant-panel-action-new-conversation",
+      ) as HTMLElement;
+      assert.equal(menuBtn.getAttribute("aria-haspopup"), "menu");
+      menuBtn.click();
       (
         mount.querySelector(".assistant-panel-action-connect") as HTMLElement
       ).click();
       assert.deepEqual(calls, [
         ["open-conversation-menu", {}],
         ["connect", { groupId: "old" }],
+      ]);
+
+      calls.length = 0;
+      renderBannerRegion(
+        mount,
+        bannerProps({
+          context: {
+            actions: [
+              {
+                action: "new-conversation",
+                label: "New",
+                payload: { groupId: "pi-conversations" },
+              },
+            ],
+          },
+        }),
+        (action, payload) => calls.push([action, payload]),
+      );
+      const directBtn = mount.querySelector(
+        ".assistant-panel-action-new-conversation",
+      ) as HTMLElement;
+      assert.isNull(directBtn.getAttribute("aria-haspopup"));
+      directBtn.click();
+      assert.deepEqual(calls, [
+        ["new-conversation", { groupId: "pi-conversations" }],
       ]);
     });
 
@@ -2264,6 +2290,106 @@ describe("Assistant Workspace chrome components", function () {
         ).style.getPropertyValue("--assistant-usage-percent"),
         "50%",
       );
+      render(null, container as never);
+    });
+
+    it("renders the attach-resource paperclip popover button before the model picker", async function () {
+      const container = environment.document.createElement("div");
+      const emitted: Array<{ action: unknown; payload: unknown }> = [];
+      const panel = replyPanel();
+      panel.reply = {
+        ...panel.reply,
+        resourceMenu: {
+          selectionAction: "add-resource",
+          filesAction: "add-resource",
+          selectionLabel: "Current selection",
+          filesLabel: "Files...",
+          addLabel: "Add resources",
+          full: false,
+          fullLabel: "Resource limit reached",
+        },
+        controls: [
+          {
+            id: "model",
+            label: "Model",
+            value: "m1",
+            action: "set-model",
+            payloadKey: "modelId",
+            options: [{ value: "m1", label: "Model One" }],
+          },
+        ],
+      };
+      renderReplyRegion(container, panel, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      assert.isNull(
+        container.querySelector(".assistant-panel-reply-resources"),
+      );
+      const controlsEl = container.querySelector(
+        ".assistant-panel-reply-controls",
+      )!;
+      const attachButton = controlsEl.querySelector<HTMLButtonElement>(
+        ".assistant-panel-reply-resource-add",
+      )!;
+      const modelPicker = controlsEl.querySelector(".assistant-model-picker")!;
+      assert.isOk(attachButton);
+      assert.isOk(modelPicker);
+      assert.isTrue(
+        Boolean(
+          attachButton.compareDocumentPosition(modelPicker) &
+          environment.window.Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+        "attach button must appear to the left of the model picker",
+      );
+      assert.isOk(attachButton.querySelector(".zs-icon-attach-file"));
+      assert.equal(attachButton.textContent?.trim(), "");
+      assert.equal(attachButton.getAttribute("aria-label"), "Add resources");
+      assert.equal(attachButton.getAttribute("title"), "Add resources");
+
+      attachButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const menuItems = Array.from(
+        environment.document.body.querySelectorAll<HTMLButtonElement>(
+          '.assistant-panel-reply-resource-options [role="menuitem"]',
+        ),
+      );
+      assert.lengthOf(menuItems, 2);
+      menuItems[0].click();
+      assert.deepEqual(emitted, [
+        { action: "add-resource", payload: { kind: "selection" } },
+      ]);
+
+      attachButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const secondMenuItems = Array.from(
+        environment.document.body.querySelectorAll<HTMLButtonElement>(
+          '.assistant-panel-reply-resource-options [role="menuitem"]',
+        ),
+      );
+      secondMenuItems[1].click();
+      assert.deepEqual(emitted[1], {
+        action: "add-resource",
+        payload: { kind: "files" },
+      });
+
+      const fullPanel = {
+        ...panel,
+        reply: {
+          ...panel.reply,
+          resourceMenu: {
+            ...(panel.reply.resourceMenu as Record<string, unknown>),
+            full: true,
+          },
+        },
+      };
+      renderReplyRegion(container, fullPanel, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      const fullButton = container.querySelector<HTMLButtonElement>(
+        ".assistant-panel-reply-resource-add",
+      )!;
+      assert.isTrue(fullButton.disabled);
+      assert.equal(fullButton.getAttribute("title"), "Resource limit reached");
       render(null, container as never);
     });
 
@@ -4649,18 +4775,36 @@ describe("Pi Conversation managed chrome identity", function () {
         /connect|new-conversation/.test(entry.action),
       ),
     );
-    for (const source of ["pi-conversations", "acp-chat"]) {
-      const empty = projectAssistantWorkspacePanel(
-        { source, navigation: { entries: [], groups: [] }, selection: {} },
-        {},
-        {},
-      );
-      assert.isTrue(
-        empty.context.actions.find(
-          (entry: any) => entry.action === "new-conversation",
-        )?.enabled,
-      );
-    }
+    const piEmpty = projectAssistantWorkspacePanel(
+      {
+        source: "pi-conversations",
+        navigation: { entries: [], groups: [] },
+        selection: {},
+      },
+      {},
+      {},
+    );
+    const piEmptyNew = piEmpty.context.actions.find(
+      (entry: any) => entry.action === "new-conversation",
+    );
+    assert.isTrue(piEmptyNew?.enabled);
+    assert.isUndefined(piEmptyNew?.opensMenu);
+    assert.deepEqual(piEmptyNew?.payload, { groupId: "pi-conversations" });
+
+    const acpEmpty = projectAssistantWorkspacePanel(
+      {
+        source: "acp-chat",
+        navigation: { entries: [], groups: [] },
+        selection: {},
+      },
+      {},
+      {},
+    );
+    const acpEmptyNew = acpEmpty.context.actions.find(
+      (entry: any) => entry.action === "new-conversation",
+    );
+    assert.isFalse(acpEmptyNew?.enabled);
+    assert.isTrue(acpEmptyNew?.opensMenu);
   });
 
   it("projects a visible Pi concurrency warning that transcript updates preserve", async function () {

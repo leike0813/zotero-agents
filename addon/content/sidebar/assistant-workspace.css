@@ -218,20 +218,10 @@ button {
   background: var(--assistant-accent-soft);
 }
 
-.assistant-conversation-menu small,
-.assistant-conversation-menu-heading {
-  color: var(--assistant-muted);
-}
-
 .assistant-conversation-menu small {
+  color: var(--assistant-muted);
   display: block;
   font-size: 11px;
-}
-
-.assistant-conversation-menu-heading {
-  padding: 4px 8px;
-  font-size: 11px;
-  text-transform: uppercase;
 }
 
 .assistant-conversation-menu [aria-disabled="true"] {

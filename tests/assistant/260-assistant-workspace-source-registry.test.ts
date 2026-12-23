@@ -370,7 +370,7 @@ describe("assistant workspace shell lane memory", function () {
     assert.equal(document.activeElement?.getAttribute("aria-selected"), "true");
   });
 
-  it("opens a shared creation menu and sends one canonical action for the chosen source", async function () {
+  it("scopes the creation menu to ACP backends and never opens it for built-in conversations", async function () {
     const document = environment.document;
     (
       document.getElementById("assistant-lane-conversations") as HTMLElement
@@ -418,20 +418,39 @@ describe("assistant workspace shell lane memory", function () {
         },
       }),
     );
-    const frame = document.getElementById(
+    const piFrame = document.getElementById(
       "assistant-frame-pi-conversations",
     ) as HTMLIFrameElement;
-    frame.dispatchEvent(new environment.window.Event("load"));
-    frame.contentDocument!.body.innerHTML =
+    piFrame.dispatchEvent(new environment.window.Event("load"));
+    piFrame.contentDocument!.body.innerHTML =
       '<button class="assistant-panel-action-new-conversation">+</button>';
-    const opener = frame.contentDocument!.querySelector("button")!;
+    const piBridge = (piFrame.contentWindow as any)[
+      ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY
+    ];
+    piBridge.sendAction({
+      source: "pi-conversations",
+      owner: null,
+      action: "open-conversation-menu",
+      actionId: "pi-menu-open",
+      payload: {},
+    });
+    assert.isNull(document.querySelector('[role="menu"]'));
+
+    (document.getElementById("assistant-tab-acp-chat") as HTMLElement).click();
+    const acpFrame = document.getElementById(
+      "assistant-frame-acp-chat",
+    ) as HTMLIFrameElement;
+    acpFrame.dispatchEvent(new environment.window.Event("load"));
+    acpFrame.contentDocument!.body.innerHTML =
+      '<button class="assistant-panel-action-new-conversation">+</button>';
+    const opener = acpFrame.contentDocument!.querySelector("button")!;
     opener.focus();
-    const bridge = (frame.contentWindow as any)[
+    const acpBridge = (acpFrame.contentWindow as any)[
       ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY
     ];
     const open = () =>
-      bridge.sendAction({
-        source: "pi-conversations",
+      acpBridge.sendAction({
+        source: "acp-chat",
         owner: null,
         action: "open-conversation-menu",
         actionId: "menu-open",
@@ -443,8 +462,10 @@ describe("assistant workspace shell lane memory", function () {
     const items = Array.from(
       menu!.querySelectorAll('[role="menuitem"]'),
     ) as HTMLButtonElement[];
-    assert.include(items[0].textContent, "Zotero Agent");
-    assert.equal(items[2].getAttribute("aria-disabled"), "true");
+    assert.lengthOf(items, 2);
+    assert.include(items[0].textContent, "External one");
+    assert.notInclude(menu!.textContent || "", "Zotero Agent");
+    assert.equal(items[1].getAttribute("aria-disabled"), "true");
     items[0].dispatchEvent(
       new environment.window.KeyboardEvent("keydown", {
         key: "Escape",
@@ -452,16 +473,9 @@ describe("assistant workspace shell lane memory", function () {
       }),
     );
     assert.isNull(document.querySelector('[role="menu"]'));
-    assert.strictEqual(frame.contentDocument!.activeElement, opener);
+    assert.strictEqual(acpFrame.contentDocument!.activeElement, opener);
     open();
-    const first = document.querySelector('[role="menuitem"]') as HTMLElement;
-    first.dispatchEvent(
-      new environment.window.KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-      }),
-    );
-    const chosen = document.activeElement as HTMLButtonElement;
+    const chosen = document.querySelector('[role="menuitem"]') as HTMLElement;
     assert.include(chosen.textContent, "External one");
     chosen.click();
     chosen.click();

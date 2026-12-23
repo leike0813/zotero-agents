@@ -2600,6 +2600,70 @@ summary,
   background: var(--asst-surface-soft);
 }
 
+.assistant-panel-reply-resources {
+  padding: 6px 28px 0 8px;
+}
+
+.assistant-panel-reply-resource-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-panel-reply-resource {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--asst-line);
+  border-radius: var(--asst-radius-sm);
+  background: var(--asst-surface-soft);
+  color: var(--asst-text-soft);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.assistant-panel-reply-resource.is-unavailable {
+  border-color: var(--asst-danger);
+  color: var(--asst-danger);
+}
+
+.assistant-panel-reply-resource-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-panel-reply-resource-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--asst-muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.assistant-panel-reply-resource-remove:hover:not(:disabled),
+.assistant-panel-reply-resource-remove:focus-visible {
+  background: var(--zs-surface-hover);
+  color: var(--asst-text);
+}
+
 .assistant-panel-reply-input {
   width: 100%;
   min-height: 36px;
@@ -2683,6 +2747,28 @@ summary,
   color: var(--asst-text);
 }
 
+.assistant-panel-reply-footer .assistant-panel-reply-resource-add {
+  flex: 0 0 auto;
+  width: 26px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.assistant-panel-reply-footer .assistant-panel-reply-resource-add:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.assistant-panel-reply-footer
+  .assistant-panel-reply-resource-add:hover:not(:disabled)
+  .assistant-composer-control-icon,
+.assistant-panel-reply-footer
+  .assistant-panel-reply-resource-add:focus-visible
+  .assistant-composer-control-icon {
+  color: var(--asst-text);
+}
+
 .assistant-composer-control-icon {
   flex: 0 0 auto;
   --zs-icon-size: 14px;
@@ -2761,6 +2847,10 @@ summary,
   .assistant-panel-reply-footer .assistant-composer-picker-trigger {
     padding: 0 6px;
     gap: 0;
+  }
+
+  .assistant-panel-reply-footer .assistant-panel-reply-resource-add {
+    padding: 0;
   }
 }
 

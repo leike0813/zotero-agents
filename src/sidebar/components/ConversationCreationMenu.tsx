@@ -11,7 +11,6 @@ export type ConversationCreationOption = {
 
 export function ConversationCreationMenu(props: {
   options: ConversationCreationOption[];
-  externalLabel: string;
   top: number;
   left: number;
   onChoose: (option: ConversationCreationOption) => void;
@@ -52,16 +51,8 @@ export function ConversationCreationMenu(props: {
         items[next]?.focus();
       }}
     >
-      {props.options.map((option, index) => (
+      {props.options.map((option) => (
         <div key={option.source + "\n" + option.groupId} role="none">
-          {index === 1 ? (
-            <div
-              class="assistant-conversation-menu-heading"
-              role="presentation"
-            >
-              {props.externalLabel}
-            </div>
-          ) : null}
           <button
             type="button"
             role="menuitem"

@@ -39,7 +39,7 @@ as deprecated user-facing entries. Internal open functions may remain, but they
 SHALL route to the unified Assistant shell and activate the requested tab.
 
 The shell owns source selection, publication/action forwarding, frame lifecycle
-and the shared conversation creation menu. It reads the invoking banner button
+and the ACP conversation creation menu. It reads the invoking banner button
 only to anchor the menu and restore focus; child regions retain DOM ownership.
 
 ## Panel Layout Model
@@ -562,13 +562,17 @@ SHALL show only a bounded recent subset plus `Show more...`. Selecting
 `Show more...` SHALL open the all-session drawer and focus the current backend
 group.
 
-The banner `+` in either conversation source opens the same shell-owned menu:
-Zotero Agent first, then configured External Agent backends. Unavailable entries
-show their reason. A choice switches source and dispatches one canonical
-`new-conversation` action with the chosen group ID. Escape/outside dismissal
-returns focus; source or document changes close the menu. Skill Runs has no
-creation button. Pi exposes Model and Reasoning selectors; no synthetic mode
-or external connect/disconnect control is projected for the local runtime.
+Conversation creation is scoped to the active source tab: the banner `+` in
+Zotero Agent (`pi-conversations`) directly dispatches `new-conversation` for
+Zotero Agent without offering ACP backends; the banner `+` in External Agent
+(`acp-chat`) opens the shell-owned menu listing only configured External Agent
+backends (disabled when none are configured), with unavailable entries showing
+their reason, and dispatches one canonical `new-conversation` action for the
+chosen ACP group ID. Escape/outside dismissal returns focus; source or document
+changes close the menu. Skill Runs has no creation button. Pi exposes an attach
+resource icon button to the left of Model, plus Model and Reasoning selectors;
+no synthetic mode or external connect/disconnect control is projected for the
+local runtime.
 
 ### ACP Skills
 
