@@ -60,6 +60,7 @@ const PI_DEFAULT_KEYS = [
   "global",
   "conversation",
   "skillRun",
+  "subagent",
   "auxiliary",
 ] as const;
 
@@ -1511,21 +1512,31 @@ export function piWorkflowSelection(
  * selection is a configuration error: neither a directory row nor the first
  * available card is ever chosen on the user's behalf.
  */
-export function resolvePiModelSelection(args: {
-  kind: "conversation" | "skillRun";
-  catalog: Pick<PiCatalog, "revision" | "models">;
-  credentials?: readonly Pick<PiCredentialMetadata, "id" | "kind">[];
-  explicit?: PiSelection;
-  ownerSelection?: PiSelection;
-}): PiModelSelectionSnapshot {
+export function resolvePiModelSelection(
+  args: {
+    catalog: Pick<PiCatalog, "revision" | "models">;
+    credentials?: readonly Pick<PiCredentialMetadata, "id" | "kind">[];
+  } & (
+    | { kind: "subagent"; parent: PiModelSelectionSnapshot }
+    | {
+        kind: "conversation" | "skillRun";
+        explicit?: PiSelection;
+        ownerSelection?: PiSelection;
+      }
+  ),
+): PiModelSelectionSnapshot {
   const state = loadPiProviderConfigurationState();
   const credentials = args.credentials || [];
-  const options = [
-    args.explicit,
-    args.ownerSelection,
-    state.defaults[args.kind],
-    state.defaults.global,
-  ];
+  if (args.kind === "subagent" && !state.defaults.subagent) return args.parent;
+  const options =
+    args.kind === "subagent"
+      ? [state.defaults.subagent]
+      : [
+          args.explicit,
+          args.ownerSelection,
+          state.defaults[args.kind],
+          state.defaults.global,
+        ];
   for (const option of options) {
     if (!option) continue;
     const card = state.configurations.find(
@@ -1542,7 +1553,8 @@ export function resolvePiModelSelection(args: {
       card,
       args.catalog,
       credentials,
-      option.reasoning,
+      option.reasoning ??
+        (args.kind === "subagent" ? args.parent.reasoning : undefined),
       option.modelId,
     );
     if (typeof resolved === "string") throw new Error(resolved);

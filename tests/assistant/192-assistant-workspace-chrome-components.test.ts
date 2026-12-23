@@ -4498,6 +4498,57 @@ describe("Assistant Workspace chrome components", function () {
       );
     });
 
+    it("updates expandable subagent details without replacing the transcript row", function () {
+      const container = environment.document.createElement("section");
+      const item: any = {
+        itemId: "pi-subagent:turn\ncall",
+        itemKind: "tool-call",
+        toolKind: "subagent",
+        toolName: "subagent",
+        status: "in-progress",
+        progressTasks: [
+          { id: "task", status: "running", model: "m", text: "working" },
+        ],
+      };
+      const render = () =>
+        renderAssistantTranscript({
+          container,
+          items: [item],
+          mode: "plain",
+          labels: {
+            subagent: "Subagent",
+            taskRunning: "running",
+            taskDetails: "Task details",
+          },
+        });
+      render();
+      const row = container.querySelector(
+        '[data-assistant-item-kind="tool-call"]',
+      );
+      assert.isOk(row);
+      const detail = container.querySelector(
+        ".assistant-transcript-subagent-task",
+      ) as HTMLDetailsElement;
+      assert.isOk(detail);
+      detail.open = true;
+      detail.dispatchEvent(new environment.window.Event("toggle"));
+      item.progressTasks[0].text = "finished";
+      item.progressTasks[0].status = "completed";
+      render();
+      assert.strictEqual(
+        container.querySelector('[data-assistant-item-kind="tool-call"]'),
+        row,
+      );
+      assert.include(container.textContent || "", "finished");
+      assert.isTrue(
+        (
+          container.querySelector(
+            ".assistant-transcript-subagent-task",
+          ) as HTMLDetailsElement
+        ).open,
+      );
+    });
+
     it("keeps collapsed streaming thought preview updated and truncates to the tail window", function () {
       const container = environment.document.createElement("section");
       environment.document.body.appendChild(container);

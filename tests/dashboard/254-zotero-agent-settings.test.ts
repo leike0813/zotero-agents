@@ -833,6 +833,61 @@ describe("zotero agent settings page (src/dashboard)", function () {
     );
   });
 
+  it("assigns and clears the subagent card and its independent reasoning", async function () {
+    const snapshot = withConnection();
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    const purpose = byTestId(page.root, "purpose-card-1-subagent");
+    assert.ok(purpose, "the model card exposes the subagent purpose");
+    assert.include(
+      purpose!.textContent || "",
+      "inherits this turn's main agent",
+    );
+    click(page.root, "purpose-card-1-subagent");
+    const assign = page.actions
+      .filter((entry) => entry.action === "pi-set-defaults")
+      .at(-1)!;
+    assert.equal(assign.payload.purpose, "subagent");
+    assert.equal(assign.payload.configurationId, "card-1");
+    assert.equal(assign.payload.reasoning, undefined);
+    page.settle(assign);
+    const updated = withConnection();
+    updated.state.defaults.subagent = {
+      configurationId: "card-1",
+      reasoning: "high",
+    };
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: updated },
+    });
+    const reasoning = byTestId(page.root, "reasoning-subagent-card-1");
+    assert.ok(reasoning, "assigned subagent reasoning can be set separately");
+    (reasoning!.querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    click(page.root, "reasoning-subagent-card-1-option-inherit");
+    const choose = page.actions
+      .filter((entry) => entry.action === "pi-set-defaults")
+      .at(-1)!;
+    assert.equal(choose.payload.purpose, "subagent");
+    assert.equal(choose.payload.configurationId, "card-1");
+    assert.equal(choose.payload.reasoning, undefined);
+    page.settle(choose);
+    const reasoningInherited = withConnection();
+    reasoningInherited.state.defaults.subagent = {
+      configurationId: "card-1",
+    };
+    page.controller.handleMessage({
+      data: {
+        type: "zotero-agent-settings:snapshot",
+        payload: reasoningInherited,
+      },
+    });
+    click(page.root, "purpose-card-1-subagent");
+    const clear = page.actions
+      .filter((entry) => entry.action === "pi-set-defaults")
+      .at(-1)!;
+    assert.equal(clear.payload.configurationId, undefined);
+  });
+
   it("previews a removal effect before removing a model", function () {
     const page = createPage(withConnection());
     page.controller.handlers.navigate("connections");

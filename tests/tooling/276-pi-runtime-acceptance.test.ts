@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { PI_RUNTIME_VERSION } from "../../src/config/piRuntimeBuild";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -209,7 +210,7 @@ describe("Pi runtime acceptance", () => {
           "history-usage-frozen",
         ],
         catalog: {
-          runtimeVersion: "1.0.0",
+          runtimeVersion: PI_RUNTIME_VERSION,
           revisionA: "snapshot-a",
           revisionB: "snapshot-b",
           unchangedXpi: true,

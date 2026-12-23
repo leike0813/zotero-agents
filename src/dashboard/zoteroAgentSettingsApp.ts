@@ -95,6 +95,7 @@ export const PURPOSES: {
     fallback: "Conversation",
   },
   { key: "skillRun", label: "purposeSkillRun", fallback: "Skill Run" },
+  { key: "subagent", label: "purposeSubagent", fallback: "Subagent" },
   { key: "auxiliary", label: "purposeTitle", fallback: "Title" },
 ];
 
@@ -1768,11 +1769,17 @@ export function createZoteroAgentSettingsController(
                   "purposeDisableTitle",
                   "Click to disable automatic titles",
                 )
-              : text(
-                  labels(),
-                  "purposeInherit",
-                  "Click to return to the general default",
-                )
+              : key === "subagent"
+                ? text(
+                    labels(),
+                    "subagentInherit",
+                    "If no model is selected, the subagent inherits this turn's main agent; it does not use the global default.",
+                  )
+                : text(
+                    labels(),
+                    "purposeInherit",
+                    "Click to return to the general default",
+                  )
           : key === "auxiliary"
             ? text(
                 labels(),
@@ -1826,6 +1833,27 @@ export function createZoteroAgentSettingsController(
                 value: level,
                 label: REASONING_LABELS[level] || level,
               })),
+            }
+          : null,
+      subagentReasoning:
+        defaults().subagent?.configurationId === card.id &&
+        card.reasoningLevels?.length
+          ? {
+              value: defaults().subagent?.reasoning || "inherit",
+              options: [
+                {
+                  value: "inherit",
+                  label: text(
+                    labels(),
+                    "subagentReasoningInherit",
+                    "Inherit this turn's main agent",
+                  ),
+                },
+                ...card.reasoningLevels.map((level) => ({
+                  value: level,
+                  label: REASONING_LABELS[level] || level,
+                })),
+              ],
             }
           : null,
       purposes,
@@ -4344,6 +4372,16 @@ export function createZoteroAgentSettingsController(
       dispatch("pi-set-defaults", cardId, {
         purpose: key,
         ...(value ? { configurationId: value } : {}),
+      });
+      render();
+    },
+    setSubagentReasoning(cardId, reasoning) {
+      dispatch("pi-set-defaults", cardId, {
+        purpose: "subagent",
+        configurationId: cardId,
+        ...(reasoning !== "inherit"
+          ? { reasoning: reasoning as PiReasoningLevel }
+          : {}),
       });
       render();
     },

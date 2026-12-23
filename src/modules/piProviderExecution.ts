@@ -8,7 +8,6 @@ import type {
 import {
   createAssistantMessageEventStream,
   getCurrentTools,
-  Type,
   normalizeContext,
 } from "@earendil-works/pi-ai";
 import { streamSimple as streamOpenAIResponses } from "@earendil-works/pi-ai/api/openai-responses";
@@ -991,10 +990,12 @@ export function createPiProviderModelSource(
         {
           name: "schema_probe",
           description: "Schema compatibility probe. Do not call.",
-          parameters: Type.Object(
-            { id: Type.Ref("#/$defs/Id") },
-            { $defs: { Id: Type.String() } },
-          ),
+          parameters: {
+            type: "object",
+            properties: { id: { $ref: "#/$defs/Id" } },
+            required: ["id"],
+            $defs: { Id: { type: "string" } },
+          },
         },
       ];
     }

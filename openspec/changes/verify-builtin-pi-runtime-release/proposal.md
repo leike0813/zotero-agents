@@ -2,7 +2,7 @@
 
 ## Why
 
-C01–C19 已交付 Pi 执行能力，但定向测试不能证明完整候选通过安装升级、兼容矩阵、容量和真实服务验收。C20 按 [#58 规划地图](https://github.com/leike0813/zotero-agents/issues/58) 与 [#68 完整交接决议](https://github.com/leike0813/zotero-agents/issues/68#issuecomment-5967268824)，验收包含匹配 Pi core/ai 1.0.0、独立模型目录及官方 Sign in with ChatGPT 的完整候选，沿用 #26 的验收工具与其它门槛。
+C01–C19 已交付 Pi 执行能力，但定向测试不能证明完整候选通过安装升级、兼容矩阵、容量和真实服务验收。C20 按 [#58 规划地图](https://github.com/leike0813/zotero-agents/issues/58) 与 [#68 完整交接决议](https://github.com/leike0813/zotero-agents/issues/68#issuecomment-5967268824)，当前候选验收包含匹配 Pi core/ai 1.11.0、独立模型目录、官方 Sign in with ChatGPT 和两个 owner 的原生 subagent 工具，沿用 #26 的验收工具与其它门槛。原 1.0.0 阶段证据按历史候选保留。
 
 ## What Changes
 

@@ -257,6 +257,7 @@ export type PiProviderDefaults = {
   global?: PiSelection;
   conversation?: PiSelection;
   skillRun?: PiSelection;
+  subagent?: PiSelection;
   auxiliary?: PiSelection;
 };
 export type PiProviderConfigurationState = {

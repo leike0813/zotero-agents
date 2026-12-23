@@ -5,7 +5,10 @@ import * as mcp from "../../piMcpSourceRegistry";
 import * as web from "../../piBrokeredWebTools";
 import * as catalogOwner from "../../piModelCatalog";
 import { openRuntimeFilePicker } from "../../../platform/filePicker";
-import type { PiCatalog } from "../../../shared/piProviderContract";
+import type {
+  PiCatalog,
+  PiReasoningLevel,
+} from "../../../shared/piProviderContract";
 import type {
   ZoteroAgentSettingsSnapshot,
   ZoteroAgentSettingsModelsQuery,
@@ -364,12 +367,31 @@ export async function createZoteroAgentSettingsOwner(
       };
       const purpose = payload.purpose as keyof typeof defaults;
       if (
-        !["global", "conversation", "skillRun", "auxiliary"].includes(purpose)
+        ![
+          "global",
+          "conversation",
+          "skillRun",
+          "subagent",
+          "auxiliary",
+        ].includes(purpose)
       )
         return { ok: false, code: "invalid_default_purpose" };
+      if (
+        purpose === "subagent" &&
+        payload.reasoning !== undefined &&
+        !providers.PI_REASONING_LEVELS.includes(
+          payload.reasoning as PiReasoningLevel,
+        )
+      )
+        return { ok: false, code: "invalid_reasoning" };
       if (payload.configurationId)
         defaults[purpose] = {
           configurationId: String(payload.configurationId),
+          ...(purpose === "subagent" && payload.reasoning !== undefined
+            ? {
+                reasoning: payload.reasoning as PiReasoningLevel,
+              }
+            : {}),
         };
       else delete defaults[purpose];
       providers.setPiProviderDefaults(

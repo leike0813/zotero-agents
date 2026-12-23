@@ -233,9 +233,13 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           root,
           endpoint,
         });
+        const delegated = encodeURIComponent(JSON.stringify({ tasks: [
+          { id: "view", prompt: "[system-e2e:tool:zotero_context_get_current_view] first turn", tools: ["zotero_context_get_current_view"] },
+          { id: "summary", prompt: "Review independently", tools: [] },
+        ] }));
         const first = await coordinator.send(
           conversationId,
-          "PI-01 [system-e2e:tool:zotero_context_get_current_view] first turn",
+          `PI-01 [system-e2e:tool:subagent] [system-e2e:tool-input:${delegated}]`,
           async () => true,
         );
         const settledFirst = await first.result;
@@ -260,6 +264,14 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           JSON.stringify(settledSecond),
         );
         assert.isAtLeast(durableTurns, 2, "the second turn must be durable");
+        const batch = owner.entries.find(entry => entry.kind === "tool_result" &&
+          (entry.payload as {name?: string}).name === "subagent");
+        const results = JSON.parse((batch?.payload as {text?: string})?.text || "{}");
+        assert.deepEqual(results.value?.tasks?.map((task: {status: string}) => task.status),
+          ["completed","completed"], JSON.stringify(results.failure));
+        assert.isTrue(owner.entries.some(entry => entry.kind === "tool_call_receipt" &&
+          (entry.payload as {name?:string}).name === "zotero_context_get_current_view" &&
+          (entry.payload as {outcome?:string}).outcome === "completed"));
         assert.isTrue(
           owner.entries.some(
             (entry) =>

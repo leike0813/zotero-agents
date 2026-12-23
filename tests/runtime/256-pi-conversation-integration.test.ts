@@ -1,11 +1,15 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
+import {
+  flushRuntimeLogsPersistence,
+  listRuntimeLogs,
+} from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { readOwnerAudit } from "./piOwnerAuditRead";
 import { createPiConversationCoordinator } from "../../src/modules/piConversation";
+import { createPiRuntimeLifecycle } from "../../src/modules/piRuntimeLifecycle";
 import { inspectPiOwner } from "../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
@@ -55,6 +59,7 @@ describe("Pi Conversation integration", function () {
     installPluginStateNodeSqliteAdapter();
   });
   afterEach(async function () {
+    await flushRuntimeLogsPersistence();
     resetPluginStateStoreForTests();
     if (prior === undefined) delete process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
     else process.env.ZOTERO_SKILLS_RUNTIME_ROOT = prior;
@@ -143,6 +148,347 @@ describe("Pi Conversation integration", function () {
     ]);
     await coordinator.dispose();
   });
+
+  it("rejects oversized batches, runs at most four workers and cancels the queue", async function () {
+    let started = 0;
+    let open!: () => void;
+    const full = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const batch = (length: number) => ({
+      toolCalls: [
+        {
+          name: "subagent",
+          callId: "batch" + length,
+          arguments: {
+            tasks: Array.from({ length }, (_, i) => ({
+              id: length === 2 ? "duplicate" : "task" + i,
+              prompt: "batch" + length,
+              tools: [],
+            })),
+          },
+        },
+      ],
+    });
+    let parent = true;
+    const prompts: string[] = [];
+    const coordinator = createPiConversationCoordinator({
+      root,
+      lifecycle: createPiRuntimeLifecycle({ capacity: 8 }),
+      resolveModel: async () => model,
+      execution: () => {
+        if (parent) {
+          parent = false;
+          return createPiTextProviderSource({
+            steps: [batch(17), batch(2), batch(16), { text: "done" }],
+          });
+        }
+        const child = createPiTextProviderSource({ steps: [{ text: "done" }] });
+        return {
+          ...child,
+          source: async (input) => {
+            prompts.push(JSON.stringify(input.context.messages));
+            if (++started === 4) open();
+            await gate;
+            return child.source(input);
+          },
+        };
+      },
+    });
+    try {
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      const turn = await coordinator.send(id, "dispatch");
+      await Promise.race([full, turn.result]);
+      coordinator.cancel(id);
+      release();
+      assert.equal((await turn.result).status, "canceled");
+      assert.lengthOf(prompts, 4);
+      for (const prompt of prompts) assert.include(prompt, "batch16");
+    } finally {
+      release();
+      await coordinator.dispose();
+    }
+  });
+
+  it("delegates isolated tasks and merges their ordered results and usage once", async function () {
+    const children: string[][] = [];
+    const usage = {
+      input: 3,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 5,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () => {
+        const source = createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "batch",
+                  name: "subagent",
+                  arguments: {
+                    tasks: [
+                      { id: "one", prompt: "first" },
+                      { id: "two", prompt: "second", tools: [] },
+                    ],
+                  },
+                },
+              ],
+            },
+            { text: "combined" },
+          ],
+        });
+        return {
+          ...source,
+          source: (input) => {
+            const user = input.context.messages.find((m) => m.role === "user");
+            const prompt = JSON.stringify(user?.content);
+            if (prompt.includes("private parent")) return source.source(input);
+            children.push(
+              getCurrentTools(input.context.messages).map((t) => t.name),
+            );
+            return createPiTextProviderSource({
+              steps: [{ text: prompt.includes("first") ? "A" : "B", usage }],
+            }).source(input);
+          },
+        };
+      },
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    try {
+      const result = await (
+        await coordinator.send(id, "private parent")
+      ).result;
+      assert.equal(result.status, "completed", JSON.stringify(result));
+      assert.lengthOf(children, 2);
+      assert.isTrue(children.some((names) => names.length === 0));
+      assert.include(children.flat(), "read");
+      assert.isEmpty(
+        children
+          .flat()
+          .filter((name) =>
+            [
+              "subagent",
+              "write",
+              "bash",
+              "powershell",
+              "zotero_item_create",
+            ].includes(name),
+          ),
+      );
+      const { entries } = await inspectPiOwner(
+        { kind: "conversation", ownerId: id },
+        root,
+      );
+      const results = entries.filter((e) => e.kind === "tool_result");
+      assert.lengthOf(results, 1);
+      const batch = JSON.parse((results[0].payload as { text: string }).text);
+      assert.deepEqual(
+        batch.value.tasks.map((t: { text: string }) => t.text),
+        ["A", "B"],
+      );
+      assert.equal(
+        (await coordinator.readModel(id)).usage.purposeTotals.main.totalTokens,
+        10,
+      );
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  it("checks each delegated Zotero mutation against that task's library grant", async function () {
+    const writes: number[] = [];
+    let invocation = 0;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      definitions: async () => [
+        {
+          name: "mutate",
+          capabilityId: "test.mutate",
+          delegation: "zotero",
+          description: "Mutate a single library",
+          schema: {
+            type: "object",
+            properties: { id: { type: "integer" } },
+            required: ["id"],
+          },
+          minimumEffects: ["zotero-mutation"],
+          maxResultBytes: 1024,
+          classify: (value) => ({
+            effects: ["zotero-mutation"],
+            authorizationKeys: [],
+            resourceKeys: ["library:" + (value as { id: number }).id],
+            cost: 1,
+          }),
+          execute: async (value) => {
+            writes.push((value as { id: number }).id);
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+            };
+          },
+        },
+      ],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls:
+                invocation++ === 0
+                  ? [
+                      {
+                        callId: "batch",
+                        name: "subagent",
+                        arguments: {
+                          tasks: [1, 2].map((id) => ({
+                            id: "worker" + id,
+                            mode: "write",
+                            prompt: "apply changes",
+                            scope: { libraryIds: [id] },
+                          })),
+                        },
+                      },
+                    ]
+                  : [1, 2].map((id) => ({
+                      name: "mutate",
+                      callId: "change" + id,
+                      arguments: { id },
+                    })),
+            },
+            { text: "done" },
+          ],
+        }),
+    });
+    try {
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      coordinator.setAutoApprovePermissions(id, true);
+      assert.equal(
+        (await (await coordinator.send(id, "mutate")).result).status,
+        "completed",
+      );
+      assert.sameMembers(writes, [1, 2]);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  for (const auto of [false, true]) {
+    it(`scopes subagent writes to the approved batch (auto=${auto})`, async function () {
+      let sent = false;
+      const coordinator = createPiConversationCoordinator({
+        root,
+        resolveModel: async () => model,
+        execution: () => {
+          const parent = createPiTextProviderSource({
+            steps: [{ text: "done" }],
+          });
+          const child = createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: ["review.txt", "outside.txt"].map((path, index) => ({
+                  name: "write",
+                  callId: "write" + index,
+                  arguments: { path, content: "review" },
+                })),
+              },
+              { text: "reviewed" },
+            ],
+          });
+          return {
+            ...parent,
+            source: (input) => {
+              if (
+                !getCurrentTools(input.context.messages).some(
+                  (t) => t.name === "subagent",
+                )
+              )
+                return child.source(input);
+              if (sent) return parent.source(input);
+              sent = true;
+              return createPiTextProviderSource({
+                steps: [
+                  {
+                    toolCalls: [
+                      {
+                        name: "subagent",
+                        callId: "delegate",
+                        arguments: {
+                          tasks: [
+                            {
+                              id: "review",
+                              mode: "write",
+                              prompt: "write a review",
+                              scope: { paths: ["review.txt"] },
+                              tools: ["write"],
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }).source(input);
+            },
+          };
+        },
+      });
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      const owner = { kind: "conversation" as const, ownerId: id };
+      const workspace = path.join(piOwnerPaths(owner, root).dir, "workspace");
+      try {
+        coordinator.setAutoApprovePermissions(id, auto);
+        let result = await (await coordinator.send(id, "review")).result;
+        if (!auto) {
+          assert.equal(
+            result.status,
+            "waiting_permission",
+            JSON.stringify(result),
+          );
+          assert.notInclude(await fs.readdir(workspace), "review.txt");
+          assert.deepInclude(
+            (await coordinator.readModel(id)).pending[0].admissionFacts,
+            { model: "test" },
+          );
+          result = await (await coordinator.permission(
+            id,
+            "delegate",
+            "approve",
+          ))!.result;
+        }
+        assert.equal(result.status, "completed", JSON.stringify(result));
+        assert.equal(
+          await fs.readFile(path.join(workspace, "review.txt"), "utf8"),
+          "review",
+        );
+        assert.notInclude(await fs.readdir(workspace), "outside.txt");
+        const { entries } = await inspectPiOwner(owner, root);
+        assert.lengthOf(
+          entries.filter((e) => e.kind === "permission_pending"),
+          auto ? 0 : 1,
+        );
+        assert.lengthOf(
+          entries.filter((e) => e.kind === "tool_result"),
+          1,
+        );
+      } finally {
+        await coordinator.dispose();
+      }
+    });
+  }
 
   it("auto-approves only the enabled conversation's authorized effects", async function () {
     let writes = 0;

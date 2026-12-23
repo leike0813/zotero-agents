@@ -135,6 +135,7 @@ function readDefinition(
 ): PiGatewayToolDefinition {
   const writes = effects.includes("workspace-mutation");
   return {
+    ...(!writes ? { delegation: "read" as const } : {}),
     capabilityId,
     name,
     description,
@@ -2044,6 +2045,7 @@ function mutationDefinition(
   const resourceKeys = (value: JsonValue) =>
     spec.libraries(value as JsonObject).map((id) => "library:" + String(id));
   return {
+    delegation: "zotero",
     capabilityId: spec.capabilityId,
     name: spec.name,
     description: "Mutate Zotero " + spec.capabilityId.replaceAll("_", " "),

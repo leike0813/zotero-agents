@@ -2,7 +2,7 @@
 
 ## Context
 
-采用 [#26 C20 accepted plan](https://github.com/leike0813/zotero-agents/issues/26#issuecomment-5551922404)，并按 [#58 规划地图](https://github.com/leike0813/zotero-agents/issues/58) 与 [#68 完整交接决议](https://github.com/leike0813/zotero-agents/issues/68#issuecomment-5967268824) 承接三个顺序实施 change 的完整新候选。`upgrade-builtin-pi-runtime`、`decouple-builtin-pi-model-catalog`、`replace-builtin-pi-codex-auth-with-chatgpt` 均已完成实施并归档。v0.9.0 的固定 dev commit 基线仍为 `9218f30899e47d6e9b852dec978be81b1f802c2f`；旧候选尝试仅作回归参考。
+采用 [#26 C20 accepted plan](https://github.com/leike0813/zotero-agents/issues/26#issuecomment-5551922404)，并按 [#58 规划地图](https://github.com/leike0813/zotero-agents/issues/58) 与 [#68 完整交接决议](https://github.com/leike0813/zotero-agents/issues/68#issuecomment-5967268824) 承接完整候选。既有 1.0.0 SDK、独立模型目录和 ChatGPT 阶段证据继续按其历史身份保留；当前候选声明精确升级 core/ai 至 1.11.0，并包含两个 owner 的原生 subagent 工具。v0.9.0 的固定 dev commit 基线仍为 `9218f30899e47d6e9b852dec978be81b1f802c2f`；旧候选尝试仅作回归参考。
 
 ## Goals / Non-Goals
 
@@ -21,6 +21,7 @@
 - **容量**：Windows/Linux Zotero 10 均探索 4/6/8/12 并发，最终候选在 6 并发下验收延迟、RSS 和任务完整性。实际占用 7–12 槽时持续显示性能告警，回落到 6 槽时清除。硬上限 12 槽，其中两个预留前台；满载后请求在原队列等待符合准入条件的空槽。60 秒预热、60 秒 idle、15 分钟负载、120 秒 settle，禁止强制 GC。
 - **lane 归属**：用户批准新 Auto Skill Run 进入 background；模式在 admission 固定，Auto 的继续仍属 background。Conversation/Interactive 使用 foreground，安全启动续跑保持 background。统一在 Skill Run turn 的既有准入点选择 lane，复用生命周期的总量、后台上限、前台预留及 FIFO；测试通过实际 dispatch 与容量观察验证，不能改写 lane。
 - **报告与门禁**：JSON/Markdown 投影仅输出安全身份、结构化数值和相对 artifact 引用。现有 coordinator 同时保留 Node full/lint、Host Bridge 和 content gates。候选变化使证据失效，文档/归档复用必须明确证明 XPI 和测试定义均不变。
+- **当前 Pi SDK 与 subagent 候选**：执行 SDK 精确锁定 `@earendil-works/pi-agent-core` / `@earendil-works/pi-ai` 1.11.0；模型目录 seed 继续独立管理，运行时保留 Zotero browser 边界。Conversation 与 Skill Run 各暴露一个父级原生 subagent 工具。每批 1–16 个独立上下文任务、最多四个并发，结果按输入顺序汇总且单项失败隔离；共享父租约并至多复用一个额外 background 余量，取消后按物理结算释放占用。读操作受限于文件、库、检索和已授权网页；写任务须声明路径、独占临时目录或库 ID，每批统一走一次审批或自动批准。自动策略无批准时拒绝写入但保留只读任务；不授予递归 Shell/MCP 控制、提交或超出当前 Skill 的权限。子模型可选模型与推理设置，默认继承本轮主模型选择。进度与终态写入同一工具调用记录，用量归入父 turn。
 
 ## Files
 
