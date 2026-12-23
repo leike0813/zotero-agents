@@ -628,6 +628,20 @@ export function buildAssistantPanelLabels() {
       thinking: l("assistant-panel-transcript-thinking", "Thought"),
       status: l("assistant-panel-transcript-status", "Status"),
       tool: l("assistant-panel-transcript-tool", "Tool"),
+      subagent: l("assistant-panel-transcript-subagent", "Subagent"),
+      taskDetails: l("assistant-panel-transcript-task-details", "Task details"),
+      taskCompleted: l(
+        "assistant-panel-transcript-task-completed",
+        "completed",
+      ),
+      taskFailed: l("assistant-panel-transcript-task-failed", "failed"),
+      taskCanceled: l("assistant-panel-transcript-task-canceled", "canceled"),
+      taskUnknown: l(
+        "assistant-panel-transcript-task-unknown",
+        "outcome unknown",
+      ),
+      taskQueued: l("assistant-panel-transcript-task-queued", "queued"),
+      taskRunning: l("assistant-panel-transcript-task-running", "running"),
       toolActivity: l(
         "assistant-panel-transcript-tool-activity",
         "Tool activity",

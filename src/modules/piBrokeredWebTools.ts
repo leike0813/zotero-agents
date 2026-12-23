@@ -1711,6 +1711,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
     };
     return [
       {
+        delegation: "read",
         capabilityId: "web.search",
         name: "web_search",
         description:
@@ -1778,6 +1779,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         },
       },
       {
+        delegation: "read",
         capabilityId: "web.fetch",
         name: "web_fetch",
         description:

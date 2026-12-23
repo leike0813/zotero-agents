@@ -242,6 +242,89 @@ describe("Pi Runtime lifecycle", function () {
     lifecycle.closeAdmission();
   });
 
+  it("grants only immediately available child leases and never queues", async function () {
+    const lifecycle = createPiRuntimeLifecycle({ capacity: 6 });
+    const parent = await lifecycle.acquire(
+      request("child-parent", "background"),
+    );
+    const children = [];
+    try {
+      assert.isFunction(parent.tryAcquireChild);
+      for (let index = 0; index < 3; index++) {
+        const child = parent.tryAcquireChild!();
+        assert.isDefined(child);
+        assert.equal(child!.deadline, parent.deadline);
+        assert.isUndefined(child!.tryAcquireChild);
+        children.push(child!);
+      }
+      assert.equal(lifecycle.activeCount, 4);
+      assert.isUndefined(parent.tryAcquireChild!());
+      assert.equal(lifecycle.activeCount, 4);
+
+      children[0].release();
+      const replacement = parent.tryAcquireChild!();
+      assert.isDefined(replacement);
+      children.push(replacement!);
+      assert.equal(lifecycle.activeCount, 4);
+
+      parent.release();
+      assert.isUndefined(parent.tryAcquireChild!());
+    } finally {
+      children.forEach((lease) => lease.release());
+      parent.release();
+      lifecycle.closeAdmission();
+    }
+  });
+
+  it("cancels child leases with their parent and retains physical settlement", async function () {
+    const lifecycle = createPiRuntimeLifecycle({ capacity: 4 });
+    const cancellation = new AbortController();
+    const parent = await lifecycle.acquire({
+      ...request("child-cancel", "background"),
+      signal: cancellation.signal,
+    });
+    const child = parent.tryAcquireChild!();
+    assert.isDefined(child);
+    let settle!: () => void;
+    child!.trackPhysical(
+      new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+    );
+
+    cancellation.abort();
+    assert.isTrue(parent.signal.aborted);
+    assert.isTrue(child!.signal.aborted);
+    assert.isUndefined(parent.tryAcquireChild!());
+    child!.release();
+    parent.release();
+    lifecycle.closeAdmission();
+    assert.equal(lifecycle.activeCount, 1);
+    assert.isTrue(lifecycle.hasPhysicalHold());
+
+    settle();
+    await Promise.resolve();
+    assert.equal(lifecycle.activeCount, 0);
+    assert.isFalse(lifecycle.hasPhysicalHold());
+  });
+
+  it("aborts child leases on shutdown", async function () {
+    const lifecycle = createPiRuntimeLifecycle({ capacity: 4 });
+    const parent = await lifecycle.acquire(
+      request("child-shutdown", "background"),
+    );
+    const child = parent.tryAcquireChild!();
+    assert.isDefined(child);
+
+    lifecycle.closeAdmission();
+    assert.isTrue(parent.signal.aborted);
+    assert.isTrue(child!.signal.aborted);
+    assert.isUndefined(parent.tryAcquireChild!());
+    child!.release();
+    parent.release();
+    assert.equal(lifecycle.activeCount, 0);
+  });
+
   it("checkpoints only monotonic active time and never replenishes restored budgets", async function () {
     let now = 0;
     const lifecycle = createPiRuntimeLifecycle({ monotonicNow: () => now });

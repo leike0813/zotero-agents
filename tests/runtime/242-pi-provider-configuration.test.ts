@@ -204,6 +204,50 @@ describe("Pi provider configuration", function () {
     );
   });
 
+  it("inherits the frozen parent until a subagent model is selected and never falls back on a broken selection", function () {
+    upsertPiProviderConnection(connection({ credentialRef: "key-a" }));
+    upsertPiModelConfiguration(card(), catalog);
+    upsertPiModelConfiguration(
+      card({ id: "worker", modelId: "gpt-other" }),
+      catalog,
+    );
+    setPiProviderDefaults({ global: select("worker") }, credentials, catalog);
+    const parent = resolvePiModelSelection({
+      kind: "skillRun",
+      explicit: { ...select("card"), reasoning: "high" },
+      catalog,
+      credentials,
+    });
+    const resolve = () =>
+      resolvePiModelSelection({
+        kind: "subagent",
+        parent,
+        catalog,
+        credentials,
+      });
+    assert.strictEqual(resolve(), parent);
+    setPiProviderDefaults(
+      { global: select("card"), subagent: select("worker") },
+      credentials,
+      catalog,
+    );
+    assert.include(resolve(), { modelId: "gpt-other", reasoning: "high" });
+    setPiProviderDefaults(
+      {
+        global: select("card"),
+        subagent: { ...select("worker"), reasoning: "low" },
+      },
+      credentials,
+      catalog,
+    );
+    assert.include(resolve(), { modelId: "gpt-other", reasoning: "low" });
+    upsertPiModelConfiguration(
+      card({ id: "worker", modelId: "gpt-other", enabled: false }),
+      catalog,
+    );
+    assert.throws(resolve);
+  });
+
   it("applies explicit precedence and refuses any implicit fallback", function () {
     upsertPiProviderConnection(connection({ credentialRef: "key-a" }));
     upsertPiModelConfiguration(card({ id: "a" }), { models: [model] });

@@ -1,5 +1,5 @@
 import { assert } from "chai";
-import { normalizeContext, Type } from "@earendil-works/pi-ai";
+import { normalizeContext } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createPiProviderSource } from "../../src/modules/piProviderExecution";
 import type { PiCompactionSummary } from "../../src/modules/piTurnPreparation";
@@ -165,7 +165,11 @@ describe("Deterministic local OpenAI-compatible Pi fixture", function () {
       const tool = {
         name: "submit_skill_result",
         description: "Submit the synthetic result.",
-        parameters: Type.Object({ protocolVersion: Type.Number() }),
+        parameters: {
+          type: "object",
+          properties: { protocolVersion: { type: "number" } },
+          required: ["protocolVersion"],
+        },
       };
       const toolContext = {
         messages: [fixtureUser("[system-e2e:tool:submit_skill_result]")],

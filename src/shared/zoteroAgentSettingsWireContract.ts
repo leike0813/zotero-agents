@@ -570,6 +570,8 @@ export type ZoteroAgentSettingsActionPayloadMap = {
   "pi-set-defaults": ZoteroAgentSettingsActionPayloadShape<{
     purpose: ZoteroAgentSettingsDefaultKey;
     configurationId?: string;
+    /** Independent subagent reasoning; omitted inherits this turn's main agent. */
+    reasoning?: PiReasoningLevel;
   }>;
   /** Explicit shared-key lifecycle, independent of a connection form. */
   "pi-put-credential": ZoteroAgentSettingsActionPayloadShape<{

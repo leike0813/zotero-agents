@@ -34,7 +34,7 @@ import {
   resolveDefaultTestDiagnosticsOutputPath,
   writeDiagnosticsText,
 } from "../../testDiagnosticsOutput";
-import { normalizeContext, Type } from "@earendil-works/pi-ai";
+import { normalizeContext } from "@earendil-works/pi-ai";
 import { createPiProviderSource } from "../../../../src/modules/piProviderExecution";
 import {
   createPiBrokeredWebTools,
@@ -320,7 +320,13 @@ describe("Pi live ChatGPT smoke", function () {
       name: "acceptance/read",
       description:
         "Return the acceptance fixture value. Call exactly once before answering.",
-      parameters: Type.Object({ value: Type.Literal("siwc-acceptance") }),
+      parameters: {
+        type: "object",
+        properties: {
+          value: { type: "string", const: "siwc-acceptance" },
+        },
+        required: ["value"],
+      },
     };
     const wires: Array<{
       status: number;

@@ -100,19 +100,42 @@ function ModelCard(props: {
                 ? purpose.label +
                   " · " +
                   text(labels, "purposeFollowsGeneral", "Follows general")
-                : text(
-                    labels,
-                    {
-                      global: "purposeSetGeneral",
-                      conversation: "purposeSetConversation",
-                      skillRun: "purposeSetSkillRun",
-                      auxiliary: "purposeSetTitle",
-                    }[purpose.key],
-                    "Set as " + purpose.label.toLowerCase(),
-                  )}
+                : purpose.key === "subagent"
+                  ? text(
+                      labels,
+                      "subagentInherit",
+                      "Subagent · inherits this turn's main agent",
+                    )
+                  : text(
+                      labels,
+                      {
+                        global: "purposeSetGeneral",
+                        conversation: "purposeSetConversation",
+                        skillRun: "purposeSetSkillRun",
+                        subagent: "purposeSubagent",
+                        auxiliary: "purposeSetTitle",
+                      }[purpose.key],
+                      "Set as " + purpose.label.toLowerCase(),
+                    )}
           </button>
         ))}
       </div>
+      {card.subagentReasoning && (
+        <div class="zs-reasoning" data-testid={"subagent-reasoning-" + card.id}>
+          <span>{text(labels, "subagentReasoning", "Subagent reasoning")}</span>
+          <Choice
+            label={
+              card.name +
+              " · " +
+              text(labels, "subagentReasoning", "Subagent reasoning")
+            }
+            value={card.subagentReasoning.value}
+            options={card.subagentReasoning.options}
+            testId={"reasoning-subagent-" + card.id}
+            onChange={(value) => handlers.setSubagentReasoning(card.id, value)}
+          />
+        </div>
+      )}
       <div class="zs-row zs-spread">
         <Badge tone={card.test ? card.test.tone : "muted"}>
           {card.test ? card.test.label : text(labels, "testNone", "Not tested")}

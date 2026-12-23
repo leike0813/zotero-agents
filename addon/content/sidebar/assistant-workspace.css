@@ -284,3 +284,18 @@ button {
     animation: none;
   }
 }
+
+.assistant-transcript-subagent-tasks {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.assistant-transcript-subagent-task {
+  margin-block: 0.25rem;
+}
+.assistant-transcript-subagent-task > summary {
+  cursor: pointer;
+}
+.assistant-transcript-subagent-task pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

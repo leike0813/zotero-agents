@@ -38,6 +38,15 @@ export type AssistantWorkspaceTranscriptItem =
       inputSummary: string | null;
       resultSummary: string | null;
       summary: string | null;
+      progressTasks?: Array<{
+        id: string;
+        status: string;
+        mode: string;
+        model: string;
+        elapsedMs: number;
+        text?: string;
+        code?: string;
+      }>;
       status: "pending" | "in-progress" | "completed" | "failed";
     })
   | (AssistantWorkspaceTranscriptItemBase & {
@@ -539,6 +548,9 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       inputSummary: source.inputSummary ? String(source.inputSummary) : null,
       resultSummary: source.resultSummary ? String(source.resultSummary) : null,
       summary: source.summary ? String(source.summary) : null,
+      progressTasks: Array.isArray(source.progressTasks)
+        ? source.progressTasks
+        : undefined,
       status:
         source.state === "in_progress" || source.status === "in-progress"
           ? "in-progress"

@@ -308,6 +308,38 @@ describe("Zotero Agent settings host admission and lifetime", function () {
       const card = withCard.state.configurations.find(
         (entry) => entry.id !== "host-fixture",
       )!;
+      let unavailableSubagentRejected = false;
+      try {
+        await owner.dispatch(
+          {
+            action: "pi-set-defaults",
+            requestId: "subagent-default",
+            objectId: card.id,
+            payload: {
+              purpose: "subagent",
+              configurationId: card.id,
+              reasoning: "high",
+            },
+          },
+          signal,
+        );
+      } catch {
+        unavailableSubagentRejected = true;
+      }
+      assert.isTrue(
+        unavailableSubagentRejected,
+        "unusable subagent cards remain rejected by the provider owner",
+      );
+      await owner.dispatch(
+        {
+          action: "pi-set-defaults",
+          requestId: "subagent-clear",
+          objectId: card.id,
+          payload: { purpose: "subagent" },
+        },
+        signal,
+      );
+      assert.isUndefined((await owner.snapshot()).state.defaults.subagent);
       let rejected = false;
       try {
         await owner.dispatch(

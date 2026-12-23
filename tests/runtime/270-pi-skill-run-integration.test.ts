@@ -331,6 +331,95 @@ describe("Pi Skill Run integration", function () {
     assert.lengthOf(await recovered.list(), 0);
   });
 
+  it("isolates a denied Auto write while independent subagents complete", async function () {
+    let parent = true;
+    const childTools: string[][] = [];
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      execution: () => {
+        if (parent) {
+          parent = false;
+          return createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: [
+                  {
+                    name: "subagent",
+                    callId: "mixed",
+                    arguments: {
+                      tasks: [
+                        { id: "a", prompt: "first", tools: [] },
+                        {
+                          id: "b",
+                          prompt: "write",
+                          mode: "write",
+                          scope: { libraryIds: [1] },
+                        },
+                        {
+                          id: "c",
+                          prompt: "third",
+                          tools: ["read", "submit_skill_result", "subagent"],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+              {
+                toolCalls: [
+                  {
+                    name: "submit_skill_result",
+                    callId: "submit",
+                    arguments: { protocolVersion: 1, result: { answer: 42 } },
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        const child = createPiTextProviderSource({
+          steps: [{ text: "reviewed" }],
+        });
+        return {
+          ...child,
+          source: (input) => {
+            childTools.push(
+              getCurrentTools(input.context.messages).map((t) => t.name),
+            );
+            return child.source(input);
+          },
+        };
+      },
+    });
+    try {
+      const result = await coordinator.execute(request());
+      assert.equal(result.status, "succeeded", JSON.stringify(result));
+      assert.lengthOf(childTools, 2);
+      assert.deepEqual(childTools.flat(), ["read"]);
+      const owner = await inspectPiOwner(
+        { kind: "skill_run", ownerId: result.requestId! },
+        root,
+      );
+      const entry = owner.entries.find(
+        (e) =>
+          e.kind === "tool_result" &&
+          (e.payload as { callId: string }).callId === "mixed",
+      );
+      const { tasks } = JSON.parse(
+        (entry!.payload as { text: string }).text,
+      ).value;
+      assert.deepEqual(
+        tasks.map((task: { status: string }) => task.status),
+        ["completed", "failed", "completed"],
+      );
+      assert.equal(tasks[1].code, "policy_denied");
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
   it("offers the broker and the independent Synthesis catalog on the default catalog", async function () {
     const toolNames: string[][] = [];
     const coordinator = createPiSkillRunCoordinator({

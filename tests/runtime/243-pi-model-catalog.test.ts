@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { PI_RUNTIME_VERSION } from "../../src/config/piRuntimeBuild";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -392,7 +393,7 @@ describe("Pi model catalog", function () {
           const request = new Request(url, init);
           assert.equal(
             new URL(request.url).searchParams.get("pi-version"),
-            "1.0.0",
+            PI_RUNTIME_VERSION,
           );
           assert.isNull(request.headers.get("authorization"));
           return response("a", [model]);

@@ -4,9 +4,11 @@ C20 的验收依据是 [#26](https://github.com/leike0813/zotero-agents/issues/2
 
 ## Pi SDK 升级阶段
 
-`upgrade-builtin-pi-runtime` 固定 core/ai 为 1.0.0。Runtime 的每次 `prepareRequest` 返回完整归一化消息与执行工具，`finishTurn` 按项目等待、未知效果和取消状态结束循环；估算器使用 Pi AI 的完整指令、工具声明与消息。执行版本从根依赖声明读取，历史冻结选择不改写。模型目录独立更新由 `decouple-builtin-pi-model-catalog` 实现；`replace-builtin-pi-codex-auth-with-chatgpt` 实现 ChatGPT 注册、官方 Responses 与共享原生搜索接入，其真实账号证据必须按下文单独验收。
+`upgrade-builtin-pi-runtime` 的历史基线固定 core/ai 为 1.0.0。当前开发候选把 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 精确升级到 1.11.0；候选身份以根 `package.json` 和 lockfile 为准，且仍须完成下述 clean XPI 验收。模型目录 seed 独立于 SDK 版本管理，升级不得隐式重建 seed、清除用户目录缓存或改变浏览器运行边界。Runtime 的每次 `prepareRequest` 返回完整归一化消息与执行工具，`finishTurn` 按项目等待、未知效果和取消状态结束循环；估算器使用 Pi AI 的完整指令、工具声明与消息。历史冻结选择不改写。模型目录独立更新由 `decouple-builtin-pi-model-catalog` 实现；`replace-builtin-pi-codex-auth-with-chatgpt` 实现 ChatGPT 注册、官方 Responses 与共享原生搜索接入，其真实账号证据必须按下文单独验收。
 
-三个实施 change 已归档；阶段验证见 `openspec/changes/archive/` 下各 change 的 `verification.md`，不得据此完成 C20。完整候选包含 core/ai 1.0.0、独立目录和 SIWC；旧阶段工件不能重新标记为当前候选的通过证据。
+三个实施 change 已归档；阶段验证见 `openspec/changes/archive/` 下各 change 的 `verification.md`，不得据此完成 C20。当前完整候选声明为 core/ai 1.11.0、独立目录和 SIWC，并纳入两个 owner 的原生 subagent 工具。旧阶段及旧版本工件保留原身份，不能重新标记为当前候选的通过证据。
+
+当前 1.11.0 与 subagent 开发实现仍属于未提交候选内容。SDK 升级需验证固定依赖解析、seed 独立性、既有目录/配置/缓存保留、Runtime 归一化与完整请求准备、取消和未知效果边界，以及 Zotero 浏览器 bundle 无 Node 运行时依赖。Subagent 需按下方 OpenSpec change 验收；源码存在或 Node 定向通过本身不构成候选证据。尚未取得的结果保持 missing。
 
 Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证据保留于 `.scaffold/pi-upgrade/windows-evidence/`。macOS 10 x64/arm64 保持 missing / nonblocking visibility。Windows 的 `ZOTERO_TEST_ENTRY` 须使用正斜杠路径，例如 `(Join-Path $env:TEMP 'pi-upgrade-20261003-windows').Replace('\','/')`；反斜杠会使 scaffold 的 glob 漏收入口，只有 host-facts 的通过不能计入 Pi 准入。本机矩阵缓存使用 `D:/Workspace/Artifact/Zotero-Skills/zotero-hosts-cache`，其中 Zotero 10 是矩阵固定的 10.0.1；手工实机树中的 10.0.2 不替代它。
 

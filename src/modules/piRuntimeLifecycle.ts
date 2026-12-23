@@ -53,6 +53,7 @@ export type PiExecutionLease = {
   checkpoint(resumeEligible: boolean): PiExecutionCheckpoint;
   trackPhysical(settlement: Promise<void | PiPhysicalSettlement>): void;
   release(): void;
+  tryAcquireChild?(): PiExecutionLease | undefined;
 };
 
 type Admission = {
@@ -149,6 +150,148 @@ export function createPiRuntimeLifecycle(
     }
   };
 
+  const startAdmission = (
+    input: Admission,
+    options: {
+      waitMs: number;
+      queuedAt?: number;
+      reservedAvailable: boolean;
+      deadline?: number;
+      timeoutMs?: number;
+      checkpointStarted?: number;
+      source: "queue" | "child";
+    },
+  ): { lease: PiExecutionLease } | { error: Error } => {
+    const Controller = resolveNativeAbortControllerConstructor();
+    if (!Controller) return { error: new Error("pi_signal_unavailable") };
+    const controller = new Controller();
+    const abort = () => controller.abort();
+    let started: number;
+    try {
+      started = monotonicNow();
+    } catch {
+      return { error: new Error("monotonic_clock_unavailable") };
+    }
+    const ceiling = (input.owner.kind === "skill_run" ? 8 : 2) * HOUR_MS;
+    const budgetMs = Math.min(ceiling, input.budgetMs ?? ceiling);
+    const elapsedMs = input.elapsedMs ?? 0;
+    const deadline =
+      options.deadline ?? wallNow() + Math.max(0, budgetMs - elapsedMs);
+    let stoppedAt: number | undefined;
+    let releasing = false;
+    let physical = 0;
+    const entry = { lane: input.lane, owner: input.owner, abort };
+    active.add(entry);
+    publishCapacity();
+    recordPiRuntimeAudit({
+      operation: "queue.capacity",
+      origin: "runtime",
+      correlation: { turnId: input.turnId },
+      attributes: {
+        lane: input.lane,
+        capacity,
+        activeCount: active.size,
+        waitMs:
+          options.queuedAt === undefined
+            ? options.waitMs
+            : Math.max(0, started - options.queuedAt),
+        reservedAvailable: options.reservedAvailable,
+      },
+    });
+    if (options.source === "queue")
+      nextLane = input.lane === "foreground" ? "background" : "foreground";
+    input.signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(
+      abort,
+      options.timeoutMs ?? Math.max(0, budgetMs - elapsedMs),
+    );
+    // Node tests must not keep the process alive for a production turn budget.
+    (timer as unknown as { unref?: () => void }).unref?.();
+    const releaseIfSettled = () => {
+      if (!releasing || physical) return;
+      clearTimeout(timer);
+      input.signal?.removeEventListener("abort", abort);
+      active.delete(entry);
+      pump();
+      publishCapacity();
+    };
+    const lease: PiExecutionLease = {
+      signal: controller.signal,
+      deadline,
+      checkpoint(resumeEligible) {
+        const checkpointStarted = options.checkpointStarted ?? started;
+        const activeMs = Math.min(
+          budgetMs,
+          elapsedMs +
+            Math.max(0, (stoppedAt ?? monotonicNow()) - checkpointStarted),
+        );
+        return {
+          version: 1,
+          turnId: input.turnId,
+          budgetMs,
+          activeMs,
+          remainingMs: Math.max(0, budgetMs - activeMs),
+          resumeEligible: resumeEligible && activeMs < budgetMs,
+        };
+      },
+      trackPhysical(settlement) {
+        if (releasing && !active.has(entry))
+          throw new Error("execution_lease_released");
+        physical++;
+        void settlement.then(
+          (outcome) => {
+            if (outcome === "unknown") return;
+            physical--;
+            releaseIfSettled();
+          },
+          () => undefined,
+        );
+      },
+      release() {
+        if (releasing) return;
+        stoppedAt = monotonicNow();
+        releasing = true;
+        releaseIfSettled();
+      },
+    };
+    if (options.source === "queue") {
+      lease.tryAcquireChild = () => {
+        if (
+          releasing ||
+          closed ||
+          controller.signal.aborted ||
+          !active.has(entry) ||
+          queues.foreground.length > 0 ||
+          queues.background.length > 0
+        )
+          return undefined;
+        const backgroundCount = [...active].filter(
+          (candidate) => candidate.lane === "background",
+        ).length;
+        const now = wallNow();
+        if (
+          deadline <= now ||
+          active.size >= capacity ||
+          backgroundCount >= backgroundCapacity
+        )
+          return undefined;
+        const admitted = startAdmission(
+          { ...input, lane: "background", signal: controller.signal },
+          {
+            waitMs: 0,
+            reservedAvailable: true,
+            deadline,
+            timeoutMs: deadline - now,
+            checkpointStarted: started,
+            source: "child",
+          },
+        );
+        return "lease" in admitted ? admitted.lease : undefined;
+      };
+    }
+    return { lease };
+  };
+
   const pump = () => {
     if (closed) return;
     while (active.size < capacity) {
@@ -169,92 +312,17 @@ export function createPiRuntimeLifecycle(
         break;
       const pending = queues[lane].shift()!;
       pending.detach();
-      const input = pending.input;
-      const Controller = resolveNativeAbortControllerConstructor();
-      if (!Controller) {
-        pending.reject(new Error("pi_signal_unavailable"));
+      const admitted = startAdmission(pending.input, {
+        waitMs: 0,
+        queuedAt: pending.queuedAt,
+        reservedAvailable: pending.reservedAvailable,
+        source: "queue",
+      });
+      if ("error" in admitted) {
+        pending.reject(admitted.error);
         continue;
       }
-      const controller = new Controller();
-      const abort = () => controller.abort();
-      let started: number;
-      try {
-        started = monotonicNow();
-      } catch {
-        pending.reject(new Error("monotonic_clock_unavailable"));
-        continue;
-      }
-      const ceiling = (input.owner.kind === "skill_run" ? 8 : 2) * HOUR_MS;
-      const budgetMs = Math.min(ceiling, input.budgetMs ?? ceiling);
-      const elapsedMs = input.elapsedMs ?? 0;
-      let stoppedAt: number | undefined;
-      let releasing = false;
-      let physical = 0;
-      const entry = { lane, owner: input.owner, abort };
-      active.add(entry);
-      publishCapacity();
-      recordPiRuntimeAudit({
-        operation: "queue.capacity",
-        origin: "runtime",
-        correlation: { turnId: input.turnId },
-        attributes: {
-          lane,
-          capacity,
-          activeCount: active.size,
-          waitMs: Math.max(0, started - pending.queuedAt),
-          reservedAvailable: pending.reservedAvailable,
-        },
-      });
-      nextLane = lane === "foreground" ? "background" : "foreground";
-      input.signal?.addEventListener("abort", abort, { once: true });
-      const timer = setTimeout(abort, Math.max(0, budgetMs - elapsedMs));
-      // Node tests must not keep the process alive for a production turn budget.
-      (timer as unknown as { unref?: () => void }).unref?.();
-      const releaseIfSettled = () => {
-        if (!releasing || physical) return;
-        clearTimeout(timer);
-        input.signal?.removeEventListener("abort", abort);
-        active.delete(entry);
-        pump();
-        publishCapacity();
-      };
-      pending.resolve({
-        signal: controller.signal,
-        deadline: wallNow() + Math.max(0, budgetMs - elapsedMs),
-        checkpoint(resumeEligible) {
-          const activeMs = Math.min(
-            budgetMs,
-            elapsedMs + Math.max(0, (stoppedAt ?? monotonicNow()) - started),
-          );
-          return {
-            version: 1,
-            turnId: input.turnId,
-            budgetMs,
-            activeMs,
-            remainingMs: Math.max(0, budgetMs - activeMs),
-            resumeEligible: resumeEligible && activeMs < budgetMs,
-          };
-        },
-        trackPhysical(settlement) {
-          if (releasing && !active.has(entry))
-            throw new Error("execution_lease_released");
-          physical++;
-          void settlement.then(
-            (outcome) => {
-              if (outcome === "unknown") return;
-              physical--;
-              releaseIfSettled();
-            },
-            () => undefined,
-          );
-        },
-        release() {
-          if (releasing) return;
-          stoppedAt = monotonicNow();
-          releasing = true;
-          releaseIfSettled();
-        },
-      });
+      pending.resolve(admitted.lease);
     }
   };
 

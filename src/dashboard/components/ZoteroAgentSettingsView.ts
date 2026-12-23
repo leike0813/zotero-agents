@@ -75,7 +75,12 @@ export type OverviewSelection = {
 
 // Model workbench ----------------------------------------------------------
 
-export type PurposeKey = "global" | "conversation" | "skillRun" | "auxiliary";
+export type PurposeKey =
+  | "global"
+  | "conversation"
+  | "skillRun"
+  | "subagent"
+  | "auxiliary";
 
 export type PurposeSummaryItem = {
   key: PurposeKey;
@@ -107,6 +112,10 @@ export type ModelCardView = {
   canEdit: boolean;
   availability: { label: string; tone: Tone };
   reasoning: {
+    value: string;
+    options: { value: string; label: string }[];
+  } | null;
+  subagentReasoning: {
     value: string;
     options: { value: string; label: string }[];
   } | null;
@@ -752,6 +761,7 @@ export type ZoteroAgentSettingsHandlers = {
   toggleCustomModelReasoningLevel(level: PiReasoningLevel): void;
   saveCustomModelDraft(): void;
   assignPurpose(cardId: string, key: PurposeKey, value?: string): void;
+  setSubagentReasoning(cardId: string, reasoning: string): void;
   setCardReasoning(cardId: string, reasoning: string): void;
   requestModelTest(cardId: string): void;
   requestRemoveModel(cardId: string): void;

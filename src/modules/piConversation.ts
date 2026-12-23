@@ -1,4 +1,5 @@
 import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
+import { freezePiOwnerGateway } from "./piSubagent";
 import type {
   PiModelSelectionSnapshot,
   PiSelection,
@@ -49,7 +50,6 @@ import {
 } from "../shared/piUsageContract";
 import {
   failureEffectCertainty,
-  freezePiToolGatewayTurn,
   type PiGatewayToolDefinition,
   type PiGatewayTurn,
   type PiGatewayPendingCall,
@@ -112,6 +112,7 @@ import {
 } from "./piRuntimeLifecycle";
 import {
   appendPiWorkspaceText,
+  updatePiSubagentProgress,
   commitPiWorkspaceItems,
   readPiWorkspacePage,
   type PiTranscriptState,
@@ -585,6 +586,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
     }
     const {
       navigationTarget: _target,
+      subagentProgress: _progress,
       invalidateNavigation: _invalidate,
       ...publicState
     } = current;
@@ -856,14 +858,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
     turnId: string,
     tools: PiGatewayToolDefinition[],
     signal: AbortSignal,
+    model = state(conversationId).frozen!.model,
   ) {
     const navigationTarget = state(conversationId).navigationTarget;
     // The owner lease owns the absolute turn deadline and the process-wide
     // physical claim. A tool can therefore never outlive its budget, and its
     // resource claim is released only on real executor settlement.
     const lease = leaseOf.get(conversationId);
-    return freezePiToolGatewayTurn({
+    const current = state(conversationId);
+    return freezePiOwnerGateway({
       owner: ref(conversationId),
+      onUpdate(callId, value) {
+        const update = updatePiSubagentProgress(current, callId, value, turnId);
+        if (update) emit(conversationId, ["transcript"], update);
+      },
       ...(lease ? { deadline: lease.deadline } : {}),
       ...(lease
         ? { trackPhysical: (settlement) => lease.trackPhysical(settlement) }
@@ -999,6 +1007,21 @@ export function createPiConversationCoordinator(options: Options = {}) {
       signal,
       foregroundConversation: () =>
         !disposed && !!navigationTarget?.resolveAndValidate(),
+      subagent: {
+        model,
+        lease,
+        localEndpoint: current.localEndpoint,
+        workspace: () => workspace(conversationId),
+        execution: options.execution,
+        record: (kind, payload) => fact(conversationId, kind, payload, turnId),
+        usage: (usage) => {
+          current.usage.main += usage.totalTokens;
+          current.usage.input += usage.input;
+          current.usage.output += usage.output;
+          if (usage.costEstimate === null) current.usage.costUnknown++;
+          else current.usage.cost += usage.costEstimate;
+        },
+      },
     });
   }
   async function frozenFacts(
@@ -1811,6 +1834,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         current.definitions,
         anySignal(controller.signal, leaseOf.get(conversationId)?.signal) ??
           controller.signal,
+        model,
       );
       current.frozen = await frozenFacts(
         conversationId,

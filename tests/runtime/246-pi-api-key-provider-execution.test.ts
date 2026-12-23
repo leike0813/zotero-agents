@@ -9,7 +9,7 @@ import {
   preparePiChatGPTPayload,
   projectPiChatGPTToolWire,
 } from "../../src/modules/piChatGPTProvider";
-import { normalizeContext, Type } from "@earendil-works/pi-ai";
+import { normalizeContext } from "@earendil-works/pi-ai";
 import { PiRuntime } from "../../src/modules/piRuntime";
 import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
 import {
@@ -33,6 +33,12 @@ import {
   createTestRuntimeRoot,
   removeTestRuntimeRoot,
 } from "./piTestRuntimeRoot";
+
+const VALUE_SCHEMA = {
+  type: "object",
+  properties: { value: { type: "string" } },
+  required: ["value"],
+} as const;
 
 const selection: PiModelSelectionSnapshot = {
   configurationId: "test-config",
@@ -934,7 +940,7 @@ describe("Pi API-key Provider execution", function () {
     const tool = {
       name: "read",
       description: "Read a document",
-      parameters: Type.Object({ value: Type.String() }),
+      parameters: VALUE_SCHEMA,
     };
     const cases = [
       {
@@ -1117,13 +1123,13 @@ describe("Pi API-key Provider execution", function () {
         {
           name: "invalid",
           description: "Requires a value",
-          schema: Type.Object({ value: Type.String() }),
+          schema: VALUE_SCHEMA,
           execute: async () => ({ text: "unexpected" }),
         },
         {
           name: "side_effect",
           description: "Produces an effect",
-          schema: Type.Object({ value: Type.String() }),
+          schema: VALUE_SCHEMA,
           execute: async () => {
             effects++;
             return { text: "effect" };
@@ -1155,7 +1161,7 @@ describe("Pi API-key Provider execution", function () {
     const tool = {
       name: "old_mcp.read",
       description: "Read a document",
-      parameters: Type.Object({ value: Type.String() }),
+      parameters: VALUE_SCHEMA,
     };
     const firstResponse = [
       `event: response.output_item.added\ndata: ${JSON.stringify({ type: "response.output_item.added", output_index: 0, item: { id: "fc_read", call_id: "call_read", type: "function_call", status: "in_progress", namespace: "zotero_agents", name: "zotero_tool_1", arguments: "" } })}\n\n`,
@@ -1466,7 +1472,7 @@ describe("Pi API-key Provider execution", function () {
           {
             name: "read",
             description: "Read a document",
-            parameters: Type.Object({}),
+            parameters: { type: "object", properties: {} },
           },
         ],
       }),
@@ -1672,10 +1678,12 @@ describe("Pi API-key Provider execution", function () {
         },
       },
     );
-    const parameters = Type.Object(
-      { id: Type.Ref("#/$defs/Id") },
-      { $defs: { Id: Type.String() } },
-    );
+    const parameters = {
+      type: "object",
+      properties: { id: { $ref: "#/$defs/Id" } },
+      required: ["id"],
+      $defs: { Id: { type: "string" } },
+    };
     const stream = await prepared.source({
       sessionId: "test",
       turnId: "turn",

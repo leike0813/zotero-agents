@@ -377,6 +377,11 @@ export function createPiSynthesisToolDefinitions(
           ? ["bounded-read", "workspace-mutation"]
           : ["bounded-read"];
     return {
+      ...(!mapping.maintenance &&
+      mapping.delivery !== "directory" &&
+      mapping.delivery !== "planning"
+        ? { delegation: "read" as const }
+        : {}),
       capabilityId: mapping.capabilityId,
       name: mapping.name,
       description: mapping.maintenance

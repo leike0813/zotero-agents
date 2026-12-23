@@ -2440,7 +2440,60 @@ function appendToolDisplay(parent, tool, options) {
     compactAssistantToolName(tool, fallback),
   );
   setAssistantTooltip(badge, tooltip);
+  if (tool && tool.toolKind === "subagent")
+    badge.textContent = transcriptLabel(options, "subagent", "Subagent");
   parent.appendChild(badge);
+  if (Array.isArray(tool && tool.progressTasks) && tool.progressTasks.length) {
+    const list = el("div", "assistant-transcript-subagent-tasks");
+    const row = parent.closest && parent.closest("[data-assistant-item-kind]");
+    const expandedTaskIds = row && row.__assistantSubagentExpandedTaskIds;
+    tool.progressTasks.forEach(function (task) {
+      const details = el("details", "assistant-transcript-subagent-task");
+      details.setAttribute("data-task-id", String(task.id || ""));
+      details.open = !!(
+        expandedTaskIds && expandedTaskIds.has(String(task.id || ""))
+      );
+      details.addEventListener("toggle", function () {
+        if (!row) return;
+        if (!(row.__assistantSubagentExpandedTaskIds instanceof Set))
+          row.__assistantSubagentExpandedTaskIds = new Set();
+        if (details.open)
+          row.__assistantSubagentExpandedTaskIds.add(String(task.id || ""));
+        else
+          row.__assistantSubagentExpandedTaskIds.delete(String(task.id || ""));
+      });
+      const statusLabel =
+        {
+          queued: "taskQueued",
+          running: "taskRunning",
+          completed: "taskCompleted",
+          failed: "taskFailed",
+          canceled: "taskCanceled",
+          state_unknown: "taskUnknown",
+        }[String(task.status || "")] || "taskUnknown";
+      const summaryLine = el(
+        "summary",
+        "",
+        transcriptLabel(options, statusLabel, String(task.status || "")) +
+          " · " +
+          String(task.model || "") +
+          " · " +
+          String(task.mode || "") +
+          " · " +
+          (Math.max(0, Number(task.elapsedMs) || 0) / 1000).toFixed(1) +
+          "s",
+      );
+      summaryLine.setAttribute(
+        "aria-label",
+        transcriptLabel(options, "taskDetails", "Task details"),
+      );
+      details.appendChild(summaryLine);
+      const text = [task.text, task.code].filter(Boolean).join("\n");
+      if (text) details.appendChild(el("pre", "", text));
+      list.appendChild(details);
+    });
+    parent.appendChild(list);
+  }
   const summary = compactAssistantToolSummary(tool);
   if (summary) {
     const summaryNode = el(
@@ -2844,6 +2897,7 @@ function transcriptItemSignature(item, options) {
     source.toolKind,
     source.inputSummary,
     source.resultSummary,
+    JSON.stringify(source.progressTasks || []),
     expanded,
     source.revision && source.revision.count,
     source.revision && source.revision.status,
@@ -2856,6 +2910,7 @@ function transcriptItemSignature(item, options) {
               entry && entry.toolName,
               entry && entry.summary,
               entry && entry.resultSummary,
+              JSON.stringify((entry && entry.progressTasks) || []),
             ].join(":");
           })
           .join("|")

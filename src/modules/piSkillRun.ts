@@ -1,5 +1,6 @@
 import type { ProviderExecuteArgs } from "../providers/types";
 import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
+import { freezePiOwnerGateway } from "./piSubagent";
 import type {
   ProviderExecutionResult,
   ProviderExecutionTerminalErrorResult,
@@ -108,7 +109,6 @@ import {
 } from "./piProviderExecution";
 import {
   failureEffectCertainty,
-  freezePiToolGatewayTurn,
   type PiGatewayToolDefinition,
   type PiGatewayPendingCall,
   type PiGatewayCallResult,
@@ -140,6 +140,7 @@ import { getDefaultSynthesisClient } from "./synthesisClient/defaultClient";
 import { getPiBrokeredWebTools } from "./piBrokeredWebTools";
 import {
   appendPiWorkspaceText,
+  updatePiSubagentProgress,
   commitPiWorkspaceItems,
   readPiWorkspacePage,
   type PiTranscriptState,
@@ -1473,6 +1474,17 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       value: {},
     }),
   };
+  async function resolveRunModel(state: State) {
+    return options.resolveModel
+      ? options.resolveModel(state.selection)
+      : resolvePiModelSelection({
+          kind: "skillRun",
+          ownerSelection: state.selection,
+          catalog: await loadPiModelCatalog(),
+          credentials: listPiCredentials(),
+        });
+  }
+
   async function gateway(
     state: State,
     turnId: string,
@@ -1483,8 +1495,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     // physical claim. A tool can therefore never outlive its budget, and its
     // resource claim is released only on real executor settlement.
     const lease = leases.get(state.requestId);
-    return freezePiToolGatewayTurn({
+    return freezePiOwnerGateway({
       owner: ref(state.requestId),
+      onUpdate(callId, value) {
+        const update = updatePiSubagentProgress(state, callId, value, turnId);
+        if (update) emit(state.requestId, ["transcript"], update);
+      },
       turnId,
       definitions: tools,
       ...(lease ? { deadline: lease.deadline } : {}),
@@ -1587,6 +1603,20 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           : {}),
       },
       signal,
+      subagent: {
+        model: state.model,
+        lease,
+        skillId: state.skillId,
+        localEndpoint: state.localEndpoint,
+        workspace: () => nativeWorkspace(state),
+        execution: options.execution,
+        record: (kind, payload) => fact(state.requestId, kind, payload, turnId),
+        usage: (usage) => {
+          state.usage.main += usage.totalTokens;
+          if (usage.costEstimate === null) state.usage.costUnknown++;
+          else state.usage.cost += usage.costEstimate;
+        },
+      },
     });
   }
   function modelTools(tools: PiGatewayTurn["catalog"]["tools"], state: State) {
@@ -2195,14 +2225,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           : "foreground",
         controller.signal,
       );
-      state.model = options.resolveModel
-        ? await options.resolveModel(state.selection)
-        : resolvePiModelSelection({
-            kind: "skillRun",
-            ownerSelection: state.selection,
-            catalog: await loadPiModelCatalog(),
-            credentials: listPiCredentials(),
-          });
+      state.model = await resolveRunModel(state);
       /**
        * A run admitted through a default anchors the choice it actually made.
        * The next turn revalidates this choice against current metadata instead
@@ -2848,6 +2871,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           if (decision === "approve")
             await admit(state, turnId, "foreground", controller.signal);
           admitted = true;
+          if (decision === "approve" && pending.call.name === "subagent")
+            state.model = await resolveRunModel(state);
           const signal =
             anySignal([controller.signal, leases.get(requestId)?.signal]) ??
             controller.signal;

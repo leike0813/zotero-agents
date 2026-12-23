@@ -113,6 +113,8 @@ export type PiGatewayPreflight =
     };
 
 export type PiGatewayToolDefinition = {
+  /** Only first-party catalogs may opt in. Dynamic effects are rechecked per call. */
+  delegation?: "read" | "zotero";
   capabilityId: string;
   name: string;
   description: string;
@@ -616,6 +618,7 @@ export async function freezePiToolGatewayTurn(
       description: definition.description,
       schema: schema as JsonValue,
       minimumEffects: [...definition.minimumEffects].sort(),
+      ...(definition.delegation ? { delegation: definition.delegation } : {}),
       maxResultBytes: definition.maxResultBytes,
       batchMode: definition.batchMode || "ordinary",
       timeLimitMs:

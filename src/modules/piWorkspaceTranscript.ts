@@ -16,11 +16,104 @@ type Message = Extract<
   AssistantWorkspaceTranscriptItem,
   { itemKind: "message" }
 >;
+type PiSubagentTask = NonNullable<
+  Extract<
+    AssistantWorkspaceTranscriptItem,
+    { itemKind: "tool-call" }
+  >["progressTasks"]
+>[number];
+const PI_SUBAGENT_TERMINAL = new Set([
+  "completed",
+  "failed",
+  "canceled",
+  "state_unknown",
+]);
+const subagentItemId = (turnId: string, callId: string) =>
+  "pi-subagent:" + turnId + "\n" + callId;
 
 export type PiTranscriptState = {
   revision: number;
   streamingItem?: Message;
+  subagentProgress?: Map<
+    string,
+    Extract<AssistantWorkspaceTranscriptItem, { itemKind: "tool-call" }>
+  >;
 };
+
+export function updatePiSubagentProgress(
+  state: PiTranscriptState,
+  callId: string,
+  update: unknown,
+  turnId: string,
+) {
+  if (!callId || !turnId || !update || typeof update !== "object") return;
+  if (getAssistantExecutionDisplayMode() !== "live") return;
+  const tasks = (update as { tasks?: unknown }).tasks;
+  if (!Array.isArray(tasks) || !tasks.length) return;
+  const validTasks = tasks.filter((task): task is PiSubagentTask => {
+    if (!task || typeof task !== "object") return false;
+    const value = task as Partial<PiSubagentTask>;
+    return (
+      typeof value.id === "string" &&
+      value.id.length > 0 &&
+      [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "canceled",
+        "state_unknown",
+      ].includes(value.status || "") &&
+      ["readonly", "write"].includes(value.mode || "") &&
+      typeof value.model === "string" &&
+      Number.isFinite(value.elapsedMs) &&
+      (value.text === undefined || typeof value.text === "string") &&
+      (value.code === undefined || typeof value.code === "string")
+    );
+  });
+  if (!validTasks.length) return;
+  const key = turnId + "\n" + callId;
+  state.subagentProgress ||= new Map();
+  const previous = state.subagentProgress.get(key);
+  const merged = new Map<string, PiSubagentTask>();
+  for (const task of previous?.progressTasks || []) merged.set(task.id, task);
+  let changed = false;
+  for (const next of validTasks) {
+    const prior = merged.get(next.id);
+    if (prior && PI_SUBAGENT_TERMINAL.has(prior.status)) continue;
+    if (prior && JSON.stringify(prior) === JSON.stringify(next)) continue;
+    merged.set(next.id, next);
+    changed = true;
+  }
+  if (!changed) return;
+  const normalized = [...merged.values()];
+  const item: AssistantWorkspaceTranscriptItem = {
+    itemId: subagentItemId(turnId, callId),
+    itemKind: "tool-call",
+    createdAt: previous?.createdAt ?? new Date().toISOString(),
+    updatedAt: null,
+    toolCallId: callId,
+    title: "Subagent",
+    toolKind: "subagent",
+    toolName: "subagent",
+    inputSummary: null,
+    resultSummary: null,
+    summary: null,
+    status: normalized.some((task) => task.status === "running")
+      ? "in-progress"
+      : normalized.some((task) => task.status === "queued")
+        ? "pending"
+        : normalized.every((task) => task.status === "completed")
+          ? "completed"
+          : "failed",
+    progressTasks: normalized,
+  };
+  state.subagentProgress.set(key, item);
+  return {
+    sourceEventSeq: ++state.revision,
+    transcriptEvents: [upsert(item, !!previous)],
+  };
+}
 
 function projectItem(
   entry: PiTranscriptEntry,
@@ -54,19 +147,43 @@ function projectItem(
       text: String(payload.text ?? ""),
       status: "complete",
     };
-  if (entry.kind === "tool_result")
+  if (entry.kind === "tool_result") {
+    const callId = String(payload.callId || entry.entryId);
+    let progressTasks: PiSubagentTask[] | undefined;
+    if (payload.name === "subagent") {
+      try {
+        const parsed = JSON.parse(String(payload.text || ""));
+        const tasks = parsed?.value?.tasks ?? parsed?.failure?.details?.tasks;
+        if (
+          Array.isArray(tasks) &&
+          tasks.length <= 16 &&
+          tasks.every((task) => typeof task?.id === "string")
+        )
+          progressTasks = tasks;
+      } catch {
+        /* Failed calls can contain plain error text. */
+      }
+    }
     return {
       ...base,
       itemKind: "tool-call",
-      toolCallId: String(payload.callId || entry.entryId),
+      itemId:
+        progressTasks && entry.turnId
+          ? subagentItemId(entry.turnId, callId)
+          : entry.entryId,
+      toolCallId: callId,
       title: String(payload.name ?? ""),
       toolName: String(payload.name ?? "") || null,
-      toolKind: null,
+      toolKind: payload.name === "subagent" ? "subagent" : null,
       inputSummary: null,
-      resultSummary: String(payload.text ?? "").slice(0, 12000) || null,
+      resultSummary: progressTasks
+        ? null
+        : String(payload.text ?? "").slice(0, 12000) || null,
       summary: null,
       status: payload.status === "completed" ? "completed" : "failed",
+      ...(progressTasks ? { progressTasks } : {}),
     };
+  }
   if (entry.kind === "compaction")
     return {
       ...base,
@@ -86,12 +203,13 @@ function projectItem(
   throw new Error("pi_index_corrupt");
 }
 
-function insert(
+function upsert(
   item: AssistantWorkspaceTranscriptItem,
+  existing = false,
 ): AssistantWorkspaceTranscriptMutationEvent {
   return {
     boundary: "hard-boundary",
-    cardinality: "insert",
+    cardinality: existing ? "retain" : "insert",
     mutation: { op: "upsert_item", item },
   };
 }
@@ -136,7 +254,7 @@ export function appendPiWorkspaceText(
         cardinality: "retain",
         mutation: { op: "append_text", itemId, text },
       }
-    : insert(item);
+    : upsert(item);
   return { sourceEventSeq: ++state.revision, transcriptEvents: [event] };
 }
 
@@ -152,8 +270,43 @@ export function commitPiWorkspaceItems(
     const prior = state.streamingItem;
     const completesStream = prior && prior.itemId === entry.entryId;
     if (completesStream) state.streamingItem = undefined;
-    if (mode === "silent" && !piSilentTranscriptEntryVisible(entry)) continue;
-    const item = projectItem(entry);
+    if (mode === "silent" && !piSilentTranscriptEntryVisible(entry)) {
+      if (entry.kind === "tool_result")
+        state.subagentProgress?.delete(
+          entry.turnId + "\n" + (entry.payload as { callId?: string })?.callId,
+        );
+      continue;
+    }
+    let item = projectItem(entry);
+    if (
+      entry.kind === "tool_result" &&
+      item.itemKind === "tool-call" &&
+      state.subagentProgress
+    ) {
+      const toolCallId = item.toolCallId;
+      const key = entry.turnId ? entry.turnId + "\n" + toolCallId : "";
+      const progress = key ? state.subagentProgress.get(key) : undefined;
+      if (progress) {
+        item = {
+          ...item,
+          itemId: progress.itemId,
+          progressTasks: item.progressTasks?.length
+            ? item.progressTasks
+            : progress.progressTasks?.map((task) =>
+                PI_SUBAGENT_TERMINAL.has(task.status)
+                  ? task
+                  : {
+                      ...task,
+                      status:
+                        task.status === "queued" ? "canceled" : "state_unknown",
+                    },
+              ),
+        };
+        state.subagentProgress.delete(key);
+        transcriptEvents.push(upsert(item, true));
+        continue;
+      }
+    }
     if (mode === "live" && completesStream && item.itemKind === "message") {
       transcriptEvents.push({
         boundary: "hard-boundary",
@@ -167,10 +320,51 @@ export function commitPiWorkspaceItems(
           },
         },
       });
-    } else transcriptEvents.push(insert(item));
+    } else transcriptEvents.push(upsert(item));
   }
   if (transcriptEvents.length)
     return { sourceEventSeq: ++state.revision, transcriptEvents };
+}
+
+export function appendPiSubagentProgressToPage<T extends { itemId: string }>(
+  page: {
+    items: T[];
+    cursor: number;
+    previousCursor: number | null;
+    total: number;
+  },
+  state: PiTranscriptState | undefined,
+  requestCursor: number | null | undefined,
+  limit: number,
+): Omit<typeof page, "items"> & {
+  items: (T | AssistantWorkspaceTranscriptItem)[];
+} {
+  if (!state || getAssistantExecutionDisplayMode() !== "live") return page;
+  const items: (T | AssistantWorkspaceTranscriptItem)[] = page.items.slice();
+  let total = page.total;
+  if (requestCursor == null) {
+    for (const progress of state.subagentProgress?.values() ?? []) {
+      if (items.some((item) => item.itemId === progress.itemId)) continue;
+      items.push(progress);
+      total++;
+    }
+  }
+  if (
+    state.streamingItem &&
+    !items.some((item) => item.itemId === state.streamingItem?.itemId)
+  ) {
+    if (requestCursor == null) items.push(state.streamingItem);
+    total++;
+  }
+  if (total === page.total) return page;
+  const dropped = Math.max(0, items.length - limit);
+  if (dropped) items.splice(0, dropped);
+  return {
+    items,
+    total,
+    cursor: page.cursor + dropped,
+    previousCursor: dropped ? page.cursor : page.previousCursor,
+  };
 }
 
 export function readPiWorkspacePage(
@@ -193,26 +387,23 @@ export function readPiWorkspacePage(
       root,
     );
     const state = current();
-    const items = page.entries.map(projectItem);
-    let { cursor, previousCursor, totalVisible: total } = page;
-    const active = mode === "live" && state?.streamingItem;
-    if (active && !items.some((item) => item.itemId === active.itemId)) {
-      total++;
-      if (request.cursor == null) {
-        items.push(active);
-        if (items.length > limit) {
-          items.shift();
-          cursor++;
-          previousCursor = page.cursor;
-        }
-      }
-    }
-    return {
-      items,
-      cursor,
+    const snapshot = appendPiSubagentProgressToPage(
+      {
+        items: page.entries.map(projectItem),
+        cursor: page.cursor,
+        previousCursor: page.previousCursor,
+        total: page.totalVisible,
+      },
+      state,
+      request.cursor,
       limit,
-      total,
-      previousCursor,
+    );
+    return {
+      items: snapshot.items,
+      cursor: snapshot.cursor,
+      limit,
+      total: snapshot.total,
+      previousCursor: snapshot.previousCursor,
       nextCursor: page.nextCursor,
       sourceEventSeq: state?.revision ?? 0,
     };

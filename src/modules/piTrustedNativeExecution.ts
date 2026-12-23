@@ -474,6 +474,7 @@ export async function createPiTrustedNativeExecution(args: {
     if (!String(error).includes("pi_path_inspection_unavailable")) throw error;
     return {
       definitions: [] as PiGatewayToolDefinition[],
+      workspaceRoot: args.workspaceRoot,
       runtimeCapability: {
         identity: `pi-native-unavailable:${args.mode}`,
         availableCapabilityIds: [] as string[],
@@ -2371,6 +2372,7 @@ export async function createPiTrustedNativeExecution(args: {
   );
   return {
     definitions,
+    workspaceRoot: root,
     materializeOrReuse,
     materializeOrReuseMany,
     commitGeneratedOutputs,
