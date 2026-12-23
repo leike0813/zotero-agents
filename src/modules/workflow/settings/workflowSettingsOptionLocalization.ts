@@ -15,6 +15,14 @@ const PROVIDER_OPTION_LOCALE_KEYS: Record<
   string,
   Record<string, ProviderOptionTextKeyMap>
 > = {
+  "builtin-pi": {
+    autoApprovePiPermissions: {
+      title:
+        "workflow-settings-provider-option-pi-auto-approve-permissions-title",
+      description:
+        "workflow-settings-provider-option-pi-auto-approve-permissions-description",
+    },
+  },
   skillrunner: {
     engine: {
       title: "workflow-settings-provider-option-skillrunner-engine-title",

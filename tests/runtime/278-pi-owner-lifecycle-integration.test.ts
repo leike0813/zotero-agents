@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { assert } from "chai";
+import { waitForPromiseSettlement } from "../../src/utils/wait";
 import {
   createPiConversationCoordinator,
   getPiConversationCoordinator,
@@ -560,7 +561,11 @@ describe("Pi owner lifecycle integration", function () {
       const pending = coordinator.execute(args);
       try {
         await prepared;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        // Interactive admission can finish with the background leases still held.
+        await waitForPromiseSettlement(pending, {
+          phase: "skill-run-admission",
+          timeoutMs: mode === "auto" ? 100 : 5000,
+        });
         assert.equal(dispatched, mode === "auto" ? 0 : 1);
         assert.isAtMost(lifecycle.activeCount, 4);
       } finally {

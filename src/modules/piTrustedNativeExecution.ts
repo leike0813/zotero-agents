@@ -1041,14 +1041,29 @@ export async function createPiTrustedNativeExecution(args: {
     });
   }
 
+  const generatedStagingDir = joinPath(args.ownerRoot, "staging");
+  async function resolveGeneratedStaging() {
+    const identity = await resolveRuntimePathIdentity({
+      root: args.ownerRoot,
+      path: generatedStagingDir,
+    });
+    if (!(await statRuntimePathStrict(identity.path)).isDir)
+      throw new Error("pi_path_missing");
+    return identity.path;
+  }
+
   async function commitGeneratedOutputs(files: { stagedPath: string }[]) {
     return withOwnerLock(args.ownerRoot, async () => {
       const entries = await readManifest();
+      // Generated output is staged beside the workspace, under the private
+      // owner tree. Resolve every source against that staging root so a
+      // workspace or external path can never be promoted as generated output.
+      const stagingRoot = await resolveGeneratedStaging();
       const staged = [] as { path: string; size: number; sha256: string }[];
       let newBytes = 0;
       for (const file of files) {
         const identity = await resolveRuntimePathIdentity({
-          root,
+          root: stagingRoot,
           path: file.stagedPath,
         });
         const source = await inspectRuntimeFileSource(identity.path);
@@ -1101,11 +1116,15 @@ export async function createPiTrustedNativeExecution(args: {
         await commitManifest(entries);
         return promoted;
       } catch (error) {
-        await Promise.all(
-          [...promoted, ...temporary].map((path) =>
-            removeRuntimePath(path).catch(() => false),
+        const removed = await Promise.all(
+          [...promoted, ...temporary].map(
+            async (path) =>
+              !(await runtimePathExists(path)) ||
+              (await removeRuntimePath(path).catch(() => false)),
           ),
         );
+        if (removed.some((ok) => !ok))
+          throw new Error("pi_managed_cleanup_pending");
         throw error;
       }
     });
@@ -1114,8 +1133,8 @@ export async function createPiTrustedNativeExecution(args: {
   async function beginGeneratedTextOutput(suffix: ".md" | ".json" | ".ndjson") {
     if (![".md", ".json", ".ndjson"].includes(suffix))
       throw new Error("pi_generated_suffix_invalid");
-    const stagingDir = joinPath(args.ownerRoot, "staging");
-    await ensureRuntimeDirectoryStrict(stagingDir);
+    await ensureRuntimeDirectoryStrict(generatedStagingDir);
+    const stagingDir = await resolveGeneratedStaging();
     let stagedPath = "";
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const candidate = joinPath(

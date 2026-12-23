@@ -86,6 +86,7 @@ export const ASSISTANT_WORKSPACE_SOURCE_REGISTRY = {
       "set-execution-display-mode",
       "load-transcript-page",
       "resolve-permission",
+      "set-auto-approve-permissions",
       "copy-diagnostics",
       "open-workspace",
       "set-active-conversation",

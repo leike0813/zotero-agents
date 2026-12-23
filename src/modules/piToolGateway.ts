@@ -211,13 +211,12 @@ export type PiGatewayStartedFact = Omit<
 >;
 
 export type PiGatewayPolicy = {
+  autoApprove?: () => boolean;
   mode: "interactive" | "automatic";
   systemAllowedEffects: PiGatewayEffect[];
   authorizedEffects: PiGatewayEffect[];
   authorizedKeys: string[];
-  maxCalls: number;
   maxConcurrent: number;
-  maxCost: number;
 };
 
 export type PiGatewayPendingCall = {
@@ -263,12 +262,6 @@ export type PiGatewayTurnInput = {
         effectCertainty: PiGatewayCertainty;
       },
     ) => Promise<string | undefined>;
-    /**
-     * Reports how many calls this batch will actually dispatch, once, after the
-     * whole-batch preflight and before the first effect. Pending approvals and
-     * rejected calls are excluded; a failure aborts the batch before any effect.
-     */
-    beforeExecuteBatch?: (attempts: number) => Promise<void>;
   };
   signal?: AbortSignal;
   /** Absolute turn deadline; clips every tool's logical watchdog. */
@@ -556,14 +549,11 @@ export async function freezePiToolGatewayTurn(
     input.turnId.length > 128
   )
     throw new Error("pi_gateway_identity_invalid");
-  for (const limit of [
-    input.policy.maxCalls,
-    input.policy.maxConcurrent,
-    input.policy.maxCost,
-  ]) {
-    if (!Number.isSafeInteger(limit) || limit < 1)
-      throw new Error("pi_gateway_limit_invalid");
-  }
+  if (
+    !Number.isSafeInteger(input.policy.maxConcurrent) ||
+    input.policy.maxConcurrent < 1
+  )
+    throw new Error("pi_gateway_limit_invalid");
   const ajv = new Ajv2020({ allErrors: true, strict: false, logger: false });
   const names = new Set<string>();
   const capabilities = new Set<string>();
@@ -657,8 +647,9 @@ export async function freezePiToolGatewayTurn(
     throw new Error("pi_gateway_capability_invalid");
   }
   const available = new Set(input.runtimeCapability.availableCapabilityIds);
+  const { autoApprove, ...fixedPolicy } = input.policy;
   const policy = copyJson(
-    input.policy as unknown as JsonValue,
+    fixedPolicy as unknown as JsonValue,
   ) as unknown as PiGatewayPolicy;
   if (policy.mode !== "interactive" && policy.mode !== "automatic") {
     throw new Error("pi_gateway_policy_invalid");
@@ -755,6 +746,7 @@ export async function freezePiToolGatewayTurn(
 
   async function prepare(
     call: PiGatewayCall,
+    continuing = false,
   ): Promise<PreparedCall | PiGatewayCallResult> {
     if (
       !call ||
@@ -812,14 +804,32 @@ export async function freezePiToolGatewayTurn(
       claims.authorizationKeys.every((key) =>
         policy.authorizedKeys.includes(key),
       );
-    if (!authorized && policy.mode === "automatic")
+    const approved =
+      !authorized &&
+      !continuing &&
+      !claims.effects.includes("task-acquisition") &&
+      autoApprove?.() === true;
+    if (approved) {
+      record({
+        ...input.audit,
+        owner,
+        operation: "policy.allowed",
+        origin: "tool_gateway",
+        correlation: { turnId: input.turnId, callId: call.callId },
+        attributes: {
+          capabilityId: definition.capabilityId,
+          reason: "auto_approved",
+        },
+      });
+    }
+    if (!authorized && !approved && policy.mode === "automatic")
       return fail(call, "policy_denied");
     return {
       call: { callId: call.callId, name: call.name, arguments: args },
       definition,
       claims,
       argumentDigest: await digest(args),
-      authorization: authorized ? "ready" : "permission",
+      authorization: authorized || approved ? "ready" : "permission",
     };
   }
 
@@ -902,39 +912,6 @@ export async function freezePiToolGatewayTurn(
     } catch {
       return cleanupPendingResult(result);
     }
-  }
-
-  /**
-   * Disposes staging produced by the whole-batch preflight when the batch is
-   * refused before any call runs. A cleanup failure is still canonical evidence,
-   * so the affected call ids travel on the original refusal error.
-   */
-  async function disposeUnstarted(
-    items: readonly PreparedCall[],
-  ): Promise<string[]> {
-    const cleanupPending: string[] = [];
-    for (const item of items) {
-      const plan = item.plan;
-      if (!plan) continue;
-      item.plan = undefined;
-      try {
-        await disposeWithinTeardownBound(plan);
-      } catch {
-        cleanupPending.push(item.call.callId);
-      }
-    }
-    return cleanupPending;
-  }
-
-  /** Preserves the owner's refusal (e.g. the LoopGuard limit) while carrying
-   * cleanup-pending evidence, so nothing dispatches and nothing is lost. */
-  function rethrowRefusal(error: unknown, cleanupPending: string[]): never {
-    if (cleanupPending.length && error && typeof error === "object") {
-      (error as { cleanupPendingCallIds?: string[] }).cleanupPendingCallIds = [
-        ...cleanupPending,
-      ];
-    }
-    throw error;
   }
 
   async function preflightCall(
@@ -1610,81 +1587,68 @@ export async function freezePiToolGatewayTurn(
     }
   }
 
+  async function mapAdmission<T, R>(
+    items: T[],
+    inspect: (item: T) => R | Promise<R>,
+  ): Promise<R[]> {
+    const results: R[] = [];
+    for (let i = 0; i < items.length; i += policy.maxConcurrent) {
+      const group = items.slice(i, i + policy.maxConcurrent);
+      results.push(...(await Promise.all(group.map(inspect))));
+    }
+    return results;
+  }
+
   const turn: PiGatewayTurn = {
     catalog,
     async executeBatch(calls) {
       if (!Array.isArray(calls)) throw new Error("pi_gateway_batch_invalid");
       const ids = calls.map((call) => call?.callId);
       const structural =
-        calls.length > policy.maxCalls
-          ? "resource_limited"
-          : ids.some(
-                (id) => typeof id !== "string" || !id || usedCallIds.has(id),
-              ) ||
-              new Set(ids).size !== ids.length ||
-              (calls.some(
-                (call) =>
-                  visible.find((item) => item.name === call?.name)
-                    ?.batchMode === "exclusive",
-              ) &&
-                calls.length !== 1)
-            ? "invalid_request"
-            : "";
+        ids.some(
+          (id) => typeof id !== "string" || !id || usedCallIds.has(id),
+        ) ||
+        new Set(ids).size !== ids.length ||
+        (calls.some(
+          (call) =>
+            visible.find((item) => item.name === call?.name)?.batchMode ===
+            "exclusive",
+        ) &&
+          calls.length !== 1)
+          ? "invalid_request"
+          : "";
       if (structural)
         return {
           results: calls.map((call) => fail(call, structural)),
           pending: [],
         };
       for (const id of ids) usedCallIds.add(id);
-      const singleCalls = calls.filter(
-        (call) =>
-          visible.find((item) => item.name === call?.name)?.batchMode ===
-          "single-per-batch",
-      );
-      const prepared = await Promise.all(
-        calls.map((call) =>
-          singleCalls.length > 1 && singleCalls.includes(call)
-            ? fail(call, "invalid_request")
-            : prepare(call),
+      const singleCalls = new Set(
+        calls.filter(
+          (call) =>
+            visible.find((item) => item.name === call?.name)?.batchMode ===
+            "single-per-batch",
         ),
+      );
+      const prepared = await mapAdmission(calls, (call) =>
+        singleCalls.size > 1 && singleCalls.has(call)
+          ? fail(call, "invalid_request")
+          : prepare(call),
       );
       const eligible = prepared.filter(
         (item): item is PreparedCall => "definition" in item,
       );
-      if (
-        eligible
-          .filter((item) => item.authorization === "ready")
-          .reduce((sum, item) => sum + item.claims.cost, 0) > policy.maxCost
-      ) {
-        return {
-          results: calls.map((call) => fail(call, "resource_limited")),
-          pending: [],
-        };
-      }
       const results = new Map<string, PiGatewayCallResult>();
       for (const item of prepared)
         if (!("definition" in item)) results.set(item.callId, item);
-      const preflights = await Promise.all(
-        eligible.map((item) => preflightCall(item, input.turnId)),
+      const preflights = await mapAdmission(eligible, (item) =>
+        preflightCall(item, input.turnId),
       );
       eligible.forEach((item, index) => {
         const rejected = preflights[index];
         if (rejected) results.set(item.call.callId, rejected);
       });
       const planned = eligible.filter((item) => !results.has(item.call.callId));
-      const dispatched = planned.filter(
-        (item) => item.authorization === "ready",
-      );
-      // A booking failure means the batch cannot run, so it is surfaced to the
-      // owner (which owns the accounting semantics) rather than dispatching any
-      // call; nothing has started at this point.
-      if (hooks.beforeExecuteBatch) {
-        try {
-          await hooks.beforeExecuteBatch(dispatched.length);
-        } catch (error) {
-          rethrowRefusal(error, await disposeUnstarted(planned));
-        }
-      }
       await runGroup(
         planned.filter(
           (item) =>
@@ -1742,10 +1706,8 @@ export async function freezePiToolGatewayTurn(
       }
       usedCallIds.add(call.callId);
       if (decision === "deny") return { result: fail(call, "policy_denied") };
-      const prepared = await prepare(call);
+      const prepared = await prepare(call, true);
       if (!("definition" in prepared)) return { result: prepared };
-      if (prepared.claims.cost > policy.maxCost)
-        return { result: fail(call, "resource_limited") };
       const sourceTurnId = binding.sourceTurnId;
       const rejected = await preflightCall(prepared, sourceTurnId);
       if (rejected) return { result: rejected };
@@ -1764,15 +1726,6 @@ export async function freezePiToolGatewayTurn(
           result: deferred.result,
           ...(deferred.pending ? { pending: deferred.pending } : {}),
         };
-      }
-      // Only a binding-preserving approval dispatches, so only it books one
-      // attempt; denials, rejections and renewals return above untouched.
-      if (hooks.beforeExecuteBatch) {
-        try {
-          await hooks.beforeExecuteBatch(1);
-        } catch (error) {
-          rethrowRefusal(error, await disposeUnstarted([prepared]));
-        }
       }
       return { result: await run(prepared, sourceTurnId) };
     },

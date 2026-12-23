@@ -88,9 +88,7 @@ async function turn(
     systemAllowedEffects: ["bounded-read", "workspace-mutation"],
     authorizedEffects: ["bounded-read", "workspace-mutation"],
     authorizedKeys: [],
-    maxCalls: 8,
     maxConcurrent: 3,
-    maxCost: 8,
   };
   return freezePiToolGatewayTurn({
     owner: { kind: "conversation", ownerId: "owner-one" },

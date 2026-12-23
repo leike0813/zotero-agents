@@ -69,9 +69,7 @@ async function gateway(
       systemAllowedEffects: ["bounded-read"],
       authorizedEffects: ["bounded-read"],
       authorizedKeys: [],
-      maxCalls: 8,
       maxConcurrent: 3,
-      maxCost: 8,
     },
     ...(trackPhysical ? { trackPhysical } : {}),
     ...(signal ? { signal } : {}),
@@ -127,9 +125,7 @@ describe("Pi physical settlement and Broker invocation binding", function () {
             systemAllowedEffects: ["bounded-read"],
             authorizedEffects: ["bounded-read"],
             authorizedKeys: [],
-            maxCalls: 8,
             maxConcurrent: 3,
-            maxCost: 8,
           },
         });
       } catch (error) {
@@ -167,9 +163,7 @@ describe("Pi physical settlement and Broker invocation binding", function () {
         systemAllowedEffects: ["bounded-read"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 8,
         maxConcurrent: 3,
-        maxCost: 8,
       },
       deadline: Date.now() + 60,
     });
@@ -225,9 +219,7 @@ describe("Pi physical settlement and Broker invocation binding", function () {
         systemAllowedEffects: ["bounded-read", "zotero-mutation"],
         authorizedEffects: ["bounded-read", "zotero-mutation"],
         authorizedKeys: [],
-        maxCalls: 8,
         maxConcurrent: 3,
-        maxCost: 8,
       },
     });
     const outcome = await turn.executeBatch([
@@ -332,9 +324,7 @@ describe("Pi physical settlement and Broker invocation binding", function () {
         systemAllowedEffects: ["bounded-read"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 8,
         maxConcurrent: 3,
-        maxCost: 8,
       },
       recordPhysicalEvidence: (value) => {
         evidence.push(value);
@@ -474,9 +464,7 @@ describe("Pi physical settlement and Broker invocation binding", function () {
         systemAllowedEffects: ["bounded-read"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 8,
         maxConcurrent: 3,
-        maxCost: 8,
       },
     });
     const one = first.executeBatch([
@@ -532,9 +520,7 @@ describe("Pi physical settlement and Broker invocation binding", function () {
         systemAllowedEffects: ["bounded-read"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 8,
         maxConcurrent: 3,
-        maxCost: 8,
       },
       recordPhysicalEvidence: (value) => evidence.push(value),
     });

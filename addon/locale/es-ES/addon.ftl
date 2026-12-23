@@ -549,6 +549,8 @@ workflow-settings-provider-option-acp-reasoning-effort-title = Esfuerzo de razon
 workflow-settings-provider-option-acp-reasoning-effort-description = Esfuerzo de razonamiento derivado de las variantes del modelo ACP. El ejecutor lo resuelve al identificador de modelo ACP original antes de enviar la indicación.
 workflow-settings-provider-option-acp-auto-approve-permissions-title = Aprobar automáticamente las solicitudes de permisos ACP
 workflow-settings-provider-option-acp-auto-approve-permissions-description = Aprueba automáticamente las solicitudes de permisos de herramientas del backend ACP para esta ejecución de ACP Skill.
+workflow-settings-provider-option-pi-auto-approve-permissions-title = Aprobar automáticamente las solicitudes de permisos Pi
+workflow-settings-provider-option-pi-auto-approve-permissions-description = Aprueba automáticamente las solicitudes de permisos de herramientas del backend Pi para esta ejecución de Pi Skill.
 workflow-settings-run-option-auto-approve-zotero-writes-title = Aprobar automáticamente las escrituras en Zotero
 workflow-settings-run-option-auto-approve-zotero-writes-description = Solo se aplica a las acciones de escritura en Zotero en la ejecución actual del flujo de trabajo. El envío del flujo de trabajo sigue requiriendo aprobación salvo que la aprobación de escritura del Host Bridge esté desactivada globalmente, y esta opción no se guarda como parámetro predeterminado.
 

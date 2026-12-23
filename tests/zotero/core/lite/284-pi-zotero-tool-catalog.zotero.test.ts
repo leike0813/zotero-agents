@@ -128,9 +128,7 @@ async function mutationGateway(args: {
       systemAllowedEffects: ["bounded-read", "zotero-mutation"],
       authorizedEffects: ["bounded-read", "zotero-mutation"],
       authorizedKeys: ["zotero-mutation:enhanced"],
-      maxCalls: 100,
       maxConcurrent: 1,
-      maxCost: 100,
     },
     runtimeCapability: {
       identity: "real-zotero-mutation",
@@ -293,9 +291,7 @@ describe("Pi Zotero Native Tool Catalog in real Zotero", function () {
         systemAllowedEffects: ["bounded-read"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 1,
         maxConcurrent: 1,
-        maxCost: 1,
       },
       runtimeCapability: {
         identity: "real-zotero",
@@ -596,9 +592,7 @@ describe("Pi Zotero Native Tool Catalog in real Zotero", function () {
         systemAllowedEffects: ["bounded-read", "host-control"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 2,
         maxConcurrent: 1,
-        maxCost: 2,
       },
       runtimeCapability: {
         identity: "real-zotero-navigation",

@@ -23,7 +23,7 @@ Runtime canonical event callbacks are awaited execution barriers. Synchronous an
 
 Late tool settlement callbacks propagate canonical write failures to the Gateway, which retains unknown physical holds until recovery can establish durable evidence. Executor completion alone cannot release capacity when its required evidence failed to commit.
 
-Every physical Provider retry settles the preceding invocation evidence before requesting another durable invocation reservation. Retry and ordinary dispatch share the invocation limit and remaining turn lease. ChatGPT quota suspension and authentication failures retain their declared non-retryable codes through the shared model failure policy.
+Every physical Provider retry settles the preceding invocation evidence before starting the next request. Retry and ordinary dispatch share the remaining turn lease. ChatGPT quota suspension and authentication failures retain their declared non-retryable codes through the shared model failure policy.
 
 One observed failure gets one `PiFailureCore` (`src/shared/piFailureContract.ts`): a `failureId`, an `origin`, a `code`, a `category`, a `retryable` flag and an optional `effectCertainty`. The owning module commits it to its own canonical transcript; every higher projection — turn, owner, audit, export — references the same `failureId` rather than re-classifying or re-describing the cause. A core carries no message, stack, exception cause, credential or free-form detail, so a failure propagated upward can never smuggle private content into a new surface.
 

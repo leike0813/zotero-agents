@@ -1753,7 +1753,8 @@ export function createPiBrokeredWebTools(options: Options = {}) {
           return {
             effects: [...new Set(effects)],
             authorizationKeys: keys,
-            resourceKeys: turn.sources.map((s) => `web:${s.source.id}`),
+            // Read-only searches are independent even when they share a source.
+            resourceKeys: [],
             cost: Math.max(1, turn.sources.length),
             safeRefs: turn.sources.map((s) => `web:${s.source.id}`),
           };
@@ -1803,7 +1804,8 @@ export function createPiBrokeredWebTools(options: Options = {}) {
             ],
             authorizationKeys:
               facts.location !== "public" ? [`network:${facts.origin}`] : [],
-            resourceKeys: [`network:${facts.origin}`],
+            // Read-only fetches are independent even when they share an origin.
+            resourceKeys: [],
             cost: 1,
           };
         },

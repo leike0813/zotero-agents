@@ -58,9 +58,7 @@ async function gateway(
       ],
       authorizedEffects: effects,
       authorizedKeys: [],
-      maxCalls: 5,
       maxConcurrent: 1,
-      maxCost: 5,
     },
     hooks: {
       recordStarted: async () => undefined,

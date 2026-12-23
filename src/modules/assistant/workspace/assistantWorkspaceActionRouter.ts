@@ -1035,6 +1035,16 @@ async function handlePiConversationAction(
     await runLocal(() => requestOwnerDetailsForSource("pi-conversations", ctx));
     return;
   }
+  if (action === "set-auto-approve-permissions") {
+    if (conversationId)
+      await runLocal(() =>
+        coordinator.setAutoApprovePermissions(
+          conversationId,
+          payload.enabled === true,
+        ),
+      );
+    return;
+  }
   if (action === "export-diagnostics") {
     if (conversationId) {
       await runLocal(() =>

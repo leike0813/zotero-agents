@@ -1636,6 +1636,66 @@ describe("Pi API-key Provider execution", function () {
     });
   }
 
+  it("keeps local schema references resolvable on MiniMax and reports only safe HTTP evidence", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    let schema: Record<string, unknown> | undefined;
+    let diagnostic = "";
+    const prepared = createPiProviderSource(
+      {
+        ...selection,
+        provider: "minimax-cn",
+        modelId: "deepseek-flash",
+        api: "anthropic-messages",
+        policy: { ...selection.policy, supportsTools: true },
+      },
+      {
+        onHttpFailure: (detail) => {
+          diagnostic = detail;
+        },
+        fetch: async (request) => {
+          schema = (await (request as Request).json()).tools[0].input_schema;
+          return new Response(
+            JSON.stringify({
+              error: {
+                type: "invalid_request_error",
+                message: "invalid params, 400 (2013)",
+              },
+              request_id: "0779d090d959022ccce86a4d2109bb37",
+              private: "fixture-secret",
+            }),
+            { status: 400 },
+          );
+        },
+      },
+    );
+    const parameters = Type.Object(
+      { id: Type.Ref("#/$defs/Id") },
+      { $defs: { Id: Type.String() } },
+    );
+    const stream = await prepared.source({
+      sessionId: "test",
+      turnId: "turn",
+      invocationId: "call",
+      model: prepared.model,
+      context: normalizeContext({
+        tools: [{ name: "lookup", description: "Lookup", parameters }],
+        messages: [{ role: "user", content: "test", timestamp: 0 }],
+      }),
+      signal: new AbortController().signal,
+    });
+    assert.equal((await stream.result()).stopReason, "error");
+    assert.deepEqual(schema?.$defs, { Id: { type: "string" } });
+    assert.include(diagnostic, "400");
+    assert.include(diagnostic, "2013");
+    assert.include(diagnostic, "invalid_request_error");
+    assert.include(diagnostic, "0779d090d959022ccce86a4d2109bb37");
+    assert.notInclude(diagnostic, "fixture-secret");
+  });
+
   it("rejects keyless non-OpenAI dialects before network", async function () {
     let called = false;
     const source = createPiProviderModelSource(

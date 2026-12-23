@@ -14,6 +14,7 @@ import {
   resolveWorkflowExecutionContext,
   resetRunOnceOverridesForSettingsOpen,
   rebaseWorkflowProviderOptionsForModelProviderChange,
+  resolveWorkflowSettingsSubmission,
   updateWorkflowSettings,
 } from "../../src/modules/workflow/settings/workflowSettings";
 import { loadBackendsRegistry } from "../../src/backends/registry";
@@ -2192,6 +2193,27 @@ describe("workflow settings execution", function () {
       assert.equal(descriptor.selectedProfile, "builtin-pi");
       assert.equal(descriptor.providerId, "builtin-pi");
       assert.isFalse(descriptor.hostQueueSupported);
+      const autoApprove = descriptor.providerSchemaEntries.find(
+        (entry) => entry.key === "autoApprovePiPermissions",
+      );
+      assert.equal(autoApprove?.type, "boolean");
+      assert.isFalse(autoApprove?.defaultValue as boolean);
+      const backend = {
+        id: "builtin-pi",
+        type: "builtin-pi" as const,
+        baseUrl: "local://builtin-pi",
+      };
+      const submission = resolveWorkflowSettingsSubmission({
+        workflow: workflow!,
+        backend,
+        settings: {
+          backendId: backend.id,
+          providerOptions: { autoApprovePiPermissions: true },
+        },
+      });
+      assert.deepEqual(submission.runtimeProviderOptions, {
+        autoApprovePiPermissions: true,
+      });
     },
   );
 

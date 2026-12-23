@@ -328,7 +328,9 @@ export function isNonNegativeIntegerWorkflowField(
 }
 
 export function isWarningProviderOptionKey(key: string): boolean {
-  return key === "autoApproveAcpPermissions";
+  return (
+    key === "autoApproveAcpPermissions" || key === "autoApprovePiPermissions"
+  );
 }
 
 // ACP ids are backend-declared: their stored value must survive the mount.

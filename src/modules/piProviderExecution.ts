@@ -7,6 +7,8 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
   createAssistantMessageEventStream,
+  getCurrentTools,
+  Type,
   normalizeContext,
 } from "@earendil-works/pi-ai";
 import { streamSimple as streamOpenAIResponses } from "@earendil-works/pi-ai/api/openai-responses";
@@ -54,6 +56,8 @@ import {
 } from "./piRuntimeAudit";
 
 type Admission = {
+  testToolSchema?: boolean;
+  onHttpFailure?: (detail: string) => void;
   fetch?: typeof fetch;
   authorizeLocalNetwork?: (endpoint: string) => Promise<boolean>;
   chatGPTAuth?: {
@@ -431,6 +435,56 @@ type ProviderStreamHandle = {
   ) => import("../shared/piUsageContract").PiUsageMeasurement | undefined;
 };
 
+async function safeHttpFailure(response: Response): Promise<string> {
+  const status = `HTTP ${response.status}`;
+  if (Number(response.headers.get("content-length")) > 16384) return status;
+  try {
+    const reader = response.clone().body?.getReader();
+    if (!reader) return status;
+    const bytes = new Uint8Array(16384);
+    let offset = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (offset + value.length > bytes.length) {
+        void reader.cancel().catch(() => undefined);
+        return status;
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    const body = JSON.parse(
+      new TextDecoder().decode(bytes.subarray(0, offset)),
+    );
+    const error = body?.error;
+    const type =
+      typeof error?.type === "string" &&
+      /^(invalid_request|authentication|permission|not_found|rate_limit|api|overloaded|bad_request)_error$/.test(
+        error.type,
+      )
+        ? error.type
+        : "";
+    // Providers can echo prompts and credentials in free-form messages.
+    const invalid =
+      typeof error?.message === "string" &&
+      /^invalid params, \d{3} \((\d{1,8})\)$/.exec(error.message);
+    const code = invalid
+      ? `invalid params (${invalid[1]})`
+      : /^\d{1,8}$/.test(String(error?.code))
+        ? String(error.code)
+        : "";
+    const requestId = body?.request_id ?? response.headers.get("x-request-id");
+    const id =
+      typeof requestId === "string" &&
+      /^(?:req_)?[a-f0-9-]{16,64}$/i.test(requestId)
+        ? requestId
+        : "";
+    return [status, type, code, id].filter(Boolean).join(" · ");
+  } catch {
+    return status;
+  }
+}
+
 async function subscriptionQuotaFailure(response: Response): Promise<boolean> {
   const declared = Number(response.headers.get("content-length") || 0);
   if (declared > 16_384) return false;
@@ -670,7 +724,7 @@ async function openPiProviderStream(
           // A pause persistence issue cannot expose response data or replace the provider failure.
         }
       }
-      if (!response.ok && selection.authVariant !== "chatgpt")
+      if (!response.ok && selection.authVariant !== "chatgpt") {
         failureCode =
           response.status === 401 || response.status === 403
             ? "provider_auth_failed"
@@ -679,6 +733,14 @@ async function openPiProviderStream(
               : response.status >= 500
                 ? "provider_unavailable"
                 : "provider_http_error";
+        if (admission.onHttpFailure) {
+          try {
+            admission.onHttpFailure(await safeHttpFailure(response));
+          } catch {
+            // A diagnostic observer must not change the transport outcome.
+          }
+        }
+      }
       finish(response.status);
       return response;
     } catch (error) {
@@ -750,7 +812,26 @@ async function openPiProviderStream(
                 selection.policy.maxTokens,
               ),
             )
-        : undefined,
+        : selection.api === "anthropic-messages" &&
+            selection.provider === "minimax-cn"
+          ? (value) => {
+              // The SDK's legacy projection drops $defs but retains nested $refs.
+              const payload = value as {
+                tools?: { name: string; input_schema: unknown }[];
+              };
+              const schemas = new Map(
+                getCurrentTools(transcript.messages).map((tool) => [
+                  tool.name,
+                  tool.parameters,
+                ]),
+              );
+              for (const tool of payload.tools ?? []) {
+                const schema = schemas.get(tool.name);
+                if (schema) tool.input_schema = schema;
+              }
+              return payload;
+            }
+          : undefined,
     reasoning: selection.reasoning === "off" ? undefined : selection.reasoning,
     ...(selection.api === "google-generative-ai"
       ? {}
@@ -904,10 +985,23 @@ export function createPiProviderModelSource(
 ): PiRuntimeModelSource {
   return async function* (input) {
     const model = modelOf(selection);
+    const context = contextOf(input, model);
+    if (admission.testToolSchema && selection.policy.supportsTools) {
+      context.tools = [
+        {
+          name: "schema_probe",
+          description: "Schema compatibility probe. Do not call.",
+          parameters: Type.Object(
+            { id: Type.Ref("#/$defs/Id") },
+            { $defs: { Id: Type.String() } },
+          ),
+        },
+      ];
+    }
     const handle = await openPiProviderStream(
       selection,
       admission,
-      contextOf(input, model),
+      context,
       input.signal,
     );
     let completed = false;

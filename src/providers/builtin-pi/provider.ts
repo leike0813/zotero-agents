@@ -85,6 +85,29 @@ async function resolvePiSkillRunCoordinator(): Promise<PiSkillRunCoordinatorLike
 export class BuiltinPiProvider implements Provider {
   readonly id = BUILTIN_PI_BACKEND_TYPE;
 
+  getRuntimeOptionSchema() {
+    return {
+      autoApprovePiPermissions: {
+        type: "boolean" as const,
+        retention: "workflow" as const,
+        title: "Auto-approve Pi permission requests",
+        description:
+          "Automatically approve Built-in Pi tool permission requests for this Pi Skill run.",
+        default: false,
+      },
+    };
+  }
+
+  normalizeRuntimeOptions(options: unknown = {}) {
+    const source =
+      options && typeof options === "object" && !Array.isArray(options)
+        ? (options as Record<string, unknown>)
+        : {};
+    return typeof source.autoApprovePiPermissions === "boolean"
+      ? { autoApprovePiPermissions: source.autoApprovePiPermissions }
+      : {};
+  }
+
   supports(args: ProviderSupportsArgs) {
     return (
       String(args.backend.type || "").trim() === BUILTIN_PI_BACKEND_TYPE &&

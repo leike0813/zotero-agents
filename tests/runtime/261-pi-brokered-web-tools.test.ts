@@ -741,9 +741,7 @@ describe("Pi Brokered Web Tools", function () {
         systemAllowedEffects: ["external-egress"],
         authorizedEffects: ["external-egress"],
         authorizedKeys: ["web:perplexity"],
-        maxCalls: 5,
         maxConcurrent: 1,
-        maxCost: 10,
       },
       hooks: {
         recordStarted: async () => {},
@@ -791,9 +789,7 @@ describe("Pi Brokered Web Tools", function () {
         systemAllowedEffects: ["external-egress", "local-network"],
         authorizedEffects: ["external-egress", "local-network"],
         authorizedKeys: ["network:http://127.0.0.1"],
-        maxCalls: 2,
         maxConcurrent: 2,
-        maxCost: 2,
       },
       hooks: {
         recordStarted: async () => {},
@@ -810,6 +806,99 @@ describe("Pi Brokered Web Tools", function () {
     );
     assert.deepEqual(origins, ["http://127.0.0.1", "http://127.0.0.1"]);
   });
+
+  for (const name of ["web_search", "web_fetch"] as const) {
+    it(`runs independent ${name} requests to the same source concurrently`, async function () {
+      const search = name === "web_search";
+      const paths: string[] = [];
+      let release!: () => void;
+      const bothStarted = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const service = createPiBrokeredWebTools({
+        credential: async () => ({ kind: "web-secret", secret: "fixture" }),
+        credentialRevision: () => "r",
+        inspect: async (url) => ({
+          origin: new URL(url).origin,
+          location: "public",
+        }),
+        request: async (input) => {
+          const key = search
+            ? JSON.parse(input.body || "{}").query
+            : new URL(input.url).pathname.slice(1);
+          paths.push(key);
+          if (paths.length === 2) release();
+          await bothStarted;
+          return {
+            requestedUrl: input.url,
+            finalUrl: input.url,
+            status: 200,
+            headers: {
+              "content-type": search ? "application/json" : "text/plain",
+            },
+            body: new TextEncoder().encode(
+              search
+                ? JSON.stringify({
+                    results: [
+                      {
+                        url: `https://example.org/${key}`,
+                        title: key,
+                        snippet: key,
+                      },
+                    ],
+                  })
+                : key,
+            ),
+          };
+        },
+      });
+      service.saveSources(
+        service.listSources().map((source) => ({
+          ...source,
+          enabled: search && source.kind === "perplexity",
+          credentialId: "key",
+        })),
+      );
+      const gateway = await freezePiToolGatewayTurn({
+        owner: { kind: "conversation", ownerId: "parallel-web" },
+        turnId: "turn",
+        definitions: service.definitions(
+          await service.freezeForTurn(),
+          async () => {},
+        ),
+        runtimeCapability: {
+          identity: "fixture",
+          availableCapabilityIds: [search ? "web.search" : "web.fetch"],
+        },
+        policy: {
+          mode: "automatic",
+          systemAllowedEffects: ["external-egress"],
+          authorizedEffects: ["external-egress"],
+          authorizedKeys: [],
+          maxConcurrent: 4,
+        },
+        hooks: {
+          recordStarted: async () => {},
+          recordReceipt: async () => {},
+          recordPermission: async () => {},
+        },
+      });
+      const { results } = await gateway.executeBatch(
+        ["a", "b"].map((callId) => ({
+          callId,
+          name,
+          arguments: search
+            ? { query: callId }
+            : { url: `https://example.org/${callId}` },
+        })),
+      );
+      assert.sameMembers(paths, ["a", "b"]);
+      assert.deepEqual(
+        results.map((result) => result.status),
+        ["completed", "completed"],
+      );
+    });
+  }
 
   it("settles cancellation while a dispatched source is silent without starting fallback", async function () {
     const controller = new AbortController();

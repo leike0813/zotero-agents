@@ -217,6 +217,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       revision: number;
       unread: boolean;
       failure?: string;
+      httpFailure?: string;
       composerError?: string;
       sendAdmissionRevision: number;
       localEndpoint?: string;
@@ -789,7 +790,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
         itemKind: "status",
         level: "error",
         label: "Failed",
-        text: "",
+        text: [payload.failure, payload.httpFailure]
+          .filter(Boolean)
+          .join(" · "),
       };
     return null;
   }
@@ -957,6 +960,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
         availableCapabilityIds: tools.map((tool) => tool.capabilityId),
       },
       policy: {
+        autoApprove: () =>
+          getPiConversationMetadata(conversationId)?.autoApprove === true,
         mode: "interactive",
         systemAllowedEffects: [
           "bounded-read",
@@ -970,9 +975,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         ],
         authorizedEffects: ["bounded-read", "external-egress"],
         authorizedKeys: [],
-        maxCalls: 100,
         maxConcurrent: 4,
-        maxCost: 100,
       },
       /**
        * Real executor evidence that arrived after the logical answer. It is
@@ -1357,6 +1360,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
     const current = state(conversationId);
     current.status = "busy";
     current.turnId = turnId;
+    current.httpFailure = undefined;
     const session = options.execution
       ? new PiRuntime().openSession({
           sessionId: `${conversationId}:${turnId}`,
@@ -1369,7 +1373,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
           })
         : new PiRuntime().openSession({
             sessionId: `${conversationId}:${turnId}`,
-            ...createPiProviderSource(model, providerAdmission(conversationId)),
+            ...createPiProviderSource(model, {
+              ...providerAdmission(conversationId),
+              audit: { owner: ref(conversationId), root: options.root },
+              onHttpFailure: (detail) => {
+                if (current.turnId === turnId) current.httpFailure = detail;
+              },
+            }),
           });
     // Declared before the turn exists: the Runtime may emit events while the
     // session is still being built, and a temporal dead zone there would drop
@@ -1680,6 +1690,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
               ...(result.status === "failed"
                 ? {
                     failure: result.failure.code,
+                    ...(current.httpFailure
+                      ? { httpFailure: current.httpFailure }
+                      : {}),
                     ...(failureId ? { failureId } : {}),
                   }
                 : {}),
@@ -1711,7 +1724,12 @@ export function createPiConversationCoordinator(options: Options = {}) {
           turnId,
           failureId,
           message: "Pi conversation turn failed.",
-          details: { code: current.failure },
+          details: {
+            code: current.failure,
+            ...(current.httpFailure
+              ? { httpFailure: current.httpFailure }
+              : {}),
+          },
         });
         if (
           [
@@ -2291,6 +2309,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
       emit(conversationId, ["control", "permission"]);
     }
   }
+
+  function setAutoApprovePermissions(conversationId: string, enabled: boolean) {
+    updatePiConversationMetadata(conversationId, {
+      autoApprove: enabled === true,
+    });
+    emit(conversationId, ["permission", "control"]);
+  }
   async function title(
     conversationId: string,
     text: string,
@@ -2731,6 +2756,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
     send,
     cancel,
     permission,
+    setAutoApprovePermissions,
     compact,
     rename,
     archive,

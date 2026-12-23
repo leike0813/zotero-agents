@@ -24,9 +24,22 @@ The Gateway SHALL validate project-owned tool definitions and freeze the effecti
 
 The Gateway SHALL deny forbidden effects or requests outside the system admissibility ceiling. For a request inside that ceiling it SHALL require current runtime capability, then either accept standing authorization, request exact-call permission in interactive mode, or deny an unauthorized automatic call. A Runtime Capability Receipt SHALL prove availability only and SHALL NOT grant permission. Incomplete or unknown trusted classification SHALL fail closed.
 
+#### Scenario: Conversation approval follows the selected owner
+
+- **WHEN** a user enables the persisted auto-approval switch on one Pi Conversation
+- **THEN** the Gateway SHALL approve subsequent eligible tool requests for that conversation only
+- **AND** new conversations SHALL default to manual approval
+
+#### Scenario: Skill Run approval is fixed at admission
+
+- **WHEN** a user selects Built-in Pi in workflow settings or the submission dialog
+- **THEN** the UI SHALL offer the default-off high-risk boolean `autoApprovePiPermissions` with workflow retention
+- **AND** Auto and Interactive runs SHALL use the submitted value through recovery, independent of later settings changes
+- **AND** auto-approval SHALL NOT confer a task acquisition grant, relax system policy or skip tool validation
+
 #### Scenario: Scope requires incremental approval
 
-- **WHEN** a call is system-admissible and available but exceeds current Workspace or Workflow authorization in interactive mode
+- **WHEN** a call is system-admissible and available but exceeds current Workspace or Workflow authorization in interactive mode with auto-approval disabled
 - **THEN** the call remains not started and requires exact-call permission
 
 #### Scenario: Runtime capability is missing
@@ -41,17 +54,19 @@ The Gateway SHALL deny forbidden effects or requests outside the system admissib
 
 ### Requirement: Exact approval continues one original call
 
-The Gateway SHALL bind permission to owner, original source turn, call identity, name, exact argument digest, catalog and descriptor identity, capability-envelope identity, Runtime Capability Receipt identity and optional domain plan digest. Approval or denial SHALL apply to that original call only. An approved call SHALL continue in a new Runtime Turn without model reissue; current domain facts SHALL be preflighted again. Stale material SHALL produce a replacement pending request carrying the original source turn and current safe admission facts. Denial SHALL never execute, including when bound facts changed. Approval SHALL NOT change standing grants or the active catalog.
+The Gateway SHALL bind permission to owner, original source turn, call identity, name, exact argument digest, catalog and descriptor identity, capability-envelope identity, Runtime Capability Receipt identity and optional domain plan digest. Approval or denial SHALL apply to that original call only. Approval SHALL NOT change standing grants or the active catalog.
 
 #### Scenario: Original call is approved
 
 - **WHEN** an exact matching approval starts a new turn with unchanged bound facts
 - **THEN** only that original call is eligible to execute
+- **AND** the Gateway SHALL recheck current domain facts and continue the approved call without model reissue
 
 #### Scenario: Approval binding is stale
 
 - **WHEN** arguments, catalog, envelope, capability receipt or domain plan no longer match
 - **THEN** the old approval cannot execute and the returned continuation retains the replacement pending request
+- **AND** the replacement SHALL carry the original source turn and current safe admission facts
 
 #### Scenario: Denial with changed facts
 
@@ -60,7 +75,15 @@ The Gateway SHALL bind permission to owner, original source turn, call identity,
 
 ### Requirement: Batch admission precedes effects and preserves result order
 
-The Gateway SHALL inspect a complete assistant tool-call batch before starting any executor. Trusted classification MAY complete asynchronously and SHALL settle before policy, permission, resource scheduling, or executor start. Structural failures SHALL prevent the whole batch from starting; independent per-call rejections SHALL NOT suppress eligible calls. Conflicting canonical resource claims SHALL be serialized, while independent eligible calls MAY run concurrently within the supplied resource limits. Deferred interaction tools SHALL follow ordinary eligible tools, and an exclusive tool SHALL not share a batch. Results SHALL return in original call order despite completion order.
+The Gateway SHALL inspect a complete assistant tool-call batch before starting any executor. Trusted classification MAY complete asynchronously and SHALL settle before policy, permission, resource scheduling, or executor start. Structural failures SHALL prevent the whole batch from starting. Independent per-call rejections SHALL NOT suppress eligible calls. Results SHALL return in original call order despite completion order.
+
+#### Scenario: Schedule an admitted batch
+
+- **WHEN** a batch passes structural checks and preflight
+- **THEN** conflicting canonical resource claims SHALL be serialized, while independent eligible calls SHALL be scheduled concurrently within the configured concurrency limit
+- **AND** classification and preflight SHALL also respect that concurrency limit without rejecting a batch for its call count or aggregate claim cost
+- **AND** deferred interaction tools SHALL follow ordinary eligible tools
+- **AND** an exclusive tool SHALL NOT share a batch
 
 #### Scenario: Duplicate identity appears in a batch
 
@@ -82,9 +105,26 @@ The Gateway SHALL inspect a complete assistant tool-call batch before starting a
 - **WHEN** a tool classifier asynchronously finds that a path has no safe canonical identity
 - **THEN** no policy grant or executor starts for that call
 
+#### Scenario: Web calls share a source or origin
+
+- **WHEN** independent searches use one source or independent fetches use one origin
+- **THEN** eligible calls can overlap within the concurrency limit after each call passes its own authorization and network checks
+
+#### Scenario: Generic MCP calls lack trusted read classification
+
+- **WHEN** two calls target the same generic MCP source with possible mutation or host control
+- **THEN** the Gateway serializes them even if the server advertises read-only hints
+
 ### Requirement: Durable evidence controls tool results and uncertainty
 
-The Gateway SHALL require durable `tool_call_started` evidence before an executor may produce an external effect. It SHALL publish a bounded project-owned attempt receipt before exposing a successful result. A queued canceled call SHALL remain `not_started`; a started call without authoritative completion or termination evidence SHALL become `state_unknown` and SHALL NOT replay automatically. Receipts SHALL retain safe identity, classification, timing, effect certainty, and optional domain receipt reference without duplicating domain receipts or payload bodies.
+The Gateway SHALL require durable `tool_call_started` evidence before an executor may produce an external effect. It SHALL publish a bounded project-owned attempt receipt before exposing a successful result. Receipts SHALL retain safe identity, classification, timing, effect certainty, and optional domain receipt reference without duplicating domain receipts or payload bodies.
+
+#### Scenario: Cancellation and uncertain effects
+
+- **WHEN** a call is canceled in the queue
+- **THEN** it SHALL remain `not_started`
+- **WHEN** a started call lacks authoritative completion or termination evidence
+- **THEN** it SHALL become `state_unknown` and SHALL NOT replay automatically
 
 #### Scenario: Started write fails
 
@@ -139,7 +179,13 @@ The Gateway SHALL bind the frozen Web source chain identity to tool admission an
 
 ### Requirement: Trusted domain preflight precedes batch effects
 
-Definitions MAY provide domain preflight returning safe bounded admission facts, a plan digest, and private execution/disposal capabilities. The Gateway SHALL complete the whole batch's preflight before any effect, bind safe facts to permission, and dispose private resources on rejection, defer, cancellation, resource failure, persistence failure and completion. Private prepared state SHALL NOT enter pending DTOs or durable receipts. Structured preflight failures SHALL retain safe codes and details. Schema list-bound violations SHALL return `resource_limited`.
+Definitions MAY provide domain preflight returning safe bounded admission facts, a plan digest, and private execution/disposal capabilities. The Gateway SHALL complete the whole batch's preflight before any effect, bind safe facts to permission, and dispose private resources on rejection, defer, cancellation, resource failure, persistence failure and completion. Private prepared state SHALL NOT enter pending DTOs or durable receipts.
+
+#### Scenario: Preflight rejects an invalid request
+
+- **WHEN** trusted preflight returns a structured failure
+- **THEN** the Gateway SHALL retain safe codes and details
+- **AND** schema list-bound violations SHALL return `resource_limited`
 
 #### Scenario: First call is ready while a later call is preparing
 

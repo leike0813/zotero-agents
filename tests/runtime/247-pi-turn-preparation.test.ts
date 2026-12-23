@@ -167,10 +167,9 @@ describe("Pi Web external trust preparation", function () {
     const result = await preparePiTurn(input, ports);
     assert.notEqual(result.status, "failed");
     if (result.status !== "failed") {
-      assert.include(
-        result.context.blocks.map((b) => b.text).join("\n"),
-        "external_untrusted",
-      );
+      const instructions = result.context.blocks.map((b) => b.text).join("\n");
+      assert.include(instructions, "external_untrusted");
+      assert.match(instructions, /parallel/i);
       assert.deepEqual(result.record.webSources, {
         digest: "chain",
         sourceRefs: ["web:exa"],
@@ -326,6 +325,15 @@ describe("Pi Turn Preparation shared behavior", function () {
     input.transcript.activeLeaf = "result";
     input.transcript.revision = 5;
     assert.equal((await preparePiTurn(input, ports())).status, "ready");
+    input.transcript.entries[4].payload = {
+      callId: "c1",
+      name: "read",
+      text: "unknown",
+      status: "state_unknown",
+      effectCertainty: "unknown",
+    };
+    const recovered = await preparePiTurn(input, ports());
+    assert.equal(recovered.status, "ready");
     input.transcript.entries[3].turnId = "another-turn";
     const unrelated = await preparePiTurn(input, ports());
     assert.equal(unrelated.status, "failed");

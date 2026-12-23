@@ -891,10 +891,15 @@ async function main() {
               })
             : Promise.resolve("held" as const)
         ).then(async () => {
-          await terminateSystemE2EOwner(
-            requestedRestart.processId,
-            resolveSystemE2EScaffoldRoot(testEnv),
-          );
+          // PI-05-safe has no dispatched tool or bridge. A Windows process
+          // inventory here can outlast the entire pre-dispatch checkpoint.
+          if (requestedRestart.caseId === "PI-05-safe")
+            await terminateExactProcess(requestedRestart.processId);
+          else
+            await terminateSystemE2EOwner(
+              requestedRestart.processId,
+              resolveSystemE2EScaffoldRoot(testEnv),
+            );
           return requestedRestart;
         });
       }

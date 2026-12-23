@@ -4561,7 +4561,7 @@ describe("Pi Conversation managed chrome identity", function () {
         canAuthenticate: false,
         methodId: null,
       },
-      permissionPolicy: { autoApprove: false, canSetAutoApprove: false },
+      permissionPolicy: { autoApprove: false, canSetAutoApprove: true },
       badges: null,
     };
   }
@@ -4607,6 +4607,15 @@ describe("Pi Conversation managed chrome identity", function () {
     );
     assert.isFalse(
       panel.context.actions.some((entry: any) => /connect/.test(entry.action)),
+    );
+    assert.isTrue(
+      panel.context.actions.some(
+        (entry: any) =>
+          entry.action === "set-auto-approve-permissions" &&
+          entry.kind === "switch" &&
+          entry.checked === false &&
+          entry.enabled === true,
+      ),
     );
     const tasks = panel.drawers.sections.flatMap((section: any) =>
       section.groups.flatMap((group: any) => [

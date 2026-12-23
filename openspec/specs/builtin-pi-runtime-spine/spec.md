@@ -64,15 +64,27 @@ The runtime SHALL preserve a known project-owned model failure code in its singl
 
 ### Requirement: Whole-run LoopGuard prevents bounded repeated dispatch
 
-Runtime execution SHALL enforce cumulative invocation and actual tool-attempt limits across waits, interruptions and continuation, defaulting to twenty invocations and one hundred tool attempts. It SHALL preflight the whole next batch and stop before exceeding either bound with `agent_loop_limit_exceeded`. Repeated deterministic cycles of length one through five repeated five times SHALL stop before another identical cycle. Trusted owner limits SHALL bound any Workflow override; persisted counters SHALL be committed before dispatch.
+Runtime execution SHALL stop with `agent_loop_limit_exceeded` only when a deterministic tool cycle of length one through five repeats five consecutive times. The Runtime SHALL preserve cycle history across Skill Run waits, interruptions and continuation. Model invocations and tool attempts SHALL have no count limit.
 
 #### Scenario: Resume reaches a previous run limit
-- **WHEN** a resumed run has already consumed its invocation allowance
-- **THEN** it fails structurally without another model invocation
+
+- **WHEN** a recovered run has legacy counters at the former limits and no repeated cycle
+- **THEN** the counters do not prevent further model or tool dispatch
+
+#### Scenario: Repeated cycle survives a wait
+
+- **WHEN** a run repeats a tool sequence four times and repeats it again after continuation
+- **THEN** the Runtime stops before dispatching another model request
 
 #### Scenario: A batch exceeds the remaining tool budget
-- **WHEN** the next batch has more actual tool calls than the remaining allowance
-- **THEN** none of that batch's tools execute
+
+- **WHEN** a valid batch exceeds a legacy tool allowance
+- **THEN** the Runtime submits the batch for normal Gateway admission without reserving attempts
+
+#### Scenario: Cycle history cannot be saved
+
+- **WHEN** the owner fails to persist the executed batch fingerprint
+- **THEN** the turn fails with `persistence_failed` before another model request
 
 ### Requirement: Structured waits have distinct turn results
 

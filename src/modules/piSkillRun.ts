@@ -73,8 +73,6 @@ import {
 } from "../providers/builtin-pi/provider";
 import {
   PiRuntime,
-  PiRuntimeToolAttemptLimitError,
-  createPiRuntimeLoopGuard,
   type PiRuntimeSessionOptions,
   type PiRuntimeUsage,
   type PiProviderTerminal,
@@ -221,6 +219,7 @@ type State = {
   taskName: string;
   skillId: string;
   mode: "auto" | "interactive";
+  autoApprovePiPermissions: boolean;
   status: PiSkillRunStatus;
   archived: boolean;
   updatedAt: string;
@@ -280,6 +279,7 @@ type State = {
     submissionUnitId: string | null;
   };
   failure?: string;
+  httpFailure?: string;
   /** The committed canonical failure identity for this run, if any. */
   failureId?: string;
   /** The code that identity was committed for; guards against stale reuse. */
@@ -488,6 +488,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       taskName: String(admission.taskName),
       skillId: String(admission.skillId),
       mode: admission.mode === "interactive" ? "interactive" : "auto",
+      autoApprovePiPermissions: admission.autoApprovePiPermissions === true,
       status: "queued",
       archived: false,
       workflow: admission.workflow as State["workflow"],
@@ -497,7 +498,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       turnId: "",
       revision: entries.length,
       pending: [],
-      guard: { invocations: 0, toolAttempts: 0, cycles: [] },
+      guard: { cycles: [] },
       counts: { user: 0, assistant: 0, tool: 0, thought: 0 },
       usage: piSkillRunUsageView(piOwnerUsageTotalsFor(entries)),
       usageInvocationIds: new Set(),
@@ -510,6 +511,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         state.failure =
           typeof payload.code === "string" ? payload.code : undefined;
       } else if (entry.kind === "turn_started") {
+        state.httpFailure = undefined;
         state.failureId = undefined;
         state.failureCode = undefined;
         state.turnId = String(payload.turnId);
@@ -517,6 +519,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           readPiCanonicalSelection(payload.model) ?? undefined;
         // A turn records safe evidence only; the live selection is always
         // re-resolved at the start of the turn that uses it.
+      } else if (
+        entry.kind === "turn_terminal" &&
+        typeof payload.httpFailure === "string"
+      ) {
+        state.httpFailure = payload.httpFailure;
       } else if (entry.kind === "failure_observed") {
         if (typeof payload.failureId === "string") {
           state.failureId = payload.failureId;
@@ -535,7 +542,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                 : payload.workspaceDir,
           } as AcpSkillRunnerWorkspace;
       } else if (entry.kind === "skill_run_guard")
-        state.guard = payload as unknown as PiRuntimeLoopGuardState;
+        state.guard = {
+          cycles: Array.isArray(payload.cycles) ? payload.cycles : [],
+        };
       else if (entry.kind === "skill_run_result_sealed")
         state.sealed = payload as unknown as State["sealed"];
       else if (entry.kind === "skill_run_outcome") {
@@ -1027,6 +1036,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       skillId: request.skill_id,
       taskName: request.taskName || request.skill_id,
       mode: mode === "interactive" ? "interactive" : "auto",
+      autoApprovePiPermissions:
+        args.providerOptions?.autoApprovePiPermissions === true,
       workflow: args.orchestrationContext || {},
       backendId: "builtin-pi",
       budgetMs: Math.min(
@@ -1387,7 +1398,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     turnId: string,
     tools: PiGatewayToolDefinition[],
     signal: AbortSignal,
-    reserveAttempts?: (attempts: number) => Promise<void>,
   ) {
     // The owner lease owns the absolute turn deadline and the process-wide
     // physical claim. A tool can therefore never outlive its budget, and its
@@ -1439,6 +1449,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         availableCapabilityIds: tools.map((tool) => tool.capabilityId),
       },
       policy: {
+        autoApprove: () => state.autoApprovePiPermissions,
         mode: state.mode === "auto" ? "automatic" : "interactive",
         systemAllowedEffects: [
           "task-acquisition",
@@ -1459,12 +1470,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           "external-egress",
         ],
         authorizedKeys: [],
-        maxCalls: 100,
         maxConcurrent: 4,
-        maxCost: 100,
       },
       hooks: {
-        beforeExecuteBatch: reserveAttempts,
         recordStarted: (value) =>
           fact(state.requestId, "tool_call_started", value, turnId).then(
             () => {},
@@ -1978,23 +1986,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     state.counts.tool++;
     emit(state.requestId, ["transcript"], { sourceEventSeq: ++state.revision });
   }
-  async function recordRefusedCleanup(
-    state: State,
-    error: unknown,
-    turnId: string,
-  ) {
-    const calls =
-      error && typeof error === "object" && "cleanupPendingCallIds" in error
-        ? (error as { cleanupPendingCallIds?: unknown }).cleanupPendingCallIds
-        : undefined;
-    if (Array.isArray(calls) && calls.length)
-      await fact(
-        state.requestId,
-        "tool_preflight_cleanup_pending",
-        { callIds: calls },
-        turnId,
-      );
-  }
   async function finalize(state: State): Promise<ProviderExecutionResult> {
     if (state.outcome) return state.outcome;
     const prepared = state.prepared!;
@@ -2133,9 +2124,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         ...(!state.sealed ? [await resultDefinition(state)] : []),
         ...(state.mode === "interactive" ? [askDefinition] : []),
       ];
-      const reservation: {
-        reserve?: (attempts: number) => Promise<void>;
-      } = {};
       // Tool dispatch inherits the owner's lease. Without it a tool could run
       // its full hard maximum long after the turn budget expired.
       const tools = await gateway(
@@ -2144,7 +2132,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         allDefinitions,
         anySignal([controller.signal, leases.get(state.requestId)?.signal]) ??
           controller.signal,
-        (attempts) => reservation.reserve!(attempts),
       );
       const frozen = await frozenFacts(state, tools.catalog);
       if (state.outcome) return state.outcome;
@@ -2187,11 +2174,20 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       await setStatus(state, "running");
       if (state.outcome) return state.outcome;
       if (controller.signal.aborted) return deferred(state);
+      state.httpFailure = undefined;
       const session = new PiRuntime().openSession({
         sessionId: `${state.requestId}:${turnId}`,
         ...(options.execution
           ? options.execution(state.model)
           : createPiProviderSource(state.model, {
+              audit: {
+                owner: ref(state.requestId),
+                root: options.root,
+                workspaceDir: state.workspace?.workspaceDir,
+              },
+              onHttpFailure: (detail) => {
+                if (state.turnId === turnId) state.httpFailure = detail;
+              },
               authorizeLocalNetwork: async (endpoint) =>
                 endpoint === state.localEndpoint,
             })),
@@ -2216,7 +2212,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       const { openInvocations } = recorder;
       const turn = session.runTurn({
         turnId,
-        toolAttemptAccounting: "gateway",
         messages: [],
         tools: modelTools(tools.catalog.tools, state),
         loopGuard: {
@@ -2241,24 +2236,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           };
         },
         executeTools: async (batch) => {
-          reservation.reserve = batch.reserveAttempts;
-          // Owner-controlled interaction calls wait without dispatching a tool.
-          await batch.reserveAttempts!(0);
-          try {
-            const settled = await runBatch(state, tools, batch.calls);
-            // Every call of the batch is settled, so this is a safe
-            // continuation point: the consumed budget is recorded while the
-            // turn keeps running, and a crash before the next model call
-            // still resumes with the correct remainder.
-            // A failed budget write throws out of the batch, so the turn never
-            // dispatches another model call on an unrecorded budget.
-            if (!settled.suspended && openInvocations.size === 0)
-              await snapshotBudget(state, turnId, true);
-            return settled;
-          } catch (error) {
-            await recordRefusedCleanup(state, error, turnId);
-            throw error;
-          }
+          const settled = await runBatch(state, tools, batch.calls);
+          // Persist elapsed time at a safe continuation point.
+          if (!settled.suspended && openInvocations.size === 0)
+            await snapshotBudget(state, turnId, true);
+          return settled;
         },
         /**
          * Actual provider completion. A canceled or timed-out turn never emits
@@ -2390,7 +2372,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             turnId,
             status: result.status,
             ...(result.status === "failed"
-              ? { failureId: result.failure.failureId }
+              ? {
+                  failureId: result.failure.failureId,
+                  ...(state.httpFailure
+                    ? { httpFailure: state.httpFailure }
+                    : {}),
+                }
               : {}),
           },
           turnId,
@@ -2771,11 +2758,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           const signal =
             anySignal([controller.signal, leases.get(requestId)?.signal]) ??
             controller.signal;
-          const guard = createPiRuntimeLoopGuard({
-            state: state.guard,
-            persist: (value) =>
-              fact(requestId, "skill_run_guard", value, turnId).then(() => {}),
-          });
           const tools = await gateway(
             state,
             turnId,
@@ -2785,21 +2767,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
               ...(state.mode === "interactive" ? [askDefinition] : []),
             ],
             signal,
-            async (attempts) => {
-              if (!guard.allowsToolBatch(attempts))
-                throw new PiRuntimeToolAttemptLimitError();
-              await guard.commitToolAttempts(attempts);
-            },
           );
-          let continued: Awaited<ReturnType<PiGatewayTurn["continueCall"]>>;
-          try {
-            continued = await tools.continueCall(pending, decision);
-          } catch (error) {
-            await recordRefusedCleanup(state, error, turnId);
-            if (error instanceof PiRuntimeToolAttemptLimitError)
-              return sealOutcome(state, failureResult(state, error.code));
-            throw error;
-          }
+          const continued = await tools.continueCall(pending, decision);
           if (state.outcome || state.status === "canceled")
             return state.outcome || deferred(state);
           state.pending = state.pending.filter((item) => item !== pending);
@@ -3723,6 +3692,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       pending: state.pending,
       interactionBatch: state.interactionBatch,
       failure: state.failure,
+      httpFailure: state.httpFailure,
       prepared: state.prepared,
       outcome: state.outcome,
       applyReceipt: state.applyReceipt,

@@ -11,6 +11,7 @@ import {
 import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
 import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeSqliteAdapter";
 import type { ProviderExecuteArgs } from "../../src/providers/types";
+import type { PiGatewayToolDefinition } from "../../src/modules/piToolGateway";
 import { createPiTextProviderSource } from "../../src/modules/piRuntime";
 import { prepareSkillRun } from "../../src/modules/skillRunPreparation";
 import { createAcpSkillRunnerWorkspace } from "../../src/modules/acp/skillRun/acpSkillRunnerWorkspace";
@@ -302,6 +303,142 @@ describe("Pi Skill Run integration", function () {
       workspace!.seq,
       entries.find((entry) => entry.kind === "skill_run_prepared")!.seq,
     );
+  });
+
+  it("persists Pi permission auto-approval through admission and replay", async function () {
+    let writes = 0;
+    let markWriteExecuted!: () => void;
+    const writeExecuted = new Promise<void>((resolve) => {
+      markWriteExecuted = resolve;
+    });
+    const taskDefinition: PiGatewayToolDefinition = {
+      capabilityId: "test.task-acquisition",
+      name: "request_task_access",
+      description: "Request task acquisition access",
+      schema: { type: "object", additionalProperties: false },
+      minimumEffects: ["task-acquisition"],
+      maxResultBytes: 1024,
+      classify: () => ({
+        effects: ["task-acquisition"],
+        authorizationKeys: [],
+        resourceKeys: [],
+        cost: 1,
+      }),
+      execute: async () => ({
+        status: "completed",
+        effectCertainty: "not_applicable",
+        value: { acquired: true },
+      }),
+    };
+    const writeDefinition: PiGatewayToolDefinition = {
+      capabilityId: "test.zotero-write",
+      name: "write_domain",
+      description: "Write a test domain value",
+      schema: { type: "object", additionalProperties: false },
+      minimumEffects: ["zotero-mutation"],
+      maxResultBytes: 1024,
+      classify: () => ({
+        effects: ["zotero-mutation"],
+        authorizationKeys: [],
+        resourceKeys: ["library:1"],
+        cost: 1,
+      }),
+      execute: async () => {
+        writes++;
+        markWriteExecuted();
+        return {
+          status: "completed",
+          effectCertainty: "confirmed_complete",
+          value: { changed: true },
+        };
+      },
+    };
+    const first = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [taskDefinition, writeDefinition],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              text: "Request access",
+              toolCalls: [
+                {
+                  callId: "task-call",
+                  name: taskDefinition.name,
+                  arguments: {},
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const args = request();
+    args.providerOptions = { autoApprovePiPermissions: true };
+    (args.request as { runtime_options?: unknown }).runtime_options = {
+      execution_mode: "interactive",
+    };
+    const admitted = await first.execute(args);
+    const requestId = admitted.requestId;
+    const entries = (
+      await inspectPiOwner({ kind: "skill_run", ownerId: requestId }, root)
+    ).entries;
+    assert.equal(
+      (
+        entries.find((entry) => entry.kind === "skill_run_admitted")!
+          .payload as { autoApprovePiPermissions?: boolean }
+      ).autoApprovePiPermissions,
+      true,
+    );
+    assert.equal(
+      entries.find((entry) => entry.kind === "permission_pending")?.payload
+        ? "waiting_permission"
+        : "missing",
+      "waiting_permission",
+    );
+    await first.dispose();
+
+    const restored = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => model,
+      definitions: async () => [taskDefinition, writeDefinition],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              text: "Write after recovery",
+              toolCalls: [
+                {
+                  callId: "write-call",
+                  name: writeDefinition.name,
+                  arguments: {},
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "submit_skill_result",
+                  arguments: { protocolVersion: 1, result: { answer: 42 } },
+                },
+              ],
+            },
+            { text: "Done" },
+          ],
+        }),
+    });
+    await restored.resolvePermission(requestId, "task-call", "deny");
+    const observed = await Promise.race([
+      writeExecuted.then(() => "executed"),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("blocked"), 1000),
+      ),
+    ]);
+    assert.equal(observed, "executed");
+    assert.equal(writes, 1);
+    await restored.dispose();
   });
 
   it("binds a workspace at admission so a preparation failure still has one", async function () {
@@ -1222,7 +1359,7 @@ describe("Pi Skill Run integration", function () {
     );
   });
 
-  it("restores cumulative LoopGuard and fails without another model dispatch", async function () {
+  it("resumes a legacy run despite exhausted invocation and tool counters", async function () {
     const coordinator = createPiSkillRunCoordinator({
       root,
       prepare,
@@ -1254,7 +1391,7 @@ describe("Pi Skill Run integration", function () {
       { kind: "skill_run", ownerId: result.requestId },
       {
         kind: "skill_run_guard",
-        payload: { invocations: 20, toolAttempts: 1, cycles: [] },
+        payload: { invocations: 20, toolAttempts: 100, cycles: [] },
       },
       root,
     );
@@ -1265,7 +1402,7 @@ describe("Pi Skill Run integration", function () {
       definitions: async () => [],
       execution: () => {
         const execution = createPiTextProviderSource({
-          steps: [{ text: "must not invoke" }],
+          steps: [{ text: "resumed" }],
         });
         return {
           ...execution,
@@ -1292,13 +1429,14 @@ describe("Pi Skill Run integration", function () {
       attempt++
     )
       await new Promise((resolve) => setTimeout(resolve, 10));
-    const failed = await restored.readProviderResult(result.requestId);
-    assert.equal(failed.status, "failed");
-    assert.equal(failed.error, "agent_loop_limit_exceeded");
-    assert.equal(invocations, 0);
+    assert.equal(invocations, 1);
+    assert.equal(
+      (await restored.readProviderResult(result.requestId)).error,
+      "skill_result_not_submitted",
+    );
   });
 
-  it("charges only admitted calls against a recovered tool budget", async function () {
+  it("runs independent admitted reads in parallel after recovery", async function () {
     const sourceWindow = {};
     const focused: Array<{ requestId: string; window: unknown }> = [];
     const coordinator = createPiSkillRunCoordinator({
@@ -1345,6 +1483,10 @@ describe("Pi Skill Run integration", function () {
       root,
     );
     let effects = 0;
+    let release!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const restored = createPiSkillRunCoordinator({
       root,
       resolveModel: async () => model,
@@ -1366,7 +1508,8 @@ describe("Pi Skill Run integration", function () {
             cost: 1,
           }),
           execute: async () => {
-            effects++;
+            if (++effects === 2) release();
+            await bothStarted;
             return {
               status: "completed",
               effectCertainty: "not_applicable",
@@ -1382,7 +1525,7 @@ describe("Pi Skill Run integration", function () {
               toolCalls: [
                 { callId: "unknown1", name: "unknown1", arguments: {} },
                 { callId: "read", name: "read", arguments: {} },
-                { callId: "unknown2", name: "unknown2", arguments: {} },
+                { callId: "read2", name: "read", arguments: {} },
               ],
             },
             { text: "No result submitted" },
@@ -1405,7 +1548,7 @@ describe("Pi Skill Run integration", function () {
       attempt++
     )
       await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(effects, 1);
+    assert.equal(effects, 2);
     assert.equal(
       (await restored.readProviderResult(admitted.requestId)).error,
       "skill_result_not_submitted",
@@ -1419,7 +1562,7 @@ describe("Pi Skill Run integration", function () {
     const guard = entries
       .filter((entry) => entry.kind === "skill_run_guard")
       .at(-1)!;
-    assert.equal((guard.payload as { toolAttempts: number }).toolAttempts, 100);
+    assert.isNotEmpty((guard.payload as { cycles: string[] }).cycles);
     assert.lengthOf(focused, 1);
     assert.isFalse((await restored.list())[0].attention);
   });

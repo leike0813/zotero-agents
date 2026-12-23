@@ -194,9 +194,11 @@ function readDefinition(
             code: "resource_limited",
           };
         }
+        // File-producing reads roll back their staged output before throwing;
+        // only an unresolved cleanup above leaves a workspace effect unknown.
         return {
           status: "failed",
-          effectCertainty: writes ? "unknown" : "confirmed_none",
+          effectCertainty: "confirmed_none",
           code: "internal_error",
         };
       }

@@ -205,38 +205,8 @@ export type PiRuntimeToolBatchOutcome = {
   unknown?: readonly string[];
 };
 export type PiRuntimeExecuteTools = (
-  batch: PiRuntimeExecuteToolsInput,
+  batch: PiRuntimeToolBatch,
 ) => Promise<PiRuntimeToolBatchOutcome>;
-
-export type PiRuntimeExecuteToolsInput = PiRuntimeToolBatch & {
-  /**
-   * Reconcile this batch's reserved LoopGuard attempts to the number of calls
-   * the owner will actually dispatch. Call it after the owner's whole-batch
-   * preflight and before the first effect; it is cumulative, downward-only and
-   * bounded by the reserved batch size. Omitting it keeps the conservative
-   * whole-batch reservation.
-   */
-  reserveAttempts?: (attempts: number) => Promise<void>;
-};
-
-/**
- * "gateway" hands tool-attempt accounting to the owner. The runtime does not
- * charge the batch up front; the owner charges the count it really dispatches
- * through reserveAttempts after its whole-batch preflight and before its first
- * effect. A charge beyond the run budget throws PiRuntimeToolAttemptLimitError
- * and nothing is dispatched.
- */
-export type PiRuntimeToolAttemptAccounting = "gateway";
-
-/** Raised by reserveAttempts when a mediated charge would exceed the budget. */
-export class PiRuntimeToolAttemptLimitError extends Error {
-  readonly code = "agent_loop_limit_exceeded";
-
-  constructor() {
-    super("agent_loop_limit_exceeded");
-    this.name = "PiRuntimeToolAttemptLimitError";
-  }
-}
 
 export type PiRuntimeToolBlockDecision = { block: true; reason?: string };
 export type PiRuntimeBeforeToolCall = (input: {
@@ -431,8 +401,6 @@ export type PiRuntimeTurnInput = {
   beforeToolCall?: PiRuntimeBeforeToolCall;
   executeTools?: PiRuntimeExecuteTools;
   loopGuard?: PiRuntimeLoopGuardInput;
-  /** Defaults to the eager whole-batch charge; "gateway" defers to the owner. */
-  toolAttemptAccounting?: PiRuntimeToolAttemptAccounting;
   onEvent?: (event: PiRuntimeEvent) => Promise<void> | void;
   /** Actual provider completion; late evidence is separate from UI events. */
   onInvocationSettled?: (fact: {
@@ -887,55 +855,25 @@ export function createPiTextProviderSource(options: {
   return { model, source };
 }
 
-export type PiRuntimeLoopGuardLimits = {
-  invocations: number;
-  toolAttempts: number;
-};
-
-/** Whole-run bounds used when no trusted owner limits are supplied. */
-export const PI_RUNTIME_LOOP_GUARD_LIMITS: PiRuntimeLoopGuardLimits = {
-  invocations: 20,
-  toolAttempts: 100,
-};
-
 /** Cycle detection scans repeated tool cycles of length one through this bound. */
 export const PI_RUNTIME_LOOP_GUARD_MAX_CYCLE_LENGTH = 5;
 /** A deterministic cycle stops the run once it repeats this many times. */
 export const PI_RUNTIME_LOOP_GUARD_CYCLE_REPEATS = 5;
 
-/**
- * Durable whole-run LoopGuard counters. The owner passes the same state object
- * back on continuation so invocation and tool-attempt budgets survive waits,
- * sessions and restarts.
- */
+/** Recent tool batches survive owner waits and restarts. */
 export type PiRuntimeLoopGuardState = {
-  invocations: number;
-  toolAttempts: number;
   cycles: string[];
 };
 
 export type PiRuntimeLoopGuardInput = {
   state: PiRuntimeLoopGuardState;
-  /** Trusted owner ceiling; a Workflow request can only lower it. */
-  trustedLimits?: Partial<PiRuntimeLoopGuardLimits>;
-  /** Workflow-requested limits; values above the trusted ceiling are ignored. */
-  requestedLimits?: Partial<PiRuntimeLoopGuardLimits>;
-  /** Commits the counters before the next dispatch; durability is the owner's. */
   persist?: (state: PiRuntimeLoopGuardState) => Promise<void> | void;
 };
 
 export type PiRuntimeLoopGuard = {
   readonly state: PiRuntimeLoopGuardState;
-  readonly limits: PiRuntimeLoopGuardLimits;
-  /** The whole-run invocation allowance is already spent. */
-  isInvocationBlocked(): boolean;
   /** A deterministic tool cycle has already repeated to the stop bound. */
   isCycleBlocked(): boolean;
-  /** The whole next tool batch fits inside the remaining attempt budget. */
-  allowsToolBatch(attempts: number): boolean;
-  commitInvocation(): Promise<void>;
-  /** Commits dispatched tool-attempt counters before the batch runs. */
-  commitToolAttempts(attempts: number): Promise<void>;
   /** Records the executed batch fingerprint that feeds cycle detection. */
   recordToolBatch(batch: PiRuntimeLoopGuardBatch): Promise<void>;
 };
@@ -952,18 +890,6 @@ export type PiRuntimeLoopGuardBatch = {
   /** Deterministic owner progress/goal digest; a change breaks cycle repeats. */
   progress?: string;
 };
-
-function resolveLoopGuardLimit(
-  fallback: number,
-  trusted: number | undefined,
-  requested: number | undefined,
-): number {
-  const value = Math.min(
-    trusted ?? fallback,
-    requested ?? Number.POSITIVE_INFINITY,
-  );
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
-}
 
 /**
  * Determines whether the recent tool batch signatures already contain a
@@ -1029,50 +955,14 @@ function toolBatchFingerprint(batch: PiRuntimeLoopGuardBatch): string {
   return JSON.stringify([entries, batch.progress ?? ""]);
 }
 
-/**
- * Builds the reusable whole-run LoopGuard. It mutates the caller-owned state in
- * place and commits counters through the injected persist hook before each
- * dispatch, so an owner can restore a run without replaying model or tool work.
- */
 export function createPiRuntimeLoopGuard(
   input?: PiRuntimeLoopGuardInput,
 ): PiRuntimeLoopGuard {
-  const state: PiRuntimeLoopGuardState = input?.state ?? {
-    invocations: 0,
-    toolAttempts: 0,
-    cycles: [],
-  };
+  const state: PiRuntimeLoopGuardState = input?.state ?? { cycles: [] };
   if (!Array.isArray(state.cycles)) state.cycles = [];
-  const limits: PiRuntimeLoopGuardLimits = {
-    invocations: resolveLoopGuardLimit(
-      PI_RUNTIME_LOOP_GUARD_LIMITS.invocations,
-      input?.trustedLimits?.invocations,
-      input?.requestedLimits?.invocations,
-    ),
-    toolAttempts: resolveLoopGuardLimit(
-      PI_RUNTIME_LOOP_GUARD_LIMITS.toolAttempts,
-      input?.trustedLimits?.toolAttempts,
-      input?.requestedLimits?.toolAttempts,
-    ),
-  };
-  const commit = async () => {
-    if (input?.persist) await input.persist(state);
-  };
   return {
     state,
-    limits,
-    isInvocationBlocked: () => state.invocations >= limits.invocations,
     isCycleBlocked: () => repeatedToolCycle(state.cycles),
-    allowsToolBatch: (attempts) =>
-      state.toolAttempts + attempts <= limits.toolAttempts,
-    commitInvocation: async () => {
-      state.invocations += 1;
-      await commit();
-    },
-    commitToolAttempts: async (attempts) => {
-      state.toolAttempts += attempts;
-      await commit();
-    },
     recordToolBatch: async (batch) => {
       const signature = toolBatchFingerprint(batch);
       if (signature) {
@@ -1083,7 +973,7 @@ export function createPiRuntimeLoopGuard(
         if (state.cycles.length > ceiling)
           state.cycles.splice(0, state.cycles.length - ceiling);
       }
-      await commit();
+      await input?.persist?.(state);
     },
   };
 }
@@ -1323,7 +1213,6 @@ export class PiRuntime {
       let batchWaitingUser = false;
       let batchSuspendedRun = false;
       let batchUnknown = false;
-      let batchLimitExceeded = false;
       let batchText = "";
       let suppressed = new Set<string>();
       const preflightObserved = new Set<string>();
@@ -1359,19 +1248,6 @@ export class PiRuntime {
           message: "Canonical persistence failed",
         },
       });
-      const admitInvocation = async () => {
-        if (loopGuard.isInvocationBlocked()) {
-          failure = "agent_loop_limit_exceeded";
-          return false;
-        }
-        try {
-          await loopGuard.commitInvocation();
-          return true;
-        } catch {
-          failure = "persistence_failed";
-          return false;
-        }
-      };
       const emit = async (payload: PiRuntimeEventPayload) => {
         try {
           if (persistenceFailed) throw new Error("persistence_failed");
@@ -1422,7 +1298,6 @@ export class PiRuntime {
         batchWaitingUser = false;
         batchSuspendedRun = false;
         batchUnknown = false;
-        batchLimitExceeded = false;
         suppressed = new Set();
         batchText = contentText(assistant.content);
       };
@@ -1430,70 +1305,12 @@ export class PiRuntime {
         (batchPromise ??= (async () => {
           if (persistenceFailed) throw new Error("persistence_failed");
           const calls = batchCalls.slice();
-          const mediated = input.toolAttemptAccounting === "gateway";
-          if (!mediated) {
-            if (!loopGuard.allowsToolBatch(calls.length)) {
-              batchLimitExceeded = true;
-              failure = "agent_loop_limit_exceeded";
-              for (const call of calls) suppressed.add(call.callId);
-              return;
-            }
-            try {
-              await loopGuard.commitToolAttempts(calls.length);
-            } catch {
-              failure = "runtime_failed";
-              for (const call of calls) suppressed.add(call.callId);
-              return;
-            }
-          }
-          // Default accounting reserves the whole batch before dispatch, so a
-          // crash over-counts rather than losing attempts. A mediated owner
-          // charges only what it really dispatches, through reserveAttempts,
-          // after its preflight and before its first effect; a charge beyond the
-          // remaining budget refuses the batch without dispatching anything.
-          let reservedAttempts = mediated ? 0 : calls.length;
-          let reservationReported = !mediated;
-          const reserveAttempts = async (attempts: number) => {
-            reservationReported = true;
-            const target = Math.min(
-              Math.max(0, Math.floor(Number(attempts) || 0)),
-              calls.length,
-            );
-            const delta = target - reservedAttempts;
-            if (!delta) return;
-            if (delta > 0 && !loopGuard.allowsToolBatch(delta)) {
-              throw new PiRuntimeToolAttemptLimitError();
-            }
-            await loopGuard.commitToolAttempts(delta);
-            reservedAttempts = target;
-          };
-          let outcome: PiRuntimeToolBatchOutcome;
-          try {
-            outcome = await input.executeTools!({
-              turnId: input.turnId,
-              assistantText: batchText,
-              calls,
-              signal,
-              reserveAttempts,
-            });
-          } catch (error) {
-            if (error instanceof PiRuntimeToolAttemptLimitError) {
-              batchLimitExceeded = true;
-              failure = "agent_loop_limit_exceeded";
-              for (const call of calls) suppressed.add(call.callId);
-              return;
-            }
-            throw error;
-          }
-          if (mediated && !reservationReported) {
-            // A mediated owner that never reported leaves the run's accounting
-            // unknowable; charging the whole batch after the effects ran could
-            // exceed the budget, so the turn fails closed instead.
-            batchLimitExceeded = true;
-            failure = "runtime_failed";
-            for (const call of calls) suppressed.add(call.callId);
-            return;
-          }
+          const outcome = await input.executeTools!({
+            turnId: input.turnId,
+            assistantText: batchText,
+            calls,
+            signal,
+          });
           for (const result of outcome.results)
             batchResults.set(result.callId, result);
           try {
@@ -1503,7 +1320,7 @@ export class PiRuntime {
               progress: outcome.progress,
             });
           } catch {
-            failure = "runtime_failed";
+            failure = "persistence_failed";
           }
           const outstanding =
             (outcome.pending?.length ?? 0) > 0 ||
@@ -1582,7 +1399,7 @@ export class PiRuntime {
         );
         if (preDispatchFailures.size)
           context.messages = sanitizePreDispatchResults(context.messages);
-        if (loopGuard.isInvocationBlocked() || loopGuard.isCycleBlocked()) {
+        if (loopGuard.isCycleBlocked()) {
           guardBlocked = true;
           failure = "agent_loop_limit_exceeded";
           invocationSuppressed = true;
@@ -1643,10 +1460,6 @@ export class PiRuntime {
           invocationSuppressed = true;
           failure = "provider_stream_error";
           return failureStream(streamModel, "provider_stream_error");
-        }
-        if (!(await admitInvocation())) {
-          invocationSuppressed = true;
-          return failureStream(streamModel, failure!);
         }
         invocationStarted = true;
         invocationSettled = false;
@@ -1778,7 +1591,6 @@ export class PiRuntime {
                         invocationId: priorId,
                       }),
                     );
-                  if (!(await admitInvocation())) return false;
                   const nextIndex = invocationCount++;
                   invocationIndexValue = nextIndex;
                   invocationId = input.turnId + ":invocation:" + nextIndex;
@@ -1876,12 +1688,12 @@ export class PiRuntime {
       agent.finishTurn = () =>
         suppressing ||
         suspending ||
+        failure === "persistence_failed" ||
         guardBlocked ||
         batchSuspended ||
         batchUnknown ||
         batchWaitingUser ||
-        batchSuspendedRun ||
-        batchLimitExceeded
+        batchSuspendedRun
           ? { action: "end" }
           : undefined;
       const unsubscribe = agent.subscribe(async (event) => {

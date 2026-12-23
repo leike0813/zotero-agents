@@ -144,6 +144,12 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
       assert.equal(created.metadata.selection, "config-1");
       assert.equal(created.metadata.title, "");
       assert.equal(created.metadata.generation, 1);
+      assert.isFalse(created.metadata.autoApprove);
+      const autoApprove = updatePiConversationMetadata(conversationId, {
+        autoApprove: true,
+      });
+      assert.isTrue(autoApprove.autoApprove);
+      assert.isTrue(getPiConversationMetadata(conversationId)?.autoApprove);
 
       const agent = updatePiConversationMetadata(
         conversationId,
@@ -190,6 +196,9 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
       );
       assert.equal(restored.conversationId, conversationId);
       assert.equal(restored.title, "Archived title");
+      assert.isTrue(restored.autoApprove);
+      updatePiConversationMetadata(conversationId, { autoApprove: false });
+      assert.isFalse(getPiConversationMetadata(conversationId)?.autoApprove);
 
       assert.throws(
         () => markPiConversationDeleting(conversationId),

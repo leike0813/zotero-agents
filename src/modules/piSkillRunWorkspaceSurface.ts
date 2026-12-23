@@ -440,7 +440,12 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
                     item("skill", model.skillId),
                     item("runtime", runtimeLabel),
                     item("model", model.model?.modelId),
-                    item("run-error", model.failure),
+                    item(
+                      "run-error",
+                      [model.failure, model.httpFailure]
+                        .filter(Boolean)
+                        .join(" · "),
+                    ),
                   ].filter((entry) => entry.value),
                 },
                 {

@@ -56,6 +56,8 @@ Persistence returns a `RecoveryAssessment` and performs no model call, tool exec
 
 No authoritative `AgentState` snapshot is stored in the MVP. Runtime state is rebuilt from the owner, selected transcript path and revision, then model, tools and system instructions are resolved through current adapters. A future checkpoint may be a discardable cache bound to the transcript revision, active leaf, schema and adapter versions; it cannot contain executable tools, provider SDK objects or live runtime state. That optional cache is distinct from the `execution_checkpoint` budget facts below: budgets are canonical durable transcript entries, while a runtime-state cache stays discardable and rebuildable.
 
+Generated text is staged under the owner's private `staging` directory and published to `files`. The workspace can be a sibling of staging. Traversal recovery requires a matching failed traversal receipt and internal error result, an empty staging directory, and no files directory or managed manifest. A successful check appends settled `confirmed_none` evidence for that turn and call. Preparation projects the original unknown tool result as a failed call only with matching no-effect evidence. This permits a fresh prompt without replaying the interrupted turn.
+
 ## Execution budgets, recovery and process lifecycle
 
 One process lifecycle owner (`src/modules/piRuntimeLifecycle.ts`) admits execution, owns active budgets, serializes maintenance and governs shutdown. It admits at most twelve active turns with at most ten background turns, keeps FIFO order within each lane, reserves two slots for foreground work, and lets control operations bypass admission; nested provider and tool calls inherit the active lease instead of taking another slot.

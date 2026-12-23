@@ -372,6 +372,7 @@ export type PiConversationsSharedAction =
   | "set-execution-display-mode"
   | "load-transcript-page"
   | "resolve-permission"
+  | "set-auto-approve-permissions"
   | "copy-diagnostics"
   | "open-workspace";
 

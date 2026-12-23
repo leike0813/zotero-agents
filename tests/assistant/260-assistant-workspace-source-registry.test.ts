@@ -487,6 +487,7 @@ describe("assistant workspace shell lane memory", function () {
 describe("pi conversation permission routing", function () {
   const decisions: Array<{ requestId: string; decision: string }> = [];
   const renames: Array<{ requestId: string; title: string }> = [];
+  const autoApprovals: Array<{ conversationId: string; enabled: boolean }> = [];
   let promptResult: string | null = null;
   let settingsOpened = 0;
   const coordinator = {
@@ -496,6 +497,9 @@ describe("pi conversation permission routing", function () {
     },
     rename: async (conversationId: string, title: string) => {
       renames.push({ requestId: conversationId, title });
+    },
+    setAutoApprovePermissions: (conversationId: string, enabled: boolean) => {
+      autoApprovals.push({ conversationId, enabled });
     },
     readModel: async () => ({ title: "Old title" }),
   };
@@ -575,6 +579,28 @@ describe("pi conversation permission routing", function () {
       ]);
     });
   }
+
+  it("routes the auto-approve switch to the selected conversation", async function () {
+    autoApprovals.length = 0;
+    await handleChildAction(
+      host,
+      "library" as never,
+      {
+        source: "pi-conversations",
+        owner: {
+          source: "pi-conversations",
+          ownerKey: "conv-1",
+          conversationId: "conv-1",
+        },
+        actionId: "auto-approve",
+        action: "set-auto-approve-permissions",
+        payload: { enabled: true },
+      } as never,
+    );
+    assert.deepEqual(autoApprovals, [
+      { conversationId: "conv-1", enabled: true },
+    ]);
+  });
 
   describe("rename", function () {
     const renameEnvelope = (payload: Record<string, unknown>) => ({

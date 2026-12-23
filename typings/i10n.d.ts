@@ -2581,6 +2581,8 @@ export type FluentMessageId =
   | 'workflow-settings-provider-option-acp-model-provider-title'
   | 'workflow-settings-provider-option-acp-reasoning-effort-description'
   | 'workflow-settings-provider-option-acp-reasoning-effort-title'
+  | 'workflow-settings-provider-option-pi-auto-approve-permissions-description'
+  | 'workflow-settings-provider-option-pi-auto-approve-permissions-title'
   | 'workflow-settings-provider-option-shared-hard-timeout-seconds-description'
   | 'workflow-settings-provider-option-shared-hard-timeout-seconds-title'
   | 'workflow-settings-provider-option-skillrunner-effort-description'

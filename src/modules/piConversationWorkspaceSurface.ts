@@ -170,6 +170,9 @@ export function createPiConversationWorkspaceSurfaceAdapter(
       >[];
     }) {
       const model = await coordinator.readModel(owner.conversationId);
+      const failure = [model.failure, model.httpFailure]
+        .filter(Boolean)
+        .join(" · ");
       const usageDetails = formatPiUsageDetails(model.usage, true);
       const runtimeLabel = getStringOrFallback(
         "assistant-workspace-source-zotero-agent" as never,
@@ -225,7 +228,13 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                       : busy
                         ? "running"
                         : "hidden",
-                message: null,
+                message:
+                  model.status === "recovery_required"
+                    ? getStringOrFallback(
+                        "assistant-panel-status-recovery-required" as never,
+                        "Needs recovery",
+                      )
+                    : null,
               },
               interaction: null,
               connection: {
@@ -242,8 +251,8 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                 methodId: null,
               },
               permissionPolicy: {
-                autoApprove: false,
-                canSetAutoApprove: false,
+                autoApprove: model.autoApprove === true,
+                canSetAutoApprove: true,
               },
               badges: null,
             }),
@@ -348,9 +357,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
               "Chat with your Zotero library.",
             ),
             description: null,
-            notice: model.failure
-              ? { tone: "danger", text: model.failure }
-              : null,
+            notice: failure ? { tone: "danger", text: failure } : null,
             metadata: [
               { fieldId: "runtime", value: runtimeLabel },
               {
@@ -408,6 +415,15 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                     format: "text",
                   },
                   { fieldId: "status", value: model.status, format: "text" },
+                  ...(failure
+                    ? [
+                        {
+                          fieldId: "run-error" as const,
+                          value: failure,
+                          format: "text" as const,
+                        },
+                      ]
+                    : []),
                 ],
               },
               {
