@@ -71,12 +71,23 @@ function closeCreationMenu(restoreFocus = true) {
 }
 
 function openCreationMenu(tab) {
-  if (
-    tab !== state.activeTab ||
-    ASSISTANT_WORKSPACE_SOURCE_REGISTRY[tab].lane !== "conversations"
-  )
-    return;
+  if (tab !== state.activeTab || tab !== "acp-chat") return;
   closeCreationMenu(false);
+  const external = state.creationNavigation.get("acp-chat");
+  const options = [];
+  for (const group of external?.groups || []) {
+    options.push({
+      source: "acp-chat",
+      groupId: group.groupId,
+      label: group.label,
+      disabledReason:
+        group.disabledReason ||
+        (external.canCreateOwner === false || group.status === "unavailable"
+          ? state.surfaceLabels["acp-chat"].unavailable || "Unavailable"
+          : null),
+    });
+  }
+  if (options.length === 0) return;
   const frame = frameForTab(tab);
   const opener = frame?.contentDocument?.querySelector(
     ".assistant-panel-action-new-conversation",
@@ -109,32 +120,10 @@ function openCreationMenu(tab) {
       window.removeEventListener("resize", closeCreationMenu);
     },
   };
-  const external = state.creationNavigation.get("acp-chat");
-  const options = [
-    {
-      source: "pi-conversations",
-      groupId: "pi-conversations",
-      label: sourceLabel("pi-conversations"),
-      disabledReason: null,
-    },
-  ];
-  for (const group of external?.groups || []) {
-    options.push({
-      source: "acp-chat",
-      groupId: group.groupId,
-      label: group.label,
-      disabledReason:
-        group.disabledReason ||
-        (external.canCreateOwner === false || group.status === "unavailable"
-          ? state.surfaceLabels["acp-chat"].unavailable || "Unavailable"
-          : null),
-    });
-  }
   let submitted = false;
   render(
     h(ConversationCreationMenu, {
       options,
-      externalLabel: sourceLabel("acp-chat"),
       top: Math.min(
         frameRect.top + anchor.bottom + 4,
         Math.max(8, window.innerHeight - 160),
@@ -148,16 +137,7 @@ function openCreationMenu(tab) {
         if (submitted || option.disabledReason) return;
         submitted = true;
         closeCreationMenu(false);
-        setActiveTab(option.source, { notify: false });
         try {
-          const activation = await postToHost(
-            ASSISTANT_WORKSPACE_MESSAGE_TYPES.ACTION,
-            {
-              action: ASSISTANT_WORKSPACE_SHELL_ACTIONS.SET_TAB,
-              tab: option.source,
-            },
-          );
-          if (activation?.ok === false) return;
           await postToHost(ASSISTANT_WORKSPACE_MESSAGE_TYPES.CHILD_ACTION, {
             source: option.source,
             owner: null,

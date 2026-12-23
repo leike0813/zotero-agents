@@ -1278,7 +1278,7 @@ function exactWorkspaceEmptyChrome(source, sourceLabels, labelSource) {
             "new-conversation",
             safeText(sourceLabels.newConversation) ||
               labelFrom(labelSource, "actions.newConversation", "New"),
-            { enabled: true, payload: { groupId: "" } },
+            { payload: { groupId: "" }, opensMenu: true },
           ),
           disabledAction(
             "connect",
@@ -1641,7 +1641,13 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
         safeText(sourceLabels.newConversation) ||
         labelFrom(labelSource, "actions.newConversation", "New"),
       enabled: true,
-      payload: { groupId: selectedGroupId },
+      payload: {
+        groupId:
+          source.source === "pi-conversations"
+            ? selectedGroupId || "pi-conversations"
+            : selectedGroupId,
+      },
+      ...(source.source === "acp-chat" ? { opensMenu: true } : {}),
     });
   }
   const connectionStatus = safeText(
@@ -2241,37 +2247,36 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
               };
             })
           : [],
-        resourceMenu:
-          isPiConversations && replyEnabled && !replyBusy
-            ? {
-                selectionAction: "add-resource",
-                filesAction: "add-resource",
-                selectionLabel: labelFrom(
-                  labelSource,
-                  "reply.addResourceSelection",
-                  "Current selection",
-                ),
-                filesLabel: labelFrom(
-                  labelSource,
-                  "reply.addResourceFiles",
-                  "Files...",
-                ),
-                addLabel: labelFrom(
-                  labelSource,
-                  "reply.addResources",
-                  "Add resources",
-                ),
-                full:
-                  (Array.isArray(composer.resources)
-                    ? composer.resources.length
-                    : 0) >= 20,
-                fullLabel: labelFrom(
-                  labelSource,
-                  "reply.resourcesFull",
-                  "Resource limit reached",
-                ),
-              }
-            : null,
+        resourceMenu: isPiConversations
+          ? {
+              selectionAction: "add-resource",
+              filesAction: "add-resource",
+              selectionLabel: labelFrom(
+                labelSource,
+                "reply.addResourceSelection",
+                "Current selection",
+              ),
+              filesLabel: labelFrom(
+                labelSource,
+                "reply.addResourceFiles",
+                "Files...",
+              ),
+              addLabel: labelFrom(
+                labelSource,
+                "reply.addResources",
+                "Add resources",
+              ),
+              full:
+                (Array.isArray(composer.resources)
+                  ? composer.resources.length
+                  : 0) >= 20,
+              fullLabel: labelFrom(
+                labelSource,
+                "reply.resourcesFull",
+                "Resource limit reached",
+              ),
+            }
+          : null,
         errors: Array.isArray(composer.errors)
           ? composer.errors.slice(0, 3).map(function (error) {
               const code = safeText(error && error.code);

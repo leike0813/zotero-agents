@@ -1215,7 +1215,7 @@ describe("Assistant Workspace ACP UI v1", function () {
         ]),
         source === "acp-chat"
           ? [
-              ["new-conversation", true],
+              ["new-conversation", false],
               ["connect", false],
               ["disconnect", false],
               ["authenticate", false],

@@ -12,6 +12,7 @@ import {
 } from "./regionEquality";
 import { SelectControl, type PanelActionHandler } from "./ActionControls";
 import type { LabelOfFn } from "./HintRegion";
+import { PopoverMenu, navigatePopoverItems } from "./PopoverMenu";
 import {
   navigateReplyHistory,
   rememberReplyHistory,
@@ -216,7 +217,6 @@ export const ReplyRegion = memo(
     const errors = Array.isArray(reply.errors)
       ? (reply.errors as Array<Record<string, unknown>>)
       : [];
-    const [resourceMenuOpen, setResourceMenuOpen] = useState(false);
 
     const inputRef = useRef<HTMLTextAreaElement | null>(null);
     const previousStructure = useRef<string | null>(null);
@@ -802,108 +802,57 @@ export const ReplyRegion = memo(
 
     const submitLabel =
       safeText(reply.submitLabel) || labelOf("actions.send", "Send");
+    const resourceAddLabel = resourceMenu
+      ? safeText(resourceMenu.addLabel) ||
+        labelOf("reply.addResources", "Add resources")
+      : "";
+    const resourceAddTitle = resourceMenu
+      ? resourceMenu.full === true
+        ? safeText(resourceMenu.fullLabel) || resourceAddLabel
+        : resourceAddLabel
+      : "";
 
     return (
       <div
         class="assistant-panel-composer-box"
         data-assistant-composer-disabled={inputDisabled ? "true" : null}
       >
-        {resources.length > 0 || resourceMenu || errors.length > 0 ? (
+        {resources.length > 0 ? (
           <div class="assistant-panel-reply-resources">
-            {resources.length > 0 ? (
-              <ul class="assistant-panel-reply-resource-list">
-                {resources.map((resource, index) => (
-                  <li
-                    key={safeText(resource.resourceId) || index}
-                    class={
-                      "assistant-panel-reply-resource" +
-                      (safeText(resource.status) === "unavailable"
-                        ? " is-unavailable"
-                        : "")
-                    }
-                    title={safeText(resource.detail)}
-                    data-resource-kind={safeText(resource.kind)}
-                  >
-                    <span class="assistant-panel-reply-resource-label">
-                      {safeText(resource.label)}
-                    </span>
-                    <button
-                      type="button"
-                      class="asst-button-compact assistant-panel-reply-resource-remove"
-                      aria-label={safeText(resource.removeLabel)}
-                      disabled={inputDisabled}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onAction("remove-resource", {
-                          resourceId: safeText(resource.resourceId),
-                        });
-                      }}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {resourceMenu ? (
-              <div class="assistant-panel-reply-resource-menu">
-                <button
-                  type="button"
-                  class="asst-button-compact assistant-panel-reply-resource-add"
-                  aria-expanded={resourceMenuOpen ? "true" : "false"}
-                  disabled={inputDisabled || resourceMenu.full === true}
-                  title={safeText(resourceMenu.fullLabel)}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setResourceMenuOpen((open) => !open);
-                  }}
+            <ul class="assistant-panel-reply-resource-list">
+              {resources.map((resource, index) => (
+                <li
+                  key={safeText(resource.resourceId) || index}
+                  class={
+                    "assistant-panel-reply-resource" +
+                    (safeText(resource.status) === "unavailable"
+                      ? " is-unavailable"
+                      : "")
+                  }
+                  title={safeText(resource.detail)}
+                  data-resource-kind={safeText(resource.kind)}
                 >
-                  {safeText(resourceMenu.addLabel)}
-                </button>
-                {resourceMenuOpen ? (
-                  <div
-                    class="assistant-panel-reply-resource-options"
-                    role="menu"
+                  <span class="assistant-panel-reply-resource-label">
+                    {safeText(resource.label)}
+                  </span>
+                  <button
+                    type="button"
+                    class="asst-button-compact assistant-panel-reply-resource-remove"
+                    aria-label={safeText(resource.removeLabel)}
+                    disabled={inputDisabled}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onAction("remove-resource", {
+                        resourceId: safeText(resource.resourceId),
+                      });
+                    }}
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="asst-button-compact"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setResourceMenuOpen(false);
-                        onAction(
-                          safeText(resourceMenu.selectionAction) ||
-                            "add-resource",
-                          { kind: "selection" },
-                        );
-                      }}
-                    >
-                      {safeText(resourceMenu.selectionLabel)}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="asst-button-compact"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setResourceMenuOpen(false);
-                        onAction(
-                          safeText(resourceMenu.filesAction) || "add-resource",
-                          { kind: "files" },
-                        );
-                      }}
-                    >
-                      {safeText(resourceMenu.filesLabel)}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
         <textarea
@@ -955,8 +904,91 @@ export const ReplyRegion = memo(
           }}
         />
         <div class="assistant-panel-reply-footer">
-          {controls.length > 0 ? (
+          {resourceMenu || controls.length > 0 ? (
             <div class="assistant-panel-reply-controls">
+              {resourceMenu ? (
+                <PopoverMenu
+                  triggerClass="assistant-panel-select assistant-composer-picker-trigger assistant-panel-reply-resource-add"
+                  triggerLabel={resourceAddLabel}
+                  triggerTitle={resourceAddTitle}
+                  triggerDataAttrs={{
+                    "data-assistant-composer-action": "add-resource",
+                  }}
+                  triggerContent={
+                    <span
+                      class="zs-icon zs-icon-sm assistant-composer-control-icon zs-icon-attach-file"
+                      aria-hidden="true"
+                    />
+                  }
+                  popupClass="assistant-composer-picker-popup assistant-panel-reply-resource-options"
+                  popupLabel={resourceAddLabel}
+                  role="menu"
+                  disabled={inputDisabled || resourceMenu.full === true}
+                  ownerKey={ownerKey}
+                  preferredPlacement="above"
+                  align="start"
+                  maxWidth={220}
+                  maxHeight={220}
+                  initialFocusSelector='button[role="menuitem"]'
+                >
+                  {({ close, popupRef }) => (
+                    <div class="assistant-composer-picker-list">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="assistant-composer-picker-option"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          close(true);
+                          onAction(
+                            safeText(resourceMenu.selectionAction) ||
+                              "add-resource",
+                            { kind: "selection" },
+                          );
+                        }}
+                        onKeyDown={(event) => {
+                          navigatePopoverItems(
+                            popupRef.current,
+                            'button[role="menuitem"]',
+                            event as unknown as KeyboardEvent,
+                          );
+                        }}
+                      >
+                        <span class="assistant-composer-picker-option-label">
+                          {safeText(resourceMenu.selectionLabel)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="assistant-composer-picker-option"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          close(true);
+                          onAction(
+                            safeText(resourceMenu.filesAction) ||
+                              "add-resource",
+                            { kind: "files" },
+                          );
+                        }}
+                        onKeyDown={(event) => {
+                          navigatePopoverItems(
+                            popupRef.current,
+                            'button[role="menuitem"]',
+                            event as unknown as KeyboardEvent,
+                          );
+                        }}
+                      >
+                        <span class="assistant-composer-picker-option-label">
+                          {safeText(resourceMenu.filesLabel)}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </PopoverMenu>
+              ) : null}
               {controls.map((control, index) => (
                 <SelectControl
                   selector={control}

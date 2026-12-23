@@ -34,7 +34,7 @@ function PanelActionButton(props: {
         safeText(action.action || "unknown")
       }
       disabled={busy || action.enabled === false || action.disabled === true}
-      aria-haspopup={action.action === "new-conversation" ? "menu" : undefined}
+      aria-haspopup={action.opensMenu === true ? "menu" : undefined}
       aria-label={safeText(action.label || action.action || "Action")}
       aria-busy={busy ? "true" : undefined}
       data-assistant-action-align={
