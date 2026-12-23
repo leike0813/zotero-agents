@@ -16,6 +16,8 @@ const PROVIDER_OPTION_LOCALE_KEYS: Record<
   Record<string, ProviderOptionTextKeyMap>
 > = {
   "builtin-pi": {
+    piConfigurationId: { title: "workflow-settings-pi-model" },
+    piReasoning: { title: "workflow-settings-pi-reasoning" },
     autoApprovePiPermissions: {
       title:
         "workflow-settings-provider-option-pi-auto-approve-permissions-title",

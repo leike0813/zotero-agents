@@ -90,7 +90,10 @@ import {
   assertPiChatGPTInferenceAllowed,
   listPiChatGPTRegistrations,
 } from "./piChatGPTAuth";
-import { resolvePiModelSelection } from "./piProviderConfiguration";
+import {
+  piWorkflowSelection,
+  resolvePiModelSelection,
+} from "./piProviderConfiguration";
 import {
   addPiUsageMeasurement,
   piSkillRunUsageView,
@@ -1142,6 +1145,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         failureResult(state, "invalid_execution_mode", "prepare"),
       );
     try {
+      const selection = piWorkflowSelection(args.providerOptions);
+      if (selection) {
+        await fact(requestId, "skill_run_selection", selection);
+        state.selection = selection;
+      }
       if (args.workflowAcquisition) {
         const owner = { kind: "pi-skill-run" as const, ownerId: requestId };
         state.acquisition = {
@@ -2120,7 +2128,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
        * of following a default that has since moved; an explicit user change
        * is never overwritten, and no effect, budget or lease is touched.
        */
-      if (!state.selection) {
+      if (!state.selection?.modelId) {
         const anchored: PiSelection = {
           configurationId: state.model.configurationId,
           modelId: state.model.modelId,

@@ -1492,6 +1492,19 @@ export function hasPiModelCapabilities(
   );
 }
 
+export function piWorkflowSelection(
+  options?: Record<string, unknown>,
+): PiSelection | undefined {
+  const id = options?.piConfigurationId;
+  const reasoning = options?.piReasoning;
+  if (id === undefined && reasoning === undefined) return undefined;
+  if (typeof id !== "string" || !id.trim())
+    throw new Error("Missing Pi model configuration");
+  if (reasoning !== undefined && !isReasoning(reasoning))
+    throw new Error("Invalid Pi reasoning level");
+  return { configurationId: id, reasoning };
+}
+
 /**
  * Freeze the model a selection names. Precedence is explicit run override,
  * saved owner selection, kind default, then general default. A missing

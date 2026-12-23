@@ -2,6 +2,12 @@ import { assert } from "chai";
 import manifest from "../../package.json";
 import { getPref, setPref } from "../../src/utils/prefs";
 import {
+  buildWorkflowSettingsUiDescriptor,
+  rebaseWorkflowProviderOptionsForModelProviderChange,
+  resolveWorkflowSettingsSubmission,
+} from "../../src/modules/workflow/settings/workflowSettings";
+import { builtinPiBackendInstance } from "../../src/backends/registry";
+import {
   listPiModelConfigurationChoices,
   loadPiProviderConfigurationState,
   PiProviderConfigurationFailure,
@@ -135,6 +141,67 @@ describe("Pi provider configuration", function () {
     assert.equal(main.reasoning, "high");
     assert.lengthOf(state().connections, 1);
     assert.lengthOf(state().configurations, 2);
+  });
+
+  it("offers the Skill Run default without pinning it and resets effort on model change", async function () {
+    upsertPiProviderConnection(connection({ credentialRef: "key-a" }));
+    upsertPiModelConfiguration(card(), catalog);
+    upsertPiModelConfiguration(
+      card({ id: "other", modelId: other.id }),
+      catalog,
+    );
+    setPiProviderDefaults(
+      { skillRun: select("card"), global: select("other") },
+      credentials,
+      catalog,
+    );
+    const backend = builtinPiBackendInstance();
+    const workflow = {
+      hooks: {},
+      manifest: {
+        id: "test-pi",
+        provider: "skillrunner",
+        request: { kind: "skillrunner.job.v1" },
+      },
+    } as Parameters<typeof buildWorkflowSettingsUiDescriptor>[0]["workflow"];
+    const context = { workflow, candidateBackends: [backend] };
+    const form = await buildWorkflowSettingsUiDescriptor({
+      ...context,
+      forSubmission: true,
+    });
+    const fields = form.providerSchemaEntries;
+    assert.include(
+      fields.find((entry) => entry.key === "piConfigurationId")?.options?.[0]
+        .label,
+      model.id,
+    );
+    assert.include(
+      fields
+        .find((entry) => entry.key === "piReasoning")
+        ?.options?.map((item) => item.value),
+      "high",
+    );
+    assert.notProperty(form.providerOptions, "piConfigurationId");
+    const submission = resolveWorkflowSettingsSubmission({
+      workflow,
+      backend,
+      settings: { providerOptions: { piReasoning: "high" } },
+    });
+    assert.deepInclude(submission.runtimeProviderOptions, {
+      piConfigurationId: "card",
+      piReasoning: "high",
+    });
+    assert.deepEqual(
+      rebaseWorkflowProviderOptionsForModelProviderChange({
+        ...context,
+        backendId: backend.id,
+        changedSection: "providerOptions",
+        changedKey: "piConfigurationId",
+        origin: "choice",
+        options: { piConfigurationId: "other", piReasoning: "high" },
+      }),
+      { piConfigurationId: "other" },
+    );
   });
 
   it("applies explicit precedence and refuses any implicit fallback", function () {

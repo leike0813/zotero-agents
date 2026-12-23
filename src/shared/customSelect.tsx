@@ -24,6 +24,7 @@ export type CustomSelectOption = {
   value: string;
   label: string;
   description?: string;
+  separatorAfter?: boolean;
 };
 
 function toText(value: unknown): string {
@@ -297,11 +298,15 @@ export function CustomSelect(props: CustomSelectProps) {
         class={`custom-select-menu${open ? " open" : ""}${placement.openUp ? " open-up" : ""}`}
         style={open ? placement.style : undefined}
       >
-        {options.map((option) => (
+        {options.map((option, index) => (
           <div
             key={toText(option.value)}
             class={`custom-select-option${
               toText(option.value) === selectedValue ? " selected" : ""
+            }${
+              option.separatorAfter === true && index + 1 < options.length
+                ? " custom-select-option-separator-after"
+                : ""
             }`}
             title={
               option.description

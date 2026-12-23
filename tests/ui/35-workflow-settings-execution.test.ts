@@ -2184,6 +2184,7 @@ describe("workflow settings execution", function () {
       assert.isOk(workflow);
       const descriptor = await buildWorkflowSettingsUiDescriptor({
         workflow: workflow!,
+        forSubmission: true,
         draft: { backendId: "builtin-pi" },
       });
       assert.include(
@@ -2192,6 +2193,17 @@ describe("workflow settings execution", function () {
       );
       assert.equal(descriptor.selectedProfile, "builtin-pi");
       assert.equal(descriptor.providerId, "builtin-pi");
+      assert.equal(descriptor.profiles[0].id, "builtin-pi");
+      assert.notInclude(descriptor.profiles[0].label, "builtin-pi");
+      const model = descriptor.providerSchemaEntries.find(
+        (entry) => entry.key === "piConfigurationId",
+      );
+      assert.equal(model?.options?.[0].value, "");
+      assert.isFalse(
+        descriptor.providerSchemaEntries.some(
+          (entry) => entry.key === "piReasoning",
+        ),
+      );
       assert.isFalse(descriptor.hostQueueSupported);
       const autoApprove = descriptor.providerSchemaEntries.find(
         (entry) => entry.key === "autoApprovePiPermissions",
@@ -2214,6 +2226,24 @@ describe("workflow settings execution", function () {
       assert.deepEqual(submission.runtimeProviderOptions, {
         autoApprovePiPermissions: true,
       });
+      const override = { piConfigurationId: "removed", piReasoning: "high" };
+      assert.throws(() =>
+        resolveWorkflowSettingsSubmission({
+          workflow: workflow!,
+          backend,
+          settings: { providerOptions: override },
+        }),
+      );
+      updateWorkflowSettings(workflow!.manifest.id, {
+        backendId: backend.id,
+        providerOptions: { ...override, autoApprovePiPermissions: true },
+      });
+      assert.deepEqual(
+        getWorkflowSettings(workflow!.manifest.id).providerOptions,
+        {
+          autoApprovePiPermissions: true,
+        },
+      );
     },
   );
 

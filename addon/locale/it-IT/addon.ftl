@@ -551,6 +551,10 @@ workflow-settings-provider-option-acp-auto-approve-permissions-title = Approva a
 workflow-settings-provider-option-acp-auto-approve-permissions-description = Approva automaticamente le richieste di permesso dello strumento backend ACP per questa esecuzione ACP Skill.
 workflow-settings-provider-option-pi-auto-approve-permissions-title = Approva automaticamente le richieste di permesso Pi
 workflow-settings-provider-option-pi-auto-approve-permissions-description = Approva automaticamente le richieste di permesso dello strumento backend Pi per questa esecuzione Pi Skill.
+workflow-settings-pi-model = Modello
+workflow-settings-pi-reasoning = Sforzo di ragionamento
+workflow-settings-pi-default = Segui il valore predefinito
+workflow-settings-pi-invalid = Il modello o lo sforzo di ragionamento selezionato non è disponibile. Seleziona di nuovo.
 workflow-settings-run-option-auto-approve-zotero-writes-title = Approva automaticamente le scritture Zotero
 workflow-settings-run-option-auto-approve-zotero-writes-description = Si applica solo alle azioni di scrittura Zotero nell'esecuzione del flusso di lavoro corrente. L'invio del flusso di lavoro richiede ancora l'approvazione a meno che l'approvazione di scrittura Host Bridge non sia disabilitata globalmente, e questa opzione non viene salvata come parametro predefinito.
 

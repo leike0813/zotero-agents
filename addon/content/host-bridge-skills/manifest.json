@@ -837,8 +837,8 @@
     },
     {
       "path": "zotero-library-agent/references/workflow-catalog.md",
-      "bytes": 43488,
-      "sha256": "28be793d803d7cd9aa4322ec5d8bd6ce5e77163dac32b8f4d29f4240598d5d43"
+      "bytes": 43540,
+      "sha256": "ebc73012e31f362c18631c344364bce790bb9ddb2a61503e15c31b7a609d5bef"
     },
     {
       "path": "zotero-library-agent/SKILL.md",
@@ -946,5 +946,5 @@
       "sha256": "80856d3847f4bb62b41f0384394bc3cfc59691c8490b2b2a683aaa1b42ae4136"
     }
   ],
-  "aggregateSha256": "6a0a892772913180606513ed66ea105afad4142fe3acfeb3ba4c1630ba44cf8c"
+  "aggregateSha256": "405098830a882d601bdacfcb561f0b850de4a432f4a19688d48ddd9d18654d29"
 }
