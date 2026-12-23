@@ -9,6 +9,8 @@ import {
   PiRuntime,
   PiModelStreamFailure,
   type PiRuntimeEvent,
+  type PiRuntimeLoopGuardBatch,
+  type PiRuntimeLoopGuardState,
   type PiTurnResult,
 } from "../../src/modules/piRuntime";
 import { fauxTurn } from "../fixtures/pi/fauxTurn";
@@ -1014,6 +1016,42 @@ describe("PiRuntime whole-run LoopGuard", function () {
     };
   }
 
+  function loopBatch(
+    round: number,
+    options: {
+      name?: string;
+      command?: string;
+      failureCode?: "policy_denied" | "invalid_request";
+      progress?: string;
+    } = {},
+  ): PiRuntimeLoopGuardBatch {
+    const callId = `call-${round}`;
+    const name = options.name ?? "powershell";
+    const failure = options.failureCode
+      ? { code: options.failureCode, retryable: false }
+      : undefined;
+    return {
+      calls: [
+        {
+          callId,
+          name,
+          arguments: { command: options.command ?? `cmd-${round}` },
+        },
+      ],
+      results: [
+        {
+          callId,
+          name,
+          text: failure ? "rejected" : "ok",
+          isError: !!failure,
+          effectCertainty: failure ? "confirmed_none" : "confirmed_complete",
+          ...(failure ? { failure } : {}),
+        },
+      ],
+      ...(options.progress !== undefined ? { progress: options.progress } : {}),
+    };
+  }
+
   it("stops a repeated single-call cycle before the sixth identical batch", async function () {
     const { model, source } = createPiTextProviderSource({
       steps: [
@@ -1235,6 +1273,68 @@ describe("PiRuntime whole-run LoopGuard", function () {
         results: [{ ...ok, isError: round % 2 === 1 }],
       });
     assert.isFalse(errored.isCycleBlocked());
+  });
+
+  it("stalls same-tool non-retryable rejections and resets only on real progress", async function () {
+    for (const code of ["policy_denied", "invalid_request"] as const) {
+      const guard = createPiRuntimeLoopGuard({ state: { cycles: [] } });
+      const rejected = (round: number) =>
+        loopBatch(round, { failureCode: code });
+      const pwd = (round: number) => loopBatch(round, { command: "pwd" });
+      for (let round = 0; round < 6; round += 1)
+        await guard.recordToolBatch(
+          round === 1 || round === 4 ? pwd(round) : rejected(round),
+        );
+      assert.isFalse(guard.isCycleBlocked());
+      const restored = createPiRuntimeLoopGuard({
+        state: JSON.parse(JSON.stringify(guard.state)),
+      });
+      await restored.recordToolBatch(rejected(4));
+      assert.isTrue(restored.isCycleBlocked());
+      assert.equal(restored.state.stall?.batches, 5);
+      assert.equal(restored.state.stall?.code, code);
+    }
+
+    const resets = [
+      loopBatch(9, { name: "read", command: "result" }),
+      loopBatch(9, { failureCode: "policy_denied", progress: "p2" }),
+    ];
+    for (const reset of resets) {
+      const guard = createPiRuntimeLoopGuard({ state: { cycles: [] } });
+      for (let round = 0; round < 4; round += 1)
+        await guard.recordToolBatch(
+          loopBatch(round, { failureCode: "policy_denied" }),
+        );
+      await guard.recordToolBatch(reset);
+      assert.isUndefined(guard.state.stall);
+      assert.isFalse(guard.isCycleBlocked());
+    }
+  });
+
+  it("preserves the rejection code when the loop stops", async function () {
+    for (const code of ["policy_denied", "invalid_request"] as const) {
+      const { model, source } = createPiTextProviderSource({
+        steps: [{ text: "unused" }],
+      });
+      const session = new PiRuntime().openSession({
+        sessionId: `s-${code}`,
+        model,
+        source,
+      });
+      const guardState: PiRuntimeLoopGuardState = {
+        cycles: [],
+        stall: { tool: "powershell", code, batches: 5 },
+      };
+      const turn = session.runTurn({
+        turnId: `t-${code}`,
+        messages: [],
+        loopGuard: { state: guardState },
+      });
+      const result = await turn.result;
+      assert.equal(result.status, "failed");
+      if (result.status === "failed") assert.equal(result.failure.code, code);
+      session.dispose();
+    }
   });
 
   it("restores the repeated cycle after a continuation", async function () {

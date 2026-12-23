@@ -173,6 +173,19 @@ Pi 的模型连接、模型卡片、ChatGPT 注册、MCP 来源、搜索来源�
 
 安装链与容量驱动通过 `installedPiSettings()` 打开该独立窗口，发送带 requestId/objectId 的 settings 消息，分别保存连接、模型卡和各默认用途，并等待最新 snapshot。测试 overlay 路径由隔离 profile 的 fixture 准备，安装插件通过空 payload 的 `pi-refresh-overlay` 自行读取与采纳；不把路径塞进线路或从测试模块执行目录 owner。Backend Manager 驱动继续用于固定基线的 ACP/SkillRunner rows，与 Pi 设置驱动分开。
 
+## 内置 Agent 的 Python Skill 实机验证
+
+在已配置 Zotero 测试二进制和内容频道的 PowerShell 会话中运行。该用例使用隔离测试库、合成 Markdown 和固定模型响应。首次运行时 uv 可能需要下载声明的 Python 和依赖。
+
+```powershell
+$env:ZOTERO_TEST_ENTRY = 'tests/zotero/core/lite/288-pi-skill-runs.zotero.test.ts'
+$env:ZOTERO_TEST_GREP = 'Pi Skill Runs in real Zotero'
+$env:ZOTERO_TEST_PI_LITERATURE_DIR = (Resolve-Path skills_builtin/literature-analysis).Path
+npm run test:zotero:core
+```
+
+确认原生 Shell 能在任务目录调用安装目录中的脚本，取得分类步骤，再确认模拟的结构化 Skill 错误以失败结算。仅探测阶段能导入依赖不足以证明解释器在探测进程退出后仍可使用。
+
 ## 人工 inventory
 
 固定 Zotero 10 测试环境；每条 receipt 绑定候选和 confirmer，`manual.zoteroMajor` 记录实际宿主主版本（必须为 10），`manual.observed` 保存已观察的稳定行为，`manual.sourceEvidence` 只引用脱敏的相对工件。

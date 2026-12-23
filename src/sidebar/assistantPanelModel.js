@@ -70,6 +70,7 @@ function statusTone(status) {
   if (BUSY_STATES.has(token)) {
     return "accent";
   }
+  if (token === "applying") return "accent";
   return "muted";
 }
 
@@ -193,6 +194,9 @@ function statusLabel(source, status) {
   }
   if (token === "pending") {
     return labelFrom(source, "status.pending", "Pending");
+  }
+  if (token === "applying") {
+    return labelFrom(source, "status.applyRunning", "Applying");
   }
   if (token === "unavailable") {
     return labelFrom(source, "status.unavailable", "Unavailable");

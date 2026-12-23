@@ -211,6 +211,21 @@ const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
     category: "contract",
     retryable: false,
   },
+  runtime_dependencies_injection_failed: {
+    level: "error",
+    category: "availability",
+    retryable: false,
+  },
+  runtime_command_execution_unavailable: {
+    level: "error",
+    category: "availability",
+    retryable: false,
+  },
+  skill_reported_failure: {
+    level: "error",
+    category: "execution",
+    retryable: false,
+  },
   skill_run_execution_failed: {
     level: "error",
     category: "execution",

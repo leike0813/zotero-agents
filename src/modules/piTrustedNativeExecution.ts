@@ -460,6 +460,7 @@ export async function createPiTrustedNativeExecution(args: {
   workspaceRoot: string;
   ownerRoot: string;
   mode: "trusted" | "restricted";
+  python?: { executable: string; skillRoot: string };
 }) {
   let root: string;
   try {
@@ -2098,10 +2099,25 @@ export async function createPiTrustedNativeExecution(args: {
       (!windows || /^[A-Za-z]:[\\/]/.test(systemRoot))
     ) {
       const name = windows ? "powershell" : "bash";
+      const python = args.python;
+      const pythonUsage = !python
+        ? ""
+        : windows
+          ? " Run Python Skill scripts from the workspace with & $env:ZOTERO_SKILL_PYTHON (Join-Path $env:ZOTERO_SKILL_ROOT 'scripts/<script>.py') followed by the script arguments."
+          : ' Run Python Skill scripts from the workspace with "$ZOTERO_SKILL_PYTHON" "$ZOTERO_SKILL_ROOT/scripts/<script>.py" followed by the script arguments.';
       definitions.push({
         capabilityId: `pi.native.${name}`,
         name,
-        description: "Run a native command in the workspace",
+        description:
+          "Run a native command in the workspace. Call this tool alone, with no other tool calls in the same response." +
+          pythonUsage,
+        ...(python
+          ? {
+              identityDigest: await sha256PrefixedHex(
+                new TextEncoder().encode(JSON.stringify(python)),
+              ),
+            }
+          : {}),
         schema: {
           type: "object",
           properties: {
@@ -2167,6 +2183,8 @@ export async function createPiTrustedNativeExecution(args: {
             ? {
                 SystemRoot: systemRoot,
                 WINDIR: systemRoot,
+                // PowerShell can silently skip even an absolute .exe without PATHEXT.
+                PATHEXT: ".COM;.EXE;.BAT;.CMD",
                 PATH: `${joinPath(systemRoot, "System32")};${systemRoot}`,
                 HOME: args.ownerRoot,
                 USERPROFILE: args.ownerRoot,
@@ -2179,6 +2197,12 @@ export async function createPiTrustedNativeExecution(args: {
                 TMPDIR: scratch,
                 LANG: "C.UTF-8",
               };
+          if (python) {
+            environment.ZOTERO_SKILL_PYTHON = python.executable;
+            environment.ZOTERO_SKILL_ROOT = python.skillRoot;
+            environment.PYTHONDONTWRITEBYTECODE = "1";
+            environment.PYTHONUTF8 = "1";
+          }
           let process: Awaited<ReturnType<NonNullable<typeof subprocess.call>>>;
           try {
             process = await subprocess.call!({

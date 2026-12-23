@@ -3,12 +3,54 @@ import { mock } from "node:test";
 import {
   buildAcpRuntimeDependencyPlan,
   defaultAcpRuntimeDependencyProbe,
+  prepareSkillPythonRuntime,
 } from "../../src/modules/acp/skillRun/acpRuntimeDependencyWrapper";
 import { createCancellationController } from "../../src/utils/wait";
 import {
   seedRuntimeCommandRegistryForTests,
   resetRuntimeCommandRegistryForTests,
 } from "../../src/platform/command";
+
+function readOnce(value: string) {
+  let emitted = false;
+  return {
+    readString: async () => {
+      if (emitted) return "";
+      emitted = true;
+      return value;
+    },
+  };
+}
+
+function mockPythonSubprocess(stdout: string) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "ChromeUtils");
+  let request: { arguments: string[]; workdir?: string } | undefined;
+  Object.defineProperty(globalThis, "ChromeUtils", {
+    configurable: true,
+    value: {
+      importESModule: () => ({
+        Subprocess: {
+          call: async (args: typeof request) => {
+            request = args;
+            return {
+              stdout: readOnce(stdout),
+              stderr: { readString: async () => "" },
+              wait: async () => ({ exitCode: 0 }),
+              kill() {},
+            };
+          },
+        },
+      }),
+    },
+  });
+  return {
+    request: () => request,
+    restore() {
+      if (previous) Object.defineProperty(globalThis, "ChromeUtils", previous);
+      else Reflect.deleteProperty(globalThis, "ChromeUtils");
+    },
+  };
+}
 
 describe("ACP dependency probe coordination", function () {
   afterEach(() => resetRuntimeCommandRegistryForTests());
@@ -200,6 +242,109 @@ describe("ACP dependency probe coordination", function () {
       },
     });
     assert.equal(timeoutMs, 900000);
+  });
+
+  it("does not resolve a Python runtime for a non-Python skill", async function () {
+    assert.isUndefined(
+      await prepareSkillPythonRuntime({
+        runnerJson: { runtime: { language: "node", dependencies: ["jinja2"] } },
+        cwd: "/run",
+      }),
+    );
+  });
+
+  for (const scenario of [
+    {
+      name: "uv cache",
+      command: {
+        uv: {
+          command: "uv",
+          available: true,
+          resolvedPath: "/uv",
+          source: "path",
+          checkedCandidates: [],
+        },
+      },
+      executable: "/uv/cache/python-3.11/bin/python",
+      verify(args: string[]) {
+        assert.notInclude(args, "--isolated");
+        assert.includeMembers(args, [
+          "--no-project",
+          "--python",
+          "3.11",
+          "--with",
+          "jsonschema>=4",
+          "packaging",
+        ]);
+      },
+    },
+    {
+      name: "system Python",
+      command: {
+        python: {
+          command: "python",
+          available: true,
+          resolvedPath: "/usr/bin/python3",
+          source: "path",
+          checkedCandidates: [],
+        },
+      },
+      executable: "/usr/bin/python3.11",
+      verify(args: string[]) {
+        const command = args.join(" ");
+        assert.include(args, "-c");
+        assert.include(command, "sys.version_info");
+        assert.include(command, "jsonschema>=4");
+      },
+    },
+  ]) {
+    it(`resolves a declared Python runtime through ${scenario.name}`, async function () {
+      seedRuntimeCommandRegistryForTests({
+        initialized: true,
+        commands: scenario.command,
+      });
+      const subprocess = mockPythonSubprocess(
+        JSON.stringify({ executable: scenario.executable }),
+      );
+      try {
+        const executable = await prepareSkillPythonRuntime({
+          runnerJson: {
+            runtime: {
+              language: "python",
+              version: "3.11",
+              dependencies: ["jsonschema>=4"],
+            },
+          },
+          cwd: "/run",
+        });
+        assert.equal(executable, scenario.executable);
+        assert.equal(subprocess.request()?.workdir, "/run");
+        scenario.verify(subprocess.request()?.arguments || []);
+      } finally {
+        subprocess.restore();
+      }
+    });
+  }
+
+  it("throws one stable error without runner details on failure", async function () {
+    const error = await prepareSkillPythonRuntime({
+      runnerJson: {
+        runtime: {
+          language: "python",
+          dependencies: ["private-dependency"],
+        },
+      },
+      cwd: "/private/runner/path",
+    }).catch((value) => value);
+    assert.instanceOf(error, Error);
+    assert.equal(error.name, "SkillPythonRuntimeError");
+    assert.equal(error.code, "skill_python_runtime_unavailable");
+    assert.equal(
+      error.message,
+      "Unable to prepare the declared Python runtime",
+    );
+    assert.notInclude(String(error), "/private/runner/path");
+    assert.notInclude(String(error), "private-dependency");
   });
 
   it("shares one actual execution for equivalent dependency sets and isolates warmup launch flags", async function () {

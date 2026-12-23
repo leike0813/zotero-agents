@@ -10,6 +10,7 @@ import {
   type RuntimeCommandResolution,
 } from "../../../platform/command";
 import { buildSubprocessEnvironment } from "../../../platform/env";
+import { isAbsolutePathLike } from "../../../platform/path";
 import { executeOneShotSubprocess } from "../../../platform/subprocess";
 import {
   BoundedWaitError,
@@ -74,6 +75,44 @@ export function resolveSkillRuntimeDependencies(runnerJson: unknown) {
     .filter(Boolean);
 }
 
+export class SkillPythonRuntimeError extends Error {
+  readonly code = "skill_python_runtime_unavailable";
+
+  constructor() {
+    super("Unable to prepare the declared Python runtime");
+    this.name = "SkillPythonRuntimeError";
+  }
+}
+
+function resolveSkillPythonRuntimeDeclaration(runnerJson: unknown) {
+  if (!runnerJson || typeof runnerJson !== "object") {
+    return undefined;
+  }
+  const runtime = (runnerJson as { runtime?: unknown }).runtime;
+  if (!runtime || typeof runtime !== "object" || Array.isArray(runtime)) {
+    return undefined;
+  }
+  const record = runtime as { language?: unknown; version?: unknown };
+  if (normalizeString(record.language).toLowerCase() !== "python") {
+    return undefined;
+  }
+  return {
+    version: normalizeString(record.version),
+    dependencies: resolveSkillRuntimeDependencies(runnerJson),
+  };
+}
+
+function parsePythonVersionPrefix(value: unknown) {
+  const text = normalizeString(value);
+  if (!text) {
+    return undefined;
+  }
+  if (!/^\d+(?:\.\d+){0,2}$/.test(text)) {
+    throw new SkillPythonRuntimeError();
+  }
+  return text;
+}
+
 export function wrapAcpBackendWithUv(args: {
   backend: BackendInstance;
   dependencies: string[];
@@ -116,9 +155,16 @@ type ProbeResult = {
   ok: boolean;
   summary?: string;
   details?: Record<string, unknown>;
+  stdout?: string;
 };
 let preparationScheduler =
   createAcpDependencyPreparationScheduler<ProbeResult>();
+
+function stripProbeStdout(result: ProbeResult) {
+  const publicResult = { ...result };
+  delete publicResult.stdout;
+  return publicResult;
+}
 
 export async function shutdownAcpRuntimeDependencyPreparation() {
   await preparationScheduler.shutdown();
@@ -139,11 +185,7 @@ async function runDependencyProbeCommand(args: {
   retryNonZeroExit?: boolean;
   signal?: CancellationSignal;
   background?: boolean;
-}): Promise<{
-  ok: boolean;
-  summary?: string;
-  details?: Record<string, unknown>;
-}> {
+}): Promise<ProbeResult> {
   const launchPlan = buildRuntimeCommandLaunchPlan({
     command: args.commandName,
     resolvedCommand: args.resolution.resolvedPath,
@@ -199,7 +241,7 @@ async function runDependencyProbeCommand(args: {
     }));
     const details = { probeAttempts };
     if (result.outcome === "exited" && result.exitCode === 0) {
-      return { ok: true, details };
+      return { ok: true, details, stdout: result.stdout };
     }
     if (result.outcome === "canceled" && Date.now() < deadline) {
       throw new BoundedWaitError({
@@ -271,10 +313,12 @@ export async function defaultAcpRuntimeDependencyProbe(args: {
 }): ReturnType<AcpRuntimeDependencyProbe> {
   const uvCommand = getCachedRuntimeCommand("uv");
   if (uvCommand?.available && uvCommand.resolvedPath) {
-    const result = await probeDependenciesWithUv({
-      ...args,
-      uvCommand,
-    });
+    const result = stripProbeStdout(
+      await probeDependenciesWithUv({
+        ...args,
+        uvCommand,
+      }),
+    );
     return {
       ...result,
       readiness: result.ok
@@ -289,10 +333,12 @@ export async function defaultAcpRuntimeDependencyProbe(args: {
   }
   const pythonCommand = getPrimaryPythonCommand();
   if (pythonCommand?.available && pythonCommand.resolvedPath) {
-    const result = await probeDependenciesWithSystemPython({
-      ...args,
-      pythonCommand,
-    });
+    const result = stripProbeStdout(
+      await probeDependenciesWithSystemPython({
+        ...args,
+        pythonCommand,
+      }),
+    );
     return {
       ...result,
       readiness: result.ok
@@ -318,6 +364,98 @@ export async function defaultAcpRuntimeDependencyProbe(args: {
   };
 }
 
+function readSkillPythonExecutable(stdoutRaw: unknown) {
+  const stdout = String(stdoutRaw || "");
+  const lines = stdout.split(/\r?\n/).filter(Boolean);
+  for (let index = lines.length - 1; index >= 0; index--) {
+    try {
+      const parsed = JSON.parse(lines[index]) as { executable?: unknown };
+      const executable = normalizeString(parsed.executable);
+      if (executable) {
+        return executable;
+      }
+    } catch {
+      // uv may emit non-JSON progress before the final runtime record.
+    }
+  }
+  return "";
+}
+
+export async function prepareSkillPythonRuntime(args: {
+  runnerJson: unknown;
+  cwd: string;
+  signal?: CancellationSignal;
+}): Promise<string | undefined> {
+  const declaration = resolveSkillPythonRuntimeDeclaration(args.runnerJson);
+  if (!declaration) {
+    return undefined;
+  }
+  const version = parsePythonVersionPrefix(declaration.version);
+  const dependencies = [
+    ...new Set(declaration.dependencies.map(normalizeString).filter(Boolean)),
+  ].sort();
+  const uvCommand = getCachedRuntimeCommand("uv");
+  const script = buildPythonDependencyProbeScript({
+    dependencies,
+    version,
+    interpreter:
+      uvCommand?.available && uvCommand.resolvedPath ? "uv" : "system",
+  });
+  const pythonCommand = getPrimaryPythonCommand();
+  const timeoutMs = ACP_DEPENDENCY_PREPARATION_TIMEOUT_MS;
+  let result: ProbeResult;
+  try {
+    if (uvCommand?.available && uvCommand.resolvedPath) {
+      const uvArgs = ["run", "--no-project"];
+      if (version) {
+        uvArgs.push("--python", version);
+      }
+      for (const dependency of dependencies) {
+        uvArgs.push("--with", dependency);
+      }
+      uvArgs.push("--with", "packaging");
+      uvArgs.push("--", "python", "-I", "-c", script);
+      result = await runDependencyProbeCommand({
+        label: "uv",
+        commandName: "uv",
+        resolution: uvCommand,
+        commandArgs: uvArgs,
+        cwd: args.cwd,
+        env: {},
+        timeoutMs,
+        retryNonZeroExit: true,
+        signal: args.signal,
+      });
+    } else if (pythonCommand?.available && pythonCommand.resolvedPath) {
+      result = await runDependencyProbeCommand({
+        label: "Python",
+        commandName: "python",
+        resolution: pythonCommand,
+        commandArgs: ["-c", script],
+        cwd: args.cwd,
+        env: {},
+        timeoutMs,
+        signal: args.signal,
+      });
+    } else {
+      throw new SkillPythonRuntimeError();
+    }
+  } catch (error) {
+    if (error instanceof BoundedWaitError && error.kind === "canceled") {
+      throw error;
+    }
+    if (error instanceof SkillPythonRuntimeError) {
+      throw error;
+    }
+    throw new SkillPythonRuntimeError();
+  }
+  const executable = result.ok ? readSkillPythonExecutable(result.stdout) : "";
+  if (!isAbsolutePathLike(executable)) {
+    throw new SkillPythonRuntimeError();
+  }
+  return executable;
+}
+
 async function probeDependenciesWithUv(args: {
   dependencies: string[];
   cwd: string;
@@ -327,11 +465,7 @@ async function probeDependenciesWithUv(args: {
   signal?: CancellationSignal;
   background?: boolean;
   noProject?: boolean;
-}): Promise<{
-  ok: boolean;
-  summary?: string;
-  details?: Record<string, unknown>;
-}> {
+}): Promise<ProbeResult> {
   const uvArgs = ["run", "--isolated"];
   if (args.noProject) uvArgs.push("--no-project");
   for (const dependency of [
@@ -361,11 +495,26 @@ async function probeDependenciesWithUv(args: {
   });
 }
 
-function buildPythonDependencyProbeScript(dependencies: string[]) {
+function buildPythonDependencyProbeScript(args: {
+  dependencies: string[];
+  version?: string;
+  interpreter?: "uv" | "system";
+}) {
+  const versionParts = args.version
+    ? args.version.split(".").map((part) => Number.parseInt(part, 10))
+    : [];
   return [
     "import importlib.metadata as m",
     "import importlib.util as u",
-    `deps=${JSON.stringify(dependencies)}`,
+    "import sys",
+    `deps=${JSON.stringify(args.dependencies)}`,
+    ...(versionParts.length > 0
+      ? [
+          `version_parts=(${versionParts.join(",")},)`,
+          "if tuple(sys.version_info[:len(version_parts)]) != version_parts:",
+          "    raise SystemExit('python version mismatch')",
+        ]
+      : []),
     "missing=[]",
     "try:",
     "    from packaging.requirements import Requirement",
@@ -401,6 +550,25 @@ function buildPythonDependencyProbeScript(dependencies: string[]) {
     "        missing.append(dep)",
     "if missing:",
     "    raise SystemExit('missing runtime dependencies: '+', '.join(missing))",
+    // uv may launch a temporary overlay. Use the venv holding the resolved packages.
+    ...(args.interpreter === "uv"
+      ? [
+          "from pathlib import Path",
+          "import packaging",
+          "for root in Path(packaging.__file__).parents:",
+          "    if (root / 'pyvenv.cfg').is_file():",
+          "        executable = root / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python')",
+          "        if not executable.is_file(): raise SystemExit('missing cached interpreter')",
+          "        break",
+          "else: executable = sys.executable",
+        ]
+      : []),
+    ...(args.interpreter
+      ? [
+          "import json",
+          `print(json.dumps({"executable": ${args.interpreter === "uv" ? "str(executable)" : "sys.executable"}}))`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -422,7 +590,7 @@ async function probeDependenciesWithSystemPython(args: {
   }
   const pythonArgs = [
     "-c",
-    buildPythonDependencyProbeScript(args.dependencies),
+    buildPythonDependencyProbeScript({ dependencies: args.dependencies }),
   ];
   return runDependencyProbeCommand({
     label: "Python",

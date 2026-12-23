@@ -158,6 +158,8 @@ function piSkillRunScalarsFor(
   if (!admission) return undefined;
   const counts = { user: 0, assistant: 0, tool: 0, thought: 0 };
   let status = "queued";
+  let applyState: PiSkillRunRegistryScalars["applyState"];
+  let applyError: string | undefined;
   let archived = false;
   const boundedStatus = (value: unknown) => {
     if (typeof value !== "string") return null;
@@ -171,6 +173,17 @@ function piSkillRunScalarsFor(
     } else if (entry.kind === "skill_run_outcome") {
       const result = payload.result as { status?: unknown } | undefined;
       status = boundedStatus(result?.status) ?? status;
+    } else if (entry.kind === "skill_run_apply_receipt") {
+      const value = payload.status;
+      if (
+        value === "claimed" ||
+        value === "succeeded" ||
+        value === "failed" ||
+        value === "skipped"
+      ) {
+        applyState = value;
+        applyError = boundedStatus(payload.code) ?? undefined;
+      }
     } else if (entry.kind === "skill_run_archive") {
       archived = true;
     } else if (entry.kind === "message") {
@@ -186,6 +199,8 @@ function piSkillRunScalarsFor(
     taskName: String(admission.taskName ?? ""),
     skillId: String(admission.skillId ?? ""),
     status,
+    applyState,
+    applyError,
     archived,
     counts,
   };

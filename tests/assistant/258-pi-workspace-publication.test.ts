@@ -953,6 +953,19 @@ describe("Pi Skill Run workspace publication", function () {
     const result = await coordinator.execute(request());
     await coordinator.select(result.requestId);
     const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    const model = await coordinator.readModel(result.requestId);
+    (
+      coordinator as unknown as {
+        readModel: (requestId: string) => Promise<unknown>;
+      }
+    ).readModel = async () => ({
+      ...model,
+      status: "suspended",
+      failure: undefined,
+      httpFailure: undefined,
+      outcome: undefined,
+      applyReceipt: undefined,
+    });
 
     const read = async () => {
       const regions = await adapter.readOwnerRegions({
@@ -1083,6 +1096,116 @@ describe("Pi Skill Run workspace publication", function () {
       ),
       ["transcript"],
     );
+    assert.notIncludeMembers(
+      mapWorkspaceChangeKindsToPublicationKinds(
+        PI_SKILL_RUN_CHANGE_PUBLICATION_MAPPING,
+        ["navigation", "control", "presentation", "details"],
+      ),
+      ["transcript", "message-counts", "permission"],
+    );
+  });
+
+  it("projects historical run completion and write-back states", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const result = await coordinator.execute(request());
+    const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    const model = await coordinator.readModel(result.requestId);
+    const base = (await coordinator.list())[0];
+    const mutable = coordinator as unknown as {
+      list: () => Promise<unknown[]>;
+      readModel: (requestId: string) => Promise<unknown>;
+    };
+    const cases = [
+      ["succeeded", "failed"],
+      ["succeeded", "pending"],
+      ["succeeded", "claimed"],
+      ["succeeded", "succeeded"],
+      ["succeeded", "skipped"],
+      ["failed", null],
+    ] as const;
+    for (const [status, applyState] of cases) {
+      const receipt = applyState === "pending" ? undefined : applyState;
+      const pending = applyState === "pending" || applyState === "claimed";
+      const failed = status === "failed" || applyState === "failed";
+      const expectedStatus = failed ? "failed" : pending ? "applying" : status;
+      const hint = failed ? "error" : pending ? "notice" : "completed";
+      const error =
+        status === "failed"
+          ? "provider_execution_failed"
+          : applyState === "failed"
+            ? "workflow_apply_failed"
+            : null;
+      const applyError = applyState === "failed" ? error : undefined;
+      mutable.list = async () => [{ ...base, status, applyState, applyError }];
+      mutable.readModel = async () => ({
+        ...model,
+        status,
+        failure: undefined,
+        httpFailure: status === "failed" ? "HTTP 500" : undefined,
+        outcome:
+          status === "failed"
+            ? {
+                status,
+                requestId: result.requestId,
+                fetchType: "result",
+                error,
+              }
+            : undefined,
+        applyReceipt: receipt
+          ? { status: receipt, code: applyError }
+          : undefined,
+      });
+      const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+      const reopened = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+      const entry = (await adapter.readOwnerNavigation()).entries[0];
+      const regions = await reopened.readOwnerRegions({
+        owner,
+        kinds: ["owner-control", "owner-presentation", "owner-details"],
+      });
+      const control = regions["owner-control"]!;
+      assert.deepEqual(
+        [
+          entry.status,
+          entry.applyState,
+          control.status,
+          control.hint.kind,
+          control.execution,
+        ],
+        [
+          expectedStatus,
+          pending ? "running" : applyState,
+          expectedStatus,
+          hint,
+          { canCancel: false, canInterrupt: false },
+        ],
+      );
+      if (error) {
+        assert.include(control.hint.message, error);
+        assert.deepEqual(regions["owner-presentation"]?.notice, {
+          tone: "danger",
+          text: control.hint.message,
+        });
+      }
+      const details = new Map(
+        regions["owner-details"]!.sections.flatMap(
+          (section) => section.items,
+        ).map((item) => [item.fieldId, item.value]),
+      );
+      assert.equal(details.get("status"), status);
+      if (status === "failed") {
+        assert.equal(details.get("run-error"), error + " · HTTP 500");
+      }
+      if (receipt) assert.equal(details.get("apply-result"), receipt);
+    }
+    await coordinator.dispose();
   });
 
   it("maps select and terminal callbacks into owner-first publications", async function () {

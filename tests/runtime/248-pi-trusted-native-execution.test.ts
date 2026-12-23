@@ -443,10 +443,15 @@ describe("Pi Trusted Native execution", function () {
           },
         }),
       };
+      const python = {
+        executable: join(root, "env", "python"),
+        skillRoot: join(root, "my skill"),
+      };
       const native = await createPiTrustedNativeExecution({
         workspaceRoot: root,
         ownerRoot: join(root, ".owner"),
         mode: "trusted",
+        python,
       });
       const shell = native.definitions.find((item) => item.name === shellName)!;
       const execution = await shell.execute(
@@ -455,6 +460,10 @@ describe("Pi Trusted Native execution", function () {
       );
       assert.equal(execution.status, "completed");
       assert.equal(launch?.environmentAppend, false);
+      assert.include(launch?.environment as object, {
+        ZOTERO_SKILL_PYTHON: python.executable,
+        ZOTERO_SKILL_ROOT: python.skillRoot,
+      });
       assert.deepEqual(
         (launch?.arguments as string[]).slice(0, 2),
         process.platform === "win32"

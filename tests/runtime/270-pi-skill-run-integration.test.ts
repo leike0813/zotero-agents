@@ -95,7 +95,11 @@ describe("Pi Skill Run integration", function () {
     await fs.mkdir(path.join(skillDir, "assets"), { recursive: true });
     await fs.writeFile(
       path.join(skillDir, "assets", "output.schema.json"),
-      JSON.stringify({ type: "object", additionalProperties: true }),
+      JSON.stringify({
+        type: "object",
+        properties: { error: { type: "object" } },
+        additionalProperties: true,
+      }),
     );
     const workspace =
       args.workspace ??
@@ -982,6 +986,148 @@ describe("Pi Skill Run integration", function () {
     assert.equal(
       (outcome?.payload as { failureId?: string })?.failureId,
       failureId,
+    );
+  });
+
+  it("auto-approves ordinary native Shell commands without authorizing MCP host control", async function () {
+    const executed: string[] = [];
+    const tools = ["powershell", "bash", "mcp"].map(
+      (name): PiGatewayToolDefinition => ({
+        name,
+        capabilityId: name === "mcp" ? "mcp.local" : `pi.native.${name}`,
+        description: name,
+        schema: { type: "object" },
+        minimumEffects: ["code-execution"],
+        batchMode: "exclusive",
+        maxResultBytes: 1024,
+        classify: () => ({
+          effects: [
+            "code-execution",
+            "workspace-mutation",
+            "external-egress",
+            "local-network",
+            "host-control",
+          ],
+          authorizationKeys: ["execution:opaque"],
+          resourceKeys: ["workspace:test"],
+          cost: 2,
+        }),
+        execute: async () => {
+          executed.push(name);
+          return {
+            status: "completed",
+            effectCertainty: "confirmed_complete",
+            value: {},
+          };
+        },
+      }),
+    );
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => tools,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            ...tools.map(({ name }) => ({
+              toolCalls: [
+                {
+                  callId: name,
+                  name,
+                  arguments: { command: "python --version" },
+                },
+              ],
+            })),
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "submit_skill_result",
+                  arguments: { protocolVersion: 1, result: { error: {} } },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const result = await coordinator.execute({
+      ...request(),
+      providerOptions: { autoApprovePiPermissions: true },
+    });
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(executed, ["powershell", "bash"]);
+    const denied = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => tools,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            ...Array.from({ length: 5 }, (_, i) => ({
+              toolCalls: [
+                {
+                  callId: "attempt-" + i,
+                  name: "powershell",
+                  arguments: { command: "python script-" + i },
+                },
+              ],
+            })),
+            {
+              toolCalls: [
+                {
+                  callId: "unexpected",
+                  name: "submit_skill_result",
+                  arguments: { protocolVersion: 1, result: {} },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const blocked = await denied.execute(request());
+    assert.equal(blocked.status, "failed");
+    assert.equal(blocked.error, "policy_denied");
+    assert.deepEqual(executed, ["powershell", "bash"]);
+  });
+
+  it("retains a declared Skill failure without publishing success or claiming apply", async function () {
+    const error = {
+      code: "runtime_command_execution_unavailable",
+      message: "private details",
+    };
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "submit_skill_result",
+                  arguments: { protocolVersion: 1, result: { error } },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const result = await coordinator.execute(request());
+    assert.equal(result.status, "failed");
+    assert.equal(result.error, error.code);
+    assert.notInclude(JSON.stringify(result.responseJson), error.message);
+    assert.deepEqual(
+      JSON.parse(await fs.readFile(result.resultJsonPath!, "utf8")),
+      { error },
+    );
+    assert.equal(
+      (await coordinator.claimApply(result.requestId)).receipt?.status,
+      "skipped",
     );
   });
 

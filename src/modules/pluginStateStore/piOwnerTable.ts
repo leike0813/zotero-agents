@@ -21,6 +21,8 @@ export type PiOwnerRegistryRow = {
 };
 
 export type PiSkillRunRegistryScalars = {
+  applyState?: "claimed" | "succeeded" | "failed" | "skipped";
+  applyError?: string;
   taskName: string;
   skillId: string;
   status: string;
@@ -66,6 +68,8 @@ const SKILL_RUN_SCALAR_COLUMNS: [string, string][] = [
   ["task_name", "TEXT"],
   ["skill_id", "TEXT"],
   ["status", "TEXT"],
+  ["apply_state", "TEXT"],
+  ["apply_error", "TEXT"],
   ["archived", "INTEGER NOT NULL DEFAULT 0"],
   ["count_user", "INTEGER NOT NULL DEFAULT 0"],
   ["count_assistant", "INTEGER NOT NULL DEFAULT 0"],
@@ -104,7 +108,7 @@ export function ensurePiOwnerRegistrySchema(db: SqlAdapter) {
 }
 
 const REGISTRY_SELECT_COLUMNS =
-  "owner_kind, owner_id, entry_count, last_sequence, updated_at, task_name, skill_id, status, archived, count_user, count_assistant, count_tool, count_thought, reservation_json";
+  "owner_kind, owner_id, entry_count, last_sequence, updated_at, task_name, skill_id, status, apply_state, apply_error, archived, count_user, count_assistant, count_tool, count_thought, reservation_json";
 
 function parseReservationColumn(
   value: unknown,
@@ -134,6 +138,10 @@ function toRegistryRow(row: Record<string, unknown>): PiOwnerRegistryRow {
             taskName: String(row.task_name ?? ""),
             skillId: String(row.skill_id ?? ""),
             status: String(row.status ?? "queued"),
+            applyState: (row.apply_state ??
+              undefined) as PiSkillRunRegistryScalars["applyState"],
+            applyError:
+              typeof row.apply_error === "string" ? row.apply_error : undefined,
             archived: Number(row.archived ?? 0) === 1,
             counts: {
               user: Number(row.count_user ?? 0),
@@ -155,10 +163,10 @@ export function createPiOwnerRegistryTable(getAdapter: () => SqlAdapter) {
       getAdapter().run(
         `INSERT INTO pi_owner_registry
         (owner_kind, owner_id, entry_count, last_sequence, updated_at,
-          task_name, skill_id, status, archived,
+          task_name, skill_id, status, apply_state, apply_error, archived,
           count_user, count_assistant, count_tool, count_thought, reservation_json)
         VALUES (@kind, @id, @count, @seq, @updated,
-          @taskName, @skillId, @status, @archived,
+          @taskName, @skillId, @status, @applyState, @applyError, @archived,
           @countUser, @countAssistant, @countTool, @countThought, @reservation)
         ON CONFLICT(owner_kind, owner_id) DO UPDATE SET
           entry_count=excluded.entry_count,
@@ -167,6 +175,8 @@ export function createPiOwnerRegistryTable(getAdapter: () => SqlAdapter) {
           task_name=excluded.task_name,
           skill_id=excluded.skill_id,
           status=excluded.status,
+          apply_state=excluded.apply_state,
+          apply_error=excluded.apply_error,
           archived=excluded.archived,
           count_user=excluded.count_user,
           count_assistant=excluded.count_assistant,
@@ -182,6 +192,8 @@ export function createPiOwnerRegistryTable(getAdapter: () => SqlAdapter) {
           taskName: scalars?.taskName ?? null,
           skillId: scalars?.skillId ?? null,
           status: scalars?.status ?? null,
+          applyState: scalars?.applyState ?? null,
+          applyError: scalars?.applyError ?? null,
           archived: scalars?.archived ? 1 : 0,
           countUser: scalars?.counts.user ?? 0,
           countAssistant: scalars?.counts.assistant ?? 0,
