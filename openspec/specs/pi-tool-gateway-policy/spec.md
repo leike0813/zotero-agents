@@ -30,12 +30,12 @@ The Gateway SHALL deny forbidden effects or requests outside the system admissib
 - **THEN** the Gateway SHALL approve subsequent eligible tool requests for that conversation only
 - **AND** new conversations SHALL default to manual approval
 
-#### Scenario: Skill Run approval is fixed at admission
+#### Scenario: Skill Run approval follows the run's persisted setting
 
 - **WHEN** a user selects Built-in Pi in workflow settings or the submission dialog
 - **THEN** the UI SHALL offer the default-off high-risk boolean `autoApprovePiPermissions` with workflow retention
-- **AND** Auto and Interactive runs SHALL use the submitted value through recovery, independent of later settings changes
-- **AND** auto-approval SHALL NOT confer a task acquisition grant, relax system policy or skip tool validation
+- **AND** Auto and Interactive runs SHALL initialize from the submitted value, preserve per-run toggles made in the Skill Runs UI while non-terminal through recovery, and remain independent of later workflow settings changes
+- **AND** auto-approval SHALL apply only to subsequent eligible tool requests and SHALL NOT confer a task acquisition grant, relax system policy or skip tool validation
 
 #### Scenario: Scope requires incremental approval
 

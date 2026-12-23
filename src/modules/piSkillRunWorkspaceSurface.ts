@@ -285,8 +285,8 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
                 methodId: null,
               },
               permissionPolicy: {
-                autoApprove: false,
-                canSetAutoApprove: false,
+                autoApprove: model.autoApprovePiPermissions === true,
+                canSetAutoApprove: !terminal,
               },
               badges: null,
             }),
@@ -380,23 +380,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
             metadata: [
               { fieldId: "runtime" as const, value: runtimeLabel },
               { fieldId: "workspace" as const, value: model.workspaceLabel },
-              { fieldId: "workflow" as const, value: model.workflowLabel },
-              {
-                fieldId: "usage" as const,
-                value: usageLabel(usageSummary.owner) || "?",
-              },
-              { fieldId: "skill" as const, value: model.skillId },
-              { fieldId: "status" as const, value: model.status },
-              ...(model.model
-                ? [
-                    { fieldId: "model" as const, value: model.model.modelId },
-                    {
-                      fieldId: "reasoning" as const,
-                      value: model.model.reasoning,
-                    },
-                  ]
-                : []),
-            ],
+            ].filter((entry) => entry.value),
             usage:
               used === null
                 ? null

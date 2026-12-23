@@ -277,6 +277,40 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     assert.lengthOf(after.composer!.runtimeOptions!.model.options, 1);
   });
 
+  it("toggles ACP Skill Run auto-approve through handleChildAction and publishes updated policy", async function () {
+    const before = await readAcpSkillRunWorkspaceRegions({
+      requestId: "request-1",
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(before["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+    const host = {
+      win: {} as _ZoteroTypes.MainWindow,
+      activeTarget: "library" as const,
+      activeTab: "acp-skills" as const,
+      readyTabGenerations: new Map(),
+      tabStates: new Map(),
+      publicationRuntime: null,
+    } as never;
+    await handleChildAction(host, "library", {
+      source: "acp-skills",
+      owner: skillsOwner,
+      action: "set-auto-approve-permissions",
+      actionId: "toggle-auto-approve",
+      payload: { enabled: true },
+    });
+    const after = await readAcpSkillRunWorkspaceRegions({
+      requestId: "request-1",
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(after["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+  });
+
   beforeEach(async function () {
     // Reset sequence mirrors tests/skillrunner/107 beforeEach; the acp-chat side is
     // cleaned by installAcpSessionManagerTestHooks like the 96-* suites.

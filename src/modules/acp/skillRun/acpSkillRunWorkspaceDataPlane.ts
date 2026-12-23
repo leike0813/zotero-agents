@@ -597,6 +597,8 @@ export function getAcpSkillRunWorkspaceReadModel(
     acpModelProvider: run.acpModelProvider,
     acpRawModelId: run.acpRawModelId,
     acpReasoningEffort: run.acpReasoningEffort,
+    autoApproveAcpPermissions:
+      run.providerOptions?.autoApproveAcpPermissions === true,
     activePrompt: run.activePrompt === true,
     pendingPermission: run.pendingPermission
       ? {

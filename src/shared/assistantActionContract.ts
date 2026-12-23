@@ -278,6 +278,7 @@ export type AcpSharedAction =
   | "load-transcript-page"
   | "resolve-permission"
   | "resolve-elicitation"
+  | "set-auto-approve-permissions"
   | "set-mode"
   | "set-model"
   | "set-model-favorite"
@@ -296,7 +297,6 @@ export type AcpChatOnlyAction =
   | "disconnect"
   | "cancel"
   | "authenticate"
-  | "set-auto-approve-permissions"
   | "send-prompt";
 
 /** Registry actions limited to acp-skills sources. */

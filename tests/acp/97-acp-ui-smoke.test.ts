@@ -220,7 +220,7 @@ function canonicalState(source: "acp-chat" | "acp-skills") {
         },
         permissionPolicy: {
           autoApprove: false,
-          canSetAutoApprove: source === "acp-chat",
+          canSetAutoApprove: true,
         },
       },
       messageCounts: null,
@@ -1225,6 +1225,7 @@ describe("Assistant Workspace ACP UI v1", function () {
               ["connect-run", false],
               ["disconnect-run", false],
               ["cancel-run", false],
+              ["set-auto-approve-permissions", false],
             ],
       );
       assert.deepEqual(
@@ -2796,6 +2797,7 @@ describe("Assistant Workspace ACP UI v1", function () {
       [
         ["connect-run", true],
         ["disconnect-run", false],
+        ["set-auto-approve-permissions", true],
         ["cancel-run", true],
       ],
     );
