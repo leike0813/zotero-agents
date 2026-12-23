@@ -318,6 +318,39 @@ describe("dashboard WorkflowSettingsDialogRegion (src/dashboard)", function () {
     );
   });
 
+  it("clears unacknowledged Pi effort when choosing another model", async function () {
+    const snapshot = makeSnapshot() as any;
+    snapshot.form.workflowSchemaEntries = [];
+    snapshot.form.providerOptions = {};
+    snapshot.form.providerSchemaEntries = [
+      "piConfigurationId",
+      "piReasoning",
+    ].map((key) => ({
+      key,
+      type: "string",
+      allowUnset: true,
+      options: [
+        { value: "", label: "Default" },
+        { value: key === "piReasoning" ? "high" : "card", label: "Override" },
+      ],
+    }));
+    const actions: CapturedAction[] = [];
+    const container = renderDialog(snapshot, actions);
+    for (const key of ["piReasoning", "piConfigurationId"]) {
+      const row = fieldRow(container, key);
+      row.querySelector<HTMLElement>(".custom-select-trigger")!.click();
+      await flushPreactUpdates();
+      row.querySelectorAll<HTMLElement>(".custom-select-option")[1].click();
+      await flushPreactUpdates();
+    }
+    footerButton(container, "Confirm").click();
+    const confirmed = actions.findLast((entry) => entry.action === "confirm")!;
+    assert.deepEqual(
+      (confirmed.payload.executionOptions as any).providerOptions,
+      { piConfigurationId: "card" },
+    );
+  });
+
   it("accepts host removal of stale reasoning even when the catalog shape is unchanged", async function () {
     const snapshot = makeSnapshot() as any;
     snapshot.form.workflowSchemaEntries = [];
@@ -1105,4 +1138,5 @@ describe("dashboard WorkflowSettingsDialogRegion (src/dashboard)", function () {
     );
     assert.equal(confirmProviderOptions().model, "gpt-5-mini");
   });
+
 });

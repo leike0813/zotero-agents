@@ -551,6 +551,10 @@ workflow-settings-provider-option-acp-auto-approve-permissions-title = ACP 権�
 workflow-settings-provider-option-acp-auto-approve-permissions-description = この ACP Skill run の ACP バックエンドツール権限リクエストを自動承認します。
 workflow-settings-provider-option-pi-auto-approve-permissions-title = Pi 権限リクエストを自動承認
 workflow-settings-provider-option-pi-auto-approve-permissions-description = この Pi Skill run の Pi バックエンドツール権限リクエストを自動承認します。
+workflow-settings-pi-model = モデル
+workflow-settings-pi-reasoning = 推論エフォート
+workflow-settings-pi-default = 既定に従う
+workflow-settings-pi-invalid = 選択したモデルまたは推論エフォートは利用できません。もう一度選択してください。
 workflow-settings-run-option-auto-approve-zotero-writes-title = Zotero 書き込みを自動承認
 workflow-settings-run-option-auto-approve-zotero-writes-description = 現在のワークフロー実行内の Zotero 書き込み操作にのみ適用されます。Host Bridge 書き込み承認がグローバルに無効化されていない限り、ワークフロー送信自体には引き続き承認が必要で、このオプションはデフォルトパラメータとして保存されません。
 

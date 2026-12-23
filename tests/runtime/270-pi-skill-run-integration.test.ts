@@ -133,6 +133,7 @@ describe("Pi Skill Run integration", function () {
     it(`runs a Pi sequence with shared files and ${outerApply ? "outer apply after interaction" : "one apply per step"}`, async function () {
       this.timeout(20000);
       const workspaces: string[] = [];
+      const selections: unknown[] = [];
       let ask = outerApply;
       const coordinator = createPiSkillRunCoordinator({
         root,
@@ -141,7 +142,10 @@ describe("Pi Skill Run integration", function () {
           workspaces.push(prepared.workspace.workspaceDir);
           return prepared;
         },
-        resolveModel: async () => model,
+        resolveModel: async (selection) => {
+          selections.push(selection);
+          return model;
+        },
         definitions: async () => [],
         execution: () =>
           createPiTextProviderSource({
@@ -199,6 +203,10 @@ describe("Pi Skill Run integration", function () {
               requestKind: kind,
               providerId: "builtin-pi",
               backend: request().backend,
+              providerOptions: {
+                piConfigurationId: "test",
+                piReasoning: "off",
+              },
             },
           } as any,
         },
@@ -231,6 +239,12 @@ describe("Pi Skill Run integration", function () {
         },
       );
       await run.idlePromise;
+      assert.isAtLeast(selections.length, 2);
+      for (const selection of selections)
+        assert.include(selection as object, {
+          configurationId: "test",
+          reasoning: "off",
+        });
       if (outerApply) {
         assert.lengthOf(workspaces, 2);
         const summary = await runWorkflowApplySeam(
@@ -516,7 +530,13 @@ describe("Pi Skill Run integration", function () {
     const first = createPiSkillRunCoordinator({
       root,
       prepare,
-      resolveModel: async () => model,
+      resolveModel: async (selection) => {
+        assert.deepEqual(selection, {
+          configurationId: "test",
+          reasoning: "high",
+        });
+        return { ...model, reasoning: "high" };
+      },
       definitions: async () => [taskDefinition, writeDefinition],
       execution: () =>
         createPiTextProviderSource({
@@ -535,7 +555,11 @@ describe("Pi Skill Run integration", function () {
         }),
     });
     const args = request();
-    args.providerOptions = { autoApprovePiPermissions: true };
+    args.providerOptions = {
+      autoApprovePiPermissions: true,
+      piConfigurationId: "test",
+      piReasoning: "high",
+    };
     (args.request as { runtime_options?: unknown }).runtime_options = {
       execution_mode: "interactive",
     };

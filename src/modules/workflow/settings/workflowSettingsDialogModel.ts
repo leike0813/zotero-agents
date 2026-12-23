@@ -22,6 +22,7 @@ export function isWorkflowSettingsStructuralRefreshChange(args: {
     (args.changedKey === "engine" ||
       args.changedKey === "provider_id" ||
       args.changedKey === "model" ||
+      args.changedKey === "piConfigurationId" ||
       args.changedKey === "acpModelProvider" ||
       args.changedKey === "acpModelId" ||
       args.changedKey === "acpModeId" ||

@@ -17,6 +17,7 @@ import {
   CustomSelectIsland,
   WorkflowSettingsSection,
   cloneWorkflowSettingsRecord,
+  workflowProfileSelectOptions,
   type WorkflowFieldCommitterRegistrar,
   type WorkflowFieldRowPresentation,
   type WorkflowFieldTexts,
@@ -776,6 +777,12 @@ export const WorkflowSettingsDialogRegion = memo(
     }) => {
       const changedKey =
         typeof meta.changedKey === "string" ? meta.changedKey : "";
+      // Confirm can precede the host echo of the new model's options.
+      if (
+        meta.changedSection === "providerOptions" &&
+        changedKey === "piConfigurationId"
+      )
+        delete draft.providerOptions.piReasoning;
       const modelKey =
         meta.changedSection === "providerOptions"
           ? WORKFLOW_MODEL_PROVIDER_MODEL_KEYS[changedKey]
@@ -845,10 +852,7 @@ export const WorkflowSettingsDialogRegion = memo(
       noSelectableOptionsText: "",
     };
 
-    const profileOptions = form.profiles.map((profile) => ({
-      value: profile.id,
-      label: profile.label,
-    }));
+    const profileOptions = workflowProfileSelectOptions(form.profiles);
     const fixedProfile = form.profiles.find(
       (profile) =>
         toText(profile.id).trim() === toText(form.selectedProfile).trim(),

@@ -551,6 +551,10 @@ workflow-settings-provider-option-acp-auto-approve-permissions-title = Авто�
 workflow-settings-provider-option-acp-auto-approve-permissions-description = Автоматически одобрять запросы разрешений инструментов бэкенда ACP для этого запуска навыка ACP.
 workflow-settings-provider-option-pi-auto-approve-permissions-title = Автоматически одобрять запросы разрешений Pi
 workflow-settings-provider-option-pi-auto-approve-permissions-description = Автоматически одобрять запросы разрешений инструментов бэкенда Pi для этого запуска навыка Pi.
+workflow-settings-pi-model = Модель
+workflow-settings-pi-reasoning = Усилия рассуждения
+workflow-settings-pi-default = Следовать значению по умолчанию
+workflow-settings-pi-invalid = Выбранная модель или усилия рассуждения недоступны. Выберите заново.
 workflow-settings-run-option-auto-approve-zotero-writes-title = Автоматически одобрять операции записи Zotero
 workflow-settings-run-option-auto-approve-zotero-writes-description = Применяется только к действиям записи Zotero в текущем запуске воркфлоу. Отправка воркфлоу всё равно требует одобрения, если подтверждение записи Host Bridge не отключено глобально, и этот параметр не сохраняется как параметр по умолчанию.
 

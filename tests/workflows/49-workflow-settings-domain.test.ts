@@ -35,7 +35,7 @@ describe("workflow settings domain", function () {
       },
       {
         schema: new BuiltinPiProvider().getRuntimeOptionSchema(),
-        backendKeys: [],
+        backendKeys: ["piConfigurationId", "piReasoning"],
         workflowKeys: ["autoApprovePiPermissions"],
       },
       {
@@ -63,6 +63,8 @@ describe("workflow settings domain", function () {
   it("exposes default-off Pi permission auto-approval as a workflow option", function () {
     const provider = new BuiltinPiProvider();
     const schema = provider.getRuntimeOptionSchema();
+    const selection = { piConfigurationId: "card", piReasoning: "high" };
+    assert.deepEqual(provider.normalizeRuntimeOptions(selection), selection);
     assert.equal(schema.autoApprovePiPermissions?.type, "boolean");
     assert.equal(schema.autoApprovePiPermissions?.retention, "workflow");
     assert.isFalse(schema.autoApprovePiPermissions?.default as boolean);

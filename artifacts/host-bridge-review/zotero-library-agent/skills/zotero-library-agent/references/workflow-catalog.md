@@ -207,7 +207,7 @@
 为一个文献来源产生并应用详细的、有证据依据的深度阅读分析。
 
 - 包：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/literature-deep-reading/workflow.json`；核心：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -227,7 +227,7 @@
 分析一篇文献来源，并将其 digest、结构化引用、citation analysis、literature score 与可选规范化 tags 应用到 Zotero。
 
 - Package：`literature-workbench-package`；manifest：`workflows_builtin/literature-workbench-package/literature-analysis/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -404,7 +404,7 @@
 在创建新 synthesis topic 之前，物化活动的 Planned Topic，或将自然语言 seed 解析到现有 Planned Topic。
 
 - Package：`synthesis-layer`；manifest：`workflows_builtin/synthesis-layer/create-topic-synthesis/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。
@@ -426,7 +426,7 @@
 从其当前 resolver 范围、证据与变更状态更新现有 topic synthesis。
 
 - Package：`synthesis-layer`；manifest：`workflows_builtin/synthesis-layer/update-topic-synthesis/workflow.json`；core：`true`。
-- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`。
+- Provider 要求：`{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`。
 - 执行模式：`["auto"]`。
 - 支持的调用模式：`["interactive","non-interactive"]`。
 - 外部资源要求：`[]`。

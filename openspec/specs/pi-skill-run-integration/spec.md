@@ -15,6 +15,16 @@ Only validated `skillrunner.job.v1` Workflow requests SHALL create Pi Skill Runs
 - **WHEN** model configuration is unavailable after builtin-pi admission
 - **THEN** the same request owner contains a structured failure and no model/tool dispatch
 
+### Requirement: Workflow submission can override the Pi model
+
+The submission dialog SHALL list the eligible built-in Agent first under its localized name, separated from remaining backends. Display order SHALL preserve backend selection and fallback policy. The dialog SHALL offer enabled model configurations and only the selected model's supported reasoning levels. A model change clears the previous reasoning override. Following defaults SHALL use the Skill Run default then the global default. Saving workflow settings SHALL exclude both overrides.
+
+#### Scenario: An explicit selection applies to one submission
+
+- **WHEN** a user submits a single Skill Run or a sequence with a model and reasoning override
+- **THEN** each new Pi owner uses that selection on its first turn and retains the actual selection for continuation
+- **AND** an unavailable explicit choice fails without dispatch to another model
+
 ### Requirement: Pi sequence steps retain Workflow ownership
 
 Each Pi sequence step SHALL have an independent request owner under the same Workflow reservation. Reusing the workspace SHALL retain separate result namespaces. The Host SHALL verify file handoffs against the producing workspace and claim each declared apply effect before writing.

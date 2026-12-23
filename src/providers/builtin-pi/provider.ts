@@ -88,6 +88,16 @@ export class BuiltinPiProvider implements Provider {
 
   getRuntimeOptionSchema() {
     return {
+      piConfigurationId: {
+        type: "string" as const,
+        retention: "backend" as const,
+        title: "Model",
+      },
+      piReasoning: {
+        type: "string" as const,
+        retention: "backend" as const,
+        title: "Reasoning effort",
+      },
       autoApprovePiPermissions: {
         type: "boolean" as const,
         retention: "workflow" as const,
@@ -104,9 +114,17 @@ export class BuiltinPiProvider implements Provider {
       options && typeof options === "object" && !Array.isArray(options)
         ? (options as Record<string, unknown>)
         : {};
-    return typeof source.autoApprovePiPermissions === "boolean"
-      ? { autoApprovePiPermissions: source.autoApprovePiPermissions }
-      : {};
+    const result: Record<string, unknown> = {};
+    for (const key of ["piConfigurationId", "piReasoning"]) {
+      const value = source[key];
+      if (value === undefined || value === "") continue;
+      if (typeof value !== "string" || !value.trim())
+        throw new Error("Invalid Pi model selection");
+      result[key] = value.trim();
+    }
+    if (typeof source.autoApprovePiPermissions === "boolean")
+      result.autoApprovePiPermissions = source.autoApprovePiPermissions;
+    return result;
   }
 
   supports(args: ProviderSupportsArgs) {

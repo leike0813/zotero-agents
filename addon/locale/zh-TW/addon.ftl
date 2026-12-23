@@ -551,6 +551,10 @@ workflow-settings-provider-option-acp-auto-approve-permissions-title = 自動核
 workflow-settings-provider-option-acp-auto-approve-permissions-description = 自動核准此次 ACP Skill 執行的 ACP 後端工具權限請求。
 workflow-settings-provider-option-pi-auto-approve-permissions-title = 自動核准 Pi 權限請求
 workflow-settings-provider-option-pi-auto-approve-permissions-description = 自動核准此次 Pi Skill 執行的 Pi 後端工具權限請求。
+workflow-settings-pi-model = 模型
+workflow-settings-pi-reasoning = 推理力度
+workflow-settings-pi-default = 跟隨預設
+workflow-settings-pi-invalid = 所選模型或推理力度無法使用，請重新選擇。
 workflow-settings-run-option-auto-approve-zotero-writes-title = 自動核准 Zotero 寫入
 workflow-settings-run-option-auto-approve-zotero-writes-description = 僅套用於目前工作流程執行中的 Zotero 寫入操作。除非已全域停用 Host Bridge 寫入核准，否則工作流程提交仍需核准，且此選項不會儲存為預設參數。
 

@@ -14,6 +14,7 @@ import {
 import {
   WorkflowOptionsRegion,
   isWarningProviderOptionKey,
+  workflowProfileSelectOptions,
   type DashboardWorkflowOptionsSelection,
   type DashboardWorkflowOptionsTexts,
   type WorkflowSettingsDescriptorView,
@@ -515,6 +516,15 @@ describe("dashboard WorkflowOptionsRegion (src/dashboard)", function () {
       workflowParams: Record<string, unknown>;
     };
     assert.equal(options.workflowParams.customMode, "zzz");
+  });
+
+  it("separates builtin-pi from later profiles", function () {
+    const options = workflowProfileSelectOptions([
+      { id: "builtin-pi", label: "Built-in Pi" },
+      makeDescriptor().profiles![1],
+    ]);
+    assert.isTrue(options[0].separatorAfter);
+    assert.isUndefined(options[1].separatorAfter);
   });
 
   it("emits the backend draft section on profile select change", async function () {

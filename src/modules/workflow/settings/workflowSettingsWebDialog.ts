@@ -373,6 +373,7 @@ export async function openWorkflowSettingsWebDialog(args: {
     ? args.candidateBackends
     : (await loadBackendsRegistry()).backends;
   let descriptor = await buildWorkflowSettingsUiDescriptor({
+    forSubmission: true,
     workflow: args.workflow,
     draft: args.initialDraft,
     candidateBackends,
@@ -660,6 +661,7 @@ export async function openWorkflowSettingsWebDialog(args: {
     let nextDescriptor: typeof descriptor;
     try {
       nextDescriptor = await buildWorkflowSettingsUiDescriptor({
+        forSubmission: true,
         workflow: args.workflow,
         draft: sourceDraft,
         candidateBackends,
