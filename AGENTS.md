@@ -363,7 +363,7 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # 内置 Pi Provider 执行硬约束
 
-- Pi 工具自动审批默认关闭。Conversation 按会话保存并在新请求时读取，Skill Run 从工作流提交选项 `autoApprovePiPermissions` 取得并在准入时固定。审批仅作用于已通过系统策略检查的工具请求，不能替代全文采集授权、Local Network 连接授权或无人值守重启同意。
+- Pi 工具自动审批默认关闭。Conversation 按会话保存并在新请求时读取；Skill Run 初始值从工作流提交选项 `autoApprovePiPermissions` 取得，独立于后续工作流设置变更，并可在该非终态任务的 Skill 运行界面中按单任务切换并持久化。审批仅作用于已通过系统策略检查的后续工具请求，不能替代全文采集授权、Local Network 连接授权或无人值守重启同意。
 - MiniMax 中国区 Anthropic Messages 请求必须保留工具 Schema 中的本地引用及其定义。HTTP 失败详情只允许显示状态码、白名单错误类别、数字码与格式受限的请求标识，禁止透传服务端自由文本。
 
 - Pi Skill Run 的全文采集授权来自已准入工作流的 `execution.zoteroHostAccess` 声明。每次采集和附件导入都要核对活跃任务；下载文件只可挂到同一授权下已确认的父条目。文献入库和附件导入各走既有 Gateway 写入审批。取消、删除、终态与关闭时撤销授权，重启后不得凭历史记录恢复授权。

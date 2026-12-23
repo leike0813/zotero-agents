@@ -902,9 +902,16 @@ describe("Pi Skill Run workspace publication", function () {
         entry.value,
       ]),
     );
-    assert.equal(metadata.get("workflow"), "test-workflow");
     assert.equal(metadata.get("runtime"), "Zotero Agent");
-    assert.equal(metadata.get("usage"), "?");
+    assert.sameMembers(
+      [...metadata.keys()].filter((key) => key !== "workspace"),
+      ["runtime"],
+    );
+    assert.equal(regions["owner-presentation"]!.subtitle, "deterministic");
+    assert.deepEqual(regions["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: false,
+    });
     const details = new Map(
       regions["owner-details"]!.sections.flatMap(
         (section) => section.items,
@@ -1433,5 +1440,78 @@ describe("Pi Skill Run workspace publication", function () {
       (transcripts[1].payload as { status: string }).status,
       "ready",
     );
+  });
+
+  it("toggles and persists per-run auto-approve for non-terminal Pi Skill Runs", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      prepare: async () => ({
+        prompt: "run",
+        tools: [],
+        provenance: { snapshotDigest: "sha256:snap", files: [] },
+      }),
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const result = await coordinator.execute(request());
+    const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    // Re-open the same owner in a non-terminal state via canonical status fact
+    // to verify non-terminal toggle, persistence across reload, and publication.
+    await appendPiOwnerFact(
+      { kind: "skill_run", ownerId: result.requestId },
+      { kind: "skill_run_status", payload: { status: "suspended" } },
+      root,
+    );
+    const reloaded = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const reloadedAdapter = createPiSkillRunsWorkspaceSurfaceAdapter(reloaded);
+    const initial = await reloadedAdapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(initial["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+
+    await reloaded.setAutoApprovePermissions(result.requestId, true);
+    const enabled = await reloadedAdapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(enabled["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+
+    const restarted = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const persisted = await createPiSkillRunsWorkspaceSurfaceAdapter(
+      restarted,
+    ).readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(persisted["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+
+    await coordinator.dispose();
+    await reloaded.dispose();
+    await restarted.dispose();
   });
 });

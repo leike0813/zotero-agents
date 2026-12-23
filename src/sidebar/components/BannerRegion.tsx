@@ -631,8 +631,9 @@ export const BannerRegion = memo(
       selectors.find((s) => safeText(s.id) === "backend") || null;
     const ownerSelector =
       selectors.find((s) => safeText(s.id) === "owner") || null;
-    const isDualChat = Boolean(backendSelector && ownerSelector);
-    const otherSelectors = isDualChat
+    const hasSessionPicker = Boolean(ownerSelector);
+    const hasBackendPicker = Boolean(backendSelector && ownerSelector);
+    const otherSelectors = hasSessionPicker
       ? selectors.filter((s) => {
           const id = safeText(s.id);
           return id !== "backend" && id !== "owner";
@@ -707,7 +708,7 @@ export const BannerRegion = memo(
 
     // In ACP Chat, the main status badge already represents connection state,
     // so omit the redundant acp-connection indicator from expanded Row 3.
-    const expandedIndicators = isDualChat
+    const expandedIndicators = hasBackendPicker
       ? indicators.filter((entry) => safeText(entry.id) !== "acp-connection")
       : indicators;
     const hasStatusRow = Boolean(status) || expandedIndicators.length > 0;
@@ -733,14 +734,16 @@ export const BannerRegion = memo(
           class="assistant-banner-collapsed-view"
           data-banner-view="collapsed"
         >
-          {isDualChat ? (
+          {hasSessionPicker ? (
             <>
-              <BannerBackendPicker
-                selector={backendSelector!}
-                compact={true}
-                ownerKey={ownerKey}
-                onAction={onAction}
-              />
+              {hasBackendPicker ? (
+                <BannerBackendPicker
+                  selector={backendSelector!}
+                  compact={true}
+                  ownerKey={ownerKey}
+                  onAction={onAction}
+                />
+              ) : null}
               <BannerSessionPicker
                 selector={ownerSelector!}
                 compact={true}
@@ -848,17 +851,24 @@ export const BannerRegion = memo(
           <div
             class={
               "assistant-banner-expanded-context" +
-              (isDualChat ? " is-chat" : "")
+              (hasSessionPicker ? " is-chat" : "")
             }
           >
-            {isDualChat ? (
-              <div class="assistant-banner-expanded-selectors">
-                <BannerBackendPicker
-                  selector={backendSelector!}
-                  compact={false}
-                  ownerKey={ownerKey}
-                  onAction={onAction}
-                />
+            {hasSessionPicker ? (
+              <div
+                class={
+                  "assistant-banner-expanded-selectors" +
+                  (hasBackendPicker ? "" : " is-single")
+                }
+              >
+                {hasBackendPicker ? (
+                  <BannerBackendPicker
+                    selector={backendSelector!}
+                    compact={false}
+                    ownerKey={ownerKey}
+                    onAction={onAction}
+                  />
+                ) : null}
                 <BannerSessionPicker
                   selector={ownerSelector!}
                   compact={false}

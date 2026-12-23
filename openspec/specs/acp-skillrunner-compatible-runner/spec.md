@@ -642,11 +642,12 @@ ACP Skills SHALL preserve its documented runtime divergences from Skill Runner.
 
 ### Requirement: ACP Skill runs SHALL optionally auto-approve ACP tool permissions
 
-ACP Skill runs SHALL automatically resolve ACP backend tool-call permission
-requests only when the run's frozen ACP provider options enable permission
-auto-approval. Auto-approved ACP tool-call permission requests SHALL preserve
-the normal permission audit trail without publishing a pending user-action
-state.
+ACP Skill runs SHALL automatically resolve subsequent ACP backend tool-call
+permission requests only when the run's persisted ACP provider options enable
+permission auto-approval (initialized from submission options and toggleable
+per non-terminal run in the Skill Runs UI). Auto-approved ACP tool-call
+permission requests SHALL preserve the normal permission audit trail without
+publishing a pending user-action state.
 
 #### Scenario: ACP allow-once option is selected
 

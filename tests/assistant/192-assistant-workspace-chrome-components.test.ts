@@ -1346,6 +1346,224 @@ describe("Assistant Workspace chrome components", function () {
       render(null, mount as never);
     });
 
+    it("renders single-column session picker without extra metadata for Pi Conversations", async function () {
+      const mount = environment.document.createElement("div");
+      environment.document.body.appendChild(mount);
+      const entries = Array.from({ length: 10 }, (_, index) => ({
+        owner: {
+          source: "pi-conversations",
+          ownerKey: `conv-${index + 1}`,
+          conversationId: `conv-${index + 1}`,
+        },
+        groupId: "pi-conversations",
+        label: `Session ${index + 1}`,
+        subtitle: null,
+        description: null,
+        groupLabel: "Zotero Agent",
+        status: "idle",
+        backendStatus: null,
+        applyState: null,
+        attention: null,
+        updatedAt: null,
+        messageCount: 1,
+        canArchive: true,
+        submission: null,
+        resumptionPending: false,
+      }));
+      const selected = entries[9].owner;
+      const projected = projectAssistantWorkspacePanel(
+        {
+          source: "pi-conversations",
+          navigation: {
+            selectedOwner: selected,
+            selectedGroupId: "pi-conversations",
+            groups: [
+              {
+                groupId: "pi-conversations",
+                label: "Zotero Agent",
+                status: "ready",
+                disabledReason: null,
+              },
+            ],
+            entries,
+            archivedEntries: [],
+            queuedEntries: [],
+            canCreateOwner: true,
+            notice: null,
+          },
+          selection: {
+            owner: selected,
+            control: {
+              status: "idle",
+              busy: false,
+              hint: { kind: "hidden", message: null },
+              connection: {
+                status: "local",
+                sessionAvailable: true,
+                connected: false,
+                canConnect: false,
+                canDisconnect: false,
+              },
+              execution: { canCancel: false, canInterrupt: false },
+              authentication: {
+                required: false,
+                canAuthenticate: false,
+                methodId: null,
+              },
+              permissionPolicy: {
+                autoApprove: false,
+                canSetAutoApprove: true,
+              },
+            },
+            presentation: {
+              title: "Session 10",
+              subtitle: "Chat with your Zotero library.",
+              description: null,
+              notice: null,
+              metadata: [
+                { fieldId: "runtime", value: "Zotero Agent" },
+                { fieldId: "workspace", value: "conv-10" },
+              ],
+              usage: null,
+            },
+            composer: { reply: { status: "enabled" }, runtimeOptions: {} },
+            permission: { request: null },
+            plan: { items: [] },
+          },
+          services: { items: [] },
+        },
+        {},
+        {},
+      );
+      assert.lengthOf(projected.context.selectors, 1);
+      assert.equal(projected.context.selectors[0].id, "owner");
+      assert.equal(projected.context.selectors[0].value, "conv-10");
+      assert.isTrue(
+        projected.context.selectors[0].options.some(
+          (entry: Record<string, unknown>) => entry.sentinel === "show-more",
+        ),
+      );
+      assert.isTrue(
+        projected.context.selectors[0].options.some(
+          (entry: Record<string, unknown>) => entry.value === "conv-10",
+        ),
+      );
+
+      const emitted: Array<{ action: unknown; payload: unknown }> = [];
+      renderBannerRegion(
+        mount,
+        {
+          context: projected.context,
+          lifecycle: projected.lifecycle,
+        },
+        (action, payload) => emitted.push({ action, payload }),
+      );
+      const collapsed = mount.querySelector('[data-banner-view="collapsed"]')!;
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+      assert.isNull(
+        collapsed.querySelector('[data-assistant-banner-popover="backend"]'),
+      );
+      assert.isOk(
+        collapsed.querySelector('[data-assistant-banner-popover="session"]'),
+      );
+      assert.isOk(
+        expanded.querySelector(
+          ".assistant-banner-expanded-selectors.is-single",
+        ),
+      );
+      assert.isNull(expanded.querySelector(".assistant-panel-banner-meta"));
+      assert.isNull(expanded.querySelector(".assistant-panel-banner-subtitle"));
+      render(null, mount as never);
+    });
+
+    it("projects cancel-run and auto-approve controls for Pi Skill Runs", function () {
+      const owner = {
+        source: "pi-skill-runs",
+        ownerKey: "pi-skill-1",
+        requestId: "pi-skill-1",
+      };
+      const projected = projectAssistantWorkspacePanel(
+        {
+          source: "pi-skill-runs",
+          navigation: {
+            selectedOwner: owner,
+            selectedGroupId: "pi-skill-runs",
+            groups: [],
+            entries: [],
+            queuedEntries: [],
+            canCreateOwner: false,
+            notice: null,
+          },
+          selection: {
+            owner,
+            control: {
+              status: "running",
+              busy: true,
+              hint: { kind: "running", message: null },
+              connection: {
+                status: "local",
+                sessionAvailable: true,
+                connected: false,
+                canConnect: false,
+                canDisconnect: false,
+              },
+              execution: { canCancel: true, canInterrupt: true },
+              authentication: {
+                required: false,
+                canAuthenticate: false,
+                methodId: null,
+              },
+              permissionPolicy: {
+                autoApprove: true,
+                canSetAutoApprove: true,
+              },
+            },
+            presentation: {
+              title: "Literature Digest",
+              subtitle: "literature-digest · pi-skill-1",
+              description: null,
+              notice: null,
+              metadata: [
+                { fieldId: "runtime", value: "Zotero Agent" },
+                { fieldId: "workspace", value: "workspace-1" },
+              ],
+              usage: null,
+            },
+            composer: { reply: { status: "busy" }, runtimeOptions: {} },
+            permission: { request: null },
+            plan: { items: [] },
+          },
+          services: { items: [] },
+        },
+        {},
+        {},
+      );
+      assert.deepEqual(
+        projected.context.actions.map((entry: Record<string, unknown>) => [
+          entry.action,
+          entry.enabled,
+        ]),
+        [
+          ["set-auto-approve-permissions", true],
+          ["cancel-run", true],
+        ],
+      );
+      const mount = environment.document.createElement("div");
+      environment.document.body.appendChild(mount);
+      renderBannerRegion(mount, {
+        context: projected.context,
+        lifecycle: projected.lifecycle,
+      });
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+      assert.isOk(expanded.querySelector(".assistant-panel-action-cancel-run"));
+      assert.isOk(
+        expanded.querySelector(
+          '.assistant-panel-action-set-auto-approve-permissions[data-assistant-switch-state="on"]',
+        ),
+      );
+      render(null, mount as never);
+    });
+
     it("resolves every built-in ACP preset to a packaged icon asset or letter fallback", function () {
       const iconDir = path.resolve(
         process.cwd(),

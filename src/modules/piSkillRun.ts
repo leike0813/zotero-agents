@@ -576,6 +576,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       else if (entry.kind === "skill_run_archive") state.archived = true;
       else if (entry.kind === "skill_run_selection")
         state.selection = payload as PiSelection;
+      else if (entry.kind === "skill_run_auto_approve")
+        state.autoApprovePiPermissions = payload.enabled === true;
       else if (entry.kind === "skill_run_restart_consent") {
         state.restartConsent =
           payload.enabled === true &&
@@ -3803,6 +3805,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         !!state.canContinueRecovery &&
         ["suspended", "recovery_required"].includes(state.status),
       restartConsentEnabled: !!state.restartConsent,
+      autoApprovePiPermissions: state.autoApprovePiPermissions === true,
     };
   }
   async function list() {
@@ -3928,6 +3931,22 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       emit(requestId, kinds);
     });
   }
+  async function setAutoApprovePermissions(
+    requestId: string,
+    enabled: boolean,
+  ) {
+    const next = enabled === true;
+    const state = await load(requestId);
+    if (terminal(state.status)) return;
+    if (state.autoApprovePiPermissions === next) {
+      emit(requestId, ["permission", "control"]);
+      return;
+    }
+    await fact(requestId, "skill_run_auto_approve", { enabled: next });
+    state.autoApprovePiPermissions = next;
+    emit(requestId, ["permission", "control"]);
+  }
+
   const api = {
     get selectedId() {
       return selectedId;
@@ -3961,6 +3980,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     recover,
     continueRecovery,
     setTaskRestartConsent,
+    setAutoApprovePermissions,
     restoreReservations,
     reconcile,
     deleteRun: deleteRun as (

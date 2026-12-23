@@ -546,6 +546,10 @@ summary,
   min-width: 0;
 }
 
+.assistant-banner-expanded-selectors.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .assistant-banner-picker-trigger {
   display: flex;
   align-items: center;
@@ -613,11 +617,26 @@ summary,
 .assistant-banner-expanded-task-header .assistant-panel-meta-pill {
   flex: 0 1 auto;
   min-width: 0;
+  align-items: center;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.assistant-banner-expanded-task-header
+  .assistant-panel-meta-pill:first-child:not(:last-child) {
+  flex: 0 0 auto;
+  max-width: 48%;
+}
+
+.assistant-banner-expanded-task-header .assistant-panel-meta-pill > strong {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .assistant-banner-expanded-task-header .assistant-panel-meta-pill > span {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -762,6 +781,11 @@ summary,
 
 .assistant-banner-expanded-status .assistant-panel-indicator-value {
   display: inline;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Backend & Session Picker Popover List */
@@ -2164,7 +2188,7 @@ summary,
 
 .assistant-panel-meta-pill {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   min-height: auto;
   padding: 0;
@@ -2173,13 +2197,15 @@ summary,
   background: transparent;
   color: var(--asst-muted);
   font-size: 12px;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .assistant-panel-meta-pill strong {
+  flex: 0 0 auto;
   color: var(--asst-muted);
   font-weight: 600;
   font-size: 11px;
+  white-space: nowrap;
 }
 
 .assistant-panel-indicators {
@@ -2207,8 +2233,10 @@ summary,
 }
 
 .assistant-panel-indicator-label {
+  flex: 0 0 auto;
   color: var(--asst-muted);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .assistant-panel-indicator-value {
@@ -4753,6 +4781,10 @@ details.assistant-panel-details-section[open]
   .assistant-banner-expanded-selectors {
     grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
     gap: 4px;
+  }
+
+  .assistant-banner-expanded-selectors.is-single {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .assistant-banner-picker-trigger {

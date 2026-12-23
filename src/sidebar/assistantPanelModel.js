@@ -1271,6 +1271,31 @@ function exactWorkspaceEmptyChrome(source, sourceLabels, labelSource) {
       extra || {},
     );
   };
+  const disabledAutoApproveSwitch = function () {
+    return disabledAction(
+      "set-auto-approve-permissions",
+      labelFrom(
+        labelSource,
+        "actions.autoApproveAcpPermissions",
+        "Auto-approve",
+      ),
+      {
+        kind: "switch",
+        baseLabel: labelFrom(
+          labelSource,
+          "actions.autoApproveAcpPermissions",
+          "Auto-approve",
+        ),
+        stateLabel: labelFrom(
+          labelSource,
+          "actions.autoApproveAcpPermissionsOff",
+          "Auto-approve off",
+        ),
+        checked: false,
+        payload: { enabled: false },
+      },
+    );
+  };
   const actions =
     source.source === "acp-chat"
       ? [
@@ -1293,54 +1318,45 @@ function exactWorkspaceEmptyChrome(source, sourceLabels, labelSource) {
             labelFrom(labelSource, "actions.authenticate", "Authenticate"),
             { payload: { methodId: "" } },
           ),
-          disabledAction(
-            "set-auto-approve-permissions",
-            labelFrom(
-              labelSource,
-              "actions.autoApproveAcpPermissions",
-              "Auto-approve",
-            ),
-            {
-              kind: "switch",
-              baseLabel: labelFrom(
-                labelSource,
-                "actions.autoApproveAcpPermissions",
-                "Auto-approve",
-              ),
-              stateLabel: labelFrom(
-                labelSource,
-                "actions.autoApproveAcpPermissionsOff",
-                "Auto-approve off",
-              ),
-              checked: false,
-              payload: { enabled: false },
-            },
-          ),
+          disabledAutoApproveSwitch(),
         ]
-      : skillrunner || pi
-        ? []
-        : [
-            disabledAction(
-              "connect-run",
-              labelFrom(labelSource, "actions.connect", "Connect"),
-            ),
-            disabledAction(
-              "disconnect-run",
-              labelFrom(labelSource, "actions.disconnect", "Disconnect"),
-            ),
-            disabledAction(
-              "cancel-run",
-              labelFrom(labelSource, "actions.cancelRun", "Cancel Task"),
-              { tone: "danger" },
-            ),
-          ];
-  if (source.source === "pi-conversations")
-    actions.push({
-      action: "new-conversation",
-      label: labelFrom(labelSource, "actions.newConversation", "New"),
-      enabled: true,
-      payload: { groupId: "pi-conversations" },
-    });
+      : source.source === "pi-conversations"
+        ? [
+            {
+              action: "new-conversation",
+              label: labelFrom(labelSource, "actions.newConversation", "New"),
+              enabled: true,
+              payload: { groupId: "pi-conversations" },
+            },
+            disabledAutoApproveSwitch(),
+          ]
+        : source.source === "pi-skill-runs"
+          ? [
+              disabledAction(
+                "cancel-run",
+                labelFrom(labelSource, "actions.cancelRun", "Cancel Task"),
+                { tone: "danger" },
+              ),
+              disabledAutoApproveSwitch(),
+            ]
+          : skillrunner
+            ? []
+            : [
+                disabledAction(
+                  "connect-run",
+                  labelFrom(labelSource, "actions.connect", "Connect"),
+                ),
+                disabledAction(
+                  "disconnect-run",
+                  labelFrom(labelSource, "actions.disconnect", "Disconnect"),
+                ),
+                disabledAction(
+                  "cancel-run",
+                  labelFrom(labelSource, "actions.cancelRun", "Cancel Task"),
+                  { tone: "danger" },
+                ),
+                disabledAutoApproveSwitch(),
+              ];
   return {
     subtitle: labelFrom(
       labelSource,
@@ -1349,7 +1365,7 @@ function exactWorkspaceEmptyChrome(source, sourceLabels, labelSource) {
     ),
     status: "unavailable",
     metadata: (pi
-      ? ["runtime", "model", "workspace"]
+      ? ["runtime", "workspace"]
       : chat
         ? ["backend", "conversation", "workspace"]
         : ["backend", "workspace"]
@@ -1443,11 +1459,13 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
       : {
           title:
             safeText(sourceLabels.title) ||
-            (source.source === "acp-chat"
-              ? "ACP Chat"
-              : source.source === "skillrunner"
-                ? "SkillRunner"
-                : "ACP Skills"),
+            (pi
+              ? "Zotero Agent"
+              : source.source === "acp-chat"
+                ? "ACP Chat"
+                : source.source === "skillrunner"
+                  ? "SkillRunner"
+                  : "ACP Skills"),
           subtitle: null,
           description: null,
           notice: null,
@@ -1569,7 +1587,7 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
         owner: entry.owner,
       };
     });
-  if (source.source === "acp-chat" && ownerOptions.length > 8) {
+  if (conversation && ownerOptions.length > 8) {
     const selectedOwnerKey = safeText(owner && owner.ownerKey);
     const bounded = ownerOptions.slice(0, 8);
     const selected = ownerOptions.find(function (entry) {
@@ -1630,7 +1648,18 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
               disabled: ownerOptions.length === 0,
             },
           ]
-        : [];
+        : source.source === "pi-conversations"
+          ? [
+              {
+                id: "owner",
+                label: labelFrom(labelSource, "fields.session", "Session"),
+                value: safeText(owner && owner.ownerKey),
+                options: ownerOptions,
+                action: "set-active-conversation",
+                disabled: ownerOptions.length === 0,
+              },
+            ]
+          : [];
   const contextActions = [];
   if (emptyChrome) {
     contextActions.push.apply(contextActions, emptyChrome.actions);
@@ -1705,7 +1734,10 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
     });
   }
   if (
-    (source.source === "acp-chat" || source.source === "pi-conversations") &&
+    (source.source === "acp-chat" ||
+      source.source === "pi-conversations" ||
+      source.source === "acp-skills" ||
+      source.source === "pi-skill-runs") &&
     owner &&
     control.permissionPolicy
   ) {
@@ -1740,7 +1772,9 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
     });
   }
   if (
-    (source.source === "acp-skills" || source.source === "skillrunner") &&
+    (source.source === "acp-skills" ||
+      source.source === "pi-skill-runs" ||
+      source.source === "skillrunner") &&
     owner &&
     control.execution
   ) {

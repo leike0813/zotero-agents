@@ -166,6 +166,34 @@ export async function cancelAcpSkillRun(requestIdRaw: string) {
   });
 }
 
+export function setAcpSkillRunAutoApprovePermissions(args: {
+  requestId: string;
+  enabled: boolean;
+}) {
+  const requestId = normalizeString(args.requestId);
+  if (!requestId) {
+    throw new Error("requestId is required");
+  }
+  const existing = getAcpSkillRunRecord(requestId);
+  if (!existing || isTerminalAcpSkillRunStatus(existing.status)) {
+    return;
+  }
+  const enabled = args.enabled === true;
+  if (
+    (existing.providerOptions?.autoApproveAcpPermissions === true) ===
+    enabled
+  ) {
+    return;
+  }
+  upsertAcpSkillRun({
+    requestId,
+    providerOptions: {
+      ...(existing.providerOptions || {}),
+      autoApproveAcpPermissions: enabled,
+    },
+  });
+}
+
 export async function interruptAcpSkillRunCurrentTurn(requestIdRaw: string) {
   const requestId = normalizeString(requestIdRaw);
   if (!requestId) {

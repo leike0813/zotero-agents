@@ -144,6 +144,7 @@ import {
   endAcpSkillRunSession,
   interruptAcpSkillRunCurrentTurn,
   replyAcpSkillRun,
+  setAcpSkillRunAutoApprovePermissions,
   setAcpSkillRunMode,
   setAcpSkillRunModel,
   setAcpSkillRunReasoningEffort,
@@ -1393,6 +1394,15 @@ async function handlePiSkillRunAction(
     await runLocal(() => coordinator.cancel(requestId));
     return;
   }
+  if (action === "set-auto-approve-permissions") {
+    await runLocal(() =>
+      coordinator.setAutoApprovePermissions(
+        requestId,
+        payload.enabled === true,
+      ),
+    );
+    return;
+  }
   if (action === "interrupt-run-turn") {
     await runLocal(() => coordinator.interrupt(requestId));
     return;
@@ -1660,6 +1670,12 @@ const ASSISTANT_WORKSPACE_HOST_ACTION_TABLE: {
         enabled: payload.enabled === true,
         backendId: String(payload.backendId || "").trim(),
         conversationId: String(payload.conversationId || "").trim(),
+      });
+    },
+    "acp-skills": async ({ payload }) => {
+      setAcpSkillRunAutoApprovePermissions({
+        requestId: String(payload.requestId || "").trim(),
+        enabled: payload.enabled === true,
       });
     },
   },
