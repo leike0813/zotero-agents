@@ -140,6 +140,7 @@ import {
   registerWorkspacePublication,
   scheduleAcpChatPublications,
   scheduleAcpSkillRunPublications,
+  refreshPiTranscriptDisplayMode,
   schedulePiSkillRunPublications,
   schedulePostSnapshot,
   scheduleSkillRunnerPublications,
@@ -1413,12 +1414,7 @@ async function handleShellAction(
   }
   if (action === "set-tab") {
     const tab = normalizeTab(payload.tab);
-    if (host.activeTab !== tab) {
-      // Leaving the presented source permanently invalidates any Pi navigation
-      // target bound to the previous Workspace interaction.
-      invalidateAssistantWorkspacePiNavigationTargets(host);
-    }
-    host.activeTab = tab;
+    selectWorkspaceTab(host, tab);
     if (tab !== "skillrunner") {
       clearSkillRunnerSidebarRefresh(host);
       detachSkillRunnerFromShell(host, "tab-switch-away");
@@ -1432,6 +1428,16 @@ async function handleShellAction(
   if (action === "close-sidebar") {
     closeActiveSidebarHost(host);
   }
+}
+
+function selectWorkspaceTab(
+  host: AssistantWorkspaceHostRuntime,
+  tab: AssistantWorkspaceTab,
+) {
+  if (host.activeTab === tab) return;
+  invalidateAssistantWorkspacePiNavigationTargets(host);
+  host.publicationRuntime?.leaveTab(host.activeTab);
+  host.activeTab = tab;
 }
 
 function normalizeTab(value: unknown): AssistantWorkspaceTab {
@@ -2241,6 +2247,13 @@ export function installAssistantWorkspaceSidebarShell(
         return;
       }
       postAssistantWorkspacePublicationConfiguration(host);
+      if (
+        host.activeTab === "pi-conversations" ||
+        host.activeTab === "pi-skill-runs"
+      ) {
+        refreshPiTranscriptDisplayMode(host);
+        return;
+      }
       if (host.activeTab === "skillrunner" && host.activeTarget) {
         scheduleSkillRunnerSidebarRefresh(host, host.activeTarget, {
           selectionChanged: false,
@@ -2335,9 +2348,7 @@ export async function openAssistantWorkspaceSidebar(args?: {
   const hasExplicitTab = Boolean(args && "tab" in args && args.tab);
   if (hasExplicitTab) {
     const explicitTab = normalizeTab(args?.tab);
-    if (host.activeTab !== explicitTab)
-      invalidateAssistantWorkspacePiNavigationTargets(host);
-    host.activeTab = explicitTab;
+    selectWorkspaceTab(host, explicitTab);
     if (host.activeTab !== "skillrunner") {
       clearSkillRunnerSidebarRefresh(host);
       detachSkillRunnerFromShell(host, "open-non-skillrunner-tab");
@@ -2440,8 +2451,7 @@ export async function toggleAssistantWorkspaceSidebar(args?: {
     if (args?.tab) {
       const requestedTab = normalizeTab(args.tab);
       if (requestedTab !== host.activeTab) {
-        invalidateAssistantWorkspacePiNavigationTargets(host);
-        host.activeTab = requestedTab;
+        selectWorkspaceTab(host, requestedTab);
         if (host.activeTab !== "skillrunner") {
           clearSkillRunnerSidebarRefresh(host);
           detachSkillRunnerFromShell(host, "toggle-non-skillrunner-tab");

@@ -4294,13 +4294,22 @@ describe("Assistant Workspace ACP UI v1", function () {
         "replacement two",
       );
 
+      const cursors: number[] = [];
+      renderer.renderAssistantTranscript({
+        ...renderOptions,
+        page: page("tail:2", 5, [finalTerminalItem, message(6)], 4, null, 7, 7),
+        onRequestPage: ({ cursor }: { cursor: number }) => cursors.push(cursor),
+      });
+      // Row 4 has moved out of the tail, but the earlier pages are still cached.
+      assert.deepEqual(cursors, [4]);
+
       const contractedTail = page(
         "tail:2",
         3,
         [message(3), message(4)],
         1,
         null,
-        7,
+        8,
         5,
       );
       renderer.renderAssistantTranscript({
@@ -4605,6 +4614,76 @@ describe("Assistant Workspace ACP UI v1", function () {
     );
   });
 
+  it("loads earlier history on upward scroll after a child transcript delta", function () {
+    const { child, selected, page, apply } = seedReplyChild(
+      "acp-chat",
+      () => {},
+    );
+    try {
+      const transcript = child.document.querySelector<HTMLElement>(
+        '[data-role="transcript"]',
+      )!;
+      Object.defineProperty(transcript, "clientHeight", { value: 300 });
+      Object.defineProperty(transcript, "scrollHeight", { value: 14080 });
+      const items = Array.from({ length: 80 }, (_, i) => ({
+        ...page.items[0],
+        itemId: "m" + i,
+      }));
+      const metadata = {
+        ...page,
+        startCursor: 80,
+        previousCursor: 0,
+        totalVisibleItemCount: 160,
+        sourceEventSeq: 2,
+      };
+      apply("transcript", {
+        owner: selected,
+        status: "ready",
+        error: null,
+        transcriptRevision: 2,
+        page: { ...metadata, items },
+      });
+      const chrome = child.document.querySelector(
+        '[data-role="toolbar"] button',
+      );
+      child.runtime.applyPublication(
+        assistantWorkspaceTestPublication({
+          owner: selected,
+          kind: "transcript",
+          form: "delta",
+          publicationId: "append",
+          deliverySequence: 6,
+          regionRevision: 6,
+          payload: {
+            page: { ...metadata, sourceEventSeq: 3 },
+            baseTranscriptRevision: 2,
+            transcriptRevision: 3,
+            mutations: [{ op: "append_text", itemId: "m79", text: " updated" }],
+          },
+        }),
+      );
+      assert.include(transcript.textContent, "updated");
+      assert.isOk(chrome);
+      assert.strictEqual(
+        child.document.querySelector('[data-role="toolbar"] button'),
+        chrome,
+      );
+      const requests = () =>
+        child.actions.filter(
+          (entry) => entry.action === "load-transcript-page",
+        );
+      assert.lengthOf(requests(), 0);
+      transcript.scrollTop = 7040;
+      transcript.dispatchEvent(new child.document.defaultView!.Event("scroll"));
+      assert.lengthOf(requests(), 1);
+      assert.deepInclude(requests()[0].payload, {
+        request: { cursor: 0, limit: 80 },
+      });
+    } finally {
+      child.dispose();
+    }
+  });
+
   it("renders the tail window without requesting history on a stick-to-bottom first render", async function () {
     const domEnv = createSidebarDomEnvironment();
     const { document } = domEnv;
@@ -4762,9 +4841,250 @@ describe("Assistant Workspace ACP UI v1", function () {
       String(transcript.scrollTop),
     );
     animationFrames.flushAll();
+    transcript.dispatchEvent(new domEnv.window.Event("scroll"));
+    assert.equal(
+      transcript.getAttribute("data-assistant-transcript-stick"),
+      "false",
+    );
+    assert.isNull(
+      transcript.getAttribute("data-assistant-transcript-anchor-scroll"),
+    );
     assert.equal(
       transcript.getAttribute("data-assistant-transcript-last-scroll-top"),
       String(transcript.scrollTop),
+    );
+  });
+
+  it("estimates 80 long tool and collapsed thought rows from their visible height", async function () {
+    const domEnv = createSidebarDomEnvironment();
+    const renderer = await loadTranscriptRenderer(
+      domEnv,
+      createAnimationFrameHarness().requestAnimationFrame,
+    );
+    const transcript = domEnv.document.createElement("div");
+    Object.defineProperty(transcript, "clientHeight", { value: 100 });
+    const tool = {
+      itemId: "tool-1",
+      itemKind: "tool-call",
+      role: "assistant",
+      status: "complete",
+      text: "",
+      resultSummary: "x".repeat(15_000),
+      createdAt: "2026-07-16T00:00:00.000Z",
+    };
+    const page = {
+      ownerKey: "owner-a",
+      pageKey: "owner-a\ntail:80",
+      startCursor: 0,
+      limit: 80,
+      totalVisibleItemCount: 80,
+      previousCursor: null,
+      nextCursor: null,
+      sourceEventSeq: 1,
+      transcriptRevision: 1,
+      items: Array.from({ length: 80 }, (_unused, index) => ({
+        ...tool,
+        text: index % 2 ? "x".repeat(15000) : "",
+        itemId: `row-${index}`,
+        itemKind: index % 2 ? "thought" : "tool-call",
+      })),
+    };
+    let totalHeight = 0;
+    const options = {
+      container: transcript,
+      virtualized: true,
+      ownerKey: "owner-a",
+      page,
+      items: page.items,
+      estimatedRowHeight: 88,
+      mode: "plain",
+      variant: "acp-chat",
+      renderMarkdown: (value: string) => value,
+      onRendered: ({ virtual }: { virtual: { totalHeight: number } }) => {
+        totalHeight = virtual.totalHeight;
+      },
+    };
+    renderer.renderAssistantTranscript(options);
+    assert.isAbove(totalHeight, 0);
+    assert.isAtMost(totalHeight, 80 * 44);
+    renderer.renderAssistantTranscript({
+      ...options,
+      container: domEnv.document.createElement("div"),
+      expandedIds: new Set(["thought-expand:item:row-1"]),
+    });
+    assert.isAbove(totalHeight, 80 * 44);
+  });
+
+  it("removes the empty node when the first incremental row arrives", async function () {
+    const domEnv = createSidebarDomEnvironment();
+    const renderer = await loadTranscriptRenderer(domEnv);
+    const transcript = domEnv.document.createElement("div");
+    Object.defineProperty(transcript, "clientHeight", { value: 100 });
+    const page = {
+      ownerKey: "owner-a",
+      pageKey: "owner-a\ntail:80",
+      startCursor: 0,
+      limit: 80,
+      totalVisibleItemCount: 0,
+      previousCursor: null,
+      nextCursor: null,
+      sourceEventSeq: 1,
+      transcriptRevision: 1,
+      items: [],
+    };
+    const options = {
+      container: transcript,
+      virtualized: true,
+      ownerKey: "owner-a",
+      page,
+      items: [],
+      estimatedRowHeight: 40,
+      mode: "plain",
+      variant: "acp-chat",
+      emptyText: "empty",
+      renderMarkdown: (value: string) => value,
+    };
+    renderer.renderAssistantTranscript(options);
+    assert.isOk(transcript.querySelector(".assistant-transcript-empty"));
+    const item = {
+      itemId: "m1",
+      itemKind: "message",
+      role: "assistant",
+      status: "complete",
+      text: "first",
+      createdAt: "2026-07-16T00:00:00.000Z",
+    };
+    const result = renderer.applyAssistantTranscriptEffectsExact({
+      ...options,
+      page: {
+        ...page,
+        totalVisibleItemCount: 1,
+        sourceEventSeq: 2,
+        transcriptRevision: 2,
+        items: [item],
+      },
+      effect: {
+        kind: "mutations",
+        onSelectedPage: true,
+        mutations: [{ op: "upsert_item", item }],
+        affectedItems: [item],
+        pageItems: [item],
+        evictedItemIds: [],
+      },
+      affectedItems: [item],
+    });
+    assert.isTrue(result.ok);
+    assert.isOk(transcript.querySelector('[data-assistant-item-id="m1"]'));
+    assert.isNull(transcript.querySelector(".assistant-transcript-empty"));
+  });
+
+  it("preserves fractional row measurements and skips hidden transcript measurement", async function () {
+    const animationFrames = createAnimationFrameHarness();
+    const domEnv = createSidebarDomEnvironment();
+    const renderer = await loadTranscriptRenderer(
+      domEnv,
+      animationFrames.requestAnimationFrame,
+    );
+    const transcript = domEnv.document.createElement("div");
+    let visibleHeight = 0;
+    Object.defineProperty(transcript, "clientHeight", {
+      configurable: true,
+      get: () => visibleHeight,
+    });
+    let rowHeight = 0;
+    const page = {
+      ownerKey: "owner-a",
+      pageKey: "owner-a\ntail:1",
+      startCursor: 0,
+      limit: 1,
+      totalVisibleItemCount: 1,
+      previousCursor: null,
+      nextCursor: null,
+      sourceEventSeq: 1,
+      transcriptRevision: 1,
+      items: [
+        {
+          itemId: "m1",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "hello",
+          createdAt: "2026-07-16T00:00:00.000Z",
+        },
+      ],
+    };
+    const options = {
+      container: transcript,
+      virtualized: true,
+      ownerKey: "owner-a",
+      page,
+      items: page.items,
+      estimatedRowHeight: 40,
+      mode: "plain",
+      variant: "acp-chat",
+      renderMarkdown: (value: string) => value,
+      onRendered: (result: {
+        virtual: { positions: Array<{ height: number }> };
+      }) => {
+        rowHeight = result.virtual.positions[0].height;
+      },
+    };
+    renderer.renderAssistantTranscript(options);
+    assert.equal(rowHeight, 40);
+    const row = transcript.querySelector(".assistant-transcript-row")!;
+    row.getBoundingClientRect = () =>
+      new domEnv.window.DOMRect(0, 0, 100, 40.625);
+    renderer.renderAssistantTranscript(options);
+    animationFrames.flushAll();
+    assert.equal(rowHeight, 40);
+    visibleHeight = 100;
+    renderer.renderAssistantTranscript(options);
+    animationFrames.flushAll();
+    assert.equal(rowHeight, 40.625);
+  });
+
+  it("does not restore bottom stickiness on an unchanged delayed anchor scroll", async function () {
+    const domEnv = createSidebarDomEnvironment();
+    const renderer = await loadTranscriptRenderer(domEnv);
+    const transcript = domEnv.document.createElement("div");
+    Object.defineProperty(transcript, "clientHeight", { value: 100 });
+    Object.defineProperty(transcript, "scrollHeight", { value: 150 });
+    renderer.installAssistantTranscriptStickiness(transcript, 80);
+    transcript.scrollTop = 5;
+    transcript.setAttribute("data-assistant-transcript-stick", "false");
+    transcript.setAttribute("data-assistant-transcript-last-scroll-top", "5");
+    transcript.dispatchEvent(new domEnv.window.Event("scroll"));
+    assert.isNull(
+      transcript.getAttribute("data-assistant-transcript-anchor-scroll"),
+    );
+    assert.equal(
+      transcript.getAttribute("data-assistant-transcript-stick"),
+      "false",
+    );
+  });
+
+  it("cancels pending bottom stick as soon as the wheel moves up", async function () {
+    const frames = createAnimationFrameHarness();
+    const domEnv = createSidebarDomEnvironment();
+    const renderer = await loadTranscriptRenderer(
+      domEnv,
+      frames.requestAnimationFrame,
+    );
+    const transcript = domEnv.document.createElement("div");
+    let height = 800;
+    Object.defineProperty(transcript, "scrollHeight", { get: () => height });
+    transcript.scrollTop = height;
+    renderer.installAssistantTranscriptStickiness(transcript, 80);
+    renderer.stickAssistantTranscriptToBottom(transcript);
+    transcript.dispatchEvent(
+      new domEnv.window.WheelEvent("wheel", { deltaY: -1 }),
+    );
+    height += 100;
+    frames.flushAll();
+    assert.equal(transcript.scrollTop, 800);
+    assert.equal(
+      transcript.getAttribute("data-assistant-transcript-stick"),
+      "false",
     );
   });
 

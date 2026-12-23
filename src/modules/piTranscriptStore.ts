@@ -43,6 +43,7 @@ type IndexRow = {
   length: number;
   kind: string;
   visible: 0 | 1;
+  silent?: boolean;
 };
 export type PiInspection = {
   status: "valid" | "torn_tail" | "corrupt";
@@ -70,6 +71,25 @@ export function piTranscriptEntryVisible(entry: PiTranscriptEntry): boolean {
   if (entry.kind === "turn_terminal")
     return (entry.payload as { status?: unknown } | null)?.status === "failed";
   return false;
+}
+
+export function piSilentTranscriptEntryVisible(entry: PiTranscriptEntry) {
+  if (entry.kind === "turn_terminal") return piTranscriptEntryVisible(entry);
+  if (entry.kind !== "message") return false;
+  const payload = entry.payload as { role?: string; toolCalls?: unknown[] };
+  return (
+    payload.role === "user" ||
+    (payload.role === "assistant" && !payload.toolCalls?.length)
+  );
+}
+
+function indexVisibility(
+  entry: PiTranscriptEntry,
+): Pick<IndexRow, "visible" | "silent"> {
+  const visible = piTranscriptEntryVisible(entry) ? 1 : 0;
+  return visible && entry.kind === "message"
+    ? { visible, silent: piSilentTranscriptEntryVisible(entry) }
+    : { visible };
 }
 
 export function piOwnerPaths(ref: PiOwnerRef, root?: string) {
@@ -212,7 +232,7 @@ export async function inspectPiTranscript(
             offset: line.offset,
             length: line.length,
             kind: entry.kind,
-            visible: piTranscriptEntryVisible(entry) ? 1 : 0,
+            ...indexVisibility(entry),
           });
         }
         result.validBytes = line.offset + line.length;
@@ -343,7 +363,7 @@ async function appendPiTranscript(
     offset: inspection.validBytes,
     length: utf8.encode(line).length,
     kind: entry.kind,
-    visible: (piTranscriptEntryVisible(entry) ? 1 : 0) as 0 | 1,
+    ...indexVisibility(entry),
   };
   inspection.entries.push(entry);
   inspection.index.push(row);
@@ -524,7 +544,7 @@ async function appendPiTranscriptBatch(
         offset: inspection.validBytes,
         length,
         kind: entry.kind,
-        visible: piTranscriptEntryVisible(entry) ? 1 : 0,
+        ...indexVisibility(entry),
       });
       inspection.entries.push(entry);
       inspection.validBytes += length;
@@ -601,36 +621,55 @@ export function withPiTranscriptWrite<T>(
 
 export async function readPiVisibleTranscriptPage(
   ref: PiOwnerRef,
-  options: { cursor?: number; limit?: number } = {},
+  options: { cursor?: number; limit?: number; silent?: boolean } = {},
   root?: string,
 ) {
   let rows: IndexRow[];
   try {
     rows = await loadPiIndex(ref, root);
+    if (
+      options.silent &&
+      rows.some(
+        (row) =>
+          row.kind === "message" &&
+          row.visible &&
+          typeof row.silent !== "boolean",
+      )
+    )
+      throw new Error("pi_index_stale");
   } catch {
     const inspection = await inspectPiTranscript(ref, root);
     await rebuildPiIndex(ref, inspection, root);
     rows = inspection.index;
   }
-  const visible = rows.filter((row) => row.visible === 1);
+  const visible = rows.filter(
+    (row) =>
+      row.visible === 1 &&
+      (!options.silent || row.kind === "turn_terminal" || row.silent === true),
+  );
   const limit = options.limit ?? 80;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 80)
     throw new Error("pi_page_invalid");
   // Page-first, tail-first: an unspecified cursor lands on the newest page,
   // computed from the index alone (no bodies read) before one bounded read.
-  let cursor = options.cursor ?? visible.length;
-  if (!Number.isSafeInteger(cursor) || cursor < 0)
-    throw new Error("pi_page_invalid");
-  let end = cursor;
-  let bytes = 0;
-  if (options.cursor === undefined) {
-    while (cursor > 0 && end - cursor < limit) {
-      const row = visible[cursor - 1];
+  function previousStart(end: number) {
+    let start = end;
+    let bytes = 0;
+    while (start > 0 && end - start < limit) {
+      const row = visible[start - 1];
       if (bytes + row.length > MAX_PAGE_BYTES) break;
-      cursor -= 1;
+      start -= 1;
       bytes += row.length;
     }
-  } else {
+    return start;
+  }
+  const cursor = options.cursor ?? previousStart(visible.length);
+  if (!Number.isSafeInteger(cursor) || cursor < 0)
+    throw new Error("pi_page_invalid");
+  let end = visible.length;
+  if (options.cursor !== undefined) {
+    end = cursor;
+    let bytes = 0;
     while (end < visible.length && end - cursor < limit) {
       const row = visible[end];
       if (bytes + row.length > MAX_PAGE_BYTES) break;
@@ -660,6 +699,9 @@ export async function readPiVisibleTranscriptPage(
   return {
     entries,
     cursor,
+    previousCursor: cursor
+      ? previousStart(Math.min(cursor, visible.length))
+      : null,
     nextCursor:
       cursor + selected.length < visible.length
         ? cursor + selected.length

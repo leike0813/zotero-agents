@@ -1866,6 +1866,43 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
       { navigationReads: 1, transcriptReads: 1, regionReads: 1 },
     );
 
+    const switchStart = posts.length;
+    const pendingPage = runtime.requestTranscriptPage({
+      adapter,
+      context: {},
+      owner: skillrunnerOwner,
+      cause: "page-request",
+    });
+    runtime.leaveTab(adapter.source);
+    const returning = runtime.initialize({
+      adapter,
+      context: {},
+      cause: "initialization",
+    });
+    assert.strictEqual(
+      returning,
+      runtime.initialize({ adapter, context: {}, cause: "activation" }),
+    );
+    await returning;
+    assert.isUndefined(await pendingPage);
+    assert.deepEqual(
+      { navigationReads, transcriptReads, regionReads },
+      {
+        navigationReads: 2,
+        transcriptReads: 3,
+        regionReads: 2,
+      },
+    );
+    const statuses = () =>
+      posts
+        .slice(switchStart)
+        .flatMap((post) =>
+          post.publicationKind === "transcript" &&
+          post.publicationForm === "snapshot"
+            ? [post.payload.status]
+            : [],
+        );
+    assert.deepEqual(statuses(), ["ready"]);
     generation = "document-2";
     await runtime.initialize({
       adapter,
@@ -1874,9 +1911,9 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     });
     assert.deepEqual(
       { navigationReads, transcriptReads, regionReads },
-      { navigationReads: 2, transcriptReads: 2, regionReads: 2 },
+      { navigationReads: 3, transcriptReads: 4, regionReads: 3 },
     );
-    assert.isNotEmpty(posts);
+    assert.deepEqual(statuses(), ["ready", "loading", "ready"]);
   });
 
   it("prevents a superseded owner initialization from publishing stale regions", async function () {

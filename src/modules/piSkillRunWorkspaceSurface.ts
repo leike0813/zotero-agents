@@ -18,7 +18,7 @@ import {
   skillRunSecondaryLabel,
 } from "./assistant/workspace/assistantWorkspaceSurfaceSkeleton";
 import { createAssistantMessageCounts } from "./assistant/publication/assistantMessageCounts";
-import { getAssistantExecutionDisplayMode } from "./assistant/publication/assistantExecutionDisplayPolicy";
+import { mapPiWorkspaceTranscript } from "./piWorkspaceTranscript";
 import { listPiModelConfigurationChoices } from "./piProviderConfiguration";
 import {
   summarizePiUsageForDisplay,
@@ -227,11 +227,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
           PI_SKILL_RUN_CHANGE_PUBLICATION_MAPPING,
           change.kinds,
         ),
-        transcript: {
-          events: change.transcriptEvents || [],
-          sourceEventSeq: change.sourceEventSeq || 0,
-          visibility: getAssistantExecutionDisplayMode(),
-        },
+        transcript: mapPiWorkspaceTranscript(change),
       };
     },
     async readOwnerRegions({

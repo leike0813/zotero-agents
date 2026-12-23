@@ -53,6 +53,7 @@ type TranscriptState = {
   pendingSnapshots: PreparedPublication[];
   pendingMetadata: boolean;
   rebasePending: boolean;
+  latestPiEventSeq?: number;
 };
 
 export class AssistantWorkspacePublicationCoordinator {
@@ -202,6 +203,25 @@ export class AssistantWorkspacePublicationCoordinator {
       this.pumpTranscriptLane(state);
       return publication;
     }
+    // A Pi page cannot supersede events committed after its read.
+    if (
+      args.region.page &&
+      state.latestPiEventSeq !== undefined &&
+      args.region.page.sourceEventSeq < state.latestPiEventSeq
+    ) {
+      if (
+        !state.rebasePending &&
+        state.page &&
+        state.page.sourceEventSeq >= state.latestPiEventSeq
+      )
+        return undefined;
+      state.rebasePending = false;
+      this.requestRebase(state, "gap");
+      return undefined;
+    }
+    state.latestPiEventSeq = isPiOwner(args.owner)
+      ? args.region.page?.sourceEventSeq
+      : undefined;
     state.accumulator.drain();
     state.pendingMetadata = false;
     state.page = args.region.page;
@@ -233,10 +253,16 @@ export class AssistantWorkspacePublicationCoordinator {
     visibility: "live" | "boundary" | "silent";
   }) {
     if (!this.isActive(args.owner)) return this.drop(args.owner);
-    const state = this.transcripts.get(ownerIdentity(args.owner));
-    if (!state || !state.page) {
-      const lane = state || this.transcriptLane(args.owner);
-      this.requestRebase(lane, "gap");
+    const state = this.transcriptLane(args.owner);
+    const pi = isPiOwner(args.owner);
+    if (pi) {
+      state.latestPiEventSeq = Math.max(
+        state.latestPiEventSeq ?? 0,
+        args.sourceEventSeq,
+      );
+    }
+    if (!state.page) {
+      this.requestRebase(state, "gap");
       return undefined;
     }
     const projected = args.events.reduce(
@@ -262,8 +288,19 @@ export class AssistantWorkspacePublicationCoordinator {
       state.page.totalVisibleItemCount + projected.visibleItemCountDelta,
     );
     const startCursor = isTailPage(state.page)
-      ? Math.max(0, totalVisibleItemCount - state.page.limit)
+      ? Math.max(
+          projected.visibleItemCountDelta >= 0 ? state.page.startCursor : 0,
+          totalVisibleItemCount - state.page.limit,
+        )
       : state.page.startCursor;
+    let previousCursor = state.page.previousCursor;
+    if (startCursor !== state.page.startCursor) {
+      // Only the Pi index knows the byte-limited page before the evicted row.
+      previousCursor =
+        startCursor > 0
+          ? Math.max(0, startCursor - (pi ? 1 : state.page.limit))
+          : null;
+    }
     state.page = {
       ...state.page,
       sourceEventSeq: Math.max(
@@ -272,8 +309,7 @@ export class AssistantWorkspacePublicationCoordinator {
       ),
       totalVisibleItemCount,
       startCursor,
-      previousCursor:
-        startCursor > 0 ? Math.max(0, startCursor - state.page.limit) : null,
+      previousCursor,
       nextCursor: isTailPage(state.page) ? null : state.page.nextCursor,
     };
     if (isTailPage(state.page)) {
@@ -573,6 +609,12 @@ export class AssistantWorkspacePublicationCoordinator {
 
 function ownerIdentity(owner: AssistantWorkspaceOwner) {
   return `${owner.source}\n${owner.ownerKey}`;
+}
+
+function isPiOwner(owner: AssistantWorkspaceOwner) {
+  return (
+    owner.source === "pi-conversations" || owner.source === "pi-skill-runs"
+  );
 }
 
 function isTailPage(page: AssistantWorkspaceTranscriptPage) {

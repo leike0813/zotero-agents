@@ -49,7 +49,6 @@ import type {
 } from "../jobQueue/workflowSubmissionQueueContracts";
 import {
   piOwnerPaths,
-  readPiVisibleTranscriptPage,
   type PiOwnerRef,
   type PiTranscriptEntry,
   type PiTranscriptInput,
@@ -139,10 +138,13 @@ import {
 import { getPiMcpToolSources } from "./piMcpRuntimeOwner";
 import { getDefaultSynthesisClient } from "./synthesisClient/defaultClient";
 import { getPiBrokeredWebTools } from "./piBrokeredWebTools";
-import type {
-  AssistantWorkspaceTranscriptItem,
-  AssistantWorkspaceTranscriptMutationEvent,
-} from "./assistant/publication/assistantWorkspaceTranscriptPublication";
+import {
+  appendPiWorkspaceText,
+  commitPiWorkspaceItems,
+  readPiWorkspacePage,
+  type PiTranscriptState,
+} from "./piWorkspaceTranscript";
+import type { AssistantWorkspaceTranscriptMutationEvent } from "./assistant/publication/assistantWorkspaceTranscriptPublication";
 import {
   parseAskUserModelInputV1,
   parseUserInteractionBatchV1,
@@ -220,7 +222,7 @@ type ApplyReceipt = {
   status: "claimed" | "succeeded" | "failed" | "skipped";
   code?: string;
 };
-type State = {
+type State = PiTranscriptState & {
   pythonExecutable?: string;
   acquisition?: AcquisitionScope;
   requestId: string;
@@ -232,7 +234,6 @@ type State = {
   archived: boolean;
   updatedAt: string;
   turnId: string;
-  revision: number;
   workflow: ProviderExecuteArgs["orchestrationContext"];
   prepared?: PreparedSkillRun;
   /** Admission-time workspace binding, present even when preparation fails. */
@@ -410,6 +411,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       .catch(() => undefined);
     return current;
   };
+  function publishEntries(state: State, entries: readonly PiTranscriptEntry[]) {
+    const update = commitPiWorkspaceItems(state, entries);
+    if (update) emit(state.requestId, ["transcript"], update);
+  }
   const fact = async (
     requestId: string,
     kind: string,
@@ -428,6 +433,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       options.root,
     );
     projectFact(requestId, result.entry);
+    const state = states.get(requestId);
+    if (state) publishEntries(state, [result.entry]);
     return result.entry;
   };
   function projectFact(requestId: string, entry: PiTranscriptEntry) {
@@ -1719,7 +1726,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         frozen,
       },
       {
-        ...createPiOwnerPreparationAdapter(ref(state.requestId), options.root),
+        ...createPiOwnerPreparationAdapter(
+          ref(state.requestId),
+          options.root,
+          (entry) => publishEntries(state, [entry]),
+        ),
         estimator: {
           id: estimator.id,
           version: estimator.version,
@@ -2062,7 +2073,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       `result-${result.callId}`,
     );
     state.counts.tool++;
-    emit(state.requestId, ["transcript"], { sourceEventSeq: ++state.revision });
   }
   async function finalize(state: State): Promise<ProviderExecutionResult> {
     if (state.outcome) return state.outcome;
@@ -2306,7 +2316,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             })),
       });
       let assistantId = id("assistant");
-      let streamingText = "";
       // Declared before the turn exists: the Runtime may emit events while the
       // session is still being built, and a temporal dead zone there would drop
       // every canonical fact of the turn.
@@ -2336,7 +2345,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         },
         async prepareInvocation({ invocationId, invocationIndex, signal }) {
           assistantId = id("assistant");
-          streamingText = "";
+          state.streamingItem = undefined;
           return {
             ...(await prepareInvocation(
               state,
@@ -2372,17 +2381,15 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         async onEvent(event) {
           const entries = await recorder.record(event, {
             itemId: assistantId,
-            text: streamingText,
+            text: state.streamingItem?.text ?? "",
           });
+          if (entries.length) publishEntries(state, entries);
           if (
             event.kind === "invocation_terminal" ||
             event.kind === "terminal"
           ) {
             if (entries.some((entry) => entry.kind === "message")) {
               state.counts.assistant++;
-              emit(state.requestId, ["transcript"], {
-                sourceEventSeq: ++state.revision,
-              });
             }
             if (event.kind === "invocation_terminal" && event.usage) {
               state.usage.main += event.usage.totalTokens;
@@ -2400,42 +2407,15 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             if (event.usage.costEstimate === null) state.usage.costUnknown += 1;
             else state.usage.cost += event.usage.costEstimate;
             state.usage.main += event.usage.totalTokens;
-            emit(state.requestId, ["transcript"], {
-              sourceEventSeq: ++state.revision,
-            });
           } else if (event.kind === "tool_result")
             await recordResult(state, event, turnId);
           else if (event.kind === "text_delta") {
-            const first = !streamingText;
-            streamingText += event.text;
-            emit(state.requestId, ["transcript"], {
-              sourceEventSeq: ++state.revision,
-              transcriptEvents: [
-                {
-                  boundary: first ? "hard-boundary" : "text-continuation",
-                  cardinality: first ? "insert" : "retain",
-                  mutation: first
-                    ? {
-                        op: "upsert_item",
-                        item: {
-                          itemId: assistantId,
-                          itemKind: "message",
-                          role: "assistant",
-                          text: event.text,
-                          createdAt: new Date().toISOString(),
-                          updatedAt: null,
-                          status: "streaming",
-                          revision: null,
-                        },
-                      }
-                    : {
-                        op: "append_text",
-                        itemId: assistantId,
-                        text: event.text,
-                      },
-                },
-              ],
-            });
+            const update = appendPiWorkspaceText(
+              state,
+              assistantId,
+              event.text,
+            );
+            if (update) emit(state.requestId, ["transcript"], update);
           }
         },
       });
@@ -2496,6 +2476,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           turnId,
         );
       } finally {
+        state.streamingItem = undefined;
         session.dispose();
         state.abort = undefined;
         state.suspend = undefined;
@@ -2594,7 +2575,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       let revision = 0;
       let resume = false;
       let committedBatch: UserInteractionBatchV1 | undefined;
-      await commitPiOwnerFacts(
+      const committed = await commitPiOwnerFacts(
         ref(requestId),
         (entries) => {
           const fresh = fold(requestId, entries);
@@ -2714,11 +2695,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       );
       state.interactionBatch = committedBatch;
       state.draftReceipts[payload.mutationId] = { fingerprint, revision };
+      publishEntries(state, committed);
       emit(
         requestId,
-        resume
-          ? ["resources", "control", "navigation", "transcript"]
-          : ["resources"],
+        resume ? ["resources", "control", "navigation"] : ["resources"],
       );
       if (resume) {
         state.status = "suspended";
@@ -3929,64 +3909,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         messageCount: state.counts.user + state.counts.assistant,
       }));
   }
-  async function readPage(
+  function readPage(
     requestId: string,
     request: { cursor?: number | null; limit?: number } = {},
   ) {
-    const limit = Math.min(80, Math.max(1, request.limit || 80));
-    const page = await readPiVisibleTranscriptPage(
-      ref(requestId),
-      { ...(request.cursor == null ? {} : { cursor: request.cursor }), limit },
-      options.root,
+    return readPiWorkspacePage(ref(requestId), request, options.root, () =>
+      states.get(requestId),
     );
-    const items: AssistantWorkspaceTranscriptItem[] = [];
-    for (const entry of page.entries) {
-      const payload = entry.payload as Record<string, unknown>;
-      const base = {
-        itemId: entry.entryId,
-        createdAt: entry.createdAt,
-        updatedAt: null,
-        revision: null,
-      };
-      if (entry.kind === "message")
-        items.push({
-          ...base,
-          itemKind: "message",
-          role: payload.role === "user" ? "user" : "assistant",
-          text: String(payload.text),
-          status:
-            payload.status === "incomplete-visible" ? "error" : "complete",
-        });
-      else if (entry.kind === "tool_result")
-        items.push({
-          ...base,
-          itemKind: "tool-call",
-          title: String(payload.name),
-          toolName: String(payload.name),
-          toolKind: null,
-          inputSummary: null,
-          resultSummary: String(payload.text),
-          summary: null,
-          status: payload.status === "failed" ? "failed" : "completed",
-          toolCallId: String(payload.callId),
-        });
-      else if (entry.kind === "thought")
-        items.push({
-          ...base,
-          itemKind: "thought",
-          text: String(payload.text),
-          status: "complete",
-        });
-    }
-    return {
-      items,
-      cursor: page.cursor,
-      limit,
-      total: page.totalVisible,
-      previousCursor: page.cursor ? Math.max(0, page.cursor - limit) : null,
-      nextCursor: page.nextCursor,
-      sourceEventSeq: states.get(requestId)?.revision || 0,
-    };
   }
   /**
    * Resolve a selection before persisting it, inside the owner's command queue.

@@ -41,7 +41,7 @@ const VIRTUAL_RENDER_WINDOW_LIMIT = 120;
 const VIRTUAL_RENDER_BUFFER = 20;
 const VIRTUAL_ESTIMATED_ROW_HEIGHT = 88;
 const VIRTUAL_PAGE_LOAD_THRESHOLD_PX = 320;
-const VIRTUAL_ROW_HEIGHT_CHANGE_THRESHOLD = 1;
+const VIRTUAL_ROW_HEIGHT_CHANGE_THRESHOLD = 0.01;
 const virtualTranscriptStates = new WeakMap();
 const transcriptBottomStickStates = new WeakMap();
 
@@ -52,6 +52,10 @@ function finiteNumber(value, fallback) {
 
 function positiveInteger(value, fallback) {
   return Math.max(1, Math.floor(finiteNumber(value, fallback)));
+}
+
+function positiveHeight(value, fallback) {
+  return Math.max(1, finiteNumber(value, fallback));
 }
 
 function nonNegativeInteger(value, fallback) {
@@ -85,8 +89,7 @@ function getVirtualTranscriptState(container) {
       resizeRaf: null,
       resizeRafUsesTimeout: false,
       lastMeasuredWidth: 0,
-      anchorScrollActive: false,
-      anchorScrollTarget: null,
+      anchorScroll: null,
       latestOptions: null,
       lastVirtual: null,
       lastAnchor: null,
@@ -215,8 +218,7 @@ function resetVirtualTranscriptState(state, ownerKey) {
   state.loadingCursors = new Set();
   state.renderScheduled = false;
   state.renderToken += 1;
-  state.anchorScrollActive = false;
-  state.anchorScrollTarget = null;
+  state.anchorScroll = null;
   state.latestOptions = null;
   state.lastVirtual = null;
   state.lastAnchor = null;
@@ -578,28 +580,18 @@ function pruneVirtualTranscriptRowHeights(state) {
   });
 }
 
-function virtualTranscriptEstimatedText(item) {
-  const source = item || {};
-  return [
-    source.text,
-    source.summary,
-    source.resultSummary,
-    source.inputSummary,
-    source.title,
-    Array.isArray(source.items)
-      ? source.items
-          .map(function (entry) {
-            return virtualTranscriptEstimatedText(entry);
-          })
-          .join(" ")
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-function estimatedVirtualRowHeight(entry, estimatedHeight) {
-  const textLength = virtualTranscriptEstimatedText(entry && entry.item).length;
+function estimatedVirtualRowHeight(entry, estimatedHeight, options) {
+  const item = entry.item || {};
+  const kind = item.itemKind;
+  if (kind === "permission" || kind === "status")
+    return Math.min(estimatedHeight, 56);
+  if (
+    kind === "tool-call" ||
+    (kind === "thought" && !options.expandedIds?.has(thoughtToggleKey(item)))
+  ) {
+    return Math.min(estimatedHeight, 44);
+  }
+  const textLength = String(item.text || "").length;
   if (textLength <= 160) return estimatedHeight;
   const estimatedLines = Math.ceil(textLength / 80);
   return Math.max(estimatedHeight, Math.min(4096, 44 + estimatedLines * 22));
@@ -612,19 +604,20 @@ function measuredVirtualRowHeight(
   estimatedHeight,
   mode,
   isFoldedToolMember,
+  options,
 ) {
   const heights = virtualRowHeightsForMode(state, mode);
   if (heights && heights.has(key)) {
     const stored = Number(heights.get(key));
     if (Number.isFinite(stored) && stored === 0) return 0;
-    return positiveInteger(stored, estimatedHeight);
+    return positiveHeight(stored, estimatedHeight);
   }
   if (isFoldedToolMember) return 0;
-  return estimatedVirtualRowHeight(entry, estimatedHeight);
+  return estimatedVirtualRowHeight(entry, estimatedHeight, options);
 }
 
 function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
-  const estimatedHeight = positiveInteger(
+  const estimatedHeight = positiveHeight(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
@@ -656,6 +649,7 @@ function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
       estimatedHeight,
       mode,
       isFoldedToolMember,
+      options,
     );
     positions.push({
       entry,
@@ -711,10 +705,23 @@ function buildVirtualTranscriptLoadingGap(args) {
         finiteNumber(container.clientHeight, 0),
       ),
     );
-  const estimatedHeight = positiveInteger(
+  const estimatedHeight = positiveHeight(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
+  // A moving tail can leave a hole between two cached pages.
+  const positions = layout.positions;
+  if (positions.at(-1).index - positions[0].index + 1 > positions.length) {
+    for (let i = 1; i < positions.length; i++) {
+      const before = positions[i - 1];
+      const after = positions[i];
+      if (before.bottom >= viewportBottom) break;
+      if (after.index > before.index + 1 && after.top > viewportTop) {
+        requestVirtualTranscriptPage(state, options, before.index + 1);
+        break;
+      }
+    }
+  }
   const sentinelHeight = Math.min(estimatedHeight, 96);
   const topGapHeight = Math.max(0, finiteNumber(firstPosition.top, 0));
   if (
@@ -826,7 +833,7 @@ function isVirtualSpacerAnchor(anchor) {
 
 function setVirtualScrollTop(container, state, nextScrollTop) {
   if (!container) return;
-  const target = Math.max(0, Math.floor(finiteNumber(nextScrollTop, 0)));
+  const target = Math.max(0, finiteNumber(nextScrollTop, 0));
   const current = finiteNumber(container.scrollTop, 0);
   if (Math.abs(current - target) < 1) {
     container.setAttribute(
@@ -835,52 +842,39 @@ function setVirtualScrollTop(container, state, nextScrollTop) {
     );
     return;
   }
-  if (state) {
-    state.anchorScrollActive = true;
-    state.anchorScrollTarget = target;
-  }
-  container.setAttribute("data-assistant-transcript-anchor-scroll", "true");
   container.scrollTop = target;
+  const actual = finiteNumber(container.scrollTop, 0);
   container.setAttribute(
     "data-assistant-transcript-last-scroll-top",
-    String(finiteNumber(container.scrollTop, 0)),
+    String(actual),
   );
-  Promise.resolve().then(function () {
-    if (
-      state &&
-      state.anchorScrollActive &&
-      state.anchorScrollTarget === target
-    ) {
-      state.anchorScrollActive = false;
-      state.anchorScrollTarget = null;
+  if (!state) return;
+  const pending = { target: actual };
+  state.anchorScroll = pending;
+  container.setAttribute("data-assistant-transcript-anchor-scroll", "true");
+  transcriptAnimationFrame(function () {
+    if (state.anchorScroll === pending) {
+      transcriptAnimationFrame(() =>
+        clearAnchorScroll(container, state, pending),
+      );
     }
-    container.removeAttribute("data-assistant-transcript-anchor-scroll");
   });
 }
 
+function clearAnchorScroll(container, state, pending) {
+  if (state.anchorScroll !== pending) return;
+  state.anchorScroll = null;
+  container.removeAttribute("data-assistant-transcript-anchor-scroll");
+}
+
 function isProgrammaticAnchorScroll(container, state) {
-  if (!container) return false;
-  if (
-    container.getAttribute("data-assistant-transcript-anchor-scroll") !==
-      "true" &&
-    !(state && state.anchorScrollActive)
-  ) {
+  const pending = state && state.anchorScroll;
+  if (!pending) return false;
+  if (Math.abs(finiteNumber(container.scrollTop, 0) - pending.target) > 2) {
+    clearAnchorScroll(container, state, pending);
     return false;
   }
-  const current = finiteNumber(container.scrollTop, 0);
-  const target =
-    state && typeof state.anchorScrollTarget === "number"
-      ? state.anchorScrollTarget
-      : current;
-  if (Math.abs(current - target) <= 2) {
-    return true;
-  }
-  if (state) {
-    state.anchorScrollActive = false;
-    state.anchorScrollTarget = null;
-  }
-  container.removeAttribute("data-assistant-transcript-anchor-scroll");
-  return false;
+  return true;
 }
 
 function captureDomScrollAnchor(container, virtual) {
@@ -977,10 +971,15 @@ function restoreVirtualScrollAnchor(
         return entry.index === anchor.index;
       });
     if (!fallbackPosition) return false;
+    let paddingTop = 0;
+    if (typeof window !== "undefined" && window.getComputedStyle) {
+      paddingTop =
+        parseFloat(window.getComputedStyle(container).paddingTop) || 0;
+    }
     setVirtualScrollTop(
       container,
       state,
-      fallbackPosition.top - finiteNumber(anchor.viewportDelta, 0),
+      fallbackPosition.top + paddingTop - finiteNumber(anchor.viewportDelta, 0),
     );
     return true;
   }
@@ -1325,7 +1324,7 @@ function createVirtualTranscriptSpacer(key, kind) {
 }
 
 function updateVirtualTranscriptSpacer(spacer, height, kind) {
-  spacer.style.height = Math.max(0, Math.floor(Number(height) || 0)) + "px";
+  spacer.style.height = Math.max(0, Number(height) || 0) + "px";
   spacer.setAttribute("data-assistant-virtual-spacer-kind", kind);
 }
 
@@ -1341,8 +1340,7 @@ function updateVirtualTranscriptLoadingGap(loading, gap, options) {
     "loading",
     "Loading transcript...",
   );
-  loading.style.height =
-    Math.max(24, Math.floor(Number(gap && gap.height) || 0)) + "px";
+  loading.style.height = Math.max(24, Number(gap && gap.height) || 0) + "px";
   loading.setAttribute("role", "status");
   loading.setAttribute("aria-live", "polite");
   loading.setAttribute(
@@ -1484,6 +1482,8 @@ function reconcileVirtualTranscriptChildren(
   virtual,
   options,
 ) {
+  const first = container.firstElementChild;
+  if (first?.classList.contains("assistant-transcript-empty")) first.remove();
   const descriptors = buildVirtualTranscriptDomDescriptors(rows, virtual);
   const chrome = new Map();
   Array.from(container.children || []).forEach(function (child) {
@@ -1559,10 +1559,11 @@ function measuredElementHeight(node, fallback) {
 }
 
 function measureVirtualTranscriptRows(container, state, options, dirtyRowKeys) {
-  if (!container || !state) return false;
+  if (!container || !state || finiteNumber(container.clientHeight, 0) <= 0)
+    return false;
   const heights = virtualRowHeightsForMode(state, options && options.mode);
   if (!heights) return false;
-  const estimatedHeight = positiveInteger(
+  const estimatedHeight = positiveHeight(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
@@ -1593,13 +1594,13 @@ function measureVirtualTranscriptRows(container, state, options, dirtyRowKeys) {
     const memberKeys = memberKeysRaw
       ? memberKeysRaw.split("\u001f").filter(Boolean)
       : [primaryKey];
-    const height = positiveInteger(
+    const height = positiveHeight(
       measuredElementHeight(row, estimatedHeight),
       estimatedHeight,
     );
     const hasPrevious = heights.has(primaryKey);
     const previous = hasPrevious
-      ? nonNegativeInteger(heights.get(primaryKey), estimatedHeight)
+      ? finiteNumber(heights.get(primaryKey), estimatedHeight)
       : 0;
     if (
       !hasPrevious ||
@@ -1690,9 +1691,12 @@ function installVirtualTranscriptScrollHandler(container, state) {
     if (
       container.getAttribute(
         "data-assistant-transcript-programmatic-scroll",
-      ) === "true" ||
-      isProgrammaticAnchorScroll(container, state)
-    ) {
+      ) === "true"
+    )
+      return;
+    if (isProgrammaticAnchorScroll(container, state)) {
+      // Paging runs after the stickiness listener, so both ignore this scroll.
+      clearAnchorScroll(container, state, state.anchorScroll);
       return;
     }
     state.lastAnchor = null;
@@ -1963,18 +1967,12 @@ function installAssistantTranscriptStickiness(container, threshold) {
     );
     const currentScrollTop = finiteNumber(container.scrollTop, 0);
     if (
-      container.getAttribute("data-assistant-transcript-anchor-scroll") ===
-      "true"
-    ) {
-      const state = virtualTranscriptStates.get(container);
-      if (isProgrammaticAnchorScroll(container, state)) {
-        container.setAttribute(
-          "data-assistant-transcript-last-scroll-top",
-          String(currentScrollTop),
-        );
-        return;
-      }
-    }
+      isProgrammaticAnchorScroll(
+        container,
+        virtualTranscriptStates.get(container),
+      )
+    )
+      return;
     if (
       container.getAttribute(
         "data-assistant-transcript-programmatic-scroll",
@@ -1998,6 +1996,11 @@ function installAssistantTranscriptStickiness(container, threshold) {
       "data-assistant-transcript-last-scroll-top",
       String(currentScrollTop),
     );
+    if (
+      currentScrollTop === previousScrollTop &&
+      container.getAttribute("data-assistant-transcript-stick") === "false"
+    )
+      return;
     if (currentScrollTop < previousScrollTop) {
       container.setAttribute("data-assistant-transcript-stick", "false");
       syncScrollToBottomButton(container);
@@ -2009,6 +2012,19 @@ function installAssistantTranscriptStickiness(container, threshold) {
     );
     syncScrollToBottomButton(container);
   });
+  container.addEventListener(
+    "wheel",
+    function (event) {
+      if (event.deltaY >= 0 || container.scrollTop <= 0) return;
+      cancelAssistantTranscriptBottomStick(container);
+      container.setAttribute("data-assistant-transcript-stick", "false");
+      container.removeAttribute(
+        "data-assistant-transcript-programmatic-scroll",
+      );
+      syncScrollToBottomButton(container);
+    },
+    { passive: true },
+  );
 }
 
 function shouldStickAssistantTranscript(container, threshold) {
@@ -2296,10 +2312,14 @@ function formatThoughtTailPreview(text) {
   return "…" + normalized.slice(-THOUGHT_PREVIEW_MAX_CHARS);
 }
 
+function thoughtToggleKey(item) {
+  return "thought-expand:item:" + String(item.itemId);
+}
+
 function withThoughtExpansion(item, _mode, expandedIds) {
   if (!item || item.rowKind !== "thought") return item;
   const hasSet = expandedIds && typeof expandedIds.has === "function";
-  const toggleKey = "thought-expand:" + String(item.rowKey || "");
+  const toggleKey = thoughtToggleKey(item);
   return Object.assign({}, item, {
     expanded: hasSet ? expandedIds.has(toggleKey) : false,
     thoughtToggleKey: toggleKey,
