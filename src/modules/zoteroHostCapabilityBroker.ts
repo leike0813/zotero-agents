@@ -11798,9 +11798,11 @@ async function executeManagedParentSetMutation(
                 )
               ) {
                 const marker = `<div data-zs-block="representative-image" data-zs-version="1" data-zs-representative_image_status="pending"><figure data-zs-block="representative-image-figure"><img data-zotero-agents-image-slot="representative" alt="${escapeAttribute(input.imageAltText || "Representative image")}"></figure></div>`;
-                plannedContent = /<\/div>\s*$/iu.test(plannedContent)
-                  ? plannedContent.replace(/<\/div>\s*$/iu, `${marker}</div>`)
-                  : `${plannedContent}${marker}`;
+                const anchor =
+                  /<\/h1>/iu.exec(plannedContent) ??
+                  /<div\b[^>]*data-zs-view\b[^>]*>/iu.exec(plannedContent);
+                const at = anchor ? anchor.index + anchor[0].length : 0;
+                plannedContent = `${plannedContent.slice(0, at)}${marker}${plannedContent.slice(at)}`;
               }
               if (input.sourceRef && artifactKind === "digest") {
                 const marker = `<span data-zs-block="meta" data-zs-meta="source-attachment" data-zs-source_attachment_item_key="${escapeAttribute(input.sourceRef.key)}" data-zs-source_attachment_library_id="${input.sourceRef.libraryId}"></span>`;
