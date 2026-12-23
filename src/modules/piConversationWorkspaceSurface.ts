@@ -19,6 +19,7 @@ import {
 } from "./assistant/workspace/assistantWorkspaceSurfaceSkeleton";
 import { createAssistantMessageCounts } from "./assistant/publication/assistantMessageCounts";
 import { listPiModelConfigurationChoices } from "./piProviderConfiguration";
+import { mapPiWorkspaceTranscript } from "./piWorkspaceTranscript";
 import type { AssistantExecutionDisplayMode } from "./assistant/publication/assistantExecutionDisplayPolicy";
 import { getStringOrFallback } from "../utils/locale";
 import {
@@ -138,7 +139,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
     },
     mapChange(
       change: PiConversationChange,
-      context:
+      _context:
         | { executionDisplayMode?: AssistantExecutionDisplayMode }
         | undefined = {},
     ) {
@@ -152,11 +153,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
         publicationKinds: [
           ...new Set(change.kinds.flatMap((kind) => CHANGE_KINDS[kind])),
         ],
-        transcript: {
-          events: change.transcriptEvents || [],
-          sourceEventSeq: change.sourceEventSeq || 0,
-          visibility: context?.executionDisplayMode || ("live" as const),
-        },
+        transcript: mapPiWorkspaceTranscript(change),
       };
     },
     async readOwnerRegions({

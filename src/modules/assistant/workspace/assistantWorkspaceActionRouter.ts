@@ -2114,12 +2114,15 @@ export async function handleChildAction(
     source: source || tab,
     payload: actionPayload,
   };
-  if (
-    (source === "pi-conversations" || source === "pi-skill-runs") &&
-    action === "open-backend-manager"
-  ) {
-    await shellHost.openZoteroAgentSettings({ window: host.win });
-    return;
+  if (source === "pi-conversations" || source === "pi-skill-runs") {
+    if (action === "open-backend-manager") {
+      await shellHost.openZoteroAgentSettings({ window: host.win });
+      return;
+    }
+    if (action === "set-execution-display-mode") {
+      setAssistantWorkspaceExecutionDisplayMode(host, actionPayload.mode);
+      return;
+    }
   }
   const replyAction =
     owner &&

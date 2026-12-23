@@ -464,6 +464,172 @@ describe("Pi Conversation workspace publication", function () {
     await coordinator.dispose();
   });
 
+  it("retries a Pi rebase overtaken by a new event and keeps the byte-limited tail", function () {
+    const owner = createPiConversationWorkspaceOwner("race");
+    const posted: AssistantWorkspacePublication[] = [];
+    let rebases = 0;
+    const coordinator = new AssistantWorkspacePublicationCoordinator({
+      scopeKey: "race",
+      getActiveOwner: () => owner,
+      post: (publication) => !!posted.push(publication),
+      onTranscriptRebaseRequired: () => {
+        rebases++;
+      },
+    });
+    const item = (itemId: string) => ({
+      itemId,
+      itemKind: "message" as const,
+      role: "assistant" as const,
+      text: itemId,
+      createdAt: "2026-12-23T00:00:00Z",
+      updatedAt: null,
+      status: "complete" as const,
+      revision: null,
+    });
+    const snapshot = (seq: number, ids: string[]) =>
+      coordinator.publishTranscriptSnapshot({
+        owner,
+        cause: "rebase",
+        region: {
+          owner,
+          status: "ready",
+          error: null,
+          transcriptRevision: 0,
+          page: {
+            pageKey: owner.ownerKey + "\ntail:80",
+            startCursor: 70,
+            limit: 80,
+            previousCursor: 40,
+            nextCursor: null,
+            totalVisibleItemCount: 70 + ids.length,
+            sourceEventSeq: seq,
+            items: ids.map(item),
+          },
+        },
+      });
+    const insert = (id: string, seq: number) =>
+      coordinator.publishTranscriptMutations({
+        owner,
+        sourceEventSeq: seq,
+        visibility: "live",
+        events: [
+          {
+            boundary: "hard-boundary",
+            cardinality: "insert",
+            mutation: { op: "upsert_item", item: item(id) },
+          },
+        ],
+      });
+    const ack = (gap = false) =>
+      coordinator.acknowledge({
+        publicationId: posted.at(-1)!.publicationId,
+        stage: "render-complete",
+        outcome: gap ? "rejected" : "accepted",
+        ...(gap ? { reason: "gap" as const } : {}),
+      });
+    const tail = Array.from({ length: 30 }, (_, index) => String(index));
+    snapshot(0, tail);
+    ack();
+    insert("A", 1);
+    ack(true);
+    insert("B", 2);
+    snapshot(1, [...tail, "A"]);
+    assert.equal(rebases, 2);
+    assert.lengthOf(posted, 2);
+    snapshot(2, [...tail, "A", "B"]);
+    ack();
+    // A second read started earlier may finish after the successful retry.
+    snapshot(1, [...tail, "A"]);
+    assert.lengthOf(posted, 3);
+    assert.equal(rebases, 2);
+    insert("C", 3);
+    assert.nestedInclude(posted.at(-1)!, {
+      "payload.page.startCursor": 70,
+      "payload.page.previousCursor": 40,
+      "payload.page.totalVisibleItemCount": 103,
+      "payload.mutations[0].item.itemId": "C",
+    });
+    for (let seq = 4; seq <= 51; seq++) {
+      ack();
+      insert("new-" + seq, seq);
+    }
+    assert.nestedInclude(posted.at(-1)!, {
+      "payload.page.startCursor": 71,
+      "payload.page.previousCursor": 70,
+    });
+  });
+
+  for (const mode of ["live", "boundary", "silent"] as const)
+    it(`keeps the ${mode} projection consistent through a mid-stream page read`, async function () {
+      const prior = getPref("assistantExecutionDisplayMode");
+      let resume!: () => void;
+      const paused = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let started!: () => void;
+      const streaming = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const coordinator = createPiConversationCoordinator({
+        root,
+        resolveModel: async () => MODEL,
+        definitions: async () => [],
+        modelSource: () =>
+          async function* () {
+            yield "first";
+            if (mode !== "live") started();
+            await paused;
+            yield " second";
+          },
+      });
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      const owner = createPiConversationWorkspaceOwner(id);
+      const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+      const events: string[] = [];
+      coordinator.subscribe((change) => {
+        for (const { mutation } of change.transcriptEvents || []) {
+          events.push(mutation.op);
+          if (
+            mutation.op === "upsert_item" &&
+            mutation.item.itemKind === "message" &&
+            mutation.item.status === "streaming"
+          )
+            started();
+        }
+      });
+      try {
+        setPref("assistantExecutionDisplayMode", mode);
+        const sent = await coordinator.send(id, "Question");
+        await Promise.race([streaming, sent.result]);
+        const read = async () =>
+          (await adapter.readTranscriptPage({ owner, request: { limit: 1 } }))
+            .page!;
+        const live = await read();
+        resume();
+        await sent.result;
+        const done = await read();
+        if (mode === "live") {
+          assert.equal(live.items[0].status, "streaming");
+          assert.equal(live.items[0].text, "first");
+          assert.equal(live.totalVisibleItemCount, 2);
+          assert.equal(live.startCursor, 1);
+          assert.equal(live.items[0].itemId, done.items[0].itemId);
+          assert.includeMembers(events, ["append_text", "patch_item"]);
+        } else {
+          assert.equal(live.totalVisibleItemCount, 1);
+          assert.equal(live.items[0].text, "Question");
+          assert.deepEqual(events, ["upsert_item", "upsert_item"]);
+        }
+        assert.equal(done.items[0].status, "complete");
+        assert.equal(done.items[0].text, "first second");
+      } finally {
+        resume();
+        setPref("assistantExecutionDisplayMode", prior);
+        await coordinator.dispose();
+      }
+    });
+
   it("archives into the archived list and restores the same owner identity", async function () {
     const coordinator = createCoordinator();
     const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
@@ -854,6 +1020,67 @@ describe("Pi Skill Run workspace publication", function () {
       baseUrl: "local://builtin-pi",
     },
     orchestrationContext: { workflowId: "test-workflow", jobId: "test-job" },
+  });
+
+  it("keeps all visible Skill Run facts and message states across snapshots", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("fixture");
+      },
+    });
+    const { requestId } = await coordinator.execute(request());
+    const ref = { kind: "skill_run" as const, ownerId: requestId };
+    const facts = [
+      { kind: "message", payload: { role: "user", text: "prompt" } },
+      { kind: "compaction", payload: {} },
+      { kind: "thought", payload: { text: "reasoning" } },
+      {
+        kind: "tool_result",
+        payload: {
+          name: "tool",
+          callId: "call",
+          status: "completed",
+          text: "x".repeat(15000),
+        },
+      },
+      {
+        kind: "message",
+        payload: {
+          role: "assistant",
+          status: "incomplete-visible",
+          text: "partial",
+        },
+      },
+      { kind: "turn_terminal", payload: { status: "failed" } },
+    ];
+    for (const fact of facts) await appendPiOwnerFact(ref, fact, root);
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const owner = createPiSkillRunsWorkspaceOwner(requestId);
+    const read = async () =>
+      (await adapter.readTranscriptPage({ owner })).page!;
+    const page = await read();
+    assert.equal(page.items.length, page.totalVisibleItemCount);
+    assert.deepEqual(
+      page.items.map((item) => item.itemKind),
+      ["message", "status", "thought", "tool-call", "message", "status"],
+    );
+    assert.equal(page.items[3].resultSummary.length, 12000);
+    assert.equal(page.items[4].status, "error");
+    const fallback = adapter.mapChange({ requestId, kinds: ["transcript"] });
+    assert.isUndefined(fallback.transcript);
+    const priorMode = getPref("assistantExecutionDisplayMode");
+    try {
+      setPref("assistantExecutionDisplayMode", "silent");
+      const silent = await read();
+      assert.equal(silent.totalVisibleItemCount, 3);
+      assert.deepEqual(
+        silent.items.map((item) => item.itemKind),
+        ["message", "message", "status"],
+      );
+    } finally {
+      setPref("assistantExecutionDisplayMode", priorMode);
+    }
   });
 
   it("publishes navigation, every region and a page-first transcript", async function () {

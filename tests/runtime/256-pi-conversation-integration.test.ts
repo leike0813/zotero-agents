@@ -455,6 +455,11 @@ describe("Pi Conversation integration", function () {
       await coordinator.create();
       const id = coordinator.selectedId!;
 
+      const cardinalities: string[] = [];
+      coordinator.subscribe((change) => {
+        for (const event of change.transcriptEvents || [])
+          cardinalities.push(event.cardinality);
+      });
       assert.equal(
         (await (await coordinator.send(id, "First")).result).status,
         "failed",
@@ -462,6 +467,7 @@ describe("Pi Conversation integration", function () {
       const entries = (
         await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
       ).entries;
+      assert.deepEqual(cardinalities, ["insert", "insert", "retain", "insert"]);
       const incomplete = entries.find(
         (entry) =>
           entry.kind === "message" &&
@@ -740,7 +746,15 @@ describe("Pi Conversation integration", function () {
     await (
       await coordinator.send(id, "Second")
     ).result;
+    const compacted: string[] = [];
+    coordinator.subscribe((change) => {
+      for (const { mutation } of change.transcriptEvents || []) {
+        if (mutation.op === "upsert_item")
+          compacted.push(mutation.item.itemKind);
+      }
+    });
     await coordinator.compact(id);
+    assert.deepEqual(compacted, ["status"]);
     assert.isTrue(
       (
         await inspectPiOwner({ kind: "conversation", ownerId: id }, root)

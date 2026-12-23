@@ -1,3 +1,4 @@
+import { getPref, setPref } from "../../src/utils/prefs";
 import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import {
@@ -520,6 +521,8 @@ describe("pi conversation permission routing", function () {
   const host = {
     activeTab: "pi-conversations",
     activeTarget: "library",
+    shell: {},
+    streamingRenderPreferenceLocalWriteDepth: 0,
     win: {
       prompt: () => promptResult,
     },
@@ -542,6 +545,29 @@ describe("pi conversation permission routing", function () {
       normalizeTab: (value) => String(value || "pi-conversations") as never,
       resolveCurrentShellWindow: () => null,
     });
+  });
+
+  it("applies execution display changes from either Pi source", async function () {
+    const prior = getPref("assistantExecutionDisplayMode");
+    try {
+      for (const source of ["pi-conversations", "pi-skill-runs"]) {
+        setPref("assistantExecutionDisplayMode", "live");
+        await handleChildAction(
+          host,
+          "library" as never,
+          {
+            source,
+            owner: null,
+            actionId: "mode",
+            action: "set-execution-display-mode",
+            payload: { mode: "boundary" },
+          } as never,
+        );
+        assert.equal(getPref("assistantExecutionDisplayMode"), "boundary");
+      }
+    } finally {
+      setPref("assistantExecutionDisplayMode", prior);
+    }
   });
 
   it("routes both local sources to Agent Settings", async function () {

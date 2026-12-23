@@ -486,6 +486,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
   const createdAt = String(source.createdAt || "");
   const updatedAt = source.updatedAt ? String(source.updatedAt) : null;
   if (!itemId) throw new Error("assistant-workspace-transcript-item-id");
+  const state = source.state ?? source.status;
   if (itemKind === "message") {
     const revisionSource = asRecord(source.revision);
     return {
@@ -498,10 +499,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
           ? source.role
           : "assistant",
       text: String(source.text || ""),
-      status:
-        source.state === "streaming" || source.state === "error"
-          ? source.state
-          : "complete",
+      status: state === "streaming" || state === "error" ? state : "complete",
       revision: revisionSource
         ? {
             count: Math.max(0, Number(revisionSource.count) || 0),
@@ -525,10 +523,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       createdAt,
       updatedAt,
       text: String(source.text || ""),
-      status:
-        source.state === "streaming" || source.state === "error"
-          ? source.state
-          : "complete",
+      status: state === "streaming" || state === "error" ? state : "complete",
     };
   }
   if (itemKind === "tool_call" || itemKind === "tool-call") {

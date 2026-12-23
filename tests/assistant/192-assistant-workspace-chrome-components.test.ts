@@ -4417,7 +4417,7 @@ describe("Assistant Workspace chrome components", function () {
       },
     ];
 
-    it("preserves plain (ungrouped tools, expanded thought) vs bubble (grouped tools, collapsed thought) divergence", function () {
+    it("groups tools only in bubble mode and collapses thoughts by default in both modes", function () {
       const container = environment.document.createElement("section");
       environment.document.body.appendChild(container);
       const expandedIds = new Set<string>();

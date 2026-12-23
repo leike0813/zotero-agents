@@ -2387,6 +2387,7 @@ export async function recordPiConversationPreparation(
 export function createPiConversationPreparationAdapter(
   ref: PiOwnerRef,
   root?: string,
+  onCompaction?: (entry: PiTranscriptEntry) => void,
 ): Pick<PiTurnPreparationPorts, "record" | "commitCompaction"> {
   return {
     async record(record: TurnPreparationRecord, expected: PiTranscriptBasis) {
@@ -2440,7 +2441,7 @@ export function createPiConversationPreparationAdapter(
         )
           return { status: "stale" as const };
         const parent = inspection.entries.at(-1)?.entryId;
-        await transaction.append({
+        const { entry } = await transaction.append({
           entryId: `compaction-${inspection.entries.length + 1}`,
           turnId,
           kind: "compaction",
@@ -2452,6 +2453,7 @@ export function createPiConversationPreparationAdapter(
           ...(parent ? { parentEntryId: parent } : {}),
         });
         await project(ref, inspection, root, transaction.updateIndex);
+        onCompaction?.(entry);
         // Recorded only after the compaction entry is durable, so the evidence
         // never claims a summary the transcript does not contain.
         recordPiRuntimeAudit({

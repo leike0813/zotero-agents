@@ -225,6 +225,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # Assistant Workspace UI硬约束
 
+- Pi Conversation 与 Skill Run 的快照和增量共用 `piWorkspaceTranscript.ts`。显示模式过滤先于可见计数，按原始字节预算确定相邻页，重新读取不能覆盖更新的事件。同一文档同一 owner 切回时刷新内容并保留阅读位置，切换 owner 或文档仍先发 loading。
+
 - 回复提交以既有 actionId 和 source/owner 隔离，点击后先发布本地提交反馈并锁定重复提交；排队、会话恢复和 transcript hydrate 不得阻塞本地用户消息显示。正式回声按 transcript item identity 合并，不能按文本去重；提交失败保留错误行和可恢复草稿，后续 agent 执行失败不得回写为回复被拒。认证输入不得进入本地 transcript 回声。
 
 - transcript/prompting 是 Assistant Workspace 中最高频的更新路径，transcript 渲染必须与 toolbar、banner、plan、hint、reply、context drawer、details drawer、permission drawer 等非 transcript DOM 渲染解耦。

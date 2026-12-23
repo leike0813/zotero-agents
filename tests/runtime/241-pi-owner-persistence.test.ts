@@ -1102,7 +1102,7 @@ describe("Pi owner persistence in Node", function () {
       root,
     );
     const largeText = "x".repeat(900 * 1024);
-    for (let index = 1; index <= 6; index += 1) {
+    for (let index = 1; index <= 10; index += 1) {
       await appendPiConversationFact(
         created.ref,
         {
@@ -1115,12 +1115,19 @@ describe("Pi owner persistence in Node", function () {
     }
 
     const tail = await readPiConversationPage(created.ref, {}, root);
-    assert.equal(tail.cursor, 2);
+    assert.equal(tail.cursor, 6);
     assert.deepEqual(
       tail.entries.map((entry) => entry.entryId),
-      ["e3", "e4", "e5", "e6"],
+      ["e7", "e8", "e9", "e10"],
     );
     assert.isNull(tail.nextCursor);
+    const previous = await readPiConversationPage(
+      created.ref,
+      { cursor: tail.previousCursor! },
+      root,
+    );
+    assert.equal(previous.nextCursor, tail.cursor);
+    assert.equal(previous.previousCursor, 0);
 
     const forward = await readPiConversationPage(
       created.ref,

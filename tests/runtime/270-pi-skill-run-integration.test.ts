@@ -770,8 +770,22 @@ describe("Pi Skill Run integration", function () {
         }),
       });
 
+      const updates: string[] = [];
+      coordinator.subscribe((change) => {
+        for (const { mutation } of change.transcriptEvents || []) {
+          if (mutation.op === "patch_item")
+            updates.push(String(mutation.patch.status));
+          if (mutation.op === "upsert_item")
+            updates.push(
+              mutation.item.itemKind === "message"
+                ? mutation.item.role
+                : mutation.item.itemKind,
+            );
+        }
+      });
       const result = await coordinator.execute(request());
       assert.equal(result.status, "failed");
+      assert.deepEqual(updates, ["user", "assistant", "error", "status"]);
       const entries = (
         await inspectPiOwner(
           { kind: "skill_run", ownerId: result.requestId },
@@ -1266,6 +1280,8 @@ describe("Pi Skill Run integration", function () {
         createPiTextProviderSource({
           steps: [
             {
+              text: "Submitting the answer",
+              thinking: "Check the answer",
               toolCalls: [
                 {
                   callId: "submit-after-answer",
@@ -1277,7 +1293,6 @@ describe("Pi Skill Run integration", function () {
                 },
               ],
             },
-            { text: "Done" },
           ],
         }),
     });
@@ -1318,6 +1333,18 @@ describe("Pi Skill Run integration", function () {
     );
     const latest = (await restored.readModel(result.requestId))
       .interactionBatch!;
+    const published: string[] = [];
+    const completed: string[] = [];
+    restored.subscribe((change) => {
+      for (const { mutation } of change.transcriptEvents || []) {
+        if (mutation.op === "upsert_item") published.push(mutation.item.itemId);
+        if (
+          mutation.op === "patch_item" &&
+          mutation.patch.status === "complete"
+        )
+          completed.push(mutation.itemId);
+      }
+    });
     await restored.submitInteraction(result.requestId, {
       batchId: batch.batchId,
       baseRevision: latest.revision,
@@ -1347,6 +1374,23 @@ describe("Pi Skill Run integration", function () {
         (entry.payload as { callId?: string }).callId === "ask",
     );
     assert.lengthOf(askResult, 1);
+    const page = await restored.readPage(result.requestId);
+    assert.isTrue(page.items.some((item) => item.itemKind === "thought"));
+    assert.include(
+      completed,
+      page.items.find(
+        (item) =>
+          item.itemKind === "message" && item.text === "Submitting the answer",
+      )?.itemId,
+    );
+    assert.deepEqual(
+      published,
+      page.items
+        .slice(
+          page.items.findIndex((item) => item.itemId === askResult[0].entryId),
+        )
+        .map((item) => item.itemId),
+    );
     const answer = JSON.parse((askResult[0].payload as { text: string }).text);
     assert.lengthOf(answer.answers, 2);
     assert.equal(answer.answers[1].answer.kind, "unanswered");

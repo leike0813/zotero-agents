@@ -1716,12 +1716,19 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
 
   function renderTranscriptPage(owner, page, transcriptRevision) {
     transcriptRenderer.renderAssistantTranscript({
-      container: elements.transcript,
+      ...transcriptRenderOptions(owner),
       items: page.items,
       virtualized: ui.transcriptPaginationVirtualizationEnabled !== false,
-      ownerKey: owner.ownerKey,
       page,
       transcriptRevision,
+    });
+    return true;
+  }
+
+  function transcriptRenderOptions(owner) {
+    return {
+      container: elements.transcript,
+      ownerKey: owner?.ownerKey,
       mode: ui.chatDisplayMode,
       variant: source === "acp-chat" ? "acp-chat" : "skillrunner",
       expandedIds: ui.expandedTranscriptRows,
@@ -1731,13 +1738,7 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         labels && labels.assistantPanel && labels.assistantPanel.transcript
           ? labels.assistantPanel.transcript
           : labels.transcript || {},
-      emptyText:
-        text(
-          labels &&
-            labels.assistantPanel &&
-            labels.assistantPanel.transcript &&
-            labels.assistantPanel.transcript.empty,
-        ) || "",
+      emptyText: text(labels?.assistantPanel?.transcript?.empty) || "",
       onRequestPage: function (request) {
         const cursor = Number(request && request.cursor);
         if (!Number.isFinite(cursor)) return;
@@ -1753,15 +1754,12 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         );
       },
       onToggleExpanded: function (id) {
-        if (ui.expandedTranscriptRows.has(id)) {
+        if (ui.expandedTranscriptRows.has(id))
           ui.expandedTranscriptRows.delete(id);
-        } else {
-          ui.expandedTranscriptRows.add(id);
-        }
+        else ui.expandedTranscriptRows.add(id);
         renderTranscript();
       },
-    });
-    return true;
+    };
   }
 
   // Pi Conversations clear the composer only after the host durably admits
@@ -2165,22 +2163,12 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
       result.snapshot.selection.transcript;
     const page = rendererPage(region);
     return transcriptRenderer.applyAssistantTranscriptEffectsExact({
-      container: elements.transcript,
+      ...transcriptRenderOptions(owner),
       effect,
       affectedItems: effect.affectedItems || [],
       virtualized:
         !!page && ui.transcriptPaginationVirtualizationEnabled !== false,
-      ownerKey: owner ? owner.ownerKey : undefined,
       page: page || undefined,
-      mode: ui.chatDisplayMode,
-      variant: source === "acp-chat" ? "acp-chat" : "skillrunner",
-      expandedIds: ui.expandedTranscriptRows,
-      renderMarkdown: markdown,
-      formatTime,
-      labels:
-        labels && labels.assistantPanel && labels.assistantPanel.transcript
-          ? labels.assistantPanel.transcript
-          : labels.transcript || {},
       onEffectRendered: function (observation) {
         sendAction(
           ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS.PUBLICATION_RENDER_OBSERVATION,
@@ -2343,8 +2331,20 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         ? payload.configuration
         : {};
     const mode = text(config.executionDisplayMode);
+    const previousExecutionDisplayMode = ui.executionDisplayMode;
     ui.executionDisplayMode =
       mode === "boundary" || mode === "silent" ? mode : "live";
+    if (
+      source.startsWith("pi-") &&
+      (previousExecutionDisplayMode === "silent") !==
+        (ui.executionDisplayMode === "silent")
+    ) {
+      const owner = selectedOwner(snapshot);
+      transcriptRenderer.resetAssistantTranscriptVirtualState(
+        elements.transcript,
+        owner ? owner.ownerKey : "",
+      );
+    }
     ui.transcriptPaginationVirtualizationEnabled =
       config.transcriptPaginationVirtualizationEnabled !== false;
     actionRegistry =

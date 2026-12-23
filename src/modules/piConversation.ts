@@ -97,7 +97,6 @@ import {
   admitPiConversationTurn,
   readPiConversationTranscriptSnapshot,
   createPiConversationPreparationAdapter,
-  readPiConversationPage,
   getPiConversationProjection,
   listPiOwnerInventory,
   assessPiOwnerRecovery,
@@ -111,10 +110,13 @@ import {
   waitForPiShutdown,
   type PiExecutionLease,
 } from "./piRuntimeLifecycle";
-import type {
-  AssistantWorkspaceTranscriptItem,
-  AssistantWorkspaceTranscriptMutationEvent,
-} from "./assistant/publication/assistantWorkspaceTranscriptPublication";
+import {
+  appendPiWorkspaceText,
+  commitPiWorkspaceItems,
+  readPiWorkspacePage,
+  type PiTranscriptState,
+} from "./piWorkspaceTranscript";
+import type { AssistantWorkspaceTranscriptMutationEvent } from "./assistant/publication/assistantWorkspaceTranscriptPublication";
 
 export type PiConversationResource =
   | {
@@ -201,7 +203,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
   let disposed = false;
   const states = new Map<
     string,
-    {
+    PiTranscriptState & {
       status:
         | "idle"
         | "busy"
@@ -212,9 +214,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       turnId: string;
       abort?: () => void;
       result?: Promise<PiTurnResult>;
-      text: string;
       itemId: string;
-      revision: number;
       unread: boolean;
       failure?: string;
       httpFailure?: string;
@@ -259,7 +259,6 @@ export function createPiConversationCoordinator(options: Options = {}) {
             ? "failed"
             : "idle",
         turnId: persisted?.latestTurnId || "",
-        text: "",
         itemId: "",
         revision: persisted?.contextRevision || 0,
         unread: false,
@@ -465,14 +464,14 @@ export function createPiConversationCoordinator(options: Options = {}) {
     leaseOf.delete(conversationId);
     lease.release();
   };
-  const fact = (
+  const fact = async (
     conversationId: string,
     kind: string,
     payload: unknown,
     turnId?: string,
     entryId?: string,
-  ) =>
-    appendPiConversationFact(
+  ) => {
+    const result = await appendPiConversationFact(
       ref(conversationId),
       {
         kind,
@@ -482,6 +481,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
       },
       options.root,
     );
+    publishEntries(conversationId, [result.entry]);
+    return result;
+  };
   /**
    * One observed failure gets one canonical core, committed before any audit
    * evidence or higher projection references it. This helper deliberately
@@ -718,107 +720,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
     });
     emit(conversationId, ["control", "presentation", "details"]);
   }
-  function publishItem(
+  function publishEntries(
     conversationId: string,
-    item: AssistantWorkspaceTranscriptItem,
+    entries: readonly PiTranscriptEntry[],
   ) {
-    const current = state(conversationId);
-    emit(conversationId, ["transcript"], {
-      sourceEventSeq: ++current.revision,
-      transcriptEvents: [
-        {
-          boundary: "hard-boundary",
-          cardinality: "insert",
-          mutation: { op: "upsert_item", item },
-        },
-      ],
-    });
+    const update = commitPiWorkspaceItems(state(conversationId), entries);
+    if (update) emit(conversationId, ["transcript"], update);
   }
-  function messageItem(
-    entry: PiTranscriptEntry,
-  ): AssistantWorkspaceTranscriptItem | null {
-    const payload = entry.payload as Record<string, any>;
-    const base = {
-      itemId: entry.entryId,
-      createdAt: entry.createdAt,
-      updatedAt: null,
-    };
-    if (entry.kind === "message")
-      return {
-        ...base,
-        itemKind: "message",
-        role: payload.role,
-        text:
-          payload.text ||
-          (payload.resources || [])
-            .map((resource: { displayName: string }) => resource.displayName)
-            .join("\n"),
-        status: payload.status === "incomplete-visible" ? "error" : "complete",
-        revision: null,
-      };
-    if (entry.kind === "thought")
-      return {
-        ...base,
-        itemKind: "thought",
-        text: payload.text || "",
-        status: "complete",
-      };
-    if (entry.kind === "tool_result")
-      return {
-        ...base,
-        itemKind: "tool-call",
-        toolCallId: payload.callId,
-        title: payload.name,
-        toolName: payload.name,
-        toolKind: null,
-        inputSummary: null,
-        resultSummary: String(payload.text || "").slice(0, 12000),
-        summary: null,
-        status: payload.status === "completed" ? "completed" : "failed",
-      };
-    if (entry.kind === "compaction")
-      return {
-        ...base,
-        itemKind: "status",
-        level: "info",
-        label: "Compacted",
-        text: "",
-      };
-    if (entry.kind === "turn_terminal" && payload.status === "failed")
-      return {
-        ...base,
-        itemKind: "status",
-        level: "error",
-        label: "Failed",
-        text: [payload.failure, payload.httpFailure]
-          .filter(Boolean)
-          .join(" · "),
-      };
-    return null;
-  }
-  async function readPage(
+  function readPage(
     conversationId: string,
     request: { cursor?: number | null; limit?: number } = {},
   ) {
-    const limit = Math.min(80, Math.max(1, request.limit || 80));
-    const page = await readPiConversationPage(
-      ref(conversationId),
-      { ...(request.cursor == null ? {} : { cursor: request.cursor }), limit },
-      options.root,
+    return readPiWorkspacePage(ref(conversationId), request, options.root, () =>
+      state(conversationId),
     );
-    const cursor = page.cursor;
-    const items = page.entries
-      .map(messageItem)
-      .filter((item): item is AssistantWorkspaceTranscriptItem => !!item);
-    return {
-      items,
-      cursor,
-      limit,
-      total: page.totalVisible,
-      previousCursor: cursor ? Math.max(0, cursor - limit) : null,
-      nextCursor: page.nextCursor,
-      sourceEventSeq: state(conversationId).revision,
-    };
   }
   async function definitions(
     conversationId: string,
@@ -1171,6 +1086,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       ...createPiConversationPreparationAdapter(
         ref(conversationId),
         options.root,
+        (entry) => publishEntries(conversationId, [entry]),
       ),
       estimator: {
         id: estimator.id,
@@ -1411,7 +1327,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
           signal,
         );
         current.itemId = id("assistant");
-        current.text = "";
+        current.streamingItem = undefined;
         const messages: PiRuntimeMessage[] = context.messages.map((message) => {
           if (message.role === "tool")
             return {
@@ -1506,38 +1422,17 @@ export function createPiConversationCoordinator(options: Options = {}) {
             return;
           const entries = await recorder.record(event, {
             itemId: current.itemId,
-            text: current.text,
+            text: current.streamingItem?.text ?? "",
           });
+          if (entries.length) publishEntries(conversationId, entries);
           if (event.kind === "text_delta") {
-            if (!current.text)
-              publishItem(conversationId, {
-                itemId: current.itemId,
-                itemKind: "message",
-                role: "assistant",
-                text: event.text,
-                createdAt: new Date().toISOString(),
-                updatedAt: null,
-                status: "streaming",
-                revision: null,
-              });
-            else
-              emit(conversationId, ["transcript"], {
-                sourceEventSeq: ++current.revision,
-                transcriptEvents: [
-                  {
-                    boundary: "text-continuation",
-                    cardinality: "retain",
-                    mutation: {
-                      op: "append_text",
-                      itemId: current.itemId,
-                      text: event.text,
-                    },
-                  },
-                ],
-              });
-            current.text += event.text;
+            const update = appendPiWorkspaceText(
+              current,
+              current.itemId,
+              event.text,
+            );
+            if (update) emit(conversationId, ["transcript"], update);
           } else if (event.kind === "assistant_message") {
-            const entry = entries.find((entry) => entry.kind === "message")!;
             current.usage.main += event.usage.totalTokens;
             current.usage.input += event.usage.input;
             current.usage.output += event.usage.output;
@@ -1546,32 +1441,10 @@ export function createPiConversationCoordinator(options: Options = {}) {
             if (event.usage.costEstimate === null)
               current.usage.costUnknown += 1;
             else current.usage.cost += event.usage.costEstimate;
-            if (event.thinking) {
-              const thought = entries.find(
-                (entry) => entry.kind === "thought",
-              )!;
-              publishItem(conversationId, messageItem(thought)!);
-            }
-            if (current.text)
-              emit(conversationId, ["transcript"], {
-                sourceEventSeq: ++current.revision,
-                transcriptEvents: [
-                  {
-                    boundary: "hard-boundary",
-                    cardinality: "retain",
-                    mutation: {
-                      op: "patch_item",
-                      itemId: current.itemId,
-                      patch: { status: "complete" },
-                    },
-                  },
-                ],
-              });
-            else publishItem(conversationId, messageItem(entry)!);
             if (selectedId !== conversationId) current.unread = true;
           } else if (event.kind === "tool_result") {
             const result = JSON.parse(event.text) as PiGatewayCallResult;
-            const entry = await fact(
+            await fact(
               conversationId,
               "tool_result",
               {
@@ -1588,16 +1461,10 @@ export function createPiConversationCoordinator(options: Options = {}) {
             );
             if (result.effectCertainty === "unknown")
               current.status = "recovery_required";
-            publishItem(conversationId, messageItem(entry.entry)!);
           } else if (
             event.kind === "invocation_terminal" ||
             event.kind === "terminal"
           ) {
-            const incomplete = entries.find(
-              (entry) => entry.kind === "message",
-            );
-            if (incomplete)
-              publishItem(conversationId, messageItem(incomplete)!);
             if (event.kind === "invocation_terminal" && event.usage) {
               current.usage.main += event.usage.totalTokens;
               current.usage.input += event.usage.input;
@@ -1749,6 +1616,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         current.navigationTarget = undefined;
         current.definitions = [];
       }
+      current.streamingItem = undefined;
       session.dispose();
       // The turn reached a durable terminal, so the consumed active budget is
       // checkpointed exactly once. A turn that ended in recovery records no
@@ -1993,10 +1861,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       drafts.delete(conversationId);
       onAdmitted?.(userItemId);
       emit(conversationId, ["resources"]);
-      for (const entry of admission.entries) {
-        const item = messageItem(entry);
-        if (item) publishItem(conversationId, item);
-      }
+      publishEntries(conversationId, admission.entries);
       checkPreflight();
       const started = await startRuntime(conversationId, turnId, model, tools);
       const abortRuntime = started.abort;
@@ -2190,7 +2055,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         return;
       }
       if (result.status !== "permission_required") {
-        const entry = await fact(
+        await fact(
           conversationId,
           "tool_result",
           {
@@ -2202,7 +2067,6 @@ export function createPiConversationCoordinator(options: Options = {}) {
           },
           turnId,
         );
-        publishItem(conversationId, messageItem(entry.entry)!);
       }
       current.pending = current.pending.flatMap((item) =>
         item === pending ? (renewed ? [renewed] : []) : [item],
