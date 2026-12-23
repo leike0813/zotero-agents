@@ -2,6 +2,7 @@ import type { ProviderExecuteArgs } from "../providers/types";
 import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
 import type {
   ProviderExecutionResult,
+  ProviderExecutionTerminalErrorResult,
   SkillRunnerJobRequestV1,
 } from "../providers/contracts";
 import type {
@@ -220,6 +221,7 @@ type ApplyReceipt = {
   code?: string;
 };
 type State = {
+  pythonExecutable?: string;
   acquisition?: AcquisitionScope;
   requestId: string;
   taskName: string;
@@ -557,6 +559,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       } else if (entry.kind === "skill_run_guard")
         state.guard = {
           cycles: Array.isArray(payload.cycles) ? payload.cycles : [],
+          stall: (payload as PiRuntimeLoopGuardState).stall,
         };
       else if (entry.kind === "skill_run_result_sealed")
         state.sealed = payload as unknown as State["sealed"];
@@ -569,6 +572,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         if (state.outcome.status === "succeeded" && state.sealed)
           state.outcome = { ...state.outcome, resultJson: state.sealed.result };
         state.status = state.outcome.status as PiSkillRunStatus;
+        if (state.outcome.status === "failed")
+          state.failure = state.outcome.error;
       } else if (entry.kind === "skill_run_apply_receipt")
         state.applyReceipt = payload as unknown as ApplyReceipt;
       else if (entry.kind === "skill_run_terminal_ack")
@@ -576,9 +581,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       else if (entry.kind === "skill_run_archive") state.archived = true;
       else if (entry.kind === "skill_run_selection")
         state.selection = payload as PiSelection;
-      else if (entry.kind === "skill_run_auto_approve")
+      else if (entry.kind === "skill_run_auto_approve") {
         state.autoApprovePiPermissions = payload.enabled === true;
-      else if (entry.kind === "skill_run_restart_consent") {
+        delete state.guard.stall;
+      } else if (entry.kind === "skill_run_restart_consent") {
         state.restartConsent =
           payload.enabled === true &&
           typeof payload.taskScope === "string" &&
@@ -841,7 +847,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     state: State,
     code: string,
     phase = "execute",
-  ): ProviderExecutionResult {
+  ): ProviderExecutionTerminalErrorResult {
     return {
       status: "failed",
       requestId: state.requestId,
@@ -974,6 +980,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     if (committed) state.outcome = result;
     state.status = state.outcome!.status as PiSkillRunStatus;
     const settled = state.outcome!;
+    if (settled.status === "failed") state.failure = settled.error;
     // The failure observation and its evidence were committed by failureFact
     // before the outcome, so the terminal only references that identity.
     if (committed) {
@@ -1215,11 +1222,44 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       ownerRoot,
       workspaceRoot,
       mode: "trusted",
+      ...(state.pythonExecutable
+        ? {
+            python: {
+              executable: state.pythonExecutable,
+              skillRoot: state.prepared!.primarySkillDir,
+            },
+          }
+        : {}),
     });
   }
-  async function definitions(state: State) {
+  class SkillRuntimePreparationError extends Error {}
+
+  async function definitions(state: State, signal: AbortSignal) {
     if (options.definitions) return options.definitions(state.requestId);
+    const prepared = state.prepared!;
+    if (!state.pythonExecutable && prepared.runnerJson.runtime) {
+      const { prepareSkillPythonRuntime } =
+        await import("./acp/skillRun/acpRuntimeDependencyWrapper");
+      try {
+        state.pythonExecutable = await prepareSkillPythonRuntime({
+          runnerJson: prepared.runnerJson,
+          cwd: prepared.workspace.workspaceDir,
+          signal,
+        });
+      } catch {
+        throw new SkillRuntimePreparationError(
+          "runtime_dependencies_injection_failed",
+        );
+      }
+    }
     const native = await nativeWorkspace(state);
+    if (
+      state.pythonExecutable &&
+      !native.definitions.some((tool) => tool.deadlineCategory === "shell")
+    )
+      throw new SkillRuntimePreparationError(
+        "runtime_command_execution_unavailable",
+      );
     // The catalog is frozen for one turn; capture its source turn now so a
     // later approval continuation cannot persist acceptance under a new turn.
     const frozenTurnId = state.turnId;
@@ -1483,6 +1523,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
       policy: {
         autoApprove: () => state.autoApprovePiPermissions,
+        hostControlCapabilities: ["pi.native.powershell", "pi.native.bash"],
         mode: state.mode === "auto" ? "automatic" : "interactive",
         systemAllowedEffects: [
           "task-acquisition",
@@ -1562,6 +1603,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const instructions = [
       prepared.instructions.skillMd?.content,
       prepared.instructions.run?.content,
+      state.pythonExecutable
+        ? "Use the Shell tool's prepared Python interpreter and Skill root for all relative script examples in the Skill instructions. Keep the task workspace as the working directory."
+        : undefined,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -1925,6 +1969,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       name: result.name,
       text: JSON.stringify(result),
       isError: result.status !== "completed",
+      failure: result.failure,
       effectCertainty: result.effectCertainty,
     };
   }
@@ -2034,6 +2079,30 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         state,
         failureResult(state, "skill_result_finalization_failed", "finalize"),
       );
+    const schema = prepared.schemas.output?.document as
+      | { properties?: { error?: { type?: string } } }
+      | undefined;
+    const error = result.resultJson.error as {
+      code?: unknown;
+      message?: unknown;
+    } | null;
+    if (
+      schema?.properties?.error?.type === "object" &&
+      typeof error?.code === "string" &&
+      error.code.trim() &&
+      typeof error.message === "string" &&
+      error.message.trim()
+    ) {
+      // Keep the diagnostic payload in the workspace, never in the provider receipt.
+      const code = /^[a-zA-Z][a-zA-Z0-9_.-]{0,95}$/.test(error.code)
+        ? error.code
+        : "skill_reported_failure";
+      return sealOutcome(state, {
+        ...failureResult(state, code, "finalize"),
+        resultJsonPath: result.resultJsonPath,
+        workspaceDir: prepared.workspace.workspaceDir,
+      });
+    }
     return sealOutcome(state, {
       status: "succeeded",
       requestId: state.requestId,
@@ -2152,20 +2221,31 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           throw new Error("pi_local_network_unapproved");
         state.localEndpoint = state.model.baseUrl;
       }
+      const signal =
+        anySignal([controller.signal, leases.get(state.requestId)?.signal]) ??
+        controller.signal;
+      let available: PiGatewayToolDefinition[];
+      try {
+        available = await definitions(state, signal);
+      } catch (error) {
+        if (state.outcome) return state.outcome;
+        if (controller.signal.aborted || disposed || lifecycle.closed)
+          return deferred(state);
+        if (error instanceof SkillRuntimePreparationError)
+          return sealOutcome(
+            state,
+            failureResult(state, error.message, "prepare"),
+          );
+        throw error;
+      }
       const allDefinitions = [
-        ...(await definitions(state)),
+        ...available,
         ...(!state.sealed ? [await resultDefinition(state)] : []),
         ...(state.mode === "interactive" ? [askDefinition] : []),
       ];
       // Tool dispatch inherits the owner's lease. Without it a tool could run
       // its full hard maximum long after the turn budget expired.
-      const tools = await gateway(
-        state,
-        turnId,
-        allDefinitions,
-        anySignal([controller.signal, leases.get(state.requestId)?.signal]) ??
-          controller.signal,
-      );
+      const tools = await gateway(state, turnId, allDefinitions, signal);
       const frozen = await frozenFacts(state, tools.catalog);
       if (state.outcome) return state.outcome;
       if (controller.signal.aborted || state.status === "suspended")
@@ -2795,7 +2875,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             state,
             turnId,
             [
-              ...(await definitions(state)),
+              ...(await definitions(state, signal)),
               await resultDefinition(state),
               ...(state.mode === "interactive" ? [askDefinition] : []),
             ],
@@ -2892,6 +2972,14 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           return deferred(state);
         } catch (error) {
           if (admitted && !state.outcome) {
+            if (error instanceof SkillRuntimePreparationError) {
+              if (controller.signal.aborted || disposed || lifecycle.closed)
+                return deferred(state);
+              return sealOutcome(
+                state,
+                failureResult(state, error.message, "prepare"),
+              );
+            }
             await setStatus(state, "recovery_required", "persistence_failed");
           }
           throw error;
@@ -3590,7 +3678,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
       options.root,
     );
-    publishProjection(state);
+    emit(requestId, ["navigation", "control", "presentation", "details"]);
     return { status, applyKey, receipt: state.applyReceipt };
   }
   async function recordApplyReceipt(
@@ -3621,7 +3709,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
       options.root,
     );
-    publishProjection(state);
+    emit(requestId, ["navigation", "control", "presentation", "details"]);
   }
   /**
    * Reattaches the existing Workflow apply/ack owners for a finalized run.
@@ -3815,6 +3903,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     for (const state of states.values())
       owners.set(state.requestId, {
         ...state,
+        applyState: state.applyReceipt?.status,
+        applyError: state.applyReceipt?.code,
         entryCount: state.revision,
         lastSequence: state.revision,
       });
@@ -3825,6 +3915,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         taskName: state.taskName,
         skillId: state.skillId,
         status: state.status as PiSkillRunStatus,
+        applyState: state.applyState ?? ("pending" as const),
+        applyError: state.applyError,
         updatedAt: state.updatedAt,
         attention: [
           "waiting_user",
@@ -3944,6 +4036,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     }
     await fact(requestId, "skill_run_auto_approve", { enabled: next });
     state.autoApprovePiPermissions = next;
+    delete state.guard.stall;
     emit(requestId, ["permission", "control"]);
   }
 

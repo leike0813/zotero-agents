@@ -214,6 +214,7 @@ export type PiGatewayPolicy = {
   autoApprove?: () => boolean;
   mode: "interactive" | "automatic";
   systemAllowedEffects: PiGatewayEffect[];
+  hostControlCapabilities?: readonly string[];
   authorizedEffects: PiGatewayEffect[];
   authorizedKeys: string[];
   maxConcurrent: number;
@@ -656,6 +657,8 @@ export async function freezePiToolGatewayTurn(
   }
   if (
     !Array.isArray(policy.systemAllowedEffects) ||
+    (policy.hostControlCapabilities !== undefined &&
+      !Array.isArray(policy.hostControlCapabilities)) ||
     !Array.isArray(policy.authorizedEffects) ||
     !Array.isArray(policy.authorizedKeys) ||
     [...policy.systemAllowedEffects, ...policy.authorizedEffects].some(
@@ -789,7 +792,12 @@ export async function freezePiToolGatewayTurn(
       !claims ||
       claims.effects.includes("forbidden") ||
       claims.effects.some(
-        (effect) => !policy.systemAllowedEffects.includes(effect),
+        (effect) =>
+          !policy.systemAllowedEffects.includes(effect) &&
+          !(
+            effect === "host-control" &&
+            policy.hostControlCapabilities?.includes(definition.capabilityId)
+          ),
       )
     ) {
       return fail(call, "policy_denied");
@@ -1604,22 +1612,35 @@ export async function freezePiToolGatewayTurn(
     async executeBatch(calls) {
       if (!Array.isArray(calls)) throw new Error("pi_gateway_batch_invalid");
       const ids = calls.map((call) => call?.callId);
+      const mixedExclusive =
+        calls.length > 1 &&
+        calls.some(
+          (call) =>
+            visible.find((item) => item.name === call?.name)?.batchMode ===
+            "exclusive",
+        );
       const structural =
         ids.some(
           (id) => typeof id !== "string" || !id || usedCallIds.has(id),
         ) ||
         new Set(ids).size !== ids.length ||
-        (calls.some(
-          (call) =>
-            visible.find((item) => item.name === call?.name)?.batchMode ===
-            "exclusive",
-        ) &&
-          calls.length !== 1)
+        mixedExclusive
           ? "invalid_request"
           : "";
       if (structural)
         return {
-          results: calls.map((call) => fail(call, structural)),
+          results: calls.map((call) => {
+            const result = fail(call, structural);
+            return mixedExclusive
+              ? {
+                  ...result,
+                  failure: {
+                    ...result.failure,
+                    details: { reason: "exclusive_call_required" },
+                  },
+                }
+              : result;
+          }),
           pending: [],
         };
       for (const id of ids) usedCallIds.add(id);

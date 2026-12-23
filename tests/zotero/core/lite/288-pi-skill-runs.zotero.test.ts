@@ -1,6 +1,10 @@
 import { assert } from "chai";
+import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { preflightRuntimeCommandsOnStartup } from "../../../../src/platform/command";
+import { detectRuntimePlatform } from "../../../../src/platform/runtimePlatform";
 import { createPiSkillRunCoordinator } from "../../../../src/modules/piSkillRun";
 import { inspectPiOwner } from "../../../../src/modules/piOwnerPersistence";
+import { piOwnerPaths } from "../../../../src/modules/piTranscriptStore";
 import { createPiTextProviderSource } from "../../../../src/modules/piRuntime";
 import {
   createSkillRunWorkspace,
@@ -10,6 +14,9 @@ import {
 import {
   ensureRuntimeDirectoryStrict,
   removeRuntimePath,
+  reserveRuntimeTemporaryDirectory,
+  listRuntimeChildren,
+  readRuntimeTextFile,
   writeRuntimeTextFile,
 } from "../../../../src/modules/runtimePersistence";
 import { joinPath } from "../../../../src/utils/path";
@@ -95,6 +102,149 @@ async function createSkillFixture(root: string) {
 
 describe("Pi Skill Runs in real Zotero", function () {
   this.timeout(60000);
+
+  it("initializes the real literature-analysis runtime and reports a subsequent Skill error", async function () {
+    const skillDir = readDiagnosticsEnv("ZOTERO_TEST_PI_LITERATURE_DIR");
+    if (!skillDir) this.skip();
+    this.timeout(300000);
+    await preflightRuntimeCommandsOnStartup();
+    const reservation = await reserveRuntimeTemporaryDirectory({
+      category: "pi-analysis",
+      rootPath: Zotero.getTempDirectory().path,
+    });
+    const root = reservation.path;
+    const windows = detectRuntimePlatform() === "win32";
+    const command = windows
+      ? "& $env:ZOTERO_SKILL_PYTHON (Join-Path $env:ZOTERO_SKILL_ROOT 'scripts/run_analysis.py') init_runtime --source-path source.md"
+      : '"$ZOTERO_SKILL_PYTHON" "$ZOTERO_SKILL_ROOT/scripts/run_analysis.py" init_runtime --source-path source.md';
+    const skillId = "literature-analysis";
+    const runnerJsonPath = joinPath(skillDir, "assets", "runner.json");
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async ({ workspace }) => {
+        const source = joinPath(workspace.workspaceDir, "source.md");
+        await writeFixtureFile(
+          source,
+          "# Synthetic study\n\n## Abstract\n\nA controlled example.\n",
+        );
+        return prepareSkillRun({
+          workspace,
+          backendId: "builtin-pi",
+          executionMode: "auto",
+          request: {
+            kind: "skillrunner.job.v1",
+            skill_id: skillId,
+            input: { source_path: source },
+          },
+          runnerJson: await readSkillRunRunnerJson(runnerJsonPath),
+          materialization: { primarySkillDir: skillDir },
+          skillEntry: {
+            skillId,
+            sourceKind: "xpi-bundled",
+            sourceDir: skillDir,
+            skillMdPath: joinPath(skillDir, "SKILL.md"),
+            runnerJsonPath,
+            checksum: "fixture",
+            description: "Analysis",
+            diagnostics: [],
+          },
+        });
+      },
+      resolveModel: async () => ({
+        ...MODEL,
+        policy: { ...MODEL.policy, contextWindow: 128000 },
+      }),
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "init",
+                  name: windows ? "powershell" : "bash",
+                  arguments: { command },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "submit_skill_result",
+                  arguments: {
+                    protocolVersion: 1,
+                    result: {
+                      digest_path: "",
+                      references_path: "",
+                      citation_analysis_path: "",
+                      literature_matching_metadata_path: "",
+                      literature_score_path: "",
+                      warnings: [],
+                      provenance: {
+                        generated_at: "",
+                        input_hash: "",
+                        model: "",
+                      },
+                      error: {
+                        code: "fixture_analysis_failed",
+                        message: "Synthetic failure after initialization",
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    try {
+      const result = await coordinator.execute({
+        requestKind: "skillrunner.job.v1",
+        request: { kind: "skillrunner.job.v1", skill_id: skillId },
+        backend: {
+          id: "builtin-pi",
+          type: "builtin-pi",
+          baseUrl: "local://builtin-pi",
+        },
+        providerOptions: { autoApprovePiPermissions: true },
+      });
+      const history = await inspectPiOwner(
+        { kind: "skill_run", ownerId: result.requestId },
+        root,
+      );
+      const init = history.entries.find((entry) => entry.kind === "tool_result")
+        ?.payload as { text?: string };
+      const shell = JSON.parse(init?.text || "{}");
+      if (shell.failure?.code === "pi_shell_exit_nonzero") {
+        const owner = piOwnerPaths(
+          { kind: "skill_run", ownerId: result.requestId },
+          root,
+        );
+        const log = (
+          await listRuntimeChildren(joinPath(owner.dir, "scratch"))
+        ).find((path) => path.endsWith(".log"));
+        if (log)
+          assert.fail(
+            (await readRuntimeTextFile(log))?.slice(-1400) ||
+              shell.failure.code,
+          );
+      }
+      assert.equal(
+        shell.status,
+        "completed",
+        shell.failure?.code || result.error,
+      );
+      assert.equal(
+        JSON.parse(shell.value.text).next_action,
+        "persist_literature_classification",
+      );
+      assert.equal(result.status, "failed");
+      assert.equal(result.error, "fixture_analysis_failed");
+    } finally {
+      await coordinator.dispose();
+      await reservation.cleanup();
+    }
+  });
 
   it("seals one provider outcome, advances apply/ack and recovers without replay", async function () {
     assert.isUndefined(

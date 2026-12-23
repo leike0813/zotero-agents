@@ -173,6 +173,8 @@ export type PiRuntimeToolResult = {
   text: string;
   isError: boolean;
   effectCertainty?: PiRuntimeEffectCertainty;
+  /** Structured owner failure identity. */
+  failure?: { code: string; retryable: boolean };
 };
 
 export type PiRuntimeToolBatch = {
@@ -198,7 +200,7 @@ export type PiRuntimeToolBatchOutcome = {
   suspended?: boolean;
   waitingUser?: boolean;
   suspendedRun?: boolean;
-  /** Deterministic owner progress digest; a change breaks LoopGuard cycles. */
+  /** Opaque progress token; advance only for effective work, never pwd or prose. */
   progress?: string;
   pending?: readonly string[];
   /** Call ids whose effect could not be verified; the turn halts as state_unknown. */
@@ -301,6 +303,8 @@ export type PiTurnFailureCode =
   | "runtime_failed"
   | "preparation_failed"
   | "agent_loop_limit_exceeded"
+  | "policy_denied"
+  | "invalid_request"
   | PiModelFailureCode;
 
 export type PiTurnResult =
@@ -859,10 +863,18 @@ export function createPiTextProviderSource(options: {
 export const PI_RUNTIME_LOOP_GUARD_MAX_CYCLE_LENGTH = 5;
 /** A deterministic cycle stops the run once it repeats this many times. */
 export const PI_RUNTIME_LOOP_GUARD_CYCLE_REPEATS = 5;
+const PI_RUNTIME_LOOP_GUARD_STALL_BATCHES = 5;
 
 /** Recent tool batches survive owner waits and restarts. */
 export type PiRuntimeLoopGuardState = {
   cycles: string[];
+  /** One consecutive same-tool, same-code rejection run without progress. */
+  stall?: {
+    tool: string;
+    code: string;
+    batches: number;
+    progress?: string;
+  };
 };
 
 export type PiRuntimeLoopGuardInput = {
@@ -872,7 +884,7 @@ export type PiRuntimeLoopGuardInput = {
 
 export type PiRuntimeLoopGuard = {
   readonly state: PiRuntimeLoopGuardState;
-  /** A deterministic tool cycle has already repeated to the stop bound. */
+  /** A repeated cycle or same-tool rejection stall reached its stop bound. */
   isCycleBlocked(): boolean;
   /** Records the executed batch fingerprint that feeds cycle detection. */
   recordToolBatch(batch: PiRuntimeLoopGuardBatch): Promise<void>;
@@ -887,7 +899,7 @@ export type PiRuntimeLoopGuard = {
 export type PiRuntimeLoopGuardBatch = {
   calls: readonly PiRuntimeToolCall[];
   results: readonly PiRuntimeToolResult[];
-  /** Deterministic owner progress/goal digest; a change breaks cycle repeats. */
+  /** Opaque effective-work token; a change breaks cycles and rejection stalls. */
   progress?: string;
 };
 
@@ -941,6 +953,66 @@ function toolResultCategory(result: PiRuntimeToolResult | undefined): string {
   return (result.isError ? "error" : "ok") + ":" + certainty;
 }
 
+const STALL_FAILURE_CODES = new Set(["policy_denied", "invalid_request"]);
+
+function stalledFailureCode(
+  result: PiRuntimeToolResult | undefined,
+): string | undefined {
+  return result?.isError &&
+    result.failure?.retryable === false &&
+    STALL_FAILURE_CODES.has(result.failure.code)
+    ? result.failure.code
+    : undefined;
+}
+
+function isNoProgressToolCall(call: PiRuntimeToolCall): boolean {
+  const name = call.name.toLowerCase();
+  if (name === "pwd") return true;
+  if (name !== "powershell" && name !== "bash") return false;
+  const command =
+    call.arguments &&
+    typeof call.arguments === "object" &&
+    !Array.isArray(call.arguments) &&
+    typeof call.arguments.command === "string"
+      ? call.arguments.command.trim().toLowerCase()
+      : "";
+  return ["pwd", "get-location", "true", "false"].includes(command);
+}
+
+function batchMadeProgress(batch: PiRuntimeLoopGuardBatch): boolean {
+  const byCall = new Map(
+    batch.results.map((result) => [result.callId, result]),
+  );
+  return batch.calls.some((call) => {
+    if (isNoProgressToolCall(call)) return false;
+    const result = byCall.get(call.callId);
+    return (
+      !!result &&
+      !result.isError &&
+      result.effectCertainty !== "unknown" &&
+      result.effectCertainty !== "not_started"
+    );
+  });
+}
+
+function rejectionStall(
+  batch: PiRuntimeLoopGuardBatch,
+): { tool: string; code: string } | undefined {
+  const byCall = new Map(
+    batch.results.map((result) => [result.callId, result]),
+  );
+  const rejected = batch.calls.flatMap((call) => {
+    const code = stalledFailureCode(byCall.get(call.callId));
+    return code ? [{ tool: call.name, code }] : [];
+  });
+  if (!rejected.length) return undefined;
+  const tools = new Set(rejected.map((item) => item.tool));
+  const codes = new Set(rejected.map((item) => item.code));
+  return tools.size === 1 && codes.size === 1
+    ? { tool: rejected[0].tool, code: rejected[0].code }
+    : undefined;
+}
+
 /** Deterministic identity of one executed tool batch. */
 function toolBatchFingerprint(batch: PiRuntimeLoopGuardBatch): string {
   if (!batch.calls.length) return "";
@@ -962,7 +1034,9 @@ export function createPiRuntimeLoopGuard(
   if (!Array.isArray(state.cycles)) state.cycles = [];
   return {
     state,
-    isCycleBlocked: () => repeatedToolCycle(state.cycles),
+    isCycleBlocked: () =>
+      repeatedToolCycle(state.cycles) ||
+      (state.stall?.batches ?? 0) >= PI_RUNTIME_LOOP_GUARD_STALL_BATCHES,
     recordToolBatch: async (batch) => {
       const signature = toolBatchFingerprint(batch);
       if (signature) {
@@ -972,6 +1046,31 @@ export function createPiRuntimeLoopGuard(
           PI_RUNTIME_LOOP_GUARD_CYCLE_REPEATS;
         if (state.cycles.length > ceiling)
           state.cycles.splice(0, state.cycles.length - ceiling);
+      }
+      const stall = state.stall;
+      const changed =
+        batchMadeProgress(batch) ||
+        (stall &&
+          batch.progress !== undefined &&
+          batch.progress !== stall.progress);
+      if (changed) {
+        delete state.stall;
+      } else {
+        const rejected = rejectionStall(batch);
+        if (
+          rejected &&
+          stall?.tool === rejected.tool &&
+          stall.code === rejected.code
+        )
+          stall.batches += 1;
+        else if (rejected)
+          state.stall = {
+            ...rejected,
+            batches: 1,
+            ...(batch.progress !== undefined
+              ? { progress: batch.progress }
+              : {}),
+          };
       }
       await input?.persist?.(state);
     },
@@ -1401,7 +1500,13 @@ export class PiRuntime {
           context.messages = sanitizePreDispatchResults(context.messages);
         if (loopGuard.isCycleBlocked()) {
           guardBlocked = true;
-          failure = "agent_loop_limit_exceeded";
+          const stall = loopGuard.state.stall;
+          failure =
+            stall &&
+            stall.batches >= PI_RUNTIME_LOOP_GUARD_STALL_BATCHES &&
+            (stall.code === "policy_denied" || stall.code === "invalid_request")
+              ? stall.code
+              : "agent_loop_limit_exceeded";
           invocationSuppressed = true;
           return;
         }
@@ -1455,7 +1560,10 @@ export class PiRuntime {
         if (prepareFailed)
           return failureStream(streamModel, "preparation_failed");
         if (guardBlocked)
-          return failureStream(streamModel, "agent_loop_limit_exceeded");
+          return failureStream(
+            streamModel,
+            failure ?? "agent_loop_limit_exceeded",
+          );
         if (!signal) {
           invocationSuppressed = true;
           failure = "provider_stream_error";

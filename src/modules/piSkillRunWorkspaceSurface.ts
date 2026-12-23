@@ -71,6 +71,61 @@ export const PI_SKILL_RUN_CHANGE_PUBLICATION_MAPPING = {
 
 const TERMINAL_STATUSES = ["succeeded", "failed", "canceled"];
 
+function displayText(value: unknown): string | null {
+  const text = String(value ?? "").trim();
+  return text || null;
+}
+
+function projectPiSkillRunDisplay(source: {
+  status: string;
+  applyState?: string;
+  applyError?: string;
+  applyReceipt?: { status: string; code?: string };
+  failure?: string;
+  httpFailure?: string;
+  outcome?: { status: string; error?: string };
+}) {
+  const { status: providerStatus, applyReceipt: receipt, outcome } = source;
+  const providerError = [
+    "failed",
+    "recovery_required",
+    "state_unknown",
+  ].includes(providerStatus)
+    ? displayText(source.failure) ||
+      displayText(outcome?.error) ||
+      displayText(source.httpFailure)
+    : null;
+  const applyState =
+    providerStatus === "succeeded"
+      ? (source.applyState ?? receipt?.status ?? "pending")
+      : null;
+  const writebackFailed = applyState === "failed";
+  const writebackPending = applyState === "pending" || applyState === "claimed";
+  return {
+    providerStatus,
+    providerError,
+    status: writebackPending
+      ? "applying"
+      : writebackFailed
+        ? "failed"
+        : providerStatus,
+    applyState: writebackPending ? "running" : applyState,
+    writebackFailed,
+    writebackPending,
+    error: writebackFailed
+      ? [
+          getStringOrFallback(
+            "assistant-panel-status-apply-failed" as never,
+            "Apply failed",
+          ),
+          source.applyError || receipt?.code,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : providerError,
+  };
+}
+
 // Local user-action errors (for example a diagnostic export that could not be
 // written) are surface state, not run outcome. They are held here so the
 // coordinator and the run's own terminal state are never touched; the run's
@@ -121,6 +176,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
           },
         ],
         entries: owners.map((owner) => {
+          const display = projectPiSkillRunDisplay(owner);
           // Q196 attention: a pending question/permission always lights up; a
           // recovery only does while it still has an actionable step. A
           // suspended run is user-initiated, so it never lights up.
@@ -141,11 +197,11 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
               requestId: owner.requestId,
               skillId: owner.skillId,
             }),
-            description: null,
+            description: display.error,
             groupLabel: "Zotero Agent",
-            status: owner.status,
+            status: display.status,
             backendStatus: null,
-            applyState: null,
+            applyState: display.applyState,
             attention: attention ? "attention" : null,
             updatedAt: owner.updatedAt || null,
             messageCount: owner.messageCount,
@@ -189,13 +245,14 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
       >[];
     }) {
       const model = await coordinator.readModel(owner.requestId);
+      const display = projectPiSkillRunDisplay(model);
       const usageDetails = formatPiUsageDetails(model.usage);
       const runtimeLabel = getStringOrFallback(
         "assistant-workspace-source-zotero-agent" as never,
         "Zotero Agent",
       );
-      const terminal = TERMINAL_STATUSES.includes(model.status);
-      const busy = model.status === "running";
+      const terminal = TERMINAL_STATUSES.includes(display.providerStatus);
+      const busy = display.providerStatus === "running";
       const usageSummary = summarizePiUsageForDisplay(
         model.usage.purposeTotals,
       );
@@ -246,26 +303,35 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
         readers: {
           "owner-control": () =>
             createWorkspaceOwnerControl({
-              status: model.status,
+              status: display.status,
               busy,
               hint: {
-                kind: terminal
-                  ? model.status === "succeeded"
-                    ? "completed"
-                    : model.status === "canceled"
-                      ? "canceled"
-                      : "error"
-                  : model.status === "failed"
-                    ? "error"
-                    : model.status === "recovery_required"
-                      ? "error"
-                      : model.status === "waiting_user" ||
-                          model.status === "waiting_permission"
+                kind: display.writebackFailed
+                  ? "error"
+                  : display.writebackPending
+                    ? "notice"
+                    : terminal
+                      ? display.providerStatus === "succeeded"
+                        ? "completed"
+                        : display.providerStatus === "canceled"
+                          ? "canceled"
+                          : "error"
+                      : display.providerStatus === "waiting_user" ||
+                          display.providerStatus === "waiting_permission"
                         ? "waiting_user"
                         : busy
                           ? "running"
-                          : "hidden",
-                message: model.failure || null,
+                          : display.providerError
+                            ? "error"
+                            : "hidden",
+                message:
+                  display.error ||
+                  (display.writebackPending
+                    ? getStringOrFallback(
+                        "assistant-panel-status-apply-running" as never,
+                        "Applying",
+                      )
+                    : null),
               },
               // The versioned batch is the only interaction presenter: the
               // singular legacy DTO is never derived, so the Reply region and
@@ -369,8 +435,8 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
             description: null,
             // The run's own failure wins; a local action error is only shown
             // when the run has no failure of its own to report.
-            notice: model.failure
-              ? { tone: "danger", text: model.failure }
+            notice: display.error
+              ? { tone: "danger", text: display.error }
               : readPiSkillRunActionNotice(owner.requestId)
                 ? {
                     tone: "warning",
@@ -426,9 +492,13 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
                     item("model", model.model?.modelId),
                     item(
                       "run-error",
-                      [model.failure, model.httpFailure]
-                        .filter(Boolean)
-                        .join(" · "),
+                      Array.from(
+                        new Set(
+                          [display.providerError, model.httpFailure]
+                            .map(displayText)
+                            .filter((value): value is string => !!value),
+                        ),
+                      ).join(" · "),
                     ),
                   ].filter((entry) => entry.value),
                 },

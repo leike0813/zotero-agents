@@ -783,6 +783,9 @@ describe("Pi Tool Gateway shared behavior", function () {
     );
     assert.equal(item.executions(), 0);
     assert.equal(exclusive.executions(), 0);
+    assert.deepInclude(mixed.results[1].failure?.details, {
+      reason: "exclusive_call_required",
+    });
   });
 
   it("serializes one resource while independent calls run, then returns assistant order", async function () {
