@@ -2110,7 +2110,7 @@ export async function createPiTrustedNativeExecution(args: {
         capabilityId: `pi.native.${name}`,
         name,
         description:
-          "Run a native command in the workspace. Call this tool alone, with no other tool calls in the same response." +
+          "Run a native command in the workspace. Shell commands run alone between groups of independent calls. Wait for prerequisite results before requesting dependent calls." +
           pythonUsage,
         ...(python
           ? {
@@ -2130,7 +2130,7 @@ export async function createPiTrustedNativeExecution(args: {
         },
         minimumEffects: ["code-execution"],
         maxResultBytes: 256 * 1024,
-        batchMode: "exclusive",
+        batchMode: "serial",
         deadlineCategory: "shell",
         classify: (value) => {
           const command = (value as { command: string }).command.trim();
