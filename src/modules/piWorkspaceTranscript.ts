@@ -115,6 +115,25 @@ export function updatePiSubagentProgress(
   };
 }
 
+function toolOutputSummary(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "object") {
+    const output = value as Record<string, unknown>;
+    const keys = Object.keys(output);
+    if (keys.length === 1 && typeof output.content === "string")
+      return output.content;
+    if (
+      typeof output.text === "string" &&
+      !output.truncated &&
+      output.nextOffset == null &&
+      keys.every((key) => ["text", "truncated", "nextOffset"].includes(key))
+    )
+      return output.text;
+    return JSON.stringify(value, null, 2);
+  }
+  return String(value);
+}
+
 function projectItem(
   entry: PiTranscriptEntry,
 ): AssistantWorkspaceTranscriptItem {
@@ -150,9 +169,10 @@ function projectItem(
   if (entry.kind === "tool_result") {
     const callId = String(payload.callId || entry.entryId);
     let progressTasks: PiSubagentTask[] | undefined;
-    if (payload.name === "subagent") {
-      try {
-        const parsed = JSON.parse(String(payload.text || ""));
+    let resultSummary = String(payload.text ?? "");
+    try {
+      const parsed = JSON.parse(resultSummary);
+      if (payload.name === "subagent") {
         const tasks = parsed?.value?.tasks ?? parsed?.failure?.details?.tasks;
         if (
           Array.isArray(tasks) &&
@@ -160,9 +180,26 @@ function projectItem(
           tasks.every((task) => typeof task?.id === "string")
         )
           progressTasks = tasks;
-      } catch {
-        /* Failed calls can contain plain error text. */
       }
+      if (
+        !progressTasks &&
+        parsed?.callId === callId &&
+        parsed.name === payload.name &&
+        typeof parsed.status === "string"
+      ) {
+        const failure = parsed.failure;
+        resultSummary =
+          parsed.status === "completed"
+            ? (toolOutputSummary(parsed.value) ?? "")
+            : [
+                failure?.code || parsed.status,
+                toolOutputSummary(failure?.details ?? parsed.value),
+              ]
+                .filter(Boolean)
+                .join("\n");
+      }
+    } catch {
+      /* Keep plain text and unrecognized results readable. */
     }
     return {
       ...base,
@@ -178,7 +215,7 @@ function projectItem(
       inputSummary: null,
       resultSummary: progressTasks
         ? null
-        : String(payload.text ?? "").slice(0, 12000) || null,
+        : resultSummary.slice(0, 12000) || null,
       summary: null,
       status: payload.status === "completed" ? "completed" : "failed",
       ...(progressTasks ? { progressTasks } : {}),

@@ -5250,8 +5250,8 @@ describe("Pi Conversation managed chrome identity", function () {
       title: "zotero_open_item",
       toolKind: null,
       toolName: "zotero_open_item",
-      inputSummary: '{"ref":"1:KEY"}',
-      resultSummary: "ok",
+      inputSummary: null,
+      resultSummary: "Opened item",
       summary: null,
       status: "completed",
     };
@@ -5460,6 +5460,10 @@ describe("Pi Conversation managed chrome identity", function () {
         payload: streamingDelta(1, 2, " more"),
         form: "delta",
       });
+      assert.notInclude(
+        child.document.body.textContent!,
+        "call-zotero_open_item",
+      );
       assertRegionSubtreesPreserved(regions, baseline);
 
       // An owner/page-first loading stream repaints only the transcript region
