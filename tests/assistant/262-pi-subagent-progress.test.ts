@@ -15,6 +15,71 @@ describe("Pi subagent transcript progress", function () {
         Prefs: { get: () => undefined, set: () => undefined },
       };
   });
+  function projectResult(text: string, status = "completed") {
+    setAssistantExecutionDisplayMode("live");
+    const committed = commitPiWorkspaceItems({ revision: 0 }, [
+      {
+        entryId: "result",
+        kind: "tool_result",
+        createdAt: "2026-12-23T00:00:00.000Z",
+        turnId: "turn",
+        payload: { callId: "call-1", name: "read", status, text },
+      } as any,
+    ]);
+    return (committed?.transcriptEvents[0].mutation as any).item;
+  }
+
+  const call = {
+    callId: "call-1",
+    name: "read",
+    effectCertainty: "not_applicable",
+  };
+  it("shows the tool output without gateway metadata and keeps the call identity", function () {
+    for (const [value, expected] of [
+      [
+        { text: "first\nsecond", truncated: false, nextOffset: null },
+        "first\nsecond",
+      ],
+      [{ content: "body" }, "body"],
+      [false, "false"],
+      [null, null],
+    ] as const) {
+      const item = projectResult(
+        JSON.stringify({ ...call, status: "completed", value }),
+      );
+      assert.equal(item.toolCallId, call.callId);
+      assert.strictEqual(item.resultSummary, expected);
+    }
+  });
+
+  it("keeps failure diagnostics, plain errors and structured business fields", function () {
+    const failure = {
+      code: "read_failed",
+      details: { message: "File missing" },
+    };
+    const item = projectResult(
+      JSON.stringify({ ...call, status: "failed", failure }),
+      "failed",
+    );
+    assert.include(item.resultSummary, failure.code);
+    assert.include(item.resultSummary, failure.details.message);
+    assert.notInclude(item.resultSummary, call.callId);
+    assert.equal(
+      projectResult("File missing", "failed").resultSummary,
+      "File missing",
+    );
+    const value = {
+      name: "report",
+      text: "partial",
+      truncated: true,
+      nextOffset: 10,
+    };
+    const result = projectResult(
+      JSON.stringify({ ...call, status: "completed", value }),
+    );
+    assert.deepEqual(JSON.parse(result.resultSummary), value);
+  });
+
   it("updates by turn and call identity and ignores malformed batches", function () {
     setAssistantExecutionDisplayMode("live");
     const state: PiTranscriptState = { revision: 0 };
