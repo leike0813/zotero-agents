@@ -1529,5 +1529,173 @@ export function buildDashboardSnapshotLabels(
       "task-dashboard-migrations-col-policy",
       "Policy",
     ),
+    piOpsTab: localize("task-dashboard-pi-ops-tab", "Built-in Agent"),
+    piOpsRuns: localize("task-dashboard-pi-ops-runs", "Runs"),
+    piOpsFailures: localize("task-dashboard-pi-ops-failures", "Failures"),
+    piOpsAudit: localize("task-dashboard-pi-ops-audit", "Audit"),
+    piOpsRunning: localize("task-dashboard-pi-ops-running", "Running"),
+    piOpsWaiting: localize("task-dashboard-pi-ops-waiting", "Waiting"),
+    piOpsToday: localize("task-dashboard-pi-ops-today", "Failures today"),
+    piOpsTokens: localize("task-dashboard-pi-ops-tokens", "Tokens today"),
+    piOpsSettings: localize("task-dashboard-pi-ops-settings", "Agent settings"),
+    piOpsRefresh: localize("task-dashboard-pi-ops-refresh", "Refresh"),
+    piOpsDiagnostic: localize(
+      "task-dashboard-pi-ops-diagnostic",
+      "Diagnostic mode",
+    ),
+    piOpsSearch: localize(
+      "task-dashboard-pi-ops-search",
+      "Search name, model, stage, or error code",
+    ),
+    piOpsAll: localize("task-dashboard-pi-ops-all", "All"),
+    piOpsKind: localize("task-dashboard-pi-ops-kind", "Kind"),
+    piOpsStatus: localize("task-dashboard-pi-ops-status", "Status"),
+    piOpsTime: localize("task-dashboard-pi-ops-time", "Time"),
+    piOpsDay: localize("task-dashboard-pi-ops-day", "Today"),
+    piOpsWeek: localize("task-dashboard-pi-ops-week", "Last 7 days"),
+    piOpsConversation: localize(
+      "task-dashboard-pi-ops-conversation",
+      "Conversation",
+    ),
+    piOpsSkill: localize("task-dashboard-pi-ops-skill", "Skill run"),
+    piOpsName: localize("task-dashboard-pi-ops-name", "Name"),
+    piOpsActivity: localize(
+      "task-dashboard-pi-ops-activity",
+      "Recent activity",
+    ),
+    piOpsModel: localize("task-dashboard-pi-ops-model", "Model"),
+    piOpsUpdated: localize("task-dashboard-pi-ops-updated", "Updated"),
+    piOpsOpen: localize("task-dashboard-pi-ops-open", "Open workspace"),
+    piOpsCancel: localize("task-dashboard-pi-ops-cancel", "Cancel run"),
+    piOpsPause: localize("task-dashboard-pi-ops-pause", "Interrupt task"),
+    piOpsBack: localize("task-dashboard-pi-ops-back", "Back"),
+    piOpsCopy: localize(
+      "task-dashboard-pi-ops-copy",
+      "Copy diagnostic summary",
+    ),
+    piOpsExport: localize(
+      "task-dashboard-pi-ops-export",
+      "Export diagnostic bundle",
+    ),
+    piOpsEmpty: localize("task-dashboard-pi-ops-empty", "No records"),
+    piOpsIncomplete: localize(
+      "task-dashboard-pi-ops-incomplete",
+      "Some records are not yet available",
+    ),
+    piOpsPrevious: localize("task-dashboard-pi-ops-previous", "Previous"),
+    piOpsNext: localize("task-dashboard-pi-ops-next", "Next"),
+    piOpsClear: localize("task-dashboard-pi-ops-clear", "Clear filters"),
+    piOpsCode: localize("task-dashboard-pi-ops-code", "Error code"),
+    piOpsReason: localize("task-dashboard-pi-ops-reason", "Reason"),
+    piOpsStage: localize("task-dashboard-pi-ops-stage", "Stage"),
+    piOpsException: localize(
+      "task-dashboard-pi-ops-exception",
+      "Exception type",
+    ),
+    piOpsProviderName: localize(
+      "task-dashboard-pi-ops-provider-name",
+      "Provider",
+    ),
+    piOpsDuration: localize("task-dashboard-pi-ops-duration", "Duration"),
+    piOpsWrite: localize("task-dashboard-pi-ops-write", "Workflow writeback"),
+    piOpsPaused: localize("task-dashboard-pi-ops-paused", "Paused"),
+    piOpsCompleted: localize("task-dashboard-pi-ops-completed", "Completed"),
+    piOpsFailed: localize("task-dashboard-pi-ops-failed", "Failed"),
+    piOpsCancelled: localize("task-dashboard-pi-ops-cancelled", "Cancelled"),
+    piOpsCancelling: localize("task-dashboard-pi-ops-cancelling", "Cancelling"),
+    piOpsUncertain: localize(
+      "task-dashboard-pi-ops-uncertain",
+      "Status unknown",
+    ),
+    piOpsMissingClock: localize(
+      "task-dashboard-pi-ops-missing-clock",
+      "The runtime is missing performance.now(), so the model response stream cannot be created",
+    ),
+    piOpsUpdate: localize(
+      "task-dashboard-pi-ops-update",
+      "Update the plugin and restart Zotero",
+    ),
+    piOpsCredentials: localize(
+      "task-dashboard-pi-ops-credentials",
+      "Credentials are missing or expired",
+    ),
+    piOpsCheckSettings: localize(
+      "task-dashboard-pi-ops-check-settings",
+      "Check model and credential settings",
+    ),
+    piOpsNetwork: localize(
+      "task-dashboard-pi-ops-network",
+      "Unable to connect to the model service",
+    ),
+    piOpsCheckNetwork: localize(
+      "task-dashboard-pi-ops-check-network",
+      "Check the network and service address",
+    ),
+    piOpsTimeout: localize(
+      "task-dashboard-pi-ops-timeout",
+      "Model request timed out",
+    ),
+    piOpsRateLimit: localize(
+      "task-dashboard-pi-ops-rate-limit",
+      "Request was rate limited",
+    ),
+    piOpsRetryLater: localize(
+      "task-dashboard-pi-ops-retry-later",
+      "Try again later",
+    ),
+    piOpsProvider: localize(
+      "task-dashboard-pi-ops-provider",
+      "Model service returned an error",
+    ),
+    piOpsUnknown: localize(
+      "task-dashboard-pi-ops-unknown",
+      "Existing records are insufficient to determine the cause",
+    ),
+    piOpsInspect: localize(
+      "task-dashboard-pi-ops-inspect",
+      "Inspect audit events or export a diagnostic bundle",
+    ),
+    piOpsWriteback: localize(
+      "task-dashboard-pi-ops-writeback",
+      "Workflow writeback failed",
+    ),
+    piOpsCheckWriteback: localize(
+      "task-dashboard-pi-ops-check-writeback",
+      "Check the writeback receipt, confirm the impact, then retry",
+    ),
+    piOpsError: localize(
+      "task-dashboard-pi-ops-error",
+      "Operation failed. Refresh and try again.",
+    ),
+    piOpsStale: localize(
+      "task-dashboard-pi-ops-stale",
+      "Records have been updated. Refresh",
+    ),
+    piOpsCopied: localize(
+      "task-dashboard-pi-ops-copied",
+      "Diagnostic summary copied",
+    ),
+    piOpsExported: localize(
+      "task-dashboard-pi-ops-exported",
+      "Diagnostic bundle exported",
+    ),
+    piOpsPreparing: localize(
+      "task-dashboard-pi-ops-preparing",
+      "Preparing request",
+    ),
+    piOpsCalling: localize("task-dashboard-pi-ops-calling", "Calling model"),
+    piOpsTool: localize("task-dashboard-pi-ops-tool", "Running tool"),
+    piOpsStopped: localize("task-dashboard-pi-ops-stopped", "Stop requested"),
+    piOpsConfirm: localize(
+      "task-dashboard-pi-ops-confirm",
+      "Stop the current task?",
+    ),
+    piOpsClaimed: localize("task-dashboard-pi-ops-claimed", "Writing back"),
+    piOpsSkipped: localize("task-dashboard-pi-ops-skipped", "Skipped"),
+    piOpsTimeline: localize(
+      "task-dashboard-pi-ops-timeline",
+      "Execution timeline",
+    ),
+    piOpsDetails: localize("task-dashboard-pi-ops-details", "Details"),
   };
 }

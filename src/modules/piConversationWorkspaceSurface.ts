@@ -21,6 +21,7 @@ import { createAssistantMessageCounts } from "./assistant/publication/assistantM
 import { listPiModelConfigurationChoices } from "./piProviderConfiguration";
 import { mapPiWorkspaceTranscript } from "./piWorkspaceTranscript";
 import type { AssistantExecutionDisplayMode } from "./assistant/publication/assistantExecutionDisplayPolicy";
+import { piFailureSummary } from "./piFailurePresentation";
 import { getStringOrFallback } from "../utils/locale";
 import {
   summarizePiUsageForDisplay,
@@ -167,9 +168,9 @@ export function createPiConversationWorkspaceSurfaceAdapter(
       >[];
     }) {
       const model = await coordinator.readModel(owner.conversationId);
-      const failure = [model.failure, model.httpFailure]
-        .filter(Boolean)
-        .join(" · ");
+      const failure = model.failure
+        ? piFailureSummary(model.failure, model.httpFailure)
+        : model.httpFailure;
       const usageDetails = formatPiUsageDetails(model.usage, true);
       const runtimeLabel = getStringOrFallback(
         "assistant-workspace-source-zotero-agent" as never,
@@ -466,9 +467,13 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                     ...(replyable ? ["compact-conversation" as const] : []),
                     // C18: the scoped diagnostic export stays available in
                     // every lifecycle state, archived owners included.
+                    ...(failure ? ["open-diagnostics" as const] : []),
                     "export-diagnostics" as const,
                   ]
-                : ["export-diagnostics" as const],
+                : [
+                    ...(failure ? ["open-diagnostics" as const] : []),
+                    "export-diagnostics" as const,
+                  ],
             error: null,
           }),
         },

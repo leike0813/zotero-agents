@@ -11,6 +11,7 @@ import {
   PI_CAPACITY_SKILL_ID,
 } from "../../../helpers/piCapacityWorkflowDriver";
 import { getPiConversationCoordinator } from "../../../../src/modules/piConversation";
+import { queryPiOperations } from "../../../../src/modules/pluginStateStore";
 import {
   assessPiOwnerRecovery,
   inspectPiOwner,
@@ -264,6 +265,10 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
           JSON.stringify(settledSecond),
         );
         assert.isAtLeast(durableTurns, 2, "the second turn must be durable");
+        const activity = queryPiOperations({
+          section: "audit", page: 1, ownerId: conversationId, kind: "conversation",
+        });
+        assert.isTrue(activity.rows.some(row => row.operation === "model_invocation_terminal"));
         const batch = owner.entries.find(entry => entry.kind === "tool_result" &&
           (entry.payload as {name?: string}).name === "subagent");
         const results = JSON.parse((batch?.payload as {text?: string})?.text || "{}");
@@ -454,6 +459,11 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         assert.equal(terminalStatus, "succeeded");
         assert.equal(String(model.outcome?.status), "succeeded");
         assert.equal(String(model.applyReceipt?.status), "succeeded");
+        const projected = queryPiOperations({
+          section: "runs", page: 1, ownerId: retainedRequestId, kind: "skill_run",
+        });
+        assert.equal(projected.rows[0]?.status, "completed");
+        assert.equal(projected.rows[0]?.applyState, "succeeded");
         assert.isOk(model.terminalAck);
       },
       cleanup: async () => {
@@ -787,7 +797,13 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         const unsubscribe = coordinator.subscribe((change) => {
           if (
             change.requestId === requestId &&
-            change.transcriptEvents?.length &&
+            change.transcriptEvents?.some(({ mutation }) =>
+              mutation.op === "append_text" ||
+              (mutation.op === "upsert_item" &&
+                mutation.item.itemKind === "message" &&
+                mutation.item.role === "assistant" &&
+                mutation.item.status === "streaming")
+            ) &&
             !interruption
           ) {
             // Completed assistant counts arrive after streaming has finished.

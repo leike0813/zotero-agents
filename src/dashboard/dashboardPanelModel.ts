@@ -2194,6 +2194,8 @@ function projectViews(
       selectedTabKey === "workflow-options"
         ? projectWorkflowOptions(snapshot, labels)
         : null,
+    piOperations:
+      selectedTabKey === "pi-operations" ? snapshot.piOperationsView : null,
     runtimeLogs:
       selectedTabKey === "runtime-logs"
         ? projectRuntimeLogs(snapshot, labels)

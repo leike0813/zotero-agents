@@ -52,6 +52,8 @@ import type { PiModelCost } from "../shared/piProviderContract";
 import { rejectedPiToolCall } from "../shared/piToolGatewayContract";
 import {
   isPiModelFailureCode,
+  safePiFailureEvidence,
+  type PiFailureEvidence,
   type PiModelFailureCode,
 } from "../shared/piFailureContract";
 export type { PiModelFailureCode } from "../shared/piFailureContract";
@@ -60,6 +62,7 @@ export class PiModelStreamFailure extends Error {
   constructor(
     readonly code: PiModelFailureCode,
     readonly unsupportedParameter?: string,
+    readonly evidence?: PiFailureEvidence,
   ) {
     super(code);
     this.name = "PiModelStreamFailure";
@@ -240,6 +243,7 @@ export type PiRuntimePrepareInvocation = (
 ) => Promise<PiRuntimeInvocationPlan | void> | PiRuntimeInvocationPlan | void;
 
 export type PiRuntimeProviderRequest = {
+  onFailureEvidence?: (evidence: PiFailureEvidence) => void;
   sessionId: string;
   turnId: string;
   invocationId: string;
@@ -315,7 +319,12 @@ export type PiTurnResult =
   | { status: "state_unknown" }
   | {
       status: "failed";
-      failure: { code: PiTurnFailureCode; message: string; failureId?: string };
+      failure: {
+        code: PiTurnFailureCode;
+        message: string;
+        failureId?: string;
+        evidence?: PiFailureEvidence;
+      };
     }
   | { status: "canceled" };
 
@@ -1299,6 +1308,7 @@ export class PiRuntime {
       let nativeFailure = false;
       let nativeFailureCode: PiTurnFailureCode = "model_failed";
       let prepareFailed = false;
+      let evidence: PiFailureEvidence | undefined;
       const loopGuard = createPiRuntimeLoopGuard(input.loopGuard);
       let invocationCount = 0;
       let invocationId = "";
@@ -1368,6 +1378,12 @@ export class PiRuntime {
         if (terminal) return;
         terminal = true;
         try {
+          if (
+            result.status === "failed" &&
+            evidence &&
+            result.failure.code !== "persistence_failed"
+          )
+            result = { ...result, failure: { ...result.failure, evidence } };
           await emit({ kind: "terminal", result });
           auditRecord({
             operation: "turn.terminal",
@@ -1486,6 +1502,7 @@ export class PiRuntime {
         const index = invocationCount++;
         invocationId = input.turnId + ":invocation:" + index;
         invocationIndexValue = index;
+        evidence = undefined;
         invocationStarted = false;
         invocationSettled = false;
         providerTerminal = undefined;
@@ -1548,6 +1565,11 @@ export class PiRuntime {
             },
           };
         } catch (error) {
+          evidence = safePiFailureEvidence({
+            stage: "preparation",
+            invocationId,
+            exceptionType: error instanceof Error ? error.name : undefined,
+          });
           prepareFailed = true;
           invocationSuppressed = true;
           failure = "preparation_failed";
@@ -1654,6 +1676,12 @@ export class PiRuntime {
                 model: streamModel,
                 context: providerContext,
                 signal,
+                onFailureEvidence: (observed) => {
+                  evidence = safePiFailureEvidence({
+                    ...observed,
+                    invocationId,
+                  });
+                },
                 onProviderTerminal: (terminalEvidence) => {
                   providerTerminal = terminalEvidence;
                 },
@@ -1701,6 +1729,7 @@ export class PiRuntime {
                     );
                   const nextIndex = invocationCount++;
                   invocationIndexValue = nextIndex;
+                  evidence = undefined;
                   invocationId = input.turnId + ":invocation:" + nextIndex;
                   providerTerminal = undefined;
                   invocationStarted = true;
@@ -1732,6 +1761,14 @@ export class PiRuntime {
                 forwarded.push(event);
               }
             } catch (error) {
+              evidence ??= safePiFailureEvidence({
+                stage: "provider",
+                invocationId,
+                exceptionType: error instanceof Error ? error.name : undefined,
+                ...(error instanceof PiModelStreamFailure
+                  ? error.evidence
+                  : {}),
+              });
               if (!terminal)
                 forwarded.push({
                   type: "error",
@@ -1766,6 +1803,11 @@ export class PiRuntime {
           physicalProviders.push(physical.catch(() => "unknown" as const));
           return forwarded;
         } catch (error) {
+          evidence ??= safePiFailureEvidence({
+            stage: "stream_init",
+            invocationId,
+            exceptionType: error instanceof Error ? error.name : undefined,
+          });
           if (error instanceof PiModelStreamFailure)
             return failureStream(streamModel, error.code, signal.aborted);
           return failureStream(streamModel, "model_failed", signal.aborted);
@@ -1954,62 +1996,77 @@ export class PiRuntime {
         }
         await finish(persistenceFailed ? persistenceResult() : result);
       };
-      const logicalAgentCompletion = agent.continue().then(
-        () =>
-          settle(
-            suspending
-              ? { status: "suspended" }
-              : suppressing
-                ? { status: "canceled" }
-                : failure
-                  ? {
-                      status: "failed",
-                      failure: {
-                        code: failure,
-                        message: "Turn execution failed",
-                      },
-                    }
-                  : nativeFailure
-                    ? {
-                        status: "failed",
-                        failure: {
-                          code: nativeFailureCode,
-                          message: "Model execution failed",
-                        },
-                      }
-                    : batchUnknown
-                      ? { status: "state_unknown" }
-                      : batchSuspended
-                        ? { status: "waiting_permission" }
-                        : batchWaitingUser
-                          ? { status: "waiting_user" }
-                          : batchSuspendedRun
-                            ? { status: "suspended" }
-                            : { status: "completed", text: finalText },
-          ),
-        () =>
-          settle(
-            suspending
-              ? { status: "suspended" }
-              : suppressing
-                ? { status: "canceled" }
-                : failure
-                  ? {
-                      status: "failed",
-                      failure: {
-                        code: failure,
-                        message: "Turn execution failed",
-                      },
-                    }
-                  : {
-                      status: "failed",
-                      failure: {
-                        code: "runtime_failed",
-                        message: "Runtime execution failed",
-                      },
-                    },
-          ),
-      );
+      // Even the SDK's error stream needs the clock.
+      const logicalAgentCompletion =
+        typeof performance === "undefined" ||
+        typeof performance.now !== "function"
+          ? settle({
+              status: "failed",
+              failure: {
+                code: "runtime_capability_missing",
+                message: "Runtime clock unavailable",
+                evidence: {
+                  stage: "stream_init",
+                  capability: "performance.now",
+                },
+              },
+            })
+          : agent.continue().then(
+              () =>
+                settle(
+                  suspending
+                    ? { status: "suspended" }
+                    : suppressing
+                      ? { status: "canceled" }
+                      : failure
+                        ? {
+                            status: "failed",
+                            failure: {
+                              code: failure,
+                              message: "Turn execution failed",
+                            },
+                          }
+                        : nativeFailure
+                          ? {
+                              status: "failed",
+                              failure: {
+                                code: nativeFailureCode,
+                                message: "Model execution failed",
+                              },
+                            }
+                          : batchUnknown
+                            ? { status: "state_unknown" }
+                            : batchSuspended
+                              ? { status: "waiting_permission" }
+                              : batchWaitingUser
+                                ? { status: "waiting_user" }
+                                : batchSuspendedRun
+                                  ? { status: "suspended" }
+                                  : { status: "completed", text: finalText },
+                ),
+              () =>
+                settle(
+                  suspending
+                    ? { status: "suspended" }
+                    : suppressing
+                      ? { status: "canceled" }
+                      : failure
+                        ? {
+                            status: "failed",
+                            failure: {
+                              code: failure,
+                              message: "Turn execution failed",
+                            },
+                          }
+                        : {
+                            status: "failed",
+                            failure: {
+                              code: "runtime_failed",
+                              message: "Runtime execution failed",
+                            },
+                          },
+                ),
+            );
       const settled = logicalAgentCompletion.then(async () => {
         const outcomes = await Promise.all(physicalProviders);
         if (outcomes.includes("unknown")) return "unknown" as const;

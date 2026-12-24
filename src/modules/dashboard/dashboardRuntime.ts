@@ -149,6 +149,7 @@ export function createTaskDashboardRuntime(args: {
   root: HTMLElement;
   hostWindow: Window;
   initialTabKey?: string;
+  initialPiQuery?: DashboardSelection["piQuery"];
   initialLiteratureMigrationRunId?: string;
   initialWorkflowId?: string;
   initialBackendSubview?: "runs" | "management";
@@ -159,6 +160,7 @@ export function createTaskDashboardRuntime(args: {
   ) => void;
 }): MountedTaskDashboardRuntime {
   const state: DashboardState = {
+    piQuery: args.initialPiQuery,
     backends: [],
     selectedTabKey:
       String(
@@ -430,6 +432,9 @@ export function createTaskDashboardRuntime(args: {
     return rows.map((entry) => ({ ...entry }));
   };
 
+  let unsubscribePi: (() => void) | undefined;
+  let piDirty = true;
+  let piReadAt = 0;
   const pushSnapshot = async (
     messageType: DashboardMessageType,
     reason: RefreshReason,
@@ -439,6 +444,27 @@ export function createTaskDashboardRuntime(args: {
       return;
     }
     const initialSelectedBackendId = fromBackendTabKey(state.selectedTabKey);
+    if (state.selectedTabKey === "pi-operations") {
+      if (
+        !unsubscribePi &&
+        (typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+          __PI_RUNTIME_ENABLED__)
+      ) {
+        const { subscribePiOperations } =
+          await import("../pluginStateStore/piOperationsTable");
+        if (state.selectedTabKey !== "pi-operations") return;
+        unsubscribePi = subscribePiOperations(() => {
+          piDirty = true;
+        });
+      }
+      if (reason === "periodic" && !piDirty && Date.now() - piReadAt < 15000)
+        return;
+      piDirty = false;
+      piReadAt = Date.now();
+    } else if (unsubscribePi) {
+      unsubscribePi();
+      unsubscribePi = undefined;
+    }
     const initialSurfaceKey = initialSelectedBackendId
       ? "backend"
       : state.selectedTabKey || "home";
@@ -750,6 +776,7 @@ export function createTaskDashboardRuntime(args: {
   });
 
   const selectDashboardTab = (next: {
+    piQuery?: DashboardSelection["piQuery"];
     literatureMigrationRunId?: string;
     tabKey?: string;
     workflowId?: string;
@@ -765,6 +792,7 @@ export function createTaskDashboardRuntime(args: {
         return;
       }
       state.selectedTabKey = requestedTabKey;
+      if (next.piQuery) state.piQuery = next.piQuery;
       if (state.selectedTabKey !== "home") {
         state.homeWorkflowDocWorkflowId = "";
       }
@@ -811,6 +839,8 @@ export function createTaskDashboardRuntime(args: {
   });
 
   const cleanupDashboardRuntime = () => {
+    state.selectedTabKey = "";
+    unsubscribePi?.();
     state.workflowCatalogPreparation?.dispose();
     if (unsubscribeTasks) {
       unsubscribeTasks();
@@ -961,6 +991,11 @@ export function createTaskDashboardRuntime(args: {
       intervalMs: 1200,
     });
     refreshTimer = hostWindow.setInterval(() => {
+      if (
+        state.selectedTabKey === "pi-operations" &&
+        hostWindow.document.hidden
+      )
+        return;
       refresh("periodic");
     }, 1200);
     return {

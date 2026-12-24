@@ -38,6 +38,7 @@ import {
   upsertPiConversationCleanupReceipt,
   upsertPiSkillRunCleanupReceipt,
   upsertPiOwnerRegistry,
+  indexPiOperations,
   writePiConversationMetadata,
   type PiConversationCleanupReceipt,
   type PiSkillRunCleanupReceipt,
@@ -346,6 +347,11 @@ async function project(
         ref.ownerId,
         piConversationProjectionFor(inspection),
       );
+    }
+    try {
+      indexPiOperations(ref, inspection.entries, !updateIndex);
+    } catch {
+      // The Dashboard can rebuild a missing projection without blocking execution.
     }
     return "ready";
   } catch {

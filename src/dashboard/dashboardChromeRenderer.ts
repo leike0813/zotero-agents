@@ -23,6 +23,7 @@ import { TabBarRegion } from "./components/TabBarRegion";
 import { ProductsRegion } from "./components/ProductsRegion";
 import { WorkflowOptionsRegion } from "./components/WorkflowOptionsRegion";
 import { RuntimeLogsRegion } from "./components/RuntimeLogsRegion";
+import { PiOperationsRegion } from "./components/PiOperationsRegion";
 import { SynthesisSidecarRegion } from "./components/SynthesisSidecarRegion";
 import { SkillrunnerAuditRegion } from "./components/SkillrunnerAuditRegion";
 import { AcpTraceReplayRegion } from "./components/AcpTraceReplayRegion";
@@ -33,6 +34,7 @@ import {
   copyTextWithToastFeedback,
   disposeToast,
   showToast,
+  formatTime,
 } from "./dashboardDomUtils";
 import {
   dashboardAcpTraceReplayEqualityInput,
@@ -278,6 +280,21 @@ export function createDashboardChromeRenderer(
         : null,
     );
 
+    renderMainRegion(
+      "pi-operations",
+      panel?.views.piOperations
+        ? h(PiOperationsRegion, {
+            view: panel.views.piOperations,
+            labels: Object.fromEntries(
+              Object.entries(panel.labels).filter(([key]) =>
+                key.startsWith("piOps"),
+              ),
+            ),
+            formatTime,
+            onAction: deps.dispatchAction,
+          })
+        : null,
+    );
     const synthesisSidecarSelection =
       (typeof __debug_mode__ === "undefined" || __debug_mode__ === true) &&
       (typeof __synthesis_sidecar_diagnostics_enabled__ === "undefined" ||

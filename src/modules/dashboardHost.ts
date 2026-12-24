@@ -12,6 +12,7 @@ import {
 export type { DashboardManagementHost, MountedTaskDashboardRuntime };
 
 type OpenTaskDashboardArgs = {
+  initialPiQuery?: DashboardSelection["piQuery"];
   initialLiteratureMigrationRunId?: string;
   initialTabKey?: string;
   initialWorkflowId?: string;
@@ -42,6 +43,7 @@ export async function openTaskDashboard(args?: OpenTaskDashboardArgs) {
       hostWindow: args.hostWindow!,
       chromeWindow: args.chromeWindow,
       initialTabKey: args.initialTabKey,
+      initialPiQuery: args.initialPiQuery,
       initialLiteratureMigrationRunId: args.initialLiteratureMigrationRunId,
       initialWorkflowId: args.initialWorkflowId,
       initialBackendSubview: args.initialBackendSubview,
@@ -51,6 +53,7 @@ export async function openTaskDashboard(args?: OpenTaskDashboardArgs) {
   if (isWindowAlive(taskDashboardDialog?.window)) {
     externalSelectTab?.({
       tabKey: args?.initialTabKey,
+      piQuery: args?.initialPiQuery,
       literatureMigrationRunId: args?.initialLiteratureMigrationRunId,
       workflowId: args?.initialWorkflowId,
       backendSubview: args?.initialBackendSubview,
@@ -76,6 +79,7 @@ export async function openTaskDashboard(args?: OpenTaskDashboardArgs) {
         hostWindow: dialogWindow,
         chromeWindow: args?.chromeWindow,
         initialTabKey: args?.initialTabKey,
+        initialPiQuery: args?.initialPiQuery,
         initialLiteratureMigrationRunId: args?.initialLiteratureMigrationRunId,
         initialWorkflowId: args?.initialWorkflowId,
         initialBackendSubview: args?.initialBackendSubview,

@@ -1,7 +1,7 @@
 import { joinPath } from "../utils/path";
 import type { JsonValue } from "../workflows/types";
 import type { PiOwnerRef, PiTranscriptEntry } from "./piTranscriptStore";
-import { piOwnerPaths } from "./piTranscriptStore";
+import { piOwnerPaths, readPiTranscriptPage } from "./piTranscriptStore";
 import {
   appendRuntimeLog,
   normalizeRuntimeLogEntry,
@@ -31,6 +31,7 @@ import {
 import {
   getPiFailurePolicy,
   isPiFailureCode,
+  safePiFailureEvidence,
 } from "../shared/piFailureContract";
 
 type Origin =
@@ -677,6 +678,50 @@ async function readAudit(
   });
   return { entries, invalid };
 }
+export async function readPiAuditTail(owner: PiOwnerRef, root?: string) {
+  const key = ownerKey(owner, root);
+  const active = owners.get(key);
+  let workspace =
+    owner.kind === "conversation"
+      ? joinPath(key, "workspace")
+      : active?.workspace;
+  if (!workspace) {
+    const page = await readPiTranscriptPage(owner, { limit: 32 }, root);
+    const entry = page.entries.find(
+      (e) =>
+        e.kind === "skill_run_workspace" || e.kind === "skill_run_prepared",
+    );
+    const payload = entry?.payload as
+      | { workspaceDir?: string; runtimeDir?: string }
+      | undefined;
+    workspace =
+      payload?.workspaceDir || payload?.runtimeDir?.replace(/[\\/]\.acp$/, "");
+  }
+  if (!workspace || active?.stopped) return { entries: [], incomplete: true };
+  const path = joinPath(workspace, "runtime-audit", "audit.ndjson");
+  if (!(await runtimePathExists(path)))
+    return { entries: [], incomplete: false };
+  await resolveRuntimePathIdentity({
+    root: owner.kind === "conversation" ? key : workspace,
+    path,
+    allowMissing: false,
+  });
+  const { entries, invalid } = await readAudit(path, 256 * 1024);
+  const matching = entries.filter(
+    (entry) =>
+      (owner.kind === "conversation"
+        ? entry.conversationId
+        : entry.skillRunId) === owner.ownerId,
+  );
+  return {
+    entries: matching.slice(-50),
+    incomplete:
+      invalid > 0 ||
+      matching.length > 50 ||
+      entries.some((e) => e.operation === "audit.gap"),
+  };
+}
+
 function structuralKey(entry: RuntimeLogEntry): string {
   const { id: _id, ts: _ts, ...shape } = entry;
   const details = { ...(shape.details as Record<string, unknown>) };
@@ -1085,6 +1130,8 @@ function failureProjection(entries: readonly PiTranscriptEntry[]) {
         "effectCertainty",
       ];
       const projected = projectAttributes(value, fields);
+      const evidence = safePiFailureEvidence(value.evidence);
+      if (evidence) projected.evidence = evidence;
       return projected.failureId && projected.code ? [projected] : [];
     });
 }

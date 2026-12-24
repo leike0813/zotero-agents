@@ -847,6 +847,10 @@ function getAdapter() {
   return adapter;
 }
 
+export const indexPiOperations = piTableMethod("indexPiOperations");
+export const pendingPiOperations = piTableMethod("pendingPiOperations");
+export const piOperationTimeline = piTableMethod("piOperationTimeline");
+export const queryPiOperations = piTableMethod("queryPiOperations");
 export const upsertPiOwnerRegistry = piTableMethod("upsertPiOwnerRegistry");
 export const getPiOwnerRegistry = piTableMethod("getPiOwnerRegistry");
 export const listPiOwnerRegistry = piTableMethod("listPiOwnerRegistry");

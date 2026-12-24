@@ -76,6 +76,7 @@ export type DashboardUiPatch = {
 // non-null (same rule as Home): hidden-tab data changes never enter a
 // visible region's equality input.
 export type DashboardPanelViews = {
+  piOperations: DashboardSnapshot["piOperationsView"] | null;
   products: DashboardProductsSelection | null;
   workflowOptions: DashboardWorkflowOptionsSelection | null;
   runtimeLogs: DashboardRuntimeLogsSelection | null;

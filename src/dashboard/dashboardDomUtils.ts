@@ -147,6 +147,7 @@ const DASHBOARD_TAB_ICON_CLASSES: Record<string, string> = {
   "workflow-options": "zs-icon-settings-applications",
   products: "zs-icon-inventory-2",
   "runtime-logs": "zs-icon-terminal",
+  "pi-operations": "zs-icon-hub",
   "synthesis-sidecar": "zs-icon-terminal",
   "skillrunner-connection-audit": "zs-icon-terminal",
   "acp-trace-replay": "zs-icon-terminal",

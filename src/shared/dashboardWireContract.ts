@@ -45,7 +45,71 @@ export type DashboardEmptyActionPayload = Record<string, never>;
 type DashboardActionPayloadShape<Fields extends object> = Fields &
   Record<string, unknown>;
 
+export type PiOperationsQuery = {
+  section: "runs" | "failures" | "audit";
+  page: number; // 1-based
+  search?: string;
+  kind?: "conversation" | "skill_run";
+  status?: string;
+  since?: "today" | "week";
+  ownerId?: string; // scope to this owner
+  detail?: string; // row id
+};
+export type PiOperationsRow = {
+  id: string;
+  ownerId: string;
+  ownerKind: "conversation" | "skill_run";
+  title: string;
+  updatedAt: string;
+  status: string;
+  model?: string;
+  provider?: string;
+  activity?: string;
+  usage?: number;
+  durationMs?: number;
+  applyState?: string;
+  failureId?: string;
+  code?: string;
+  stage?: string;
+  reason?: string;
+  suggestion?: string;
+  exceptionType?: string;
+  httpStatus?: number;
+  turnId?: string;
+  invocationId?: string;
+  operation?: string;
+  canStop?: boolean;
+};
+export type DashboardPiOperationsView = {
+  query: PiOperationsQuery;
+  rows: PiOperationsRow[];
+  detail?: PiOperationsRow;
+  timeline: PiOperationsRow[];
+  total: number;
+  running: number;
+  waiting: number;
+  failedToday: number;
+  tokensToday?: number;
+  incomplete: boolean;
+  diagnosticMode: boolean;
+  error?: string;
+};
+export type PiOperationsCommand = {
+  op:
+    | "query"
+    | "refresh"
+    | "open"
+    | "stop"
+    | "copy"
+    | "export"
+    | "settings"
+    | "diagnostic";
+  query?: PiOperationsQuery;
+  id?: string;
+};
+
 export type DashboardHostActionName =
+  | "pi-operations"
   | "ready"
   | "select-tab"
   | "acp-trace-recorder-start"
@@ -126,6 +190,7 @@ export type DashboardActionName =
   | DashboardLocalActionName;
 
 export type DashboardActionPayloadMap = {
+  "pi-operations": DashboardActionPayloadShape<PiOperationsCommand>;
   ready: DashboardEmptyActionPayload;
   "select-tab": DashboardActionPayloadShape<{
     tabKey: string;
@@ -1361,6 +1426,7 @@ export type DashboardSnapshot = {
   workflowOptionsView?: DashboardWorkflowOptionsView;
   backendView?: DashboardBackendView;
   runtimeLogsView?: DashboardRuntimeLogsView;
+  piOperationsView?: DashboardPiOperationsView;
   synthesisSidecarView?: DashboardSynthesisSidecarView;
   skillRunnerConnectionAuditView?: {
     generatedAt: string;

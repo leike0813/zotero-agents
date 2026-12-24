@@ -14,6 +14,14 @@ Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证�
 
 定向 core 用例可经现有 `ZOTERO_TEST_ENTRY` 覆盖入口组合：276 Runtime、278 Provider configuration、280 Provider execution、281 Preparation。临时入口放在非隐藏目录，使用这些现有文件的绝对 import；worker 自动附加 compatibility probe。检查日志确实执行 Pi 用例，不能把只有 host-facts 的通过当成 SDK 验证。某个未提交原型依赖临时工作区未映射的目录时，保留原型与失败尝试，使用入口覆盖隔离本次用例。完整 owner 行为仍使用现有 `tests/zotero/e2e/full` 和 compatibility worker，并先 prepare 当前源码编译的 Synthesis sidecar。
 
+## 内置 Agent 运行诊断
+
+Pi 1.11 在创建响应流时读取 `performance.now()`。插件启动脚本向独立的脚本作用域提供 Gecko 时钟。验收时应检查生产 XPI 内的 bootstrap，单独在测试窗口中看到 `performance` 不能证明插件作用域具备同等能力。
+
+在 Dashboard 的「运行日志」下打开「内置 Agent」，可按会话或 Skill Run 检索运行、故障和审计事件。Workspace 中失败任务的详情也提供「查看诊断」。排查时先核对轮次和阶段，再查看 HTTP 状态、异常类型与恢复建议。执行成功和工作流写回分别显示。停止请求会再次核对当前轮次。
+
+事件索引可从原始记录分批恢复。列表每页最多 50 条，详情读取最近 50 条相关事件及最多 256 KiB 的审计尾部。历史记录只有 `model_failed` 时无法反推出缺失的异常。诊断证据只保留受限字段，不应加入请求正文、凭据、响应正文或异常堆栈。
+
 ## 固定升级基线
 
 用户指定当前 dev HEAD `9218f30899e47d6e9b852dec978be81b1f802c2f` 为 v0.9.0 基线。从该 commit 导出到临时目录，使用既有构建工具运行 `zotero-plugin build`，保留 v0.9.0 XPI、摘要和构建身份。禁止以历史 GitHub artifact 或当前 Pi 分支生成的 v0.9.0 文件替代。

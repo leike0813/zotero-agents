@@ -135,6 +135,92 @@ describe("Pi failure contract", function () {
     if (root) await fs.rm(root, { recursive: true, force: true });
   });
 
+  it("retains allowlisted evidence on the canonical core and never accepts raw detail", function () {
+    const core = createPiFailureCore({
+      origin: "pi_runtime",
+      code: "runtime_capability_missing",
+      effectCertainty: "not_started",
+      failureId: "failure-evidence",
+      at: "2026-01-01T00:00:00.000Z",
+      evidence: {
+        stage: "stream_init",
+        exceptionType: "ReferenceError",
+        httpStatus: 503,
+        capability: "performance.now",
+        invocationId: "turn-1:invocation:0",
+        message: "private-message-canary",
+        stack: "private-stack-canary",
+        headers: { authorization: "Bearer private-header-canary" },
+        path: "/private/path-canary",
+        secret: "private-secret-canary",
+      } as never,
+    });
+
+    assert.equal(core.code, "runtime_capability_missing");
+    assert.equal(getPiFailurePolicy(core.code).category, "availability");
+    assert.deepEqual(core.evidence, {
+      stage: "stream_init",
+      exceptionType: "ReferenceError",
+      httpStatus: 503,
+      capability: "performance.now",
+      invocationId: "turn-1:invocation:0",
+    });
+    const serialized = JSON.stringify(core);
+    for (const forbidden of [
+      "private-message-canary",
+      "private-stack-canary",
+      "private-header-canary",
+      "private-path-canary",
+      "private-secret-canary",
+    ])
+      assert.notInclude(serialized, forbidden);
+  });
+
+  it("omits evidence when none was observed and drops unsupported evidence values", function () {
+    const bare = createPiFailureCore({
+      origin: "pi_conversation",
+      code: "model_failed",
+      failureId: "failure-bare",
+    });
+    assert.notProperty(bare, "evidence");
+    const partial = createPiFailureCore({
+      origin: "pi_runtime",
+      code: "runtime_failed",
+      failureId: "failure-partial",
+      evidence: {
+        stage: "provider",
+        exceptionType: "private-error-canary",
+        httpStatus: -1,
+        capability: "secret value",
+        invocationId: "turn:invocation:0",
+      },
+    });
+    assert.deepEqual(partial.evidence, {
+      stage: "provider",
+      invocationId: "turn:invocation:0",
+    });
+  });
+
+  it("classifies a typed missing host capability as runtime_capability_missing", function () {
+    const failure = new PiModelStreamFailure(
+      "runtime_capability_missing",
+      undefined,
+      {
+        stage: "stream_init",
+        exceptionType: "ReferenceError",
+        capability: "performance.now",
+        invocationId: "turn:invocation:0",
+      },
+    );
+    assert.equal(failure.code, "runtime_capability_missing");
+    assert.deepEqual(failure.evidence, {
+      stage: "stream_init",
+      exceptionType: "ReferenceError",
+      capability: "performance.now",
+      invocationId: "turn:invocation:0",
+    });
+  });
+
   async function seedCredential() {
     await putPiCredential({
       id: "fixture-key",

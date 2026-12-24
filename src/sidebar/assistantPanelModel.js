@@ -968,6 +968,10 @@ const DETAILS_DRAWER_ACTIONS = {
     action: "copy-diagnostics",
     labelPath: "actions.copyDiagnostics",
   },
+  "open-diagnostics": {
+    action: "open-diagnostics",
+    labelPath: "actions.openDiagnostics",
+  },
   "export-diagnostics": {
     action: "export-diagnostics",
     labelPath: "actions.exportDiagnostics",

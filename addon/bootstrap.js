@@ -88,6 +88,8 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
   // wantGlobalProperties entry. Keep both constructors in this owned sandbox.
   ctx.AbortSignal = new web.AbortController().signal.constructor;
   ctx.fetch = web.fetch;
+  // Pi times response streams and tool calls even before a window exists.
+  ctx.performance = { now: () => Components.utils.now() };
   // Native clones belong to the Web API sandbox; tools consume plugin objects.
   ctx.structuredClone = (value, options) =>
     Components.utils.cloneInto(web.structuredClone(value, options), ctx);
