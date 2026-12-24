@@ -1150,7 +1150,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       args.providerOptions?.originWindow ||
       (typeof Zotero === "undefined" ? undefined : Zotero.getMainWindow?.());
     args.onProgress?.({ type: "request-created", requestId });
-    emit(requestId, ["navigation"]);
+    // Every admitted owner becomes the selected panel owner, exactly as the
+    // ACP and SkillRunner channels do. Only an interactive launch opens or
+    // switches the sidebar.
+    applySelection(requestId, state);
     if (state.mode === "interactive") {
       try {
         await launchFocus?.(requestId, state.originWindow);
@@ -3904,7 +3907,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       autoApprovePiPermissions: state.autoApprovePiPermissions === true,
     };
   }
-  async function list() {
+  /**
+   * Every owner a panel may select: the durable registry merged with the live
+   * in-memory states, without archived owners and without owners that never
+   * bound a Skill.
+   */
+  function listOwners() {
     const owners = new Map(
       listPiSkillRunRegistry().map((row) => [row.requestId, row]),
     );
@@ -3916,26 +3924,64 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         entryCount: state.revision,
         lastSequence: state.revision,
       });
-    return [...owners.values()]
-      .filter((state) => !state.archived && state.skillId)
-      .map((state) => ({
-        requestId: state.requestId,
-        taskName: state.taskName,
-        skillId: state.skillId,
-        status: state.status as PiSkillRunStatus,
-        applyState: state.applyState ?? ("pending" as const),
-        applyError: state.applyError,
-        updatedAt: state.updatedAt,
-        attention: [
-          "waiting_user",
-          "waiting_permission",
-          "recovery_required",
-        ].includes(state.status),
-        recoveryActions:
-          state.status === "recovery_required" ? ["cancel-run"] : [],
-        canArchive: terminal(state.status),
-        messageCount: state.counts.user + state.counts.assistant,
-      }));
+    return [...owners.values()].filter(
+      (state) => !state.archived && state.skillId,
+    );
+  }
+  async function list() {
+    return listOwners().map((state) => ({
+      requestId: state.requestId,
+      taskName: state.taskName,
+      skillId: state.skillId,
+      status: state.status as PiSkillRunStatus,
+      applyState: state.applyState ?? ("pending" as const),
+      applyError: state.applyError,
+      updatedAt: state.updatedAt,
+      attention: [
+        "waiting_user",
+        "waiting_permission",
+        "recovery_required",
+      ].includes(state.status),
+      recoveryActions:
+        state.status === "recovery_required" ? ["cancel-run"] : [],
+      canArchive: terminal(state.status),
+      messageCount: state.counts.user + state.counts.assistant,
+    }));
+  }
+  /**
+   * Selection repair for read paths. A selection that no longer resolves
+   * (archived, deleted, or a process that started without one) falls back to
+   * the most recently updated remaining owner. It never emits: the next
+   * publication read observes the corrected selection.
+   */
+  function ensureSelection() {
+    // The publication runtime reads the selected owner synchronously and
+    // often, so a live in-memory selection answers without touching the
+    // registry projection.
+    const live = selectedId ? states.get(selectedId) : undefined;
+    if (live && !live.archived && live.skillId) return selectedId;
+    const owners = listOwners();
+    if (selectedId && owners.some((owner) => owner.requestId === selectedId))
+      return selectedId;
+    let latest: (typeof owners)[number] | undefined;
+    for (const owner of owners) {
+      if (!latest || String(owner.updatedAt) > String(latest.updatedAt))
+        latest = owner;
+    }
+    selectedId = latest ? latest.requestId : null;
+    return selectedId;
+  }
+  function applySelection(requestId: string, state: State) {
+    if (state.archived) throw new Error("pi_skill_run_archived");
+    selectedId = requestId;
+    emit(requestId, [
+      "navigation",
+      "control",
+      "resources",
+      "presentation",
+      "permission",
+      "counts",
+    ]);
   }
   function readPage(
     requestId: string,
@@ -4025,6 +4071,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       });
     },
     list,
+    ensureSelection,
     readModel,
     readPage,
     recover,
@@ -4060,17 +4107,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       return (await load(requestId)).outcome || deferred(await load(requestId));
     },
     async select(requestId: string) {
-      const state = await load(requestId);
-      if (state.archived) throw new Error("pi_skill_run_archived");
-      selectedId = requestId;
-      emit(requestId, [
-        "navigation",
-        "control",
-        "resources",
-        "presentation",
-        "permission",
-        "counts",
-      ]);
+      applySelection(requestId, await load(requestId));
     },
     async archive(requestId: string) {
       const state = await load(requestId);

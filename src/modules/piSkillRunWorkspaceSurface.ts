@@ -159,15 +159,16 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
   return defineAssistantWorkspaceSurfaceAdapter({
     source: "pi-skill-runs" as const,
     supportedKinds: ALL_KINDS,
-    selectedOwner: () =>
-      coordinator.selectedId
-        ? createPiSkillRunsWorkspaceOwner(coordinator.selectedId)
-        : null,
+    selectedOwner: () => {
+      const requestId = coordinator.ensureSelection();
+      return requestId ? createPiSkillRunsWorkspaceOwner(requestId) : null;
+    },
     async readOwnerNavigation(): Promise<AssistantWorkspaceOwnerNavigation> {
+      const selectedId = coordinator.ensureSelection();
       const owners = await coordinator.list();
       return {
-        selectedOwner: coordinator.selectedId
-          ? createPiSkillRunsWorkspaceOwner(coordinator.selectedId)
+        selectedOwner: selectedId
+          ? createPiSkillRunsWorkspaceOwner(selectedId)
           : null,
         selectedGroupId: "pi-skill-runs",
         groups: [

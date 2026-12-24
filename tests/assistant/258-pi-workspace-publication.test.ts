@@ -1194,6 +1194,61 @@ describe("Pi Skill Run workspace publication", function () {
     assert.lengthOf((await adapter.readOwnerNavigation()).entries, 0);
   });
 
+  it("falls back to the remaining owner after the selected run is archived", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const first = await coordinator.execute(request());
+    const second = await coordinator.execute(request());
+    await coordinator.select(first.requestId);
+    await coordinator.archive(first.requestId);
+
+    const navigation = await adapter.readOwnerNavigation();
+    assert.equal(navigation.selectedOwner?.requestId, second.requestId);
+    assert.deepEqual(
+      adapter.selectedOwner(),
+      createPiSkillRunsWorkspaceOwner(second.requestId),
+    );
+  });
+
+  it("selects an existing owner when a new process starts without a selection", async function () {
+    const admitting = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const admitted = await admitting.execute(request());
+    await admitting.dispose();
+
+    const restored = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(restored);
+    const navigation = await adapter.readOwnerNavigation();
+    assert.equal(navigation.selectedOwner?.requestId, admitted.requestId);
+    assert.deepEqual(
+      adapter.selectedOwner(),
+      createPiSkillRunsWorkspaceOwner(admitted.requestId),
+    );
+  });
+
   it("reports a local action error as surface notice, never as run outcome", async function () {
     const coordinator = createPiSkillRunCoordinator({
       root,
