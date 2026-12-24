@@ -3060,6 +3060,93 @@ describe("Assistant Workspace chrome components", function () {
         assert.strictEqual(node, before[index], `node #${index} rebuilt`);
       });
     });
+
+    it("shows copied feedback for quick-action copy buttons without rebuilding the drawer", async function () {
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      const selection = detailsSelection({
+        actions: [
+          { action: "copy-request-id", label: "Copy ID" },
+          { action: "copy-diagnostics", label: "Copy Diagnostics" },
+        ],
+        labels: {
+          close: "Close",
+          empty: "No details.",
+          noEntries: "No entries.",
+          title: "Details",
+          copy: "Copy",
+          copied: "Copied",
+          copyFailed: "Copy failed",
+        },
+      });
+      renderDetailsDrawerRegion(mount, selection, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      const before = subtreeNodes(mount);
+      const copyIdBtn = mount.querySelector(
+        ".assistant-panel-action-copy-request-id",
+      ) as HTMLButtonElement;
+      const copyDiagBtn = mount.querySelector(
+        ".assistant-panel-action-copy-diagnostics",
+      ) as HTMLButtonElement;
+
+      copyIdBtn.click();
+      copyDiagBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(
+        copyIdBtn.getAttribute("data-assistant-copy-state"),
+        "copied",
+      );
+      assert.include(copyIdBtn.textContent || "", "Copied");
+      assert.equal(copyIdBtn.getAttribute("aria-label"), "Copied");
+
+      assert.equal(
+        copyDiagBtn.getAttribute("data-assistant-copy-state"),
+        "copied",
+      );
+      assert.include(copyDiagBtn.textContent || "", "Copied");
+
+      assert.includeDeepMembers(emitted, [
+        { action: "copy-request-id", payload: {} },
+        { action: "copy-diagnostics", payload: {} },
+      ]);
+      const after = subtreeNodes(mount);
+      assert.equal(after.length, before.length);
+      after.forEach((node, index) => {
+        assert.strictEqual(node, before[index], `node #${index} rebuilt`);
+      });
+    });
+
+    it("shows copy failed feedback when a quick-action copy handler throws", async function () {
+      const mount = environment.document.createElement("div");
+      const selection = detailsSelection({
+        actions: [{ action: "copy-request-id", label: "Copy ID" }],
+        labels: {
+          close: "Close",
+          empty: "No details.",
+          noEntries: "No entries.",
+          title: "Details",
+          copy: "Copy",
+          copied: "Copied",
+          copyFailed: "Copy failed",
+        },
+      });
+      renderDetailsDrawerRegion(mount, selection, () => {
+        throw new Error("clipboard unavailable");
+      });
+      const copyIdBtn = mount.querySelector(
+        ".assistant-panel-action-copy-request-id",
+      ) as HTMLButtonElement;
+      copyIdBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(
+        copyIdBtn.getAttribute("data-assistant-copy-state"),
+        "failed",
+      );
+      assert.include(copyIdBtn.textContent || "", "Copy failed");
+    });
   });
 
   describe("ContextDrawerRegion", function () {

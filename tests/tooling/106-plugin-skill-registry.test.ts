@@ -272,6 +272,38 @@ describe("plugin skill registry", function () {
     assert.equal(visible.entriesById["debug-demo"].debugOnly, true);
   });
 
+  it("preserves native descriptions across quoted, literal and folded YAML and isolates invalid entries", async function () {
+    const userRoot = path.join(tempRoot, "skills");
+    const variants = [
+      ["a-demo", ">-\n  读文献\n  and notes", "读文献 and notes"],
+      ["b-demo", "[unfinished", ""],
+      ["e-demo", "42", ""],
+      ["f-demo", "false", ""],
+      ["c-demo", "|\n  line 1\n  line 2", "line 1\nline 2\n"],
+      ["d-demo", '"literal\\n# text" # comment', "literal\n# text"],
+    ];
+    for (const [id, description] of variants)
+      await writeSkill({
+        root: userRoot,
+        dirName: id,
+        skillId: id,
+        skillMd: [
+          "---",
+          "name: " + id,
+          "meta:",
+          "  description: nested",
+          "description: " + description,
+          "---",
+          "body",
+        ].join("\n"),
+      });
+    const registry = await scanPluginSkillRegistry({ cwd: tempRoot });
+    for (const [id, , value] of variants) {
+      if (id === "b-demo") assert.isUndefined(registry.entriesById[id]);
+      else assert.equal(registry.entriesById[id].description, value);
+    }
+  });
+
   it("keeps skills valid when frontmatter description is missing", async function () {
     const userRoot = path.join(tempRoot, "skills");
     await writeSkill({
@@ -554,6 +586,15 @@ describe("plugin skill registry", function () {
       first.entriesById["checksum-demo"].checksum,
       changed.entriesById["checksum-demo"].checksum,
     );
+    const binary = path.join(skillDir, "assets", "data.bin");
+    await fs.writeFile(binary, new Uint8Array([0xff]));
+    const before = await scanPluginSkillRegistry({ builtinRoot, userRoot });
+    await fs.writeFile(binary, new Uint8Array([0xfe]));
+    const after = await scanPluginSkillRegistry({ builtinRoot, userRoot });
+    assert.notEqual(
+      before.entriesById["checksum-demo"].checksum,
+      after.entriesById["checksum-demo"].checksum,
+    );
   });
 
   it("ignores generated Python cache files when scanning skills", async function () {
@@ -591,6 +632,33 @@ describe("plugin skill registry", function () {
       first.entriesById["python-cache-demo"].checksum,
       second.entriesById["python-cache-demo"].checksum,
       "generated Python cache bytes must not affect skill checksum or ACP dispatch",
+    );
+  });
+
+  it("isolates packages that link outside the managed inventory", async function () {
+    const root = path.join(tempRoot, "skills");
+    const dir = await writeSkill({
+      root,
+      dirName: "linked",
+      skillId: "linked",
+    });
+    const sibling = await writeSkill({
+      root,
+      dirName: "sibling",
+      skillId: "sibling",
+    });
+    await fs.symlink(
+      sibling,
+      path.join(dir, "private"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const snapshot = await scanPluginSkillRegistry({ cwd: tempRoot });
+    assert.isUndefined(snapshot.entriesById.linked);
+    assert.exists(snapshot.entriesById.sibling);
+    assert.isTrue(
+      snapshot.diagnostics.some(
+        (d) => d.category === "skill_scan_error" && d.path === dir,
+      ),
     );
   });
 

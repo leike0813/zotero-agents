@@ -55,7 +55,7 @@ export type PiInspection = {
   reason?: string;
 };
 
-const MAX_ENTRY_BYTES = 1024 * 1024;
+export const MAX_ENTRY_BYTES = 1024 * 1024;
 const MAX_PAGE_BYTES = 4 * 1024 * 1024;
 const VISIBLE_MESSAGE_ROLES = new Set(["user", "assistant", "thought"]);
 const queues = new Map<string, Promise<unknown>>();

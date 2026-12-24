@@ -6,6 +6,7 @@ import manifest from "../../package.json";
 import { projectPiChatGPTToolWire } from "../../src/modules/piChatGPTProvider";
 import {
   createPiNativeEstimator,
+  fitsPiSkillContext,
   preparePiTitleInvocation,
   preparePiTurn,
   type PiTurnPreparationInput,
@@ -144,6 +145,26 @@ function fixture(): PiTurnPreparationInput {
     },
   };
 }
+
+describe("Pi native Skill budget", function () {
+  it("counts complete instructions and the mandatory turn tail before Skill activation", async function () {
+    const { owner, frozen } = fixture();
+    frozen.resources.skills[0].description = "";
+    assert.isTrue(await fitsPiSkillContext(owner, frozen, []));
+    const text = "very long instruction ".repeat(10000);
+    assert.isFalse(
+      await fitsPiSkillContext(owner, frozen, [
+        { role: "user", text, entryIds: [] },
+      ]),
+    );
+    frozen.instructions.push({
+      ...frozen.instructions[0],
+      source: "owner",
+      text,
+    });
+    assert.isFalse(await fitsPiSkillContext(owner, frozen, []));
+  });
+});
 
 describe("Pi Web external trust preparation", function () {
   it("keeps search chain provenance and an external-data instruction", async function () {
@@ -677,6 +698,14 @@ describe("Pi Turn Preparation shared behavior", function () {
 
   it("compacts an over-budget active path and records both Provider invocations", async function () {
     const input = compactFixture();
+    input.frozen.instructions = ["main", "helper"].map((id) => ({
+      ref: "skill:" + id,
+      source: "owner",
+      text: id + " body",
+      revision: id,
+      digest: id,
+      discoveryVersion: "1",
+    }));
     const records: unknown[] = [];
     let summaries = 0;
     const result = await preparePiTurn(
@@ -688,6 +717,12 @@ describe("Pi Turn Preparation shared behavior", function () {
     );
     assert.equal(result.status, "compacted");
     if (result.status === "compacted") {
+      assert.deepEqual(
+        result.context.blocks
+          .filter((b) => b.sourceRefs[0].startsWith("skill:"))
+          .map((b) => b.text),
+        ["main body", "helper body"],
+      );
       assert.deepEqual(
         result.context.messages.map((m) => m.role),
         ["summary", "user"],

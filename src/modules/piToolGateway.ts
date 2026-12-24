@@ -240,6 +240,7 @@ export type PiGatewayPendingCall = {
     descriptorDigest: string;
     envelopeDigest: string;
     runtimeCapabilityDigest: string;
+    authorizationDigest?: string;
     domainPlanDigest?: string;
   };
 };
@@ -724,9 +725,22 @@ export async function freezePiToolGatewayTurn(
 
   function denied(call: PiGatewayCall, reason: string): PiGatewayCallResult {
     const result = fail(call, "policy_denied");
-    const details: JsonValue = reason.startsWith("pi_path_")
-      ? { reason, allowedScope: "public_workspace" }
-      : { reason };
+    const details: JsonValue =
+      reason === "pi_skill_not_active" ||
+      reason === "pi_skill_runtime_unavailable"
+        ? {
+            reason,
+            action: "Call skill with the registered name and wait for success.",
+          }
+        : reason === "pi_skill_changed"
+          ? {
+              reason,
+              action:
+                "Restore the original Skill package or start a new session.",
+            }
+          : reason.startsWith("pi_path_")
+            ? { reason, allowedScope: "public_workspace" }
+            : { reason };
     return { ...result, failure: { ...result.failure, details } };
   }
 
@@ -768,6 +782,11 @@ export async function freezePiToolGatewayTurn(
           case "pi_path_outside_workspace":
           case "pi_path_private_owner":
           case "pi_path_link_unverified":
+          case "pi_skill_not_active":
+          case "pi_skill_runtime_unavailable":
+          case "pi_skill_changed":
+          case "pi_skill_unavailable":
+          case "pi_skill_path_invalid":
             return error.message;
         }
       }
@@ -1605,6 +1624,7 @@ export async function freezePiToolGatewayTurn(
         descriptorDigest: definition.descriptorDigest,
         envelopeDigest,
         runtimeCapabilityDigest,
+        authorizationDigest: await digest(prepared.claims.authorizationKeys),
         ...(plan ? { domainPlanDigest: plan.domainPlanDigest } : {}),
       },
     };
@@ -1787,6 +1807,8 @@ export async function freezePiToolGatewayTurn(
         binding.descriptorDigest === prepared.definition.descriptorDigest &&
         binding.envelopeDigest === envelopeDigest &&
         binding.runtimeCapabilityDigest === runtimeCapabilityDigest &&
+        binding.authorizationDigest ===
+          (await digest(prepared.claims.authorizationKeys)) &&
         binding.domainPlanDigest === prepared.plan?.domainPlanDigest;
       if (!matches) {
         const deferred = await defer(prepared, sourceTurnId);

@@ -15,6 +15,15 @@ import type { JsonValue } from "../workflows/types";
 import { sha256PrefixedHex } from "../utils/sha256";
 import { getBaseName } from "../platform/path";
 import { resolveNativeAbortControllerConstructor } from "../utils/wait";
+import {
+  createPiSkillSession,
+  type PiSkillSession,
+  type PiSkillRoots,
+} from "./piSkillActivation";
+import {
+  scanPluginSkillRegistry,
+  type PluginSkillRegistrySnapshot,
+} from "./workflow/catalog/pluginSkillRegistry";
 import type { PiExecutionCheckpoint } from "./piOwnerPersistence";
 import {
   createPiOwner,
@@ -212,6 +221,7 @@ type Options = {
    */
   compactionExecution?: (model: PiModelSelectionSnapshot) => Execution;
   definitions?: (requestId: string) => Promise<PiGatewayToolDefinition[]>;
+  skillRoots?: PiSkillRoots;
   launchFocus?: (requestId: string, window?: unknown) => Promise<void> | void;
   authorizeLocalNetwork?: (
     endpoint: string,
@@ -224,6 +234,8 @@ type ApplyReceipt = {
   code?: string;
 };
 type State = PiTranscriptState & {
+  skills?: PiSkillSession;
+  registry?: PluginSkillRegistrySnapshot;
   pythonExecutable?: string;
   acquisition?: AcquisitionScope;
   requestId: string;
@@ -1188,6 +1200,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           }),
         };
       }
+      if (!options.prepare)
+        state.registry = await scanPluginSkillRegistry(options.skillRoots);
       const prepared = options.prepare
         ? await options.prepare({ ...args, requestId, workspace })
         : (
@@ -1195,6 +1209,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
               await import("./skillRunPreparation")
             ).prepareSkillRunJob({
               request,
+              registry: state.registry,
               requestId,
               backendId: "builtin-pi",
               workflowId: args.orchestrationContext?.workflowId,
@@ -1227,15 +1242,17 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     }
   }
 
-  async function nativeWorkspace(state: State) {
+  async function nativeWorkspace(state: State, skills?: PiSkillSession) {
     const ownerRoot = piOwnerPaths(ref(state.requestId), options.root).dir;
     const workspaceRoot = state.prepared!.workspace.workspaceDir;
     await ensureRuntimeDirectoryStrict(workspaceRoot);
     return createPiTrustedNativeExecution({
       ownerRoot,
       workspaceRoot,
+      resolveSkill: skills?.resolve,
+      mainSkill: skills && state.prepared!.skillId,
       mode: "trusted",
-      ...(state.pythonExecutable
+      ...(skills && state.pythonExecutable
         ? {
             python: {
               executable: state.pythonExecutable,
@@ -1265,7 +1282,19 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         );
       }
     }
-    const native = await nativeWorkspace(state);
+    state.skills ??= await createPiSkillSession({
+      owner: ref(state.requestId),
+      root: options.root,
+      skillRoots: options.skillRoots,
+      registry: state.registry,
+      main: prepared,
+      mainPython: state.pythonExecutable,
+      workspace: prepared.workspace.workspaceDir,
+      commit: (activation, turnId) =>
+        fact(state.requestId, "skill_activation", activation, turnId),
+    });
+    state.registry = undefined;
+    const native = await nativeWorkspace(state, state.skills);
     if (
       state.pythonExecutable &&
       !native.definitions.some((tool) => tool.deadlineCategory === "shell")
@@ -1291,6 +1320,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const broker = resolveZoteroHostCapabilityBroker();
     return [
       ...native.definitions,
+      state.skills.definition,
       ...createPiAcquisitionTools(broker.acquisition, state.acquisition),
       ...createZoteroNativeToolDefinitions({
         broker,
@@ -1643,6 +1673,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const prepared = state.prepared!;
     const estimator = createPiNativeEstimator();
     const instructions = [
+      `Main Skill ${prepared.skillId} (skill://${prepared.skillId}/). Follow the prepared task contract over auxiliary guidance.`,
       prepared.instructions.skillMd?.content,
       prepared.instructions.run?.content,
       state.pythonExecutable
@@ -1689,16 +1720,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       ],
       resources: {
         manifestDigest: prepared.provenance.snapshotDigest,
-        skills: [
-          {
-            ref: `skill:${prepared.skillId}`,
-            name: prepared.skillId,
-            description: "Prepared Skill",
-            digest: prepared.resources.checksum,
-            available: true,
-            required: true,
-          },
-        ],
+        skills: [],
         attachments: collectUserInteractionFileRefs(
           state.interactionBatch?.draftAnswers || {},
         ).map((file) => ({
@@ -1758,7 +1780,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           ref(state.requestId),
           options.root,
         ),
-        frozen,
+        frozen: state.skills?.project(frozen) ?? frozen,
       },
       {
         ...createPiOwnerPreparationAdapter(
@@ -1920,6 +1942,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       throw new Error(prepared.failure.code);
     }
     const context = prepared.context;
+    state.skills?.remember(context.messages);
     return {
       systemPrompt: context.blocks.map((block) => block.text).join("\n\n"),
       messages: context.messages.map((message) =>
@@ -2877,7 +2900,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           if (decision === "approve")
             await admit(state, turnId, "foreground", controller.signal);
           admitted = true;
-          if (decision === "approve" && pending.call.name === "subagent")
+          if (
+            decision === "approve" &&
+            ["skill", "subagent"].includes(pending.call.name)
+          )
             state.model = await resolveRunModel(state);
           const signal =
             anySignal([controller.signal, leases.get(requestId)?.signal]) ??
@@ -2892,6 +2918,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             ],
             signal,
           );
+          if (decision === "approve" && pending.call.name === "skill") {
+            state.skills?.project(await frozenFacts(state, tools.catalog));
+          }
           const continued = await tools.continueCall(pending, decision);
           if (state.outcome || state.status === "canceled")
             return state.outcome || deferred(state);

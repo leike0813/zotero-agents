@@ -5566,13 +5566,12 @@ function handleAction(
   if (result.hostCommand?.command === "exportTagVocabulary") {
     runWorkbenchCommandOnce(runtime, "exportTagVocabulary", {}, async () => {
       const client = await getDefaultSynthesisClient();
-      return client.tags
-        .exportTagVocabularyForRegulator()
-        .then(({ allowedTags }) =>
-          runtime.hostWindow.navigator?.clipboard?.writeText?.(
-            `${allowedTags.join("\n")}\n`,
-          ),
-        );
+      const { allowedTags } = await client.tags.exportTagVocabularyForRegulator();
+      const clipboard = runtime.hostWindow.navigator?.clipboard;
+      if (typeof clipboard?.writeText !== "function") {
+        throw new Error("Clipboard unavailable");
+      }
+      await clipboard.writeText(`${allowedTags.join("\n")}\n`);
     });
     return;
   }

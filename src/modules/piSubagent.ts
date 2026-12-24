@@ -128,36 +128,11 @@ async function digest(value: unknown) {
   return hash;
 }
 
-// Only these Skill runs reserve library writes or all writes for their parent.
-const parentOnlyWrites = new Set([
+const readOnlySkills = new Set([
   "create-topic-synthesis-prepare",
   "update-topic-synthesis-prepare",
-  "literature-deep-reading",
-  "literature-analysis",
   "export-research-bundle",
 ]);
-
-function denied(
-  task: Task,
-  skillId: string | undefined,
-  automaticWithoutApproval: boolean,
-) {
-  const writes = !!(
-    task.scope?.paths?.length ||
-    task.scope?.temporary ||
-    task.scope?.libraryIds?.length
-  );
-  if (!task.prompt.trim() || (task.mode === "write") !== writes)
-    return "invalid_request";
-  if (
-    writes &&
-    (automaticWithoutApproval ||
-      parentOnlyWrites.has(skillId ?? "") ||
-      (skillId === "literature-search-ingest" &&
-        task.scope?.libraryIds?.length))
-  )
-    return "policy_denied";
-}
 
 export async function freezePiOwnerGateway({
   subagent: options,
@@ -165,11 +140,69 @@ export async function freezePiOwnerGateway({
 }: PiGatewayTurnInput & { subagent: Options }) {
   if (options.model && !options.model.policy.supportsTools)
     return freezePiToolGatewayTurn(input);
+  const skill = options.skillId ?? "";
+  const readOnly = readOnlySkills.has(skill);
+  const payloadOnly = skill === "literature-search-ingest";
+  const filesOnly =
+    payloadOnly ||
+    skill === "literature-analysis" ||
+    skill === "literature-deep-reading";
+  const policy = input.policy;
+  // A workspace effect alone also covers result submission. Require the native resource key.
+  let workspaceGrant: string | undefined;
+  if (
+    input.owner.kind === "skill_run" &&
+    !readOnly &&
+    policy.authorizedEffects.includes("workspace-mutation") &&
+    policy.authorizedKeys.length
+  ) {
+    const { outputResourceKey } = await options.workspace();
+    if (policy.authorizedKeys.includes(outputResourceKey))
+      workspaceGrant = outputResourceKey;
+  }
+
+  function denied(task: Task) {
+    const scope = task.scope;
+    const writes = !!(
+      scope?.paths?.length ||
+      scope?.temporary ||
+      scope?.libraryIds?.length
+    );
+    if (!task.prompt.trim() || (task.mode === "write") !== writes)
+      return "invalid_request";
+    if (!writes) return;
+    if (
+      readOnly ||
+      (filesOnly && scope?.libraryIds?.length) ||
+      (payloadOnly && scope?.temporary)
+    )
+      return "policy_denied";
+    if (
+      (!workspaceGrant || scope?.libraryIds?.length) &&
+      policy.mode === "automatic" &&
+      !policy.autoApprove?.()
+    )
+      return "policy_denied";
+  }
+
   const definition: PiGatewayToolDefinition = {
     name: "subagent",
     capabilityId: "pi.subagent",
-    description:
-      "Call alone with 1-16 independent tasks. Supply unique ids and complete prompts; no parent history is inherited. Up to four run concurrently. Returns ordered task results. Default readonly. For write declare scope.paths (relative workspace paths), temporary (private tmp:/ scratch), or libraryIds. Optional tools limits tool names; [] disables tools. No shell, MCP, further delegation or final Skill submission.",
+    description: [
+      "Call alone with 1-16 independent tasks. Supply unique ids and complete prompts; no parent history is inherited. Up to four run concurrently. Returns ordered task results. Default readonly.",
+      readOnly
+        ? "This Skill requires readonly tasks. Return results directly."
+        : [
+            "For write declare scope.paths (relative workspace paths for shared outputs).",
+            payloadOnly
+              ? "Use only assigned payload paths."
+              : "Use scope.temporary for private tmp:/ scratch, removed at completion.",
+            filesOnly
+              ? "Only the parent may modify Zotero."
+              : "Declare scope.libraryIds for delegated Zotero changes.",
+          ].join(" "),
+      "Optional tools limits tool names; [] disables tools. No shell, MCP, further delegation or final Skill submission.",
+    ].join(" "),
     schema,
     minimumEffects: ["bounded-read"],
     maxResultBytes: 1024 * 1024,
@@ -177,29 +210,24 @@ export async function freezePiOwnerGateway({
     timeLimitMs: PI_TOOL_MAX_DEADLINE_MS,
     classify(value) {
       const writes = (value as Batch).tasks.filter(
-        (task) => task.mode === "write",
+        (task) => task.mode === "write" && !denied(task),
       );
-      const requestWrite =
-        writes.length > 0 &&
-        (input.policy.mode === "interactive" ||
-          input.policy.autoApprove?.() === true);
+      const library = writes.some((task) => task.scope?.libraryIds?.length);
+      const key =
+        workspaceGrant && !library ? workspaceGrant : "subagent:write";
       return {
         effects: [
           "bounded-read",
           "external-egress",
-          ...(requestWrite &&
-          writes.some(
+          ...(writes.some(
             (task) => task.scope?.paths?.length || task.scope?.temporary,
           )
             ? ["workspace-mutation" as const]
             : []),
-          ...(requestWrite &&
-          writes.some((task) => task.scope?.libraryIds?.length)
-            ? ["zotero-mutation" as const]
-            : []),
+          ...(library ? ["zotero-mutation" as const] : []),
         ],
-        authorizationKeys: requestWrite ? ["subagent:write"] : [],
-        resourceKeys: requestWrite ? ["subagent:" + input.owner.ownerId] : [],
+        authorizationKeys: writes.length ? [key] : [],
+        resourceKeys: writes.length ? ["subagent:" + input.owner.ownerId] : [],
         cost: 1,
       };
     },
@@ -228,11 +256,9 @@ export async function freezePiOwnerGateway({
         return { status: "failed", code: "pi_subagent_model_unavailable" };
       }
       const workspace = await options.workspace();
-      const blocked =
-        input.policy.mode === "automatic" && !input.policy.autoApprove?.();
       const plans: (Plan & { id: string; mode: string })[] = [];
       for (const task of tasks) {
-        let code = denied(task, options.skillId, blocked);
+        let code = denied(task);
         let paths = task.scope?.paths ?? [];
         if (!code && paths.length) {
           try {
@@ -343,7 +369,10 @@ async function runBatch(
   const results: TaskResult[] = tasks.map((task, index) => {
     const code =
       plans[index].code ??
-      (task.mode === "write" && !ctx.authorizedKeys?.includes("subagent:write")
+      (task.mode === "write" &&
+      !ctx.authorizedKeys?.includes("subagent:write") &&
+      (plans[index].libraryIds.length ||
+        !ctx.authorizedKeys?.includes(workspace.outputResourceKey))
         ? "policy_denied"
         : undefined);
     return {

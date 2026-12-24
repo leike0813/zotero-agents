@@ -84,7 +84,7 @@ export class SkillPythonRuntimeError extends Error {
   }
 }
 
-function resolveSkillPythonRuntimeDeclaration(runnerJson: unknown) {
+export function resolveSkillPythonRuntimeDeclaration(runnerJson: unknown) {
   if (!runnerJson || typeof runnerJson !== "object") {
     return undefined;
   }

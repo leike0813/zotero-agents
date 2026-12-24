@@ -14,6 +14,15 @@ Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证�
 
 定向 core 用例可经现有 `ZOTERO_TEST_ENTRY` 覆盖入口组合：276 Runtime、278 Provider configuration、280 Provider execution、281 Preparation。临时入口放在非隐藏目录，使用这些现有文件的绝对 import；worker 自动附加 compatibility probe。检查日志确实执行 Pi 用例，不能把只有 host-facts 的通过当成 SDK 验证。某个未提交原型依赖临时工作区未映射的目录时，保留原型与失败尝试，使用入口覆盖隔离本次用例。完整 owner 行为仍使用现有 `tests/zotero/e2e/full` 和 compatibility worker，并先 prepare 当前源码编译的 Synthesis sidecar。
 
+## Pi 子代理文件授权验收
+
+使用 runtime 245、256、270、304 的 Node 用例检查网关、Conversation、Skill Run 和文件隔离。模拟模型写入测试工作区，可以验证派发和实际文件读写，不能代替 Zotero 实机或真实模型证据。
+
+- 文献分析在自动批准下派发十份独立草稿，逐份读取结果。同批插入一项同时申请文件和文献库写入的任务，只有该项返回 `policy_denied`。深读支持文件交付和只读返回。检索入库子代理使用分配的工作区路径，不使用私有临时目录或直接入库。
+- 创建、更新 Topic 的准备步骤和研究包导出保持只读。禁止项不得单独触发审批，同批只读任务仍能完成。只读任务即使请求写工具也不可取得它。
+- 父级显式授权须同时包含工作区写入效果和当前工作区资源键。普通 Skill Run 默认没有预授的资源键。缺少授权时，交互模式按批审批，Auto 依照自动批准设置执行。变更已审批的目标后须重新审批。Conversation 沿用其自身的授权规则。
+- 实机验收使用隔离测试库，记录批准设置、派发任务数、每项状态、草稿可读性及最终写回回执。主代理接管后成功写回不能证明子代理成功。不得把原始文献内容、路径或凭据纳入提交证据。
+
 ## 内置 Agent 运行诊断
 
 Pi 1.11 在创建响应流时读取 `performance.now()`。插件启动脚本向独立的脚本作用域提供 Gecko 时钟。验收时应检查生产 XPI 内的 bootstrap，单独在测试窗口中看到 `performance` 不能证明插件作用域具备同等能力。
@@ -182,6 +191,33 @@ Pi 的模型连接、模型卡片、ChatGPT 注册、MCP 来源、搜索来源�
 候选身份、门禁、`manual:*` 观察项、收集命令与容量口径均不因界面入口改变；受控界面证据不能认证 C20 当前正式候选，所需人工 receipt 仍须收集。
 
 安装链与容量驱动通过 `installedPiSettings()` 打开该独立窗口，发送带 requestId/objectId 的 settings 消息，分别保存连接、模型卡和各默认用途，并等待最新 snapshot。测试 overlay 路径由隔离 profile 的 fixture 准备，安装插件通过空 payload 的 `pi-refresh-overlay` 自行读取与采纳；不把路径塞进线路或从测试模块执行目录 owner。Backend Manager 驱动继续用于固定基线的 ACP/SkillRunner rows，与 Pi 设置驱动分开。
+
+## 原生 Skill 激活与恢复
+
+Conversation 首次请求只列可调用的 ID 和原生描述。调用 `skill({"name":"tag-regulator"})`，等待回执后再用 `read` 读取 `skill://tag-regulator/references/tag_standard.md`。同批提前读取应返回 `pi_skill_not_active`。下一次请求应带一份完整指令，回执只含 ID 和虚拟根。把工具结果压出尾部，连续压缩并重开。按 owner 核对正文身份、顺序、出现次数和输入估算，验收记录只保存计数、摘要和错误码。
+
+Workflow 第一次请求即含主包、run 指令、输入和输出契约，无主包工具调用。激活辅助包后核对主包仍在最前，只有原任务可以提交并取得写回回执。缩小窗口时检查 `context_budget_exceeded`，无法容纳的新包不进入激活集合。替换同名包后，原 owner 保留指令，读取和绑定返回 `pi_skill_changed`。恢复原包或开启新会话。其他包继续可用。
+
+Shell 的 `skill` 参数每次只绑定一个包。工作目录保持为任务工作区，普通 Conversation 命令不继承上次绑定。重启不会运行辅助包的依赖准备。如果绑定返回 `pi_skill_runtime_unavailable`，再次调用 `skill`，按当前权限准备解释器。成功后沿用原激活记录。等待批准时变更包或运行时须使旧批准失效。原生 Shell 会接触真实目录，脚本和输出可能暴露本机路径，文件工具的只读限制不构成系统沙箱。
+
+在隔离测试 profile 中运行 286 的 tag-regulator 用例。它只对该测试会话启用自动审批。另用 281、282 核对已有工具及调度边界，用 288 核对 Workflow 准备、执行和结算。
+
+```powershell
+$env:ZOTERO_TEST_ENTRY = 'tests/zotero/core/lite/286-pi-conversations.zotero.test.ts'
+$env:ZOTERO_TEST_GREP = 'activates tag-regulator'
+$env:ZOTERO_TEST_PI_SKILL_ROOT = (Resolve-Path skills_builtin).Path
+npm run test:zotero:core
+```
+
+以下命令均以 `skill: "tag-regulator"` 绑定，输入为工作区内的合成 `result.json`。检查排序和去重，并确认未修改安装目录。
+
+```powershell
+& $env:ZOTERO_SKILL_PYTHON (Join-Path $env:ZOTERO_SKILL_ROOT 'scripts/normalize_output.py') --output result.json
+```
+
+```bash
+"$ZOTERO_SKILL_PYTHON" "$ZOTERO_SKILL_ROOT/scripts/normalize_output.py" --output result.json
+```
 
 ## 内置 Agent 的 Python Skill 实机验证
 

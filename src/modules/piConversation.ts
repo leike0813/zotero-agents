@@ -64,6 +64,11 @@ import {
   type PiCompactionSummary,
 } from "./piTurnPreparation";
 import { createPiTrustedNativeExecution } from "./piTrustedNativeExecution";
+import {
+  createPiSkillSession,
+  type PiSkillRoots,
+  type PiSkillSession,
+} from "./piSkillActivation";
 import { piOwnerPaths, type PiTranscriptEntry } from "./piTranscriptStore";
 import {
   ensureRuntimeDirectoryStrict,
@@ -160,6 +165,7 @@ type Options = {
     selection: PiModelSelectionSnapshot,
   ) => Omit<Extract<PiRuntimeSessionOptions, { source: unknown }>, "sessionId">;
   definitions?: (conversationId: string) => Promise<PiGatewayToolDefinition[]>;
+  skillRoots?: PiSkillRoots;
 };
 type LocalNetworkAuthorizer = (endpoint: string) => Promise<boolean>;
 
@@ -224,6 +230,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       localEndpoint?: string;
       pending: PiGatewayPendingCall[];
       frozen?: PiTurnPreparationInput["frozen"];
+      skills?: PiSkillSession;
+      skillPython: Map<string, string>;
       definitions: PiGatewayToolDefinition[];
       navigationTarget?: WorkflowCallControl["target"];
       invalidateNavigation?: () => void;
@@ -265,6 +273,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         unread: false,
         sendAdmissionRevision: 0,
         pending: [],
+        skillPython: new Map(),
         definitions: [],
         usage: {
           main: persisted?.usageTotals.totalTokens || 0,
@@ -1280,11 +1289,17 @@ export function createPiConversationCoordinator(options: Options = {}) {
             ref(conversationId),
             options.root,
           ),
-          frozen: { ...frozen, turnId },
+          frozen: {
+            ...(state(conversationId).skills?.project(frozen) ?? frozen),
+            turnId,
+          },
         },
         ports,
       );
-      if (prepared.status !== "failed") return prepared.context;
+      if (prepared.status !== "failed") {
+        state(conversationId).skills?.remember(prepared.context.messages);
+        return prepared.context;
+      }
       if (prepared.failure.code !== "record_failed" || attempt === 2) {
         state(conversationId).failure = prepared.failure.code;
         throw new Error(prepared.failure.code);
@@ -1777,7 +1792,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       checkPreflight();
       await authorizeModel(conversationId, model, authorizeLocalNetwork);
       checkPreflight();
-      const native = await workspace(conversationId);
+      current.skills = await skillSession(conversationId);
+      const native = await workspace(conversationId, current.skills);
       checkPreflight();
       const accepted: {
         ref: string;
@@ -1824,6 +1840,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
             current.navigationTarget,
           )
         : [];
+      if (model.policy.supportsTools && current.skills)
+        current.definitions.push(current.skills.definition);
       checkPreflight();
       if (
         accepted.some((resource) => resource.kind === "snapshot") &&
@@ -1960,6 +1978,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       );
       await authorizeModel(conversationId, model, authorizeLocalNetwork);
       if (controller.signal.aborted) throw new Error("pi_send_canceled");
+      current.skills = await skillSession(conversationId);
       const frozen = await frozenFacts(
         conversationId,
         turnId,
@@ -2493,13 +2512,29 @@ export function createPiConversationCoordinator(options: Options = {}) {
     await result;
   }
 
-  async function workspace(conversationId: string) {
+  async function skillSession(conversationId: string) {
+    if (options.definitions && !options.skillRoots) return;
+    return createPiSkillSession({
+      owner: ref(conversationId),
+      root: options.root,
+      skillRoots: options.skillRoots,
+      python: state(conversationId).skillPython,
+      workspace: joinPath(
+        piOwnerPaths(ref(conversationId), options.root).dir,
+        "workspace",
+      ),
+      commit: (activation, turnId) =>
+        fact(conversationId, "skill_activation", activation, turnId),
+    });
+  }
+  async function workspace(conversationId: string, skills?: PiSkillSession) {
     const ownerRoot = piOwnerPaths(ref(conversationId), options.root).dir;
     const workspaceRoot = joinPath(ownerRoot, "workspace");
     await ensureRuntimeDirectoryStrict(workspaceRoot);
     return createPiTrustedNativeExecution({
       workspaceRoot,
       ownerRoot,
+      resolveSkill: skills?.resolve,
       mode: "trusted",
     });
   }

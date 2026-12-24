@@ -2970,6 +2970,16 @@ summary,
   color: var(--asst-accent);
 }
 
+.assistant-details-quick-action[data-assistant-copy-state="copied"],
+.assistant-details-quick-action[data-assistant-copy-state="copied"] .zs-icon {
+  color: var(--asst-success);
+}
+
+.assistant-details-quick-action[data-assistant-copy-state="failed"],
+.assistant-details-quick-action[data-assistant-copy-state="failed"] .zs-icon {
+  color: var(--asst-danger);
+}
+
 .assistant-panel-context-entry {
   width: 100%;
   min-height: 32px;

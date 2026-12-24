@@ -1,6 +1,6 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { stableRegionSignature } from "../../../shared/regionEquality";
 import { renderMarkdownIsland } from "./markdownIsland";
@@ -26,7 +26,19 @@ export function ArtifactReaderPanel(props: {
   const hooksRef = useRef({ t: props.t, concepts: props.concepts });
   hooksRef.current = { t: props.t, concepts: props.concepts };
 
-  useEffect(() => () => closeConceptBubble(), []);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      closeConceptBubble();
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const host = bodyHostRef.current;
@@ -72,11 +84,42 @@ export function ArtifactReaderPanel(props: {
         <div class="toolbar">
           <button
             type="button"
+            class={
+              copyState === "copied"
+                ? "is-confirmed"
+                : copyState === "failed"
+                  ? "is-error"
+                  : undefined
+            }
             onClick={() => {
-              void navigator.clipboard?.writeText(markdown);
+              const setFeedback = (state: "copied" | "failed") => {
+                setCopyState(state);
+                if (copyTimerRef.current !== null) {
+                  clearTimeout(copyTimerRef.current);
+                }
+                copyTimerRef.current = setTimeout(() => {
+                  copyTimerRef.current = null;
+                  setCopyState("idle");
+                }, 1400);
+              };
+              const writeText =
+                typeof navigator !== "undefined"
+                  ? navigator.clipboard?.writeText?.bind(navigator.clipboard)
+                  : undefined;
+              if (!writeText) {
+                setFeedback("failed");
+                return;
+              }
+              void writeText(markdown)
+                .then(() => setFeedback("copied"))
+                .catch(() => setFeedback("failed"));
             }}
           >
-            {t("synthesis-action-copy-markdown")}
+            {copyState === "copied"
+              ? t("synthesis-action-copied")
+              : copyState === "failed"
+                ? t("synthesis-action-copy-failed")
+                : t("synthesis-action-copy-markdown")}
           </button>
         </div>
       </div>
