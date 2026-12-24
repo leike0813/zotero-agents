@@ -1,4 +1,8 @@
 import type { SqlAdapter } from "./core";
+import {
+  createPiOperationsTable,
+  ensurePiOperationsSchema,
+} from "./piOperationsTable";
 import type {
   PiPurposeUsageTotals,
   PiUsageCompleteness,
@@ -95,6 +99,7 @@ export function ensurePiOwnerRegistrySchema(db: SqlAdapter) {
     count_thought INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(owner_kind, owner_id)
   )`);
+  ensurePiOperationsSchema(db);
   const columns = new Set(
     db
       .all("PRAGMA table_info(pi_owner_registry)")
@@ -157,6 +162,7 @@ function toRegistryRow(row: Record<string, unknown>): PiOwnerRegistryRow {
 
 export function createPiOwnerRegistryTable(getAdapter: () => SqlAdapter) {
   return {
+    ...createPiOperationsTable(getAdapter),
     upsertPiOwnerRegistry(row: PiOwnerRegistryRow) {
       const scalars = row.skillRun;
       const reservation = row.reservation;

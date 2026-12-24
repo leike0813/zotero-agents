@@ -43,7 +43,67 @@ export type PiFailurePolicy = {
   retryable: boolean;
 };
 
+export type PiFailureEvidence = {
+  stage: string;
+  exceptionType?: string;
+  httpStatus?: number;
+  capability?: string;
+  invocationId?: string;
+};
+
+export function safePiFailureEvidence(
+  value: unknown,
+): PiFailureEvidence | undefined {
+  if (!value || typeof value !== "object") return;
+  const { stage, exceptionType, httpStatus, capability, invocationId } =
+    value as PiFailureEvidence;
+  if (
+    ![
+      "preparation",
+      "stream_init",
+      "provider",
+      "http",
+      "network",
+      "response",
+      "tool",
+      "title",
+      "compaction",
+      "writeback",
+      "runtime",
+    ].includes(stage)
+  )
+    return;
+  return {
+    stage,
+    ...(exceptionType &&
+    [
+      "Error",
+      "ReferenceError",
+      "TypeError",
+      "RangeError",
+      "SyntaxError",
+      "AbortError",
+      "NetworkError",
+      "TimeoutError",
+    ].includes(exceptionType)
+      ? { exceptionType }
+      : {}),
+    ...(typeof httpStatus === "number" &&
+    Number.isInteger(httpStatus) &&
+    httpStatus >= 100 &&
+    httpStatus <= 599
+      ? { httpStatus }
+      : {}),
+    ...(capability === "performance.now" ? { capability } : {}),
+    ...(typeof invocationId === "string" &&
+    /^[a-zA-Z0-9_.:@+-]{1,256}$/.test(invocationId)
+      ? { invocationId }
+      : {}),
+  };
+}
+
 export type PiFailureCore = {
+  evidence?: PiFailureEvidence;
   failureId: string;
   origin: PiFailureOrigin;
   code: string;
@@ -63,6 +123,11 @@ export type PiFailureKind = (typeof PI_FAILURE_KINDS)[number];
 // everywhere. `origin` is accepted (and ignored) so callers can pass their own
 // origin for readability without forking the policy.
 const MODEL_POLICY = {
+  runtime_capability_missing: {
+    level: "error",
+    category: "availability",
+    retryable: false,
+  },
   // Provider / model availability
   credential_missing: {
     level: "error",
@@ -288,6 +353,7 @@ export function isPiFailureCode(code: unknown): code is string {
 }
 
 export function createPiFailureCore(input: {
+  evidence?: PiFailureEvidence;
   origin: PiFailureOrigin;
   code: string;
   effectCertainty?: PiFailureEffectCertainty;
@@ -295,7 +361,9 @@ export function createPiFailureCore(input: {
   at?: string;
 }): PiFailureCore {
   const policy = getPiFailurePolicy(input.code, input.origin);
+  const evidence = safePiFailureEvidence(input.evidence);
   return {
+    ...(evidence ? { evidence } : {}),
     failureId: input.failureId,
     origin: input.origin,
     code: input.code,

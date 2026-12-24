@@ -1046,6 +1046,22 @@ async function handlePiConversationAction(
       );
     return;
   }
+  if (action === "open-diagnostics") {
+    if (
+      conversationId &&
+      (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__)
+    ) {
+      await runLocal(async () => {
+        const { openPiDiagnostics } =
+          await import("../../dashboard/piOperations");
+        await openPiDiagnostics({
+          ownerKind: "conversation",
+          ownerId: conversationId,
+        });
+      });
+    }
+    return;
+  }
   if (action === "export-diagnostics") {
     if (conversationId) {
       await runLocal(() =>
@@ -1357,6 +1373,19 @@ async function handlePiSkillRunAction(
     return;
   }
   if (!requestId) return;
+  if (action === "open-diagnostics") {
+    if (
+      requestId &&
+      (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__)
+    ) {
+      await runLocal(async () => {
+        const { openPiDiagnostics } =
+          await import("../../dashboard/piOperations");
+        await openPiDiagnostics({ ownerKind: "skill_run", ownerId: requestId });
+      });
+    }
+    return;
+  }
   if (action === "export-diagnostics") {
     await runLocal(() =>
       exportPiDiagnosticsForOwner({ kind: "skill_run", ownerId: requestId }),

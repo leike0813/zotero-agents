@@ -353,6 +353,33 @@ describe("Pi Conversation workspace publication", function () {
     await coordinator.dispose();
   });
 
+  it("offers diagnostics on a failed conversation", async function () {
+    const coordinator = createCoordinator();
+    await coordinator.create();
+    const owner = createPiConversationWorkspaceOwner(coordinator.selectedId!);
+    const read = coordinator.readModel.bind(coordinator);
+    coordinator.readModel = async (id) => ({
+      ...(await read(id)),
+      status: "failed" as const,
+      failure: "runtime_capability_missing",
+    });
+    const regions = await createPiConversationWorkspaceSurfaceAdapter(
+      coordinator,
+    ).readOwnerRegions({
+      owner,
+      kinds: ["owner-presentation", "owner-details"],
+    });
+    assert.include(regions["owner-details"]!.actions, "open-diagnostics");
+    assert.include(
+      regions["owner-presentation"]!.notice!.text,
+      "performance.now",
+    );
+    assert.isNull(
+      publicationError(owner, "owner-details", regions["owner-details"]),
+    );
+    await coordinator.dispose();
+  });
+
   it("offers only the selected model's supported reasoning levels", async function () {
     const priorConfig = getPref("piProviderConfigurationJson");
     setPref("piProviderConfigurationJson", "");
@@ -1121,6 +1148,7 @@ describe("Pi Skill Run workspace publication", function () {
     assert.deepEqual(failures, []);
     assert.deepEqual(regions["owner-details"]!.actions, [
       "copy-id",
+      "open-diagnostics",
       "export-diagnostics",
     ]);
     const metadata = new Map(
@@ -1415,6 +1443,7 @@ describe("Pi Skill Run workspace publication", function () {
         ],
       );
       if (error) {
+        assert.include(regions["owner-details"]!.actions, "open-diagnostics");
         assert.include(control.hint.message, error);
         assert.deepEqual(regions["owner-presentation"]?.notice, {
           tone: "danger",

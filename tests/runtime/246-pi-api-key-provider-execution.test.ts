@@ -1574,6 +1574,39 @@ describe("Pi API-key Provider execution", function () {
     session.dispose();
   });
 
+  it("retains HTTP evidence in a structured agent turn without provider prose", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    const provider = createPiProviderSource(selection, {
+      fetch: async () => new Response("private-response", { status: 429 }),
+    });
+    const session = new PiRuntime().openSession({
+      sessionId: "structured-http",
+      ...provider,
+    });
+    try {
+      const result = await session.runTurn({
+        turnId: "structured",
+        messages: [{ role: "user", text: "hi" }],
+      }).result;
+      assert.equal(result.status, "failed");
+      if (result.status === "failed") {
+        assert.equal(result.failure.code, "provider_rate_limited");
+        assert.include(result.failure.evidence, {
+          httpStatus: 429,
+          stage: "http",
+          invocationId: "structured:invocation:0",
+        });
+      }
+      assert.notInclude(JSON.stringify(result), "private-response");
+    } finally {
+      session.dispose();
+    }
+  });
+
   for (const [status, code] of [
     [429, "provider_rate_limited"],
     [503, "provider_unavailable"],

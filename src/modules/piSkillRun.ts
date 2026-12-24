@@ -479,11 +479,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     turnId: string | undefined,
     detail: {
       origin?: PiFailureOrigin;
+      evidence?: import("../shared/piFailureContract").PiFailureEvidence;
       effectCertainty?: PiFailureEffectCertainty;
     } = {},
   ) => {
     const core = createPiFailureCore({
       origin: detail.origin || "pi_skill_run",
+      evidence: detail.evidence,
       code,
       failureId: id("failure"),
       ...(detail.effectCertainty
@@ -2467,6 +2469,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             state.requestId,
             result.failure.code,
             turnId,
+            { evidence: result.failure.evidence },
           );
           result = {
             ...result,

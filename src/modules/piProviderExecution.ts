@@ -565,6 +565,7 @@ async function openPiProviderStream(
   context: Context,
   signal: AbortSignal,
   callbacks: {
+    onFailureEvidence?: import("./piRuntime").PiRuntimeProviderRequest["onFailureEvidence"];
     onProviderTerminal?: (
       terminal: import("./piRuntime").PiProviderTerminal,
     ) => void;
@@ -724,6 +725,10 @@ async function openPiProviderStream(
         }
       }
       if (!response.ok && selection.authVariant !== "chatgpt") {
+        callbacks.onFailureEvidence?.({
+          stage: "http",
+          httpStatus: response.status,
+        });
         failureCode =
           response.status === 401 || response.status === 403
             ? "provider_auth_failed"
@@ -745,6 +750,10 @@ async function openPiProviderStream(
     } catch (error) {
       if (error instanceof PiModelStreamFailure) throw error;
       failureCode = signal.aborted ? "aborted" : "provider_network_error";
+      callbacks.onFailureEvidence?.({
+        stage: "network",
+        exceptionType: error instanceof Error ? error.name : undefined,
+      });
       finish(undefined);
       throw new PiModelStreamFailure(failureCode);
     }
@@ -879,6 +888,7 @@ export function createPiProviderSource(
       signal,
       {
         onProviderTerminal: request.onProviderTerminal,
+        onFailureEvidence: request.onFailureEvidence,
         onProviderRetry: request.onProviderRetry,
       },
     );
@@ -926,6 +936,8 @@ export function createPiProviderSource(
             break;
           }
           if (event.type === "error") {
+            if (!handle.failure())
+              request.onFailureEvidence?.({ stage: "response" });
             output.push({
               type: "error",
               reason: event.reason,
@@ -936,7 +948,12 @@ export function createPiProviderSource(
           }
           output.push(event);
         }
-      } catch {
+      } catch (error) {
+        if (!handle.failure())
+          request.onFailureEvidence?.({
+            stage: "response",
+            exceptionType: error instanceof Error ? error.name : undefined,
+          });
         output.push({
           type: "error",
           reason: signal.aborted ? "aborted" : "error",

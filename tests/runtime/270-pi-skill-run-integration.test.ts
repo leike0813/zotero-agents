@@ -1440,14 +1440,7 @@ describe("Pi Skill Run integration", function () {
       mutationId: "submit-answers",
       answers: latest.draftAnswers,
     });
-    for (
-      let attempt = 0;
-      attempt < 50 &&
-      (await restored.readProviderResult(result.requestId)).status ===
-        "deferred";
-      attempt++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    await restored.waitForSequenceOutcome(result.requestId);
     assert.equal(
       (await restored.readProviderResult(result.requestId)).status,
       "succeeded",

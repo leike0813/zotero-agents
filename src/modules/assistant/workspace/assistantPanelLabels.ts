@@ -91,6 +91,10 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-action-copy-diagnostics",
         "Copy Diagnostics",
       ),
+      openDiagnostics: l(
+        "assistant-panel-action-open-diagnostics",
+        "View diagnostics",
+      ),
       exportDiagnostics: l(
         "assistant-panel-action-export-diagnostics",
         "Export diagnostics",

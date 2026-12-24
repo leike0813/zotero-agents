@@ -16,6 +16,7 @@ import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStor
 import {
   record,
   flushOwner,
+  readPiAuditTail,
   exportDiagnostics,
   resetPiRuntimeAuditForTests,
   shutdownPiRuntimeAudit,
@@ -94,6 +95,21 @@ describe("Pi Runtime Audit in Node", function () {
     if (root) await fs.rm(root, { recursive: true, force: true });
   });
   piRuntimeAuditSharedTests(() => root);
+  it("exposes a bounded structural history without arbitrary details", async function () {
+    const owner = { kind: "conversation" as const, ownerId: "ops-audit" };
+    await createPiOwner(owner, root);
+    record({
+      operation: "owner.terminal",
+      origin: "conversation",
+      owner,
+      root,
+      attributes: { status: "failed", reason: "private prompt" },
+    });
+    await flushOwner(owner, root);
+    const tail = await readPiAuditTail(owner, root);
+    assert.equal(tail.entries.at(-1)?.operation, "owner.terminal");
+    assert.notInclude(JSON.stringify(tail), "private prompt");
+  });
   it("ends shutdown at the shared deadline while audit owner resolution is stalled", async function () {
     const owner = { kind: "conversation" as const, ownerId: "stalled-audit" };
     await createPiOwner(owner, root);

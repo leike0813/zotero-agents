@@ -24,6 +24,7 @@ import {
   summarizePiUsageForDisplay,
   formatPiUsageDetails,
 } from "../shared/piUsageContract";
+import { piFailureSummary } from "./piFailurePresentation";
 import { getStringOrFallback } from "../utils/locale";
 
 function usageLabel(
@@ -122,7 +123,9 @@ function projectPiSkillRunDisplay(source: {
         ]
           .filter(Boolean)
           .join(" · ")
-      : providerError,
+      : source.failure && providerError
+        ? piFailureSummary(source.failure, source.httpFailure)
+        : providerError,
   };
 }
 
@@ -527,6 +530,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
               ].filter((section) => section.items.length > 0),
               actions: [
                 "copy-id",
+                ...(display.error ? ["open-diagnostics" as const] : []),
                 "export-diagnostics",
                 ...restartConsentActions,
                 ...(model.status === "recovery_required"

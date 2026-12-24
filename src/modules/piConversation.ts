@@ -498,11 +498,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
     turnId: string | undefined,
     detail: {
       origin?: PiFailureOrigin;
+      evidence?: import("../shared/piFailureContract").PiFailureEvidence;
       effectCertainty?: PiFailureEffectCertainty;
     } = {},
   ) => {
     const core = createPiFailureCore({
       origin: detail.origin || "pi_conversation",
+      evidence: detail.evidence,
       code,
       failureId: id("failure"),
       ...(detail.effectCertainty
@@ -1531,7 +1533,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
       if (result.status === "failed") {
         try {
           failureId = (
-            await failureFact(conversationId, result.failure.code, turnId)
+            await failureFact(conversationId, result.failure.code, turnId, {
+              evidence: result.failure.evidence,
+            })
           ).failureId;
           result = { ...result, failure: { ...result.failure, failureId } };
           // The turn observed this failure, so the coordinator records the

@@ -89,6 +89,9 @@ import {
 } from "./dashboardSnapshot";
 
 export type DashboardActionState = {
+  piQuery?: import("../../shared/dashboardWireContract").PiOperationsQuery;
+  piView?: import("../../shared/dashboardWireContract").DashboardPiOperationsView;
+  piNotice?: string;
   backends: BackendInstance[];
   selectedTabKey: string;
   selectedLiteratureMigrationRunId: string;
@@ -1645,6 +1648,18 @@ export function createDashboardActionDispatcher(
         );
       }
       refresh("user-action");
+      return;
+    }
+    if (action === "pi-operations") {
+      if (state.selectedTabKey !== "pi-operations") return;
+      if (
+        typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+        __PI_RUNTIME_ENABLED__
+      ) {
+        const { handlePiOperation } = await import("./piOperations");
+        await handlePiOperation(state, payload, getChromeWindow());
+        refresh("user-action");
+      }
       return;
     }
     if (action === "runtime-logs-toggle-diagnostic") {
