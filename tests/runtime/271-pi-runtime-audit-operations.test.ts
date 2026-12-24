@@ -8,6 +8,62 @@ import {
 import { normalizeDashboardTabKey } from "../../src/modules/taskDashboardSnapshot";
 
 describe("Built-in Agent operations audit", () => {
+  it("identifies an uncertain shell launch without treating it as settled", () => {
+    const db = createNodeSqliteAdapter();
+    try {
+      ensurePiOwnerRegistrySchema(db);
+      ensurePiConversationMetadataSchema(db);
+      const store = createPiOwnerRegistryTable(() => db);
+      const ref = { kind: "skill_run" as const, ownerId: "run" };
+      const createdAt = new Date().toISOString();
+      const code = "pi_shell_start_unknown";
+      const entries = [
+        { kind: "failure_observed", payload: { failureId: "f", code } },
+        { kind: "tool_result", payload: { status: "failed" } },
+        { kind: "skill_run_status", payload: { status: "recovery_required" } },
+        { kind: "turn_terminal", payload: { status: "state_unknown" } },
+      ].map((event, i) => ({
+        ...event,
+        seq: i + 1,
+        entryId: String(i),
+        createdAt,
+        turnId: "turn",
+      }));
+      store.upsertPiOwnerRegistry({
+        ownerKind: ref.kind,
+        ownerId: ref.ownerId,
+        updatedAt: createdAt,
+        entryCount: entries.length,
+        lastSequence: entries.length,
+        skillRun: {
+          taskName: "test",
+          skillId: "test",
+          status: "recovery_required",
+          archived: false,
+          counts: { user: 0, assistant: 0, tool: 1, thought: 0 },
+        },
+      });
+      store.indexPiOperations(ref, entries);
+      const view = store.queryPiOperations({ section: "runs", page: 1 });
+      assert.include(view.rows[0], { status: "unknown", code, failureId: "f" });
+      assert.equal(view.failedToday, 1);
+      store.indexPiOperations(ref, [
+        {
+          ...entries[0],
+          seq: 5,
+          entryId: "5",
+          kind: "tool_call_started",
+          payload: {},
+        },
+        { ...entries[3], seq: 6, entryId: "6" },
+      ]);
+      const later = store.queryPiOperations({ section: "runs", page: 1 });
+      assert.isUndefined(later.rows[0].code);
+    } finally {
+      db.close?.();
+    }
+  });
+
   it("keeps a past turn's failure and its own timeline after a later success", () => {
     const db = createNodeSqliteAdapter();
     try {

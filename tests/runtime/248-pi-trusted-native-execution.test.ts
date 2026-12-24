@@ -420,6 +420,9 @@ describe("Pi Trusted Native execution", function () {
     const existingChromeUtils = (globalThis as { ChromeUtils?: unknown })
       .ChromeUtils;
     let launch: Record<string, unknown> | undefined;
+    let stdin = "";
+    let closed = false;
+    let exitCode = 0;
     try {
       (globalThis as { ChromeUtils?: unknown }).ChromeUtils = {
         importESModule: () => ({
@@ -428,6 +431,14 @@ describe("Pi Trusted Native execution", function () {
               launch = args;
               let read = false;
               return {
+                stdin: {
+                  write: async (text: string) => {
+                    stdin += text;
+                  },
+                  close: async () => {
+                    closed = true;
+                  },
+                },
                 stdout: {
                   readString: async () => {
                     if (read) return "";
@@ -436,7 +447,7 @@ describe("Pi Trusted Native execution", function () {
                   },
                 },
                 stderr: { readString: async () => "" },
-                wait: async () => ({ exitCode: 0 }),
+                wait: async () => ({ exitCode }),
                 kill: () => undefined,
               };
             },
@@ -472,6 +483,29 @@ describe("Pi Trusted Native execution", function () {
       );
       assert.notProperty(launch?.environment as object, "OPENAI_API_KEY");
       assert.include((execution.value as { text: string }).text, "hello");
+      assert.isFalse(closed);
+      if (shellName === "powershell") {
+        const command =
+          "$data = @'\n" + '"文"'.repeat(12000) + "\n'@\n$data.Length";
+        const long = await shell.execute(
+          { command },
+          { signal: new AbortController().signal, onUpdate: () => undefined },
+        );
+        assert.equal(long.status, "completed");
+        assert.isBelow((launch?.arguments as string[]).join(" ").length, 32767);
+        assert.equal(stdin, command);
+        assert.isTrue(closed);
+      }
+      exitCode = 7;
+      const failed = await shell.execute(
+        { command: "exit 7" },
+        { signal: new AbortController().signal, onUpdate: () => undefined },
+      );
+      assert.equal(failed.code, "pi_shell_exit_nonzero");
+      assert.include(failed.details as object, {
+        exitCode: 7,
+        text: "hello\n",
+      });
     } finally {
       (globalThis as { ChromeUtils?: unknown }).ChromeUtils =
         existingChromeUtils;

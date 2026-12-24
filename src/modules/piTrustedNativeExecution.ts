@@ -2204,6 +2204,16 @@ export async function createPiTrustedNativeExecution(args: {
             environment.PYTHONDONTWRITEBYTECODE = "1";
             environment.PYTHONUTF8 = "1";
           }
+          // CreateProcessW counts the executable, escaped arguments and NUL.
+          const pipeScript =
+            windows &&
+            2 * (shellPath.length + input.command.length) + 64 > 32767;
+          const script = pipeScript
+            ? "[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); " +
+              "$__piScript=[Console]::In.ReadToEnd(); " +
+              `if ($__piScript.Length -ne ${input.command.length}) { exit 1 }; ` +
+              "& ([scriptblock]::Create($__piScript))"
+            : input.command;
           let process: Awaited<ReturnType<NonNullable<typeof subprocess.call>>>;
           try {
             process = await subprocess.call!({
@@ -2214,7 +2224,7 @@ export async function createPiTrustedNativeExecution(args: {
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    input.command,
+                    script,
                   ]
                 : ["--noprofile", "--norc", "-c", input.command],
               environment,
@@ -2248,10 +2258,6 @@ export async function createPiTrustedNativeExecution(args: {
                 tail = tail.slice(-2 * VISIBLE_BYTES);
             }
           }
-          const drains = Promise.allSettled([
-            drain(process.stdout),
-            drain(process.stderr),
-          ]);
           let timedOut = false;
           let canceled = false;
           // Resolves the logical race below. Requesting a stop is not a reason
@@ -2269,6 +2275,23 @@ export async function createPiTrustedNativeExecution(args: {
               /* termination is unproved */
             }
           };
+          async function sendScript() {
+            if (!pipeScript) return;
+            try {
+              if (!process.stdin?.write || !process.stdin.close)
+                throw new Error("pi_shell_stdin_unavailable");
+              await process.stdin.write(input.command);
+              await process.stdin.close();
+            } catch (error) {
+              requestStop();
+              throw error;
+            }
+          }
+          const drains = Promise.allSettled([
+            drain(process.stdout),
+            drain(process.stderr),
+            sendScript(),
+          ]);
           // The requested timeout is clamped to the trusted Shell ceiling;
           // omitting it uses the trusted default rather than any model value.
           const timeoutMs =
@@ -2346,17 +2369,18 @@ export async function createPiTrustedNativeExecution(args: {
             normalizeSubprocessExitCode(exit) ??
             normalizeSubprocessExitCode(process.exitCode);
           const visible = visibleTail(tail);
+          const output = {
+            text: visible.text,
+            truncated:
+              visible.truncated || bytes > textEncoder.encode(tail).length,
+            outputPath,
+            exitCode: code,
+          };
           return {
             status: code === 0 ? "completed" : "failed",
             effectCertainty: "confirmed_complete",
             code: code === 0 ? undefined : "pi_shell_exit_nonzero",
-            value: {
-              text: visible.text,
-              truncated:
-                visible.truncated || bytes > textEncoder.encode(tail).length,
-              outputPath,
-              exitCode: code,
-            },
+            ...(code === 0 ? { value: output } : { details: output }),
           };
         },
       });
