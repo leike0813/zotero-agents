@@ -1545,6 +1545,47 @@ describe("Pi Skill Run integration", function () {
     assert.equal(focuses, 0);
   });
 
+  it("selects every admitted owner and focuses only interactive launches", async function () {
+    const focused: string[] = [];
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [],
+      launchFocus: (requestId) => {
+        focused.push(String(requestId));
+      },
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "submit_skill_result",
+                  arguments: { protocolVersion: 1, result: { ok: true } },
+                },
+              ],
+            },
+            { text: "Done" },
+          ],
+        }),
+    });
+
+    const auto = await coordinator.execute(request());
+    assert.equal(auto.status, "succeeded", JSON.stringify(auto));
+    assert.equal(coordinator.selectedId, auto.requestId);
+    assert.deepEqual(focused, []);
+
+    const interactiveArgs = request();
+    (interactiveArgs.request as { runtime_options?: unknown }).runtime_options =
+      { execution_mode: "interactive" };
+    const interactive = await coordinator.execute(interactiveArgs);
+    assert.equal(interactive.status, "succeeded", JSON.stringify(interactive));
+    assert.equal(coordinator.selectedId, interactive.requestId);
+    assert.deepEqual(focused, [interactive.requestId]);
+  });
+
   it("requires recovery for an unconfirmed effect even when a suspended checkpoint exists", async function () {
     const coordinator = createPiSkillRunCoordinator({
       root,

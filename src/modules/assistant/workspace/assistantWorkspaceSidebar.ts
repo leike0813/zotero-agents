@@ -2378,19 +2378,16 @@ export async function openAssistantWorkspaceSidebar(args?: {
   return activated;
 }
 
-// A Pi Skill Run focuses Assistant Workspace at most once, at Interactive
-// admission. Later state changes (waiting, permission, recovery, terminal)
-// only publish; they never focus.
-// ponytail: process-lifetime set, one short id per admitted run.
-const focusedPiSkillRunRequests = new Set<string>();
-
+// Every interactive Pi Skill Run foreground request focuses Assistant
+// Workspace, like the ACP and SkillRunner channels. Passive state changes
+// (waiting, permission, recovery, terminal) only publish; they never call
+// this.
 export async function focusPiSkillRunWorkspace(
   requestId: string,
   window?: _ZoteroTypes.MainWindow,
 ) {
   const id = String(requestId || "").trim();
-  if (!id || focusedPiSkillRunRequests.has(id)) return false;
-  focusedPiSkillRunRequests.add(id);
+  if (!id) return false;
   const win =
     window || (Zotero.getMainWindow?.() as _ZoteroTypes.MainWindow | undefined);
   if (!win) return false;
