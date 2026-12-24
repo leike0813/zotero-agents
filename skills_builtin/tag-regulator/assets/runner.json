@@ -3,6 +3,11 @@
   "name": "🏷️ Tag Regulator",
   "description": "Normalize and infer Zotero tags with an optional controlled vocabulary file.",
   "version": "1.0.1",
+  "runtime": {
+    "language": "python",
+    "version": "3.11",
+    "dependencies": ["PyYAML"]
+  },
   "execution_modes": [
     "auto",
     "interactive"

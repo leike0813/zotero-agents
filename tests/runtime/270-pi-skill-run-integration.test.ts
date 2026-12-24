@@ -2120,14 +2120,7 @@ describe("Pi Skill Run integration", function () {
       baseRevision: batch.revision,
       mutationId: "freeze-decline",
     });
-    for (
-      let attempt = 0;
-      attempt < 50 &&
-      (await coordinator.readProviderResult(result.requestId)).status ===
-        "deferred";
-      attempt++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    await coordinator.waitForSequenceOutcome(result.requestId);
     assert.equal(
       (await coordinator.readProviderResult(result.requestId)).status,
       "succeeded",

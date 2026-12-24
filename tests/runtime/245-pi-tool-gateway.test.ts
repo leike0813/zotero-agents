@@ -741,6 +741,103 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.equal(oversized.executions(), 0);
   });
 
+  it("explains workspace denials without disclosing arbitrary classifier errors", async function () {
+    const item = fixture({
+      classify: (args) => {
+        throw new Error((args as { path: string }).path);
+      },
+    });
+    const gateway = await turn([item.definition]);
+    const { results } = await gateway.executeBatch(
+      ["pi_path_outside_workspace", "secret/path"].map((path, index) => ({
+        callId: String(index),
+        name: item.definition.name,
+        arguments: { path },
+      })),
+    );
+    assert.deepEqual(
+      results.map((r) => r.failure?.details),
+      [
+        {
+          reason: "pi_path_outside_workspace",
+          allowedScope: "public_workspace",
+        },
+        { reason: "classification_failed" },
+      ],
+    );
+    assert.equal(item.executions(), 0);
+  });
+
+  it("runs shell calls alone between independent calls even after a shell failure", async function () {
+    const events: string[] = [];
+    const execute: PiGatewayToolDefinition["execute"] = async (_, context) => {
+      const id = context.callId!;
+      events.push(id);
+      await Promise.resolve();
+      events.push(id + "-end");
+      return id === "shell"
+        ? {
+            status: "failed",
+            code: "pi_shell_exit_nonzero",
+            effectCertainty: "confirmed_none",
+          }
+        : { status: "completed", value: {}, effectCertainty: "not_applicable" };
+    };
+    const gateway = await turn([
+      fixture({ execute }).definition,
+      fixture({
+        execute,
+        capabilityId: "fixture.shell",
+        name: "shell",
+        batchMode: "serial",
+      }).definition,
+    ]);
+    const { results } = await gateway.executeBatch(
+      ["before", "shell", "after"].map((callId) => ({
+        callId,
+        name: callId === "shell" ? "shell" : "fixture_read",
+        arguments: { path: "p" },
+      })),
+    );
+    assert.deepEqual(events, [
+      "before",
+      "before-end",
+      "shell",
+      "shell-end",
+      "after",
+      "after-end",
+    ]);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ["completed", "failed", "completed"],
+    );
+  });
+
+  it("does not start a later call while a shell process remains unaccounted for", async function () {
+    const read = fixture();
+    const shell = fixture({
+      capabilityId: "fixture.shell",
+      name: "shell",
+      batchMode: "serial",
+      execute: async (_, context) => {
+        context.trackPhysical!(Promise.resolve("unknown"));
+        return {
+          status: "failed",
+          code: "execution_timeout",
+          effectCertainty: "unknown",
+        };
+      },
+    });
+    const gateway = await turn([shell.definition, read.definition]);
+    const { results } = await gateway.executeBatch([
+      { callId: "a", name: "shell", arguments: { path: "p" } },
+      { callId: "b", name: "fixture_read", arguments: { path: "p" } },
+    ]);
+    assert.equal(results[0].status, "state_unknown");
+    assert.equal(results[1].effectCertainty, "not_started");
+    assert.equal(read.executions(), 0);
+  });
+
   it("rejects structural batch errors before starting an otherwise eligible call", async function () {
     const item = fixture();
     const gateway = await turn([item.definition]);

@@ -139,7 +139,7 @@ A user-started Workflow SHALL authorize its ordinary continuous model calls in e
 
 ### Requirement: Skill commands use scoped approvals and declared runtimes
 
-Only native PowerShell and Bash MAY use the Skill Run permission flow for ordinary host commands. Auto-approval SHALL NOT expand MCP or foreground control access. A shell call SHALL occupy its own batch. Five batches of the same non-retryable policy denial or invalid request for one tool without progress SHALL stop dispatch with that failure code, even across a restart.
+Only native PowerShell and Bash MAY use the Skill Run permission flow for ordinary host commands. Auto-approval SHALL NOT expand MCP or foreground control access. Each ready shell call SHALL execute alone within its batch. Policy denials SHALL report a bounded reason and identify the public workspace scope for path restrictions without disclosing local paths. Five batches of the same non-retryable policy denial or invalid request for one tool without progress SHALL stop dispatch with that failure code, even across a restart.
 
 #### Scenario: An ordinary native command needs approval
 
@@ -149,7 +149,9 @@ Only native PowerShell and Bash MAY use the Skill Run permission flow for ordina
 #### Scenario: An exclusive shell call is mixed with another call
 
 - **WHEN** a batch contains a shell call and another call
-- **THEN** the Host SHALL reject the batch before execution and identify the exclusive-call requirement
+- **THEN** the Host SHALL run each authorized shell command alone in request order between parallel groups of ready ordinary calls, preserving approvals, deferred actions and result order
+- **AND** tools requiring a separate response SHALL still reject mixed batches before execution
+- **AND** a command whose process may still be running SHALL block subsequent dispatch in that batch
 
 #### Scenario: Rejected commands vary without progress
 
