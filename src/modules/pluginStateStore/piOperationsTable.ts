@@ -222,6 +222,8 @@ export function createPiOperationsTable(getAdapter: () => SqlAdapter) {
       const status = runs
         ? currentStatus
         : "CASE WHEN o.code IS NOT NULL THEN 'failed' ELSE 'unknown' END";
+      const failure = runs ? "COALESCE(o.failure,f.failure)" : "o.failure";
+      const code = runs ? "COALESCE(o.code,f.code)" : "o.code";
       const params: SqlParams = {};
       const where = [visible];
       if (query.kind) {
@@ -250,12 +252,12 @@ export function createPiOperationsTable(getAdapter: () => SqlAdapter) {
             [
               title,
               "r.owner_id",
-              "o.failure",
+              failure,
               "o.model",
               "o.provider",
               "o.stage",
               "o.event",
-              "o.code",
+              code,
               "o.turn",
               "o.invocation",
             ]
@@ -271,13 +273,18 @@ export function createPiOperationsTable(getAdapter: () => SqlAdapter) {
             : "o.event!='checkpoint'",
         );
       const join = runs
-        ? ` LEFT JOIN pi_operations o ON ${match} AND o.seq=(SELECT MAX(x.seq) FROM pi_operations x WHERE x.kind=r.owner_kind AND x.owner=r.owner_id AND x.event!='checkpoint')`
+        ? ` LEFT JOIN pi_operations o ON ${match} AND o.seq=(SELECT MAX(x.seq) FROM pi_operations x WHERE x.kind=r.owner_kind AND x.owner=r.owner_id AND x.event!='checkpoint')
+ LEFT JOIN pi_operations f ON f.kind=o.kind AND f.owner=o.owner AND f.turn=o.turn
+ AND o.event='turn_terminal' AND COALESCE(c.latest_turn_status,r.status) IN ('recovery_required','state_unknown')
+ AND f.event='failure_observed' AND f.seq=(
+   SELECT MAX(x.seq) FROM pi_operations x WHERE x.kind=o.kind AND x.owner=o.owner
+   AND x.turn=o.turn AND x.seq<o.seq AND x.event IN ('failure_observed','tool_call_started','model_invocation_started','turn_started'))`
         : ` JOIN pi_operations o ON ${match}`;
       const from = base + join + " WHERE " + where.join(" AND ");
       const total = Number(db.get("SELECT COUNT(*) AS n" + from, params)?.n);
       const page = Math.max(1, Math.min(query.page, Math.ceil(total / 50)));
       const selection = `SELECT r.owner_kind,r.owner_id,r.apply_state,${identifier} AS key_id,${title} AS name,
- ${timestamp} AS at_time,${status} AS state,o.event,o.failure,o.code,o.stage,
+ ${timestamp} AS at_time,${status} AS state,o.event,${failure} AS failure,${code} AS code,o.stage,
  ${runs ? "COALESCE(c.latest_turn_id,o.turn,(SELECT x.turn FROM pi_operations x WHERE x.owner=r.owner_id AND x.kind=r.owner_kind AND x.turn IS NOT NULL ORDER BY x.seq DESC LIMIT 1))" : "o.turn"} AS turn,
  o.invocation,o.exception,o.http,
  COALESCE(o.elapsed,CAST(ROUND((julianday(o.stamp)-julianday((SELECT x.stamp FROM pi_operations x WHERE x.owner=r.owner_id AND x.kind=r.owner_kind AND x.event='turn_started' AND x.seq<=o.seq ORDER BY x.seq DESC LIMIT 1)))*86400000) AS INTEGER)) AS elapsed,
@@ -298,7 +305,9 @@ export function createPiOperationsTable(getAdapter: () => SqlAdapter) {
               from +
               " AND (" +
               identifier +
-              "=@detail OR o.failure=@failure) LIMIT 1",
+              "=@detail OR " +
+              failure +
+              "=@failure) LIMIT 1",
             { ...params, detail: query.detail, failure: query.detail },
           )
         : null;

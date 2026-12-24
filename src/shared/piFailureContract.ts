@@ -243,6 +243,21 @@ const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
   owner_busy: { level: "info", category: "lifecycle", retryable: true },
   cleanup_pending: { level: "warn", category: "resource", retryable: true },
   execution_failed: { level: "error", category: "execution", retryable: true },
+  pi_shell_start_unknown: {
+    level: "error",
+    category: "execution",
+    retryable: false,
+  },
+  pi_shell_state_unknown: {
+    level: "error",
+    category: "execution",
+    retryable: false,
+  },
+  pi_shell_exit_nonzero: {
+    level: "error",
+    category: "execution",
+    retryable: false,
+  },
   // A logical tool deadline: the caller stops waiting, but the effect's
   // outcome stays unknown until the physical claim settles.
   execution_timeout: { level: "warn", category: "lifecycle", retryable: true },
