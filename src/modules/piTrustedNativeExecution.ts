@@ -456,10 +456,73 @@ const boundedLimit = (max: number) => ({
   maximum: max,
 });
 
+type SkillBinding = {
+  root: string;
+  files: readonly string[];
+  checksum: string;
+  python?: string;
+  needsPython?: boolean;
+};
+type SkillResolver = (id: string) => Promise<SkillBinding>;
+
+function skillUri(path: string) {
+  return /^\s*skill:/i.test(path);
+}
+
+async function skillPath(
+  input: string,
+  directory: boolean,
+  resolve?: SkillResolver,
+) {
+  const match = /^skill:\/\/([^/\\?#:%\s]+)\/([^?#]*)$/u.exec(input);
+  if (!resolve || !match) throw new Error("pi_skill_path_invalid");
+  const [, id, suffix] = match;
+  const raw = directory ? suffix.replace(/\/$/, "") : suffix;
+  const parts = raw
+    ? raw.split("/").map((segment) => {
+        let value: string;
+        try {
+          value = decodeURIComponent(segment);
+        } catch {
+          throw new Error("pi_skill_path_invalid");
+        }
+        if (
+          !value ||
+          value === "." ||
+          value === ".." ||
+          /[/\\:\0?#]/.test(value) ||
+          /%[0-9a-f]{2}/i.test(value)
+        )
+          throw new Error("pi_skill_path_invalid");
+        return value;
+      })
+    : [];
+  if ((!directory && !raw) || suffix.startsWith("/"))
+    throw new Error("pi_skill_path_invalid");
+  const pkg = await resolve(id);
+  const relative = parts.join("/");
+  const prefix = relative ? relative + "/" : "";
+  if (
+    directory
+      ? !pkg.files.some((p) => p.startsWith(prefix))
+      : !pkg.files.includes(relative)
+  )
+    throw new Error("pi_skill_path_invalid");
+  const identity = await resolveRuntimePathIdentity({
+    root: pkg.root,
+    path: relative || pkg.root,
+  });
+  const uri = (path: string) =>
+    `skill://${id}/` + path.split("/").map(encodeURIComponent).join("/");
+  return { identity, pkg, prefix, uri };
+}
+
 export async function createPiTrustedNativeExecution(args: {
   workspaceRoot: string;
   ownerRoot: string;
   mode: "trusted" | "restricted";
+  resolveSkill?: SkillResolver;
+  mainSkill?: string;
   python?: { executable: string; skillRoot: string };
 }) {
   let root: string;
@@ -913,6 +976,7 @@ export async function createPiTrustedNativeExecution(args: {
       let totalBytes = 0;
       for (const source of list) {
         const sourcePath = String(source?.path || "").trim();
+        if (skillUri(sourcePath)) throw new Error("pi_skill_path_invalid");
         if (!sourcePath) throw new Error("pi_snapshot_unavailable");
         const displayName = snapshotDisplayName(
           source?.displayName,
@@ -1055,6 +1119,8 @@ export async function createPiTrustedNativeExecution(args: {
   }
 
   async function commitGeneratedOutputs(files: { stagedPath: string }[]) {
+    if (files.some((f) => skillUri(f.stagedPath)))
+      throw new Error("pi_skill_path_invalid");
     return withOwnerLock(args.ownerRoot, async () => {
       const entries = await readManifest();
       // Generated output is staged beside the workspace, under the private
@@ -1372,6 +1438,7 @@ export async function createPiTrustedNativeExecution(args: {
   const storedAttachmentStagingRoot = joinPath(args.ownerRoot, "staging");
 
   async function resolveStoredAttachmentSource(inputPath: string) {
+    if (skillUri(inputPath)) throw new Error("pi_skill_path_invalid");
     const identity = await resolveRuntimePathIdentity({
       root,
       path: String(inputPath || ""),
@@ -1510,6 +1577,10 @@ export async function createPiTrustedNativeExecution(args: {
     executeFile: (input: FileArgs, path: string) => Promise<PiGatewayExecution>,
   ): PiGatewayToolDefinition => {
     const resolvePath = async (inputPath: string) => {
+      if (skillUri(inputPath)) {
+        if (name !== "read") throw new Error("pi_skill_path_invalid");
+        return (await skillPath(inputPath, false, args.resolveSkill)).identity;
+      }
       if (name === "read") {
         // The model is given a safe managed ref; the owner path stays out of
         // durable conversation state. Resolve it to the exact snapshot only.
@@ -1551,7 +1622,7 @@ export async function createPiTrustedNativeExecution(args: {
         const identity = await resolvePath(input.path);
         return {
           effects: [effect],
-          authorizationKeys: [`workspace:${root}`],
+          authorizationKeys: skillUri(input.path) ? [] : [`workspace:${root}`],
           resourceKeys: [`file:${identity.canonicalKey}`],
           cost: 1,
         };
@@ -1601,8 +1672,9 @@ export async function createPiTrustedNativeExecution(args: {
           path: {
             type: "string",
             minLength: 1,
-            description:
-              "Workspace file path, or a managed:sha256:<hex> reference for an attached Conversation snapshot.",
+            description: args.resolveSkill
+              ? "Workspace path, managed:sha256:<hex> attachment, or skill://<name>/<path> in an activated Skill."
+              : "Workspace path or managed:sha256:<hex> attachment.",
           },
           offset: boundedLimit(Number.MAX_SAFE_INTEGER),
           limit: boundedLimit(VISIBLE_LINES),
@@ -1616,6 +1688,7 @@ export async function createPiTrustedNativeExecution(args: {
         if (!stat.exists || stat.isDir) return failure("pi_file_not_regular");
         if (stat.size > 50 * 1024 * 1024) return failure("pi_file_too_large");
         if (/\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path)) {
+          if (skillUri(input.path)) return failure("pi_file_binary");
           if (stat.size > 700 * 1024 || typeof btoa !== "function")
             return failure("pi_image_too_large");
           const bytes = await readRuntimeBytes(path);
@@ -1792,8 +1865,19 @@ export async function createPiTrustedNativeExecution(args: {
       required: name === "ls" ? [] : ["pattern"],
       additionalProperties: false,
     });
+    async function searchScope(path: string) {
+      const skill = skillUri(path)
+        ? await skillPath(path, true, args.resolveSkill)
+        : undefined;
+      const identity =
+        skill?.identity ?? (await resolveRuntimePathIdentity({ root, path }));
+      assertPublic(identity.canonicalKey);
+      return { identity, skill };
+    }
     async function walk(
       start: string,
+      skill: Awaited<ReturnType<typeof skillPath>> | undefined,
+      signal: AbortSignal,
       onEntry: (
         path: string,
         relative: string,
@@ -1801,22 +1885,53 @@ export async function createPiTrustedNativeExecution(args: {
       ) => Promise<boolean>,
       maxDepth = Infinity,
     ) {
+      // Walk the ancestor chain for ignore rules before entering the requested subtree.
+      const prefix = skill?.prefix ?? "";
       const stack: {
         path: string;
         relative: string;
         depth: number;
         rules: { base: string; matcher: ReturnType<typeof ignore> }[];
-      }[] = [{ path: start, relative: "", depth: 0, rules: [] }];
+      }[] = [
+        { path: skill?.pkg.root ?? start, relative: "", depth: 0, rules: [] },
+      ];
       let visited = 0;
+      const inventory = new Map<string, Set<string>>();
+      if (skill)
+        for (const file of skill.pkg.files) {
+          const parts = file.split("/");
+          let parent = "";
+          for (const segment of parts) {
+            if (
+              !segment ||
+              segment === "." ||
+              segment === ".." ||
+              /[\\:\0]/.test(segment)
+            )
+              throw new Error("pi_skill_path_invalid");
+            let names = inventory.get(parent);
+            if (!names) inventory.set(parent, (names = new Set()));
+            names.add(segment);
+            parent = parent ? parent + "/" + segment : segment;
+          }
+        }
       while (stack.length) {
+        if (signal.aborted) throw new Error("pi_search_canceled");
         const item = stack.pop()!;
         const rules = [...item.rules];
         const ignorePath = joinPath(item.path, ".gitignore");
-        const ignoreInfo = await statRuntimePathStrict(ignorePath).catch(
-          () => ({ exists: false, size: 0, isDir: false }),
-        );
+        const listed = inventory.get(item.relative);
+        const ignoreInfo =
+          skill && !listed?.has(".gitignore")
+            ? null
+            : await resolveRuntimePathIdentity({
+                root: skill?.pkg.root ?? root,
+                path: ignorePath,
+              })
+                .then(() => statRuntimePathStrict(ignorePath))
+                .catch(() => ({ exists: false, size: 0, isDir: false }));
         if (
-          ignoreInfo.exists &&
+          ignoreInfo?.exists &&
           !ignoreInfo.isDir &&
           ignoreInfo.size <= 256 * 1024
         ) {
@@ -1825,8 +1940,13 @@ export async function createPiTrustedNativeExecution(args: {
           );
           rules.push({ base: item.relative, matcher });
         }
-        const children = (await listRuntimeChildrenStrict(item.path)).sort();
+        const children = (
+          skill
+            ? Array.from(listed ?? [], (n) => joinPath(item.path, n))
+            : await listRuntimeChildrenStrict(item.path)
+        ).sort();
         for (const child of children) {
+          if (signal.aborted) throw new Error("pi_search_canceled");
           const name = getBaseName(child);
           if (
             name === ".git" ||
@@ -1837,9 +1957,11 @@ export async function createPiTrustedNativeExecution(args: {
           )
             continue;
           const relative = item.relative ? `${item.relative}/${name}` : name;
+          const inScope = relative.startsWith(prefix);
+          if (!inScope && !prefix.startsWith(relative + "/")) continue;
           try {
             const childIdentity = await resolveRuntimePathIdentity({
-              root,
+              root: skill?.pkg.root ?? root,
               path: child,
             });
             assertPublic(childIdentity.canonicalKey);
@@ -1855,11 +1977,15 @@ export async function createPiTrustedNativeExecution(args: {
             })
           )
             continue;
-          visited += 1;
-          if (visited > 50000) return true;
-          if (await onEntry(child, relative, stat.isDir)) return true;
-          if (stat.isDir && item.depth + 1 < maxDepth)
-            stack.push({ path: child, relative, depth: item.depth + 1, rules });
+          if (inScope) {
+            visited += 1;
+            if (visited > 50000) return true;
+            if (await onEntry(child, relative.slice(prefix.length), stat.isDir))
+              return true;
+          }
+          const depth = inScope ? item.depth + 1 : 0;
+          if (stat.isDir && depth < maxDepth)
+            stack.push({ path: child, relative, depth, rules });
         }
       }
       return false;
@@ -1868,7 +1994,9 @@ export async function createPiTrustedNativeExecution(args: {
       definitions.push({
         capabilityId: `pi.broker.${name}`,
         name,
-        description: `${name} in the workspace without a subprocess`,
+        description: args.resolveSkill
+          ? `${name} in the workspace or an activated skill://<name>/ directory without a subprocess`
+          : `${name} in the workspace without a subprocess`,
         schema: searchSchema(name),
         minimumEffects: ["bounded-read"],
         maxResultBytes: 256 * 1024,
@@ -1884,14 +2012,10 @@ export async function createPiTrustedNativeExecution(args: {
             );
           if (name === "find" && (input.pattern || "").length > 256)
             throw new Error("pi_pattern_unsupported");
-          const identity = await resolveRuntimePathIdentity({
-            root,
-            path: input.path || root,
-          });
-          assertPublic(identity.canonicalKey);
+          const { identity, skill } = await searchScope(input.path || root);
           return {
             effects: ["bounded-read"],
-            authorizationKeys: [`workspace:${root}`],
+            authorizationKeys: skill ? [] : [`workspace:${root}`],
             resourceKeys: [`dir:${identity.canonicalKey}`],
             cost: 1,
           };
@@ -1901,11 +2025,9 @@ export async function createPiTrustedNativeExecution(args: {
             return { status: "canceled", effectCertainty: "not_started" };
           try {
             const input = value as SearchArgs;
-            const startIdentity = await resolveRuntimePathIdentity({
-              root,
-              path: input.path || root,
-            });
-            assertPublic(startIdentity.canonicalKey);
+            const { identity: startIdentity, skill } = await searchScope(
+              input.path || root,
+            );
             const start = startIdentity.path;
             const stat = await statRuntimePathStrict(start);
             if (!stat.isDir) return failure("pi_search_not_directory");
@@ -1937,7 +2059,12 @@ export async function createPiTrustedNativeExecution(args: {
                 : null;
             const exhausted = await walk(
               start,
+              skill,
+              context.signal,
               async (path, relative, isDir) => {
+                const display = skill
+                  ? skill.uri(skill.prefix + relative)
+                  : relative;
                 if (context.signal.aborted)
                   throw new Error("pi_search_canceled");
                 if (name === "ls" && relative.includes("/")) return false;
@@ -1947,7 +2074,7 @@ export async function createPiTrustedNativeExecution(args: {
                     (matchesGlob(pattern!, relative) ||
                       matchesGlob(pattern!, getBaseName(path))))
                 ) {
-                  const entry = isDir ? `${relative}/` : relative;
+                  const entry = isDir ? `${display}/` : display;
                   const entryBytes = textEncoder.encode(entry).length;
                   if (visibleBytes + entryBytes > VISIBLE_BYTES) {
                     outputFull = true;
@@ -1978,6 +2105,8 @@ export async function createPiTrustedNativeExecution(args: {
                     await scanRuntimeUtf8Lines({
                       path,
                       onLine: (line) => {
+                        if (context.signal.aborted)
+                          throw new Error("pi_search_canceled");
                         lineNo += 1;
                         const shown = visibleText(
                           line.text.replace(/\n$/, ""),
@@ -2009,7 +2138,7 @@ export async function createPiTrustedNativeExecution(args: {
                         const before = contextLines ? [...previous] : undefined;
                         const nextBytes =
                           textEncoder.encode(
-                            relative + shown + (before || []).join(""),
+                            display + shown + (before || []).join(""),
                           ).length + 32;
                         if (visibleBytes + nextBytes > VISIBLE_BYTES) {
                           outputFull = true;
@@ -2017,7 +2146,7 @@ export async function createPiTrustedNativeExecution(args: {
                         }
                         visibleBytes += nextBytes;
                         const match = {
-                          path: relative,
+                          path: display,
                           line: lineNo,
                           text: shown,
                           ...(contextLines
@@ -2101,6 +2230,28 @@ export async function createPiTrustedNativeExecution(args: {
     ) {
       const name = windows ? "powershell" : "bash";
       const python = args.python;
+      async function bindShell(skill?: string) {
+        const id = skill === undefined && python ? args.mainSkill : skill;
+        if (id === undefined)
+          return python
+            ? {
+                root: python.skillRoot,
+                python: python.executable,
+                key: undefined,
+              }
+            : undefined;
+        if (!id || !args.resolveSkill) throw new Error("pi_skill_not_active");
+        const bound = await args.resolveSkill(id);
+        if (bound.needsPython && !bound.python)
+          throw new Error("pi_skill_runtime_unavailable");
+        const key = await sha256PrefixedHex(
+          textEncoder.encode(
+            JSON.stringify([id, bound.root, bound.checksum, bound.python]),
+          ),
+        );
+        if (!key) throw new Error("pi_skill_changed");
+        return { root: bound.root, python: bound.python, key: "skill:" + key };
+      }
       const pythonUsage = !python
         ? ""
         : windows
@@ -2123,6 +2274,16 @@ export async function createPiTrustedNativeExecution(args: {
           type: "object",
           properties: {
             command: { type: "string", minLength: 1 },
+            ...(args.resolveSkill
+              ? {
+                  skill: {
+                    type: "string",
+                    minLength: 1,
+                    description:
+                      "Bind one activated Skill by name. Use ZOTERO_SKILL_ROOT and, for declared Python, ZOTERO_SKILL_PYTHON. Keep the workspace as cwd.",
+                  },
+                }
+              : {}),
             timeout: { type: "integer", minimum: 1, maximum: 3600 },
           },
           required: ["command"],
@@ -2132,7 +2293,8 @@ export async function createPiTrustedNativeExecution(args: {
         maxResultBytes: 256 * 1024,
         batchMode: "serial",
         deadlineCategory: "shell",
-        classify: (value) => {
+        classify: async (value) => {
+          const bound = await bindShell((value as { skill?: string }).skill);
           const command = (value as { command: string }).command.trim();
           const literal = /^(?:pwd|true|false)$/.test(command);
           return {
@@ -2148,6 +2310,7 @@ export async function createPiTrustedNativeExecution(args: {
             authorizationKeys: [
               `workspace:${root}`,
               literal ? "execution:literal" : "execution:opaque",
+              ...(bound?.key ? [bound.key] : []),
             ],
             resourceKeys: [`workspace:${root}`],
             cost: 2,
@@ -2157,7 +2320,19 @@ export async function createPiTrustedNativeExecution(args: {
         execute: async (value, context) => {
           if (context.signal.aborted)
             return { status: "canceled", effectCertainty: "not_started" };
-          const input = value as { command: string; timeout?: number };
+          const input = value as {
+            command: string;
+            timeout?: number;
+            skill?: string;
+          };
+          let bound;
+          try {
+            bound = await bindShell(input.skill);
+            if (bound?.key && !context.authorizedKeys?.includes(bound.key))
+              return failure("pi_skill_changed");
+          } catch {
+            return failure("pi_skill_changed");
+          }
           const scratch = joinPath(args.ownerRoot, "scratch");
           await ensureRuntimeDirectoryStrict(args.ownerRoot);
           await ensureRuntimeDirectoryStrict(scratch);
@@ -2198,9 +2373,9 @@ export async function createPiTrustedNativeExecution(args: {
                 TMPDIR: scratch,
                 LANG: "C.UTF-8",
               };
-          if (python) {
-            environment.ZOTERO_SKILL_PYTHON = python.executable;
-            environment.ZOTERO_SKILL_ROOT = python.skillRoot;
+          if (bound) environment.ZOTERO_SKILL_ROOT = bound.root;
+          if (bound?.python) {
+            environment.ZOTERO_SKILL_PYTHON = bound.python;
             environment.PYTHONDONTWRITEBYTECODE = "1";
             environment.PYTHONUTF8 = "1";
           }

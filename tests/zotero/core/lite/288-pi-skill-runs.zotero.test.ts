@@ -1,4 +1,6 @@
 import { assert } from "chai";
+import { getParentPath } from "../../../../src/platform/path";
+import { scanPluginSkillRegistry } from "../../../../src/modules/workflow/catalog/pluginSkillRegistry";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
 import { preflightRuntimeCommandsOnStartup } from "../../../../src/platform/command";
 import { detectRuntimePlatform } from "../../../../src/platform/runtimePlatform";
@@ -119,8 +121,10 @@ describe("Pi Skill Runs in real Zotero", function () {
       : '"$ZOTERO_SKILL_PYTHON" "$ZOTERO_SKILL_ROOT/scripts/run_analysis.py" init_runtime --source-path source.md';
     const skillId = "literature-analysis";
     const runnerJsonPath = joinPath(skillDir, "assets", "runner.json");
+    const skillRoots = { cwd: root, builtinRoot: getParentPath(skillDir) };
     const coordinator = createPiSkillRunCoordinator({
       root,
+      skillRoots,
       prepare: async ({ workspace }) => {
         const source = joinPath(workspace.workspaceDir, "source.md");
         await writeFixtureFile(
@@ -138,16 +142,9 @@ describe("Pi Skill Runs in real Zotero", function () {
           },
           runnerJson: await readSkillRunRunnerJson(runnerJsonPath),
           materialization: { primarySkillDir: skillDir },
-          skillEntry: {
-            skillId,
-            sourceKind: "xpi-bundled",
-            sourceDir: skillDir,
-            skillMdPath: joinPath(skillDir, "SKILL.md"),
-            runnerJsonPath,
-            checksum: "fixture",
-            description: "Analysis",
-            diagnostics: [],
-          },
+          skillEntry: (await scanPluginSkillRegistry(skillRoots)).entriesById[
+            skillId
+          ],
         });
       },
       resolveModel: async () => ({
@@ -162,7 +159,7 @@ describe("Pi Skill Runs in real Zotero", function () {
                 {
                   callId: "init",
                   name: windows ? "powershell" : "bash",
-                  arguments: { command },
+                  arguments: { command, skill: skillId },
                 },
               ],
             },

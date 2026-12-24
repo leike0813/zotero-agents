@@ -442,7 +442,38 @@ async function openWorkflowDebugProbeDialog(args: {
         label: "Copy JSON",
         noClose: true,
         onClick: () => {
-          copyText(JSON.stringify(args.result, null, 2));
+          const caps = resolveRuntimeHostCapabilities();
+          const zotero = caps.zotero as
+            | {
+                ProgressWindow?: new () => {
+                  changeHeadline?: (title: string) => void;
+                  addDescription?: (text: string) => void;
+                  show?: () => void;
+                  startCloseTimer?: (ms?: number) => void;
+                };
+              }
+            | undefined;
+          const notify = (message: string) => {
+            if (zotero?.ProgressWindow) {
+              const win = new zotero.ProgressWindow();
+              win.changeHeadline?.("Workflow Debug Probe");
+              win.addDescription?.(message);
+              win.show?.();
+              win.startCloseTimer?.(1800);
+              return;
+            }
+            (
+              globalThis as { alert?: (text: string) => void }
+            ).alert?.(message);
+          };
+          try {
+            copyText(JSON.stringify(args.result, null, 2));
+            notify("JSON copied to clipboard.");
+          } catch (error) {
+            notify(
+              `Copy failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
         },
       },
       {

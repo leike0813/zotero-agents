@@ -9,6 +9,7 @@ import {
 } from "../../acp/skillRun/acpSkillSchemaAssets";
 import {
   listRuntimeChildDirectories,
+  readRuntimeBytes,
   readRuntimeTextFile,
   RUNTIME_TREE_POLICIES,
   runtimePathExists,
@@ -18,6 +19,7 @@ import {
   type RuntimeTreeManifest,
 } from "../../runtimePersistence";
 import { isDebugModeEnabled } from "../../debugMode";
+import { parseDocument } from "yaml";
 import { getOfficialSkillDir } from "./contentPackageSubscription";
 import { getDevLocalSkillDir, getEffectiveSkillDir } from "./workflowRuntime";
 import { createSha256Accumulator } from "../../../utils/sha256";
@@ -168,21 +170,28 @@ async function readJsonFile(filePath: string) {
 
 async function readSkillFrontmatter(skillMdPath: string) {
   const content = await readRuntimeTextFile(skillMdPath);
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  const match = content.match(
+    /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?=^---[ \t]*(?:\r?\n|$))/m,
+  );
   if (!match) {
     return {
       name: "",
       description: "",
     };
   }
-  const body = match[1] || "";
-  const nameMatch = body.match(/^name:\s*(.+?)\s*$/m);
-  const descriptionMatch = body.match(/^description:\s*(.+?)\s*$/m);
-  const stripQuotes = (value: unknown) =>
-    normalizeString(value).replace(/^["']|["']$/g, "");
+  if (match.index !== 0) return { name: "", description: "" };
+  if (match[1].length > 1024 * 1024) return null;
+  const doc = parseDocument(match[1], {
+    schema: "core",
+    uniqueKeys: true,
+    resolveKnownTags: false,
+  });
+  if (doc.errors.length) return null;
+  const name = doc.get("name");
+  const description = doc.get("description");
   return {
-    name: stripQuotes(nameMatch?.[1]),
-    description: stripQuotes(descriptionMatch?.[1]),
+    name: normalizeString(name),
+    description: typeof description === "string" ? description : "",
   };
 }
 
@@ -268,7 +277,7 @@ async function validateSchemaAssetForRegistry(args: {
   }
 }
 
-async function computeDirectoryChecksum(root: string) {
+export async function computeDirectoryChecksum(root: string) {
   const runtimeTreeManifest = await scanRuntimeTree(
     root,
     RUNTIME_TREE_POLICIES.skill,
@@ -282,32 +291,20 @@ async function computeDirectoryChecksum(root: string) {
   const accumulator = await createSha256Accumulator();
   const encoder = new TextEncoder();
   let fallbackHash = 2166136261;
-  const updateText = (text: string) => {
-    if (!accumulator) {
-      for (let index = 0; index < text.length; index += 1) {
-        fallbackHash ^= text.charCodeAt(index);
+  const update = (bytes: Uint8Array) => {
+    if (accumulator) accumulator.update(bytes);
+    else
+      for (const byte of bytes) {
+        fallbackHash ^= byte;
         fallbackHash = Math.imul(fallbackHash, 16777619) >>> 0;
       }
-      return;
-    }
-    for (let offset = 0; offset < text.length; ) {
-      let end = Math.min(text.length, offset + 16_384);
-      if (
-        end < text.length &&
-        text.charCodeAt(end - 1) >= 0xd800 &&
-        text.charCodeAt(end - 1) <= 0xdbff
-      ) {
-        end -= 1;
-      }
-      accumulator.update(encoder.encode(text.slice(offset, end)));
-      offset = end;
-    }
   };
+  const separator = new Uint8Array([0]);
   for (const file of files) {
-    updateText(file.relativePath);
-    updateText("\0");
-    updateText(await readRuntimeTextFile(file.absolutePath));
-    updateText("\0");
+    update(encoder.encode(file.relativePath));
+    update(separator);
+    update(await readRuntimeBytes(file.absolutePath));
+    update(separator);
   }
   if (accumulator) {
     return {
@@ -347,6 +344,7 @@ async function inspectCandidate(
     };
   }
 
+  const directoryChecksum = await computeDirectoryChecksum(candidate.sourceDir);
   let runnerJson: Record<string, unknown>;
   try {
     runnerJson = await readJsonFile(runnerJsonPath);
@@ -371,7 +369,18 @@ async function inspectCandidate(
       reason: "missing_id",
     };
   }
-  const skillFrontmatter = await readSkillFrontmatter(skillMdPath);
+  const skillFrontmatter = await readSkillFrontmatter(skillMdPath).catch(
+    () => null,
+  );
+  if (!skillFrontmatter)
+    return makeInvalidRunnerDiagnostic({
+      candidate,
+      path: skillMdPath,
+      skillId,
+      category: "skill_candidate_invalid",
+      reason: "invalid_skill_frontmatter",
+      message: "Skill frontmatter is invalid",
+    });
   const runnerErrors = validateRunnerManifestShape({
     runnerJson,
     skillDirName: getBaseName(candidate.sourceDir),
@@ -406,7 +415,6 @@ async function inspectCandidate(
     }
   }
 
-  const directoryChecksum = await computeDirectoryChecksum(candidate.sourceDir);
   return {
     skillId,
     skillName: normalizeString(runnerJson.name) || undefined,
@@ -525,7 +533,16 @@ async function scanPluginSkillRegistryImpl(
     ...devLocal.candidates,
     ...user.candidates,
   ]) {
-    const inspected = await inspectCandidate(candidate);
+    const inspected = await inspectCandidate(candidate).catch(
+      (): PluginSkillRegistryDiagnostic => ({
+        category: "skill_scan_error",
+        level: "error",
+        sourceKind: candidate.sourceKind,
+        path: candidate.sourceDir,
+        message: "Unable to inspect Skill package",
+        reason: "skill_package_unreadable",
+      }),
+    );
     if ("category" in inspected) {
       diagnostics.push(inspected);
       continue;

@@ -835,6 +835,9 @@ async function project(snapshot: PiTurnTranscriptSnapshot): Promise<Projected> {
         },
         ...retainedUnits,
       );
+    } else if (item.kind === "skill_activation") {
+      // Activation changes the preparation revision, but its body is a pinned instruction.
+      continue;
     } else if (PI_TRANSCRIPT_NON_CONTEXT_KINDS.has(item.kind)) {
       // Durable non-context facts (turn boundaries, conversation metadata,
       // title usage) live in the canonical transcript but never enter model
@@ -856,7 +859,7 @@ async function project(snapshot: PiTurnTranscriptSnapshot): Promise<Projected> {
   return { units, path };
 }
 
-function assemble(input: PiTurnPreparationInput) {
+function assemble(input: Pick<PiTurnPreparationInput, "owner" | "frozen">) {
   const blocks: PiContextBlock[] = [];
   const sources: PiInstructionSource[] = [];
   const seen = new Map<string, PiContextBlock>();
@@ -936,14 +939,17 @@ function assemble(input: PiTurnPreparationInput) {
       continue;
     }
     if (
-      ![skill.ref, skill.name, skill.description, skill.digest].every(nonempty)
+      ![skill.ref, skill.name, skill.digest].every(nonempty) ||
+      typeof skill.description !== "string"
     )
       fail("preparation_contract_invalid");
     blocks.push({
       kind: "skill_manifest",
       sourceRefs: [skill.ref],
       digest: skill.digest,
-      text: `${skill.name}: ${skill.description}`,
+      text: skill.description
+        ? `${skill.name}: ${JSON.stringify(skill.description)}`
+        : skill.name,
     });
   }
   if (resources.selection) {
@@ -1020,7 +1026,23 @@ function assemble(input: PiTurnPreparationInput) {
   return { blocks, sources, fileMessages };
 }
 
-function budget(input: PiTurnPreparationInput) {
+export async function fitsPiSkillContext(
+  owner: PiOwnerRef,
+  frozen: PiTurnPreparationInput["frozen"],
+  mandatory: PiPreparedMessage[],
+) {
+  const { blocks, fileMessages } = assemble({ owner, frozen });
+  const { inputBudget } = budget({ frozen });
+  const tokens = await createPiNativeEstimator().estimate({
+    blocks,
+    messages: [...mandatory, ...fileMessages],
+    tools: frozen.tools,
+    model: frozen.model,
+  });
+  return tokens <= inputBudget;
+}
+
+function budget(input: Pick<PiTurnPreparationInput, "frozen">) {
   const policy = input.frozen.policy;
   const model = input.frozen.model;
   const values = [

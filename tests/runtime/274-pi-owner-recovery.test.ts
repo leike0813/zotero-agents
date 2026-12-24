@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import { createPiSkillSession } from "../../src/modules/piSkillActivation";
+import { writePiSkill } from "./piSkillFixture";
 import os from "node:os";
 import path from "node:path";
 import { assert } from "chai";
@@ -112,6 +114,143 @@ describe("Pi owner recovery inventory and hold-safe cleanup", function () {
     if (prior === undefined) delete process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
     else process.env.ZOTERO_SKILLS_RUNTIME_ROOT = prior;
     await removeRuntimePath(root);
+  });
+
+  it("isolates a failed activation, preserves order on restart and stops grants after storage failure", async function () {
+    const owner = await admitSkillRun("activation", root);
+    for (const name of ["first", "middle", "last", "broken"])
+      await writePiSkill(root, name, "instruction " + name);
+    await writePiSkill(root, "huge", "超".repeat(120000));
+    const runnerPath = path.join(
+      await writePiSkill(root, "py", "use Python"),
+      "assets",
+      "runner.json",
+    );
+    const runner = JSON.parse(await fs.readFile(runnerPath, "utf8"));
+    await fs.writeFile(
+      runnerPath,
+      JSON.stringify({
+        ...runner,
+        runtime: { language: "python", dependencies: [] },
+      }),
+    );
+    let probes = 0;
+    const options = {
+      root,
+      owner,
+      workspace: root,
+      skillRoots: { cwd: root },
+      preparePython: async () => {
+        probes++;
+        return "managed";
+      },
+      commit: async (payload: { id: string }) => {
+        if (payload.id === "broken") throw new Error("store failed");
+        await appendPiOwnerFact(
+          owner,
+          { kind: "skill_activation", payload },
+          root,
+        );
+      },
+    };
+    const session = await createPiSkillSession(options);
+    const base = {
+      model: {
+        policy: {
+          contextWindow: 32000,
+          maxTokens: 1000,
+          supportsTools: true,
+          input: ["text"],
+        },
+      },
+      tools: { digest: "catalog", tools: [] },
+      instructions: [],
+      resources: {
+        skills: [],
+        attachments: [],
+        userFiles: [],
+        manifestDigest: "manifest",
+      },
+      policy: {
+        outputReserve: 1000,
+        safetyMargin: 20,
+        tailTargetTokens: 2000,
+        budgetVersion: "1",
+        estimator: { id: "test", version: "1", mode: "estimated" },
+      },
+    } as unknown as Parameters<typeof session.project>[0];
+    session.project(base);
+    const activate = (name: string, signal = new AbortController().signal) =>
+      session.definition.execute(
+        { name },
+        { signal, callId: name, onUpdate: () => {} },
+      );
+    const stopped = new AbortController();
+    stopped.abort();
+    assert.equal((await activate("middle", stopped.signal)).status, "canceled");
+    assert.equal((await activate("first")).status, "completed");
+    assert.equal((await activate("huge")).code, "context_budget_exceeded");
+    await rejectsWith(session.resolve("huge"), /pi_skill_not_active/);
+    await writePiSkill(root, "middle", "changed");
+    assert.equal((await activate("middle")).status, "failed");
+    assert.equal((await activate("last")).status, "completed");
+    assert.equal((await activate("broken")).code, "persistence_failed");
+    await rejectsWith(session.resolve("broken"), /pi_skill_not_active/);
+    assert.throws(() => session.project(base), /persistence_failed/);
+    const restored = await createPiSkillSession(options);
+    assert.deepEqual(
+      restored.project(base).instructions.map((i) => i.ref),
+      ["skill:first", "skill:last"],
+    );
+    const other = await createPiSkillSession({
+      ...options,
+      owner: await admitSkillRun("other", root),
+    });
+    await rejectsWith(other.resolve("first"), /pi_skill_not_active/);
+    const dir = await writePiSkill(root, "first", "replaced");
+    await rejectsWith(restored.resolve("first"), /pi_skill_changed/);
+    assert.equal(
+      (
+        await restored.definition.execute(
+          { name: "first" },
+          { signal: new AbortController().signal, onUpdate: () => {} },
+        )
+      ).status,
+      "failed",
+    );
+    await writePiSkill(root, "first", "instruction first");
+    assert.equal(
+      path.resolve((await restored.resolve("first")).root),
+      path.resolve(dir),
+    );
+    const tools = {
+      ...base.tools,
+      tools: [{ name: "bash" }],
+    } as typeof base.tools;
+    const bind = async (instance: typeof session) => {
+      instance.project({ ...base, tools });
+      const { authorizationKeys } = await instance.definition.classify({
+        name: "py",
+      });
+      return instance.definition.execute(
+        { name: "py" },
+        {
+          signal: new AbortController().signal,
+          callId: "py" + probes,
+          onUpdate: () => {},
+          authorizedKeys: authorizationKeys,
+        },
+      );
+    };
+    assert.equal((await bind(restored)).status, "completed");
+    assert.equal((await bind(restored)).status, "completed");
+    const restarted = await createPiSkillSession(options);
+    assert.isTrue((await restarted.resolve("py")).needsPython);
+    assert.equal(probes, 1);
+    assert.equal((await bind(restarted)).status, "completed");
+    assert.equal((await restarted.resolve("py")).python, "managed");
+    assert.equal(probes, 2);
+    assert.lengthOf(restarted.project(base).instructions, 3);
   });
 
   it("discovers a committed owner directory the registry never projected", async function () {

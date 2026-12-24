@@ -6,7 +6,8 @@ import {
   listRuntimeLogs,
 } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
-import { getCurrentTools } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import { writePiSkill } from "./piSkillFixture";
 import { readOwnerAudit } from "./piOwnerAuditRead";
 import { createPiConversationCoordinator } from "../../src/modules/piConversation";
 import { createPiRuntimeLifecycle } from "../../src/modules/piRuntimeLifecycle";
@@ -109,6 +110,222 @@ describe("Pi Conversation integration", function () {
     assert.equal((await coordinator.list())[0].conversationId, id);
     await coordinator.dispose();
     await restored.dispose();
+  });
+
+  it("activates native Skills once and restores instructions without granting a replacement", async function () {
+    this.timeout(60000);
+    const description = "目录原文".repeat(150);
+    await writePiSkill(root, "z-empty", "Other");
+    await writePiSkill(root, "a-demo", "ORIGINAL BODY", description);
+    const prompts: string[] = [];
+    const history: string[] = [];
+    const create = (first: boolean) =>
+      createPiConversationCoordinator({
+        root,
+        skillRoots: { cwd: root },
+        resolveModel: async () => model,
+        execution: () => {
+          const read = {
+            name: "read",
+            arguments: { path: "skill://a-demo/assets/guide.txt" },
+          };
+          const skill = { name: "skill", arguments: { name: "a-demo" } };
+          const source = createPiTextProviderSource({
+            steps: [
+              ...(first
+                ? [
+                    {
+                      toolCalls: [
+                        { ...skill, callId: "activate" },
+                        { ...skill, callId: "duplicate" },
+                        { ...read, callId: "early" },
+                        {
+                          name: "skill",
+                          arguments: { name: "unknown" },
+                          callId: "unknown",
+                        },
+                        {
+                          name: "skill",
+                          arguments: { name: "a-demo", path: root },
+                          callId: "invalid",
+                        },
+                      ],
+                    },
+                    {
+                      toolCalls: [
+                        { ...skill, callId: "again" },
+                        { ...read, callId: "allowed" },
+                      ],
+                    },
+                  ]
+                : [{ toolCalls: [{ ...read, callId: "changed" }] }]),
+              { text: "Done" },
+            ],
+          });
+          return {
+            ...source,
+            source(input) {
+              prompts.push(
+                getCurrentSystemPrompt(input.context.messages) ?? "",
+              );
+              history.push(JSON.stringify(input.context.messages));
+              return source.source(input);
+            },
+          };
+        },
+      });
+    const owner = create(true);
+    await owner.create();
+    const id = owner.selectedId!;
+    const result = await (await owner.send(id, "activate")).result;
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.include(prompts[0], description);
+    assert.isBelow(prompts[0].indexOf("a-demo"), prompts[0].indexOf("z-empty"));
+    for (const hidden of [root, "WRONG RUNNER DESCRIPTION", "ORIGINAL BODY"])
+      assert.notInclude(prompts[0], hidden);
+    assert.notInclude(history[1], "package guide");
+    for (const reason of [
+      "pi_skill_not_active",
+      "pi_skill_unavailable",
+      "invalid_request",
+    ])
+      assert.include(history[1], reason);
+    assert.equal(history[1].split("ORIGINAL BODY").length, 2);
+    assert.include(history[2], "package guide");
+    const entries = (
+      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+    ).entries;
+    assert.lengthOf(
+      entries.filter((e) => e.kind === "skill_activation"),
+      1,
+    );
+    await owner.dispose();
+    const compacted = createPiConversationCoordinator({
+      root,
+      skillRoots: { cwd: root },
+      resolveModel: async () => model,
+      modelSource: () =>
+        async function* (input) {
+          if (input.systemPrompt.includes("Summarize")) {
+            const { inputDigest, coveredEntryIds, retainedEntryIds } =
+              JSON.parse(input.messages[0].text);
+            yield JSON.stringify({
+              schemaVersion: 1,
+              inputDigest,
+              coveredEntryIds,
+              retainedEntryIds,
+              goals: ["Condensed"],
+              decisions: [],
+              constraints: [],
+              unfinishedWork: [],
+              artifactRefs: [],
+              effectReceiptRefs: [],
+              unresolved: [],
+              facts: [],
+            });
+          } else {
+            prompts.push(input.systemPrompt);
+            history.push(JSON.stringify(input.messages));
+            yield "answer";
+          }
+        },
+    });
+    await compacted.list();
+    for (const turn of ["before", "between", "after"]) {
+      if (turn !== "before") await compacted.compact(id);
+      assert.equal(
+        (await (await compacted.send(id, turn)).result).status,
+        "completed",
+      );
+    }
+    assert.include(history.at(-1)!, "Condensed");
+    assert.notInclude(history.at(-1)!, "package guide");
+    await compacted.dispose();
+    await writePiSkill(root, "a-demo", "REPLACEMENT BODY");
+    const restored = create(false);
+    await restored.list();
+    const next = await (await restored.send(id, "again")).result;
+    assert.equal(next.status, "completed", JSON.stringify(next));
+    assert.include(history.at(-1)!, "pi_skill_changed");
+    for (const p of prompts.slice(1)) {
+      assert.equal(p.split("ORIGINAL BODY").length, 2);
+      assert.notInclude(p, "REPLACEMENT BODY");
+    }
+    await restored.dispose();
+  });
+
+  it("keeps distinct active packages through a permission continuation and blocks dispatch after a window reduction", async function () {
+    this.timeout(60000);
+    for (const name of ["first", "second"])
+      await writePiSkill(root, name, "SAME INSTRUCTIONS");
+    const prompts: string[] = [];
+    let window = model.policy.contextWindow;
+    let resumed = false;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      skillRoots: { cwd: root },
+      resolveModel: async () => ({
+        ...model,
+        policy: { ...model.policy, contextWindow: window },
+      }),
+      execution: () => {
+        const source = createPiTextProviderSource({
+          steps: resumed
+            ? [{ text: "Done" }]
+            : [
+                {
+                  toolCalls: ["first", "second"].map((name) => ({
+                    callId: name,
+                    name: "skill",
+                    arguments: { name },
+                  })),
+                },
+                {
+                  toolCalls: [
+                    {
+                      callId: "write-after",
+                      name: "write",
+                      arguments: { path: "probe.txt", content: "ok" },
+                    },
+                  ],
+                },
+              ],
+        });
+        return {
+          ...source,
+          source(input) {
+            prompts.push(getCurrentSystemPrompt(input.context.messages) ?? "");
+            return source.source(input);
+          },
+        };
+      },
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    assert.equal(
+      (await (await coordinator.send(id, "load both")).result).status,
+      "waiting_permission",
+    );
+    resumed = true;
+    const next = await coordinator.permission(id, "write-after", "approve");
+    assert.equal((await next?.result)?.status, "completed");
+    for (const prompt of prompts.slice(1)) {
+      assert.equal(prompt.split("SAME INSTRUCTIONS").length, 3);
+      assert.isBelow(
+        prompt.indexOf("skill://first/"),
+        prompt.indexOf("skill://second/"),
+      );
+    }
+    window = 512;
+    const count = prompts.length;
+    const attempt = await coordinator.send(id, "small window");
+    assert.equal((await attempt.result).status, "failed");
+    assert.equal(prompts.length, count);
+    assert.equal(
+      (await coordinator.readModel(id)).failure,
+      "context_budget_exceeded",
+    );
+    await coordinator.dispose();
   });
 
   it("offers the broker and the independent Synthesis catalog on the default catalog", async function () {

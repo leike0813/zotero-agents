@@ -135,6 +135,125 @@ describe("Pi Trusted Native execution", function () {
     }
   });
 
+  it("restricts Skill reads and virtual searches to the activated inventory", async function () {
+    const root = await mkdtemp(join(tmpdir(), "pi-resource-"));
+    const pkg = await mkdtemp(join(tmpdir(), "pi-package-"));
+    await mkdir(join(pkg, "assets"));
+    await writeFile(join(pkg, "assets", "a b.txt"), "first\nneedle\n");
+    await writeFile(join(pkg, "assets", "hidden.txt"), "needle");
+    await writeFile(join(pkg, "assets", "ignored.txt"), "needle");
+    await writeFile(
+      join(pkg, "assets", "image.png"),
+      new Uint8Array([137, 80, 78, 71, 0]),
+    );
+    await writeFile(join(pkg, "assets", ".gitignore"), "ignored.txt");
+    await writeFile(join(pkg, ".gitignore"), "assets/private.txt");
+    await writeFile(join(pkg, "assets", "private.txt"), "needle");
+    await symlink(root, join(pkg, "escape"), directoryLinkType);
+    const native = await createPiTrustedNativeExecution({
+      mode: "restricted",
+      workspaceRoot: root,
+      ownerRoot: join(root, ".owner"),
+      resolveSkill: async (id) => {
+        if (id !== "demo") throw new Error("pi_skill_not_active");
+        return {
+          root: pkg,
+          checksum: "package",
+          files: [
+            ".gitignore",
+            "assets/private.txt",
+            "assets/a b.txt",
+            "assets/.gitignore",
+            "assets/ignored.txt",
+            "assets/image.png",
+            "escape/x",
+          ],
+        };
+      },
+    });
+    const tool = (name: string) =>
+      native.definitions.find((t) => t.name === name)!;
+    const uri = "skill://demo/assets/";
+    const ctx = { signal: new AbortController().signal, onUpdate: () => {} };
+    const read = await tool("read").execute(
+      { path: uri + "a%20b.txt", offset: 2, limit: 1 },
+      ctx,
+    );
+    assert.include(JSON.stringify(read.value), "needle");
+    assert.equal(
+      (await tool("read").execute({ path: uri + "image.png" }, ctx)).status,
+      "failed",
+    );
+    await expectFailure(
+      () => native.prepareStoredAttachment(uri + "a b.txt"),
+      /pi_skill_path_invalid/,
+    );
+    await expectFailure(
+      () => native.snapshotUserFiles([{ path: uri + "a b.txt" }]),
+      /pi_skill_path_invalid/,
+    );
+    await expectFailure(
+      () => native.commitGeneratedOutputs([{ stagedPath: uri + "a b.txt" }]),
+      /pi_skill_path_invalid/,
+    );
+    const found = await tool("grep").execute(
+      { path: "skill://demo/", pattern: "needle" },
+      ctx,
+    );
+    assert.deepEqual(
+      (found.value as { matches: { path: string }[] }).matches.map(
+        (m) => m.path,
+      ),
+      [uri + "a%20b.txt"],
+    );
+    for (const name of ["find", "ls"]) {
+      const result = await tool(name).execute(
+        { path: uri, pattern: "*.txt" },
+        ctx,
+      );
+      assert.include(JSON.stringify(result.value), uri + "a%20b.txt");
+      assert.notInclude(JSON.stringify(result.value), "hidden");
+      assert.notInclude(JSON.stringify(result.value), "private.txt");
+    }
+    for (const path of [
+      "skill://other/assets/a",
+      "skill://demo/escape/x",
+      ...[
+        "hidden.txt",
+        "../x",
+        "%252e%252e/x",
+        "%2Fsecret",
+        "C:/a",
+        "a?b",
+        "a#b",
+      ].map((p) => uri + p),
+    ])
+      assert.equal(
+        (await tool("read").execute({ path }, ctx)).status,
+        "failed",
+        path,
+      );
+    for (const name of ["write", "edit"])
+      assert.equal(
+        (
+          await tool(name).execute(
+            {
+              path: uri + "a b.txt",
+              content: "change",
+              oldText: "first",
+              newText: "change",
+            },
+            ctx,
+          )
+        ).status,
+        "failed",
+      );
+    assert.equal(
+      await readFile(join(pkg, "assets", "a b.txt"), "utf8"),
+      "first\nneedle\n",
+    );
+  });
+
   it("searches within limits without crossing links or ignored paths", async function () {
     const root = await mkdtemp(join(tmpdir(), "pi-native-search-"));
     await writeFile(join(root, ".gitignore"), "private.txt\n");
@@ -463,6 +582,29 @@ describe("Pi Trusted Native execution", function () {
         ownerRoot: join(root, ".owner"),
         mode: "trusted",
         python,
+        resolveSkill: async (id) => {
+          if (id === "missing-python")
+            return {
+              root: python.skillRoot,
+              checksum: "py",
+              files: [],
+              needsPython: true,
+            };
+          if (id === "declared")
+            return {
+              root: python.skillRoot,
+              checksum: "py",
+              files: [],
+              python: python.executable,
+              needsPython: true,
+            };
+          if (id !== "non-python") throw new Error("pi_skill_not_active");
+          return {
+            root: join(root, "other package"),
+            checksum: "js",
+            files: ["tool.js"],
+          };
+        },
       });
       const shell = native.definitions.find((item) => item.name === shellName)!;
       const execution = await shell.execute(
@@ -484,6 +626,54 @@ describe("Pi Trusted Native execution", function () {
       assert.notProperty(launch?.environment as object, "OPENAI_API_KEY");
       assert.include((execution.value as { text: string }).text, "hello");
       assert.isFalse(closed);
+      const bound = {
+        command: "echo 'skill://literal/example'",
+        skill: "non-python",
+      };
+      const declared = { ...bound, skill: "declared" };
+      const approved = await shell.classify(declared);
+      const approvedContext = {
+        signal: new AbortController().signal,
+        onUpdate: () => {},
+        authorizedKeys: approved.authorizationKeys,
+      };
+      assert.equal(
+        (await shell.execute(declared, approvedContext)).status,
+        "completed",
+      );
+      assert.include(launch?.environment as object, {
+        ZOTERO_SKILL_PYTHON: python.executable,
+        ZOTERO_SKILL_ROOT: python.skillRoot,
+      });
+      assert.equal(
+        (await shell.execute(bound, approvedContext)).status,
+        "failed",
+      );
+      assert.equal(
+        (
+          await shell.execute(
+            { ...bound, skill: "missing-python" },
+            approvedContext,
+          )
+        ).status,
+        "failed",
+      );
+      const claims = await shell.classify(bound);
+      const ctx = {
+        signal: new AbortController().signal,
+        onUpdate: () => {},
+        authorizedKeys: claims.authorizationKeys,
+      };
+      assert.equal((await shell.execute(bound, ctx)).status, "completed");
+      assert.include(launch?.environment as object, {
+        ZOTERO_SKILL_ROOT: join(root, "other package"),
+      });
+      assert.notProperty(launch?.environment as object, "ZOTERO_SKILL_PYTHON");
+      assert.include(launch?.arguments as string[], bound.command);
+      assert.equal(
+        (await shell.execute({ ...bound, skill: "missing" }, ctx)).status,
+        "failed",
+      );
       if (shellName === "powershell") {
         const command =
           "$data = @'\n" + '"文"'.repeat(12000) + "\n'@\n$data.Length";

@@ -616,7 +616,10 @@ export async function prepareSkillRunJob(args: {
   }
   const registry = args.registry || (await scanPluginSkillRegistry());
   const skillEntry = registry.entriesById[skillId];
-  if (!skillEntry) {
+  if (
+    !skillEntry ||
+    (args.backendId === "builtin-pi" && skillEntry.sourceKind === "xpi-bundled")
+  ) {
     throw new SkillRunPreparationError(
       "configuration",
       "skill_run_skill_not_found",
@@ -635,17 +638,18 @@ export async function prepareSkillRunJob(args: {
       jobId: args.jobId,
       rootDir: args.root,
     }));
-  const materialization = await (
-    args.materialize || defaultSkillRunMaterialize
-  )({
-    request: args.request,
-    workspace,
-    registry,
-    skillEntry,
-    runnerJson,
-    executionMode,
-    catalogRootDir: args.catalogRootDir,
-  });
+  const materialization =
+    args.backendId === "builtin-pi" && !args.materialize
+      ? { primarySkillDir: skillEntry.sourceDir }
+      : await (args.materialize ?? defaultSkillRunMaterialize)({
+          request: args.request,
+          workspace,
+          registry,
+          skillEntry,
+          runnerJson,
+          executionMode,
+          catalogRootDir: args.catalogRootDir,
+        });
   const prepared = await prepareSkillRun({
     request: args.request,
     workspace,

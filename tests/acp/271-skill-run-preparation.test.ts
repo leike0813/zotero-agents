@@ -426,10 +426,11 @@ describe("skill run preparation and finalization", function () {
         entriesById: { [entry.skillId]: entry },
         diagnostics: [],
       },
-      materialize: async ({ skillEntry }) => ({
-        primarySkillDir: skillEntry.sourceDir,
-      }),
+      catalogRootDir: entry.skillMdPath,
     });
+    assert.isUndefined(result.prepared.sharedSkillCatalogPath);
+    assert.equal(result.prepared.primarySkillDir, entry.sourceDir);
+    assert.include(result.prepared.resources.files, "SKILL.md");
     assert.equal(result.prepared.executionMode, "interactive");
     assert.equal(result.prepared.workflowId, undefined);
   });

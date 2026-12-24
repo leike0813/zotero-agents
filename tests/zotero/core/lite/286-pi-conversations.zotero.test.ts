@@ -1,10 +1,14 @@
 import { assert } from "chai";
+import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { preflightRuntimeCommandsOnStartup } from "../../../../src/platform/command";
+import { detectRuntimePlatform } from "../../../../src/platform/runtimePlatform";
 import { createPiConversationCoordinator } from "../../../../src/modules/piConversation";
 import { createPiTextProviderSource } from "../../../../src/modules/piRuntime";
 import { inspectPiOwner } from "../../../../src/modules/piOwnerPersistence";
 import { createPiTrustedNativeExecution } from "../../../../src/modules/piTrustedNativeExecution";
 import {
   ensureRuntimeDirectoryStrict,
+  reserveRuntimeTemporaryDirectory,
   removeRuntimePath,
   writeRuntimeBytes,
 } from "../../../../src/modules/runtimePersistence";
@@ -34,6 +38,106 @@ const mutationModel: PiModelSelectionSnapshot = {
 };
 
 describe("Pi Conversations in real Zotero", function () {
+  it("activates tag-regulator, reads its reference and normalizes a workspace file", async function () {
+    const builtinRoot = readDiagnosticsEnv("ZOTERO_TEST_PI_SKILL_ROOT");
+    if (!builtinRoot) this.skip();
+    this.timeout(300000);
+    await preflightRuntimeCommandsOnStartup();
+    const reservation = await reserveRuntimeTemporaryDirectory({
+      category: "pi-tags",
+      rootPath: Zotero.getTempDirectory().path,
+    });
+    const root = reservation.path;
+    const windows = detectRuntimePlatform() === "win32";
+    const command = windows
+      ? "& $env:ZOTERO_SKILL_PYTHON (Join-Path $env:ZOTERO_SKILL_ROOT 'scripts/normalize_output.py') --output result.json"
+      : '"$ZOTERO_SKILL_PYTHON" "$ZOTERO_SKILL_ROOT/scripts/normalize_output.py" --output result.json';
+    const skill = "tag-regulator";
+    const coordinator = createPiConversationCoordinator({
+      root,
+      skillRoots: { builtinRoot, cwd: root },
+      resolveModel: async () => ({
+        ...mutationModel,
+        policy: { ...mutationModel.policy, contextWindow: 128000 },
+      }),
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "activate",
+                  name: "skill",
+                  arguments: { name: skill },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "reference",
+                  name: "read",
+                  arguments: {
+                    path: "skill://tag-regulator/references/tag_standard.md",
+                  },
+                },
+                {
+                  callId: "draft",
+                  name: "write",
+                  arguments: {
+                    path: "result.json",
+                    content: JSON.stringify({ add_tags: ["b", "a", "b"] }),
+                  },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "normalize",
+                  name: windows ? "powershell" : "bash",
+                  arguments: { skill, command },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "check",
+                  name: "read",
+                  arguments: { path: "result.json" },
+                },
+              ],
+            },
+            { text: "Done" },
+          ],
+        }),
+    });
+    try {
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      coordinator.setAutoApprovePermissions(id, true);
+      assert.equal(
+        (await (await coordinator.send(id, "normalize")).result).status,
+        "completed",
+      );
+      const { entries } = await inspectPiOwner(
+        { kind: "conversation", ownerId: id },
+        root,
+      );
+      const results = entries
+        .filter((e) => e.kind === "tool_result")
+        .map((e) => JSON.parse((e.payload as { text: string }).text));
+      assert.lengthOf(results, 5);
+      for (const item of results)
+        assert.equal(item.status, "completed", item.failure?.code);
+      assert.deepEqual(JSON.parse(results[4].value.text).add_tags, ["a", "b"]);
+    } finally {
+      await coordinator.dispose();
+      await reservation.cleanup();
+    }
+  });
+
   it("runs tools, reconstructs a second turn and preserves the owner lifecycle without Node", async function () {
     this.timeout(30000);
     assert.isUndefined(

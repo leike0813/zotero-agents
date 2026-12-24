@@ -1730,15 +1730,7 @@ export function createDashboardActionDispatcher(
           entries,
           format: format as any,
         });
-
-        const helper = (Components as any).classes?.[
-          "@mozilla.org/widget/clipboardhelper;1"
-        ]?.getService(Components.interfaces.nsIClipboardHelper) as {
-          copyString?: (value: string) => void;
-        };
-        if (helper?.copyString) {
-          helper.copyString(textToCopy);
-        }
+        copyText(textToCopy);
       } catch (error) {
         alertRuntimeWindow(
           localize(
@@ -1768,19 +1760,12 @@ export function createDashboardActionDispatcher(
       }
       try {
         const { buildLogCopyPayload } = await import("../runtimeLogManager");
+        const { copyText } = await import("../../utils/ztoolkit");
         const textToCopy = buildLogCopyPayload({
           entries: [entry],
           format: format as any,
         });
-
-        const helper = (Components as any).classes?.[
-          "@mozilla.org/widget/clipboardhelper;1"
-        ]?.getService(Components.interfaces.nsIClipboardHelper) as {
-          copyString?: (value: string) => void;
-        };
-        if (helper?.copyString) {
-          helper.copyString(textToCopy);
-        }
+        copyText(textToCopy);
       } catch (error) {
         alertRuntimeWindow(
           localize(
@@ -1798,18 +1783,12 @@ export function createDashboardActionDispatcher(
       try {
         const { buildRuntimeIssueDiagnosticBundle } =
           await import("../runtimeLogManager");
+        const { copyText } = await import("../../utils/ztoolkit");
         const bundle = buildRuntimeIssueDiagnosticBundle({
           filters: resolveDashboardRuntimeLogQuery(state.runtimeLogFilters),
         });
         const textToCopy = JSON.stringify(bundle, null, 2);
-        const helper = (Components as any).classes?.[
-          "@mozilla.org/widget/clipboardhelper;1"
-        ]?.getService(Components.interfaces.nsIClipboardHelper) as {
-          copyString?: (value: string) => void;
-        };
-        if (helper?.copyString) {
-          helper.copyString(textToCopy);
-        }
+        copyText(textToCopy);
       } catch (error) {
         alertRuntimeWindow(
           localize(
@@ -1827,20 +1806,14 @@ export function createDashboardActionDispatcher(
       try {
         const { buildRuntimeIssueSummary } =
           await import("../runtimeLogManager");
+        const { copyText } = await import("../../utils/ztoolkit");
         const textToCopy = buildRuntimeIssueSummary({
           filters: {
             ...resolveDashboardRuntimeLogQuery(state.runtimeLogFilters),
             levels: ["debug", "info", "warn", "error"],
           },
         });
-        const helper = (Components as any).classes?.[
-          "@mozilla.org/widget/clipboardhelper;1"
-        ]?.getService(Components.interfaces.nsIClipboardHelper) as {
-          copyString?: (value: string) => void;
-        };
-        if (helper?.copyString) {
-          helper.copyString(textToCopy);
-        }
+        copyText(textToCopy);
       } catch (error) {
         alertRuntimeWindow(
           localize(

@@ -1253,6 +1253,31 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.equal(sameTurn.result.failure?.code, "invalid_request");
   });
 
+  it("requires fresh approval when a command keeps its arguments but its bound Skill changes", async function () {
+    let key = "skill:first";
+    const item = fixture({
+      classify: () => ({
+        effects: ["bounded-read"],
+        authorizationKeys: [key],
+        resourceKeys: [],
+        cost: 1,
+      }),
+    });
+    const first = await turn([item.definition]);
+    const { pending } = await first.executeBatch([
+      {
+        callId: "bound",
+        name: item.definition.name,
+        arguments: { path: "script" },
+      },
+    ]);
+    key = "skill:replacement";
+    const next = await turn([item.definition], { turnId: "turn-next" });
+    const outcome = await next.continueCall(pending[0], "approve");
+    assert.equal(outcome.result.status, "permission_required");
+    assert.equal(item.executions(), 0);
+  });
+
   it("executes only the approved continuation after denial and renewal", async function () {
     const item = fixture({
       classify: () => ({

@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
 import { memo } from "preact/compat";
-import { useLayoutEffect } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { equalBySignature, safeText } from "./regionEquality";
 import {
@@ -97,15 +97,46 @@ function setDetailsCopyButtonState(
 function DetailsActionButton(props: {
   action: PanelActionRecord;
   onAction: PanelActionHandler;
+  copyLabels: { copy: string; copied: string; copyFailed: string };
 }) {
-  const { action, onAction } = props;
+  const { action, onAction, copyLabels } = props;
   const name = safeText(action.action || "unknown");
+  const isCopyAction =
+    name === "copy-request-id" || name === "copy-diagnostics";
   const iconClass = DETAILS_ACTION_ICONS[name];
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    },
+    [],
+  );
   if (!iconClass || safeText(action.kind)) {
     return <PanelAction action={action} onAction={onAction} />;
   }
   const busy = action.busy === true;
-  const label = safeText(action.label || action.action || "Action");
+  const baseLabel = safeText(action.label || action.action || "Action");
+  const label =
+    isCopyAction && copyState === "copied"
+      ? copyLabels.copied
+      : isCopyAction && copyState === "failed"
+        ? copyLabels.copyFailed
+        : baseLabel;
+  const scheduleReset = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setCopyState("idle");
+    }, 1400);
+  };
   return (
     <button
       type="button"
@@ -115,8 +146,38 @@ function DetailsActionButton(props: {
       }
       disabled={busy || action.enabled === false || action.disabled === true}
       aria-busy={busy ? "true" : undefined}
+      aria-label={isCopyAction ? label : undefined}
+      title={isCopyAction ? label : undefined}
+      data-assistant-copy-state={isCopyAction ? copyState : undefined}
       data-assistant-action-tone={action.tone ? safeText(action.tone) : null}
-      onClick={() => onAction(action.action, action.payload || {})}
+      onClick={(event) => {
+        if (!isCopyAction) {
+          onAction(action.action, action.payload || {});
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          const result: unknown = onAction(action.action, action.payload || {});
+          if (
+            result &&
+            typeof (result as PromiseLike<unknown>).then === "function"
+          ) {
+            setCopyState("copied");
+            scheduleReset();
+            void Promise.resolve(result).catch(() => {
+              setCopyState("failed");
+              scheduleReset();
+            });
+          } else {
+            setCopyState("copied");
+            scheduleReset();
+          }
+        } catch {
+          setCopyState("failed");
+          scheduleReset();
+        }
+      }}
     >
       {busy ? (
         <span class="assistant-panel-action-spinner" aria-hidden="true" />
@@ -384,6 +445,7 @@ export const DetailsDrawerRegion = memo(
               <DetailsActionButton
                 action={action}
                 onAction={onAction}
+                copyLabels={copyLabels}
                 key={safeText(action.action) || index}
               />
             ))}

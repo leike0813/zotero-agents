@@ -269,6 +269,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # Workflow 执行结算硬约束
 
+- 内置 Pi 的 Skill 目录只列项目注册表有效 ID 与 `SKILL.md` 顶层 YAML `description` 原文。每个 owner 独立激活，压缩、审批续接和重开后保留完整指令。包内读取经 `skill://` 校验清单和身份，Shell 显式绑定沿用执行审批与独占调度。不得用 ACP wrapper、放宽普通路径权限或给子代理继承包授权来实现。
+
 - 内置 Agent 的 Skill 运行按输出契约识别结构化错误并保留结果文件。Provider 结算与 Workflow 写回回执独立，实时与历史视图均须呈现写回中或写回失败，不能仅凭 Provider 成功显示任务完成。
 
 - [文献产物迁移](docs/components/literature-artifact-migration.md) 按父条目隔离写入和回执。替换附件验证通过前须保留旧附件记录和文件。单组失败或待修复后继续尝试独立候选，整批停止须有取消、宿主关闭、库不可写或回执不可持久化等共享条件的证据。

@@ -826,6 +826,28 @@ describe("Pi owner persistence in Node", function () {
       assert.isAbove(committed.transcript.revision, basis.revision);
       assert.equal(committed.transcript.revision, 1);
       assert.isNotNull(committed.transcript.activeLeaf);
+      await appendPiConversationFact(
+        created.ref,
+        {
+          kind: "skill_activation",
+          payload: {
+            id: "fixture",
+            source: "test",
+            checksum: "fixture",
+            callId: "load",
+            text: "pinned instructions",
+          },
+        },
+        root,
+      );
+      const raced = await adapter.commitCompaction({
+        owner: created.ref,
+        turnId: "turn-1",
+        expectedRevision: committed.transcript.revision,
+        expectedLeaf: committed.transcript.activeLeaf,
+        summary,
+      });
+      assert.equal(raced.status, "stale");
     }
   });
 

@@ -145,6 +145,10 @@ describe("Pi subagent files", function () {
       });
       assert.include(writeClaims.authorizationKeys, native.outputResourceKey);
       const parentRead = await call("read", { path: "private.txt" });
+      await expectFailure(
+        () => call("read", { path: "skill://parent/assets/guide.txt" }),
+        /pi_path_invalid/,
+      );
       assert.deepInclude(parentRead.value as object, { text: "hidden" });
       assert.equal(
         (await call("write", { path: "allowed.txt", content: "changed" }))

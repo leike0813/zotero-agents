@@ -2654,7 +2654,12 @@ export async function scanRuntimeTree(
     root: normalizeString(rootRaw),
     policy,
     io: {
-      stat: (path) => statRuntimePathInternal(path, true),
+      stat: async (path) => {
+        const skill = policy.name === "skill";
+        const stat = await statRuntimePathInternal(path, true, !skill);
+        if (skill && stat.isSymlink) throw new Error("pi_path_link_unverified");
+        return stat;
+      },
       list: (path) => listRuntimeChildrenInternal(path, true),
     },
   });

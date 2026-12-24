@@ -17,6 +17,16 @@ User skills override official skills when the same skill id exists in both roots
 
 The registry is shared infrastructure. It discovers plugin-side skills and records diagnostics. It does not itself execute skills, patch `SKILL.md`, or create run workspaces.
 
+## Built-in Pi
+
+Conversation takes the effective registry at the start of a user turn. A Skill Run takes it at admission. Both exclude the reserved XPI Host Bridge bundle. A candidate contributes its registered ID and the complete top-level YAML string `description` from `SKILL.md`. The prompt escapes this value as a JSON string, preserving folded and literal line breaks. An empty, missing or non-string value leaves only the ID. Runner metadata supplies no fallback. An unreadable tree, unsafe link or invalid frontmatter affects its own candidate.
+
+Pi consumes the selected directory and inventory directly through `prepareSkillRunJob`. ACP retains its shared catalog and task wrappers. Both use the v1 inputs, prepared schema and finalization contract. In Pi the prepared main package alone owns result submission and Workflow writeback.
+
+`skill({name})` commits the instruction text and package identity in the owner's transcript. The prepared main package already has its own durable snapshot. Preparation projects these instructions once per request, with the main contract first. Compaction covers history while retaining the activation facts. A changed or missing package leaves the original instructions in context and blocks access to that package's files and runtime.
+
+The native file tools resolve `skill://<id>/<relative-path>` against the activated inventory. A Shell command can bind one package through its `skill` argument. The process receives the verified root and any prepared interpreter after normal execution approval. See [Pi runtime acceptance](../dev/pi-runtime-acceptance.md) for recovery and platform checks.
+
 ## ACP-Compatible Runner Behavior
 
 For ACP SkillRunner-compatible backends, the plugin consumes the same `skillrunner.job.v1` request and executes it through an isolated ACP task session and workspace. ACP chat continues to use `acp.prompt.v1`; chat launch behavior and backend profile command/args are not changed by workflow runs.
