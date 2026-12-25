@@ -49,6 +49,7 @@ import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContra
 import { getPref, setPref } from "../../src/utils/prefs";
 import { savePiModelFixture } from "../helpers/piModelConfigurationFixture";
 import { appendPiOwnerFact } from "../../src/modules/piOwnerPersistence";
+import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 
 const SOURCE_IDS: AssistantWorkspaceSourceId[] = [
   "pi-conversations",
@@ -487,6 +488,132 @@ describe("Pi Conversation workspace publication", function () {
       .page!.items.map((item) => item.text)
       .filter((text): text is string => typeof text === "string");
     assert.includeMembers(texts, ["First question", "Streamed answer"]);
+
+    await coordinator.dispose();
+  });
+
+  it("hides empty tool-call assistant messages, orders thoughts before answers, and rebuilds legacy indexes", async function () {
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      definitions: async () => [
+        {
+          capabilityId: "fixture.probe",
+          name: "probe",
+          description: "Probe fixture",
+          schema: { type: "object", additionalProperties: false },
+          minimumEffects: ["bounded-read"],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: ["bounded-read"],
+            authorizationKeys: [],
+            resourceKeys: [],
+            cost: 1,
+          }),
+          execute: async () => ({
+            status: "completed" as const,
+            effectCertainty: "not_applicable" as const,
+            value: { ok: true },
+          }),
+        },
+      ],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              thinking: "Need to inspect state first.",
+              toolCalls: [{ callId: "call-1", name: "probe", arguments: {} }],
+            },
+            {
+              thinking: "Ready to answer.",
+              text: "Final answer.",
+            },
+          ],
+        }),
+    });
+    const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    const owner = createPiConversationWorkspaceOwner(id);
+
+    const emittedAssistantUpserts: { itemId: string; text: string }[] = [];
+    coordinator.subscribe((change) => {
+      for (const { mutation } of change.transcriptEvents || []) {
+        if (
+          mutation.op === "upsert_item" &&
+          mutation.item.itemKind === "message" &&
+          mutation.item.role === "assistant"
+        ) {
+          emittedAssistantUpserts.push({
+            itemId: mutation.item.itemId,
+            text: mutation.item.text,
+          });
+        }
+      }
+    });
+
+    const sent = await coordinator.send(id, "Inspect please");
+    assert.equal((await sent.result).status, "completed");
+
+    const page = (
+      await adapter.readTranscriptPage({
+        owner,
+        request: { cursor: null, limit: 50 },
+      })
+    ).page!;
+    assert.deepEqual(
+      page.items.map((item) =>
+        item.itemKind === "message"
+          ? `${item.itemKind}:${item.role}:${item.text}`
+          : `${item.itemKind}:${item.itemKind === "thought" ? item.text : item.toolName}`,
+      ),
+      [
+        "message:user:Inspect please",
+        "thought:Need to inspect state first.",
+        "tool-call:probe",
+        "thought:Ready to answer.",
+        "message:assistant:Final answer.",
+      ],
+    );
+    assert.isAbove(emittedAssistantUpserts.length, 0);
+    assert.isTrue(
+      emittedAssistantUpserts.every((entry) => entry.text.trim().length > 0),
+      "must never emit empty assistant messages live",
+    );
+    assert.equal(
+      new Set(emittedAssistantUpserts.map((entry) => entry.itemId)).size,
+      1,
+      "only the single non-empty final assistant message identity is emitted live",
+    );
+
+    // Simulate a pre-upgrade index.jsonl that lacks the version marker and had
+    // marked the empty tool-call assistant message visible=1.
+    const indexPath = piOwnerPaths(
+      { kind: "conversation", ownerId: id },
+      root,
+    ).index;
+    const currentLines = (await fs.readFile(indexPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const legacyLines = currentLines.map((row) => {
+      const next = { ...row };
+      delete next.v;
+      if (next.kind === "message") next.visible = 1;
+      return JSON.stringify(next);
+    });
+    await fs.writeFile(indexPath, legacyLines.join("\n") + "\n", "utf8");
+
+    const rebuilt = (
+      await adapter.readTranscriptPage({
+        owner,
+        request: { cursor: null, limit: 50 },
+      })
+    ).page!;
+    assert.deepEqual(
+      rebuilt.items.map((item) => item.itemKind),
+      ["message", "thought", "tool-call", "thought", "message"],
+    );
 
     await coordinator.dispose();
   });

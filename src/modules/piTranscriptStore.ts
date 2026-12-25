@@ -38,6 +38,7 @@ type Header = {
   createdAt: string;
 };
 type IndexRow = {
+  v?: number;
   seq: number;
   offset: number;
   length: number;
@@ -57,16 +58,41 @@ export type PiInspection = {
 
 export const MAX_ENTRY_BYTES = 1024 * 1024;
 const MAX_PAGE_BYTES = 4 * 1024 * 1024;
+const PI_INDEX_VERSION = 2;
 const VISIBLE_MESSAGE_ROLES = new Set(["user", "assistant", "thought"]);
 const queues = new Map<string, Promise<unknown>>();
 const utf8 = new TextEncoder();
 
+function hasVisibleMessageContent(
+  payload: Record<string, unknown> | null,
+): boolean {
+  if (!payload) return false;
+  if (typeof payload.text === "string" && payload.text.trim().length > 0) {
+    return true;
+  }
+  if (
+    payload.role === "user" &&
+    Array.isArray(payload.resources) &&
+    payload.resources.length > 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function piTranscriptEntryVisible(entry: PiTranscriptEntry): boolean {
   if (entry.kind === "message") {
-    const role = (entry.payload as { role?: unknown } | null)?.role;
-    return typeof role === "string" && VISIBLE_MESSAGE_ROLES.has(role);
+    const payload = (entry.payload ?? null) as Record<string, unknown> | null;
+    const role = payload?.role;
+    if (typeof role !== "string" || !VISIBLE_MESSAGE_ROLES.has(role)) {
+      return false;
+    }
+    return hasVisibleMessageContent(payload);
   }
-  if (entry.kind === "thought") return true;
+  if (entry.kind === "thought") {
+    const text = (entry.payload as { text?: unknown } | null)?.text;
+    return typeof text === "string" && text.trim().length > 0;
+  }
   if (entry.kind === "tool_result" || entry.kind === "compaction") return true;
   if (entry.kind === "turn_terminal")
     return (entry.payload as { status?: unknown } | null)?.status === "failed";
@@ -75,7 +101,8 @@ export function piTranscriptEntryVisible(entry: PiTranscriptEntry): boolean {
 
 export function piSilentTranscriptEntryVisible(entry: PiTranscriptEntry) {
   if (entry.kind === "turn_terminal") return piTranscriptEntryVisible(entry);
-  if (entry.kind !== "message") return false;
+  if (entry.kind !== "message" || !piTranscriptEntryVisible(entry))
+    return false;
   const payload = entry.payload as { role?: string; toolCalls?: unknown[] };
   return (
     payload.role === "user" ||
@@ -85,11 +112,15 @@ export function piSilentTranscriptEntryVisible(entry: PiTranscriptEntry) {
 
 function indexVisibility(
   entry: PiTranscriptEntry,
-): Pick<IndexRow, "visible" | "silent"> {
+): Pick<IndexRow, "v" | "visible" | "silent"> {
   const visible = piTranscriptEntryVisible(entry) ? 1 : 0;
   return visible && entry.kind === "message"
-    ? { visible, silent: piSilentTranscriptEntryVisible(entry) }
-    : { visible };
+    ? {
+        v: PI_INDEX_VERSION,
+        visible,
+        silent: piSilentTranscriptEntryVisible(entry),
+      }
+    : { v: PI_INDEX_VERSION, visible };
 }
 
 export function piOwnerPaths(ref: PiOwnerRef, root?: string) {
@@ -410,6 +441,7 @@ async function loadPiIndex(
         emptyInspection.entries.length !== 0)) ||
     rows.some(
       (row: IndexRow, index: number) =>
+        row.v !== PI_INDEX_VERSION ||
         row.seq !== index + 1 ||
         row.length <= 0 ||
         row.length > MAX_ENTRY_BYTES ||
