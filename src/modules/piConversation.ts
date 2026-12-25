@@ -35,6 +35,7 @@ import {
 } from "./piProviderExecution";
 import {
   PiRuntime,
+  PiModelStreamFailure,
   type PiRuntimeModelSource,
   type PiTurnResult,
   type PiRuntimeMessage,
@@ -1305,6 +1306,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       }
       if (prepared.failure.code !== "record_failed" || attempt === 2) {
         state(conversationId).failure = prepared.failure.code;
+        if (prepared.failure.code === "model_capability_incompatible")
+          throw new PiModelStreamFailure(prepared.failure.code);
         throw new Error(prepared.failure.code);
       }
     }

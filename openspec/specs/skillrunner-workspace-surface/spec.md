@@ -64,6 +64,12 @@ prompts including file import, permission grant/deny, cancel and archive
 lifecycle, optimistic task selection, the panel history limit with its
 truncation notice, and assistant revision/replacement audit trails.
 
+#### Scenario: A waiting backend becomes unavailable
+
+- **WHEN** a backend becomes unavailable with a pending user or authentication interaction
+- **THEN** the sidebar and workspace SHALL suspend its waiting reminder without discarding the run
+- **AND** recovery SHALL check the pending request once and restore attention only for an actionable wait
+
 #### Scenario: A waiting auth run keeps its auth affordances
 
 - **GIVEN** a SkillRunner run waiting on authentication

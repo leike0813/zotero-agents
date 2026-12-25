@@ -28,6 +28,7 @@ import {
 } from "../../src/modules/assistant/publication/assistantWorkspacePublication";
 import {
   createAssistantWorkspaceTranscriptPage,
+  normalizeAssistantWorkspaceTranscriptItem,
   transcriptPageMetadata,
 } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication";
 import { MessageCountsRegion } from "../../src/sidebar/components/MessageCountsRegion";
@@ -5620,7 +5621,10 @@ describe("Pi Conversation managed chrome identity", function () {
       transcriptRevision: revision,
       mutations: [
         { op: "append_text", itemId: "assistant-1", text },
-        { op: "upsert_item", item: navigationReceipt },
+        {
+          op: "upsert_item",
+          item: normalizeAssistantWorkspaceTranscriptItem(navigationReceipt),
+        },
       ],
     };
   }

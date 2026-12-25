@@ -898,6 +898,27 @@ describe("PiRuntime structured agent turn", function () {
     );
     session.dispose();
   });
+
+  it("preserves a typed capability rejection before provider dispatch", async function () {
+    const { model, source } = createPiTextProviderSource({ steps: [] });
+    const session = new PiRuntime().openSession({
+      sessionId: "capability",
+      model,
+      source,
+    });
+    const result = await session.runTurn({
+      turnId: "t",
+      messages: [{ role: "user", text: "hi" }],
+      prepareInvocation() {
+        throw new PiModelStreamFailure("model_capability_incompatible");
+      },
+    }).result;
+    assert.equal(
+      result.status === "failed" && result.failure.code,
+      "model_capability_incompatible",
+    );
+    session.dispose();
+  });
 });
 describe("PiRuntime halt and cancellation boundaries", function () {
   it("halts as state_unknown without another model request when an effect is unverifiable", async function () {

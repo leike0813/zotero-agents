@@ -1682,16 +1682,22 @@ describe("Pi Skill Run integration", function () {
     );
     const latest = (await restored.readModel(result.requestId))
       .interactionBatch!;
-    const published: string[] = [];
-    const completed: string[] = [];
+    const published = new Map<string, string | undefined>();
     restored.subscribe((change) => {
       for (const { mutation } of change.transcriptEvents || []) {
-        if (mutation.op === "upsert_item") published.push(mutation.item.itemId);
+        if (mutation.op === "delete_item") published.delete(mutation.itemId);
+        if (mutation.op === "upsert_item")
+          published.set(
+            mutation.item.itemId,
+            mutation.item.itemKind === "message"
+              ? mutation.item.status
+              : undefined,
+          );
         if (
           mutation.op === "patch_item" &&
           mutation.patch.status === "complete"
         )
-          completed.push(mutation.itemId);
+          published.set(mutation.itemId, "complete");
       }
     });
     await restored.submitInteraction(result.requestId, {
@@ -1718,15 +1724,13 @@ describe("Pi Skill Run integration", function () {
     assert.lengthOf(askResult, 1);
     const page = await restored.readPage(result.requestId);
     assert.isTrue(page.items.some((item) => item.itemKind === "thought"));
-    assert.include(
-      completed,
-      page.items.find(
-        (item) =>
-          item.itemKind === "message" && item.text === "Submitting the answer",
-      )?.itemId,
+    const answerMessage = page.items.find(
+      (item) =>
+        item.itemKind === "message" && item.text === "Submitting the answer",
     );
+    assert.equal(published.get(answerMessage!.itemId), "complete");
     assert.deepEqual(
-      published,
+      [...published.keys()],
       page.items
         .slice(
           page.items.findIndex((item) => item.itemId === askResult[0].entryId),
@@ -2088,14 +2092,7 @@ describe("Pi Skill Run integration", function () {
       baseRevision: batch.revision,
       mutationId: "decline-batch",
     });
-    for (
-      let attempt = 0;
-      attempt < 50 &&
-      (await coordinator.readProviderResult(result.requestId)).status ===
-        "deferred";
-      attempt++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    await coordinator.waitForSequenceOutcome(result.requestId);
     assert.equal(
       (await coordinator.readProviderResult(result.requestId)).status,
       "succeeded",
@@ -2178,14 +2175,7 @@ describe("Pi Skill Run integration", function () {
       baseRevision: batch.revision,
       mutationId: "limit-decline",
     });
-    for (
-      let attempt = 0;
-      attempt < 50 &&
-      (await restored.readProviderResult(result.requestId)).status ===
-        "deferred";
-      attempt++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    await restored.waitForSequenceOutcome(result.requestId);
     assert.equal(invocations, 1);
     assert.equal(
       (await restored.readProviderResult(result.requestId)).error,
@@ -2297,14 +2287,7 @@ describe("Pi Skill Run integration", function () {
       baseRevision: batch.revision,
       mutationId: "budget-decline",
     });
-    for (
-      let attempt = 0;
-      attempt < 100 &&
-      (await restored.readProviderResult(admitted.requestId)).status ===
-        "deferred";
-      attempt++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    await restored.waitForSequenceOutcome(admitted.requestId);
     assert.equal(effects, 2);
     assert.equal(
       (await restored.readProviderResult(admitted.requestId)).error,
@@ -2768,11 +2751,7 @@ describe("Pi Skill Run integration", function () {
       baseRevision: waiting.interactionBatch!.revision,
       mutationId: "decline-history",
     });
-    for (let attempt = 0; attempt < 600; attempt++) {
-      const current = await coordinator.readProviderResult(result.requestId);
-      if (current.status !== "deferred") break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    await coordinator.waitForSequenceOutcome(result.requestId);
     assert.equal(
       (await coordinator.readProviderResult(result.requestId)).status,
       "succeeded",

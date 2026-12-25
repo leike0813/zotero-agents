@@ -38,6 +38,8 @@ import {
 } from "./skillRunnerSessionSyncManager";
 import {
   listSkillRunnerBackendHealthStates,
+  isSkillRunnerBackendOnlineForWaiting,
+  isSkillRunnerBackendEnabled,
   markSkillRunnerBackendHealthSuccess,
   registerSkillRunnerBackendForHealthTracking,
   subscribeSkillRunnerBackendHealth,
@@ -520,7 +522,7 @@ export class SkillRunnerTaskReconciler {
 
   private readonly detachedRecoveryBackoffUntil = new Map<string, number>();
 
-  private readonly backendWasFlagged = new Set<string>();
+  private readonly onlineBackends = new Set<string>();
 
   private running = false;
 
@@ -633,8 +635,44 @@ export class SkillRunnerTaskReconciler {
         };
       }
     }
-    if (!this.resolveBackendForRun(record)) {
+    const backend = this.resolveBackendForRun(record);
+    if (!backend) {
       return { action: "waiting", reason: "missing-backend-config" };
+    }
+    if (source === "backend-healthy" && isWaiting(status)) {
+      const backendId = record.backendId;
+      const stillWaiting = () => {
+        const current = getSkillRunnerRunRecordByRequest({
+          backendId,
+          requestId,
+        });
+        return (
+          this.running &&
+          isSkillRunnerBackendOnlineForWaiting(backendId) &&
+          current?.updatedAt === record.updatedAt &&
+          current?.status === status &&
+          !isSkillRunnerForegroundWorkflowUnitActive(record.submissionUnitId)
+        );
+      };
+      try {
+        const client = new SkillRunnerClient({
+          backendId,
+          baseUrl: backend.baseUrl,
+        });
+        const remote = await client.getRunState({ requestId });
+        if (!stillWaiting()) return { action: "skip", reason: "run-changed" };
+        if (mapSkillRunnerBackendStatusToJobState(remote.status) !== status) {
+          return { action: "handoff", reason: "waiting-state-changed" };
+        }
+      } catch (error) {
+        if (stillWaiting() && isSkillRunnerRunTerminalClientError(error)) {
+          return {
+            action: "fail",
+            reason: "request-unavailable-" + extractHttpStatusFromError(error),
+          };
+        }
+        return { action: "skip", reason: "waiting-check-unavailable" };
+      }
     }
     if (
       !normalizeString(record.workflowId) ||
@@ -816,6 +854,7 @@ export class SkillRunnerTaskReconciler {
         continue;
       }
       scanned += 1;
+      if (!isSkillRunnerBackendEnabled(record.backendId)) continue;
       registerSkillRunnerBackendForHealthTracking(record.backendId);
       const decision = await this.resolveRecoveryDecision(record, args.source);
       if (decision.action === "skip") {
@@ -896,32 +935,17 @@ export class SkillRunnerTaskReconciler {
     });
   }
 
-  private handleBackendHealthChange = (
-    backendIdRaw: string,
-    state: {
-      reachable: boolean;
-      status?: string;
-    },
-  ) => {
+  private handleBackendHealthChange = (backendIdRaw: string) => {
     const backendId = normalizeString(backendIdRaw);
     if (!backendId) {
       return;
     }
-    if (!state.reachable || state.status === "disabled") {
-      if (state.status === "disabled") {
-        this.backendWasFlagged.delete(backendId);
-      } else {
-        this.backendWasFlagged.add(backendId);
-      }
+    if (!isSkillRunnerBackendOnlineForWaiting(backendId)) {
+      this.onlineBackends.delete(backendId);
       return;
     }
-    if (!this.backendWasFlagged.has(backendId)) {
-      return;
-    }
-    this.backendWasFlagged.delete(backendId);
-    if (!this.running) {
-      return;
-    }
+    if (!this.running || this.onlineBackends.has(backendId)) return;
+    this.onlineBackends.add(backendId);
     this.spawnBackendRecoverySweep({
       backendId,
       generation: this.runGeneration,
@@ -953,11 +977,9 @@ export class SkillRunnerTaskReconciler {
         }
       },
     );
-    this.backendWasFlagged.clear();
+    this.onlineBackends.clear();
     for (const state of listSkillRunnerBackendHealthStates()) {
-      if (!state.reachable && state.status !== "disabled") {
-        this.backendWasFlagged.add(state.backendId);
-      }
+      this.handleBackendHealthChange(state.backendId);
     }
     this.unsubscribeBackendHealth = subscribeSkillRunnerBackendHealth(
       this.handleBackendHealthChange,
@@ -980,7 +1002,7 @@ export class SkillRunnerTaskReconciler {
     this.recoveryInFlightKeys.clear();
     this.backendRecoverySweepInFlightKeys.clear();
     this.detachedRecoveryBackoffUntil.clear();
-    this.backendWasFlagged.clear();
+    this.onlineBackends.clear();
     setSkillRunnerBackendReconcileFailureToastEmitterForTests();
     setSkillRunnerTaskLifecycleToastEmitterForTests();
   }
@@ -995,7 +1017,9 @@ export class SkillRunnerTaskReconciler {
       recoveryInFlightCount: this.recoveryInFlightKeys.size,
       backendRecoverySweepInFlightCount:
         this.backendRecoverySweepInFlightKeys.size,
-      flaggedBackendCount: this.backendWasFlagged.size,
+      flaggedBackendCount: listSkillRunnerBackendHealthStates().filter(
+        ({ backendId }) => !this.onlineBackends.has(backendId),
+      ).length,
     };
   }
 

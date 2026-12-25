@@ -110,7 +110,7 @@ LLM Provider 账号与 Zotero 文献金例是不同输入；文献金例本身�
 ZOTERO_E2E_GOLD_DATA_DIR=<read-only-data-source> \
 ZOTERO_E2E_GOLD_PROFILE_DIR=<read-only-profile-source> \
 ZOTERO_SKILLS_RUNTIME_ROOT=<isolated-runtime-copy> \
-ZOTERO_PI_LIVE_SMOKE=chatgpt ZOTERO_PI_LIVE_MODEL=gpt-5.6-luna \
+ZOTERO_PI_LIVE_SMOKE=chatgpt ZOTERO_PI_LIVE_MODEL=gpt-6-luna \
 ZOTERO_PI_LIVE_OBSERVATION_PATH=<isolated-observation-output.json> \
 ZOTERO_TEST_GREP='Pi live ChatGPT smoke' \
 npm run test:zotero:e2e
@@ -118,7 +118,7 @@ npm run test:zotero:e2e
 
 `ZOTERO_PI_LIVE_MODEL` 必须明确指定来源 profile 已保存的 ChatGPT 模型卡；smoke 通过卡片所属连接解析注册，官方发现须包含同一模型，不自动选择目录首项。来源 profile、data 和 runtime 均须在宿主退出后只读复制；runtime 中的注册状态也属于账号输入，不能只复制 prefs。来源不得放在本次 runner 会清空的 `.scaffold/test` 内，必要时使用已有 compatibility workspace materialization 在独立目录执行同一 runner。
 
-该组依次验证生产 Conversation 流式持久化、真实 namespace 函数调用及完整上下文结果续调用、经 sealed network 的原生搜索与服务提供的引用。函数只处理固定合成值，搜索只使用公开查询。发现没有声明工具能力时，测试副本经生产 overlay refresh 为同一官方 SIWC 目标补上 [官方已支持的 namespaced function 协议](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，创建临时验收卡；上下文继续采用账户发现事实，输出上限不补造。这是明确的测试声明，不是模型发现字段；原生搜索仍须由真实服务完成才通过。配置默认用途和搜索来源仅在副本内临时调整，结束后恢复；副本目录包含临时目录声明，不回写来源。
+该组验证生产 Conversation 流式持久化、[命名空间函数](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)及完整上下文续调用、合成 Auto Skill 的结果提交和写回，以及原生搜索与引用。这些在线用例独立记录测试结果。先用生产目录解析已有模型卡，再在隔离副本内调整同一张卡，不追加工具声明。对 `gpt-6-luna` 选择 `medium` 并检查实际请求档位。dev 实测设置 `ZOTERO_TEST_CONTENT_CHANNEL=dev` 和对应的 `ZOTERO_TEST_CONTENT_VERSION`。仅验收对话和任务时将 grep 限定为 `reuses the selected ChatGPT authorization|completes a real namespaced function|seals a synthetic Auto Skill Run`。所有配置调整仅在副本内执行。
 
 脱敏观察写入 `ZOTERO_PI_LIVE_OBSERVATION_PATH`，包括实际 HTTP 状态、completed、用量完整性、namespace/续请求契约和引用是否存在；不保留响应正文、凭据、账号标识或引用内容。自定义 debug 事件不属于 system-E2E manifest 的存储合同，因此独立观察文件必须随 receipt 一起保留。
 

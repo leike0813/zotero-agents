@@ -7,7 +7,7 @@ import {
 } from "./piCredentialStore";
 import { resolvePiChatGPTAccess } from "./piChatGPTAuth";
 import { PiModelStreamFailure } from "./piRuntime";
-import { classifyPiEndpoint } from "./piProviderConfiguration";
+import { classifyPiEndpoint } from "../utils/endpoint";
 import {
   PI_API_AUTH_VARIANTS,
   type PiCatalog,
@@ -27,7 +27,10 @@ import {
   replaceRuntimeTextFileAtomically,
 } from "./runtimePersistence";
 import { piModelCatalogSeed } from "../config/piModelCatalogSeed";
-import { clonePiModelFacts } from "../shared/piModelMetadata";
+import {
+  clonePiModelFacts,
+  PI_MODEL_REASONING_LEVELS,
+} from "../shared/piModelMetadata";
 import { PI_RUNTIME_VERSION } from "../config/piRuntimeBuild";
 import {
   normalizePiOfficialCatalog,
@@ -43,15 +46,7 @@ import {
 const CACHE_VERSION = 2;
 const OVERLAY_LIMIT = 2 * 1024 * 1024;
 const CACHE_LIMIT = 24 * 1024 * 1024;
-const REASONING = new Set([
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-]);
+const REASONING = new Set<string>(PI_MODEL_REASONING_LEVELS);
 const ALLOWED_MODEL_KEYS = new Set([
   "id",
   "name",
@@ -109,6 +104,7 @@ type Flight = {
 };
 type Owner = {
   root?: string;
+  chatGPTModels?: PiCatalogModel[];
   cache: Cache;
   loaded: Promise<void>;
   source: "seed" | "current" | "previous";
@@ -227,6 +223,16 @@ function invalidate(owner: Owner, scope: string) {
     owner.generation.set(scope, scopeGeneration(owner, scope) + 1);
   }
 }
+function chatGPTReasoning(levels: unknown) {
+  if (!Array.isArray(levels) || !levels.length) return undefined;
+  const efforts = new Set(
+    levels.map((item) => (typeof item === "string" ? item : item?.effort)),
+  );
+  return PI_MODEL_REASONING_LEVELS.filter(
+    (level) => level === "off" || efforts.has(level),
+  );
+}
+
 function currentChatGPTModels(
   owner: Owner,
   overlay: readonly PiCatalogModel[],
@@ -235,12 +241,43 @@ function currentChatGPTModels(
   const overlayModels = overlay.filter((model) =>
     model.authVariants?.includes("chatgpt"),
   );
+  const references = new Map<string, PiCatalogModel>();
+  if (Object.keys(owner.cache.accounts).length) {
+    for (const snapshot of new Set([undefined, owner.cache.current])) {
+      for (const entry of publicModels(snapshot)) {
+        if (
+          entry.provider === CHATGPT_PROVIDER &&
+          entry.api === CHATGPT_API &&
+          entry.baseUrl === CHATGPT_BASE_URL &&
+          entry.availability === "available" &&
+          entry.knowledge?.reasoning === "known"
+        ) {
+          references.set(entry.id, entry);
+        }
+      }
+    }
+  }
   for (const [id, discovery] of Object.entries(owner.cache.accounts)) {
     if (
       getPiCredentialIdentityRevision(id, "model-provider") ===
       discovery.identityRevision
     ) {
-      for (const model of discovery.models) {
+      for (const discovered of discovery.models) {
+        let model = discovered;
+        if (model.knowledge?.reasoning === "unknown") {
+          // Only the effort mapping is portable across authentication methods.
+          const reference = references.get(discovered.id);
+          if (reference) {
+            model = {
+              ...model,
+              reasoning: reference.reasoning,
+              ...(reference.thinkingLevelMap
+                ? { thinkingLevelMap: reference.thinkingLevelMap }
+                : {}),
+              knowledge: { ...model.knowledge, reasoning: "known" },
+            };
+          }
+        }
         const declared = overlayModels.find(
           (entry) =>
             entry.provider === model.provider &&
@@ -258,6 +295,17 @@ function currentChatGPTModels(
         )[0];
         result.push({
           ...merged,
+          supportsTools: model.supportsTools && merged.supportsTools,
+          reasoning:
+            discovered.knowledge?.reasoning === "known"
+              ? discovered.reasoning
+              : merged.reasoning,
+          knowledge: {
+            ...merged.knowledge!,
+            tools: model.supportsTools
+              ? merged.knowledge!.tools
+              : "unsupported",
+          },
           name: model.name,
           provider: model.provider,
           id: model.id,
@@ -272,17 +320,24 @@ function currentChatGPTModels(
   }
   return result;
 }
+// Synchronous pickers must not load or clone the entire public catalog.
+export function loadedPiChatGPTModels() {
+  const owner = owners.get(cachePath());
+  return owner && !owner.closed ? owner.chatGPTModels : undefined;
+}
+
 function effective(owner: Owner): PiCatalog {
   const base = publicModels(owner.cache.current);
   const overlay = owner.cache.overlay
     ? normalizePiModelOverlay(owner.cache.overlay, base)
     : [];
+  owner.chatGPTModels = currentChatGPTModels(owner, overlay);
   const models = [
     ...mergePiModelOverlay(
       base,
       overlay.filter((model) => !model.authVariants?.includes("chatgpt")),
     ),
-    ...currentChatGPTModels(owner, overlay),
+    ...owner.chatGPTModels,
   ].map((model) =>
     !model.credentialRef && owner.cache.retired.includes(modelKey(model))
       ? { ...model, availability: "retired" as const }
@@ -1230,6 +1285,40 @@ function isLegacyCodexModel(value: unknown): boolean {
   );
 }
 
+function accountModel(
+  credentialRef: string,
+  id: string,
+  name: string,
+  contextWindow: number,
+  efforts: unknown,
+  toolsDisabled: boolean,
+): PiCatalogModel {
+  const levels = chatGPTReasoning(efforts);
+  return {
+    provider: CHATGPT_PROVIDER,
+    id,
+    name: name || id,
+    api: CHATGPT_API,
+    baseUrl: CHATGPT_BASE_URL,
+    contextWindow,
+    maxTokens: 0,
+    input: ["text"],
+    reasoning: levels ?? ["off"],
+    // SIWC supports namespaced functions unless the account explicitly opts out.
+    supportsTools: !toolsDisabled,
+    source: "discovered",
+    credentialRef,
+    authVariants: ["chatgpt"],
+    knowledge: {
+      context: contextWindow ? "known" : "unknown",
+      output: "unknown",
+      input: "known",
+      tools: toolsDisabled ? "unsupported" : "known",
+      reasoning: levels ? "known" : "unknown",
+    },
+  };
+}
+
 function validateAccountModels(
   values: PiCatalogModel[],
   credentialId: string,
@@ -1252,28 +1341,14 @@ function validateAccountModels(
       ? positiveInt(model.contextWindow, "contextWindow")
       : 0;
     if (model.maxTokens !== 0) throw new Error("Invalid ChatGPT output limit");
-    return {
-      provider: CHATGPT_PROVIDER,
-      id: string(model.id),
-      name: name || string(model.id),
-      api: CHATGPT_API,
-      baseUrl: CHATGPT_BASE_URL,
+    return accountModel(
+      credentialId,
+      string(model.id),
+      name,
       contextWindow,
-      maxTokens: 0,
-      input: ["text"],
-      reasoning: ["off"],
-      supportsTools: false,
-      source: "discovered",
-      credentialRef: credentialId,
-      authVariants: ["chatgpt"],
-      knowledge: {
-        context: contextWindow ? "known" : "unknown",
-        output: "unknown",
-        input: "known",
-        tools: "unknown",
-        reasoning: "unknown",
-      },
-    };
+      model.knowledge?.reasoning === "known" ? model.reasoning : undefined,
+      model.knowledge?.tools === "unsupported",
+    );
   });
 }
 
@@ -1453,24 +1528,18 @@ async function performPiChatGPTModelRefresh(
           : id;
       if (name.length > 256)
         throw new PiModelStreamFailure("provider_http_error");
-      discovered.push({
-        provider: CHATGPT_PROVIDER,
-        id,
-        name,
-        api: CHATGPT_API,
-        baseUrl: CHATGPT_BASE_URL,
-        contextWindow:
+      discovered.push(
+        accountModel(
+          args.credentialId,
+          id,
+          name,
           item.context_window === undefined
             ? 0
             : positiveInt(item.context_window, "contextWindow"),
-        maxTokens: 0,
-        input: ["text"],
-        reasoning: ["off"],
-        supportsTools: false,
-        source: "discovered",
-        credentialRef: args.credentialId,
-        authVariants: ["chatgpt"],
-      });
+          item.supported_reasoning_levels,
+          item.supports_tools === false,
+        ),
+      );
     }
     if (
       args.signal.aborted ||
@@ -1505,12 +1574,11 @@ async function performPiChatGPTModelRefresh(
               ? "aborted"
               : "credential_missing",
         );
-      const models = validateAccountModels(discovered, args.credentialId);
       const next = cloneCache(owner);
       const checkedAt = new Date().toISOString();
       next.accounts[args.credentialId] = {
         identityRevision,
-        models,
+        models: discovered,
         checkedAt,
         revision: String(next.epoch + 1),
       };

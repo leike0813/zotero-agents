@@ -1,4 +1,14 @@
 import { assert } from "chai";
+import {
+  createPiCapacityAutoDriver,
+  createPiCapacityFixture,
+} from "../../../helpers/piCapacityWorkflowDriver";
+import { getPiSkillRunCoordinator } from "../../../../src/modules/piSkillRun";
+import {
+  getContentPackageStatus,
+  installContentPackageFromFeed,
+} from "../../../../src/modules/workflow/catalog/contentPackageSubscription";
+import { setDebugModeOverrideForTests } from "../../../../src/modules/debugMode";
 import { systemE2ECase } from "../../systemE2ECases";
 import {
   deletePiCredential,
@@ -21,6 +31,7 @@ import {
 import { savePiModelFixture } from "../../../helpers/piModelConfigurationFixture";
 import {
   ensureRuntimeDirectoryStrict,
+  reserveRuntimeTemporaryDirectory,
   getRuntimePersistencePaths,
   writeRuntimeTextFile,
 } from "../../../../src/modules/runtimePersistence";
@@ -162,6 +173,28 @@ describe("Pi live ChatGPT smoke", function () {
     previousSources = getPref("piWebSourcesJson");
     const requestedModel = readDiagnosticsEnv("ZOTERO_PI_LIVE_MODEL");
     assert.isNotEmpty(requestedModel, "explicit live model required");
+    const channel = readDiagnosticsEnv("ZOTERO_TEST_CONTENT_CHANNEL");
+    if (channel === "dev") {
+      const version = readDiagnosticsEnv("ZOTERO_TEST_CONTENT_VERSION");
+      assert.isNotEmpty(version);
+      setDebugModeOverrideForTests(true);
+      try {
+        const { installed } = await getContentPackageStatus(channel);
+        if (
+          installed?.package.version !== version ||
+          installed.package.channel !== channel
+        ) {
+          const result = await installContentPackageFromFeed({ channel });
+          if (!result.ok)
+            throw new Error(
+              "content_install:" + result.code + " " + result.message,
+            );
+          assert.equal(result.installed.package.version, version);
+        }
+      } finally {
+        setDebugModeOverrideForTests(undefined);
+      }
+    }
     const state = loadPiProviderConfigurationState();
     const card = state.configurations.find(
       (entry) =>
@@ -181,7 +214,7 @@ describe("Pi live ChatGPT smoke", function () {
     assert.isOk(connection.credentialRef, "selected registration required");
     const signal = new AbortController().signal;
     await assertPiChatGPTInferenceAllowed(connection.credentialRef!, signal);
-    let catalog = await refreshPiChatGPTModelCatalog(
+    const catalog = await refreshPiChatGPTModelCatalog(
       await loadPiModelCatalog(),
       {
         credentialId: connection.credentialRef!,
@@ -196,42 +229,24 @@ describe("Pi live ChatGPT smoke", function () {
         entry.authVariants?.includes("chatgpt"),
     );
     assert.isOk(discovered, "selected model must be officially discovered");
-    // SIWC documents namespaced functions independently of /models. Keep
-    // capacity from account discovery; this explicit target declaration adds
-    // only the supported function protocol to the disposable test catalog.
-    // https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
-    if (discovered!.knowledge?.tools === "unknown") {
-      const { tmpDir } = getRuntimePersistencePaths();
-      await ensureRuntimeDirectoryStrict(tmpDir);
-      const overlayPath = joinPath(tmpDir, "pi-live-chatgpt-functions.yml");
-      await writeRuntimeTextFile(
-        overlayPath,
-        JSON.stringify({
-          providers: {
-            openai: {
-              models: [
-                {
-                  id: requestedModel,
-                  api: "openai-responses",
-                  baseUrl: "https://api.openai.com/v1",
-                  authVariants: ["chatgpt"],
-                  supportsTools: true,
-                },
-              ],
-            },
-          },
-        }),
-      );
-      catalog = await refreshPiModelCatalog({ overlayPath });
-    }
-    const acceptanceCardId = "siwc-live-acceptance-model";
+    const reasoning =
+      requestedModel === "gpt-6-luna" ? "medium" : card!.reasoning;
+    if (reasoning) assert.include(discovered!.reasoning, reasoning);
+    const acceptanceCardId = card!.id;
+    const saved = resolvePiModelSelection({
+      kind: "conversation",
+      catalog,
+      credentials: listPiCredentials(),
+      explicit: { configurationId: acceptanceCardId },
+    });
+    assert.isTrue(saved.policy.supportsTools);
     upsertPiModelConfiguration(
       {
         id: acceptanceCardId,
         connectionId: connection.id,
         modelId: requestedModel,
         enabled: true,
-        reasoning: card!.reasoning,
+        reasoning,
       },
       catalog,
     );
@@ -242,11 +257,13 @@ describe("Pi live ChatGPT smoke", function () {
       explicit: { configurationId: acceptanceCardId },
     });
     assert.equal(selection.modelId, requestedModel);
+    assert.equal(selection.reasoning, reasoning ?? "off");
     assert.isAbove(selection.policy.contextWindow, 0);
     assert.isTrue(selection.policy.supportsTools);
     setPiProviderDefaults(
       {
         conversation: { configurationId: acceptanceCardId },
+        skillRun: { configurationId: acceptanceCardId },
         auxiliary: { configurationId: acceptanceCardId },
       },
       listPiCredentials(),
@@ -285,7 +302,7 @@ describe("Pi live ChatGPT smoke", function () {
   });
 
   // prettier-ignore
-  systemE2ECase("pi-live-chatgpt-stream", "PI", "reuses the selected ChatGPT authorization for a durable streaming turn", async function () {
+  systemE2ECase("pi-live-chatgpt-stream", undefined, "reuses the selected ChatGPT authorization for a durable streaming turn", async function () {
     const coordinator = getPiConversationCoordinator();
     const owner = await coordinator.create();
     assert.equal(owner.status, "created", "selected model must be executable");
@@ -313,7 +330,7 @@ describe("Pi live ChatGPT smoke", function () {
   });
 
   // prettier-ignore
-  systemE2ECase("pi-live-chatgpt-function", "PI", "completes a real namespaced function call and its full-context result continuation", async function () {
+  systemE2ECase("pi-live-chatgpt-function", undefined, "completes a real namespaced function call and its full-context result continuation", async function () {
     const Controller = new AbortController();
     const timer = setTimeout(() => Controller.abort(), 120_000);
     const tool = {
@@ -331,6 +348,7 @@ describe("Pi live ChatGPT smoke", function () {
     const wires: Array<{
       status: number;
       modelMatches: boolean;
+      reasoningMatches: boolean;
       stream: boolean;
       store: boolean;
       namespace: boolean;
@@ -359,6 +377,8 @@ describe("Pi live ChatGPT smoke", function () {
         wires.push({
           status: response.status,
           modelMatches: payload.model === selection.modelId,
+          reasoningMatches: selection.reasoning === "off" ||
+            payload.reasoning?.effort === (selection.metadata?.thinkingLevelMap?.[selection.reasoning] ?? selection.reasoning),
           stream: payload.stream === true,
           store: payload.store === false,
           namespace:
@@ -457,6 +477,7 @@ describe("Pi live ChatGPT smoke", function () {
           (entry) =>
             entry.status === 200 &&
             entry.modelMatches &&
+            entry.reasoningMatches &&
             entry.stream &&
             entry.store &&
             entry.namespace,
@@ -485,7 +506,38 @@ describe("Pi live ChatGPT smoke", function () {
   });
 
   // prettier-ignore
-  systemE2ECase("pi-live-chatgpt-search", "PI", "returns real native search grounding and supplied citations through the sealed network boundary", async function () {
+  systemE2ECase("pi-live-chatgpt-skill", undefined, "seals a synthetic Auto Skill Run with the selected ChatGPT model", async function () {
+    const dir = await reserveRuntimeTemporaryDirectory({ category: "pi-live" });
+    const previous = String(getPref("skillDir") || "");
+    let driver: ReturnType<typeof createPiCapacityAutoDriver> | undefined;
+    try {
+      const fixture = await createPiCapacityFixture({ root: dir.path });
+      setPref("skillDir", fixture.skillsRoot);
+      driver = createPiCapacityAutoDriver({
+        win: Zotero.getMainWindow(),
+        workflowDir: fixture.workflowDir,
+        workflowId: fixture.workflowId,
+        retainOwner: true,
+      });
+      const id = await driver.runOnce();
+      const coordinator = getPiSkillRunCoordinator();
+      const run = await coordinator.readModel(id);
+      assert.equal(run.model?.modelId, selection.modelId);
+      assert.equal(run.model?.reasoning, selection.reasoning);
+      assert.equal(run.applyReceipt?.status, "succeeded");
+      assert.isOk(run.terminalAck);
+      await coordinator.archive(id);
+      await coordinator.deleteRun(id);
+      await observe({ kind: "pi-live-smoke-observation", source: "chatgpt", modelId: selection.modelId, observed: ["skill-run"], status: "passed" });
+    } finally {
+      driver?.dispose();
+      setPref("skillDir", previous);
+      await dir.cleanup();
+    }
+  });
+
+  // prettier-ignore
+  systemE2ECase("pi-live-chatgpt-search", undefined, "returns real native search grounding and supplied citations through the sealed network boundary", async function () {
     const transport: Array<Record<string, unknown>> = [];
     const service = createPiBrokeredWebTools({
       request: async (input) => {

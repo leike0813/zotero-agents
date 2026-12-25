@@ -145,6 +145,11 @@ const MODEL_POLICY = {
     retryable: false,
   },
   unsupported_model: { level: "error", category: "contract", retryable: false },
+  model_capability_incompatible: {
+    level: "error",
+    category: "resource",
+    retryable: false,
+  },
   provider_unavailable: {
     level: "error",
     category: "availability",

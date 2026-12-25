@@ -739,6 +739,24 @@ describe("Pi provider configuration", function () {
       ...args,
       explicit: select("chatgpt-a"),
     });
+    upsertPiModelConfiguration(
+      card({
+        id: "chatgpt-a",
+        connectionId: "chatgpt-a",
+        modelId: "gpt-shared",
+        reasoning: "off",
+      }),
+      { ...args.catalog, models: [{ ...discoveredA, reasoning: ["off"] }] },
+    );
+    const choices = listPiModelConfigurationChoices({ catalog: args.catalog });
+    assert.include(
+      choices.find((choice) => choice.id === "chatgpt-a")!.reasoning,
+      "high",
+    );
+    assert.notInclude(
+      choices.find((choice) => choice.id === "chatgpt-b")!.reasoning,
+      "high",
+    );
     assert.equal(selected.baseUrl, "https://api.openai.com/v1");
     assert.equal(selected.policy.maxTokens, 0);
     assert.isUndefined(selected.metadata?.cost);

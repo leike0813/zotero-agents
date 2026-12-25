@@ -9,6 +9,7 @@ import {
   type AssistantWorkspacePublicationCause,
 } from "./assistantWorkspacePublication";
 import { isWorkspacePublicationWireAssertAvailable } from "../../debugMode";
+import { appendRuntimeLog } from "../../runtimeLogManager";
 import {
   incrementAcpRuntimeMetric,
   observeAcpRuntimeDuration,
@@ -497,9 +498,28 @@ export class AssistantWorkspacePublicationCoordinator {
   private pumpTranscriptLane(state: TranscriptState) {
     if (state.rebasePending) return undefined;
     if (state.inFlight) return state.inFlight;
-    const pendingSnapshot = state.pendingSnapshots[0];
-    if (pendingSnapshot) {
-      const posted = this.postPrepared(pendingSnapshot);
+    while (state.pendingSnapshots.length) {
+      const pendingSnapshot = state.pendingSnapshots[0];
+      let posted;
+      try {
+        posted = this.postPrepared(pendingSnapshot);
+      } catch {
+        state.pendingSnapshots.shift();
+        this.settlePublicationPost(pendingSnapshot.publicationId, undefined);
+        appendRuntimeLog({
+          level: "error",
+          scope: "system",
+          component: "assistant-workspace",
+          stage: "transcript-snapshot-rejected",
+          message: "Transcript snapshot rejected",
+          details: {
+            publicationId: pendingSnapshot.publicationId,
+            source: state.owner.source,
+            ownerKey: state.owner.ownerKey,
+          },
+        });
+        continue;
+      }
       if (!posted) return undefined;
       state.pendingSnapshots.shift();
       state.inFlight = posted;

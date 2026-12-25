@@ -79,6 +79,11 @@ Transcript page SHALL use stable `pageKey`, `startCursor`, `limit`, `totalVisibl
 
 Chat and Skills SHALL project UI-visible mutations at their store event seams and SHALL pass them through the same transcript projection. Steady transcript publication SHALL NOT read, clone, index, stringify-compare, or diff a complete transcript page.
 
+#### Scenario: A tool call has no progress list
+
+- **WHEN** a page or mutation normalizes a tool call without progress
+- **THEN** it carries an empty list and clears earlier progress without an undefined wire value
+
 #### Scenario: Text grows on an existing item
 
 - **WHEN** equal-sized text chunks append to an increasingly long item
