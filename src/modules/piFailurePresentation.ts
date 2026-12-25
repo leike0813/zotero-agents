@@ -1,6 +1,8 @@
 import { getStringOrFallback } from "../utils/locale";
+import { isPiFailureCode } from "../shared/piFailureContract";
 
 export function piFailureLabels(code: string, httpStatus?: number) {
+  if (code === "skill_result_not_submitted") return ["NotSubmitted", "Inspect"];
   return code === "runtime_capability_missing"
     ? ["MissingClock", "Update"]
     : code === "writeback_failed"
@@ -18,7 +20,7 @@ export function piFailureLabels(code: string, httpStatus?: number) {
               ? ["Network", "CheckNetwork"]
               : httpStatus || code.startsWith("provider_")
                 ? ["Provider", "Inspect"]
-                : ["Unknown", "Inspect"];
+                : [isPiFailureCode(code) ? "Failed" : "Unknown", "Inspect"];
 }
 
 export function piFailureSummary(code: string, httpFailure?: string) {
@@ -27,9 +29,11 @@ export function piFailureSummary(code: string, httpFailure?: string) {
   const key = reason.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
   const summary = getStringOrFallback(
     ("task-dashboard-pi-ops" + key) as never,
-    reason === "MissingClock"
-      ? "The runtime is missing performance.now()"
-      : "Built-in agent request failed",
+    reason === "NotSubmitted"
+      ? "The agent ended without submitting a Skill result"
+      : reason === "MissingClock"
+        ? "The runtime is missing performance.now()"
+        : "Built-in agent request failed",
   );
   return [summary, code, httpFailure].filter(Boolean).join(" · ");
 }

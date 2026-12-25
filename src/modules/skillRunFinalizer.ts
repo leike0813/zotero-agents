@@ -76,6 +76,7 @@ export type SkillRunResponseEnvelope = {
 
 export type SkillRunSubmissionValidation = {
   ok: boolean;
+  artifactFailure?: string;
   resultJson?: Record<string, unknown>;
   errors: string[];
   schemaPath?: string;
@@ -167,6 +168,9 @@ export async function validateSkillRunSubmission(args: {
     return {
       ok: false,
       errors: validation.errors,
+      ...(validation.artifactFailure
+        ? { artifactFailure: validation.artifactFailure }
+        : {}),
       ...(validation.schemaPath ? { schemaPath: validation.schemaPath } : {}),
       artifactRefs,
     };

@@ -107,6 +107,14 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-action-continue-recovery",
         "Continue",
       ),
+      enableUnattendedRestart: l(
+        "assistant-panel-action-enable-unattended-restart",
+        "Allow unattended restart",
+      ),
+      disableUnattendedRestart: l(
+        "assistant-panel-action-disable-unattended-restart",
+        "Disallow unattended restart",
+      ),
       cancelQueuedWorkflowUnit: l(
         "workflow-queue-cancel",
         "Cancel queued workflow unit",

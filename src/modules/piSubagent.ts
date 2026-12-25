@@ -19,6 +19,7 @@ import type {
   PiPhysicalSettlement,
 } from "./piRuntimeLifecycle";
 import { preparePiSubagentFiles } from "./piSubagentFiles";
+import { piSubagentWriteTarget } from "./piToolInputDiagnostics";
 import {
   freezePiToolGatewayTurn,
   PI_TOOL_MAX_DEADLINE_MS,
@@ -52,6 +53,7 @@ type TaskResult = {
     | "state_unknown";
   text?: string;
   code?: string;
+  suggestion?: string;
 };
 type Options = {
   model?: PiModelSelectionSnapshot;
@@ -79,6 +81,42 @@ const schema = {
         type: "object",
         required: ["id", "prompt"],
         additionalProperties: false,
+        anyOf: [
+          {
+            properties: {
+              mode: { const: "readonly" },
+              scope: {
+                properties: {
+                  temporary: { const: false },
+                  paths: { maxItems: 0 },
+                  libraryIds: { maxItems: 0 },
+                },
+              },
+            },
+          },
+          {
+            required: ["mode", "scope"],
+            properties: {
+              mode: { const: "write" },
+              scope: {
+                anyOf: [
+                  {
+                    required: ["temporary"],
+                    properties: { temporary: { const: true } },
+                  },
+                  {
+                    required: ["paths"],
+                    properties: { paths: { minItems: 1 } },
+                  },
+                  {
+                    required: ["libraryIds"],
+                    properties: { libraryIds: { minItems: 1 } },
+                  },
+                ],
+              },
+            },
+          },
+        ],
         properties: {
           id: {
             type: "string",
@@ -86,10 +124,17 @@ const schema = {
             maxLength: 64,
             pattern: "^[a-zA-Z0-9_.-]+$",
           },
-          prompt: { type: "string", minLength: 1, maxLength: 65536 },
+          prompt: {
+            type: "string",
+            pattern: "\\S",
+            minLength: 1,
+            maxLength: 65536,
+          },
           mode: { type: "string", enum: ["readonly", "write"] },
           scope: {
             type: "object",
+            description:
+              "Write grants only. Omit for readonly tasks, including when reading temporary files.",
             additionalProperties: false,
             properties: {
               paths: {
@@ -97,7 +142,11 @@ const schema = {
                 maxItems: 32,
                 items: { type: "string", minLength: 1, maxLength: 1024 },
               },
-              temporary: { type: "boolean" },
+              temporary: {
+                type: "boolean",
+                description:
+                  "Allow writes to private tmp:/ scratch. Requires mode=write when true.",
+              },
               libraryIds: {
                 type: "array",
                 maxItems: 16,
@@ -163,11 +212,7 @@ export async function freezePiOwnerGateway({
 
   function denied(task: Task) {
     const scope = task.scope;
-    const writes = !!(
-      scope?.paths?.length ||
-      scope?.temporary ||
-      scope?.libraryIds?.length
-    );
+    const writes = !!piSubagentWriteTarget(scope);
     if (!task.prompt.trim() || (task.mode === "write") !== writes)
       return "invalid_request";
     if (!writes) return;
@@ -189,11 +234,11 @@ export async function freezePiOwnerGateway({
     name: "subagent",
     capabilityId: "pi.subagent",
     description: [
-      "Call alone with 1-16 independent tasks. Supply unique ids and complete prompts; no parent history is inherited. Up to four run concurrently. Returns ordered task results. Default readonly.",
+      "Call alone with 1-16 independent tasks. Supply unique ids and complete prompts. No parent history is inherited. Up to four run concurrently. Check each ordered task status and code. Default readonly: omit scope.",
       readOnly
         ? "This Skill requires readonly tasks. Return results directly."
         : [
-            "For write declare scope.paths (relative workspace paths for shared outputs).",
+            "For mode=write declare at least one write target. scope.paths lists shared workspace-relative outputs.",
             payloadOnly
               ? "Use only assigned payload paths."
               : "Use scope.temporary for private tmp:/ scratch, removed at completion.",
@@ -201,7 +246,7 @@ export async function freezePiOwnerGateway({
               ? "Only the parent may modify Zotero."
               : "Declare scope.libraryIds for delegated Zotero changes.",
           ].join(" "),
-      "Optional tools limits tool names; [] disables tools. No shell, MCP, further delegation or final Skill submission.",
+      "Omit tools for all eligible tools, list names to restrict, or use [] to disable all tools. No shell, MCP, further delegation or final Skill submission.",
     ].join(" "),
     schema,
     minimumEffects: ["bounded-read"],
@@ -239,10 +284,24 @@ export async function freezePiOwnerGateway({
     async preflight(value, context) {
       const { tasks } = value as Batch;
       if (new Set(tasks.map((task) => task.id)).size !== tasks.length)
-        return { status: "failed", code: "invalid_request" };
+        return {
+          status: "failed",
+          code: "invalid_request",
+          details: {
+            reason: "duplicate_task_id",
+            suggestion: "Assign a different id to each task in this batch.",
+          },
+        };
       let model: PiModelSelectionSnapshot;
-      if (!options.model)
-        return { status: "failed", code: "pi_subagent_model_unavailable" };
+      const unavailable = {
+        status: "failed",
+        code: "pi_subagent_model_unavailable",
+        details: {
+          suggestion:
+            "Check the selected subagent model and credentials. No tasks were dispatched.",
+        },
+      } as const;
+      if (!options.model) return unavailable;
       try {
         model = loadPiProviderConfigurationState().defaults.subagent
           ? resolvePiModelSelection({
@@ -253,7 +312,7 @@ export async function freezePiOwnerGateway({
             })
           : options.model;
       } catch {
-        return { status: "failed", code: "pi_subagent_model_unavailable" };
+        return unavailable;
       }
       const workspace = await options.workspace();
       const plans: (Plan & { id: string; mode: string })[] = [];
@@ -382,6 +441,17 @@ async function runBatch(
       elapsedMs: 0,
       status: code ? "failed" : "queued",
       ...(code ? { code } : {}),
+      ...(code === "policy_denied"
+        ? {
+            suggestion:
+              "Use readonly without scope or request authorization for the required writes.",
+          }
+        : code === "pi_path_invalid"
+          ? {
+              suggestion:
+                "Supply writable workspace-relative output paths in scope.paths.",
+            }
+          : {}),
     };
   });
   const update = () => ctx.onUpdate({ tasks: results });

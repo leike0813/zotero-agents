@@ -3029,14 +3029,19 @@ describe("Assistant Workspace chrome components", function () {
       });
     });
 
-    it("emits the task restart consent action without replacing the drawer", function () {
+    it("emits the task restart consent action without replacing the drawer", async function () {
+      const { buildAssistantPanelLabels } =
+        await import("../../src/modules/assistant/workspace/assistantPanelLabels");
+      const { actions } = buildAssistantPanelLabels();
+      assert.isNotEmpty(actions.enableUnattendedRestart);
+      assert.isNotEmpty(actions.disableUnattendedRestart);
       const mount = environment.document.createElement("div");
       const emitted: Array<{ action: string; payload: unknown }> = [];
       const selection = detailsSelection({
         actions: [
           {
             action: "enable-pi-skill-run-restart",
-            label: "Allow unattended restart",
+            label: actions.enableUnattendedRestart,
           },
         ],
       });

@@ -561,10 +561,18 @@ describe("embedded Zotero MCP server protocol", function () {
       listItems.description,
       "compact parent Zotero library item summaries",
     );
+    const initialized = await handleZoteroMcpRequestForTests({
+      jsonrpc: "2.0",
+      id: "guide",
+      method: "initialize",
+      params: {},
+    });
     assert.include(
-      listItems.description,
-      "Up to nine ordinary tool requests may be in flight",
+      (initialized as any).result.instructions,
+      "zotero_mcp_inflight_limit",
     );
+    assert.notInclude(listItems.description, "zotero_mcp_inflight_limit");
+    assert.equal(listItems.inputSchema.properties.limit.default, 25);
     const noteDetail = (response as any).result.tools.find(
       (tool: { name: string }) => tool.name === ZOTERO_MCP_TOOL_GET_NOTE_DETAIL,
     );
@@ -715,7 +723,22 @@ describe("embedded Zotero MCP server protocol", function () {
     assert.strictEqual(unknown.error.code, -32602);
     assert.match(unknown.error.message, /unknown|additional/i);
     assert.strictEqual(wrongType.error.code, -32602);
-    assert.isNotEmpty(wrongType.error.data.details.violations);
+    assert.isTrue(
+      wrongType.error.data.details.violations.some(
+        (v: { path?: string; actualType?: string }) =>
+          v.path === "/query" && v.actualType === "number",
+      ),
+    );
+    for (const args of [[], null, "not an object"]) {
+      const invalid: any = await handleZoteroMcpRequestForTests({
+        jsonrpc: "2.0",
+        id: "invalid-envelope",
+        method: "tools/call",
+        params: { name: ZOTERO_MCP_TOOL_GET_CURRENT_VIEW, arguments: args },
+      });
+      assert.equal(invalid.error?.code, -32602);
+      assert.property(invalid.error.data, "suggestion");
+    }
   });
 
   it("returns 202 with no body for Streamable HTTP notifications", async function () {

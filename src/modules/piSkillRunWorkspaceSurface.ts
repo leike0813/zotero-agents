@@ -291,7 +291,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
       });
       const pending = model.pending[0];
       const restartConsentActions: AssistantWorkspaceDetailsAction[] =
-        model.model?.authVariant === "chatgpt" && model.prepared
+        !terminal && model.model?.authVariant === "chatgpt" && model.prepared
           ? [
               model.restartConsentEnabled
                 ? "disable-pi-skill-run-restart"
@@ -494,12 +494,29 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
                       "run-error",
                       Array.from(
                         new Set(
-                          [display.providerError, model.httpFailure]
+                          [
+                            model.submissionContext
+                              ? display.error
+                              : display.providerError,
+                            model.httpFailure,
+                          ]
                             .map(displayText)
                             .filter((value): value is string => !!value),
                         ),
                       ).join(" · "),
                     ),
+                    item(
+                      "last-error",
+                      model.submissionContext?.readonlyConflicts
+                        ? getStringOrFallback(
+                            "assistant-panel-subagent-readonly-conflict" as never,
+                            "Read-only subtasks requested write access",
+                          ) +
+                            " × " +
+                            model.submissionContext.readonlyConflicts
+                        : model.submissionContext?.lastFailedTool,
+                    ),
+                    item("agent", model.submissionContext?.explanation),
                   ].filter((entry) => entry.value),
                 },
                 {

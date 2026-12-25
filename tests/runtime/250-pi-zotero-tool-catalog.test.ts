@@ -467,7 +467,10 @@ describe("Pi Zotero Native Tool Catalog", function () {
       ).results[0];
       assert.equal(result.failure?.code, code);
       assert.equal(result.failure?.retryable, retryable);
-      assert.deepEqual(result.failure?.details, details);
+      if (code === "conflict") {
+        assert.deepInclude(result.failure?.details, details);
+        assert.include((result.failure?.details as any).suggestion, "cursor");
+      } else assert.deepEqual(result.failure?.details, details);
       assert.notInclude(JSON.stringify(result), "private");
     }
   });
@@ -2024,6 +2027,16 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
   it("rejects a combined logical list beyond the shared bound before any effect", async function () {
     const { calls, dependencies } = mutationDependencies();
     const tool = mutationTool(dependencies, "collection.update_membership");
+    const validate = new Ajv2020({ strict: false }).compile(tool.schema);
+    const collectionRef = { libraryId: 1, key: "COLL0001" };
+    assert.isFalse(validate({ collectionRef, add: [], remove: [] }));
+    assert.isTrue(
+      validate({
+        collectionRef,
+        add: [{ libraryId: 1, key: "ITEM0001" }],
+        remove: [],
+      }),
+    );
     const refs = (offset: number) =>
       Array.from({ length: 60 }, (_, index) => ({
         libraryId: 1,
@@ -2039,6 +2052,7 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
     );
     assert.equal(result.status, "failed");
     assert.equal((result as { code: string }).code, "resource_limited");
+    assert.property((result as any).details, "suggestion");
     assert.equal(calls.identity, 0);
     assert.lengthOf(calls.results, 0);
   });

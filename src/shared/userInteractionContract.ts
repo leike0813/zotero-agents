@@ -71,11 +71,7 @@ export const USER_INTERACTION_OWNER_QUOTA_BYTES = 2 * 1024 * 1024 * 1024;
  * JSON Schema for the `ask_user` model input, exported so the Tool Gateway
  * definition, the model-visible projection and this contract cannot drift.
  *
- * `parseAskUserModelInputV1` stays the authority: it additionally enforces the
- * select 2..8 option bound, the per-kind field rules (options only for select
- * kinds, files only for the files kind), unique canonical option values and
- * the batch-wide file caps, which JSON Schema cannot express without
- * per-kind conditionals.
+ * The parser also enforces unique canonical option values and value budgets.
  */
 export const ASK_USER_MODEL_INPUT_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -90,6 +86,26 @@ export const ASK_USER_MODEL_INPUT_SCHEMA: Record<string, unknown> = {
         type: "object",
         additionalProperties: false,
         required: ["kind", "prompt"],
+        anyOf: [
+          {
+            properties: {
+              kind: { enum: ["text", "confirm"] },
+              options: false,
+              files: false,
+            },
+          },
+          {
+            properties: {
+              kind: { enum: ["single_select", "multi_select"] },
+              files: false,
+            },
+            required: ["options"],
+          },
+          {
+            properties: { kind: { const: "files" }, options: false },
+            required: ["files"],
+          },
+        ],
         properties: {
           kind: {
             enum: [...USER_INTERACTION_QUESTION_KINDS],
@@ -98,6 +114,7 @@ export const ASK_USER_MODEL_INPUT_SCHEMA: Record<string, unknown> = {
           },
           prompt: {
             type: "string",
+            pattern: "\\S",
             minLength: 1,
             maxLength: 12_000,
             description: "The question text shown to the user.",
@@ -119,6 +136,8 @@ export const ASK_USER_MODEL_INPUT_SCHEMA: Record<string, unknown> = {
           },
           options: {
             type: "array",
+            minItems: USER_INTERACTION_SELECT_MIN_OPTIONS,
+            maxItems: USER_INTERACTION_SELECT_MAX_OPTIONS,
             description:
               "single_select/multi_select only; 2..8 entries with unique values. Omit for every other kind.",
             items: {
@@ -162,8 +181,8 @@ export const ASK_USER_MODEL_INPUT_SCHEMA: Record<string, unknown> = {
                 },
                 required: {
                   type: "boolean",
-                  default: true,
-                  description: "Defaults to true when omitted.",
+                  default: false,
+                  description: "Set true to require this file slot.",
                 },
                 hint: {
                   type: ["string", "null"],

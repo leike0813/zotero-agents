@@ -432,6 +432,12 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - `piProviderConfiguration.ts` 的连接与模型卡片分别拥有稳定 ID，卡片显式引用连接，默认用途引用实际卡片 ID；新增与编辑模型的目标必须由 payload 明确区分，不能由对象 ID 是否命中某张卡片推断。
 - 设置窗口的 Pi 动态导入必须置于 `__PI_RUNTIME_ENABLED__` 的可裁剪正向条件内；控制构建的插件入口图必须排除 Pi owner 和 SDK，惰性导入本身不构成构建排除证据。
 
+# Agent 工具设计硬约束
+
+- 内置工具、子代理可见工具及 MCP 工具的输入 Schema 应排除可表达的非法组合，按动作约束必填、互斥和范围。动态状态和跨字段业务规则由持有模块在产生效果前校验。检查模型实际收到的声明和调用路径。
+- 说明须准确、精炼，交代用途、关键参数关系、前置条件、副作用及结果语义。共用规则集中说明，工具保留独立调用所需的信息。
+- 失败须返回稳定错误码、可理解的具体原因和适用的纠正建议，区分未执行、执行失败和效果未知。只传递有界、安全的字段与约束，禁止透传凭据、原始异常和未审查的远端文本。已知原因不得展示为未知。外部 MCP 由接入层验证并处理错误。
+
 # Pi MCP Tool Sources 硬约束
 
 - 出站 MCP 源由 `piMcpSourceRegistry.ts` 保存 profile 配置；加密密钥只放在 `piCredentialStore.ts` 的 `mcp-source` 命名空间。保存源保持离线；每个 turn 由 `piMcpToolSources.ts` 发现已启用且已配置来源的工具，校验描述符、schema 与名称后冻结有界目录，源或描述符变化必须重新校验。

@@ -232,6 +232,46 @@ const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
   },
   // Gateway
   invalid_request: { level: "warn", category: "input", retryable: false },
+  pi_subagent_model_unavailable: {
+    level: "error",
+    category: "availability",
+    retryable: false,
+  },
+  mcp_tool_not_admitted: {
+    level: "warn",
+    category: "policy",
+    retryable: false,
+  },
+  mcp_source_unavailable: {
+    level: "warn",
+    category: "availability",
+    retryable: false,
+  },
+  mcp_credential_unavailable: {
+    level: "error",
+    category: "availability",
+    retryable: false,
+  },
+  mcp_connection_failed: {
+    level: "warn",
+    category: "availability",
+    retryable: true,
+  },
+  mcp_schema_invalid: {
+    level: "error",
+    category: "contract",
+    retryable: false,
+  },
+  mcp_outcome_unknown: {
+    level: "error",
+    category: "execution",
+    retryable: false,
+  },
+  remote_tool_error: {
+    level: "error",
+    category: "execution",
+    retryable: false,
+  },
   policy_denied: { level: "warn", category: "policy", retryable: false },
   security_denied: { level: "warn", category: "policy", retryable: false },
   capability_unavailable: {

@@ -214,6 +214,13 @@ function violationFromAjv(
     property && error.keyword === "additionalProperties"
       ? propertySuggestions(property, schema)
       : [];
+  // instancePath is a JSON Pointer to the failing value, not the envelope.
+  for (const part of error.instancePath.split("/").slice(1)) {
+    const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, key))
+      break;
+    value = (value as Record<string, unknown>)[key];
+  }
   return {
     reason: error.keyword,
     ...(error.instancePath ? { path: error.instancePath } : {}),
@@ -261,6 +268,11 @@ export function getHostBridgeCapabilityContract(
   name: string,
 ): HostBridgeCapabilityContractEntry | null {
   return contract.capabilities[name] || null;
+}
+
+export function compileHostBridgeInputSchema(schema: Record<string, unknown>) {
+  const validator = ajv.compile(schema);
+  return (input: unknown) => validate(validator, input, schema);
 }
 
 export function validateHostBridgeCapabilityInput(

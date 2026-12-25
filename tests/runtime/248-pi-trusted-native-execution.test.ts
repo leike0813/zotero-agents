@@ -275,6 +275,18 @@ describe("Pi Trusted Native execution", function () {
         onUpdate: () => undefined,
       });
     };
+    const { default: Ajv2020 } = await import("ajv/dist/2020");
+    const ajv = new Ajv2020({ strict: false });
+    for (const [name, limit] of [
+      ["grep", 128],
+      ["find", 256],
+    ] as const) {
+      const validate = ajv.compile(
+        native.definitions.find((item) => item.name === name)!.schema,
+      );
+      assert.isFalse(validate({ pattern: "x".repeat(limit + 1) }));
+      assert.isTrue(validate({ pattern: "x".repeat(limit) }));
+    }
     const found = await call("find", { pattern: "*.txt" });
     assert.deepInclude(found.value as object, { paths: ["public.txt"] });
     const recursive = await call("find", { pattern: "**/*.txt" });

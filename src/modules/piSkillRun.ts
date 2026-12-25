@@ -1,6 +1,7 @@
 import type { ProviderExecuteArgs } from "../providers/types";
 import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
 import { freezePiOwnerGateway } from "./piSubagent";
+import { piSubagentWriteTarget } from "./piToolInputDiagnostics";
 import type {
   ProviderExecutionResult,
   ProviderExecutionTerminalErrorResult,
@@ -69,6 +70,7 @@ import type { AcpSkillRunnerWorkspace } from "./acp/skillRun/acpSkillRunnerWorks
 import { buildSkillRunResponseEnvelope } from "./skillRunFinalizer";
 import {
   createPiFailureCore,
+  getPiFailurePolicy,
   type PiFailureEffectCertainty,
   type PiFailureOrigin,
 } from "../shared/piFailureContract";
@@ -303,6 +305,11 @@ type State = PiTranscriptState & {
     submissionUnitId: string | null;
   };
   failure?: string;
+  submissionContext?: {
+    explanation: string;
+    readonlyConflicts: number;
+    lastFailedTool: string;
+  };
   httpFailure?: string;
   /** The committed canonical failure identity for this run, if any. */
   failureId?: string;
@@ -514,6 +521,69 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     }
     return core;
   };
+  // Read only the failing turn from the commit / restore snapshot. Never
+  // duplicate assistant text in failure facts, audit logs or registry rows.
+  function missingSubmissionContext(
+    entries: readonly PiTranscriptEntry[],
+    turnId: string,
+  ) {
+    let explanation = "";
+    let readonlyConflicts = 0;
+    let lastFailedTool = "";
+    const rejected = new Set<string>();
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      if (entry.kind === "turn_started") break;
+      if (entry.turnId !== turnId) continue;
+      const payload = entry.payload as Record<string, unknown>;
+      if (entry.kind === "tool_result") {
+        if (
+          payload.status === "failed" &&
+          !lastFailedTool &&
+          typeof payload.name === "string"
+        )
+          lastFailedTool = payload.name.slice(0, 128);
+        if (
+          payload.name !== "subagent" ||
+          typeof payload.text !== "string" ||
+          typeof payload.callId !== "string"
+        )
+          continue;
+        try {
+          const result = JSON.parse(payload.text);
+          if (
+            result?.failure?.code === "invalid_request" ||
+            (Array.isArray(result?.value?.tasks) &&
+              result.value.tasks.some(
+                (task: { code?: string }) => task?.code === "invalid_request",
+              ))
+          )
+            rejected.add(payload.callId);
+        } catch {
+          // Some historical results contain only plain text.
+        }
+      } else if (entry.kind === "message" && payload.role === "assistant") {
+        const calls = Array.isArray(payload.toolCalls) ? payload.toolCalls : [];
+        if (!explanation && typeof payload.text === "string" && !calls.length)
+          explanation = payload.text.trim().slice(0, 2000);
+        for (const call of calls) {
+          if (
+            call?.name !== "subagent" ||
+            !rejected.delete(call.callId) ||
+            !Array.isArray(call.arguments?.tasks)
+          )
+            continue;
+          for (const task of call.arguments.tasks)
+            if (
+              (task?.mode ?? "readonly") === "readonly" &&
+              piSubagentWriteTarget(task?.scope)
+            )
+              readonlyConflicts++;
+        }
+      }
+    }
+    return { explanation, readonlyConflicts, lastFailedTool };
+  }
   function fold(
     requestId: string,
     entries: readonly PiTranscriptEntry[],
@@ -682,6 +752,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       } else if (entry.kind === "tool_result") state.counts.tool++;
       else if (entry.kind === "thought") state.counts.thought++;
     }
+    if (state.failure === "skill_result_not_submitted")
+      state.submissionContext = missingSubmissionContext(entries, state.turnId);
     return state;
   }
   /**
@@ -872,6 +944,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     code: string,
     phase = "execute",
   ): ProviderExecutionTerminalErrorResult {
+    const policy = getPiFailurePolicy(code);
     return {
       status: "failed",
       requestId: state.requestId,
@@ -885,7 +958,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         error: {
           phase: phase as "execute" | "prepare" | "finalize",
           category:
-            code === "invalid_execution_mode"
+            policy.category === "contract"
               ? "contract"
               : code === "agent_loop_limit_exceeded"
                 ? "resource_limit"
@@ -893,7 +966,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                   ? "configuration"
                   : "execution",
           code,
-          retryability: "new_attempt",
+          retryability:
+            policy.category === "contract" && !policy.retryable
+              ? "none"
+              : "new_attempt",
         },
       }),
     };
@@ -983,6 +1059,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           return [];
         }
         committed = true;
+        if (failureCode === "skill_result_not_submitted")
+          state.submissionContext = missingSubmissionContext(
+            entries,
+            state.turnId,
+          );
         const { resultJson: _resultJson, ...receipt } = result;
         return [
           {
@@ -1412,7 +1493,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       capabilityId: "skill-result:v1",
       name: "submit_skill_result",
       description:
-        "Submit the prepared Skill output. Once accepted the result is immutable.",
+        "Call alone with protocolVersion 1 and the complete result matching the prepared output schema. Finish writing referenced artifacts first. Correct rejected submissions before retrying. An accepted result is immutable.",
       schema: {
         type: "object",
         additionalProperties: false,
@@ -1441,6 +1522,23 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             status: "failed",
             effectCertainty: "confirmed_none",
             code: "skill_result_invalid",
+            details: !prepared.schemas.output?.document
+              ? {
+                  reason: "missing_output_schema",
+                  suggestion:
+                    "Report the missing Skill output schema. Do not retry this snapshot.",
+                }
+              : validation.artifactFailure
+                ? {
+                    reason: validation.artifactFailure,
+                    suggestion:
+                      "Check artifact paths and ensure each referenced manifest is readable, valid JSON in the workspace.",
+                  }
+                : {
+                    reason: "output_contract",
+                    suggestion:
+                      "Check result against the Skill output schema, including required fields and types.",
+                  },
           };
         const resultDigest = await digest(value.result);
         let code: string | undefined;
@@ -1494,7 +1592,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   const askDefinition: PiGatewayToolDefinition = {
     capabilityId: "ask-user:v1",
     name: "ask_user",
-    description: "Ask the user one to four structured questions.",
+    description:
+      "Pause for 1–4 structured questions per call, at most 16 per batch. Use distinct option values for choices and declare slots for file requests.",
     schema: ASK_USER_MODEL_INPUT_SCHEMA,
     minimumEffects: ["bounded-read"],
     batchMode: "deferred",
@@ -2046,6 +2145,30 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       effectCertainty: result.effectCertainty,
     };
   }
+  function questionBatch(calls: PiRuntimeToolCall[]) {
+    const inputs = calls.map((call) =>
+      parseAskUserModelInputV1(call.arguments),
+    );
+    const invalid = inputs.findIndex((input) => !input);
+    if (invalid >= 0)
+      return {
+        code: "ask_user_invalid",
+        callIndex: invalid,
+        suggestion:
+          "Check question kind, nonblank prompt, distinct choice values and file slots.",
+      };
+    if (
+      inputs.reduce(
+        (count, input) => count + (input?.questions.length || 0),
+        0,
+      ) > 16
+    )
+      return {
+        code: "ask_user_invalid",
+        reason: "question_limit",
+        suggestion: "Split the questions into batches of at most 16.",
+      };
+  }
   async function runBatch(
     state: State,
     tools: PiGatewayTurn,
@@ -2059,7 +2182,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         results: calls.map((call) => ({
           callId: call.callId,
           name: call.name,
-          text: JSON.stringify({ code: "skill_result_batch_exclusive" }),
+          text: JSON.stringify({
+            code: "skill_result_batch_exclusive",
+            suggestion:
+              "No calls ran. Finish other work, then call submit_skill_result alone.",
+          }),
           isError: true,
         })),
       };
@@ -2068,13 +2195,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         ? calls.filter((call) => call.name === "ask_user")
         : [];
     const ordinary = calls.filter((call) => !asks.includes(call));
-    const inputs = asks.map((call) => parseAskUserModelInputV1(call.arguments));
-    const valid =
-      inputs.every(Boolean) &&
-      inputs.reduce(
-        (count, input) => count + (input?.questions.length || 0),
-        0,
-      ) <= 16;
+    const questionError = questionBatch(asks);
     const executed = await tools.executeBatch([...ordinary]);
     state.pending = executed.pending;
     const results = executed.results
@@ -2083,12 +2204,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const unknown = executed.results
       .filter((result) => result.effectCertainty === "unknown")
       .map((result) => result.callId);
-    if (!valid)
+    if (questionError)
       results.push(
         ...asks.map((call) => ({
           callId: call.callId,
           name: call.name,
-          text: JSON.stringify({ code: "ask_user_invalid" }),
+          text: JSON.stringify(questionError),
           isError: true,
           effectCertainty: "not_started" as const,
         })),
@@ -2106,7 +2227,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     }
     if (state.status === "canceled") return { results, suspendedRun: true };
     if (state.sealed) return { results, suspendedRun: true };
-    if (valid && asks.length) {
+    if (!questionError && asks.length) {
       await createInteraction(state, asks);
       return { results, waitingUser: true };
     }
@@ -2998,16 +3119,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
               ),
           );
           if (unanswered.length) {
-            const inputs = unanswered.map((call) =>
-              parseAskUserModelInputV1(call.arguments),
-            );
-            if (
-              inputs.every(Boolean) &&
-              inputs.reduce(
-                (sum, input) => sum + (input?.questions.length || 0),
-                0,
-              ) <= 16
-            ) {
+            const questionError = questionBatch(unanswered);
+            if (!questionError) {
               await createInteraction(state, unanswered);
               return deferred(state);
             }
@@ -3017,7 +3130,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                 {
                   callId: call.callId,
                   name: call.name,
-                  text: JSON.stringify({ code: "ask_user_invalid" }),
+                  text: JSON.stringify(questionError),
                   isError: true,
                 },
                 turnId,
@@ -3940,6 +4053,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       pending: state.pending,
       interactionBatch: state.interactionBatch,
       failure: state.failure,
+      submissionContext: state.submissionContext,
       httpFailure: state.httpFailure,
       prepared: state.prepared,
       outcome: state.outcome,

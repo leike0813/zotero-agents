@@ -1397,6 +1397,8 @@ describe("Pi Skill Run workspace publication", function () {
       }
     ).readModel = async () => ({
       ...model,
+      prepared: {},
+      model: { authVariant: "chatgpt" },
       status: "suspended",
       failure: undefined,
       httpFailure: undefined,
@@ -1413,6 +1415,10 @@ describe("Pi Skill Run workspace publication", function () {
     };
 
     const before = await read();
+    assert.include(
+      before["owner-details"]!.actions,
+      "enable-pi-skill-run-restart",
+    );
     const statusBefore = before["owner-details"]!.sections.flatMap(
       (section) => section.items,
     ).find((item) => item.fieldId === "status")?.value;
@@ -1584,6 +1590,8 @@ describe("Pi Skill Run workspace publication", function () {
       mutable.list = async () => [{ ...base, status, applyState, applyError }];
       mutable.readModel = async () => ({
         ...model,
+        prepared: {},
+        model: { authVariant: "chatgpt" },
         status,
         failure: undefined,
         httpFailure: status === "failed" ? "HTTP 500" : undefined,
@@ -1638,6 +1646,10 @@ describe("Pi Skill Run workspace publication", function () {
         ).map((item) => [item.fieldId, item.value]),
       );
       assert.equal(details.get("status"), status);
+      assert.notInclude(
+        regions["owner-details"]!.actions,
+        "enable-pi-skill-run-restart",
+      );
       if (status === "failed") {
         assert.equal(details.get("run-error"), error + " · HTTP 500");
       }

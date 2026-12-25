@@ -102,7 +102,10 @@ describe("Pi Skill Run integration", function () {
       path.join(skillDir, "assets", "output.schema.json"),
       JSON.stringify({
         type: "object",
-        properties: { error: { type: "object" } },
+        properties: {
+          error: { type: "object" },
+          manifest: { type: "string", "x-type": "artifact-manifest" },
+        },
         additionalProperties: true,
       }),
     );
@@ -137,6 +140,62 @@ describe("Pi Skill Run integration", function () {
       runnerJson: {},
     });
   }
+
+  it("explains an unsubmitted output from the same turn live and after reopening", async function () {
+    const tasks = [1, 2].map((n) => ({
+      id: "review-" + n,
+      mode: "readonly",
+      scope: { temporary: true },
+      prompt: "review",
+    }));
+    const options = {
+      root,
+      prepare,
+      resolveModel: async () => model,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                { name: "subagent", callId: "review", arguments: { tasks } },
+              ],
+            },
+            { text: "Review could not finish." },
+          ],
+        }),
+    };
+    const coordinator = createPiSkillRunCoordinator(options);
+    const result = await coordinator.execute(request());
+    assert.equal(result.status, "failed");
+    assert.nestedInclude(result.responseJson, {
+      "error.code": "skill_result_not_submitted",
+      "error.category": "contract",
+      "error.retryability": "none",
+    });
+    const modelView = await coordinator.readModel(result.requestId);
+    const { entries } = await inspectPiOwner(
+      { kind: "skill_run", ownerId: result.requestId },
+      root,
+    );
+    const rejection = entries.find((entry) => entry.kind === "tool_result")!
+      .payload as { text: string };
+    const { failure } = JSON.parse(rejection.text);
+    assert.equal(failure.code, "invalid_request");
+    assert.equal(failure.details.issues[0].field, "/tasks/0/scope/temporary");
+    assert.equal(failure.details.reason, "readonly_write_scope");
+    assert.include(failure.details.suggestion, "scope");
+    assert.include(modelView.submissionContext, {
+      explanation: "Review could not finish.",
+      readonlyConflicts: 2,
+    });
+    await coordinator.dispose();
+    const reopened = createPiSkillRunCoordinator(options);
+    assert.deepEqual(
+      (await reopened.readModel(result.requestId)).submissionContext,
+      modelView.submissionContext,
+    );
+    await reopened.dispose();
+  });
 
   for (const outerApply of [false, true]) {
     it(`runs a Pi sequence with shared files and ${outerApply ? "outer apply after interaction" : "one apply per step"}`, async function () {
@@ -677,6 +736,45 @@ describe("Pi Skill Run integration", function () {
       assert.equal(p.split("Execute the deterministic Skill.").length, 2);
       assert.include(p, "outputSchema");
     }
+    await coordinator.dispose();
+  });
+
+  it("lets the agent correct an unreadable manifest without echoing its path", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [{ manifest: "private-missing.json" }, { answer: 42 }].map(
+            (result, index) => ({
+              toolCalls: [
+                {
+                  name: "submit_skill_result",
+                  callId: "submit-" + index,
+                  arguments: { protocolVersion: 1, result },
+                },
+              ],
+            }),
+          ),
+        }),
+    });
+    const result = await coordinator.execute(request());
+    assert.equal(result.status, "succeeded");
+    const { entries } = await inspectPiOwner(
+      { kind: "skill_run", ownerId: result.requestId },
+      root,
+    );
+    const first = entries.find((entry) => entry.kind === "tool_result")!
+      .payload as { text: string };
+    assert.notInclude(first.text, "private-missing.json");
+    assert.equal(
+      JSON.parse(first.text).failure.details.reason,
+      "artifact_manifest_unreadable",
+    );
+    assert.isUndefined(
+      (await coordinator.readModel(result.requestId)).submissionContext,
+    );
     await coordinator.dispose();
   });
 

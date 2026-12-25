@@ -39,8 +39,13 @@ does not use MCP session ids as business state.
 Stability rules:
 
 - Only requests without an `id` are notifications. `id: null` is invalid.
-- `tools/list` is generated from the registry, and `tools/call` validates the
-  selected tool schema before invoking its handler.
+- `initialize.instructions` carries shared admission, pagination and retry guidance.
+  `tools/list` publishes the capability summaries and executable input schemas.
+- `tools/call` accepts an optional arguments object. Explicit nulls, arrays
+  and scalars fail before approval. Calls use the Host Bridge input validator,
+  including the narrower MCP schemas for `schemas.get` and `paper_artifacts.read`.
+  Invalid input returns field violations and a correction hint. Check operation
+  state before repeating a write whose effect is uncertain.
 - `GET /mcp` and legacy `/mcp/message` are not supported.
 - Requests with untrusted `Origin` headers are rejected before JSON-RPC
   handling.
@@ -57,7 +62,7 @@ The 45-second watchdog returns `-32003` / `zotero_mcp_tool_timeout`, signals tru
 cancellation, and retains the inflight admission until the handler settles.
 Cancellation never releases unsettled native Host work.
 
-`zotero.get_mcp_status` bypasses admission and exposes inflight counts, active
+`diagnostic.get_status` bypasses admission and exposes inflight counts, active
 tools, timeout state, execution duration, and retry guidance without bearer tokens.
 
 ## Agent Context Disclosure Contract

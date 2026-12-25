@@ -10,7 +10,10 @@ import {
   type SynthesisClient,
 } from "../../../../packages/synthesis-contracts/src/index";
 import type { DirectResearchBundleApplication } from "../workflow/researchBundleService";
-import { validateHostBridgeCapabilityInput } from "../server/hostBridgeCapabilityContract";
+import {
+  compileHostBridgeInputSchema,
+  validateHostBridgeCapabilityInput,
+} from "../server/hostBridgeCapabilityContract";
 import { HostBridgeCursorError } from "../server/hostBridgePagination";
 import {
   isRetryableHostBridgeSynthesisFailure,
@@ -354,6 +357,12 @@ function buildToolErrorResult(args: {
     isError: true,
     structuredContent: {
       error_code: args.errorCode,
+      suggestion:
+        args.errorCode === "invalid_library_cursor"
+          ? "Use the opaque cursor from the preceding page with the same filters, or omit it to restart."
+          : args.retryable
+            ? "Check operation state before retrying. Respect any retry delay."
+            : "Inspect the error details and current Zotero state before changing the request.",
       ...(args.reasonCode ? { reasonCode: args.reasonCode } : {}),
       retryable: Boolean(args.retryable),
       retry_after_ms:
@@ -366,186 +375,39 @@ function buildToolErrorResult(args: {
   });
 }
 
-function assertKnownArgs(
-  toolName: string,
-  args: Record<string, unknown>,
-  allowed: string[],
-) {
-  const allowedSet = new Set(allowed);
-  const unknown = Object.keys(args || {}).filter((key) => !allowedSet.has(key));
-  if (unknown.length > 0) {
-    throw new ZoteroMcpToolInputError(
-      `Unknown argument(s) for ${toolName}: ${unknown.join(", ")}`,
-      { unknown },
-    );
-  }
-}
-
-function describeSchemaPath(path: string, message: string) {
-  return path ? `${path}: ${message}` : message;
-}
-
-function schemaTypes(schema: Record<string, unknown>) {
-  return Array.isArray(schema.type)
-    ? schema.type.map((entry) => String(entry))
-    : schema.type
-      ? [String(schema.type)]
-      : [];
-}
-
-function valueMatchesSchemaType(value: unknown, type: string) {
-  switch (type) {
-    case "string":
-      return typeof value === "string";
-    case "number":
-      return typeof value === "number" && Number.isFinite(value);
-    case "integer":
-      return Number.isInteger(value);
-    case "boolean":
-      return typeof value === "boolean";
-    case "array":
-      return Array.isArray(value);
-    case "object":
-      return isPlainObject(value);
-    case "null":
-      return value === null;
-    default:
-      return true;
-  }
-}
-
-function validateAgainstSchema(
-  value: unknown,
-  schema: unknown,
-  path: string,
-  errors: string[],
-) {
-  if (!isPlainObject(schema)) {
-    return;
-  }
-  const types = schemaTypes(schema);
-  if (
-    types.length > 0 &&
-    !types.some((type) => valueMatchesSchemaType(value, type))
-  ) {
-    errors.push(
-      describeSchemaPath(
-        path,
-        `expected ${types.join("|")}, got ${Array.isArray(value) ? "array" : typeof value}`,
-      ),
-    );
-    return;
-  }
-  if (schema.enum !== undefined && Array.isArray(schema.enum)) {
-    if (!schema.enum.includes(value)) {
-      errors.push(
-        describeSchemaPath(path, `must be one of ${schema.enum.join(", ")}`),
-      );
-    }
-  }
-  if (typeof value === "string") {
-    const minLength = Number(schema.minLength);
-    const maxLength = Number(schema.maxLength);
-    if (Number.isFinite(minLength) && value.length < minLength) {
-      errors.push(
-        describeSchemaPath(path, `must be at least ${minLength} chars`),
-      );
-    }
-    if (Number.isFinite(maxLength) && value.length > maxLength) {
-      errors.push(
-        describeSchemaPath(path, `must be at most ${maxLength} chars`),
-      );
-    }
-    if (schema.pattern) {
-      try {
-        if (!new RegExp(String(schema.pattern)).test(value)) {
-          errors.push(
-            describeSchemaPath(path, "does not match required pattern"),
-          );
-        }
-      } catch {
-        // Ignore malformed local schema patterns instead of breaking tools/list.
-      }
-    }
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    const minimum = Number(schema.minimum);
-    const maximum = Number(schema.maximum);
-    if (Number.isFinite(minimum) && value < minimum) {
-      errors.push(describeSchemaPath(path, `must be >= ${minimum}`));
-    }
-    if (Number.isFinite(maximum) && value > maximum) {
-      errors.push(describeSchemaPath(path, `must be <= ${maximum}`));
-    }
-  }
-  if (Array.isArray(value)) {
-    const minItems = Number(schema.minItems);
-    const maxItems = Number(schema.maxItems);
-    if (Number.isFinite(minItems) && value.length < minItems) {
-      errors.push(
-        describeSchemaPath(path, `must contain at least ${minItems} item(s)`),
-      );
-    }
-    if (Number.isFinite(maxItems) && value.length > maxItems) {
-      errors.push(
-        describeSchemaPath(path, `must contain at most ${maxItems} item(s)`),
-      );
-    }
-    if (schema.items) {
-      value.forEach((entry, index) =>
-        validateAgainstSchema(entry, schema.items, `${path}[${index}]`, errors),
-      );
-    }
-  }
-  if (isPlainObject(value)) {
-    const properties = isPlainObject(schema.properties)
-      ? schema.properties
-      : {};
-    const required = Array.isArray(schema.required)
-      ? schema.required.map((entry) => String(entry))
-      : [];
-    for (const key of required) {
-      if (!(key in value)) {
-        errors.push(
-          describeSchemaPath(path ? `${path}.${key}` : key, "is required"),
-        );
-      }
-    }
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(value)) {
-        if (!(key in properties)) {
-          errors.push(
-            describeSchemaPath(
-              path ? `${path}.${key}` : key,
-              "unknown argument",
-            ),
-          );
-        }
-      }
-    }
-    for (const [key, childSchema] of Object.entries(properties)) {
-      if (key in value) {
-        validateAgainstSchema(
-          value[key],
-          childSchema,
-          path ? `${path}.${key}` : key,
-          errors,
-        );
-      }
-    }
-  }
-}
+// Only these MCP projections narrow the shared executable input contract.
+const projectedValidators = new Map<
+  string,
+  ReturnType<typeof compileHostBridgeInputSchema>
+>();
 
 function validateToolArguments(
   tool: ToolDefinition,
   args: Record<string, unknown>,
 ) {
-  const errors: string[] = [];
-  validateAgainstSchema(args, tool.inputSchema, "", errors);
-  if (errors.length > 0) {
+  const name = tool.name;
+  let projected = projectedValidators.get(name);
+  if (
+    !projected &&
+    (name === ZOTERO_MCP_TOOL_SCHEMAS_GET ||
+      name === ZOTERO_MCP_TOOL_PAPER_ARTIFACTS_READ)
+  ) {
+    projected = compileHostBridgeInputSchema(tool.inputSchema);
+    projectedValidators.set(name, projected);
+  }
+  const violations = projected
+    ? projected(args)
+    : validateHostBridgeCapabilityInput(name, args);
+  if (violations.length) {
     throw new ZoteroMcpToolInputError(
-      `Invalid arguments for ${tool.name}: ${errors.join("; ")}`,
-      { errors },
+      `Invalid arguments for ${name}: ${violations.map((v) => v.reason).join(", ")}`,
+      {
+        schema: "host-bridge.argument-error.v1",
+        phase: "capability_input",
+        capability: name,
+        violations,
+        truncated: false,
+      },
     );
   }
 }
@@ -852,7 +714,7 @@ function resolveToolArguments(params: unknown) {
     return {};
   }
   const args = (params as { arguments?: unknown }).arguments;
-  return isPlainObject(args) ? args : {};
+  return args === undefined ? {} : args;
 }
 
 function resolveProtocolVersion(params: unknown) {
@@ -921,11 +783,60 @@ function normalizePermissionDecision(
 }
 
 const ZOTERO_MCP_ADMISSION_NOTICE =
-  " MCP tools mirror Host Bridge capability names and return { capability, approval, data }. Up to nine ordinary tool requests may be in flight; initialize, tools/list, notifications, and diagnostic.get_status bypass this admission. An additional ordinary request receives zotero_mcp_inflight_limit. Host-native critical sections remain serialized by the Host capability broker. For library scans use library.list_items. library.get_note_detail chunks ordinary note content; managed notes return their complete semantic payload and serialized byte facts, or a typed resource limit failure. After write tools, verify state before retrying. If you receive zotero_mcp_inflight_limit, zotero_mcp_tool_timeout, or zotero_mcp_tool_circuit_open, wait and retry later or call diagnostic.get_status.";
+  "MCP tools mirror Host Bridge capability names and return { capability, approval, data }. Up to nine ordinary tool requests may be in flight; initialize, tools/list, notifications, and diagnostic.get_status bypass this admission. An additional ordinary request receives zotero_mcp_inflight_limit. Host-native critical sections remain serialized by the Host capability broker. For library scans use library.list_items. library.get_note_detail chunks ordinary note content; managed notes return their complete semantic payload and serialized byte facts, or a typed resource limit failure. After write tools, verify state before retrying. If you receive zotero_mcp_inflight_limit, zotero_mcp_tool_timeout, or zotero_mcp_tool_circuit_open, wait and retry later or call diagnostic.get_status.";
+
+const paperRef = { type: "string", pattern: "\\S" };
+const paperRefs = { type: "array", minItems: 1, items: paperRef };
+const paperRefFields = {
+  paper_ref: paperRef,
+  paperRef,
+  paper_refs: paperRefs,
+  paperRefs,
+};
+const paperRefChoices = Object.keys(paperRefFields).map((key) => ({
+  required: [key],
+}));
 
 function mcpInputSchemaForCapability(
+  name: string,
   inputSchema: Record<string, unknown>,
 ): JsonObjectSchema {
+  if (name === ZOTERO_MCP_TOOL_SCHEMAS_GET)
+    return objectSchema({
+      kind: {
+        type: "string",
+        description:
+          "Optional compatibility field. All schema metadata is returned.",
+      },
+    });
+  if (name === ZOTERO_MCP_TOOL_PAPER_ARTIFACTS_READ)
+    return {
+      ...inputSchema,
+      type: "object",
+      properties: {
+        ...(inputSchema.properties as Record<string, unknown>),
+        ...paperRefFields,
+      },
+      anyOf: paperRefChoices,
+    };
+  if (name === "library.list_items") {
+    const properties = inputSchema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    return {
+      ...inputSchema,
+      type: "object",
+      properties: {
+        ...properties,
+        limit: {
+          ...properties.limit,
+          default: MCP_LIBRARY_LIST_LIMIT_DEFAULT,
+          description: `Page size. Values above ${MCP_LIBRARY_LIST_LIMIT_MAX} are capped at ${MCP_LIBRARY_LIST_LIMIT_MAX}.`,
+        },
+      },
+    };
+  }
   if (typeof inputSchema.$ref === "string") {
     const [schemaId, fragment] = inputSchema.$ref.split("#");
     if (fragment?.startsWith("/$defs/")) {
@@ -971,15 +882,14 @@ function listHostBridgeMcpToolDefinitions(
       name: capability.name,
       title: capability.name,
       description: capability.summary,
-      inputSchema: mcpInputSchemaForCapability(capability.inputSchema),
+      inputSchema: mcpInputSchemaForCapability(
+        capability.name,
+        capability.inputSchema,
+      ),
       handler: async (args, context) =>
         callHostBridgeCapabilityAsMcpTool(capability.name, args, context),
     }));
 }
-
-const HOST_BRIDGE_MCP_ALLOWED_ARGS: Record<string, string[]> = {
-  "schemas.get": ["kind"],
-};
 
 function normalizeHostBridgeMcpInput(
   capabilityName: string,
@@ -1271,26 +1181,6 @@ async function callHostBridgeCapabilityAsMcpTool(
     );
   }
   const normalizedInput = normalizeHostBridgeMcpInput(capability.name, input);
-  const violations = validateHostBridgeCapabilityInput(
-    capability.name,
-    normalizedInput,
-  );
-  if (violations.length) {
-    throw new ZoteroMcpToolInputError(
-      `Input for ${capability.name} does not satisfy its executable contract`,
-      {
-        schema: "host-bridge.argument-error.v1",
-        phase: "capability_input",
-        capability: capability.name,
-        violations,
-        truncated: false,
-      },
-    );
-  }
-  const allowedArgs = HOST_BRIDGE_MCP_ALLOWED_ARGS[capability.name];
-  if (allowedArgs) {
-    assertKnownArgs(capability.name, normalizedInput, allowedArgs);
-  }
   const approval = await requestCapabilityApprovalForMcp({
     capability,
     input: normalizedInput,
@@ -1307,6 +1197,12 @@ async function callHostBridgeCapabilityAsMcpTool(
       structuredContent: {
         capability: capability.name,
         approval,
+        error_code:
+          approval === "denied" ? "permission_denied" : "approval_unavailable",
+        suggestion:
+          approval === "denied"
+            ? "Respect the denial. Request a different operation only with user consent."
+            : "Restore the Zotero approval interface before requesting this operation.",
         data: null,
       },
     });
@@ -1386,7 +1282,7 @@ export function listZoteroMcpTools(
   ).map((tool) => ({
     name: tool.name,
     title: tool.title,
-    description: `${tool.description}${ZOTERO_MCP_ADMISSION_NOTICE}`,
+    description: tool.description,
     inputSchema: tool.inputSchema,
   }));
 }
@@ -1426,6 +1322,7 @@ export async function handleZoteroMcpJsonRpc(
         id: request.id ?? null,
         result: {
           protocolVersion: resolveProtocolVersion(request.params),
+          instructions: ZOTERO_MCP_ADMISSION_NOTICE,
           capabilities: {
             tools: {},
           },
@@ -1477,10 +1374,23 @@ export async function handleZoteroMcpJsonRpc(
           "Unknown Zotero MCP tool",
           {
             toolName,
+            suggestion:
+              "Use tools/list to select an available tool in this scope.",
           },
         );
       }
       const toolArguments = resolveToolArguments(request.params);
+      if (!isPlainObject(toolArguments))
+        return jsonRpcError(
+          request.id ?? null,
+          -32602,
+          "Tool arguments must be an object",
+          {
+            toolName,
+            suggestion:
+              "Pass a JSON object as arguments, or omit arguments for a tool with no inputs.",
+          },
+        );
       try {
         validateToolArguments(tool, toolArguments);
       } catch (error) {
@@ -1503,6 +1413,8 @@ export async function handleZoteroMcpJsonRpc(
         }
         return jsonRpcError(request.id ?? null, -32602, message, {
           toolName,
+          suggestion:
+            "Correct the indicated fields using the inputSchema from tools/list.",
           errorName: error instanceof Error ? error.name : "Error",
           details:
             error instanceof ZoteroMcpToolInputError
@@ -1597,6 +1509,10 @@ export async function handleZoteroMcpJsonRpc(
         }
         return jsonRpcError(request.id ?? null, -32602, message, {
           toolName,
+          suggestion:
+            error instanceof ZoteroMcpToolInputError
+              ? "Check the reported constraints against the tool inputSchema."
+              : "Verify the operation state in Zotero before repeating the call.",
           errorName: error instanceof Error ? error.name : "Error",
           details:
             error instanceof ZoteroMcpToolInputError
