@@ -260,6 +260,19 @@ describe("Pi provider configuration", function () {
       ["card-claude"],
       "models are filtered to the selected provider connection",
     );
+    const switchedSubmission = resolveWorkflowSettingsSubmission({
+      workflow,
+      backend,
+      settings: { providerOptions: scopedForm.providerOptions },
+    });
+    assert.equal(
+      switchedSubmission.runtimeProviderOptions.piConfigurationId,
+      "card-claude",
+    );
+    assert.notProperty(
+      switchedSubmission.runtimeProviderOptions,
+      "piConnectionId",
+    );
     assert.deepEqual(
       rebaseWorkflowProviderOptionsForModelProviderChange({
         ...context,
