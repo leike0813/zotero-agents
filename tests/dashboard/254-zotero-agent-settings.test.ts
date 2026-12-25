@@ -1548,6 +1548,44 @@ describe("zotero agent settings page (src/dashboard)", function () {
     );
   });
 
+  it("binds DeepSeek search to a saved official card without a second key", async function () {
+    const snapshot = withConnection();
+    const id = "deepseek-native";
+    Object.assign(snapshot.state.connections[0], {
+      provider: "deepseek",
+      baseUrl: "https://api.deepseek.com",
+    });
+    snapshot.state.configurations[0].provider = "deepseek";
+    snapshot.webSources = [
+      {
+        id,
+        kind: id,
+        label: "DeepSeek",
+        enabled: false,
+        billable: true,
+        configured: false,
+        missing: ["connection"],
+      },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("search");
+    page.controller.handlers.editWebSource(id);
+    assert.isNull(byTestId(page.root, "web-editor-secret"));
+    assert.isNull(byTestId(page.root, "web-editor-model"));
+    const connection = byTestId(page.root, "web-editor-connection")!;
+    connection.querySelector("button")!.click();
+    await flush();
+    assert.isNull(byTestId(page.root, "web-editor-connection-option-card-2"));
+    click(page.root, "web-editor-connection-option-card-1");
+    await flush();
+    click(page.root, "web-editor-save");
+    const save = page.actions.find(
+      (entry) => entry.action === "pi-web-save-sources",
+    )!;
+    assert.equal(save.payload.sources[0].modelConfigurationId, "card-1");
+    assert.notProperty(save.payload, "secret");
+  });
+
   it("saves a keyless custom connection without a secret and with the local approval it asked for", async function () {
     const page = createPage(baseSnapshot());
     page.controller.handlers.startAddConnection("custom");

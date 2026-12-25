@@ -19,6 +19,7 @@
 //   cleared when that save settles successfully, kept when it fails, and never
 //   put into a selection, a fingerprint or a status message.
 
+import { PI_WEB_SOURCE_CATALOG } from "../shared/piWebSourceContract";
 import type {
   ZoteroAgentSettingsActionEnvelopeFor,
   ZoteroAgentSettingsActionName,
@@ -3452,7 +3453,10 @@ export function createZoteroAgentSettingsController(
 
   function nativeCards(source: ZoteroAgentSettingsWebSource) {
     return cards()
-      .filter((card) => card.provider === nativeProvider(source))
+      .filter(
+        (card) =>
+          card.provider === PI_WEB_SOURCE_CATALOG[source.kind]?.provider,
+      )
       .map((card) => ({
         value: card.id,
         label: card.name,
@@ -3460,20 +3464,12 @@ export function createZoteroAgentSettingsController(
       }));
   }
 
-  function nativeProvider(source: ZoteroAgentSettingsWebSource): string {
-    return source.kind === "openai-native"
-      ? "openai"
-      : source.kind === "anthropic-native"
-        ? "anthropic"
-        : "";
-  }
-
   function buildWebEditor() {
     const draft = state.webDraft;
     const source = draft ? webSource(draft.id) : undefined;
     if (!draft || !source) return null;
     const fields = draft.fields;
-    const isNative = source.kind.endsWith("-native");
+    const isNative = !!PI_WEB_SOURCE_CATALOG[source.kind]?.provider;
     const choices = nativeCards(source);
     const selected = cards().find(
       (card) => card.id === fields.modelConfigurationId,
@@ -3500,7 +3496,7 @@ export function createZoteroAgentSettingsController(
           : null,
       connection: isNative
         ? {
-            value: selected?.connectionId || "",
+            value: selected?.id || "",
             label: text(labels(), "webConnection", "Model connection"),
             options: [
               {
@@ -3531,27 +3527,32 @@ export function createZoteroAgentSettingsController(
                 ),
           }
         : null,
-      model: isNative
-        ? {
-            value: fields.searchModelId,
-            label: text(labels(), "webModel", "Search model"),
-            options: [
-              {
-                value: "",
-                label: text(labels(), "webPickModel", "Choose a search model"),
-              },
-              ...(selected?.reasoningLevels
-                ? selected.reasoningLevels.map((level) => ({
-                    value: level,
-                    label: reasoningLabel(labels(), level),
-                  }))
-                : []),
-              ...(selected
-                ? [{ value: selected.modelId, label: selected.name }]
-                : []),
-            ],
-          }
-        : null,
+      model:
+        isNative && source.kind !== "deepseek-native"
+          ? {
+              value: fields.searchModelId,
+              label: text(labels(), "webModel", "Search model"),
+              options: [
+                {
+                  value: "",
+                  label: text(
+                    labels(),
+                    "webPickModel",
+                    "Choose a search model",
+                  ),
+                },
+                ...(selected?.reasoningLevels
+                  ? selected.reasoningLevels.map((level) => ({
+                      value: level,
+                      label: reasoningLabel(labels(), level),
+                    }))
+                  : []),
+                ...(selected
+                  ? [{ value: selected.modelId, label: selected.name }]
+                  : []),
+              ],
+            }
+          : null,
       endpoint:
         !isNative && source.kind === "searxng"
           ? {

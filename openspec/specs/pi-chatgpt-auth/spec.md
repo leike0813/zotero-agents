@@ -52,6 +52,12 @@ The system SHALL verify RS256 ID tokens against fixed OpenAI JWKS, including iss
 
 Renewal SHALL be on demand and single-flight per registration, atomically saving the latest rotating material with revision/generation checks. A canceled waiter SHALL NOT discard an already-started renewal. Invalid or unconfirmed rotation SHALL require safe recovery rather than blind replay; deletion, replacement and shutdown SHALL prevent late restoration.
 
+#### Scenario: Startup after the rotated credential was saved
+
+- **WHEN** a registration still has a rotation marker and the saved credential decrypts with a changed revision, unchanged identity revision and matching account and client
+- **THEN** startup SHALL reconcile the granted scopes and clear the marker before reporting registration status or admitting inference, without sending a refresh request
+- **AND** an unconfirmed rotation SHALL remain blocked independently of other registrations
+
 #### Scenario: Waiter cancels during refresh
 
 - **WHEN** one caller cancels after a shared refresh starts

@@ -218,11 +218,15 @@ describe("Pi Brokered Web Tools", function () {
       },
     });
     const sources = service.listSources();
-    assert.lengthOf(sources, 8);
+    assert.include(
+      sources.map((s) => s.kind),
+      "deepseek-native",
+    );
     assert.deepEqual(
       sources.filter((s) => s.enabled).map((s) => s.kind),
       ["exa-mcp"],
     );
+
     const frozen = await service.freezeForTurn();
     service.saveSources([...sources].reverse());
     assert.equal(frozen.sources[0].source.kind, "exa-mcp");
@@ -269,6 +273,87 @@ describe("Pi Brokered Web Tools", function () {
       );
     } finally {
       setPref("piProviderConfigurationJson", priorModel as string);
+    }
+  });
+
+  it("adds disabled DeepSeek to a saved list and searches with the official connection only", async function () {
+    const prior = getPref("piProviderConfigurationJson");
+    try {
+      setPref("piProviderConfigurationJson", "");
+      const id = "deepseek-native";
+      let requests = 0;
+      const service = createPiBrokeredWebTools({
+        credentialRevision: () => "r",
+        credential: async (key, namespace) => {
+          assert.equal(key, "deepseek-key");
+          assert.equal(namespace, "model-provider");
+          return { kind: "api-key", secret: "fixture" };
+        },
+        request: async (input) => {
+          requests++;
+          assert.equal(input.kind, "deepseek-search");
+          assert.equal(input.url, "https://api.deepseek.com/v1/tools/search");
+          assert.equal(input.headers?.Authorization, "Bearer fixture");
+          assert.equal(JSON.parse(input.body!).query, "q");
+          return {
+            requestedUrl: input.url,
+            finalUrl: input.url,
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                results: [
+                  {
+                    title: "Result",
+                    url: "https://example.org/article",
+                    snippet: "Summary",
+                  },
+                ],
+              }),
+            ),
+          };
+        },
+      });
+      service.saveSources(
+        service.listSources().filter((s) => s.kind === "brave-http"),
+      );
+      const sources = service.listSources();
+      assert.deepEqual(
+        sources.map((s) => s.kind),
+        ["brave-http", id],
+      );
+      assert.isFalse(sources[1].enabled);
+      assert.isTrue(service.describeSavedSource(id)!.billable);
+      saveModelCard({
+        id: "ds",
+        provider: "deepseek",
+        modelId: "deepseek-flash",
+        authVariant: "api-key",
+        credentialRef: "deepseek-key",
+      });
+      service.saveSources([
+        { ...sources[1], enabled: true, modelConfigurationId: "ds" },
+      ]);
+      const result = await service.search(
+        await service.freezeForTurn(),
+        { query: "q" },
+        new AbortController().signal,
+        async () => {},
+      );
+      assert.equal(result.resultKind, "raw_results");
+      if (result.resultKind === "raw_results")
+        assert.equal(result.results[0].snippet, "Summary");
+      const state = JSON.parse(String(getPref("piProviderConfigurationJson")));
+      state.connections[0].baseUrl = "https://other.example.org/v1";
+      setPref("piProviderConfigurationJson", JSON.stringify(state));
+      assert.isNotEmpty(service.describeSavedSource(id)!.missing);
+      assert.notEqual(
+        (await service.testSource(id, "test")).status,
+        "available",
+      );
+      assert.equal(requests, 1);
+    } finally {
+      setPref("piProviderConfigurationJson", prior as string);
     }
   });
 

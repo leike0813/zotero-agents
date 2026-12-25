@@ -177,6 +177,7 @@ export type PiBrokeredWebOperationKind =
   | "perplexity"
   | "openai"
   | "anthropic"
+  | "deepseek-search"
   | "searxng";
 
 export type PiBrokeredWebOperation = {
@@ -259,6 +260,16 @@ export const PI_BROKERED_WEB_OPERATION_PROFILES: Record<
     headers: ["accept", "content-type", "x-api-key", "anthropic-version"],
     bodyAllowed: true,
     allowRedirects: true,
+    sameOriginRedirects: true,
+  },
+  "deepseek-search": {
+    origin: "https://api.deepseek.com",
+    path: "/v1/tools/search",
+    method: "POST",
+    credentialed: true,
+    headers: ["accept", "content-type", "authorization"],
+    bodyAllowed: true,
+    allowRedirects: false,
     sameOriginRedirects: true,
   },
   searxng: {
