@@ -123,13 +123,13 @@ class CatalogFailure extends Error {
 function readDefinition(
   capabilityId: string,
   name: string,
+  description: string,
   schema: Record<string, unknown>,
   read: (
     args: JsonObject,
     signal: AbortSignal,
   ) => Promise<JsonValue> | JsonValue,
   effects: PiGatewayEffect[] = ["bounded-read"],
-  description = `Read Zotero ${capabilityId.replaceAll("_", " ")}`,
   resourceKeys: string[] = [],
   timeLimitMs?: number,
 ): PiGatewayToolDefinition {
@@ -457,12 +457,14 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "context.get_current_view",
       "zotero_context_get_current_view",
+      "Identify the active Zotero library and view before scoping a read.",
       objectSchema({}),
       () => broker.context.getCurrentView() as JsonValue,
     ),
     readDefinition(
       "context.get_selected_items",
       "zotero_context_get_selected_items",
+      "Read a page of the user's selected items in the current Zotero view.",
       objectSchema(pageProperties),
       (input, signal) =>
         broker.context.getSelectedItems(
@@ -473,6 +475,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.search_items",
       "zotero_library_search_items",
+      "Search regular Zotero items by a lexical query across metadata, fulltext and managed analysis. Results retain item summaries, evidence matches, coverage and issues; pass nextCursor unchanged for continuation.",
       materializeSynthesisProtocolDefinitionSchema(
         SYNTHESIS_SEARCH_SCHEMA_ID,
         "EvidenceSearchRequest",
@@ -485,25 +488,24 @@ export function createZoteroNativeToolDefinitions(args: {
           control(signal),
         ) as Promise<JsonValue>,
       ["bounded-read"],
-      "Search regular Zotero items by a lexical query across metadata, fulltext and managed analysis. Results retain item summaries, evidence matches, coverage and issues; pass nextCursor unchanged for continuation.",
       [],
       synthesisHostCapabilityTransportDeadlineMs("library.search_items"),
     ),
     readDefinition(
       "library.list_items",
       "zotero_library_list_items",
+      "Enumerate regular Zotero items with source pagination and an optional literal filter. Use zotero_library_search_items for relevance-ranked content search.",
       objectSchema({ ...listProperties, ...pageProperties }),
       (input, signal) =>
         broker.library.listItems(
           input as LibraryListItemsRequestDto,
           control(signal),
         ) as Promise<JsonValue>,
-      ["bounded-read"],
-      "Enumerate regular Zotero items with source pagination and an optional literal filter. Use zotero_library_search_items for relevance-ranked content search.",
     ),
     readDefinition(
       "library.list_collections",
       "zotero_library_list_collections",
+      "List collections in a library. Keep the returned keys for collection-scoped reads.",
       objectSchema({ libraryId: listProperties.libraryId, ...pageProperties }),
       (input, signal) =>
         broker.library.listCollections(
@@ -514,6 +516,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.list_saved_searches",
       "zotero_library_list_saved_searches",
+      "List saved searches in a library with their keys.",
       objectSchema({ libraryId: listProperties.libraryId, ...pageProperties }, [
         "libraryId",
       ]),
@@ -526,6 +529,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.get_item_detail",
       "zotero_library_get_item_detail",
+      "Read one Zotero item's details using its libraryId and key.",
       objectSchema(ref, ["ref"]),
       async (input, signal) => {
         const detail = await broker.library.getItemDetail(
@@ -544,6 +548,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.get_item_notes",
       "zotero_library_get_item_notes",
+      "List a page of notes for a parent item. Use a note ref to read its content.",
       objectSchema(refPage, ["ref"]),
       (input, signal) =>
         broker.library.getItemNotes(
@@ -555,6 +560,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.get_note_detail",
       "zotero_library_get_note_detail",
+      "Read an individual note by note ref in HTML or text. Managed notes retain their semantic payload.",
       objectSchema(
         { ...ref, format: { type: "string", enum: ["html", "text"] } },
         ["ref", "format"],
@@ -583,6 +589,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.get_item_attachments",
       "zotero_library_get_item_attachments",
+      "List attachments for an item and copy available files into the workspace. Check each file's state before reading.",
       objectSchema(refPage, ["ref"]),
       async (input, signal) => {
         const page = await broker.library.getItemAttachments(
@@ -620,12 +627,12 @@ export function createZoteroNativeToolDefinitions(args: {
         } as JsonValue;
       },
       fileEffects,
-      undefined,
       [workspace.outputResourceKey],
     ),
     readDefinition(
       "library.list_annotations",
       "zotero_library_list_annotations",
+      "List annotations for the referenced resource, one page at a time.",
       objectSchema(refPage, ["ref"]),
       (input, signal) =>
         broker.library.listAnnotations(
@@ -637,6 +644,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.export_annotations",
       "zotero_library_export_annotations",
+      "Export annotations to a workspace file in Markdown (default) or JSON.",
       objectSchema(
         { ...ref, format: { type: "string", enum: ["markdown", "json"] } },
         ["ref"],
@@ -666,12 +674,12 @@ export function createZoteroNativeToolDefinitions(args: {
         }
       },
       fileEffects,
-      undefined,
       [workspace.outputResourceKey],
     ),
     readDefinition(
       "metadata.translate_identifier",
       "zotero_metadata_translate_identifier",
+      "Look up metadata externally by DOI, ISBN, arXiv ID or PMID.",
       objectSchema(
         {
           type: { type: "string", enum: ["DOI", "ISBN", "arXiv", "PMID"] },
@@ -689,6 +697,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.readiness_audit",
       "zotero_library_readiness_audit",
+      "Check a page of items for PDF, Markdown or analysis availability. Set missingOnly to focus on gaps.",
       objectSchema({
         ...listProperties,
         ...pageProperties,
@@ -712,6 +721,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.get_item_audit_state",
       "zotero_library_get_item_audit_state",
+      "Check readiness and missing materials for one library item.",
       objectSchema(ref, ["ref"]),
       (input, signal) =>
         broker.library.getItemAuditState(
@@ -722,6 +732,7 @@ export function createZoteroNativeToolDefinitions(args: {
     readDefinition(
       "library.traverse_items",
       "zotero_library_traverse_items",
+      "Write a bounded scan of top-level regular items to workspace NDJSON. Check completeness before continuing with resumeCursor.",
       objectSchema(
         {
           ...listProperties,
@@ -767,7 +778,6 @@ export function createZoteroNativeToolDefinitions(args: {
         }
       },
       fileEffects,
-      undefined,
       [workspace.outputResourceKey],
     ),
   ];
@@ -850,6 +860,7 @@ type PiGatewayPreflightCaller = Parameters<
 
 type NativeMutationSpec = {
   capabilityId: string;
+  description: string;
   operation: MutationOperation;
   name: string;
   enhanced: boolean;
@@ -1088,6 +1099,8 @@ function logicalListOverflow(keys: string[]) {
     if (seen.size <= ZOTERO_NATIVE_MUTATION_LIST_LIMIT) return undefined;
     return {
       reason: "logical_list_limit",
+      suggestion:
+        "Split add and remove into smaller batches within the combined limit. Keep the two lists disjoint.",
       limit: ZOTERO_NATIVE_MUTATION_LIST_LIMIT,
       observed: seen.size,
     };
@@ -1194,6 +1207,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
     capabilityId: string,
     operation: MutationOperation,
     name: string,
+    description: string,
     projectResult: MutationResultProjection,
     options: {
       enhanced?: boolean;
@@ -1208,6 +1222,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       capabilityId,
       operation,
       name,
+      description,
       projectResult,
       enhanced: options.enhanced === true,
       files: options.files === true,
@@ -1225,10 +1240,12 @@ function createMutationSpecs(): NativeMutationSpec[] {
     capabilityId: string,
     operation: MutationOperation,
     name: string,
+    description: string,
   ): NativeMutationSpec => ({
     capabilityId,
     operation,
     name,
+    description,
     enhanced: true,
     files: false,
     projectResult: projectManagedNoteResult,
@@ -1248,12 +1265,14 @@ function createMutationSpecs(): NativeMutationSpec[] {
     capabilityId: string,
     operation: MutationOperation,
     name: string,
+    description: string,
     artifact: { key: "references" | "citationAnalysis" | "score"; def: string },
     projected: { property: SchemaObject; defs: Record<string, unknown> },
   ): NativeMutationSpec => ({
     capabilityId,
     operation,
     name,
+    description,
     enhanced: true,
     files: false,
     projectResult: projectLiteratureArtifact,
@@ -1269,6 +1288,10 @@ function createMutationSpecs(): NativeMutationSpec[] {
   ): NativeMutationSpec => ({
     capabilityId,
     operation: "trash.setItemsState",
+    description:
+      state === "trashed"
+        ? "Move the specified items to the trash."
+        : "Restore the specified items from the trash.",
     name,
     enhanced: true,
     files: false,
@@ -1288,6 +1311,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "literature.ingest",
       "literature.ingest",
       "zotero_literature_ingest",
+      "Ingest a paper into the selected library or collection. A pdfUrl may trigger a download.",
       (result) => ({
         ...(projectItemResult(result) as JsonObject),
         ...pickFields(result, [
@@ -1303,18 +1327,21 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "item.create",
       "item.create",
       "zotero_item_create",
+      "Create an item with metadata and optional initial tags, collections and related items.",
       projectItemResult,
     ),
     passthrough(
       "item.update_metadata",
       "item.updateMetadata",
       "zotero_item_update_metadata",
+      "Apply a metadata patch to one item.",
       projectItemResult,
     ),
     passthrough(
       "item.update_tags",
       "item.updateTags",
       "zotero_item_update_tags",
+      "Supply both add and remove, using [] for the unused side. Keep tags disjoint, nonblank and free of managed status tags.",
       projectItemResult,
       {
         overflow: logicalListOverflow(["add", "remove"]),
@@ -1324,18 +1351,21 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "item.add_related_items",
       "item.addRelated",
       "zotero_item_add_related_items",
+      "Relate sourceRef to the items in relatedRefs.",
       projectRelatedMutation,
     ),
     passthrough(
       "item.remove_related_items",
       "item.removeRelated",
       "zotero_item_remove_related_items",
+      "Remove related-item links from sourceRef without deleting the items.",
       projectRelatedMutation,
     ),
     passthrough(
       "note.create",
       "notes.create",
       "zotero_note_create",
+      "Create a note at the specified placement with optional initial tags.",
       projectNoteSummaryResult,
       {
         close: (schema) => {
@@ -1348,6 +1378,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "note.update_content",
       "notes.updateContent",
       "zotero_note_update_content",
+      "Replace the content of the note identified by noteRef.",
       projectNoteSummaryResult,
       {
         close: (schema) => {
@@ -1360,31 +1391,45 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "collection.create",
       "collection.create",
       "zotero_collection_create",
+      "Create a collection at the specified placement with optional initial members.",
       projectCollectionResult,
     ),
     passthrough(
       "collection.update",
       "collection.update",
       "zotero_collection_update",
+      "Apply a patch to the referenced collection.",
       projectCollectionResult,
     ),
     passthrough(
       "collection.update_membership",
       "collection.updateMembership",
       "zotero_collection_update_membership",
+      "Update membership within one library. Supply both add and remove with disjoint refs and at least one change. Use [] for the unused side.",
       projectMembershipResult,
-      { overflow: logicalListOverflow(["add", "remove"]) },
+      {
+        overflow: logicalListOverflow(["add", "remove"]),
+        close: (schema) => ({
+          ...schema,
+          anyOf: [
+            { properties: { add: { minItems: 1 } } },
+            { properties: { remove: { minItems: 1 } } },
+          ],
+        }),
+      },
     ),
     passthrough(
       "attachment.update_metadata",
       "attachments.updateMetadata",
       "zotero_attachment_update_metadata",
+      "Patch attachment metadata without replacing its file.",
       projectAttachmentResult,
     ),
     passthrough(
       "item.change_type",
       "item.changeType",
       "zotero_item_change_type",
+      "Change the item type. Preview incompatible data before committing.",
       projectItemResult,
       { enhanced: true },
     ),
@@ -1392,6 +1437,8 @@ function createMutationSpecs(): NativeMutationSpec[] {
       capabilityId: "attachment.import",
       operation: "attachments.create",
       name: "zotero_attachment_import",
+      description:
+        "Import a file as a stored attachment at the specified placement.",
       enhanced: true,
       files: true,
       projectResult: projectAttachmentResult,
@@ -1414,6 +1461,8 @@ function createMutationSpecs(): NativeMutationSpec[] {
       capabilityId: "attachment.replace_file",
       operation: "attachments.replaceFile",
       name: "zotero_attachment_replace_file",
+      description:
+        "Replace the referenced attachment's file using a workspace path.",
       enhanced: true,
       files: true,
       projectResult: projectAttachmentOutcomeResult,
@@ -1430,6 +1479,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "attachment.move",
       "attachments.move",
       "zotero_attachment_move",
+      "Move an attachment to the specified placement.",
       projectAttachmentOutcomeResult,
       { enhanced: true },
     ),
@@ -1439,16 +1489,19 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "managed_note.write_custom",
       "managed_note.write_custom",
       "zotero_custom_note_write",
+      "Write a managed custom note from title and Markdown at the supplied target.",
     ),
     managedNoteSpec(
       "managed_note.write_conversation",
       "managed_note.write_conversation",
       "zotero_conversation_note_write",
+      "Write a managed conversation note from title and Markdown at the supplied target.",
     ),
     passthrough(
       "literature_artifact.upsert_digest",
       "literature_artifact.upsert_digest",
       "zotero_literature_digest_upsert",
+      "Create or update the parent item's managed Markdown digest.",
       projectLiteratureArtifact,
       { enhanced: true },
     ),
@@ -1456,6 +1509,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "literature_artifact.upsert_references",
       "literature_artifact.upsert_references",
       "zotero_literature_references_upsert",
+      "Create or update the parent item's structured reference list.",
       { key: "references", def: "sourceReferenceArtifact" },
       SOURCE_REFERENCE_ARTIFACT,
     ),
@@ -1463,6 +1517,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "literature_artifact.upsert_citation_analysis",
       "literature_artifact.upsert_citation_analysis",
       "zotero_literature_citation_analysis_upsert",
+      "Create or update the parent item's structured citation analysis.",
       { key: "citationAnalysis", def: "citationAnalysisArtifact" },
       CITATION_ANALYSIS_ARTIFACT,
     ),
@@ -1470,6 +1525,7 @@ function createMutationSpecs(): NativeMutationSpec[] {
       "literature_artifact.upsert_score",
       "literature_artifact.upsert_score",
       "zotero_literature_score_upsert",
+      "Create or update the parent item's structured literature score.",
       { key: "score", def: "literatureScoreArtifact" },
       SCORE_ARTIFACT,
     ),
@@ -1680,6 +1736,9 @@ function terminalExecution(
       ...receipt,
     };
   }
+  const invalidCombination =
+    attempt.error.code === "invalid_request" &&
+    attempt.error.details?.reason === "invalid_combination";
   return {
     status: "failed",
     effectCertainty: "confirmed_none",
@@ -1688,6 +1747,17 @@ function terminalExecution(
     details: {
       attemptId: attempt.attemptId,
       recovery: attempt.error.recovery,
+      ...(invalidCombination
+        ? {
+            reason: "invalid_combination",
+            suggestion:
+              attempt.operation === "item.updateTags"
+                ? "Use disjoint lists of nonblank tags, excluding managed status tags."
+                : attempt.operation === "collection.updateMembership"
+                  ? "Use disjoint add and remove lists in the collection's library, with at least one change."
+                  : "Check that the requested fields and target can be used together. Preview the corrected request with dryRun=true.",
+          }
+        : {}),
     },
     ...receipt,
   };
@@ -2048,7 +2118,9 @@ function mutationDefinition(
     delegation: "zotero",
     capabilityId: spec.capabilityId,
     name: spec.name,
-    description: "Mutate Zotero " + spec.capabilityId.replaceAll("_", " "),
+    description:
+      spec.description +
+      " Set dryRun=true to preview without applying changes.",
     schema: spec.schema,
     minimumEffects: ["bounded-read"],
     maxResultBytes: BYTE_LIMIT,

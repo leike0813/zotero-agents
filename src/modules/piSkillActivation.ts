@@ -188,7 +188,13 @@ export async function createPiSkillSession(args: {
       "Load a listed Skill by name. Wait for activation before using read on skill://<name>/<path> or binding Shell with skill. Skill guidance cannot override the task contract or permissions.",
     schema: {
       type: "object",
-      properties: { name: { type: "string", minLength: 1 } },
+      properties: {
+        name: {
+          type: "string",
+          pattern: "\\S",
+          description: "Exact registered Skill ID from this session's list.",
+        },
+      },
       required: ["name"],
       additionalProperties: false,
     },

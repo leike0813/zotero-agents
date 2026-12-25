@@ -129,6 +129,50 @@ function chatGPTResponseEvents(event: Record<string, any>) {
 }
 
 describe("Pi Brokered Web Tools", function () {
+  const webGateway = async (
+    service: ReturnType<typeof createPiBrokeredWebTools>,
+    capabilities: string[],
+    signal?: AbortSignal,
+  ) => {
+    return freezePiToolGatewayTurn({
+      owner: { kind: "conversation", ownerId: "web-gateway" },
+      turnId: "turn",
+      definitions: service.definitions(
+        await service.freezeForTurn(),
+        async () => {},
+      ),
+      runtimeCapability: {
+        identity: "fixture",
+        availableCapabilityIds: capabilities,
+      },
+      policy: {
+        mode: "automatic",
+        systemAllowedEffects: ["external-egress"],
+        authorizedEffects: ["external-egress"],
+        authorizedKeys: [],
+        maxConcurrent: 1,
+      },
+      ...(signal ? { signal } : {}),
+      hooks: {
+        recordStarted: async () => {},
+        recordReceipt: async () => {},
+        recordPermission: async () => {},
+      },
+    });
+  };
+
+  const runWeb = async (
+    service: ReturnType<typeof createPiBrokeredWebTools>,
+    call: { callId: string; name: string; arguments: Record<string, unknown> },
+    capability: string,
+    signal?: AbortSignal,
+  ) =>
+    (
+      await (
+        await webGateway(service, [capability], signal)
+      ).executeBatch([call])
+    ).results[0];
+
   it("uses a host window controller when the plugin global has none", async function () {
     const Controller = globalThis.AbortController;
     const service = createPiBrokeredWebTools({
@@ -2141,5 +2185,107 @@ describe("Pi Brokered Web Tools", function () {
     }
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(opens, 0);
+  });
+
+  it("rejects blank queries and malformed URLs before dispatch", async function () {
+    let dispatches = 0;
+    const service = createPiBrokeredWebTools({
+      inspect: async (url) => ({
+        origin: new URL(url).origin,
+        location: "public",
+      }),
+      request: async () => {
+        dispatches++;
+        throw new Error("must not dispatch");
+      },
+    });
+    const bad = [
+      ["web_search", "web.search", { query: "   " }, "invalid_request"],
+      [
+        "web_fetch",
+        "web.fetch",
+        { url: "ftp://example.org" },
+        "invalid_request",
+      ],
+      [
+        "web_fetch",
+        "web.fetch",
+        { url: "https://u:p@example.org" },
+        "policy_denied",
+      ],
+    ] as const;
+    for (const [name, capability, args, code] of bad) {
+      const result = await runWeb(
+        service,
+        { callId: name, name, arguments: args },
+        capability,
+      );
+      assert.equal(result.status, "failed");
+      assert.equal(result.failure?.code, code);
+      assert.equal(result.effectCertainty, "not_started");
+    }
+    assert.equal(dispatches, 0);
+    // Schema regex must accept uppercase schemes on Zotero 7's JS engine.
+    const definitions = service.definitions(
+      await service.freezeForTurn(),
+      async () => {},
+    );
+    const url = (
+      definitions.find((d) => d.name === "web_fetch")!.schema.properties
+        .url as { pattern: string }
+    ).pattern;
+    assert.match("HTTPS://example.org", new RegExp(url, "u"));
+  });
+
+  it("attributes web fetch failures without leaking private text", async function () {
+    const inspect = async (url: string) => ({
+      origin: new URL(url).origin,
+      location: "public" as const,
+    });
+    for (const scenario of [
+      [
+        () => {
+          throw new PiOutboundNetworkError("pi_network_invalid_url");
+        },
+        "pi_network_invalid_url",
+      ],
+      [
+        () => {
+          throw new Error("private network failure");
+        },
+        "web_fetch_failed",
+      ],
+      [
+        () => {
+          throw new PiOutboundNetworkError("pi_network_timeout");
+        },
+        "pi_network_timeout",
+      ],
+    ]) {
+      const service = createPiBrokeredWebTools({
+        inspect,
+        request: scenario[0],
+      });
+      const result = await runWeb(
+        service,
+        {
+          callId: "call",
+          name: "web_fetch",
+          arguments: { url: "https://example.org" },
+        },
+        "web.fetch",
+      );
+      assert.equal(
+        result.status,
+        scenario[1] === "pi_network_timeout" ? "state_unknown" : "failed",
+      );
+      assert.equal(result.failure?.code, scenario[1]);
+      assert.equal(
+        result.effectCertainty,
+        scenario[1] === "pi_network_timeout" ? "unknown" : "confirmed_none",
+      );
+      assert.isString((result.failure?.details as any)?.suggestion);
+      assert.notInclude(JSON.stringify(result), "private network failure");
+    }
   });
 });

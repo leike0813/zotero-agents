@@ -140,6 +140,9 @@ describe("Pi Tool Gateway foreground admission", function () {
       result.results.map((r) => r.failure?.code || r.status),
       ["invalid_request", "completed", "invalid_request"],
     );
+    assert.deepInclude(result.results[0].failure?.details, {
+      reason: "single_call_required",
+    });
     assert.equal(navigation.executions(), 0);
     assert.equal(read.executions(), 1);
   });
@@ -574,6 +577,11 @@ describe("Pi Tool Gateway shared behavior", function () {
       outcome.results.map((result) => result.failure?.code),
       ["invalid_request", "capability_unavailable"],
     );
+    assert.property(outcome.results[1].failure?.details, "suggestion");
+    assert.deepInclude((outcome.results[0].failure?.details as any).issues[0], {
+      field: "/path",
+      rule: "required",
+    });
     assert.equal(item.executions(), 0);
   });
 
@@ -883,6 +891,7 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.deepInclude(mixed.results[1].failure?.details, {
       reason: "exclusive_call_required",
     });
+    assert.property(mixed.results[1].failure?.details, "suggestion");
   });
 
   it("serializes one resource while independent calls run, then returns assistant order", async function () {

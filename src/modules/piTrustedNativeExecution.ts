@@ -400,8 +400,32 @@ function result(value: JsonValue): PiGatewayExecution {
 }
 
 function failure(code: string): PiGatewayExecution {
-  return { status: "failed", effectCertainty: "confirmed_none", code };
+  const suggestion = nativeSuggestions[code];
+  return {
+    status: "failed",
+    effectCertainty: "confirmed_none",
+    code,
+    ...(suggestion ? { details: { suggestion } } : {}),
+  };
 }
+
+const nativeSuggestions: Record<string, string> = {
+  pi_edit_ambiguous:
+    "Read the current file and provide an exact oldText occurring once.",
+  pi_edit_overlap: "Combine overlapping edits or re-read between edits.",
+  pi_file_not_regular: "Use a regular file path. List directories separately.",
+  pi_file_not_editable:
+    "Check that the target is an existing regular text file within the edit limit.",
+  pi_search_not_directory: "Use a workspace directory as the search root.",
+  pi_pattern_unsupported:
+    "Shorten the pattern. For literal text in grep set literal=true.",
+  pi_skill_not_active: "Activate the listed Skill first and wait for success.",
+  pi_skill_runtime_unavailable:
+    "Check the selected Skill runtime before running its script.",
+  pi_skill_changed: "Restore the original Skill or start a new session.",
+  pi_skill_path_invalid:
+    "Use a listed file under the activated skill://name/ root.",
+};
 
 function matchesGlob(pattern: string, value: string) {
   if (!pattern || pattern.length > 256 || value.length > 1024) return false;
@@ -1610,7 +1634,12 @@ export async function createPiTrustedNativeExecution(args: {
     return {
       capabilityId: `pi.native.${name}`,
       name,
-      description: `${name} a workspace file`,
+      description: {
+        read: "Read a workspace file. For text, offset is a one-based line number. Continue truncated reads with the next offset.",
+        edit: "Replace exact text in an existing workspace file. Each oldText must match once in the original. Edits must not overlap.",
+        write:
+          "Create or replace a complete workspace file. Read it first when existing content must be preserved.",
+      }[name],
       schema,
       minimumEffects: [effect],
       maxResultBytes: name === "read" ? 1024 * 1024 : 256 * 1024,
@@ -1849,10 +1878,21 @@ export async function createPiTrustedNativeExecution(args: {
       type: "object",
       properties: {
         path: pathSchema,
-        ...(name === "ls" ? {} : { pattern: pathSchema }),
+        ...(name === "ls"
+          ? {}
+          : {
+              pattern: {
+                ...pathSchema,
+                maxLength: name === "grep" ? 128 : 256,
+                description:
+                  name === "grep"
+                    ? "Use literal=true for fixed text. Regex mode excludes grouping, alternation, braces, backreferences and multiple quantifiers."
+                    : "Glob matched against workspace-relative paths.",
+              },
+            }),
         ...(name === "grep"
           ? {
-              glob: pathSchema,
+              glob: { ...pathSchema, maxLength: 256 },
               ignoreCase: { type: "boolean" },
               literal: { type: "boolean" },
               context: { type: "integer", minimum: 0, maximum: 10 },
@@ -2181,6 +2221,11 @@ export async function createPiTrustedNativeExecution(args: {
                 : { paths: entries.sort(), truncated },
             );
           } catch (error) {
+            if (
+              error instanceof Error &&
+              error.message === "pi_pattern_unsupported"
+            )
+              return failure(error.message);
             return failure(
               String(error).includes("canceled")
                 ? "pi_search_canceled"
@@ -2261,7 +2306,7 @@ export async function createPiTrustedNativeExecution(args: {
         capabilityId: `pi.native.${name}`,
         name,
         description:
-          "Run a native command in the workspace. Shell commands run alone between groups of independent calls. Wait for prerequisite results before requesting dependent calls." +
+          "Run an approval-controlled command in the workspace. Commands run serially. Wait for prerequisite results. Timeout is in seconds (default 900). An explicit skill must be active and replaces the default binding. Python is available only for a binding with a prepared Python runtime." +
           pythonUsage,
         ...(python
           ? {
@@ -2273,7 +2318,7 @@ export async function createPiTrustedNativeExecution(args: {
         schema: {
           type: "object",
           properties: {
-            command: { type: "string", minLength: 1 },
+            command: { type: "string", minLength: 1, pattern: "\\S" },
             ...(args.resolveSkill
               ? {
                   skill: {
@@ -2330,8 +2375,16 @@ export async function createPiTrustedNativeExecution(args: {
             bound = await bindShell(input.skill);
             if (bound?.key && !context.authorizedKeys?.includes(bound.key))
               return failure("pi_skill_changed");
-          } catch {
-            return failure("pi_skill_changed");
+          } catch (error) {
+            return failure(
+              error instanceof Error &&
+                [
+                  "pi_skill_not_active",
+                  "pi_skill_runtime_unavailable",
+                ].includes(error.message)
+                ? error.message
+                : "pi_skill_changed",
+            );
           }
           const scratch = joinPath(args.ownerRoot, "scratch");
           await ensureRuntimeDirectoryStrict(args.ownerRoot);

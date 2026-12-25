@@ -50,6 +50,7 @@ import {
 } from "../shared/piUsageContract";
 import type { PiModelCost } from "../shared/piProviderContract";
 import { rejectedPiToolCall } from "../shared/piToolGatewayContract";
+import { piPreDispatchDetails } from "./piToolInputDiagnostics";
 import {
   isPiModelFailureCode,
   safePiFailureEvidence,
@@ -1326,8 +1327,9 @@ export class PiRuntime {
       let suppressed = new Set<string>();
       const preflightObserved = new Set<string>();
       const preDispatchFailures = new Map<string, string>();
-      const truncatedToolCalls = new Set<string>();
-      let invocationToolNames = new Set<string>();
+      let invocationCalls: PiRuntimeToolCall[] = [];
+      let truncated = false;
+      let invocationTools: readonly Tool[] = [];
       const sanitizePreDispatchResults = (messages: AgentMessage[]) =>
         messages.map((message) => {
           if (message.role !== "toolResult" || !message.isError) return message;
@@ -1510,9 +1512,7 @@ export class PiRuntime {
         prepareFailed = false;
         guardBlocked = false;
         if (suppressing || suspending) return;
-        invocationToolNames = new Set(
-          (context.tools ?? []).map((tool) => tool.name),
-        );
+        invocationTools = context.tools ?? [];
         if (preDispatchFailures.size)
           context.messages = sanitizePreDispatchResults(context.messages);
         if (loopGuard.isCycleBlocked()) {
@@ -1544,7 +1544,7 @@ export class PiRuntime {
                 nativeToolDefinition(tool, toolExecute(tool)),
               )
             : context.tools;
-          invocationToolNames = new Set((tools ?? []).map((tool) => tool.name));
+          invocationTools = tools ?? [];
           // SDK system/tool deltas are transient. Each prepared request owns a
           // fresh declaration set while canonical user/assistant/tool history stays intact.
           return {
@@ -1873,10 +1873,8 @@ export class PiRuntime {
           if (invocationSuppressed) return;
           const message = event.message;
           preflightObserved.clear();
-          truncatedToolCalls.clear();
-          if (message.stopReason === "length")
-            for (const call of toolCallsOf(message.content))
-              truncatedToolCalls.add(call.callId);
+          invocationCalls = toolCallsOf(message.content);
+          truncated = message.stopReason === "length";
           nativeFailure = message.stopReason === "error";
           if (
             nativeFailure &&
@@ -1902,7 +1900,7 @@ export class PiRuntime {
               invocationId,
               text,
               thinking: thinkingText(message.content),
-              toolCalls: toolCallsOf(message.content),
+              toolCalls: invocationCalls,
               usage,
               stopReason: message.stopReason as PiRuntimeStopReason,
             });
@@ -1933,15 +1931,33 @@ export class PiRuntime {
             event.isError &&
             !preflightObserved.has(event.toolCallId)
           ) {
-            const code = truncatedToolCalls.delete(event.toolCallId)
-              ? "invalid_request"
-              : invocationToolNames.has(event.toolName)
-                ? "invalid_request"
-                : "capability_unavailable";
+            const tool = invocationTools.find(
+              (item) => item.name === event.toolName,
+            );
+            const call = invocationCalls.find(
+              (item) => item.callId === event.toolCallId,
+            );
             text = JSON.stringify(
               rejectedPiToolCall(
                 { callId: event.toolCallId, name: event.toolName },
-                code,
+                truncated || tool
+                  ? "invalid_request"
+                  : "capability_unavailable",
+                truncated
+                  ? {
+                      reason: "truncated",
+                      suggestion: "Send a shorter complete tool call.",
+                    }
+                  : tool
+                    ? piPreDispatchDetails(
+                        tool.parameters,
+                        call?.arguments,
+                        event.toolName,
+                      )
+                    : {
+                        reason: "undeclared_tool",
+                        suggestion: "Choose a tool from the current catalog.",
+                      },
               ),
             );
             preDispatchFailures.set(event.toolCallId, text);

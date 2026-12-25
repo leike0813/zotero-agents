@@ -504,7 +504,7 @@ describe("versioned user interaction contract", function () {
     assert.equal(question.properties?.files?.minItems, 1);
     assert.equal(
       question.properties?.files?.items?.properties?.required?.default,
-      true,
+      false,
     );
     // The gateway compiles this schema with the same Ajv configuration.
     const validate = new Ajv2020({
@@ -513,6 +513,16 @@ describe("versioned user interaction contract", function () {
       logger: false,
     }).compile(ASK_USER_MODEL_INPUT_SCHEMA);
     assert.isTrue(validate({ questions: [{ kind: "text", prompt: "Q" }] }));
+    for (const question of [
+      { kind: "single_select" },
+      { kind: "multi_select", options: [{ label: "one", value: 1 }] },
+      { kind: "files" },
+      { kind: "text", files: [{ name: "upload" }] },
+    ]) {
+      const input = { questions: [{ ...question, prompt: "Q" }] };
+      assert.isFalse(validate(input));
+      assert.isNull(parseAskUserModelInputV1(input));
+    }
     assert.isFalse(validate({ questions: [] }));
     assert.isFalse(validate({ questions: [{ prompt: "missing kind" }] }));
   });

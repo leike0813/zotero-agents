@@ -50,6 +50,7 @@ function schema(document: string, definition: string) {
 const empty = { type: "object", additionalProperties: false, properties: {} };
 type Mapping = {
   capabilityId: string;
+  description: string;
   name: string;
   schema: Record<string, unknown>;
   invoke: (
@@ -85,6 +86,8 @@ function mappings(): Mapping[] {
   return [
     {
       capabilityId: "synthesis.search_evidence",
+      description:
+        "Search indexed evidence by lexical query. Check coverage and reuse nextCursor unchanged.",
       name: "zotero_synthesis_search_evidence",
       schema: schema("search", "EvidenceSearchRequest"),
       invoke: (c, p) =>
@@ -94,6 +97,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "synthesis.search_semantic_evidence",
+      description:
+        "Find semantically related evidence within the selected scope. Use evidenceRef to read context.",
       name: "zotero_synthesis_search_semantic_evidence",
       schema: schema("retrieval", "SemanticEvidenceSearchRequest"),
       invoke: (c, p) =>
@@ -105,6 +110,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "synthesis.read_semantic_context",
+      description:
+        "Read source context for an evidenceRef returned by semantic search.",
       name: "zotero_synthesis_read_semantic_context",
       schema: schema("retrieval", "SemanticEvidenceContextRequest"),
       invoke: (c, p) =>
@@ -114,6 +121,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.search",
+      description:
+        "Search Topic records by query. Preserve search coverage and opaque cursors.",
       name: "zotero_topics_search",
       schema: schema("search", "TopicSearchRequest"),
       invoke: (c, p) =>
@@ -123,6 +132,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.list",
+      description:
+        "Page through Topics with cursor and limit. Reuse the returned cursor unchanged.",
       name: "zotero_topics_list",
       schema: topic("PageRequest"),
       invoke: (c, p) =>
@@ -132,6 +143,7 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.find_by_paper_ref",
+      description: "Find Topics containing the specified paper_refs.",
       name: "zotero_topics_find_by_paper_ref",
       schema: topic("FindTopicsPayload"),
       invoke: (c, p) =>
@@ -143,6 +155,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.get_context",
+      description:
+        "Read Topic context by topicId and view. delivery=file saves owner-managed JSON instead of returning inline content.",
       name: "zotero_topics_get_context",
       schema: context,
       invoke: (c, p) =>
@@ -155,6 +169,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.get_planning_context",
+      description:
+        "Write complete Topic planning context to an owner-managed JSON file.",
       name: "zotero_topics_get_planning_context",
       schema: empty,
       invoke: (c) => c.topics.getPlanningContext(),
@@ -162,6 +178,7 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.get_report",
+      description: "Read the report for one topicId.",
       name: "zotero_topics_get_report",
       schema: topic("TopicIdPayload"),
       invoke: (c, p) =>
@@ -173,30 +190,38 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "schemas.get",
+      description: "List the available Synthesis schemas. Takes no arguments.",
       name: "zotero_schemas_get",
       schema: empty,
       invoke: (c) => c.maintenance.getSchemas(),
     },
     {
       capabilityId: "concepts.query",
+      description: "Look up concepts by label, alias or query text.",
       name: "zotero_concepts_query",
       schema: schema("client-concept-topic-graph", "ConceptQueryRequest"),
       invoke: (c, p) => c.concepts.query(p),
     },
     {
       capabilityId: "citation_graph.query_cluster",
+      description:
+        "Query a citation cluster using graph filters and paging bounds.",
       name: "zotero_citation_graph_query_cluster",
       schema: graph("GraphQuery"),
       invoke: (c, p) => c.graph.queryCluster(p),
     },
     {
       capabilityId: "library_index.get",
+      description:
+        "Read a page of the library index with optional tags, collections and items.",
       name: "zotero_library_index_get",
       schema: artifact("LibraryIndexRequest"),
       invoke: (c, p) => c.libraryIndex.getPage(p),
     },
     {
       capabilityId: "resolvers.resolve",
+      description:
+        "Resolve paper references, a collection key or a tag into a page of papers.",
       name: "zotero_resolvers_resolve",
       schema: topic("ResolverRequest"),
       invoke: (c, p) =>
@@ -208,12 +233,15 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "reference_index.get",
+      description:
+        "Read the reference index. Filter by sourceRefs and request reference details only when needed.",
       name: "zotero_reference_index_get",
       schema: reference("IndexRequest"),
       invoke: (c, p) => c.references.getSidecarIndex(p),
     },
     {
       capabilityId: "reference_sidecar.refresh",
+      description: "Request a reference sidecar refresh.",
       name: "zotero_reference_sidecar_refresh",
       schema: empty,
       invoke: (c) => c.references.startRefresh({}),
@@ -221,6 +249,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "synthesis.operation.get",
+      description:
+        "Check maintenance status using the operation_id returned at submission.",
       name: "zotero_synthesis_operation_get",
       schema: schema(
         "client-webdav-maintenance",
@@ -235,42 +265,53 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "citation_graph.get_overview",
+      description:
+        "Read a bounded overview of the citation graph, including coverage.",
       name: "zotero_citation_graph_get_overview",
       schema: graph("GraphQuery"),
       invoke: (c, p) => c.graph.getOverview(p),
     },
     {
       capabilityId: "citation_graph.get_slice",
+      description:
+        "Read a bounded citation neighborhood by starting node or paper, depth and direction.",
       name: "zotero_citation_graph_get_slice",
       schema: graph("SliceQuery"),
       invoke: (c, p) => c.graph.getSlice(p),
     },
     {
       capabilityId: "citation_graph.get_layout",
+      description:
+        "Read layout coordinates for the requested graph scope and algorithm.",
       name: "zotero_citation_graph_get_layout",
       schema: graph("LayoutReadQuery"),
       invoke: (c, p) => c.graph.getPersistedLayout(p),
     },
     {
       capabilityId: "citation_graph.get_metrics",
+      description:
+        "Page through citation metrics, optionally filtered by paperRefs.",
       name: "zotero_citation_graph_get_metrics",
       schema: graph("MetricsQuery"),
       invoke: (c, p) => c.graph.getMetrics(p),
     },
     {
       capabilityId: "citation_graph.rank_external_references",
+      description: "Rank external references by the selected citation metric.",
       name: "zotero_citation_graph_rank_external_references",
       schema: reference("RankRequest"),
       invoke: (c, p) => c.references.rankExternalReferences(p),
     },
     {
       capabilityId: "citation_graph.rank_library_papers",
+      description: "Rank library papers by the selected citation metric.",
       name: "zotero_citation_graph_rank_library_papers",
       schema: graph("MetricsQuery"),
       invoke: (c, p) => c.graph.rankLibraryPapers(p),
     },
     {
       capabilityId: "citation_graph.refresh_metrics",
+      description: "Request a refresh of citation metrics for the graph.",
       name: "zotero_citation_graph_refresh_metrics",
       schema: graph("MetricsRefreshCommand"),
       invoke: (c, p) => c.graph.refreshMetricsNow(p),
@@ -278,6 +319,7 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "citation_graph.update",
+      description: "Request a citation graph update for the specified scope.",
       name: "zotero_citation_graph_update",
       schema: graph("UpdateCommand"),
       invoke: (c, p) => c.graph.startUpdate(p),
@@ -285,12 +327,16 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "paper_artifacts.get_manifest",
+      description:
+        "List available paper artifacts by paper and artifact type before reading their content.",
       name: "zotero_paper_artifacts_get_manifest",
       schema: artifact("ArtifactFilter"),
       invoke: (c, p) => c.artifacts.getManifest(p),
     },
     {
       capabilityId: "paper_artifacts.read",
+      description:
+        "Read selected artifacts for paper_refs. Narrow the selection if the result exceeds the inline limit.",
       name: "zotero_paper_artifacts_read",
       schema: artifact("ArtifactRequest"),
       invoke: (c, p) =>
@@ -302,6 +348,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "paper_artifacts.export_filtered",
+      description:
+        "Export filtered paper artifacts to a workspace directory preserving relative paths and manifest.",
       name: "zotero_paper_artifacts_export_filtered",
       schema: exportSchema,
       invoke: (c, p) => c.artifacts.exportFiltered(p, { mode: "remote" }),
@@ -309,6 +357,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "paper_artifacts.resolve_topic_digest",
+      description:
+        "Resolve the digest for a Topic paper from its digest_ref, optionally including the representative image.",
       name: "zotero_paper_artifacts_resolve_topic_digest",
       schema: topic("PaperDigestPayload"),
       invoke: (c, p) => {
@@ -341,6 +391,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "topics.get_review_input",
+      description:
+        "Read Topic review material with explicit size bounds and optional paper artifacts.",
       name: "zotero_topics_get_review_input",
       schema: schema("client-workflow-review", "ReviewRequest"),
       invoke: (c, p) =>
@@ -352,6 +404,8 @@ function mappings(): Mapping[] {
     },
     {
       capabilityId: "insights.get_attention_queue",
+      description:
+        "List Synthesis issues needing attention, up to the requested limit.",
       name: "zotero_insights_get_attention_queue",
       schema: reference("AttentionPayload"),
       invoke: (c, p) => c.references.getAttentionQueue(p),
@@ -385,14 +439,9 @@ export function createPiSynthesisToolDefinitions(
       capabilityId: mapping.capabilityId,
       name: mapping.name,
       description: mapping.maintenance
-        ? `Submit Synthesis ${mapping.capabilityId} once. Acceptance is not completion; query zotero_synthesis_operation_get explicitly. Do not automatically retry.`
-        : mapping.delivery === "planning"
-          ? "Write complete Topic planning context to an owner-managed JSON file."
-          : mapping.delivery === "directory"
-            ? "Export filtered paper artifacts to a workspace directory preserving relative paths and manifest."
-            : mapping.delivery === "context"
-              ? "Read canonical Topic context; delivery=file writes owner-managed JSON instead of inline content."
-              : `Read canonical Synthesis ${mapping.capabilityId}. Preserve readiness, coverage and opaque cursors; oversized results fail without truncation.`,
+        ? mapping.description +
+          " Submit once. Check completion with zotero_synthesis_operation_get. Never retry automatically."
+        : mapping.description,
       schema: mapping.schema,
       minimumEffects: mapping.maintenance
         ? ["external-mutation"]
@@ -611,10 +660,23 @@ export function createPiSynthesisToolDefinitions(
                 ? String(reasonCode)
                 : undefined;
           const details = safeReason
-            ? { reason: safeReason }
-            : !searchRead && error instanceof SynthesisClientError
-              ? error.details
-              : undefined;
+            ? {
+                reason: safeReason,
+                ...(code === "conflict"
+                  ? {
+                      suggestion:
+                        "Restart the search without a cursor, then pass the returned nextCursor unchanged.",
+                    }
+                  : {}),
+              }
+            : mapping.maintenance && started
+              ? {
+                  suggestion:
+                    "Submission may have succeeded. Check operation status before submitting again.",
+                }
+              : !searchRead && error instanceof SynthesisClientError
+                ? error.details
+                : undefined;
           return {
             status: "failed",
             effectCertainty:

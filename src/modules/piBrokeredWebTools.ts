@@ -231,6 +231,32 @@ function safeUrl(raw: unknown): string {
     fail("web_contract_invalid", true);
   }
 }
+/** Model-callable input validation: one absolute anonymous HTTP(S) URL. */
+function validateCallUrl(raw: string): string {
+  return classifyPiOutboundUrl(raw).url;
+}
+function webFailureSuggestion(code: string): string {
+  if (
+    /^pi_network_(?:invalid_url|scheme_denied|userinfo_denied|url_too_long)$/.test(
+      code,
+    )
+  )
+    return "Use an absolute HTTP or HTTPS URL without credentials, fragment, or more than 8 KiB.";
+  if (/^pi_network_/.test(code))
+    return "Use an approved public HTTPS destination, or configure local-network access in settings before retrying.";
+  if (code === "source_rate_limited")
+    return "Retry later or choose another source.";
+  if (code === "pi_network_timeout" || code === "pi_network_failed")
+    return "Check the network state and prior result before trying again.";
+  if (code === "web_http_error") return "Retry later or choose another source.";
+  if (code === "web_content_type_unsupported")
+    return "Fetch HTML, plain text, or JSON instead.";
+  if (code === "web_output_too_large" || code === "web_contract_invalid")
+    return "Request a smaller or simpler resource.";
+  if (code === "policy_denied")
+    return "Use an allowed URL or request the required network approval.";
+  return "Retry later or choose another source.";
+}
 function normalizeRaw(
   raw: unknown,
   query: string,
@@ -1734,19 +1760,33 @@ export function createPiBrokeredWebTools(options: Options = {}) {
       const known =
         error instanceof WebFailure
           ? error
-          : new WebFailure(
-              error instanceof PiOutboundNetworkError
-                ? error.code
-                : "web_fetch_failed",
-              true,
-              error instanceof Error &&
-                /timeout|aborted|failed/.test(error.message),
-            );
+          : error instanceof PiOutboundNetworkError
+            ? new WebFailure(
+                error.code === "pi_network_aborted" ? "canceled" : error.code,
+                true,
+                error.code === "pi_network_aborted" ||
+                  /timeout|failed/.test(error.code),
+              )
+            : new WebFailure(
+                "web_fetch_failed",
+                true,
+                error instanceof Error &&
+                  /timeout|aborted|failed/.test(error.message),
+              );
+      const canceled = known.code === "canceled";
+      const uncertain = known.uncertain;
       return {
-        status: known.code === "canceled" ? "canceled" : "failed",
-        effectCertainty: known.uncertain ? "unknown" : "confirmed_none",
-        code: known.code,
+        status: canceled ? "canceled" : "failed",
+        effectCertainty: uncertain ? "unknown" : "confirmed_none",
+        ...(canceled ? {} : { code: known.code }),
         retryable: false,
+        ...(canceled
+          ? {}
+          : {
+              details: {
+                suggestion: webFailureSuggestion(known.code),
+              },
+            }),
       };
     };
     return [
@@ -1760,7 +1800,12 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         schema: {
           type: "object",
           properties: {
-            query: { type: "string", minLength: 1, maxLength: 8192 },
+            query: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+              pattern: "\\S",
+            },
             maxResults: {
               type: "integer",
               minimum: 1,
@@ -1827,7 +1872,12 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         schema: {
           type: "object",
           properties: {
-            url: { type: "string", minLength: 1, maxLength: 8192 },
+            url: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+              pattern: "^[hH][tT][tT][pP][sS]?://",
+            },
           },
           required: ["url"],
           additionalProperties: false,
@@ -1835,7 +1885,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         minimumEffects: ["external-egress"],
         maxResultBytes: OUTPUT_BYTES,
         classify: async (args) => {
-          const url = (args as { url: string }).url;
+          const url = validateCallUrl((args as { url: string }).url);
           const facts = await inspect(url);
           return {
             effects: [
@@ -1852,17 +1902,19 @@ export function createPiBrokeredWebTools(options: Options = {}) {
           };
         },
         execute: async (args, context) => {
-          const url = (args as { url: string }).url;
-          const origin = new URL(url).origin;
-          const approval = context.authorizedKeys?.includes(`network:${origin}`)
-            ? origin
-            : undefined;
           try {
+            const url = validateCallUrl((args as { url: string }).url);
+            const origin = new URL(url).origin;
+            const approval = context.authorizedKeys?.includes(
+              `network:${origin}`,
+            )
+              ? origin
+              : undefined;
             return {
               status: "completed",
               effectCertainty: "confirmed_complete",
               value: (await fetchPage(
-                args as { url: string },
+                { url },
                 context.signal,
                 approval,
               )) as unknown as JsonValue,

@@ -47,6 +47,7 @@ async function readWorkspaceArtifactText(args: {
 
 export type AcpSkillOutputValidationResult = {
   ok: boolean;
+  artifactFailure?: string;
   resultJson?: unknown;
   errors: string[];
   schemaPath?: string;
@@ -145,6 +146,7 @@ export async function validateAcpSkillFinalPayload(args: {
         ok: false,
         resultJson,
         schemaPath,
+        artifactFailure: artifactValidation.diagnostics[0]?.code,
         errors: artifactValidation.diagnostics.map((entry) =>
           [entry.path ? `${entry.path}:` : "", entry.message || entry.code]
             .filter(Boolean)

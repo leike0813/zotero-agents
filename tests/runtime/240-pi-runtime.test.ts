@@ -841,20 +841,34 @@ describe("PiRuntime structured agent turn", function () {
       assert.isOk(result);
       if (!result || result.kind !== "tool_result") return;
       assert.isTrue(result.isError);
-      assert.deepEqual(JSON.parse(result.text), {
-        callId,
-        name: scenario.name,
-        status: "failed",
-        effectCertainty: "not_started",
-        failure: {
-          origin: "tool_gateway",
-          category:
-            scenario.code === "invalid_request" ? "input" : "availability",
-          code: scenario.code,
-          retryable: scenario.code === "capability_unavailable",
+      const { details, ...failure } = JSON.parse(result.text).failure;
+      if (scenario.name === "fixture_read") {
+        assert.deepInclude(details.issues[0], {
+          field: "/query",
+          rule: "required",
+        });
+        assert.deepEqual(
+          JSON.parse(providerToolResults[1][0]).failure.details,
+          details,
+        );
+      }
+      assert.deepEqual(
+        { ...JSON.parse(result.text), failure },
+        {
+          callId,
+          name: scenario.name,
+          status: "failed",
           effectCertainty: "not_started",
+          failure: {
+            origin: "tool_gateway",
+            category:
+              scenario.code === "invalid_request" ? "input" : "availability",
+            code: scenario.code,
+            retryable: scenario.code === "capability_unavailable",
+            effectCertainty: "not_started",
+          },
         },
-      });
+      );
       const durableResult = durableEvents.find(
         (event) => event.kind === "tool_result" && event.callId === callId,
       );

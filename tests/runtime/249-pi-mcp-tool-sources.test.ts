@@ -1047,6 +1047,32 @@ describe("Pi MCP Tool Sources runtime", function () {
     assert.notInclude(JSON.stringify(mixed), "AA==");
   });
 
+  it("keeps safe remote error codes without assuming the effect failed", function () {
+    for (const error_code of ["invalid_library_cursor", "private-token"]) {
+      const result = normalizePiMcpCallResult({
+        isError: true,
+        content: [{ type: "text", text: "private diagnostic" }],
+        structuredContent: { error_code },
+      });
+      assert.equal(result.effectCertainty, "unknown");
+      assert.equal(
+        (result.details as any).reason,
+        error_code === "invalid_library_cursor"
+          ? error_code
+          : "server_reported_error",
+      );
+      assert.notInclude(JSON.stringify(result), "private");
+    }
+    assert.equal(
+      normalizePiMcpCallResult({ isError: true, content: [] }).code,
+      "remote_tool_error",
+    );
+    assert.equal(
+      normalizePiMcpCallResult({ content: false }).effectCertainty,
+      "unknown",
+    );
+  });
+
   it("routes the frozen proxy through Gateway evidence and refuses a changed source", async function () {
     let calls = 0;
     const runtime = createPiMcpToolSources({
@@ -1056,7 +1082,10 @@ describe("Pi MCP Tool Sources runtime", function () {
             {
               name: "write",
               description: "Write",
-              inputSchema: { type: "object", properties: {} },
+              inputSchema: {
+                type: "object",
+                properties: { count: { type: "integer" } },
+              },
             },
           ],
         }),
@@ -1173,6 +1202,24 @@ describe("Pi MCP Tool Sources runtime", function () {
     assert.equal(result.results[0].status, "completed");
     assert.deepEqual(receipts, ["started", "terminal"]);
     assert.equal(calls, 1);
+    for (const [i, args] of [
+      { action: "describe", name: "write" },
+      { action: "call" },
+      { action: "search", arguments: {} },
+      {
+        action: "call",
+        sourceId: "gateway",
+        name: "write",
+        arguments: { count: "private-value" },
+      },
+    ].entries()) {
+      const rejected = await turn.executeBatch([
+        { callId: "bad-" + i, name: "mcp", arguments: args },
+      ]);
+      assert.equal(rejected.results[0].failure?.code, "invalid_request");
+      assert.property(rejected.results[0].failure?.details, "suggestion");
+      assert.notInclude(JSON.stringify(rejected.results), "private-value");
+    }
     const missing = await turn.executeBatch([
       {
         callId: "two",

@@ -229,6 +229,16 @@ describe("Pi failure contract", function () {
     });
   }
 
+  it("distinguishes a known missing submission from an unidentified failure", async function () {
+    const { piFailureLabels } =
+      await import("../../src/modules/piFailurePresentation");
+    assert.equal(
+      piFailureLabels("skill_result_not_submitted")[0],
+      "NotSubmitted",
+    );
+    assert.notEqual(piFailureLabels("skill_reported_failure")[0], "Unknown");
+  });
+
   it("classifies each known code into one level, category and retryability", function () {
     assert.deepEqual(getPiFailurePolicy("provider_auth_failed"), {
       level: "error",
@@ -470,6 +480,9 @@ describe("Pi failure contract", function () {
     const cases: [string, string, boolean][] = [
       // code, expected category, expected retryable
       ["invalid_request", "input", false],
+      ["mcp_schema_invalid", "contract", false],
+      ["mcp_connection_failed", "availability", true],
+      ["pi_subagent_model_unavailable", "availability", false],
       ["policy_denied", "policy", false],
       ["capability_unavailable", "availability", true],
       ["resource_limited", "resource", true],

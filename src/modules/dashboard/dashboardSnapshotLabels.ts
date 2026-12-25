@@ -1647,6 +1647,10 @@ export function buildDashboardSnapshotLabels(
       "task-dashboard-pi-ops-provider",
       "Model service returned an error",
     ),
+    piOpsNotSubmitted: localize(
+      "task-dashboard-pi-ops-not-submitted",
+      "The agent ended without submitting a Skill result",
+    ),
     piOpsUnknown: localize(
       "task-dashboard-pi-ops-unknown",
       "Existing records are insufficient to determine the cause",

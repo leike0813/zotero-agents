@@ -1,4 +1,5 @@
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
+import { piInputIssues } from "./piToolInputDiagnostics";
 import type { JsonValue } from "../workflows/types";
 import { assertWorkflowHostStrictJsonValue } from "../workflows/workflowHostErrorContract";
 import { sha256PrefixedHex } from "../utils/sha256";
@@ -787,6 +788,9 @@ export async function freezePiToolGatewayTurn(
           case "pi_skill_changed":
           case "pi_skill_unavailable":
           case "pi_skill_path_invalid":
+          case "mcp_tool_not_admitted":
+          case "pi_network_invalid_url":
+          case "pi_pattern_unsupported":
             return error.message;
         }
       }
@@ -813,28 +817,58 @@ export async function freezePiToolGatewayTurn(
       );
     }
     const definition = visible.find((item) => item.name === call.name);
-    if (!definition) return fail(call, "capability_unavailable");
+    if (!definition)
+      return fail(call, "capability_unavailable", {
+        reason: "undeclared_tool",
+        suggestion: "Choose a tool from the current catalog.",
+      });
     if (definition.requiresForegroundConversation && !foregroundAvailable())
       return denied(call, "foreground_required");
     try {
       assertWorkflowHostStrictJsonValue(call.arguments);
     } catch {
-      return fail(call, "invalid_request");
+      return fail(call, "invalid_request", {
+        reason: "invalid_json",
+        suggestion:
+          "Use only JSON values and finite numbers in tool arguments.",
+      });
     }
     if (!definition.validate(call.arguments))
       return fail(
         call,
         definition.validate.errors?.some(
-          (error) => error.keyword === "maxItems",
+          (error) => error.keyword === "maxItems" && error.params.limit > 0,
         )
           ? "resource_limited"
           : "invalid_request",
+        piInputIssues(definition.validate.errors, call.name, call.arguments),
       );
     const args = deepFreeze(copyJson(call.arguments));
     if (utf8.encode(canonical(args)).byteLength > MAX_ARGUMENT_BYTES) {
-      return fail(call, "resource_limited");
+      return fail(call, "resource_limited", {
+        reason: "arguments_too_large",
+        limitBytes: MAX_ARGUMENT_BYTES,
+        suggestion: "Reduce the argument size before calling again.",
+      });
     }
     const claims = await classify(definition, args);
+    if (claims === "mcp_tool_not_admitted")
+      return fail(call, "capability_unavailable", {
+        reason: claims,
+        suggestion:
+          "Search the current MCP catalog and use the exact sourceId and name.",
+      });
+    if (
+      claims === "pi_network_invalid_url" ||
+      claims === "pi_pattern_unsupported"
+    )
+      return fail(call, "invalid_request", {
+        reason: claims,
+        suggestion:
+          claims === "pi_network_invalid_url"
+            ? "Supply an absolute HTTP or HTTPS URL."
+            : "Shorten the pattern or use literal=true for fixed text in grep.",
+      });
     if (typeof claims === "string") return denied(call, claims);
     if (
       claims.effects.includes("forbidden") ||
@@ -1678,18 +1712,23 @@ export async function freezePiToolGatewayTurn(
           : "";
       if (structural)
         return {
-          results: calls.map((call) => {
-            const result = fail(call, structural);
-            return mixedExclusive
-              ? {
-                  ...result,
-                  failure: {
-                    ...result.failure,
-                    details: { reason: "exclusive_call_required" },
+          results: calls.map((call) =>
+            fail(
+              call,
+              structural,
+              mixedExclusive
+                ? {
+                    reason: "exclusive_call_required",
+                    suggestion:
+                      "No calls ran. Send the exclusive call in a separate turn.",
+                  }
+                : {
+                    reason: "invalid_call_id",
+                    suggestion:
+                      "Use a unique nonempty ID for each call in this turn.",
                   },
-                }
-              : result;
-          }),
+            ),
+          ),
           pending: [],
         };
       for (const id of ids) usedCallIds.add(id);
@@ -1702,7 +1741,11 @@ export async function freezePiToolGatewayTurn(
       );
       const prepared = await mapAdmission(calls, (call) =>
         singleCalls.size > 1 && singleCalls.has(call)
-          ? fail(call, "invalid_request")
+          ? fail(call, "invalid_request", {
+              reason: "single_call_required",
+              suggestion:
+                "Send only one of these restricted operations per batch. Do not repeat independent calls that succeeded.",
+            })
           : prepare(call),
       );
       const eligible = prepared.filter(
