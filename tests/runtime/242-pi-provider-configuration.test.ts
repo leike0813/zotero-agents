@@ -202,6 +202,80 @@ describe("Pi provider configuration", function () {
       }),
       { piConfigurationId: "other" },
     );
+
+    // Second connection to exercise two-level piConnectionId -> piConfigurationId selection
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-anthropic",
+        label: "Anthropic",
+        provider: "anthropic",
+        credentialRef: "key-a",
+      }),
+    );
+    const secondModel: PiCatalogModel = {
+      ...model,
+      provider: "anthropic",
+      id: "claude-test",
+      name: "Claude Test",
+      api: "anthropic-messages",
+      baseUrl: "https://api.anthropic.com",
+    };
+    const multiCatalog = {
+      revision: "rev-2",
+      models: [...catalog.models, secondModel],
+    };
+    upsertPiModelConfiguration(
+      card({
+        id: "card-claude",
+        connectionId: "conn-anthropic",
+        modelId: secondModel.id,
+      }),
+      multiCatalog,
+    );
+    const switched = rebaseWorkflowProviderOptionsForModelProviderChange({
+      ...context,
+      backendId: backend.id,
+      changedSection: "providerOptions",
+      changedKey: "piConnectionId",
+      origin: "choice",
+      options: {
+        piConnectionId: "conn-anthropic",
+        piConfigurationId: "card",
+        piReasoning: "high",
+      },
+    });
+    assert.deepEqual(switched, {
+      piConnectionId: "conn-anthropic",
+      piConfigurationId: "card-claude",
+    });
+    const scopedForm = await buildWorkflowSettingsUiDescriptor({
+      ...context,
+      draft: { backendId: backend.id, providerOptions: switched },
+    });
+    const scopedModels = scopedForm.providerSchemaEntries.find(
+      (entry) => entry.key === "piConfigurationId",
+    )?.options;
+    assert.deepEqual(
+      scopedModels?.map((entry) => entry.value),
+      ["card-claude"],
+      "models are filtered to the selected provider connection",
+    );
+    assert.deepEqual(
+      rebaseWorkflowProviderOptionsForModelProviderChange({
+        ...context,
+        backendId: backend.id,
+        changedSection: "providerOptions",
+        changedKey: "piConnectionId",
+        origin: "choice",
+        options: {
+          piConnectionId: "",
+          piConfigurationId: "card-claude",
+          piReasoning: "high",
+        },
+      }),
+      {},
+      "selecting follow-default connection clears model and reasoning overrides",
+    );
   });
 
   it("inherits the frozen parent until a subagent model is selected and never falls back on a broken selection", function () {

@@ -35,7 +35,7 @@ describe("workflow settings domain", function () {
       },
       {
         schema: new BuiltinPiProvider().getRuntimeOptionSchema(),
-        backendKeys: ["piConfigurationId", "piReasoning"],
+        backendKeys: ["piConnectionId", "piConfigurationId", "piReasoning"],
         workflowKeys: ["autoApprovePiPermissions"],
       },
       {

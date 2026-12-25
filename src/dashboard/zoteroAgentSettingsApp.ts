@@ -80,7 +80,7 @@ import type {
   ZoteroAgentSettingsHandlers,
   ZoteroAgentSettingsView,
 } from "./components/ZoteroAgentSettingsView";
-import { text } from "./components/ZoteroAgentSettingsControls";
+import { formatText, text } from "./components/ZoteroAgentSettingsControls";
 import { createZoteroAgentSettingsRenderer } from "./zoteroAgentSettingsRenderer";
 
 export const PURPOSES: {
@@ -99,7 +99,7 @@ export const PURPOSES: {
   { key: "auxiliary", label: "purposeTitle", fallback: "Title" },
 ];
 
-const REASONING_LABELS: Record<string, string> = {
+const REASONING_FALLBACK_LABELS: Record<string, string> = {
   off: "Off",
   minimal: "Minimal",
   low: "Low",
@@ -108,6 +108,17 @@ const REASONING_LABELS: Record<string, string> = {
   xhigh: "Very high",
   max: "Max",
 };
+
+function reasoningLabel(
+  labels: ZoteroAgentSettingsLabels,
+  level: string,
+): string {
+  return text(
+    labels,
+    `reasoningLevel_${level}`,
+    REASONING_FALLBACK_LABELS[level] || level,
+  );
+}
 
 const KIND_MARKS: Record<string, string> = {
   chatgpt: "C",
@@ -861,23 +872,32 @@ export function createZoteroAgentSettingsController(
     const general = defaults().global;
     const effects = affected.map(({ key, label, fallback }) => {
       const name = text(labels(), label, fallback);
-      if (key === "global") return `${name}: becomes unset`;
+      if (key === "global")
+        return `${name}: ${text(labels(), "purposeUnsetEffect", "becomes unset")}`;
       if (key === "auxiliary")
-        return `${name}: provider-based titles are disabled`;
+        return `${name}: ${text(labels(), "purposeTitlesDisabledEffect", "provider-based titles are disabled")}`;
       if (removesGeneral || !general)
-        return `${name}: returns to inheritance, but the general default is unset`;
+        return `${name}: ${text(labels(), "purposeInheritUnsetEffect", "returns to inheritance, but the general default is unset")}`;
       const owner = connectionById(
         cardById(general.configurationId)?.connectionId,
       );
       const model = cardById(general.configurationId);
-      return `${name}: returns to the general default ${owner?.label || ""} · ${model?.name || ""}`;
+      const target = [owner?.label || "", model?.name || ""]
+        .filter(Boolean)
+        .join(" · ");
+      return `${name}: ${formatText(
+        labels(),
+        "purposeReturnsGeneral",
+        "returns to the general default {target}",
+        { target },
+      )}`;
     });
     if (removesGeneral) {
       for (const { key, label, fallback } of PURPOSES) {
         if (key !== "conversation" && key !== "skillRun") continue;
         if (defaults()[key]) continue;
         effects.push(
-          `${text(labels(), label, fallback)}: the inherited general default becomes unset`,
+          `${text(labels(), label, fallback)}: ${text(labels(), "purposeInheritedUnset", "the inherited general default becomes unset")}`,
         );
       }
     }
@@ -1282,7 +1302,11 @@ export function createZoteroAgentSettingsController(
     return text(
       labels(),
       "failure_" + (code || "settings_action_failed"),
-      "The action did not complete. The previous value is kept; try again.",
+      text(
+        labels(),
+        "failureDefault",
+        "The action did not complete. The previous value is kept; try again.",
+      ),
     );
   }
 
@@ -1639,7 +1663,14 @@ export function createZoteroAgentSettingsController(
       setStatus(text(labels(), "windowClosing", "Closing..."));
       return;
     }
-    setStatus(text(labels(), "done_" + payload.action, "Done."), "success");
+    setStatus(
+      text(
+        labels(),
+        "done_" + payload.action,
+        text(labels(), "doneDefault", "Done."),
+      ),
+      "success",
+    );
   }
 
   function applyMaintenanceResult(
@@ -1667,14 +1698,11 @@ export function createZoteroAgentSettingsController(
       const added = Number(result.added || 0);
       state.maintenanceFeedback[sectionId] = {
         tone: "success",
-        text: text(
+        text: formatText(
           labels(),
           "overlayAdopted",
-          "Adopted the supplement: " +
-            changed +
-            " changed, " +
-            added +
-            " added.",
+          "Adopted the supplement: {changed} changed, {added} added.",
+          { added, changed },
         ),
       };
       return;
@@ -1786,10 +1814,11 @@ export function createZoteroAgentSettingsController(
                 "purposeEnableTitle",
                 "Use for automatic conversation titles",
               )
-            : text(
+            : formatText(
                 labels(),
                 "purposeAssign",
-                "Set as the " + name.toLowerCase() + " default",
+                "Set as the {purpose} default",
+                { purpose: name.toLowerCase() },
               ),
       };
     });
@@ -1797,13 +1826,14 @@ export function createZoteroAgentSettingsController(
       id: card.id,
       name: card.name,
       note: card.binding?.model
-        ? text(
+        ? formatText(
             labels(),
             "modelContextNote",
-            "Context " +
-              (card.binding.model.contextWindow || 0).toLocaleString() +
-              " · output " +
-              (card.binding.model.maxTokens || 0).toLocaleString(),
+            "Context {context} · output {output}",
+            {
+              context: (card.binding.model.contextWindow || 0).toLocaleString(),
+              output: (card.binding.model.maxTokens || 0).toLocaleString(),
+            },
           )
         : text(
             labels(),
@@ -1819,7 +1849,11 @@ export function createZoteroAgentSettingsController(
           : text(
               labels(),
               "modelUnavailable_" + card.availability.reason,
-              card.availability.reason.replace(/_/g, " "),
+              text(
+                labels(),
+                "modelUnavailableDefault",
+                card.availability.reason.replace(/_/g, " "),
+              ),
             ),
         tone: card.availability.usable
           ? ("success" as const)
@@ -1831,7 +1865,7 @@ export function createZoteroAgentSettingsController(
               value: card.reasoning || card.reasoningLevels[0],
               options: card.reasoningLevels.map((level) => ({
                 value: level,
-                label: REASONING_LABELS[level] || level,
+                label: reasoningLabel(labels(), level),
               })),
             }
           : null,
@@ -1851,7 +1885,7 @@ export function createZoteroAgentSettingsController(
                 },
                 ...card.reasoningLevels.map((level) => ({
                   value: level,
-                  label: REASONING_LABELS[level] || level,
+                  label: reasoningLabel(labels(), level),
                 })),
               ],
             }
@@ -2035,6 +2069,7 @@ export function createZoteroAgentSettingsController(
       id: connection.id,
       label: connection.label,
       kind: connection.kind,
+      provider: connection.provider,
       stateLabel,
       stateTone: availabilityTone(connection.availability.ready),
       account,
@@ -2227,10 +2262,11 @@ export function createZoteroAgentSettingsController(
         {
           id: "connections",
           title: text(labels(), "taskConnections", "Model connections"),
-          detail: text(
+          detail: formatText(
             labels(),
             "taskConnectionsHelp",
-            ready.length + " usable, " + connections().length + " in total",
+            "{ready} usable, {total} in total",
+            { ready: ready.length, total: connections().length },
           ),
           actionLabel: text(
             labels(),
@@ -2327,6 +2363,7 @@ export function createZoteroAgentSettingsController(
         id: connection.id,
         label: connection.label,
         kind: connection.kind,
+        provider: connection.provider,
         mark: KIND_MARKS[connection.kind] || "API",
         stateLabel: connectionStateLabel(labels(), connection),
         stateTone: availabilityTone(connection.availability.ready),
@@ -2603,11 +2640,9 @@ export function createZoteroAgentSettingsController(
           (model.provider || "") +
           " · " +
           (model.contextWindow
-            ? text(
-                labels(),
-                "catalogContext",
-                "context " + model.contextWindow.toLocaleString(),
-              )
+            ? formatText(labels(), "catalogContext", "context {context}", {
+                context: model.contextWindow.toLocaleString(),
+              })
             : text(
                 labels(),
                 "catalogContextUnknown",
@@ -2853,10 +2888,14 @@ export function createZoteroAgentSettingsController(
           return {
             value: entry.id,
             label:
-              (entry.label || entry.id) +
-              (entry.modelCount != null
-                ? " · " + entry.modelCount + " models"
-                : ""),
+              entry.modelCount != null
+                ? formatText(
+                    labels(),
+                    "catalogProviderModels",
+                    "{label} · {count} models",
+                    { label: entry.label || entry.id, count: entry.modelCount },
+                  )
+                : entry.label || entry.id,
             description: gap,
             disabled: entry.configurable === false,
           };
@@ -2896,11 +2935,11 @@ export function createZoteroAgentSettingsController(
           }
         : null,
       query: state.catalogQuery,
-      counts: text(
+      counts: formatText(
         labels(),
         "catalogCounts",
-        (activeModelsQuery()?.total || 0) +
-          " directory models · not a statement of account access",
+        "{count} directory models · not a statement of account access",
+        { count: activeModelsQuery()?.total || 0 },
       ),
       models: catalogRows(undefined, activeModelsQuery()?.models || []),
       emptyHint: (activeModelsQuery()?.models || []).length
@@ -2940,8 +2979,12 @@ export function createZoteroAgentSettingsController(
       id: draft.id,
       mode: (draft.existing ? "edit" : "add") as "add" | "edit",
       title: draft.existing
-        ? text(labels(), "editorTitleEdit", "Manage connection · ") +
-          draft.fields.label
+        ? formatText(
+            labels(),
+            "editorTitleEdit",
+            "Manage connection · {label}",
+            { label: draft.fields.label },
+          )
         : text(
             labels(),
             draft.kind === "chatgpt"
@@ -3015,7 +3058,10 @@ export function createZoteroAgentSettingsController(
                   label:
                     (entry.label || entry.email || entry.id) +
                     (entry.workspace ? " · " + entry.workspace : "") +
-                    (entry.signedIn ? "" : " · signed out"),
+                    (entry.signedIn
+                      ? ""
+                      : " · " +
+                        text(labels(), "accountSignedOut", "Signed out")),
                   description: entry.paused
                     ? text(labels(), "registrationPaused", "Paused")
                     : undefined,
@@ -3150,8 +3196,8 @@ export function createZoteroAgentSettingsController(
             "saved; leave empty to keep",
           )
         : text(labels(), "bindingPlaceholder", "fill in a value"),
-      ariaField: group + " " + (bindings.indexOf(row) + 1) + " field",
-      ariaValue: group + " " + (bindings.indexOf(row) + 1) + " value",
+      ariaField: `${group} ${bindings.indexOf(row) + 1} ${text(labels(), "bindingField", "Field")}`,
+      ariaValue: `${group} ${bindings.indexOf(row) + 1} ${text(labels(), "bindingValue", "Value")}`,
       removeLabel: text(labels(), "removeEntry", "Remove"),
     });
     return {
@@ -3162,7 +3208,10 @@ export function createZoteroAgentSettingsController(
       transport: {
         value: fields.transport,
         options: [
-          { value: "http", label: "HTTP / HTTPS" },
+          {
+            value: "http",
+            label: text(labels(), "transportHttp", "HTTP / HTTPS"),
+          },
           {
             value: "stdio",
             label: text(labels(), "transportStdio", "Local program (stdio)"),
@@ -3177,10 +3226,11 @@ export function createZoteroAgentSettingsController(
       },
       argv: fields.argv.map((value, index) => ({
         value,
-        removeLabel: text(
+        removeLabel: formatText(
           labels(),
           "removeArg",
-          "Remove argument " + (index + 1),
+          "Remove argument {index}",
+          { index: index + 1 },
         ),
       })),
       addArgLabel: text(labels(), "addArg", "Add argument"),
@@ -3230,8 +3280,14 @@ export function createZoteroAgentSettingsController(
             value: "none",
             label: text(labels(), "authNone", "No authentication"),
           },
-          { value: "bearer", label: "Bearer token" },
-          { value: "api-key", label: "API key" },
+          {
+            value: "bearer",
+            label: text(labels(), "authBearer", "Bearer token"),
+          },
+          {
+            value: "api-key",
+            label: text(labels(), "authApiKey", "API key"),
+          },
         ],
         headerLabel: text(labels(), "mcpAuth", "Authentication"),
         apiType:
@@ -3239,7 +3295,14 @@ export function createZoteroAgentSettingsController(
             ? {
                 value: commonApiKeyField(fields.authField),
                 options: [
-                  { value: "X-API-Key", label: "X-API-Key (common)" },
+                  {
+                    value: "X-API-Key",
+                    label: text(
+                      labels(),
+                      "authApiKeyCommon",
+                      "X-API-Key (common)",
+                    ),
+                  },
                   { value: "api-key", label: "api-key" },
                   {
                     value: "custom",
@@ -3259,7 +3322,11 @@ export function createZoteroAgentSettingsController(
                           "Field name the provider specifies",
                         ),
                         value: fields.authField,
-                        placeholder: "X-Service-Key",
+                        placeholder: text(
+                          labels(),
+                          "authApiKeyCustomPlaceholder",
+                          "X-Service-Key",
+                        ),
                       }
                     : null,
               }
@@ -3355,15 +3422,15 @@ export function createZoteroAgentSettingsController(
       conflictIds: draft.fields.replaceSourceIds,
       grantIds: draft.fields.grantIds,
       summary: preview
-        ? text(
+        ? formatText(
             labels(),
             "jsonSummary",
-            "Saving affects: added " +
-              preview.added +
-              " · changed " +
-              preview.changed +
-              " · removed " +
-              preview.removed,
+            "Saving affects: added {added} · changed {changed} · removed {removed}",
+            {
+              added: preview.added,
+              changed: preview.changed,
+              removed: preview.removed,
+            },
           )
         : null,
       problems: preview?.problems || [],
@@ -3413,7 +3480,9 @@ export function createZoteroAgentSettingsController(
     );
     const argsValid = parseStringArray(fields.args) !== null;
     return {
-      title: text(labels(), "webEditorTitle", "Configure ") + source.label,
+      title: formatText(labels(), "webEditorTitle", "Configure {label}", {
+        label: source.label,
+      }),
       kind: source.kind,
       kindLabel: source.label,
       note: isNative
@@ -3474,7 +3543,7 @@ export function createZoteroAgentSettingsController(
               ...(selected?.reasoningLevels
                 ? selected.reasoningLevels.map((level) => ({
                     value: level,
-                    label: REASONING_LABELS[level] || level,
+                    label: reasoningLabel(labels(), level),
                   }))
                 : []),
               ...(selected
@@ -3609,19 +3678,33 @@ export function createZoteroAgentSettingsController(
       return value ? { kind: "custom-model-editor", value } : null;
     }
     if (dialog.kind === "test") {
-      const card = cardById(dialog.targetId);
+      const card =
+        dialog.domain === "model" ? cardById(dialog.targetId) : undefined;
       const connection = card ? connectionById(card.connectionId) : undefined;
       const registrationEntry = registration(connection?.registrationId);
+      const subject =
+        dialog.domain === "model"
+          ? [connection?.label || "", card?.name || ""]
+              .filter(Boolean)
+              .join(" · ")
+          : dialog.domain === "mcp"
+            ? mcpSource(dialog.targetId)?.label || dialog.targetId
+            : webSource(dialog.targetId)?.label || dialog.targetId;
       return {
         kind: "test",
         value: {
           id: dialog.targetId,
-          title: text(
-            labels(),
-            registrationEntry?.paused ? "testTitleResume" : "testTitle",
-            registrationEntry?.paused ? "Test and resume" : "Test this model",
-          ),
-          subject: (connection?.label || "") + " · " + (card?.name || ""),
+          title:
+            dialog.domain === "model"
+              ? text(
+                  labels(),
+                  registrationEntry?.paused ? "testTitleResume" : "testTitle",
+                  registrationEntry?.paused
+                    ? "Test and resume"
+                    : "Test this model",
+                )
+              : text(labels(), "testSourceTitle", "Send one source test"),
+          subject,
           description: text(
             labels(),
             dialog.domain === "model"
@@ -3809,9 +3892,9 @@ export function createZoteroAgentSettingsController(
             }
           : null;
     return {
-      title:
-        text(labels(), "pickerTitle", "Add model · ") +
-        (connection?.providerLabel || connection?.provider || ""),
+      title: formatText(labels(), "pickerTitle", "Add model · {provider}", {
+        provider: connection?.providerLabel || connection?.provider || "",
+      }),
       providerLabel: connection?.providerLabel || connection?.provider || "",
       connectionId: picker.connectionId,
       mode,
@@ -3900,12 +3983,11 @@ export function createZoteroAgentSettingsController(
           "Remove model configuration",
         ),
         body: [
-          text(
+          formatText(
             labels(),
             "confirmRemoveModelBody",
-            'Remove "' +
-              (card?.name || "") +
-              '"? The connection and its credential are kept.',
+            'Remove "{label}"? The connection and its credential are kept.',
+            { label: card?.name || "" },
           ),
         ],
         list: removalEffects(connection?.id || "", subject.cardId),
@@ -3926,12 +4008,11 @@ export function createZoteroAgentSettingsController(
         id: dialog.id,
         title: text(labels(), "confirmRemoveSource", "Remove MCP source"),
         body: [
-          text(
+          formatText(
             labels(),
             "confirmRemoveSourceBody",
-            'Remove "' +
-              (source?.label || "") +
-              '" and its own authentication. Later tasks no longer use it; a running task reports its own result.',
+            'Remove "{label}" and its own authentication. Later tasks no longer use it; a running task reports its own result.',
+            { label: source?.label || "" },
           ),
         ],
         list: [],
@@ -3962,7 +4043,9 @@ export function createZoteroAgentSettingsController(
             (entry?.workspace ? " · " + entry.workspace : ""),
           text(
             labels(),
-            "confirmRegistrationBody",
+            subject.remove
+              ? "confirmRegistrationBody"
+              : "confirmRegistrationSignOut",
             subject.remove
               ? "These connections, their models and default purposes are kept, but they need the registration bound again:"
               : "These connections, their models and default purposes are kept, but they need a sign-in again:",
@@ -3992,26 +4075,43 @@ export function createZoteroAgentSettingsController(
         "Remove model connection",
       ),
       body: [
-        text(
+        formatText(
           labels(),
           "confirmRemoveConnectionBody",
-          'Remove "' + (connection?.label || "") + '"?',
+          'Remove "{label}"?',
+          {
+            label: connection?.label || "",
+          },
         ),
-        text(
-          labels(),
-          "confirmRemoveConnectionEffect",
-          (connection?.kind === "chatgpt"
-            ? "The account sign-in is kept. "
+        [
+          connection?.kind === "chatgpt"
+            ? text(
+                labels(),
+                "confirmRemoveConnectionRegKept",
+                "The account sign-in is kept.",
+              )
             : connection?.credentialRef &&
                 connections().some(
                   (entry) =>
                     entry.id !== connection?.id &&
                     entry.credentialRef === connection?.credentialRef,
                 )
-              ? "A key other connections still use is kept. "
-              : "A key only this connection uses is cleared. ") +
+              ? text(
+                  labels(),
+                  "confirmRemoveConnectionKeyKept",
+                  "A key other connections still use is kept.",
+                )
+              : text(
+                  labels(),
+                  "confirmRemoveConnectionKeyCleared",
+                  "A key only this connection uses is cleared.",
+                ),
+          text(
+            labels(),
+            "confirmRemoveConnectionTasks",
             "Other connections are kept, and existing requests do not rerun by themselves.",
-        ),
+          ),
+        ].join(" "),
       ],
       list: removalEffects(subject.connectionId || ""),
       emptyList: text(

@@ -15,6 +15,7 @@ import type {
 } from "../../../shared/zoteroAgentSettingsWireContract";
 import { PI_WEB_SOURCE_BILLABLE } from "../../../shared/piWebSourceContract";
 import { getPref, setPref } from "../../../utils/prefs";
+import { getStringOrFallback } from "../../../utils/locale";
 import { getPiProviderConnectionSupport } from "../../piProviderExecution";
 import { classifyPiOutboundUrl } from "../../../shared/piOutboundNetworkPolicy";
 import { buildZoteroAgentSettingsLabels } from "./zoteroAgentSettingsLabels";
@@ -499,7 +500,10 @@ export async function createZoteroAgentSettingsOwner(
         action === "pi-select-overlay-file"
           ? await openRuntimeFilePicker({
               mode: "open",
-              title: "Model information",
+              title: getStringOrFallback(
+                "zotero-agent-settings-catalog-overlay-picker-title",
+                "Model information",
+              ),
               filters: [
                 ["YAML / JSON", "*.yml; *.yaml; *.json"],
                 ["All Files", "*.*"],
@@ -902,7 +906,10 @@ export async function createZoteroAgentSettingsOwner(
     } else if (action === "pi-export-diagnostics") {
       const target = await openRuntimeFilePicker({
         mode: "save",
-        title: "Export diagnostics",
+        title: getStringOrFallback(
+          "zotero-agent-settings-catalog-export-diagnostics",
+          "Export diagnostics",
+        ),
         suggestion: "pi-diagnostics.zip",
       });
       if (!target || typeof target !== "string" || closed || signal.aborted)

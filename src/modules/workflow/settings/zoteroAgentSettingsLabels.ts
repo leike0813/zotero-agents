@@ -503,38 +503,97 @@ export const ZOTERO_AGENT_SETTINGS_LABEL_KEYS = [
   "zotero-agent-settings-remove-connection-keep",
   "zotero-agent-settings-remove-connection-confirm",
   "zotero-agent-settings-remove-registration-body",
+  // Added completeness keys (search, workbench, reasoning, MCP validation, controls)
+  "zotero-agent-settings-search-banner",
+  "zotero-agent-settings-search-editor-title",
+  "zotero-agent-settings-connection-status-ready",
+  "zotero-agent-settings-connection-status-needs-config",
+  "zotero-agent-settings-connection-editor-title-edit",
+  "zotero-agent-settings-connection-hint-chatgpt",
+  "zotero-agent-settings-connection-count-summary",
+  "zotero-agent-settings-models-picker-title",
+  "zotero-agent-settings-models-context-note",
+  "zotero-agent-settings-models-no-note",
+  "zotero-agent-settings-models-usable",
+  "zotero-agent-settings-models-added",
+  "zotero-agent-settings-models-saved",
+  "zotero-agent-settings-models-refreshing",
+  "zotero-agent-settings-models-purpose-saved",
+  "zotero-agent-settings-models-purpose-disabled",
+  "zotero-agent-settings-models-purpose-assign",
+  "zotero-agent-settings-models-purpose-returns-general",
+  "zotero-agent-settings-models-purpose-inherited-unset",
+  "zotero-agent-settings-reasoning-off",
+  "zotero-agent-settings-reasoning-minimal",
+  "zotero-agent-settings-reasoning-low",
+  "zotero-agent-settings-reasoning-medium",
+  "zotero-agent-settings-reasoning-high",
+  "zotero-agent-settings-reasoning-xhigh",
+  "zotero-agent-settings-reasoning-max",
+  "zotero-agent-settings-chatgpt-no-plan-help",
+  "zotero-agent-settings-chatgpt-auth-completed",
+  "zotero-agent-settings-chatgpt-paused-badge",
+  "zotero-agent-settings-chatgpt-signout-rebind",
+  "zotero-agent-settings-mcp-problem-label",
+  "zotero-agent-settings-mcp-problem-executable",
+  "zotero-agent-settings-mcp-problem-cwd",
+  "zotero-agent-settings-mcp-problem-url",
+  "zotero-agent-settings-mcp-problem-local",
+  "zotero-agent-settings-catalog-context",
+  "zotero-agent-settings-catalog-provider-models",
+  "zotero-agent-settings-catalog-overlay-help",
+  "zotero-agent-settings-catalog-overlay-picker-title",
+  "zotero-agent-settings-choice-filter-placeholder",
+  "zotero-agent-settings-choice-filter-aria",
+  "zotero-agent-settings-choice-no-match",
+  "zotero-agent-settings-window-closing",
 ] as const satisfies readonly FluentMessageId[];
 
 export type ZoteroAgentSettingsLabelKey =
   (typeof ZOTERO_AGENT_SETTINGS_LABEL_KEYS)[number];
 
 /**
- * Keys whose FTL value interpolates arguments. The labels record is a flat
- * string map, so these cannot be projected: a page that needs one has to ask
- * the host for a formatted value rather than receive an unresolved pattern.
+ * Keys whose FTL value interpolates arguments. Each entry declares the Fluent
+ * argument names so `buildZoteroAgentSettingsLabels()` can project a portable
+ * `{var}` template into the flat labels record for page-side `formatText()`.
  */
-export const ZOTERO_AGENT_SETTINGS_PARAMETERIZED_LABEL_KEYS = [
-  "zotero-agent-settings-local-network-body",
-  "zotero-agent-settings-local-network-title",
-  "zotero-agent-settings-entry-remove",
-  "zotero-agent-settings-onboarding-connection-count",
-  "zotero-agent-settings-onboarding-model-count",
-  "zotero-agent-settings-models-overlay-applied",
-  "zotero-agent-settings-mcp-argv-item",
-  "zotero-agent-settings-mcp-argv-remove",
-  "zotero-agent-settings-mcp-remove-body",
-  "zotero-agent-settings-mcp-json-replace-body",
-  "zotero-agent-settings-mcp-json-grant-body",
-  "zotero-agent-settings-mcp-json-impact",
-  "zotero-agent-settings-mcp-json-secret-slots",
-  "zotero-agent-settings-search-test-available",
-  "zotero-agent-settings-catalog-summary",
-  "zotero-agent-settings-catalog-models-count",
-  "zotero-agent-settings-catalog-version",
-  "zotero-agent-settings-catalog-overlay-result",
-  "zotero-agent-settings-remove-model-body",
-  "zotero-agent-settings-remove-connection-body",
-] as const satisfies readonly ZoteroAgentSettingsLabelKey[];
+export const ZOTERO_AGENT_SETTINGS_PARAMETERIZED_LABEL_ARGS: Readonly<
+  Partial<Record<ZoteroAgentSettingsLabelKey, readonly string[]>>
+> = {
+  "zotero-agent-settings-local-network-body": ["origin"],
+  "zotero-agent-settings-local-network-title": ["origin"],
+  "zotero-agent-settings-entry-remove": ["name"],
+  "zotero-agent-settings-onboarding-connection-count": ["count"],
+  "zotero-agent-settings-onboarding-model-count": ["count"],
+  "zotero-agent-settings-models-overlay-applied": ["context", "output"],
+  "zotero-agent-settings-mcp-argv-item": ["index"],
+  "zotero-agent-settings-mcp-argv-remove": ["index"],
+  "zotero-agent-settings-mcp-remove-body": ["label"],
+  "zotero-agent-settings-mcp-json-replace-body": ["label"],
+  "zotero-agent-settings-mcp-json-grant-body": ["address"],
+  "zotero-agent-settings-mcp-json-impact": ["added", "changed", "removed"],
+  "zotero-agent-settings-mcp-json-secret-slots": ["count"],
+  "zotero-agent-settings-search-test-available": ["count"],
+  "zotero-agent-settings-catalog-summary": ["providers", "models"],
+  "zotero-agent-settings-catalog-models-count": ["count"],
+  "zotero-agent-settings-catalog-version": ["revision"],
+  "zotero-agent-settings-catalog-overlay-result": ["added", "changed"],
+  "zotero-agent-settings-remove-model-body": ["label"],
+  "zotero-agent-settings-remove-connection-body": ["label"],
+  "zotero-agent-settings-search-editor-title": ["label"],
+  "zotero-agent-settings-connection-editor-title-edit": ["label"],
+  "zotero-agent-settings-connection-count-summary": ["ready", "total"],
+  "zotero-agent-settings-models-picker-title": ["provider"],
+  "zotero-agent-settings-models-context-note": ["context", "output"],
+  "zotero-agent-settings-models-purpose-assign": ["purpose"],
+  "zotero-agent-settings-models-purpose-returns-general": ["target"],
+  "zotero-agent-settings-catalog-context": ["context"],
+  "zotero-agent-settings-catalog-provider-models": ["label", "count"],
+};
+
+export const ZOTERO_AGENT_SETTINGS_PARAMETERIZED_LABEL_KEYS = Object.keys(
+  ZOTERO_AGENT_SETTINGS_PARAMETERIZED_LABEL_ARGS,
+) as readonly ZoteroAgentSettingsLabelKey[];
 
 /** Page-facing camelCase key -> FTL message id. The only such mapping. */
 export const ZOTERO_AGENT_SETTINGS_PAGE_LABEL_ALIASES = {
@@ -868,25 +927,179 @@ export const ZOTERO_AGENT_SETTINGS_PAGE_LABEL_ALIASES = {
   testConnection: "zotero-agent-settings-mcp-test",
   testNone: "zotero-agent-settings-test-untested",
   transportField: "zotero-agent-settings-mcp-source-transport",
+  // Model and source tests
+  testTitle: "zotero-agent-settings-test-model",
+  testTitleResume: "zotero-agent-settings-test-model-resume",
+  testSourceTitle: "zotero-agent-settings-test-confirm-source-title",
+  testDescription: "zotero-agent-settings-test-confirm-body",
+  testMcpDescription: "zotero-agent-settings-test-confirm-source-mcp",
+  testWebDescription: "zotero-agent-settings-test-confirm-source-search",
+  testUsageWarning: "zotero-agent-settings-test-confirm-billable",
+  testCompleted: "zotero-agent-settings-test-completed",
+  testCompletedResumed: "zotero-agent-settings-test-resumed",
+  sourceTestAvailable: "zotero-agent-settings-search-test-completed",
+  // Search page & editor
+  searchBanner: "zotero-agent-settings-search-banner",
+  webEditorTitle: "zotero-agent-settings-search-editor-title",
+  webEnabled: "zotero-agent-settings-search-enabled-saved",
+  webDisabled: "zotero-agent-settings-search-disabled-saved",
+  // MCP editor, JSON & validation
+  addEnv: "zotero-agent-settings-mcp-env-add",
+  addHeader: "zotero-agent-settings-mcp-headers-add",
+  removeArg: "zotero-agent-settings-mcp-argv-remove",
+  transportHttp: "zotero-agent-settings-mcp-transport-http",
+  authBearer: "zotero-agent-settings-mcp-auth-bearer",
+  authApiKeyCommon: "zotero-agent-settings-mcp-auth-field-common",
+  authApiKeyCustomPlaceholder:
+    "zotero-agent-settings-mcp-auth-field-custom-placeholder",
+  jsonTitleEdit: "zotero-agent-settings-mcp-json-title",
+  jsonTitleImport: "zotero-agent-settings-mcp-json-import",
+  jsonTitleExport: "zotero-agent-settings-mcp-json-export",
+  jsonEditHelp: "zotero-agent-settings-mcp-json-edit-help",
+  jsonImportHelp: "zotero-agent-settings-mcp-json-import-help",
+  jsonExportHelp: "zotero-agent-settings-mcp-json-export-help",
+  jsonSummary: "zotero-agent-settings-mcp-json-impact",
+  saveJson: "zotero-agent-settings-mcp-json-save",
+  mergeAndSave: "zotero-agent-settings-mcp-json-merge-save",
+  mcpProblemLabel: "zotero-agent-settings-mcp-problem-label",
+  mcpProblemExecutable: "zotero-agent-settings-mcp-problem-executable",
+  mcpProblemCwd: "zotero-agent-settings-mcp-problem-cwd",
+  mcpProblemUrl: "zotero-agent-settings-mcp-problem-url",
+  mcpProblemLocal: "zotero-agent-settings-mcp-problem-local",
+  mcpProblemDuplicate: "zotero-agent-settings-mcp-auth-field-duplicate",
+  // Connection, discovery & auth status
+  connectionState_ready: "zotero-agent-settings-connection-status-ready",
+  connectionState_disabled: "zotero-agent-settings-connection-status-disabled",
+  connectionState_needs_configuration:
+    "zotero-agent-settings-connection-status-needs-config",
+  connectionState_signed_out:
+    "zotero-agent-settings-connection-status-signed-out",
+  connectionState_needs_auth:
+    "zotero-agent-settings-connection-status-needs-auth",
+  connectionState_target_repair:
+    "zotero-agent-settings-connection-status-target",
+  connectionState_local_approval:
+    "zotero-agent-settings-connection-status-local",
+  connectionState_plan_permission_missing:
+    "zotero-agent-settings-chatgpt-plan-unavailable",
+  discovery_checking: "zotero-agent-settings-models-discovering",
+  discovery_ready: "zotero-agent-settings-models-discovery-done",
+  discovery_empty: "zotero-agent-settings-models-discovery-empty",
+  discovery_failed: "zotero-agent-settings-models-discovery-failed",
+  authPhase_waiting: "zotero-agent-settings-chatgpt-progress-waiting",
+  authPhase_exchange: "zotero-agent-settings-chatgpt-progress-exchange",
+  authPhase_verify: "zotero-agent-settings-chatgpt-progress-verify",
+  authPhase_expired: "zotero-agent-settings-chatgpt-progress-expired",
+  authPhase_failed: "zotero-agent-settings-chatgpt-progress-failed",
+  accountNoPlanHelp: "zotero-agent-settings-chatgpt-no-plan-help",
+  authCompleted: "zotero-agent-settings-chatgpt-auth-completed",
+  registrationPaused: "zotero-agent-settings-chatgpt-paused-badge",
+  // Connection & model editors, cards & reasoning levels
+  editorTitleEdit: "zotero-agent-settings-connection-editor-title-edit",
+  editorTitleAddChatgpt: "zotero-agent-settings-onboarding-option-chatgpt",
+  editorTitleAddApiKey: "zotero-agent-settings-onboarding-option-api-key",
+  editorTitleAddCustom: "zotero-agent-settings-onboarding-option-custom",
+  editorHintChatgpt: "zotero-agent-settings-connection-hint-chatgpt",
+  cancelEdit: "zotero-agent-settings-action-cancel",
+  taskConnectionsHelp: "zotero-agent-settings-connection-count-summary",
+  pickerTitle: "zotero-agent-settings-models-picker-title",
+  modelContextNote: "zotero-agent-settings-models-context-note",
+  modelNoNote: "zotero-agent-settings-models-no-note",
+  modelUsable: "zotero-agent-settings-models-usable",
+  modelUnavailableDefault: "zotero-agent-settings-models-unavailable",
+  modelAdded: "zotero-agent-settings-models-added",
+  modelSaved: "zotero-agent-settings-models-saved",
+  refreshingModels: "zotero-agent-settings-models-refreshing",
+  purposeSaved: "zotero-agent-settings-models-purpose-saved",
+  purposeDisabled: "zotero-agent-settings-models-purpose-disabled",
+  purposeAssign: "zotero-agent-settings-models-purpose-assign",
+  purposeUnsetEffect: "zotero-agent-settings-models-default-unset",
+  purposeTitlesDisabledEffect:
+    "zotero-agent-settings-models-default-titles-disabled",
+  purposeInheritUnsetEffect:
+    "zotero-agent-settings-models-default-inherit-restored",
+  purposeReturnsGeneral: "zotero-agent-settings-models-purpose-returns-general",
+  purposeInheritedUnset: "zotero-agent-settings-models-purpose-inherited-unset",
+  reasoningLevel_off: "zotero-agent-settings-reasoning-off",
+  reasoningLevel_minimal: "zotero-agent-settings-reasoning-minimal",
+  reasoningLevel_low: "zotero-agent-settings-reasoning-low",
+  reasoningLevel_medium: "zotero-agent-settings-reasoning-medium",
+  reasoningLevel_high: "zotero-agent-settings-reasoning-high",
+  reasoningLevel_xhigh: "zotero-agent-settings-reasoning-xhigh",
+  reasoningLevel_max: "zotero-agent-settings-reasoning-max",
+  // Catalog & maintenance
+  catalogContext: "zotero-agent-settings-catalog-context",
+  catalogCounts: "zotero-agent-settings-catalog-models-count",
+  catalogProviderModels: "zotero-agent-settings-catalog-provider-models",
+  providerConfigurable: "zotero-agent-settings-catalog-provider-preset",
+  providerNotConfigurable:
+    "zotero-agent-settings-catalog-provider-not-configurable",
+  providerUnavailable: "zotero-agent-settings-connection-gap-adapter",
+  providerGap_unsupported_login: "zotero-agent-settings-connection-gap-login",
+  providerGap_unsupported_request:
+    "zotero-agent-settings-connection-gap-request",
+  providerGap_unsupported_adapter:
+    "zotero-agent-settings-connection-gap-adapter",
+  providerReason_unsupported_login:
+    "zotero-agent-settings-connection-gap-login",
+  providerReason_unsupported_request:
+    "zotero-agent-settings-connection-gap-request",
+  providerReason_unsupported_adapter:
+    "zotero-agent-settings-connection-gap-adapter",
+  providerReason_unsupported_provider:
+    "zotero-agent-settings-connection-gap-adapter",
+  maintenanceOverlayHelp: "zotero-agent-settings-catalog-overlay-help",
+  overlayAdopted: "zotero-agent-settings-catalog-overlay-result",
+  maintenanceCanceled: "zotero-agent-settings-catalog-export-canceled",
+  // Confirmations, leave guards & shared controls
+  saveChanges: "zotero-agent-settings-action-save-changes",
+  statusSaved: "zotero-agent-settings-status-saved",
+  doneDefault: "zotero-agent-settings-action-done",
+  failureDefault: "zotero-agent-settings-operation-failed",
+  windowClosing: "zotero-agent-settings-window-closing",
+  leaveTitleConnection: "zotero-agent-settings-unsaved-title",
+  leaveTitleSource: "zotero-agent-settings-search-unsaved-title",
+  leaveBodyConnection: "zotero-agent-settings-unsaved-connection",
+  leaveBodySource: "zotero-agent-settings-search-unsaved-body",
+  confirmNoPurpose: "zotero-agent-settings-remove-no-purpose",
+  confirmRemoveModelBody: "zotero-agent-settings-remove-model-body",
+  confirmRemoveSourceBody: "zotero-agent-settings-mcp-remove-body",
+  confirmRemoveConnectionBody: "zotero-agent-settings-remove-connection-body",
+  confirmRemoveConnectionRegKept:
+    "zotero-agent-settings-remove-connection-registration-kept",
+  confirmRemoveConnectionKeyKept:
+    "zotero-agent-settings-remove-connection-key-kept",
+  confirmRemoveConnectionKeyCleared:
+    "zotero-agent-settings-remove-connection-key-cleared",
+  confirmRemoveConnectionTasks: "zotero-agent-settings-remove-connection-tasks",
+  confirmRegistrationBody: "zotero-agent-settings-chatgpt-rebind",
+  confirmRegistrationSignOut: "zotero-agent-settings-chatgpt-signout-rebind",
+  confirmRegistrationEffect: "zotero-agent-settings-remove-registration-body",
+  choiceFilterPlaceholder: "zotero-agent-settings-choice-filter-placeholder",
+  choiceFilterAria: "zotero-agent-settings-choice-filter-aria",
+  choiceNoMatch: "zotero-agent-settings-choice-no-match",
 } as const satisfies Record<string, ZoteroAgentSettingsLabelKey>;
 
 export type ZoteroAgentSettingsPageLabelKey =
   keyof typeof ZOTERO_AGENT_SETTINGS_PAGE_LABEL_ALIASES;
 
-const parameterized = new Set<string>(
-  ZOTERO_AGENT_SETTINGS_PARAMETERIZED_LABEL_KEYS,
-);
-
 /**
- * Resolves the configured locale for every static key, published under both its
+ * Resolves the configured locale for every key (including parameterized
+ * templates projected with `{var}` placeholders), published under both its
  * FTL id and its page alias. A key the active locale has not translated is left
  * out of the record, which is what lets the page fall back to readable English.
  */
 export function buildZoteroAgentSettingsLabels(): Record<string, string> {
   const resolved = new Map<string, string>();
   for (const key of ZOTERO_AGENT_SETTINGS_LABEL_KEYS) {
-    if (parameterized.has(key)) continue;
-    const value = getStringOrFallback(key, "");
+    const paramNames = ZOTERO_AGENT_SETTINGS_PARAMETERIZED_LABEL_ARGS[key];
+    const value = paramNames
+      ? getStringOrFallback(key, "", {
+          args: Object.fromEntries(
+            paramNames.map((name) => [name, `{${name}}`]),
+          ),
+        }).replace(/[\u2068\u2069]/g, "")
+      : getStringOrFallback(key, "");
     if (value) resolved.set(key, value);
   }
   const labels: Record<string, string> = {};

@@ -168,7 +168,7 @@ export const McpRegion = memo(
                     </div>
                     <Switch
                       checked={source.enabled}
-                      ariaLabel={source.label + " enabled"}
+                      ariaLabel={`${source.label} · ${text(labels, "enabled", "Enabled")}`}
                       onChange={(enabled) =>
                         handlers.toggleMcpSourceEnabled(source.id, enabled)
                       }
@@ -274,7 +274,7 @@ export const SearchRegion = memo(
                   <Switch
                     checked={row.enabled}
                     disabled={row.enabledDisabled}
-                    ariaLabel={row.label + " enabled"}
+                    ariaLabel={`${row.label} · ${text(labels, "enabled", "Enabled")}`}
                     onChange={(enabled) =>
                       handlers.toggleWebSourceEnabled(row.id, enabled)
                     }
