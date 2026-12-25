@@ -16,6 +16,10 @@ type Message = Extract<
   AssistantWorkspaceTranscriptItem,
   { itemKind: "message" }
 >;
+type Thought = Extract<
+  AssistantWorkspaceTranscriptItem,
+  { itemKind: "thought" }
+>;
 type PiSubagentTask = NonNullable<
   Extract<
     AssistantWorkspaceTranscriptItem,
@@ -34,6 +38,7 @@ const subagentItemId = (turnId: string, callId: string) =>
 export type PiTranscriptState = {
   revision: number;
   streamingItem?: Message;
+  streamingThought?: Thought;
   subagentProgress?: Map<
     string,
     Extract<AssistantWorkspaceTranscriptItem, { itemKind: "tool-call" }>
@@ -271,6 +276,7 @@ export function appendPiWorkspaceText(
 ) {
   if (!text) return;
   const previous = state.streamingItem;
+  if (!previous && !text.trim()) return;
   const item: Message = previous
     ? { ...previous, text: previous.text + text }
     : {
@@ -295,18 +301,102 @@ export function appendPiWorkspaceText(
   return { sourceEventSeq: ++state.revision, transcriptEvents: [event] };
 }
 
+export function appendPiWorkspaceThought(
+  state: PiTranscriptState,
+  itemId: string,
+  text: string,
+) {
+  if (!text) return;
+  const previous = state.streamingThought;
+  if (!previous && !text.trim()) return;
+  const item: Thought = previous
+    ? { ...previous, text: previous.text + text }
+    : {
+        itemKind: "thought",
+        itemId,
+        text,
+        status: "streaming",
+        createdAt: new Date().toISOString(),
+        updatedAt: null,
+      };
+  state.streamingThought = item;
+  if (getAssistantExecutionDisplayMode() !== "live") return;
+  const event: AssistantWorkspaceTranscriptMutationEvent = previous
+    ? {
+        boundary: "text-continuation",
+        cardinality: "retain",
+        mutation: { op: "append_text", itemId, text },
+      }
+    : upsert(item);
+  return { sourceEventSeq: ++state.revision, transcriptEvents: [event] };
+}
+
 export function commitPiWorkspaceItems(
   state: PiTranscriptState,
   entries: readonly PiTranscriptEntry[],
 ) {
   const transcriptEvents: AssistantWorkspaceTranscriptMutationEvent[] = [];
-  const visible = entries.filter(piTranscriptEntryVisible);
-  if (!visible.length) return;
   const mode = getAssistantExecutionDisplayMode();
+  for (const entry of entries) {
+    if (
+      state.streamingItem &&
+      entry.entryId === state.streamingItem.itemId &&
+      !piTranscriptEntryVisible(entry)
+    ) {
+      if (mode === "live") {
+        transcriptEvents.push({
+          boundary: "hard-boundary",
+          cardinality: "delete",
+          mutation: { op: "delete_item", itemId: state.streamingItem.itemId },
+        });
+      }
+      state.streamingItem = undefined;
+    }
+    if (
+      state.streamingThought &&
+      entry.entryId === state.streamingThought.itemId &&
+      !piTranscriptEntryVisible(entry)
+    ) {
+      if (mode === "live") {
+        transcriptEvents.push({
+          boundary: "hard-boundary",
+          cardinality: "delete",
+          mutation: {
+            op: "delete_item",
+            itemId: state.streamingThought.itemId,
+          },
+        });
+      }
+      state.streamingThought = undefined;
+    }
+  }
+  const visible = entries.filter(piTranscriptEntryVisible);
+  if (
+    mode === "live" &&
+    state.streamingItem &&
+    !state.streamingThought &&
+    visible.some((entry) => entry.kind === "thought") &&
+    visible.some(
+      (entry) =>
+        entry.kind === "message" &&
+        entry.entryId === state.streamingItem?.itemId,
+    )
+  ) {
+    transcriptEvents.push({
+      boundary: "hard-boundary",
+      cardinality: "delete",
+      mutation: { op: "delete_item", itemId: state.streamingItem.itemId },
+    });
+    state.streamingItem = undefined;
+  }
   for (const entry of visible) {
     const prior = state.streamingItem;
     const completesStream = prior && prior.itemId === entry.entryId;
     if (completesStream) state.streamingItem = undefined;
+    const priorThought = state.streamingThought;
+    const completesThoughtStream =
+      priorThought && priorThought.itemId === entry.entryId;
+    if (completesThoughtStream) state.streamingThought = undefined;
     if (mode === "silent" && !piSilentTranscriptEntryVisible(entry)) {
       if (entry.kind === "tool_result")
         state.subagentProgress?.delete(
@@ -357,6 +447,23 @@ export function commitPiWorkspaceItems(
           },
         },
       });
+    } else if (
+      mode === "live" &&
+      completesThoughtStream &&
+      item.itemKind === "thought"
+    ) {
+      transcriptEvents.push({
+        boundary: "hard-boundary",
+        cardinality: "retain",
+        mutation: {
+          op: "patch_item",
+          itemId: item.itemId,
+          patch: {
+            status: item.status,
+            ...(item.text !== priorThought.text ? { text: item.text } : {}),
+          },
+        },
+      });
     } else transcriptEvents.push(upsert(item));
   }
   if (transcriptEvents.length)
@@ -385,6 +492,13 @@ export function appendPiSubagentProgressToPage<T extends { itemId: string }>(
       items.push(progress);
       total++;
     }
+  }
+  if (
+    state.streamingThought &&
+    !items.some((item) => item.itemId === state.streamingThought?.itemId)
+  ) {
+    if (requestCursor == null) items.push(state.streamingThought);
+    total++;
   }
   if (
     state.streamingItem &&

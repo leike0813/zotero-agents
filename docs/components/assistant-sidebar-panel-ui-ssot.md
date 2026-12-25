@@ -288,14 +288,18 @@ transcript content or consuming a dedicated full-width top row.
 The shared transcript renderer SHALL avoid redundant nested rounded-card chrome
 around rows while strictly preserving the functional divergence between `plain`
 mode (ungrouped single-line borderless tool rows, hidden tool/workspace role
-headers, expanded-by-default thoughts) and `bubble` mode (automatic folding of
-consecutive 2+ `tool-call` items into collapsible `tool-activity-group` items,
-explicit role headers, collapsed-by-default thoughts, directional user/assistant
-bubbles). User and assistant messages expose a keyboard-focusable per-message
-copy handle wired through one container-level delegated click listener reusing
-`copyTextToClipboard`, and scrolling away from the tail reveals a static sibling
-`[data-role="scroll-to-bottom"]` jump button driven directly from existing
-transcript stickiness bookkeeping.
+headers) and `bubble` mode (automatic folding of consecutive 2+ `tool-call`
+items into collapsible `tool-activity-group` items, explicit role headers for
+tool groups, directional user/assistant bubbles). Both modes collapse `thought`
+rows by default with a single-line tail preview toggle, omit empty non-streaming
+assistant/thought rows (including tool-call-only Pi assistant entries), and
+suppress repeated `Assistant` role/time headers on continuation assistant
+messages within the same turn while keeping revision badges and per-message
+copy handles accessible. User and assistant messages expose a keyboard-focusable
+per-message copy handle wired through one container-level delegated click
+listener reusing `copyTextToClipboard`, and scrolling away from the tail reveals
+a static sibling `[data-role="scroll-to-bottom"]` jump button driven directly
+from existing transcript stickiness bookkeeping.
 
 The main grid and conversation region remain mounted when no owner is selected,
 during loading, and while an owner-first switch is in progress. Empty selection

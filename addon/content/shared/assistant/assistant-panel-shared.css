@@ -4127,6 +4127,36 @@ details.assistant-panel-details-section[open]
   text-transform: uppercase;
 }
 
+.assistant-transcript-row.is-assistant-continuation:not(.has-revision) {
+  position: relative;
+}
+
+.assistant-transcript.plain-mode
+  .assistant-transcript-row.is-assistant-continuation {
+  padding-top: 4px;
+}
+
+.assistant-transcript-row.is-assistant-continuation:not(.has-revision)
+  > .assistant-transcript-meta {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.assistant-transcript.bubble-mode
+  .assistant-transcript-row.is-assistant-continuation:not(.has-revision)
+  > .assistant-transcript-meta {
+  top: 6px;
+  right: 8px;
+}
+
+.assistant-transcript-row.is-assistant-continuation:not(.has-revision)
+  .assistant-message-copy-button {
+  pointer-events: auto;
+}
+
 .assistant-message-copy-button {
   margin-left: auto;
   display: inline-flex;

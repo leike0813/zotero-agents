@@ -4951,6 +4951,252 @@ describe("Assistant Workspace chrome components", function () {
       assert.equal(currentScrollTop, 800);
       assert.isTrue(scrollButton.classList.contains("hidden"));
     });
+
+    it("hides empty non-streaming assistant messages and empty thoughts without leaving virtual spacers", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        value: 400,
+      });
+      const items = [
+        {
+          itemId: "u-1",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Check paper",
+          createdAt: "2026-07-16T09:00:00.000Z",
+        },
+        {
+          itemId: "a-empty",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "   \n",
+          createdAt: "2026-07-16T09:00:01.000Z",
+        },
+        {
+          itemId: "th-empty",
+          itemKind: "thought",
+          status: "complete",
+          text: "  ",
+          createdAt: "2026-07-16T09:00:01.500Z",
+        },
+        {
+          itemId: "th-real",
+          itemKind: "thought",
+          status: "complete",
+          text: "Inspecting abstract first.",
+          createdAt: "2026-07-16T09:00:02.000Z",
+        },
+        {
+          itemId: "tc-1",
+          itemKind: "tool-call",
+          toolName: "read_file",
+          summary: "abstract.md",
+          status: "completed",
+          createdAt: "2026-07-16T09:00:03.000Z",
+        },
+        {
+          itemId: "a-final",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Summary ready.",
+          createdAt: "2026-07-16T09:00:04.000Z",
+        },
+      ];
+      renderAssistantTranscript({
+        container,
+        ownerKey: "owner-empty-filter",
+        virtualized: true,
+        page: {
+          ownerKey: "owner-empty-filter",
+          pageKey: "owner-empty-filter\ntail:6",
+          startCursor: 0,
+          totalVisibleItemCount: items.length,
+          sourceEventSeq: 1,
+          items,
+        },
+        items,
+        mode: "plain",
+        labels: {
+          user: "User",
+          assistant: "Assistant",
+          thinking: "Thought",
+          tool: "Tool",
+          copy: "Copy",
+          copyMessage: "Copy message",
+        },
+      });
+      assert.isNull(
+        container.querySelector('[data-assistant-item-id="a-empty"]'),
+      );
+      assert.isNull(
+        container.querySelector('[data-assistant-item-id="th-empty"]'),
+      );
+      assert.lengthOf(
+        container.querySelectorAll(
+          '[data-assistant-virtual-spacer-kind="inter-page"]',
+        ),
+        0,
+        "hidden empty rows must not leave inter-page spacers in virtual scroll",
+      );
+      const finalRow = container.querySelector(
+        '[data-assistant-item-id="a-final"]',
+      )!;
+      assert.isOk(finalRow);
+      assert.isFalse(finalRow.classList.contains("is-assistant-continuation"));
+      assert.isOk(finalRow.querySelector(".assistant-transcript-role"));
+    });
+
+    it("suppresses repeated assistant role headers within one turn while keeping copy and revision controls", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      const items = [
+        {
+          itemId: "u-1",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Turn 1",
+          createdAt: "2026-07-16T09:00:00.000Z",
+        },
+        {
+          itemId: "a-1",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Let me inspect the files first.",
+          createdAt: "2026-07-16T09:00:01.000Z",
+        },
+        {
+          itemId: "tc-1",
+          itemKind: "tool-call",
+          toolName: "read_file",
+          summary: "a.ts",
+          status: "completed",
+          createdAt: "2026-07-16T09:00:02.000Z",
+        },
+        {
+          itemId: "th-1",
+          itemKind: "thought",
+          status: "complete",
+          text: "Now I can summarize.",
+          createdAt: "2026-07-16T09:00:03.000Z",
+        },
+        {
+          itemId: "a-2",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Final answer for turn 1.",
+          createdAt: "2026-07-16T09:00:04.000Z",
+        },
+        {
+          itemId: "a-3",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Revised follow-up.",
+          revision: { count: 1, status: "replaced", repairRound: 1 },
+          createdAt: "2026-07-16T09:00:05.000Z",
+        },
+        {
+          itemId: "u-2",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Turn 2",
+          createdAt: "2026-07-16T09:01:00.000Z",
+        },
+        {
+          itemId: "a-4",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Answer for turn 2.",
+          createdAt: "2026-07-16T09:01:01.000Z",
+        },
+      ];
+      const render = (mode: "plain" | "bubble") =>
+        renderAssistantTranscript({
+          container,
+          items,
+          mode,
+          labels: {
+            user: "User",
+            assistant: "Assistant",
+            thinking: "Thought",
+            tool: "Tool",
+            revised: "Revised",
+            latestRevision: "Latest revision",
+            copy: "Copy",
+            copyMessage: "Copy message",
+          },
+        });
+
+      render("plain");
+      const firstAssistant = container.querySelector(
+        '[data-assistant-item-id="a-1"]',
+      )!;
+      const contAssistant = container.querySelector(
+        '[data-assistant-item-id="a-2"]',
+      )!;
+      const revisedCont = container.querySelector(
+        '[data-assistant-item-id="a-3"]',
+      )!;
+      const nextTurnAssistant = container.querySelector(
+        '[data-assistant-item-id="a-4"]',
+      )!;
+
+      assert.isFalse(
+        firstAssistant.classList.contains("is-assistant-continuation"),
+      );
+      assert.isOk(firstAssistant.querySelector(".assistant-transcript-role"));
+      assert.isTrue(
+        contAssistant.classList.contains("is-assistant-continuation"),
+      );
+      assert.isFalse(contAssistant.classList.contains("has-revision"));
+      assert.isNull(contAssistant.querySelector(".assistant-transcript-role"));
+      assert.isNull(contAssistant.querySelector(".assistant-transcript-time"));
+      assert.isOk(
+        contAssistant.querySelector('[data-assistant-copy-message="true"]'),
+        "continuation message keeps its copy handle",
+      );
+      assert.isTrue(
+        revisedCont.classList.contains("is-assistant-continuation"),
+      );
+      assert.isTrue(revisedCont.classList.contains("has-revision"));
+      assert.isNull(revisedCont.querySelector(".assistant-transcript-role"));
+      assert.isOk(
+        revisedCont.querySelector(".assistant-transcript-revision-badge"),
+      );
+      assert.isFalse(
+        nextTurnAssistant.classList.contains("is-assistant-continuation"),
+      );
+      assert.isOk(
+        nextTurnAssistant.querySelector(".assistant-transcript-role"),
+      );
+
+      // Re-rendering in same mode preserves existing row DOM identity.
+      render("plain");
+      assert.strictEqual(
+        container.querySelector('[data-assistant-item-id="a-2"]'),
+        contAssistant,
+      );
+
+      render("bubble");
+      const bubbleCont = container.querySelector(
+        '[data-assistant-item-id="a-2"]',
+      )!;
+      assert.isTrue(bubbleCont.classList.contains("is-assistant-continuation"));
+      assert.isNull(bubbleCont.querySelector(".assistant-transcript-role"));
+      assert.isOk(
+        bubbleCont.querySelector('[data-assistant-copy-message="true"]'),
+      );
+    });
   });
 });
 

@@ -117,6 +117,7 @@ import {
 } from "./piRuntimeLifecycle";
 import {
   appendPiWorkspaceText,
+  appendPiWorkspaceThought,
   updatePiSubagentProgress,
   commitPiWorkspaceItems,
   readPiWorkspacePage,
@@ -222,6 +223,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       abort?: () => void;
       result?: Promise<PiTurnResult>;
       itemId: string;
+      thoughtId: string;
       unread: boolean;
       failure?: string;
       httpFailure?: string;
@@ -269,6 +271,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
             : "idle",
         turnId: persisted?.latestTurnId || "",
         itemId: "",
+        thoughtId: "",
         revision: persisted?.contextRevision || 0,
         unread: false,
         sendAdmissionRevision: 0,
@@ -1367,7 +1370,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
           signal,
         );
         current.itemId = id("assistant");
+        current.thoughtId = id("thought");
         current.streamingItem = undefined;
+        current.streamingThought = undefined;
         const messages: PiRuntimeMessage[] = context.messages.map((message) => {
           if (message.role === "tool")
             return {
@@ -1462,6 +1467,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
             return;
           const entries = await recorder.record(event, {
             itemId: current.itemId,
+            thoughtId: current.thoughtId,
             text: current.streamingItem?.text ?? "",
           });
           if (entries.length) publishEntries(conversationId, entries);
@@ -1469,6 +1475,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
             const update = appendPiWorkspaceText(
               current,
               current.itemId,
+              event.text,
+            );
+            if (update) emit(conversationId, ["transcript"], update);
+          } else if (event.kind === "thinking_delta") {
+            const update = appendPiWorkspaceThought(
+              current,
+              current.thoughtId,
               event.text,
             );
             if (update) emit(conversationId, ["transcript"], update);
@@ -1659,6 +1672,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         current.definitions = [];
       }
       current.streamingItem = undefined;
+      current.streamingThought = undefined;
       session.dispose();
       // The turn reached a durable terminal, so the consumed active budget is
       // checkpointed exactly once. A turn that ended in recovery records no

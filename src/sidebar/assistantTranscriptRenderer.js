@@ -641,6 +641,8 @@ function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
         previousEntry.item &&
         previousEntry.item.itemKind === "tool-call",
       );
+    const isZeroHeightMember =
+      isFoldedToolMember || isHiddenEmptyTranscriptItem(entry.item);
     const key = virtualTranscriptEntryKey(entry);
     const height = measuredVirtualRowHeight(
       state,
@@ -648,7 +650,7 @@ function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
       key,
       estimatedHeight,
       mode,
-      isFoldedToolMember,
+      isZeroHeightMember,
       options,
     );
     positions.push({
@@ -2243,10 +2245,33 @@ function createItemPresentationRow(item) {
   });
 }
 
+function isHiddenEmptyTranscriptItem(item) {
+  if (!item || typeof item !== "object") return true;
+  const kind = String(item.itemKind || item.rowKind || "");
+  if (kind === "plan") return true;
+  if (
+    kind === "message" &&
+    String(item.role || "assistant") === "assistant" &&
+    String(item.status || "").trim() !== "streaming" &&
+    !String(item.text || "").trim() &&
+    !(item.revision && Number(item.revision.count || 0) > 0)
+  ) {
+    return true;
+  }
+  if (
+    kind === "thought" &&
+    String(item.status || "").trim() !== "streaming" &&
+    !String(item.text || "").trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function buildPresentationItemRows(items) {
   return (Array.isArray(items) ? items : [])
     .filter(function (item) {
-      return item && item.itemKind !== "plan";
+      return !isHiddenEmptyTranscriptItem(item);
     })
     .map(createItemPresentationRow)
     .filter(Boolean);
@@ -2326,9 +2351,35 @@ function withThoughtExpansion(item, _mode, expandedIds) {
   });
 }
 
-function buildTranscriptRenderItems(items, mode, expandedIds) {
+function hasPriorAssistantMessageInTurn(virtual) {
+  if (!virtual || !Array.isArray(virtual.positions)) return false;
+  const startIndex = nonNegativeInteger(virtual.startIndex, 0);
+  for (let index = virtual.positions.length - 1; index >= 0; index -= 1) {
+    const position = virtual.positions[index];
+    if (!position || position.index >= startIndex) continue;
+    const item = position.entry && position.entry.item;
+    if (isHiddenEmptyTranscriptItem(item)) continue;
+    if (item.itemKind === "message") {
+      return String(item.role || "assistant") === "assistant";
+    }
+  }
+  return false;
+}
+
+function buildTranscriptRenderItems(items, mode, expandedIds, virtual) {
+  let seenAssistantInTurn = hasPriorAssistantMessageInTurn(virtual);
   const presentationRows = buildPresentationItemRows(items).map(function (row) {
-    return withThoughtExpansion(row, mode, expandedIds);
+    const withThought = withThoughtExpansion(row, mode, expandedIds);
+    if (withThought.rowKind === "message") {
+      const role = String(withThought.role || "assistant");
+      if (role === "assistant") {
+        const assistantContinuation = seenAssistantInTurn;
+        seenAssistantInTurn = true;
+        return Object.assign({}, withThought, { assistantContinuation });
+      }
+      seenAssistantInTurn = false;
+    }
+    return withThought;
   });
   if (mode !== "bubble") return presentationRows;
   const entries = [];
@@ -2418,6 +2469,17 @@ function updateTranscriptClasses(row, item, options) {
   row.classList.toggle(
     "is-error",
     String(item.status || "").trim() === "error",
+  );
+  row.classList.toggle(
+    "is-assistant-continuation",
+    kind === "message" &&
+      role === "assistant" &&
+      item.assistantContinuation === true,
+  );
+  row.classList.toggle(
+    "has-revision",
+    kind === "message" &&
+      Boolean(item.revision && Number(item.revision.count || 0) > 0),
   );
   if (item.rowKind === "tool-activity-group") {
     row.classList.add("is-tool-activity-group");
@@ -2588,18 +2650,24 @@ function renderPresentationRow(row, item, options) {
   row.onkeydown = null;
   if (item.rowKind === "message") {
     const role = String(item.role || "assistant");
+    const isAssistantContinuation =
+      role === "assistant" && item.assistantContinuation === true;
     row.__assistantMessageCopyText = String(item.text || "");
-    meta.appendChild(
-      el(
-        "span",
-        "assistant-transcript-role",
-        transcriptLabel(options, role, role),
-      ),
-    );
+    if (!isAssistantContinuation) {
+      meta.appendChild(
+        el(
+          "span",
+          "assistant-transcript-role",
+          transcriptLabel(options, role, role),
+        ),
+      );
+    }
     renderRevisionBadge(meta, item.revision, undefined, options);
-    meta.appendChild(
-      el("span", "assistant-transcript-time", formattedTime(item.createdAt)),
-    );
+    if (!isAssistantContinuation) {
+      meta.appendChild(
+        el("span", "assistant-transcript-time", formattedTime(item.createdAt)),
+      );
+    }
     if (role === "user" || role === "assistant") {
       const labels = transcriptLabels(options);
       const copyBtn = el("button", "assistant-message-copy-button");
@@ -2886,6 +2954,7 @@ function transcriptItemSignature(item, options) {
     source.itemIds && source.itemIds.join(","),
     source.rowKind,
     source.role,
+    source.assistantContinuation ? "cont" : "head",
     source.status,
     source.label,
     source.text,
@@ -3041,6 +3110,7 @@ function applyAssistantTranscriptEffectsUnsafe(options) {
     rawItems,
     opts.mode === "bubble" ? "bubble" : "plain",
     opts.expandedIds,
+    virtual,
   );
   const desiredKeys = new Set(
     rows.map(function (row) {
@@ -3074,12 +3144,17 @@ function applyAssistantTranscriptEffectsUnsafe(options) {
     const touchesChangedItem = presentation.itemIds.some(function (itemId) {
       return changedItemIds.has(itemId);
     });
+    const continuationChanged =
+      !!row &&
+      presentation.rowKind === "message" &&
+      row.classList.contains("is-assistant-continuation") !==
+        (presentation.assistantContinuation === true);
     if (!row) {
       row = createRow(presentation, { variant: opts.variant });
       nodeMap.set(rowKey, row);
       dirtyRowKeys.add(rowKey);
       insertedRows += 1;
-    } else if (membershipChanged || touchesChangedItem) {
+    } else if (membershipChanged || touchesChangedItem || continuationChanged) {
       dirtyRowKeys.add(rowKey);
     }
     row.setAttribute("data-assistant-item-ids", representedItemIds);
@@ -3341,7 +3416,12 @@ function renderAssistantTranscript(options) {
       rawItems = virtual.items.length ? virtual.items : rawItems;
     }
   }
-  const items = buildTranscriptRenderItems(rawItems, mode, opts.expandedIds);
+  const items = buildTranscriptRenderItems(
+    rawItems,
+    mode,
+    opts.expandedIds,
+    virtual,
+  );
   container.classList.add("assistant-transcript");
   container.classList.toggle("plain-mode", mode === "plain");
   container.classList.toggle("bubble-mode", mode === "bubble");

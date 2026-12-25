@@ -149,6 +149,7 @@ import { getDefaultSynthesisClient } from "./synthesisClient/defaultClient";
 import { getPiBrokeredWebTools } from "./piBrokeredWebTools";
 import {
   appendPiWorkspaceText,
+  appendPiWorkspaceThought,
   updatePiSubagentProgress,
   commitPiWorkspaceItems,
   readPiWorkspacePage,
@@ -2367,6 +2368,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             })),
       });
       let assistantId = id("assistant");
+      let thoughtId = id("thought");
       // Declared before the turn exists: the Runtime may emit events while the
       // session is still being built, and a temporal dead zone there would drop
       // every canonical fact of the turn.
@@ -2396,7 +2398,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         },
         async prepareInvocation({ invocationId, invocationIndex, signal }) {
           assistantId = id("assistant");
+          thoughtId = id("thought");
           state.streamingItem = undefined;
+          state.streamingThought = undefined;
           return {
             ...(await prepareInvocation(
               state,
@@ -2432,6 +2436,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         async onEvent(event) {
           const entries = await recorder.record(event, {
             itemId: assistantId,
+            thoughtId,
             text: state.streamingItem?.text ?? "",
           });
           if (entries.length) publishEntries(state, entries);
@@ -2464,6 +2469,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             const update = appendPiWorkspaceText(
               state,
               assistantId,
+              event.text,
+            );
+            if (update) emit(state.requestId, ["transcript"], update);
+          } else if (event.kind === "thinking_delta") {
+            const update = appendPiWorkspaceThought(
+              state,
+              thoughtId,
               event.text,
             );
             if (update) emit(state.requestId, ["transcript"], update);
@@ -2529,6 +2541,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         );
       } finally {
         state.streamingItem = undefined;
+        state.streamingThought = undefined;
         session.dispose();
         state.abort = undefined;
         state.suspend = undefined;
