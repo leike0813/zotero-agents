@@ -734,6 +734,9 @@ export function resolveWorkflowSettingsSubmission(args: {
       );
     options.piConfigurationId = selected.id;
   }
+  if (args.backend.type === BUILTIN_PI_BACKEND_TYPE) {
+    delete options.piConnectionId;
+  }
   const runtimeProviderOptions = validateProviderOptionsForBackend({
     backend: args.backend,
     providerOptions: settings.providerOptions,
