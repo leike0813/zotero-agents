@@ -215,6 +215,11 @@ details drawer body.
 
 ### Conversation Window
 
+Tool calls without progress use an empty `progressTasks` array in normalized
+pages and updates. Clearing progress removes the previous list. A rejected
+publication must release its waiters and leave the next page and other owners
+able to publish under the same strict wire checks.
+
 Pi Conversation uses `piConversation.ts` to compose the canonical owner,
 Provider, turn preparation and Tool Gateway. Its Zotero catalog retains fourteen
 read tools and adds twenty-three reviewed business writes (eleven default,

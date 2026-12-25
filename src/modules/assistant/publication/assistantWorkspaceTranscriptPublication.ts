@@ -550,7 +550,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       summary: source.summary ? String(source.summary) : null,
       progressTasks: Array.isArray(source.progressTasks)
         ? source.progressTasks
-        : undefined,
+        : [],
       status:
         source.state === "in_progress" || source.status === "in-progress"
           ? "in-progress"

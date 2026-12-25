@@ -342,6 +342,11 @@ apply as a local failure without replaying it.
 Backend reachability gating blocks interactive backend access consistently
 across submit selection, dashboard, and run workspace entry points.
 
+Assistant attention counts exclude waiting runs on unavailable backends.
+Preserve their history and pending interactions. On recovery, check each
+eligible waiting request once and hand changed runs to foreground settlement.
+An ordinary probe of an online backend must not restart waiting observers.
+
 ### INV-PROV-NO-LEGACY-ID
 
 The managed local backend id is `local-skillrunner-backend`; no alternate

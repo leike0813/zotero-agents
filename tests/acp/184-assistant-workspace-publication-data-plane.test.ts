@@ -22,7 +22,11 @@ import {
   type AssistantWorkspacePublication,
   type AssistantWorkspacePublicationKind,
 } from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
-import { parseAssistantWorkspaceTranscriptPageRequest } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
+import {
+  parseAssistantWorkspaceTranscriptPageRequest,
+  normalizeAssistantWorkspaceTranscriptItem,
+  createAssistantWorkspaceTranscriptMutation,
+} from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
 import type { AssistantWorkspaceTranscriptRegion } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
 import { AssistantWorkspacePublicationCoordinator } from "../../src/modules/assistant/publication/assistantWorkspacePublicationCoordinator.js";
 import {
@@ -501,6 +505,60 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
         ],
       },
     };
+  });
+
+  it("clears tool progress and skips a rejected page without blocking its successor", async function () {
+    const tool = {
+      id: "tool",
+      kind: "tool_call",
+      createdAt: "2026-07-21T00:00:00.000Z",
+    };
+    const item = normalizeAssistantWorkspaceTranscriptItem(tool);
+    assert.deepInclude(
+      createAssistantWorkspaceTranscriptMutation({
+        op: "patch_item",
+        itemId: tool.id,
+        beforeItem: { ...tool, progressTasks: [{ id: "previous" }] },
+        afterItem: tool,
+      }),
+      { patch: { progressTasks: [] } },
+    );
+    const owner = skillrunnerOwner;
+    const posts: string[] = [];
+    let rejectNext = false;
+    const coordinator = new AssistantWorkspacePublicationCoordinator({
+      scopeKey: "rejection",
+      getActiveOwner: () => owner,
+      post(publication) {
+        assertAssistantWorkspacePublication(publication);
+        if (rejectNext) {
+          rejectNext = false;
+          throw new Error("invalid page");
+        }
+        posts.push(publication.publicationId);
+        return true;
+      },
+    });
+    const region = {
+      ...skillrunnerTranscript,
+      page: { ...skillrunnerTranscript.page!, items: [item] },
+    };
+    const send = (cause: "activation" | "page-request") =>
+      coordinator.publishTranscriptSnapshot({ owner, cause, region })!
+        .publicationId;
+    const first = send("activation");
+    rejectNext = true;
+    const rejected = coordinator.waitForPostedPublication(send("page-request"));
+    const last = send("page-request");
+    coordinator.acknowledge({
+      publicationId: first,
+      stage: "render-complete",
+      outcome: "accepted",
+      reason: null,
+      failure: null,
+    });
+    assert.deepEqual(posts, [first, last]);
+    assert.isUndefined(await rejected);
   });
 
   it("defines one exhaustive strict registry for all three sources", function () {

@@ -1572,7 +1572,10 @@ export class PiRuntime {
           });
           prepareFailed = true;
           invocationSuppressed = true;
-          failure = "preparation_failed";
+          failure =
+            error instanceof PiModelStreamFailure
+              ? error.code
+              : "preparation_failed";
         }
       };
       agent.streamFunction = async (streamModel, context, streamOptions) => {
@@ -1580,7 +1583,7 @@ export class PiRuntime {
         if (suppressing || suspending || signal?.aborted)
           return failureStream(streamModel, "aborted", true);
         if (prepareFailed)
-          return failureStream(streamModel, "preparation_failed");
+          return failureStream(streamModel, failure ?? "preparation_failed");
         if (guardBlocked)
           return failureStream(
             streamModel,

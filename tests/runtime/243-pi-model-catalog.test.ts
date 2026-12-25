@@ -636,7 +636,7 @@ describe("Pi model catalog", function () {
       });
     try {
       const prior = await loadPiModelCatalog({ root });
-      const expectedOrder = ["gpt-first", "gpt-second"];
+      const expectedOrder = ["gpt-first", "gpt-second", "gpt-6-luna"];
       const result = await refreshPiChatGPTModelCatalog(prior, {
         credentialId: ids[0],
         root,
@@ -668,6 +668,7 @@ describe("Pi model catalog", function () {
                 context_window: 272000,
                 max_output_tokens: 8192,
                 supports_tools: true,
+                supported_reasoning_levels: [{ effort: "high" }],
                 cost: { input: 1, output: 2 },
               },
               {
@@ -679,6 +680,13 @@ describe("Pi model catalog", function () {
                 slug: expectedOrder[1],
                 display_name: "Second model",
                 visibility: "list",
+                supports_tools: false,
+              },
+              {
+                slug: expectedOrder[2],
+                visibility: "list",
+                context_window: 272000,
+                supported_reasoning_levels: [],
               },
             ],
           });
@@ -700,7 +708,20 @@ describe("Pi model catalog", function () {
       assert.equal(model?.contextWindow, 272000);
       assert.equal(model?.maxTokens, 0);
       assert.deepEqual(model?.authVariants, ["chatgpt"]);
-      assert.isFalse(model?.supportsTools);
+      assert.isTrue(model?.supportsTools);
+      assert.deepEqual(model?.reasoning, ["off", "high"]);
+      assert.isFalse(firstAccountModels[1].supportsTools);
+      const luna = firstAccountModels[2];
+      assert.includeMembers(
+        [...luna.reasoning],
+        ["off", "low", "medium", "high"],
+      );
+      assert.notInclude(luna.reasoning, "minimal");
+      assert.isTrue(luna.supportsTools);
+      assert.equal(luna.contextWindow, 272000);
+      assert.equal(luna.maxTokens, 0);
+      assert.isUndefined(luna.cost);
+      assert.isUndefined(luna.compat);
       assert.isUndefined(model?.cost);
       assert.equal(firstAccountModels[1]?.contextWindow, 0);
       assert.isFalse(result.models.some((x) => x.id === "hidden-model"));
@@ -725,10 +746,22 @@ describe("Pi model catalog", function () {
                 visibility: "list",
                 context_window: 64000,
               },
+              {
+                slug: "gpt-6-luna",
+                visibility: "list",
+                supported_reasoning_levels: ["low"],
+                supports_tools: false,
+              },
             ],
           }),
       });
       const both = await loadPiModelCatalog({ root });
+      const restricted = both.models.find(
+        (entry) => entry.credentialRef === ids[1] && entry.id === "gpt-6-luna",
+      )!;
+      assert.deepEqual(restricted.reasoning, ["off", "low"]);
+      assert.isFalse(restricted.supportsTools);
+      assert.equal(restricted.contextWindow, 0);
       assert.equal(
         both.models.find((entry) => entry.credentialRef === ids[1])?.name,
         "Account B name",

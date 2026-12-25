@@ -26,6 +26,13 @@ import {
   projectDashboardActiveTasks,
 } from "../../src/modules/dashboardActiveTasks";
 import {
+  markSkillRunnerBackendHealthFailure,
+  markSkillRunnerBackendHealthSuccess,
+  markSkillRunnerBackendProbeStarted,
+  registerSkillRunnerBackendForHealthTracking,
+  resetSkillRunnerBackendHealthRegistryForTests,
+} from "../../src/modules/skillRunner/connection/skillRunnerBackendHealthRegistry";
+import {
   getSkillRunnerRunStoreReadDiagnosticsForTests,
   resetSkillRunnerRunStoreReadDiagnosticsForTests,
   applySkillRunnerRunEvent,
@@ -119,6 +126,26 @@ function makeGenericJob(index: number): JobRecord {
     },
     createdAt: `2026-06-18T03:${String(index).padStart(2, "0")}:00.000Z`,
     updatedAt: `2026-06-18T03:${String(index).padStart(2, "0")}:01.000Z`,
+  };
+}
+
+function makeWaitingTask(
+  overrides: Partial<WorkflowTaskRecord> = {},
+): WorkflowTaskRecord {
+  return {
+    id: "waiting-task",
+    runId: "waiting-run",
+    jobId: "waiting-job",
+    requestId: "waiting-request",
+    workflowId: "waiting-workflow",
+    workflowLabel: "Waiting Workflow",
+    taskName: "Waiting task",
+    backendId: "skillrunner-a",
+    backendType: "skillrunner",
+    state: "waiting_user",
+    createdAt: "2026-06-18T04:00:00.000Z",
+    updatedAt: "2026-06-18T04:00:00.000Z",
+    ...overrides,
   };
 }
 
@@ -239,6 +266,55 @@ describe("background refresh governance", function () {
     resetWorkflowSettingsReadDiagnosticsForTests();
     resetWorkflowTaskReadDiagnosticsForTests();
     resetAcpSkillRunSummaryDiagnosticsForTests();
+    resetSkillRunnerBackendHealthRegistryForTests();
+  });
+
+  it("counts waiting SkillRunner tasks only while their backend is online", function () {
+    const backendId = "skillrunner-a";
+    const activeTasks = [makeWaitingTask()];
+    const count = () =>
+      countDashboardHumanAttentionTasks({ activeTasks, acpSkillRuns: [] });
+    assert.equal(count(), 0);
+    registerSkillRunnerBackendForHealthTracking(backendId, { enabled: false });
+    assert.equal(count(), 0);
+    registerSkillRunnerBackendForHealthTracking(backendId);
+    markSkillRunnerBackendProbeStarted(backendId);
+    assert.equal(count(), 0);
+    markSkillRunnerBackendHealthSuccess(backendId);
+    assert.equal(count(), 1);
+    markSkillRunnerBackendProbeStarted(backendId);
+    assert.equal(count(), 1);
+    markSkillRunnerBackendHealthFailure({ backendId });
+    assert.equal(count(), 1);
+    markSkillRunnerBackendHealthFailure({ backendId });
+    assert.equal(count(), 0);
+    markSkillRunnerBackendProbeStarted(backendId);
+    assert.equal(count(), 0);
+    markSkillRunnerBackendHealthSuccess(backendId);
+    assert.equal(count(), 1);
+  });
+
+  it("keeps non-SkillRunner waiting reminders independent of SkillRunner health", function () {
+    const count = countDashboardHumanAttentionTasks({
+      activeTasks: [
+        makeWaitingTask(),
+        makeWaitingTask({
+          id: "acp-waiting-task",
+          backendId: "acp-backend",
+          backendType: "acp",
+          state: "waiting_auth",
+        }),
+        makeWaitingTask({
+          id: "generic-waiting-task",
+          backendId: "generic-backend",
+          backendType: "generic-http",
+          state: "waiting_user",
+        }),
+      ],
+      acpSkillRuns: [],
+    });
+
+    assert.equal(count, 2);
   });
 
   it("derives ACP active dashboard rows from run summaries and ignores carrier rows", function () {
@@ -422,6 +498,7 @@ describe("background refresh governance", function () {
     resetWorkflowSettingsReadDiagnosticsForTests();
     resetWorkflowTaskReadDiagnosticsForTests();
     resetAcpSkillRunSummaryDiagnosticsForTests();
+    resetSkillRunnerBackendHealthRegistryForTests();
   });
 
   it("keeps dashboard, sidebar, and popover reads on summary projection interfaces", function () {

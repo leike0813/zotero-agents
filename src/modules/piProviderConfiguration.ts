@@ -5,13 +5,20 @@ import {
 } from "../config/piRuntimeBuild";
 import { classifyPiEndpoint } from "../utils/endpoint";
 import { scanPiCredentialReferences } from "../shared/piCredentialReferenceScan";
-import { clonePiModelFacts as clone } from "../shared/piModelMetadata";
+import {
+  clonePiModelFacts as clone,
+  PI_MODEL_REASONING_LEVELS,
+} from "../shared/piModelMetadata";
 import {
   PI_API_AUTH_VARIANTS,
   PI_PROVIDER_EXECUTION_APIS,
   type PiExecutionApi,
 } from "../shared/piProviderContract";
-import type { PiCatalog, PiCatalogModel } from "./piModelCatalog";
+import {
+  loadedPiChatGPTModels,
+  type PiCatalog,
+  type PiCatalogModel,
+} from "./piModelCatalog";
 import { commitPiCredentialChange } from "./piCredentialStore";
 import type {
   PiConnectionRemoval,
@@ -46,15 +53,7 @@ export type {
   PiModelSelectionSnapshot,
 } from "../shared/piProviderContract";
 
-export const PI_REASONING_LEVELS = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const PI_REASONING_LEVELS = PI_MODEL_REASONING_LEVELS;
 
 const PI_DEFAULT_KEYS = [
   "global",
@@ -993,7 +992,10 @@ function mergeSavedFacts(
     merged.supportsTools = true;
     factBase = saved.provenance;
   }
-  if (isUnknown(listed.knowledge?.reasoning) && saved.reasoning.length > 0) {
+  if (
+    isUnknown(listed.knowledge?.reasoning) &&
+    saved.reasoning.some((level) => level !== "off")
+  ) {
     merged.reasoning = [...saved.reasoning];
     factBase = saved.provenance;
   }
@@ -1278,6 +1280,7 @@ export function piModelConfigurationBindingIdentity(args: {
 export function listPiModelConfigurationChoices(
   args: {
     state?: PiProviderConfigurationState;
+    catalog?: CatalogLike;
     includeDisabled?: boolean;
   } = {},
 ): {
@@ -1302,7 +1305,17 @@ export function listPiModelConfigurationChoices(
     .map((card) => {
       const connection = connections.get(card.connectionId);
       const label = text(connection?.label);
-      const bound = connection ? boundModelOf(connection, card) : undefined;
+      const discovered =
+        args.catalog?.models ??
+        (connection?.authVariant === "chatgpt"
+          ? loadedPiChatGPTModels()
+          : undefined);
+      const bound =
+        connection && discovered
+          ? effectiveModel({ models: discovered }, connection, card)?.model
+          : connection
+            ? boundModelOf(connection, card)
+            : undefined;
       const modelLabel = text(card.customModel?.name) || card.modelId;
       return {
         id: card.id,

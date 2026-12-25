@@ -65,6 +65,15 @@ export async function createZoteroAgentSettingsOwner(
   }
   async function snapshot(): Promise<ZoteroAgentSettingsSnapshot> {
     const state = providers.loadPiProviderConfigurationState();
+    const choices = new Map(
+      providers
+        .listPiModelConfigurationChoices({
+          state,
+          catalog,
+          includeDisabled: true,
+        })
+        .map((choice) => [choice.id, choice.reasoning]),
+    );
     const savedCredentials = credentials.listPiCredentials();
     const registrations = auth.listPiChatGPTRegistrations();
     const identity = (id: string) =>
@@ -164,11 +173,7 @@ export async function createZoteroAgentSettingsOwner(
               card.modelId,
             baseUrl: connection.binding?.baseUrl || connection.baseUrl,
             api: connection.binding?.api || connection.api,
-            reasoningLevels: (card.customModel?.reasoning ||
-              model?.reasoning ||
-              boundModel?.reasoning) as
-              | import("../../../shared/piProviderContract").PiReasoningLevel[]
-              | undefined,
+            reasoningLevels: choices.get(card.id),
             availability,
             overlayApplied: !card.customModel && model?.source === "overlay",
             isCustom: !!card.customModel,

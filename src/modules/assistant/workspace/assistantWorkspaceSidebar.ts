@@ -60,6 +60,7 @@ import {
   subscribeSkillRunnerWorkspaceChanges,
 } from "../../skillRunner/surface/skillRunnerRunDialog";
 import { SKILLRUNNER_WORKSPACE_ADAPTER } from "../../skillRunner/surface/skillRunnerWorkspaceSurface";
+import { subscribeSkillRunnerBackendHealth } from "../../skillRunner/connection/skillRunnerBackendHealthRegistry";
 import { appendRuntimeLog } from "../../runtimeLogManager";
 import { normalizeStatus } from "../../skillRunner/run/skillRunnerProviderStateMachine";
 import { showWorkflowToast } from "../../workflowExecution/feedbackSeam";
@@ -209,6 +210,7 @@ export type AssistantWorkspaceHostRuntime = {
   removeAcpModelFavoritesSubscription?: () => void;
   removeSkillRunnerWorkspaceSubscription?: () => void;
   removeTaskSubscription?: () => void;
+  removeSkillRunnerBackendHealthSubscription?: () => void;
   removeWorkflowQueueSubscription?: () => void;
   removeStreamingRenderPreferenceSubscription?: () => void;
   postSnapshotTimer?: ReturnType<typeof setTimeout> | null;
@@ -2215,6 +2217,10 @@ export function installAssistantWorkspaceSidebarShell(
   host.removeTaskSubscription = subscribeWorkflowTaskChanges(() => {
     updateAssistantAttentionIndicator(host);
   });
+  host.removeSkillRunnerBackendHealthSubscription =
+    subscribeSkillRunnerBackendHealth(() => {
+      updateAssistantAttentionIndicator(host);
+    });
   host.removeWorkflowQueueSubscription = workflowSubmissionQueue.subscribe(
     () => {
       if (!host.activeTarget) {
@@ -2309,6 +2315,7 @@ export function removeAssistantWorkspaceSidebarShell(
   host.removeAcpModelFavoritesSubscription?.();
   host.removeSkillRunnerWorkspaceSubscription?.();
   host.removeTaskSubscription?.();
+  host.removeSkillRunnerBackendHealthSubscription?.();
   host.removeWorkflowQueueSubscription?.();
   host.removeStreamingRenderPreferenceSubscription?.();
   detachSkillRunnerFromShell(host, "remove-shell");

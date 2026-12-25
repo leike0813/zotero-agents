@@ -72,7 +72,12 @@ Custom endpoints SHALL declare a supported `PiExecutionApi` (`openai-responses`,
 
 ### Requirement: ChatGPT visibility and applicable facts are registration bound
 
-The system SHALL discover the selected ChatGPT registration through the official models API after login, explicit refresh or user account switch. It SHALL preserve listed order/display names/slugs, isolate cached identity and reject stale commits. Visible models SHALL require reliable SIWC-applicable context for execution; missing output/capabilities/pricing remain unknown without same-name public API inheritance.
+The system SHALL discover the selected ChatGPT registration through the official models API after login, explicit refresh or user account switch. It SHALL preserve listed order/display names/slugs, isolate cached identity and reject stale commits. Visible models SHALL require reliable SIWC-applicable context for execution. Only missing reasoning levels and their mapping may be supplemented from a matching official OpenAI Responses entry in the current Pi catalog or bundled seed. The SIWC namespace function protocol SHALL be available unless explicitly disabled. Public API prices, limits and other request settings SHALL NOT be inherited.
+
+#### Scenario: An existing subscription card has no saved reasoning choices
+
+- **WHEN** discovery has no effort list and the Pi catalog supplies a matching reasoning map
+- **THEN** settings, workflow and workspace pickers offer the supported levels for new turns without changing historical selections
 
 #### Scenario: User switches registration
 

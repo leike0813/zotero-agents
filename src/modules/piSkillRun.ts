@@ -83,6 +83,7 @@ import {
 } from "../providers/builtin-pi/provider";
 import {
   PiRuntime,
+  PiModelStreamFailure,
   type PiRuntimeSessionOptions,
   type PiRuntimeUsage,
   type PiProviderTerminal,
@@ -1940,6 +1941,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
     );
     if (prepared.status === "failed") {
+      if (prepared.failure.code === "model_capability_incompatible")
+        throw new PiModelStreamFailure(prepared.failure.code);
       throw new Error(prepared.failure.code);
     }
     const context = prepared.context;
