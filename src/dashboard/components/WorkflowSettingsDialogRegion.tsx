@@ -780,9 +780,17 @@ export const WorkflowSettingsDialogRegion = memo(
       // Confirm can precede the host echo of the new model's options.
       if (
         meta.changedSection === "providerOptions" &&
-        changedKey === "piConfigurationId"
-      )
+        (changedKey === "piConfigurationId" || changedKey === "piConnectionId")
+      ) {
         delete draft.providerOptions.piReasoning;
+        if (
+          changedKey === "piConnectionId" &&
+          String(draft.providerOptions.piConnectionId ?? "").trim() === ""
+        ) {
+          delete draft.providerOptions.piConnectionId;
+          delete draft.providerOptions.piConfigurationId;
+        }
+      }
       const modelKey =
         meta.changedSection === "providerOptions"
           ? WORKFLOW_MODEL_PROVIDER_MODEL_KEYS[changedKey]

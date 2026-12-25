@@ -2082,4 +2082,140 @@ describe("zotero agent settings page (src/dashboard)", function () {
     assert.isAtLeast(left, 8);
     assert.isAtMost(left, viewportW - 8);
   });
+
+  it("renders bundled brand SVG icons for ChatGPT and built-in API key providers and letter badges for custom providers", function () {
+    const snapshot = withConnection();
+    snapshot.state.connections = [
+      ...snapshot.state.connections,
+      {
+        id: "conn-anthropic",
+        kind: "api-key",
+        label: "Anthropic",
+        provider: "anthropic",
+        authVariant: "api-key",
+        credentialRef: "cred-1",
+        enabled: true,
+        availability: { code: "ready", ready: true },
+        discovery: { status: "idle" },
+        modelCount: 0,
+      },
+      {
+        id: "conn-custom",
+        kind: "custom",
+        label: "Local vLLM",
+        provider: "openai",
+        authVariant: "none",
+        enabled: true,
+        baseUrl: "http://127.0.0.1:8000/v1",
+        api: "openai-completions",
+        availability: { code: "ready", ready: true },
+        discovery: { status: "idle" },
+        modelCount: 0,
+      },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+
+    const openaiRow = byTestId(page.root, "connection-conn-1")!;
+    assert.equal(
+      openaiRow
+        .querySelector("[data-provider-icon-kind]")
+        ?.getAttribute("data-provider-brand"),
+      "openai",
+    );
+    assert.include(
+      openaiRow.querySelector("img")?.getAttribute("src") || "",
+      "provider-icons/openai.svg",
+    );
+
+    const chatgptRow = byTestId(page.root, "connection-conn-2")!;
+    assert.equal(
+      chatgptRow
+        .querySelector("[data-provider-icon-kind]")
+        ?.getAttribute("data-provider-brand"),
+      "openai",
+    );
+
+    const anthropicRow = byTestId(page.root, "connection-conn-anthropic")!;
+    assert.include(
+      anthropicRow.querySelector("img")?.getAttribute("src") || "",
+      "provider-icons/anthropic.svg",
+    );
+
+    const customRow = byTestId(page.root, "connection-conn-custom")!;
+    const badge = customRow.querySelector('[data-provider-icon-kind="letter"]');
+    assert.ok(badge, "custom provider renders a letter badge");
+    assert.equal(badge?.textContent, "L");
+  });
+
+  it("localizes model test dialogs, search config, reasoning labels, and source test subjects", function () {
+    const snapshot = withConnection();
+    snapshot.webSources = [
+      {
+        id: "exa",
+        kind: "exa-mcp",
+        label: "Exa",
+        enabled: true,
+        billable: false,
+        configured: true,
+      },
+    ];
+    snapshot.labels = {
+      testTitle: "测试此模型",
+      testSourceTitle: "发送一次来源测试",
+      testDescription: "将发送一次短推理请求。",
+      testWebDescription: "仅向此来源发送一次搜索测试。",
+      testUsageWarning: "此次测试可能产生服务商费用。",
+      sendTest: "发送一次测试请求",
+      searchBanner: "已启用的搜索来源按顺序提供检索。",
+      webEditorTitle: "配置 {label}",
+      reasoningLevel_medium: "中",
+      connectionState_ready: "已就绪",
+    };
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+
+    assert.equal(
+      page.root.querySelectorAll(".zs-purpose-summary-item").length,
+      5,
+      "five model role summary blocks render in workbench",
+    );
+    assert.include(
+      byTestId(page.root, "connection-conn-1")?.textContent || "",
+      "已就绪",
+    );
+    assert.include(
+      byTestId(page.root, "reasoning-card-1")?.textContent || "",
+      "中",
+    );
+
+    click(page.root, "test-card-1");
+    const modelDialog = byTestId(page.root, "test-dialog")!;
+    assert.include(modelDialog.textContent || "", "测试此模型");
+    assert.include(modelDialog.textContent || "", "将发送一次短推理请求。");
+    assert.include(modelDialog.textContent || "", "OpenAI · GPT X");
+    click(page.root, "test-cancel");
+
+    page.controller.handlers.navigate("search");
+    assert.include(
+      byTestId(page.root, "search-content")?.textContent || "",
+      "已启用的搜索来源按顺序提供检索。",
+    );
+    click(page.root, "search-configure-exa");
+    assert.include(
+      byTestId(page.root, "web-editor")?.textContent || "",
+      "配置 Exa",
+    );
+    click(page.root, "web-editor-cancel");
+
+    click(page.root, "search-test-exa");
+    const sourceDialog = byTestId(page.root, "test-dialog")!;
+    assert.include(sourceDialog.textContent || "", "发送一次来源测试");
+    assert.include(sourceDialog.textContent || "", "Exa");
+    assert.notInclude(sourceDialog.textContent || "", " · ");
+    assert.include(
+      sourceDialog.textContent || "",
+      "仅向此来源发送一次搜索测试。",
+    );
+  });
 });

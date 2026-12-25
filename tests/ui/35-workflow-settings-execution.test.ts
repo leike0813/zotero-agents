@@ -2198,10 +2198,28 @@ describe("workflow settings execution", function () {
       const model = descriptor.providerSchemaEntries.find(
         (entry) => entry.key === "piConfigurationId",
       );
+      const connectionField = descriptor.providerSchemaEntries.find(
+        (entry) => entry.key === "piConnectionId",
+      );
+      assert.equal(connectionField?.options?.[0].value, "");
       assert.equal(model?.options?.[0].value, "");
       assert.isFalse(
         descriptor.providerSchemaEntries.some(
           (entry) => entry.key === "piReasoning",
+        ),
+      );
+      const optionsDescriptor = await buildWorkflowSettingsUiDescriptor({
+        workflow: workflow!,
+        draft: { backendId: "builtin-pi" },
+      });
+      assert.isTrue(
+        optionsDescriptor.providerSchemaEntries.some(
+          (entry) => entry.key === "piConnectionId",
+        ),
+      );
+      assert.isTrue(
+        optionsDescriptor.providerSchemaEntries.some(
+          (entry) => entry.key === "piConfigurationId",
         ),
       );
       assert.isFalse(descriptor.hostQueueSupported);
@@ -2236,11 +2254,17 @@ describe("workflow settings execution", function () {
       );
       updateWorkflowSettings(workflow!.manifest.id, {
         backendId: backend.id,
-        providerOptions: { ...override, autoApprovePiPermissions: true },
+        providerOptions: {
+          piConnectionId: "conn-ui-only",
+          ...override,
+          autoApprovePiPermissions: true,
+        },
       });
       assert.deepEqual(
         getWorkflowSettings(workflow!.manifest.id).providerOptions,
         {
+          piConfigurationId: "removed",
+          piReasoning: "high",
           autoApprovePiPermissions: true,
         },
       );

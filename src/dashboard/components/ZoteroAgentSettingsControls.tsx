@@ -9,6 +9,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ZoteroAgentSettingsLabels } from "../../shared/zoteroAgentSettingsWireContract";
+import { resolvePiProviderIcon } from "../../shared/piProviderIcons";
 import type { ComponentChildren } from "preact";
 
 export type SettingsLabels = ZoteroAgentSettingsLabels;
@@ -27,6 +28,71 @@ export function text(
   const resolved = String((labels && labels[key]) || "").trim();
   if (resolved && !UNRESOLVED_LABEL_KEY.test(resolved)) return resolved;
   return fallback;
+}
+
+export function formatText(
+  labels: SettingsLabels | null | undefined,
+  key: string,
+  fallback: string,
+  vars: Record<string, string | number | undefined>,
+): string {
+  const template = text(labels, key, fallback);
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => {
+    const value = vars[name];
+    return value === undefined ? match : String(value);
+  });
+}
+
+export function ProviderIcon(props: {
+  kind: string;
+  provider?: string;
+  label?: string;
+  size?: number;
+}) {
+  const descriptor = resolvePiProviderIcon({
+    kind: props.kind,
+    provider: props.provider,
+    label: props.label,
+  });
+  const boxSize = props.size ?? 26;
+  const imgSize = Math.round(boxSize * 0.62);
+  const style = {
+    "--zs-provider-icon-box": `${boxSize}px`,
+    "--zs-provider-icon-img-size": `${imgSize}px`,
+  } as Record<string, string>;
+  if (descriptor.kind === "asset") {
+    return (
+      <span
+        class="zs-provider-icon-wrap"
+        data-provider-icon-kind="asset"
+        data-provider-brand={descriptor.brandId}
+        style={style}
+        aria-hidden="true"
+      >
+        <img
+          class={
+            "zs-provider-icon-img" +
+            (descriptor.monoDark ? " is-mono-dark" : "")
+          }
+          src={descriptor.src}
+          alt=""
+          width={imgSize}
+          height={imgSize}
+        />
+      </span>
+    );
+  }
+  return (
+    <span
+      class="zs-provider-icon-letter"
+      data-provider-icon-kind="letter"
+      data-provider-palette={String(descriptor.paletteIndex)}
+      style={style}
+      aria-hidden="true"
+    >
+      {descriptor.letter}
+    </span>
+  );
 }
 
 export type Tone = "muted" | "info" | "success" | "warning" | "danger";
@@ -140,6 +206,7 @@ export function Choice(props: {
   placeholder?: string;
   searchable?: boolean;
   searchPlaceholder?: string;
+  labels?: SettingsLabels | null;
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -379,8 +446,14 @@ export function Choice(props: {
                 type="text"
                 class="zs-choice-search"
                 value={filter}
-                placeholder={props.searchPlaceholder || "Filter..."}
-                aria-label={props.searchPlaceholder || "Filter options"}
+                placeholder={
+                  props.searchPlaceholder ||
+                  text(props.labels, "choiceFilterPlaceholder", "Filter...")
+                }
+                aria-label={
+                  props.searchPlaceholder ||
+                  text(props.labels, "choiceFilterAria", "Filter options")
+                }
                 data-testid={(props.testId || "choice") + "-search"}
                 onInput={(event) => {
                   setFilter((event.currentTarget as HTMLInputElement).value);
@@ -416,7 +489,9 @@ export function Choice(props: {
               </button>
             ))}
             {visibleOptions.length === 0 && (
-              <div class="zs-choice-empty muted">No match</div>
+              <div class="zs-choice-empty muted">
+                {text(props.labels, "choiceNoMatch", "No match")}
+              </div>
             )}
           </div>
         </div>

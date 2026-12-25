@@ -147,11 +147,37 @@ export function rebaseWorkflowProviderOptionsForModelProviderChange(args: {
     workflow: args.workflow,
     backend,
   });
-  if (
-    providerId === BUILTIN_PI_BACKEND_TYPE &&
-    args.changedKey === "piConfigurationId"
-  )
-    delete next.piReasoning;
+  if (providerId === BUILTIN_PI_BACKEND_TYPE) {
+    if (args.changedKey === "piConnectionId") {
+      delete next.piReasoning;
+      const connectionId = String(next.piConnectionId || "").trim();
+      if (!connectionId) {
+        delete next.piConnectionId;
+        delete next.piConfigurationId;
+      } else {
+        const first = piWorkflowChoices(next).connections.find(
+          (entry) => entry.id === connectionId,
+        )?.models[0];
+        if (first) next.piConfigurationId = first.id;
+        else delete next.piConfigurationId;
+      }
+      return next;
+    }
+    if (args.changedKey === "piConfigurationId") {
+      delete next.piReasoning;
+      const configurationId = String(next.piConfigurationId || "").trim();
+      if (!configurationId) {
+        delete next.piConfigurationId;
+        delete next.piConnectionId;
+      } else if (next.piConnectionId) {
+        const matched = piWorkflowChoices(next).models.find(
+          (entry) => entry.id === configurationId,
+        );
+        if (matched) next.piConnectionId = matched.connectionId;
+      }
+      return next;
+    }
+  }
   const modelKey =
     (providerId === ACP_BACKEND_TYPE &&
       args.changedKey === "acpModelProvider") ||
@@ -592,21 +618,86 @@ function constrainSkillRunnerProviderOptionsByMode(args: {
   return next;
 }
 
+const PI_REASONING_FALLBACK_LABELS: Record<string, string> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Very high",
+  max: "Max",
+};
+
+function piReasoningOptionLabel(level: string) {
+  return getStringOrFallback(
+    `zotero-agent-settings-reasoning-${level}` as any,
+    PI_REASONING_FALLBACK_LABELS[level] || level,
+  );
+}
+
 function piWorkflowChoices(options: Record<string, unknown>) {
   const state = loadPiProviderConfigurationState();
   const models = listPiModelConfigurationChoices({ state });
+  const cardById = new Map(state.configurations.map((item) => [item.id, item]));
+  const shortLabelOf = (item: (typeof models)[number]) => {
+    const card = cardById.get(item.id);
+    const customName = String(card?.customModel?.name || "").trim();
+    return customName || item.modelId || item.label;
+  };
+  const connections = state.connections
+    .map((connection) => {
+      const connectionModels = models.filter(
+        (item) => item.connectionId === connection.id,
+      );
+      return {
+        id: connection.id,
+        label:
+          String(connection.label || "").trim() ||
+          String(connection.provider || "").trim() ||
+          connection.id,
+        models: connectionModels,
+      };
+    })
+    .filter((entry) => entry.models.length > 0);
   const fallback = state.defaults.skillRun ?? state.defaults.global;
   const defaultModel = models.find(
     (item) => item.id === fallback?.configurationId,
   );
-  const selected = options.piConfigurationId
-    ? models.find((item) => item.id === options.piConfigurationId)
-    : defaultModel;
+  const defaultConnection = defaultModel
+    ? connections.find((entry) => entry.id === defaultModel.connectionId)
+    : undefined;
+  const explicitConfigurationId = String(
+    options.piConfigurationId || "",
+  ).trim();
+  const explicitConnectionId = String(options.piConnectionId || "").trim();
+  const selected = explicitConfigurationId
+    ? models.find((item) => item.id === explicitConfigurationId)
+    : explicitConnectionId
+      ? undefined
+      : defaultModel;
+  const selectedConnectionId =
+    explicitConnectionId ||
+    (explicitConfigurationId ? selected?.connectionId || "" : "");
+  const scopedModels = selectedConnectionId
+    ? models.filter((item) => item.connectionId === selectedConnectionId)
+    : defaultConnection
+      ? models.filter((item) => item.connectionId === defaultConnection.id)
+      : models;
   const reasoning =
-    (!options.piConfigurationId && fallback?.reasoning) ||
+    (!explicitConfigurationId && fallback?.reasoning) ||
     state.configurations.find((item) => item.id === selected?.id)?.reasoning ||
     "off";
-  return { models, defaultModel, selected, reasoning };
+  return {
+    connections,
+    models,
+    scopedModels,
+    defaultConnection,
+    defaultModel,
+    selectedConnectionId,
+    selected,
+    reasoning,
+    shortLabelOf,
+  };
 }
 
 export function resolveWorkflowSettingsSubmission(args: {
@@ -667,8 +758,16 @@ function normalizeProviderOptionsForUi(args: {
     backend: args.backend,
   });
   if (effectiveProviderId === BUILTIN_PI_BACKEND_TYPE) {
+    if (next.piConnectionId === "") delete next.piConnectionId;
     if (next.piConfigurationId === "") delete next.piConfigurationId;
     if (next.piReasoning === "") delete next.piReasoning;
+    const explicitConfigId = String(next.piConfigurationId || "").trim();
+    if (explicitConfigId && !String(next.piConnectionId || "").trim()) {
+      const card = loadPiProviderConfigurationState().configurations.find(
+        (item) => item.id === explicitConfigId,
+      );
+      if (card) next.piConnectionId = card.connectionId;
+    }
     return next;
   }
   if (
@@ -787,8 +886,7 @@ export function updateWorkflowSettings(
   });
   const providerOptions = { ...normalized.providerOptions };
   if (normalized.backendId === BUILTIN_PI_BACKEND_ID) {
-    delete providerOptions.piConfigurationId;
-    delete providerOptions.piReasoning;
+    delete providerOptions.piConnectionId;
   }
   record[normalizedWorkflowId] = {
     ...normalized,
@@ -973,7 +1071,7 @@ function toProviderSchemaEntries(args: {
         )
       : fallback;
   const pi =
-    providerId === BUILTIN_PI_BACKEND_TYPE && args.forSubmission
+    providerId === BUILTIN_PI_BACKEND_TYPE
       ? piWorkflowChoices(args.providerOptions)
       : undefined;
   const baseEntries = Object.entries(schema).map(([key, entry]) => {
@@ -1044,25 +1142,79 @@ function toProviderSchemaEntries(args: {
             }
           : undefined,
     };
-    if (pi && (key === "piConfigurationId" || key === "piReasoning")) {
-      const model = key === "piConfigurationId";
+    if (
+      pi &&
+      (key === "piConnectionId" ||
+        key === "piConfigurationId" ||
+        key === "piReasoning")
+    ) {
       const follow = getStringOrFallback(
         "workflow-settings-pi-default" as any,
         "Follow default",
       );
-      const label = model ? pi.defaultModel?.label : pi.reasoning;
-      const choices = model
-        ? pi.models.map(({ id, label }) => ({ value: id, label }))
-        : (pi.selected?.reasoning ?? []).map((value) => ({
-            value,
-            label: value,
+      if (key === "piConnectionId") {
+        const defaultLabel = pi.defaultConnection?.label;
+        return {
+          ...field,
+          allowUnset: true,
+          observedValue: "",
+          disabled: pi.connections.length === 0,
+          options: [
+            {
+              value: "",
+              label: defaultLabel ? `${follow} (${defaultLabel})` : follow,
+            },
+            ...pi.connections.map(({ id, label }) => ({ value: id, label })),
+          ],
+        };
+      }
+      if (key === "piConfigurationId") {
+        if (pi.selectedConnectionId) {
+          const choices = pi.scopedModels.map((item) => ({
+            value: item.id,
+            label: pi.shortLabelOf(item),
           }));
+          return {
+            ...field,
+            allowUnset: false,
+            disabled: choices.length === 0,
+            options: choices,
+          };
+        }
+        const defaultLabel = pi.defaultModel?.label;
+        const choices = pi.scopedModels.map((item) => ({
+          value: item.id,
+          label: pi.defaultConnection ? pi.shortLabelOf(item) : item.label,
+        }));
+        return {
+          ...field,
+          allowUnset: true,
+          observedValue: "",
+          options: [
+            {
+              value: "",
+              label: defaultLabel ? `${follow} (${defaultLabel})` : follow,
+            },
+            ...choices,
+          ],
+        };
+      }
+      const reasoningLabel = pi.reasoning
+        ? piReasoningOptionLabel(pi.reasoning)
+        : "";
+      const choices = (pi.selected?.reasoning ?? []).map((value) => ({
+        value,
+        label: piReasoningOptionLabel(value),
+      }));
       return {
         ...field,
         allowUnset: true,
         observedValue: "",
         options: [
-          { value: "", label: label ? `${follow} (${label})` : follow },
+          {
+            value: "",
+            label: reasoningLabel ? `${follow} (${reasoningLabel})` : follow,
+          },
           ...choices,
         ],
       };
@@ -1070,6 +1222,7 @@ function toProviderSchemaEntries(args: {
     return field;
   });
   const filteredEntries = baseEntries.filter((entry) => {
+    if (entry.key === "piConnectionId") return !!pi;
     if (entry.key === "piConfigurationId") return !!pi;
     if (entry.key === "piReasoning")
       return pi?.selected?.reasoning.some((level) => level !== "off");

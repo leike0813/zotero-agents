@@ -17,6 +17,7 @@ import {
   Banner,
   Button,
   Header,
+  ProviderIcon,
   Switch,
   text,
 } from "./ZoteroAgentSettingsControls";
@@ -131,7 +132,11 @@ export const OverviewRegion = memo(
                     )
                   }
                 >
-                  <span class="zs-mark">{choice.mark}</span>
+                  {choice.id === "chatgpt" ? (
+                    <ProviderIcon kind="chatgpt" label={choice.title} />
+                  ) : (
+                    <span class="zs-mark">{choice.mark}</span>
+                  )}
                   <span>
                     <strong>{choice.title}</strong>
                     <small>{choice.description}</small>

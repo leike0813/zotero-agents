@@ -88,6 +88,11 @@ export class BuiltinPiProvider implements Provider {
 
   getRuntimeOptionSchema() {
     return {
+      piConnectionId: {
+        type: "string" as const,
+        retention: "backend" as const,
+        title: "Model provider",
+      },
       piConfigurationId: {
         type: "string" as const,
         retention: "backend" as const,

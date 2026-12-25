@@ -96,6 +96,7 @@ export type ConnectionRow = {
   id: string;
   label: string;
   kind: string;
+  provider: string;
   mark: string;
   stateLabel: string;
   stateTone: Tone;
@@ -169,6 +170,7 @@ export type ConnectionDetailView = {
   id: string;
   label: string;
   kind: string;
+  provider: string;
   stateLabel: string;
   stateTone: Tone;
   account: AccountView | null;

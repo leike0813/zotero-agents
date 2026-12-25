@@ -19,6 +19,7 @@ import {
   Button,
   Choice,
   Header,
+  ProviderIcon,
   Switch,
   text,
   type SettingsLabels,
@@ -60,6 +61,7 @@ function ModelCard(props: {
               label={card.name + " · " + text(labels, "reasoning", "Reasoning")}
               value={card.reasoning.value}
               options={card.reasoning.options}
+              labels={labels}
               testId={"reasoning-" + card.id}
               onChange={(value) => handlers.setCardReasoning(card.id, value)}
             />
@@ -131,6 +133,7 @@ function ModelCard(props: {
             }
             value={card.subagentReasoning.value}
             options={card.subagentReasoning.options}
+            labels={labels}
             testId={"reasoning-subagent-" + card.id}
             onChange={(value) => handlers.setSubagentReasoning(card.id, value)}
           />
@@ -416,7 +419,11 @@ export const WorkbenchRegion = memo(
                       data-testid={"connection-" + row.id}
                       onClick={() => handlers.selectConnection(row.id)}
                     >
-                      <span class="zs-mark">{row.mark}</span>
+                      <ProviderIcon
+                        kind={row.kind}
+                        provider={row.provider}
+                        label={row.label}
+                      />
                       <span>
                         <strong>{row.label}</strong>
                         <small class="muted">{row.stateLabel}</small>
@@ -436,9 +443,12 @@ export const WorkbenchRegion = memo(
                   >
                     <div class="zs-row zs-spread">
                       <div class="zs-row">
-                        <span class="zs-mark">
-                          {detail.kind === "chatgpt" ? "C" : "API"}
-                        </span>
+                        <ProviderIcon
+                          kind={detail.kind}
+                          provider={detail.provider}
+                          label={detail.label}
+                          size={28}
+                        />
                         <div>
                           <h3>{detail.label}</h3>
                           <small class="muted">

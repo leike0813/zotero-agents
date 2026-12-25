@@ -299,6 +299,19 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         }
       },
     };
+    const referenceWindow =
+      args?.window ||
+      (typeof Zotero !== "undefined" ? Zotero.getMainWindow?.() : undefined);
+    const availWidth = Number(referenceWindow?.screen?.availWidth) || 0;
+    const availHeight = Number(referenceWindow?.screen?.availHeight) || 0;
+    const initialWidth =
+      availWidth > 0
+        ? Math.max(640, Math.min(920, Math.floor(availWidth - 48)))
+        : 920;
+    const initialHeight =
+      availHeight > 0
+        ? Math.max(480, Math.min(620, Math.floor(availHeight - 64)))
+        : 620;
     ownedDialog
       .addCell(0, 0, {
         tag: "div",
@@ -307,8 +320,8 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         styles: {
           width: "100%",
           height: "100%",
-          minWidth: "640px",
-          minHeight: "480px",
+          minWidth: "560px",
+          minHeight: "420px",
           display: "flex",
           overflow: "hidden",
         },
@@ -318,8 +331,8 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         centerscreen: true,
         resizable: true,
         fitContent: false,
-        width: 1120,
-        height: 760,
+        width: initialWidth,
+        height: initialHeight,
       });
     settingsDialog = ownedDialog;
   })();

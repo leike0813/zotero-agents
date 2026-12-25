@@ -33,6 +33,7 @@ import {
   Choice,
   Field,
   Modal,
+  ProviderIcon,
   Switch,
   TextArea,
   text,
@@ -88,6 +89,7 @@ function ConnectionEditorDialog(props: {
               )}
               value={selection.id}
               options={selection.connectionOptions}
+              labels={labels}
               testId="connection-editor-switch"
               onChange={(value) => handlers.switchEditedConnection(value)}
             />
@@ -127,6 +129,7 @@ function ConnectionEditorDialog(props: {
               value={selection.provider.value}
               options={selection.provider.options}
               disabled={selection.provider.locked}
+              labels={labels}
               testId="connection-editor-provider"
               onChange={(value) =>
                 handlers.patchConnectionDraft({
@@ -176,6 +179,7 @@ function ConnectionEditorDialog(props: {
                 )}
                 value={registrationChoice.value}
                 options={registrationChoice.options}
+                labels={labels}
                 testId="connection-editor-registration"
                 onChange={(value) => {
                   handlers.patchConnectionDraft({ registrationId: value });
@@ -225,6 +229,7 @@ function ConnectionEditorDialog(props: {
               label={text(labels, "dialectField", "Interface type")}
               value={selection.dialect.value}
               options={selection.dialect.options}
+              labels={labels}
               testId="connection-editor-dialect"
               onChange={(value) =>
                 handlers.patchConnectionDraft({ api: value as PiExecutionApi })
@@ -415,6 +420,7 @@ function McpEditorDialog(props: {
             label={text(labels, "transportField", "Connection type")}
             value={selection.transport.value}
             options={selection.transport.options}
+            labels={labels}
             testId="mcp-editor-transport"
             onChange={(value) =>
               handlers.patchMcpDraft({
@@ -539,6 +545,7 @@ function McpEditorDialog(props: {
                 label={selection.auth.headerLabel}
                 value={selection.auth.value}
                 options={selection.auth.options}
+                labels={labels}
                 testId="mcp-editor-auth"
                 onChange={(value) =>
                   handlers.patchMcpDraft({ authKind: value })
@@ -553,6 +560,7 @@ function McpEditorDialog(props: {
                     label={text(labels, "apiKeyType", "API key type")}
                     value={selection.auth.apiType.value}
                     options={selection.auth.apiType.options}
+                    labels={labels}
                     testId="mcp-editor-api-type"
                     onChange={(value) =>
                       handlers.patchMcpDraft({
@@ -771,6 +779,7 @@ function WebEditorDialog(props: {
                 label={selection.connection.label}
                 value={selection.connection.value}
                 options={selection.connection.options}
+                labels={labels}
                 testId="web-editor-connection"
                 onChange={(value) =>
                   handlers.patchWebDraft({
@@ -794,6 +803,7 @@ function WebEditorDialog(props: {
               label={selection.model.label}
               value={selection.model.value}
               options={selection.model.options}
+              labels={labels}
               testId="web-editor-model"
               onChange={(value) =>
                 handlers.patchWebDraft({ searchModelId: value })
@@ -1161,7 +1171,7 @@ function CustomModelForm(props: {
                     handlers.toggleCustomModelReasoningLevel(level)
                   }
                 >
-                  {fallback}
+                  {text(labels, `reasoningLevel_${level}`, fallback)}
                 </button>
               );
             })}
@@ -1437,7 +1447,11 @@ function renderDialog(
                   )
                 }
               >
-                <span class="zs-mark">{choice.mark}</span>
+                {choice.id === "chatgpt" ? (
+                  <ProviderIcon kind="chatgpt" label={choice.title} />
+                ) : (
+                  <span class="zs-mark">{choice.mark}</span>
+                )}
                 <span>
                   <strong>{choice.title}</strong>
                   <small>{choice.description}</small>

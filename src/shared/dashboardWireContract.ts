@@ -557,6 +557,7 @@ export const WORKFLOW_MODEL_PROVIDER_MODEL_KEYS: Readonly<
 > = {
   acpModelProvider: "acpModelId",
   provider_id: "model",
+  piConnectionId: "piConfigurationId",
 };
 
 export type WorkflowSettingsDialogActionName =
