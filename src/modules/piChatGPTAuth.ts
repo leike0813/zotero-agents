@@ -1,3 +1,4 @@
+import { config } from "../../package.json";
 import { getPluginMetaValue, setPluginMetaValue } from "./pluginStateStore";
 import { getPref, setPref } from "../utils/prefs";
 import { resolveNativeAbortControllerConstructor } from "../utils/wait";
@@ -279,6 +280,54 @@ async function nativeFetch(
 }
 
 /** The callback listener belongs to one authorization, not the Host Bridge. */
+export function piChatGPTCallbackResponse(
+  status: number,
+  icon: Uint8Array,
+  locale: string,
+) {
+  const ok = status === 200;
+  const zh = /^zh/i.test(locale);
+  const title = ok
+    ? zh
+      ? "已收到授权回调"
+      : "Authorization received"
+    : zh
+      ? "未接受授权回调"
+      : "Authorization callback rejected";
+  const message = ok
+    ? zh
+      ? "可以关闭此页，返回 Zotero 查看登录结果。"
+      : "Close this tab and return to Zotero to check your sign-in."
+    : zh
+      ? "请返回 Zotero 查看登录状态。如未登录，请重新发起授权。"
+      : "Check your sign-in status in Zotero. If needed, start a new sign-in there.";
+  const logo = icon.length
+    ? `<img width="32" height="32" alt="" src="data:image/png;base64,${btoa(String.fromCharCode(...icon))}">`
+    : "";
+  const html = `<!doctype html><html lang="${zh ? "zh-CN" : "en"}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>${title} · Zotero Agents</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6fc;--card:#fff;--ink:#19213a;--muted:#59647c;--accent:${ok ? "#087963" : "#b13e2b"}}
+@media(prefers-color-scheme:dark){:root{--bg:#101421;--card:#1b2133;--ink:#f4f6ff;--muted:#b3bdd4;--accent:${ok ? "#62d9bd" : "#ff998b"}}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);background:radial-gradient(ellipse at 50% 25%,#737aff18,transparent 62%),var(--bg)}
+main{box-sizing:border-box;width:min(90%,28rem);padding:clamp(24px,6vw,44px);text-align:center;border:1px solid #8490bc33;border-radius:24px;background:var(--card);box-shadow:0 20px 64px #101b4712}
+header{display:flex;align-items:center;justify-content:center;gap:10px;font-weight:650}
+svg{display:block;margin:32px auto 18px;color:var(--accent)}
+h1{font-size:clamp(21px,5vw,26px);line-height:1.3;margin:0;letter-spacing:-.02em}
+p{margin:12px 0 0;color:var(--muted);font-size:15px;text-wrap:balance}
+@media(prefers-reduced-motion:no-preference){main{animation:enter .36s ease-out}svg{animation:enter .32s .12s ease-out backwards}}
+@keyframes enter{from{opacity:0;transform:translateY(8px)}}
+</style></head><body><main><header>${logo}Zotero Agents</header>
+<svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64">
+<circle cx="32" cy="32" r="32" fill="currentColor" opacity=".12"/>
+<path d="${ok ? "M19 33l9 9 17-20" : "M22 22l20 20m0-20L22 42"}" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h1>${title}</h1><p>${message}</p></main></body></html>`;
+  // nsIOutputStream.write expects a byte string, including for localized text.
+  const body = String.fromCharCode(...encoder.encode(html));
+  return `HTTP/1.1 ${status} Result\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'\r\n\r\n${body}`;
+}
+
 async function nativeListen(
   deliver: (url: string) => number,
 ): Promise<Listener> {
@@ -287,6 +336,18 @@ async function nativeListen(
   const Ci = g.Components?.interfaces || g.Ci;
   if (!Cc || !Ci || !g.ChromeUtils?.generateQI)
     throw new PiChatGPTAuthFailure("auth_unavailable", "authorize");
+  let icon = new Uint8Array();
+  try {
+    const response = await fetch(
+      `chrome://${config.addonRef}/content/icons/favicon.png`,
+    );
+    if (response.ok) {
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength <= 16_384) icon = new Uint8Array(bytes);
+    }
+  } catch {
+    // A missing packaged icon must not block sign-in.
+  }
   const tm = Cc["@mozilla.org/thread-manager;1"].getService(
     Ci.nsIThreadManager,
   ).mainThread;
@@ -360,12 +421,20 @@ async function nativeListen(
               match && raw.length < 8192
                 ? deliver(new URL(match[1], uri).href)
                 : 400;
-            const body =
-              status === 200
-                ? "Authorization received. Return to Zotero Agents."
-                : "Authorization callback rejected.";
-            const reply = `HTTP/1.1 ${status} Result\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\r\n${body}`;
-            output.write(reply, reply.length);
+            const reply = piChatGPTCallbackResponse(
+              status,
+              icon,
+              g.Zotero?.locale || "en",
+            );
+            let written = 0;
+            while (written < reply.length) {
+              const count = output.write(
+                reply.slice(written),
+                reply.length - written,
+              );
+              if (!count) break;
+              written += count;
+            }
             // Closing the output stream drains its buffered response. Killing
             // the transport here can make the browser retry a consumed code.
             stop(false);
@@ -982,6 +1051,15 @@ export function createPiChatGPTAuth(
       if (signal?.aborted) abort();
     });
   }
+  function finishRotation(id: string, revision: string, value: Material) {
+    const doc = document();
+    const record = doc.registrations[id];
+    if (record?.rotation?.revision !== revision) return;
+    delete record.rotation;
+    record.planEnabled = value.scope.includes(DIRECT_SCOPE);
+    record.reauthorizationRequired = false;
+    saveAndPublish(doc);
+  }
   function clearCommittedRotation(
     id: string,
     current: Awaited<ReturnType<typeof material>>,
@@ -994,10 +1072,24 @@ export function createPiChatGPTAuth(
         getPiCredentialIdentityRevision(id, "model-provider")
     )
       throw new PiChatGPTAuthFailure("reauthorization_required");
-    const doc = document();
-    if (doc.registrations[id]?.rotation?.revision === rotation.revision) {
-      delete doc.registrations[id].rotation;
-      saveAndPublish(doc);
+    finishRotation(id, rotation.revision, current.value);
+  }
+  async function recoverRotations() {
+    for (const { id, rotation } of Object.values(document().registrations)) {
+      if (!rotation || refreshes.has(id)) continue;
+      try {
+        const current = await material(id);
+        if (closed || refreshes.has(id) || closingRegistrations.has(id))
+          continue;
+        clearCommittedRotation(id, current);
+      } catch (error) {
+        // Unconfirmed rotations stay blocked per account. Never replay a refresh.
+        if (
+          !(error instanceof PiChatGPTAuthFailure) ||
+          error.code === "auth_state_invalid"
+        )
+          throw error;
+      }
     }
   }
   async function resolveAccess(
@@ -1036,7 +1128,7 @@ export function createPiChatGPTAuth(
             expected.identityRevision
         )
           throw new PiChatGPTAuthFailure("credential_missing");
-        if (current.record?.reauthorizationRequired)
+        if (current.record?.reauthorizationRequired && !current.record.rotation)
           throw new PiChatGPTAuthFailure("reauthorization_required");
         clearCommittedRotation(id, current);
         if (current.value.expiresAt > now() + 60_000)
@@ -1123,16 +1215,7 @@ export function createPiChatGPTAuth(
             preserveIdentity: true,
             signal: ownController.signal,
           });
-          const nextDoc = document();
-          if (
-            nextDoc.registrations[id]?.rotation?.revision === current.revision
-          ) {
-            delete nextDoc.registrations[id].rotation;
-            nextDoc.registrations[id].reauthorizationRequired = false;
-            nextDoc.registrations[id].planEnabled =
-              next.scope.includes(DIRECT_SCOPE);
-            saveAndPublish(nextDoc);
-          }
+          finishRotation(id, current.revision, next);
           return access;
         } catch (error) {
           if (!closed) {
@@ -1424,6 +1507,7 @@ export function createPiChatGPTAuth(
     cancel,
     registrations,
     subscribeRegistrations,
+    recoverRotations,
     resolveAccess,
     assertAllowed,
     acceptWelcome,
@@ -1479,6 +1563,17 @@ export const signOutPiChatGPT = (
 /** Scope development-era cleanup to the retired credential and selection kinds. */
 export async function initializePiChatGPTAuth() {
   if (singleton?.closed) singleton = undefined;
+  try {
+    await auth().recoverRotations();
+  } catch (error) {
+    if (
+      !(error instanceof PiChatGPTAuthFailure) ||
+      error.code !== "auth_state_invalid"
+    )
+      throw error;
+    // Keep unreadable account data intact and allow unrelated providers to start.
+    if (typeof Zotero !== "undefined") Zotero.logError?.(error);
+  }
   const retired = listPiCredentials().filter(
     (entry) => String(entry.kind) === "openai-codex",
   );

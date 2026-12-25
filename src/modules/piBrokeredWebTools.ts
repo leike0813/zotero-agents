@@ -27,6 +27,7 @@ import {
 } from "./piCredentialStore";
 import { sha256PrefixedHex } from "../utils/sha256";
 import {
+  PI_BROKERED_WEB_OPERATION_PROFILES,
   requestPiBrokeredWebOperation,
   type PiBrokeredWebOperation,
   type PiBrokeredWebHttpResponse,
@@ -513,6 +514,8 @@ function readableHtml(document: Document, base: string) {
   };
 }
 
+const DEEPSEEK_SEARCH = PI_BROKERED_WEB_OPERATION_PROFILES["deepseek-search"];
+const MAX_SOURCES = 32;
 const KINDS = Object.values(PI_WEB_SOURCE_CATALOG).map((s) => s.kind);
 const OPENAI_SEARCH_MODEL = /^(?:gpt-(?:4(?:[.]1|o)|[5-9])|o[34])(?:[.-]|$)/;
 const ANTHROPIC_SEARCH_MODEL =
@@ -574,7 +577,7 @@ export type PiWebTurn = {
 };
 
 function normalizeSources(value: unknown): PiWebSource[] {
-  if (!Array.isArray(value) || value.length > 32)
+  if (!Array.isArray(value) || value.length > MAX_SOURCES)
     throw new Error("web_source_invalid");
   const seen = new Set<string>();
   return value.map((raw) => {
@@ -693,7 +696,21 @@ export function createPiBrokeredWebTools(options: Options = {}) {
   };
   function listSources(): PiWebSource[] {
     const raw = String(getPref("piWebSourcesJson") || "");
-    return raw ? normalizeSources(JSON.parse(raw)) : defaultPiWebSources();
+    if (!raw) return defaultPiWebSources();
+    const saved = normalizeSources(JSON.parse(raw));
+    // Existing preferences contain the full catalog at the time of saving.
+    const kind = "deepseek-native";
+    if (
+      saved.length < MAX_SOURCES &&
+      !saved.some((s) => s.kind === kind || s.id === kind)
+    )
+      saved.push({
+        id: kind,
+        kind,
+        label: PI_WEB_SOURCE_CATALOG[kind].label,
+        enabled: false,
+      });
+    return saved;
   }
   function saveSources(sources: PiWebSource[]) {
     const normalized = normalizeSources(sources);
@@ -739,7 +756,8 @@ export function createPiBrokeredWebTools(options: Options = {}) {
     );
     const match = sources.findIndex(
       (s) =>
-        ["openai-native", "anthropic-native"].includes(s.source.kind) &&
+        PI_WEB_SOURCE_CATALOG[s.source.kind]?.provider &&
+        model?.configurationId &&
         s.source.modelConfigurationId === model?.configurationId,
     );
     if (match > 0) sources.unshift(...sources.splice(match, 1));
@@ -769,7 +787,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
   ): PiWebNativeTarget | undefined {
     if (
       !state ||
-      !["openai-native", "anthropic-native"].includes(source.kind) ||
+      !PI_WEB_SOURCE_CATALOG[source.kind]?.provider ||
       !source.modelConfigurationId
     )
       return undefined;
@@ -781,11 +799,21 @@ export function createPiBrokeredWebTools(options: Options = {}) {
       (entry) => entry.id === configuration?.connectionId,
     );
     if (!configuration || !connection) return undefined;
+    if (
+      source.kind === "deepseek-native" &&
+      [connection.baseUrl, connection.binding?.baseUrl].some(
+        (url) => url && new URL(url).origin !== DEEPSEEK_SEARCH.origin,
+      )
+    )
+      return undefined;
     return {
       configurationId: configuration.id,
       connectionId: connection.id,
       provider: connection.provider,
-      modelId: source.searchModelId || configuration.modelId,
+      modelId:
+        source.kind === "deepseek-native"
+          ? configuration.modelId
+          : source.searchModelId || configuration.modelId,
       authVariant: connection.authVariant,
       ...(connection.credentialRef
         ? { credentialRef: connection.credentialRef }
@@ -869,17 +897,18 @@ export function createPiBrokeredWebTools(options: Options = {}) {
     native: PiWebNativeTarget | undefined,
   ): string[] {
     const missing: string[] = [];
+    const provider = PI_WEB_SOURCE_CATALOG[source.kind]?.provider;
+    if (provider && !native) return ["connection"];
     if (native) {
       if (!native.connection) missing.push("connection");
       if (!native.credentialRef) missing.push("credential");
-      if (native.authVariant === "none") missing.push("authentication");
-      if (!native.enabled) missing.push("disabled_connection");
       if (
-        !(source.kind === "openai-native"
-          ? native.provider === "openai"
-          : native.provider === "anthropic")
+        native.authVariant === "none" ||
+        (provider === "deepseek" && native.authVariant !== "api-key")
       )
-        missing.push("provider");
+        missing.push("authentication");
+      if (!native.enabled) missing.push("disabled_connection");
+      if (native.provider !== provider) missing.push("provider");
       if (
         !searchModelAllowed(
           source.kind,
@@ -1169,28 +1198,24 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         await client.close().catch(() => {});
       }
     }
-    if (["openai-native", "anthropic-native"].includes(source.kind)) {
+    const provider = PI_WEB_SOURCE_CATALOG[source.kind]?.provider;
+    if (provider) {
       const config = frozen.native;
       const openai = source.kind === "openai-native";
       const chatGPT = openai && config?.authVariant === "chatgpt";
-      const expected = openai ? ["openai"] : ["anthropic"];
+
       if (
         !config?.enabled ||
-        !expected.includes(config.provider) ||
+        config.provider !== provider ||
         !config.credentialRef ||
         config.authVariant === "none"
       )
         fail("source_unavailable");
-      const origin = config.baseUrl
-        ? new URL(config.baseUrl).origin
-        : openai
-          ? "https://api.openai.com"
-          : "https://api.anthropic.com";
-      if (
-        ![
-          openai ? "https://api.openai.com" : "https://api.anthropic.com",
-        ].includes(origin)
-      )
+      const origin =
+        provider === "deepseek"
+          ? DEEPSEEK_SEARCH.origin
+          : PI_BROKERED_WEB_OPERATION_PROFILES[provider].origin;
+      if (config.baseUrl && new URL(config.baseUrl).origin !== origin)
         fail("source_unavailable");
       if (
         chatGPT &&
@@ -1405,6 +1430,21 @@ export function createPiBrokeredWebTools(options: Options = {}) {
 
       if (config.authVariant !== "api-key" || material.kind !== "api-key")
         fail("source_unavailable");
+      if (source.kind === "deepseek-native") {
+        const data = parseJsonResponse(
+          await send({
+            kind: "deepseek-search",
+            url: `${origin}${DEEPSEEK_SEARCH.path}`,
+            headers: {
+              Authorization: `Bearer ${material.secret}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ query, count: max }),
+            signal,
+          }),
+        );
+        return { result: normalizeRaw(data.results, query, source, max) };
+      }
       const operation: PiBrokeredWebOperation = openai
         ? {
             kind: "openai",

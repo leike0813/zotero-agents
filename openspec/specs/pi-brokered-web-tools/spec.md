@@ -8,7 +8,13 @@ Provide policy-mediated Web Search and anonymous Web Fetch for Built-in Pi turns
 
 ### Requirement: Search sources are explicit and frozen
 
-The system SHALL offer only curated Exa/Tavily/Brave MCP, direct Brave/SearXNG/Perplexity and OpenAI/Anthropic native sources. Only Exa SHALL default enabled. Saved order SHALL express fallback consent. A turn SHALL freeze enabled sources, configuration and credential identities/revisions. An enabled native source referencing the exact active model configuration SHALL move to the head for that turn only. Loading/saving SHALL remain offline; explicit testing SHALL operate on one complete saved source independently of enabled-chain admission.
+The system SHALL offer only curated Exa/Tavily/Brave MCP, direct Brave/SearXNG/Perplexity and OpenAI/Anthropic/DeepSeek native sources. Only Exa SHALL default enabled. Saved order SHALL express fallback consent. A turn SHALL freeze enabled sources, configuration and credential identities/revisions. An enabled native source referencing the exact active model configuration SHALL move to the head for that turn only. Loading/saving SHALL remain offline; explicit testing SHALL operate on one complete saved source independently of enabled-chain admission.
+
+#### Scenario: DeepSeek search uses an existing official connection
+
+- **WHEN** DeepSeek Web Search runs against a selected DeepSeek model configuration
+- **THEN** the broker SHALL use the official connection's API key only for the fixed DeepSeek search endpoint and return ranked web results
+- **AND** a custom endpoint or a different provider SHALL be rejected before credential dispatch
 
 #### Scenario: Same provider with a different account
 - **WHEN** a source references a different model configuration from the active model
