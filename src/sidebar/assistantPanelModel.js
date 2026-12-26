@@ -2484,11 +2484,15 @@ function projectAssistantWorkspacePanel(state, uiState, labels) {
           const entry =
             DETAILS_DRAWER_ACTIONS[actionId] ||
             DETAILS_DRAWER_ACTIONS["copy-diagnostics"];
+          const failureId =
+            actionId === "open-diagnostics"
+              ? safeText(detailsState && detailsState.failureId).slice(0, 256)
+              : "";
           return {
             action: entry.action,
             label: labelFrom(labelSource, entry.labelPath, actionId),
             enabled: Boolean(owner),
-            payload: {},
+            payload: failureId ? { failureId } : {},
           };
         })
         .concat([

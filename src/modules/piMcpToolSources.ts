@@ -311,7 +311,8 @@ export function openPiMcpSource(
   );
 }
 
-const LOCAL_DENIAL_CODE = /^(?:pi_network_|mcp_)/;
+const LOCAL_DENIAL_CODE = /^(?:pi_network_|mcp_)[a-z0-9_]{1,80}$/;
+const LOCAL_DENIAL_MESSAGES = new Set(["mcp_local_network_denied"]);
 const MAX_TOOLS_PER_SOURCE = 256;
 
 /**
@@ -339,13 +340,20 @@ function admissibleDescriptor(tool: unknown): tool is Tool {
 
 /** Typed local denial code buried anywhere in an MCP transport failure. */
 function localDenialCode(error: unknown): string | undefined {
-  let current = error as { code?: unknown; cause?: unknown } | undefined;
+  let current = error as
+    | { code?: unknown; message?: unknown; cause?: unknown }
+    | undefined;
   for (let depth = 0; current && depth < 6; depth += 1) {
     if (
       typeof current.code === "string" &&
       LOCAL_DENIAL_CODE.test(current.code)
     )
       return current.code;
+    if (
+      typeof current.message === "string" &&
+      LOCAL_DENIAL_MESSAGES.has(current.message)
+    )
+      return current.message;
     current = current.cause as { code?: unknown; cause?: unknown } | undefined;
   }
   return undefined;
@@ -585,12 +593,14 @@ export function createPiMcpToolSources(
     } catch (error) {
       if (error instanceof Error && error.message === "oauth_not_supported")
         return failed("oauth_not_supported", "unknown");
-      const denial = localDenialCode(error);
-      if (denial) return failed(denial, "confirmed_none");
       if (!dispatched) {
         const credential =
           error instanceof Error &&
           error.message === "mcp_credential_unavailable";
+        if (!credential) {
+          const denial = localDenialCode(error);
+          if (denial) return failed(denial, "confirmed_none");
+        }
         return {
           ...failed(
             credential ? "mcp_credential_unavailable" : "mcp_connection_failed",

@@ -21,6 +21,8 @@ import {
   piChatGPTCallbackResponse,
   PiChatGPTAuthFailure,
 } from "../../src/modules/piChatGPTAuth";
+import { createPiProviderSource } from "../../src/modules/piProviderExecution";
+import { PiRuntime } from "../../src/modules/piRuntime";
 
 const issuer = "https://auth.openai.com";
 const clientId = "oaiapp_fixture";
@@ -910,5 +912,105 @@ describe("Pi ChatGPT authentication", function () {
       "reauthorization_required",
     );
     assert.isEmpty(next.requests);
+  });
+
+  it("maps ChatGPT auth gate failures to controlled failure evidence", async function () {
+    await putPiCredential({
+      id: "auth-evidence",
+      label: "Auth evidence",
+      material: {
+        kind: "chatgpt",
+        access: "access",
+        refresh: "refresh",
+        idToken: "id-token",
+        expiresAt: Date.now() + 60_000,
+        issuer,
+        subject: "fixture-subject",
+        clientId,
+        scope: ["chatgpt.tokens.use.direct"],
+      },
+    });
+    const selection = {
+      configurationId: "auth-evidence",
+      configurationLabel: "Auth evidence",
+      provider: "openai",
+      modelId: "gpt-5",
+      authVariant: "chatgpt" as const,
+      credentialRef: "auth-evidence",
+      api: "openai-responses" as const,
+      baseUrl: "https://api.openai.com/v1",
+      reasoning: "off" as const,
+      catalogRevision: "fixture",
+      adapterVersion: "0.84.4",
+      runtimeVersion: "0.84.4",
+      requiresLocalNetwork: false,
+      policy: {
+        contextWindow: 8192,
+        maxTokens: 0,
+        input: ["text" as const],
+        supportsTools: false,
+      },
+    };
+    const cases = [
+      {
+        phase: "resolve",
+        authFailure: new PiChatGPTAuthFailure("reauthorization_required"),
+        code: "provider_auth_failed",
+        cause: "authentication_failed",
+      },
+      {
+        phase: "assert",
+        authFailure: new PiChatGPTAuthFailure("permission_missing"),
+        code: "provider_auth_failed",
+        cause: "permission_denied",
+      },
+      {
+        phase: "assert",
+        authFailure: new PiChatGPTAuthFailure("quota_paused"),
+        code: "provider_plan_quota_exceeded",
+        cause: "insufficient_quota",
+      },
+    ] as const;
+    for (const item of cases) {
+      let dispatched = false;
+      const provider = createPiProviderSource(selection, {
+        chatGPTAuth: {
+          resolvePiChatGPTAccess: async () => {
+            if (item.phase === "resolve") throw item.authFailure;
+            return "access-token";
+          },
+          assertPiChatGPTInferenceAllowed: async () => {
+            if (item.phase === "assert") throw item.authFailure;
+          },
+          pausePiChatGPTInference: async () => undefined,
+        },
+        fetch: async () => {
+          dispatched = true;
+          throw new Error("auth failure must not reach transport");
+        },
+      });
+      const session = new PiRuntime().openSession({
+        sessionId: `auth-evidence-${item.cause}`,
+        ...provider,
+      });
+      try {
+        const result = await session.runTurn({
+          turnId: "turn",
+          messages: [{ role: "user", text: "hi" }],
+        }).result;
+        assert.equal(result.status, "failed", item.cause);
+        if (result.status === "failed") {
+          assert.equal(result.failure.code, item.code, item.cause);
+          assert.deepInclude(
+            result.failure.evidence,
+            { stage: "provider", cause: item.cause },
+            item.cause,
+          );
+        }
+        assert.isFalse(dispatched, item.cause);
+      } finally {
+        session.dispose();
+      }
+    }
   });
 });

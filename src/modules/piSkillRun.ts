@@ -70,8 +70,11 @@ import type { AcpSkillRunnerWorkspace } from "./acp/skillRun/acpSkillRunnerWorks
 import { buildSkillRunResponseEnvelope } from "./skillRunFinalizer";
 import {
   createPiFailureCore,
+  PreparationError,
   getPiFailurePolicy,
+  safePiFailureEvidence,
   type PiFailureEffectCertainty,
+  type PiFailureEvidence,
   type PiFailureOrigin,
 } from "../shared/piFailureContract";
 import {
@@ -85,7 +88,6 @@ import {
 } from "../providers/builtin-pi/provider";
 import {
   PiRuntime,
-  PiModelStreamFailure,
   type PiRuntimeSessionOptions,
   type PiRuntimeUsage,
   type PiProviderTerminal,
@@ -315,6 +317,10 @@ type State = PiTranscriptState & {
   failureId?: string;
   /** The code that identity was committed for; guards against stale reuse. */
   failureCode?: string;
+  /** Safe evidence linked to the final committed failure identity. */
+  failureEvidence?: PiFailureEvidence;
+  /** The turn that committed the current failure identity. */
+  failureTurnId?: string;
   counts: { user: number; assistant: number; tool: number; thought: number };
   draftReceipts: Record<string, { fingerprint: string; revision: number }>;
   abort?: () => void;
@@ -500,7 +506,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     turnId: string | undefined,
     detail: {
       origin?: PiFailureOrigin;
-      evidence?: import("../shared/piFailureContract").PiFailureEvidence;
+      evidence?: PiFailureEvidence;
       effectCertainty?: PiFailureEffectCertainty;
     } = {},
   ) => {
@@ -514,11 +520,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         : {}),
     });
     await fact(requestId, "failure_observed", core, turnId);
-    const state = states.get(requestId);
-    if (state) {
-      state.failureId = core.failureId;
-      state.failureCode = code;
-    }
     return core;
   };
   // Read only the failing turn from the commit / restore snapshot. Never
@@ -613,6 +614,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       usageInvocationIds: new Set(),
       draftReceipts: Object.create(null),
     };
+    const failureEvidenceById = new Map<
+      string,
+      PiFailureEvidence | undefined
+    >();
+    const failureCodeById = new Map<string, string>();
     for (const entry of entries) {
       const payload = entry.payload as Record<string, unknown>;
       if (entry.kind === "skill_run_status") {
@@ -623,21 +629,42 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         state.httpFailure = undefined;
         state.failureId = undefined;
         state.failureCode = undefined;
+        state.failureEvidence = undefined;
+        state.failureTurnId = undefined;
         state.turnId = String(payload.turnId);
         state.restoredSelection =
           readPiCanonicalSelection(payload.model) ?? undefined;
         // A turn records safe evidence only; the live selection is always
         // re-resolved at the start of the turn that uses it.
-      } else if (
-        entry.kind === "turn_terminal" &&
-        typeof payload.httpFailure === "string"
-      ) {
-        state.httpFailure = payload.httpFailure;
-      } else if (entry.kind === "failure_observed") {
+      } else if (entry.kind === "turn_terminal") {
+        if (typeof payload.httpFailure === "string")
+          state.httpFailure = payload.httpFailure;
+        if (typeof payload.failure === "string")
+          state.failure = state.failure || payload.failure;
         if (typeof payload.failureId === "string") {
           state.failureId = payload.failureId;
+          state.failureTurnId = entry.turnId || state.turnId || undefined;
+          if (typeof payload.failure === "string")
+            failureCodeById.set(payload.failureId, payload.failure);
+          if (payload.failureEvidence !== undefined)
+            failureEvidenceById.set(
+              payload.failureId,
+              safePiFailureEvidence(payload.failureEvidence),
+            );
+        } else {
+          state.failureId = undefined;
+          state.failureCode = undefined;
+          state.failureEvidence = undefined;
+          state.failureTurnId = undefined;
+        }
+      } else if (entry.kind === "failure_observed") {
+        if (typeof payload.failureId === "string") {
+          failureEvidenceById.set(
+            payload.failureId,
+            safePiFailureEvidence(payload.evidence),
+          );
           if (typeof payload.code === "string")
-            state.failureCode = payload.code;
+            failureCodeById.set(payload.failureId, payload.code);
         }
       } else if (entry.kind === "skill_run_workspace") {
         // The admission-time binding survives a failed preparation, so audit
@@ -661,8 +688,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         state.outcome = payload.result as ProviderExecutionResult;
         // Reuse the committed identity so a restored owner never mints a
         // second failure for the same run.
-        if (typeof payload.failureId === "string")
+        if (typeof payload.failureId === "string") {
           state.failureId = payload.failureId;
+          state.failureTurnId = state.turnId || undefined;
+        } else if (state.outcome.status !== "failed") {
+          state.failureId = undefined;
+          state.failureTurnId = undefined;
+        }
         if (state.outcome.status === "succeeded" && state.sealed)
           state.outcome = { ...state.outcome, resultJson: state.sealed.result };
         state.status = state.outcome.status as PiSkillRunStatus;
@@ -751,6 +783,15 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         else if (payload.role === "assistant") state.counts.assistant++;
       } else if (entry.kind === "tool_result") state.counts.tool++;
       else if (entry.kind === "thought") state.counts.thought++;
+    }
+    if (state.failureId) {
+      state.failureCode =
+        failureCodeById.get(state.failureId) ?? state.failureCode;
+      state.failureEvidence = failureEvidenceById.get(state.failureId);
+    } else {
+      state.failureCode = undefined;
+      state.failureEvidence = undefined;
+      state.failureTurnId = undefined;
     }
     if (state.failure === "skill_result_not_submitted")
       state.submissionContext = missingSubmissionContext(entries, state.turnId);
@@ -980,11 +1021,20 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     // outcome and every higher projection reference one existing identity. A
     // repeat seal reuses the committed observation instead of appending one.
     let failureId: string | undefined;
-    const failureCode =
+    let failureCode =
       result.status === "failed"
         ? (result.responseJson as { error?: { code?: string } } | undefined)
             ?.error?.code || "skill_run_execution_failed"
         : undefined;
+    // A turn that already committed its root cause keeps that identity; a
+    // generic settlement fallback must not replace it.
+    if (
+      failureCode &&
+      state.failureId &&
+      state.failureCode &&
+      state.failureTurnId === state.turnId
+    )
+      failureCode = state.failureCode;
     if (failureCode) {
       // Only an observation committed for this same cause may be reused. An
       // earlier turn's identity describes a different failure, so a genuinely
@@ -995,10 +1045,19 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         failureId = existing;
       } else {
         try {
-          failureId = (
-            await failureFact(state.requestId, failureCode, state.turnId)
-          ).failureId;
+          const core = await failureFact(
+            state.requestId,
+            failureCode,
+            state.turnId,
+            result.status === "failed" && result.resultJsonPath
+              ? { evidence: { stage: "skill_result" } }
+              : undefined,
+          );
+          failureId = core.failureId;
+          state.failureId = failureId;
           state.failureCode = failureCode;
+          state.failureEvidence = core.evidence;
+          state.failureTurnId = state.turnId || undefined;
           // The run observed this terminal failure, so the coordinator records
           // the evidence; a Gateway failure already recorded its own.
           recordPiRuntimeAudit({
@@ -1021,6 +1080,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           // recovery and records the evidence gap instead.
           state.failureId = undefined;
           state.failureCode = undefined;
+          state.failureEvidence = undefined;
+          state.failureTurnId = undefined;
           recordPiRuntimeAudit({
             operation: "audit.gap",
             origin: "persistence",
@@ -1046,6 +1107,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           );
         }
       }
+    } else {
+      state.failureId = undefined;
+      state.failureCode = undefined;
+      state.failureEvidence = undefined;
+      state.failureTurnId = undefined;
     }
     let committed = false;
     await commitPiOwnerFacts(
@@ -1085,7 +1151,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     if (committed) state.outcome = result;
     state.status = state.outcome!.status as PiSkillRunStatus;
     const settled = state.outcome!;
-    if (settled.status === "failed") state.failure = settled.error;
+    if (settled.status === "failed")
+      state.failure = state.failure || settled.error;
     // The failure observation and its evidence were committed by failureFact
     // before the outcome, so the terminal only references that identity.
     if (committed) {
@@ -1723,13 +1790,18 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           ).then(() => {}),
         // The gateway owns the tool failure and commits its canonical core;
         // everything above reuses the returned identity.
-        recordFailure: async (failure) =>
-          (
+        recordFailure: async (failure, call) => {
+          const toolName = tools.find(
+            (tool) => tool.capabilityId === call.capabilityId,
+          )?.name;
+          return (
             await failureFact(state.requestId, failure.code, turnId, {
               origin: "pi_tool_gateway",
+              evidence: { stage: "tool", ...(toolName ? { toolName } : {}) },
               effectCertainty: failureEffectCertainty(failure.effectCertainty),
             })
-          ).failureId,
+          ).failureId;
+        },
       },
       audit: {
         owner: ref(state.requestId),
@@ -2040,9 +2112,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
     );
     if (prepared.status === "failed") {
-      if (prepared.failure.code === "model_capability_incompatible")
-        throw new PiModelStreamFailure(prepared.failure.code);
-      throw new Error(prepared.failure.code);
+      throw new PreparationError(prepared.failure.code);
     }
     const context = prepared.context;
     state.skills?.remember(context.messages);
@@ -2362,8 +2432,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const work = (async () => {
       const turnId = id("turn");
       state.turnId = turnId;
+      state.failure = undefined;
       state.failureId = undefined;
       state.failureCode = undefined;
+      state.failureEvidence = undefined;
+      state.failureTurnId = undefined;
+      state.httpFailure = undefined;
       const Controller = resolveNativeAbortControllerConstructor();
       if (!Controller) throw new Error("pi_signal_unavailable");
       const controller = new Controller();
@@ -2473,7 +2547,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       await setStatus(state, "running");
       if (state.outcome) return state.outcome;
       if (controller.signal.aborted) return deferred(state);
-      state.httpFailure = undefined;
       const session = new PiRuntime().openSession({
         sessionId: `${state.requestId}:${turnId}`,
         ...(options.execution
@@ -2483,9 +2556,6 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                 owner: ref(state.requestId),
                 root: options.root,
                 workspaceDir: state.workspace?.workspaceDir,
-              },
-              onHttpFailure: (detail) => {
-                if (state.turnId === turnId) state.httpFailure = detail;
               },
               authorizeLocalNetwork: async (endpoint) =>
                 endpoint === state.localEndpoint,
@@ -2624,6 +2694,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       // the owner as unrecoverable. Recording it on real physical completion
       // never fabricates a result and never suppresses a visible event.
       let result;
+      let turnFailureEvidence: PiFailureEvidence | undefined;
       try {
         result = await turn.result;
         if (result.status === "failed") {
@@ -2633,6 +2704,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             turnId,
             { evidence: result.failure.evidence },
           );
+          state.failure = state.failure || failure.code;
+          state.failureId = failure.failureId;
+          state.failureCode = failure.code;
+          state.failureEvidence = failure.evidence;
+          state.failureTurnId = turnId;
+          turnFailureEvidence = failure.evidence;
           result = {
             ...result,
             failure: { ...result.failure, failureId: failure.failureId },
@@ -2654,9 +2731,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             status: result.status,
             ...(result.status === "failed"
               ? {
+                  failure: result.failure.code,
                   failureId: result.failure.failureId,
-                  ...(state.httpFailure
-                    ? { httpFailure: state.httpFailure }
+                  ...(turnFailureEvidence
+                    ? { failureEvidence: turnFailureEvidence }
                     : {}),
                 }
               : {}),
@@ -2724,14 +2802,17 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     try {
       return await work;
     } catch {
+      const fallbackCode =
+        state.failureId &&
+        state.failureCode &&
+        state.failureTurnId === state.turnId
+          ? state.failureCode
+          : "skill_run_execution_failed";
       return (
         state.outcome ||
         (state.sealed
           ? finalize(state)
-          : sealOutcome(
-              state,
-              failureResult(state, "skill_run_execution_failed"),
-            ))
+          : sealOutcome(state, failureResult(state, fallbackCode)))
       );
     } finally {
       state.active = undefined;
@@ -4053,6 +4134,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       pending: state.pending,
       interactionBatch: state.interactionBatch,
       failure: state.failure,
+      failureId: state.failureId,
+      failureEvidence: state.failureEvidence,
       submissionContext: state.submissionContext,
       httpFailure: state.httpFailure,
       prepared: state.prepared,

@@ -1054,10 +1054,10 @@ async function handlePiConversationAction(
       await runLocal(async () => {
         const { openPiDiagnostics } =
           await import("../../dashboard/piOperations");
-        await openPiDiagnostics({
-          ownerKind: "conversation",
-          ownerId: conversationId,
-        });
+        await openPiDiagnostics(
+          { ownerKind: "conversation", ownerId: conversationId },
+          payload.failureId,
+        );
       });
     }
     return;
@@ -1381,7 +1381,10 @@ async function handlePiSkillRunAction(
       await runLocal(async () => {
         const { openPiDiagnostics } =
           await import("../../dashboard/piOperations");
-        await openPiDiagnostics({ ownerKind: "skill_run", ownerId: requestId });
+        await openPiDiagnostics(
+          { ownerKind: "skill_run", ownerId: requestId },
+          payload.failureId,
+        );
       });
     }
     return;

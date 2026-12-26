@@ -7,6 +7,7 @@ import {
   createReadyTranscriptRegion,
   projectAssistantWorkspaceModelOptionGroup,
   createFailedTranscriptRegion,
+  type AssistantWorkspaceOwnerDetails,
   type AssistantWorkspaceOwner,
   type AssistantWorkspaceOwnerNavigation,
   type AssistantWorkspacePublicationKind,
@@ -21,7 +22,7 @@ import { createAssistantMessageCounts } from "./assistant/publication/assistantM
 import { listPiModelConfigurationChoices } from "./piProviderConfiguration";
 import { mapPiWorkspaceTranscript } from "./piWorkspaceTranscript";
 import type { AssistantExecutionDisplayMode } from "./assistant/publication/assistantExecutionDisplayPolicy";
-import { piFailureSummary } from "./piFailurePresentation";
+import { presentPiFailure } from "./piFailurePresentation";
 import { getStringOrFallback } from "../utils/locale";
 import {
   summarizePiUsageForDisplay,
@@ -168,9 +169,21 @@ export function createPiConversationWorkspaceSurfaceAdapter(
       >[];
     }) {
       const model = await coordinator.readModel(owner.conversationId);
-      const failure = model.failure
-        ? piFailureSummary(model.failure, model.httpFailure)
-        : model.httpFailure;
+      const failureCode =
+        typeof model.failure === "string" ? model.failure.trim() : "";
+      const failureId =
+        typeof model.failureId === "string"
+          ? model.failureId.trim().slice(0, 256)
+          : "";
+      const failurePresentation =
+        failureCode || model.httpFailure
+          ? presentPiFailure(
+              failureCode,
+              model.failureEvidence,
+              model.httpFailure,
+            )
+          : undefined;
+      const failure = failurePresentation?.summary;
       const usageDetails = formatPiUsageDetails(model.usage, true);
       const runtimeLabel = getStringOrFallback(
         "assistant-workspace-source-zotero-agent" as never,
@@ -387,11 +400,10 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                           : null,
                   },
           }),
-          "owner-details": () => ({
-            status: "ready",
-            title: model.title || "Conversation",
-            subtitle: null,
-            sections: [
+          "owner-details": () => {
+            const technicalDetails =
+              failurePresentation?.technicalDetails ?? [];
+            const sections: AssistantWorkspaceOwnerDetails["sections"] = [
               {
                 sectionId: "session",
                 collapsed: false,
@@ -456,8 +468,23 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                   },
                 ],
               },
-            ],
-            actions:
+              ...(technicalDetails.length
+                ? [
+                    {
+                      sectionId: "diagnostics" as const,
+                      collapsed: true,
+                      items: [
+                        {
+                          fieldId: "diagnostics" as const,
+                          value: technicalDetails.join("\n"),
+                          format: "code" as const,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ];
+            const actions: AssistantWorkspaceOwnerDetails["actions"] =
               model.lifecycle === "active"
                 ? [
                     "rename-conversation",
@@ -473,9 +500,18 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                 : [
                     ...(failure ? ["open-diagnostics" as const] : []),
                     "export-diagnostics" as const,
-                  ],
-            error: null,
-          }),
+                  ];
+            const details = {
+              status: "ready" as const,
+              title: model.title || "Conversation",
+              subtitle: null,
+              sections,
+              actions,
+              error: null,
+              ...(failureId ? { failureId } : {}),
+            };
+            return details;
+          },
         },
       });
     },

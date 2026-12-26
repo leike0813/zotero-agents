@@ -170,6 +170,14 @@ The settings window is also reachable without going through the Backend Manager:
 - **Preferences**: **Settings → Zotero Skills → Backends → Open Zotero Agent Settings**, to the left of **Open Backend Manager**
 - **Sidebar**: when a Pi conversation or Skill Run reports that no usable configuration exists, **Configure** opens the settings window directly
 
+### Failure messages
+
+Built-in Agent conversations, Skill Runs and their transcript rows share the same localized failure explanation. In normal mode, a failure shows the user-facing reason and a suggested next step. Technical identifiers such as the project failure code, HTTP status, provider error type, request ID and invocation ID appear only in details, copied diagnostics or the Dashboard **Built-in Agent** tab.
+
+Model request failures, tool failures and Workflow writeback failures are reported independently. A tool call that fails and later recovers does not turn a successful result into a failure. When a Skill Run succeeds but Workflow writeback fails, the run keeps its successful execution outcome and shows the writeback failure separately.
+
+Older history without structured failure evidence stays readable. It shows a compatible explanation from the saved failure code and safe HTTP status without guessing missing details. To inspect a current or historical failure, open the owner's details or the Dashboard **Built-in Agent** tab and use the matching failure record or diagnostic export.
+
 ## Backend Capability Detection
 
 After saving a backend, the plugin automatically detects backend capabilities in the background:

@@ -1,5 +1,9 @@
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
-import { piInputIssues } from "./piToolInputDiagnostics";
+import {
+  piInputIssues,
+  piSafeFailureCode,
+  piThrownFailureCode,
+} from "./piToolInputDiagnostics";
 import type { JsonValue } from "../workflows/types";
 import { assertWorkflowHostStrictJsonValue } from "../workflows/workflowHostErrorContract";
 import { sha256PrefixedHex } from "../utils/sha256";
@@ -1018,8 +1022,8 @@ export async function freezePiToolGatewayTurn(
         callId: call.callId,
         signal,
       });
-    } catch {
-      return fail(call, "execution_failed");
+    } catch (error) {
+      return fail(call, piThrownFailureCode(error));
     }
     if (!outcome || typeof outcome !== "object")
       return fail(call, "execution_failed");
@@ -1332,7 +1336,7 @@ export async function freezePiToolGatewayTurn(
           execution = {
             status: "failed",
             effectCertainty: "unknown",
-            code: "execution_failed",
+            code: piThrownFailureCode(waited.error),
           };
         } else if (waited.status === "canceled") {
           // Cancellation is not proof that the effect did not happen, so the
@@ -1355,11 +1359,11 @@ export async function freezePiToolGatewayTurn(
         }
         executorAnswered =
           waited.status === "fulfilled" || waited.status === "rejected";
-      } catch {
+      } catch (error) {
         execution = {
           status: "failed",
           effectCertainty: "unknown",
-          code: "execution_failed",
+          code: piThrownFailureCode(error),
         };
       }
     }
@@ -1404,7 +1408,10 @@ export async function freezePiToolGatewayTurn(
           execution = {
             status: "failed",
             effectCertainty: execution.effectCertainty,
-            code: "execution_failed",
+            code: piSafeFailureCode(execution.code),
+            ...(execution.domainReceiptRef !== undefined
+              ? { domainReceiptRef: execution.domainReceiptRef }
+              : {}),
           };
       }
     }
@@ -1416,9 +1423,12 @@ export async function freezePiToolGatewayTurn(
       execution = {
         status: "failed",
         effectCertainty: execution.effectCertainty,
-        code: "execution_failed",
+        code: piSafeFailureCode(execution.code),
+        ...(execution.domainReceiptRef !== undefined
+          ? { domainReceiptRef: execution.domainReceiptRef }
+          : {}),
+        ...(recoveryDetails !== undefined ? { details: recoveryDetails } : {}),
       };
-      recoveryDetails = undefined;
     }
     const effectful = claims.effects.some(
       (effect) => effect !== "bounded-read",
@@ -1441,10 +1451,8 @@ export async function freezePiToolGatewayTurn(
         effectCertainty: "unknown",
         failure: {
           ...failure(
-            typeof execution.code === "string" &&
-              execution.code &&
-              execution.code.length <= 128
-              ? execution.code
+            execution.code
+              ? piSafeFailureCode(execution.code, "state_unknown")
               : "state_unknown",
           ),
           retryable: execution.retryable ?? false,
@@ -1488,7 +1496,7 @@ export async function freezePiToolGatewayTurn(
         effectCertainty: execution.effectCertainty,
       };
     } else {
-      const baseFailure = failure(execution.code || "execution_failed");
+      const baseFailure = failure(piSafeFailureCode(execution.code));
       result = {
         callId: call.callId,
         name: call.name,

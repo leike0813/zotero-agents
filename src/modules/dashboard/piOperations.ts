@@ -1,4 +1,5 @@
-import { piFailureLabels } from "../piFailurePresentation";
+import { presentPiFailure } from "../piFailurePresentation";
+import type { PiFailureEvidence } from "../../shared/piFailureContract";
 import type {
   DashboardPiOperationsView,
   PiOperationsQuery,
@@ -25,10 +26,43 @@ type State = Pick<
 >;
 const initial: PiOperationsQuery = { section: "runs", page: 1 };
 
+function structuralEvidence(
+  row: PiOperationsRow,
+): PiFailureEvidence | undefined {
+  if (!row.stage && row.httpStatus == null && !row.exceptionType) return;
+  return {
+    stage: row.stage || (row.httpStatus != null ? "http" : "runtime"),
+    ...(row.exceptionType ? { exceptionType: row.exceptionType } : {}),
+    ...(row.httpStatus != null ? { httpStatus: row.httpStatus } : {}),
+    ...(row.invocationId ? { invocationId: row.invocationId } : {}),
+  };
+}
+
+function presentationEvidence(row: PiOperationsRow) {
+  const evidence = row.evidence ?? structuralEvidence(row);
+  if (!evidence) return;
+  return {
+    ...evidence,
+    ...(evidence.httpStatus == null && row.httpStatus != null
+      ? { httpStatus: row.httpStatus }
+      : {}),
+    ...(evidence.exceptionType == null && row.exceptionType
+      ? { exceptionType: row.exceptionType }
+      : {}),
+    ...(evidence.invocationId == null && row.invocationId
+      ? { invocationId: row.invocationId }
+      : {}),
+  };
+}
+
 export async function openPiDiagnostics(
   ref: { ownerKind: "conversation" | "skill_run"; ownerId: string },
-  failureId?: string,
+  target?: unknown,
 ) {
+  const failureId =
+    typeof target === "string" && /^[\w][\w.:@+~-]{0,179}$/.test(target)
+      ? target
+      : undefined;
   const { openTaskDashboard } = await import("../dashboardHost");
   await openTaskDashboard({
     initialTabKey: "pi-operations",
@@ -74,10 +108,11 @@ function describe(row: PiOperationsRow, labels: Record<string, string>) {
     );
   }
   if (!row.code) return;
-  const [reason, action] = piFailureLabels(row.code, row.httpStatus);
-  row.reason = label(reason);
-  row.suggestion = label(action);
-  row.activity = row.reason;
+  const presented = presentPiFailure(row.code, presentationEvidence(row));
+  row.reason = presented.reason;
+  row.suggestion = presented.suggestion;
+  row.technicalDetails = presented.technicalDetails;
+  row.activity = presented.reason;
 }
 
 // One bounded page per yield. Never block an owner or continue after leaving this surface.
@@ -161,22 +196,6 @@ export async function readPiOperations(
         timeline.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       } catch {
         incomplete = true;
-      }
-      if (
-        query.section === "runs" &&
-        (selected.status === "failed" || selected.applyState === "failed")
-      ) {
-        const failure = timeline.find(
-          (e) => e.code && e.operation !== "title_usage",
-        );
-        if (failure)
-          Object.assign(selected, {
-            code: failure.code,
-            stage: failure.stage,
-            exceptionType: failure.exceptionType,
-            httpStatus: failure.httpStatus,
-            failureId: failure.failureId,
-          });
       }
     }
     for (const item of [

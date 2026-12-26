@@ -1071,6 +1071,84 @@ describe("Pi MCP Tool Sources runtime", function () {
       normalizePiMcpCallResult({ content: false }).effectCertainty,
       "unknown",
     );
+    const timeout = normalizePiMcpCallResult({
+      isError: true,
+      content: [],
+      structuredContent: { error_code: "zotero_mcp_tool_timeout" },
+    });
+    assert.equal(timeout.code, "remote_tool_error");
+    assert.equal(timeout.effectCertainty, "unknown");
+    assert.equal(
+      (timeout.details as { reason?: string }).reason,
+      "zotero_mcp_tool_timeout",
+    );
+  });
+
+  it("keeps local denials before dispatch and unknown effects after dispatch", async function () {
+    const tool = {
+      name: "search",
+      description: "Search",
+      inputSchema: { type: "object", properties: {} },
+    };
+    let openError: Error | undefined;
+    const runtime = createPiMcpToolSources({
+      openClient: async () => {
+        if (openError) throw openError;
+        return {
+          listTools: async () => ({ tools: [tool] }),
+          callTool: async () => {
+            throw new PiOutboundNetworkError("pi_network_timeout");
+          },
+          close: async () => undefined,
+        };
+      },
+    });
+    await save({ id: "timed" });
+    const catalog = await runtime.getCatalogForTurn();
+    const signal = new AbortController().signal;
+    await runtime.disconnectSource("timed");
+    openError = new Error("mcp_local_network_denied");
+    const denied = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(denied.code, "mcp_local_network_denied");
+    assert.equal(denied.effectCertainty, "confirmed_none");
+    openError = new Error("mcp_credential_unavailable");
+    const credential = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(credential.code, "mcp_credential_unavailable");
+    assert.property(credential.details, "suggestion");
+    openError = new Error("mcp_private_secret");
+    const guessed = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(guessed.code, "mcp_connection_failed");
+    assert.notInclude(JSON.stringify(guessed), "mcp_private_secret");
+    openError = undefined;
+    await runtime.disconnectSource("timed");
+    const unknown = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(unknown.code, "mcp_outcome_unknown");
+    assert.equal(unknown.effectCertainty, "unknown");
+    await runtime.dispose();
   });
 
   it("routes the frozen proxy through Gateway evidence and refuses a changed source", async function () {

@@ -18,7 +18,10 @@ import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStor
 import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeSqliteAdapter";
 import type { ProviderExecuteArgs } from "../../src/providers/types";
 import type { PiGatewayToolDefinition } from "../../src/modules/piToolGateway";
-import { createPiTextProviderSource } from "../../src/modules/piRuntime";
+import {
+  PiModelStreamFailure,
+  createPiTextProviderSource,
+} from "../../src/modules/piRuntime";
 import { prepareSkillRun } from "../../src/modules/skillRunPreparation";
 import { writePiSkill } from "./piSkillFixture";
 import { createAcpSkillRunnerWorkspace } from "../../src/modules/acp/skillRun/acpSkillRunnerWorkspace";
@@ -498,6 +501,83 @@ describe("Pi Skill Run integration", function () {
     }
   });
 
+  it("preserves a known subagent failure code instead of execution_failed", async function () {
+    const owner = { kind: "skill_run" as const, ownerId: "review-failure" };
+    const lease = await createPiRuntimeLifecycle().acquire({
+      owner,
+      turnId: "review-failure",
+      lane: "background",
+    });
+    const workspace = await createPiTrustedNativeExecution({
+      workspaceRoot: root,
+      ownerRoot: path.join(root, ".owner"),
+      mode: "restricted",
+    });
+    try {
+      const gateway = await freezePiOwnerGateway({
+        owner,
+        turnId: "review-failure",
+        definitions: workspace.definitions,
+        runtimeCapability: {
+          identity: "review",
+          availableCapabilityIds: workspace.definitions.map(
+            (item) => item.capabilityId,
+          ),
+        },
+        policy: {
+          mode: "interactive",
+          systemAllowedEffects: [
+            "bounded-read",
+            "external-egress",
+            "workspace-mutation",
+          ],
+          authorizedEffects: [
+            "bounded-read",
+            "external-egress",
+            "workspace-mutation",
+          ],
+          authorizedKeys: [],
+          maxConcurrent: 4,
+        },
+        hooks: {
+          recordStarted: async () => undefined,
+          recordReceipt: async () => undefined,
+          recordPermission: async () => undefined,
+        },
+        subagent: {
+          model,
+          lease,
+          skillId: "literature-analysis",
+          workspace: async () => workspace,
+          record: async () => undefined,
+          usage: () => {},
+          execution: () => {
+            throw new Error("provider_timeout");
+          },
+        },
+      });
+      const outcome = await gateway.executeBatch([
+        {
+          name: "subagent",
+          callId: "review-failure",
+          arguments: {
+            tasks: [{ id: "one", prompt: "read", tools: [] }],
+          },
+        },
+      ]);
+      assert.equal(outcome.results[0].status, "completed");
+      const tasks = (
+        outcome.results[0].value as {
+          tasks: Array<{ status: string; code?: string }>;
+        }
+      ).tasks;
+      assert.equal(tasks[0].status, "failed");
+      assert.equal(tasks[0].code, "provider_timeout");
+    } finally {
+      lease.release();
+    }
+  });
+
   for (const [skill, count, allowed, approval] of [
     ["literature-analysis", 10, true, "auto-approved"],
     ["literature-deep-reading", 1, true, "auto-approved"],
@@ -890,6 +970,279 @@ describe("Pi Skill Run integration", function () {
       (entry) => entry.kind === "failure_observed",
     );
     assert.lengthOf(after, 1);
+  });
+
+  it("links safe failure evidence to the final failure identity live and after reopening", async function () {
+    const evidence = {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+      providerErrorType: "invalid_request_error",
+      providerErrorCode: "unsupported_parameter",
+      requestId: "req_0123456789abcdef",
+    };
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [],
+      execution: () => {
+        const execution = createPiTextProviderSource({
+          steps: [{ text: "Done" }],
+        });
+        return {
+          model: execution.model,
+          source: () => {
+            throw new PiModelStreamFailure(
+              "provider_http_error",
+              undefined,
+              evidence,
+            );
+          },
+        };
+      },
+    });
+    const result = await coordinator.execute(request());
+    assert.equal(result.status, "failed");
+    const view = await coordinator.readModel(result.requestId);
+    assert.equal(view.failure, "provider_http_error");
+    assert.isString(view.failureId);
+    assert.equal(view.failureEvidence?.stage, "http");
+    assert.equal(view.failureEvidence?.httpStatus, 400);
+    assert.equal(view.failureEvidence?.cause, "unsupported_parameter");
+    assert.equal(view.failureEvidence?.parameter, "reasoning_effort");
+    assert.equal(
+      view.failureEvidence?.providerErrorType,
+      "invalid_request_error",
+    );
+    assert.equal(
+      view.failureEvidence?.providerErrorCode,
+      "unsupported_parameter",
+    );
+    assert.equal(view.failureEvidence?.requestId, "req_0123456789abcdef");
+    assert.isUndefined(view.httpFailure);
+    const entries = (
+      await inspectPiOwner(
+        { kind: "skill_run", ownerId: result.requestId },
+        root,
+      )
+    ).entries;
+    const failures = entries.filter(
+      (entry) => entry.kind === "failure_observed",
+    );
+    assert.lengthOf(failures, 1);
+    assert.equal(
+      (failures[0].payload as { failureId: string }).failureId,
+      view.failureId,
+    );
+    assert.deepEqual(
+      (failures[0].payload as { evidence?: unknown }).evidence,
+      view.failureEvidence,
+    );
+    const terminal = entries.find((entry) => entry.kind === "turn_terminal");
+    assert.equal(
+      (terminal!.payload as { failure?: string }).failure,
+      view.failure,
+    );
+    assert.deepEqual(
+      (terminal!.payload as { failureEvidence?: unknown }).failureEvidence,
+      view.failureEvidence,
+    );
+    assert.notProperty(terminal!.payload as object, "httpFailure");
+    const outcome = entries.find((entry) => entry.kind === "skill_run_outcome");
+    assert.equal(
+      (outcome?.payload as { failureId?: string }).failureId,
+      view.failureId,
+    );
+
+    const restored = createPiSkillRunCoordinator({ root });
+    const historical = await restored.readModel(result.requestId);
+    assert.equal(historical.failure, view.failure);
+    assert.equal(historical.failureId, view.failureId);
+    assert.deepEqual(historical.failureEvidence, view.failureEvidence);
+    assert.isUndefined(historical.httpFailure);
+    await coordinator.dispose();
+    await restored.dispose();
+  });
+
+  it("keeps historical evidence on the final failure identity and keeps legacy httpFailure readable", async function () {
+    const owner = {
+      kind: "skill_run" as const,
+      ownerId: "pi-skill-history-evidence",
+    };
+    await createPiOwner(owner, root);
+    await appendPiOwnerFact(
+      owner,
+      {
+        kind: "skill_run_admitted",
+        payload: {
+          skillId: "deterministic",
+          taskName: "History",
+          mode: "auto",
+          backendId: "builtin-pi",
+          workflow: {},
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      owner,
+      {
+        kind: "failure_observed",
+        payload: {
+          failureId: "failure-old",
+          origin: "pi_tool_gateway",
+          code: "policy_denied",
+          category: "policy",
+          retryable: false,
+          severity: "warn",
+          effectCertainty: "not_started",
+          createdAt: new Date().toISOString(),
+          evidence: { stage: "tool" },
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      owner,
+      {
+        kind: "failure_observed",
+        payload: {
+          failureId: "failure-final",
+          origin: "pi_skill_run",
+          code: "provider_http_error",
+          category: "availability",
+          retryable: true,
+          severity: "error",
+          effectCertainty: "not_applicable",
+          createdAt: new Date().toISOString(),
+          evidence: {
+            stage: "http",
+            httpStatus: 400,
+            cause: "unsupported_parameter",
+            parameter: "reasoning_effort",
+          },
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      owner,
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: "turn-1",
+          status: "failed",
+          failureId: "failure-final",
+          httpFailure: "HTTP 503 · upstream unavailable",
+        },
+        turnId: "turn-1",
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      owner,
+      {
+        kind: "skill_run_outcome",
+        payload: {
+          result: {
+            status: "failed",
+            requestId: owner.ownerId,
+            fetchType: "result",
+            error: "provider_http_error",
+          },
+          failureId: "failure-final",
+        },
+        turnId: "turn-1",
+      },
+      root,
+    );
+    const restored = createPiSkillRunCoordinator({ root });
+    const view = await restored.readModel(owner.ownerId);
+    assert.equal(view.failure, "provider_http_error");
+    assert.equal(view.failureId, "failure-final");
+    assert.equal(view.failureEvidence?.stage, "http");
+    assert.equal(view.failureEvidence?.httpStatus, 400);
+    assert.equal(view.failureEvidence?.cause, "unsupported_parameter");
+    assert.equal(view.failureEvidence?.parameter, "reasoning_effort");
+    assert.equal(view.httpFailure, "HTTP 503 · upstream unavailable");
+    await restored.dispose();
+  });
+
+  it("keeps a successful settlement free of earlier tool failures and records registered tool evidence", async function () {
+    const tool = {
+      capabilityId: "failing-read",
+      name: "read",
+      description: "Fails without effects",
+      schema: { type: "object" },
+      minimumEffects: ["bounded-read" as const],
+      maxResultBytes: 1024,
+      classify: () => ({
+        effects: ["bounded-read" as const],
+        authorizationKeys: [],
+        resourceKeys: [],
+        cost: 1,
+      }),
+      execute: async () => ({
+        status: "failed" as const,
+        effectCertainty: "confirmed_none" as const,
+        code: "execution_failed",
+      }),
+    };
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [tool],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [{ callId: "fail-call", name: "read", arguments: {} }],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "submit_skill_result",
+                  arguments: { protocolVersion: 1, result: { ok: true } },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const result = await coordinator.execute(request());
+    assert.equal(result.status, "succeeded", JSON.stringify(result));
+    const view = await coordinator.readModel(result.requestId);
+    assert.isUndefined(view.failure);
+    assert.isUndefined(view.failureId);
+    assert.isUndefined(view.failureEvidence);
+    const entries = (
+      await inspectPiOwner(
+        { kind: "skill_run", ownerId: result.requestId },
+        root,
+      )
+    ).entries;
+    const observed = entries.find((entry) => entry.kind === "failure_observed");
+    assert.equal(
+      (
+        observed?.payload as {
+          evidence?: { stage?: string; toolName?: string };
+        }
+      ).evidence?.stage,
+      "tool",
+    );
+    assert.equal(
+      (
+        observed?.payload as {
+          evidence?: { stage?: string; toolName?: string };
+        }
+      ).evidence?.toolName,
+      "read",
+    );
+    await coordinator.dispose();
   });
 
   it("records the workspace location before preparation evidence", async function () {
@@ -1553,44 +1906,60 @@ describe("Pi Skill Run integration", function () {
     assert.deepEqual(executed, ["powershell", "bash"]);
   });
 
-  it("retains a declared Skill failure without publishing success or claiming apply", async function () {
-    const error = {
-      code: "runtime_command_execution_unavailable",
-      message: "private details",
-    };
-    const coordinator = createPiSkillRunCoordinator({
-      root,
-      prepare,
-      resolveModel: async () => model,
-      definitions: async () => [],
-      execution: () =>
-        createPiTextProviderSource({
-          steps: [
-            {
-              toolCalls: [
-                {
-                  callId: "submit",
-                  name: "submit_skill_result",
-                  arguments: { protocolVersion: 1, result: { error } },
-                },
-              ],
-            },
-          ],
-        }),
+  for (const declaredCode of [
+    "runtime_command_execution_unavailable",
+    "CUSTOM_SKILL_REJECTION",
+  ])
+    it(`retains a declared Skill failure (${declaredCode}) without publishing success or claiming apply`, async function () {
+      const error = {
+        code: declaredCode,
+        message: "private details",
+      };
+      const coordinator = createPiSkillRunCoordinator({
+        root,
+        prepare,
+        resolveModel: async () => model,
+        definitions: async () => [],
+        execution: () =>
+          createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: [
+                  {
+                    callId: "submit",
+                    name: "submit_skill_result",
+                    arguments: { protocolVersion: 1, result: { error } },
+                  },
+                ],
+              },
+            ],
+          }),
+      });
+      const result = await coordinator.execute(request());
+      assert.equal(result.status, "failed");
+      assert.equal(result.error, error.code);
+      const failed = await coordinator.readModel(result.requestId);
+      const { presentPiFailure } =
+        await import("../../src/modules/piFailurePresentation");
+      const diagnostic = presentPiFailure(
+        failed.failure!,
+        failed.failureEvidence,
+      );
+      assert.match(
+        diagnostic.reason,
+        declaredCode.startsWith("CUSTOM") ? /skill/i : /command/i,
+      );
+      assert.notInclude(diagnostic.summary, error.message);
+      assert.notInclude(JSON.stringify(result.responseJson), error.message);
+      assert.deepEqual(
+        JSON.parse(await fs.readFile(result.resultJsonPath!, "utf8")),
+        { error },
+      );
+      assert.equal(
+        (await coordinator.claimApply(result.requestId)).receipt?.status,
+        "skipped",
+      );
     });
-    const result = await coordinator.execute(request());
-    assert.equal(result.status, "failed");
-    assert.equal(result.error, error.code);
-    assert.notInclude(JSON.stringify(result.responseJson), error.message);
-    assert.deepEqual(
-      JSON.parse(await fs.readFile(result.resultJsonPath!, "utf8")),
-      { error },
-    );
-    assert.equal(
-      (await coordinator.claimApply(result.requestId)).receipt?.status,
-      "skipped",
-    );
-  });
 
   it("seals explicit output and keeps apply/ack independent from cancellation and recovery", async function () {
     let invocations = 0;

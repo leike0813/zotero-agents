@@ -8,6 +8,7 @@ import { createPiSkillRunCoordinator } from "../../../../src/modules/piSkillRun"
 import { inspectPiOwner } from "../../../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../../../src/modules/piTranscriptStore";
 import { createPiTextProviderSource } from "../../../../src/modules/piRuntime";
+import { presentPiFailure } from "../../../../src/modules/piFailurePresentation";
 import {
   createSkillRunWorkspace,
   prepareSkillRun,
@@ -243,93 +244,143 @@ describe("Pi Skill Runs in real Zotero", function () {
     }
   });
 
-  it("seals one provider outcome, advances apply/ack and recovers without replay", async function () {
-    assert.isUndefined(
-      (globalThis as { process?: { versions?: { node?: string } } }).process
-        ?.versions?.node,
-    );
-    const root = joinPath(
-      Zotero.getTempDirectory().path,
-      `pi-skill-run-${Date.now()}`,
-    );
-    const { entry } = await createSkillFixture(root);
-    let dispatches = 0;
-    const prepare = async (
-      args: ProviderExecuteArgs & { requestId: string },
-    ) => {
-      const workspace = await createSkillRunWorkspace({
-        backendId: "builtin-pi",
-        skillId: "demo-skill",
-        requestId: args.requestId,
-        rootDir: joinPath(root, "runs"),
+  for (const applyStatus of ["succeeded", "failed"] as const)
+    it(`seals one provider outcome, advances apply/ack and recovers without replay (writeback ${applyStatus})`, async function () {
+      assert.isUndefined(
+        (globalThis as { process?: { versions?: { node?: string } } }).process
+          ?.versions?.node,
+      );
+      const root = joinPath(
+        Zotero.getTempDirectory().path,
+        `pi-skill-run-${Date.now()}`,
+      );
+      const { entry } = await createSkillFixture(root);
+      let dispatches = 0;
+      const prepare = async (
+        args: ProviderExecuteArgs & { requestId: string },
+      ) => {
+        const workspace = await createSkillRunWorkspace({
+          backendId: "builtin-pi",
+          skillId: "demo-skill",
+          requestId: args.requestId,
+          rootDir: joinPath(root, "runs"),
+        });
+        return prepareSkillRun({
+          request: {
+            kind: "skillrunner.job.v1",
+            skill_id: "demo-skill",
+          } as never,
+          workspace,
+          backendId: "builtin-pi",
+          skillEntry: entry,
+          runnerJson: await readSkillRunRunnerJson(entry.runnerJsonPath),
+          executionMode: "auto",
+          materialization: { primarySkillDir: entry.sourceDir },
+        });
+      };
+      const coordinator = createPiSkillRunCoordinator({
+        root,
+        prepare,
+        resolveModel: async () => MODEL,
+        definitions: async () => [
+          {
+            capabilityId: "fixture.read",
+            name: "read",
+            description: "Read fixture",
+            schema: { type: "object" },
+            minimumEffects: ["bounded-read"],
+            maxResultBytes: 1024,
+            classify: () => ({
+              effects: ["bounded-read"],
+              authorizationKeys: [],
+              resourceKeys: [],
+              cost: 1,
+            }),
+            execute: async () => ({
+              status: "failed",
+              effectCertainty: "confirmed_none",
+              code: "execution_failed",
+            }),
+          },
+        ],
+        execution: () => {
+          dispatches += 1;
+          return createPiTextProviderSource({
+            steps: [
+              { toolCalls: [{ callId: "read", name: "read", arguments: {} }] },
+              SUBMIT("submit-auto"),
+            ],
+          });
+        },
       });
-      return prepareSkillRun({
-        request: {
-          kind: "skillrunner.job.v1",
-          skill_id: "demo-skill",
-        } as never,
-        workspace,
-        backendId: "builtin-pi",
-        skillEntry: entry,
-        runnerJson: await readSkillRunRunnerJson(entry.runnerJsonPath),
-        executionMode: "auto",
-        materialization: { primarySkillDir: entry.sourceDir },
+
+      const result = await coordinator.execute({
+        requestKind: "skillrunner.job.v1",
+        request: { kind: "skillrunner.job.v1", skill_id: "demo-skill" },
+        backend: {
+          id: "builtin-pi",
+          type: "builtin-pi",
+          baseUrl: "local://builtin-pi",
+        },
+        orchestrationContext: { workflowId: "w", jobId: "j" },
+      } as ProviderExecuteArgs);
+      assert.equal(result.status, "succeeded");
+      assert.equal(dispatches, 1);
+
+      const claim = await coordinator.claimApply(result.requestId);
+      assert.equal(claim.status, "claimed");
+      await coordinator.recordApplyReceipt(result.requestId, {
+        status: applyStatus,
       });
-    };
-    const coordinator = createPiSkillRunCoordinator({
-      root,
-      prepare,
-      resolveModel: async () => MODEL,
-      execution: () => {
-        dispatches += 1;
-        return createPiTextProviderSource({ steps: [SUBMIT("submit-auto")] });
-      },
+      await coordinator.acknowledgeTerminal(result.requestId, "ack-1");
+      const model = await coordinator.readModel(result.requestId);
+      assert.equal(model.applyReceipt?.status, applyStatus);
+      assert.isUndefined(model.failureId);
+      assert.equal(model.terminalAck, "ack-1");
+
+      const history = await inspectPiOwner(
+        { kind: "skill_run", ownerId: result.requestId },
+        root,
+      );
+      assert.equal(history.status, "valid");
+      assert.isTrue(
+        history.entries.some(
+          ({ kind, payload }) =>
+            kind === "failure_observed" &&
+            (payload as { evidence?: { toolName?: string } }).evidence
+              ?.toolName === "read",
+        ),
+      );
+
+      // Recovery reconstructs the same terminal owner and never re-dispatches.
+      const recovered = createPiSkillRunCoordinator({
+        root,
+        prepare,
+        resolveModel: async () => MODEL,
+        execution: () => {
+          dispatches += 1;
+          return createPiTextProviderSource({
+            steps: [SUBMIT("submit-replay")],
+          });
+        },
+      });
+      const state = await recovered.recover(result.requestId);
+      assert.equal(state.status, "succeeded");
+      const restored = await recovered.readModel(result.requestId);
+      assert.equal(restored.applyReceipt?.status, applyStatus);
+      assert.isUndefined(restored.failureEvidence);
+      const legacy = presentPiFailure(
+        "provider_http_error",
+        undefined,
+        "HTTP 403 · private-echo",
+      );
+      assert.include(legacy.reason, "403");
+      assert.notInclude(JSON.stringify(legacy), "private-echo");
+      assert.equal(dispatches, 1);
+      await recovered.dispose();
+      await coordinator.dispose();
+      await removeRuntimePath(root).catch(() => false);
     });
-
-    const result = await coordinator.execute({
-      requestKind: "skillrunner.job.v1",
-      request: { kind: "skillrunner.job.v1", skill_id: "demo-skill" },
-      backend: {
-        id: "builtin-pi",
-        type: "builtin-pi",
-        baseUrl: "local://builtin-pi",
-      },
-      orchestrationContext: { workflowId: "w", jobId: "j" },
-    } as ProviderExecuteArgs);
-    assert.equal(result.status, "succeeded");
-    assert.equal(dispatches, 1);
-
-    const claim = await coordinator.claimApply(result.requestId);
-    assert.equal(claim.status, "claimed");
-    await coordinator.recordApplyReceipt(result.requestId, {
-      status: "succeeded",
-    });
-    await coordinator.acknowledgeTerminal(result.requestId, "ack-1");
-    const model = await coordinator.readModel(result.requestId);
-    assert.equal(model.applyReceipt?.status, "succeeded");
-    assert.equal(model.terminalAck, "ack-1");
-
-    const history = await inspectPiOwner(
-      { kind: "skill_run", ownerId: result.requestId },
-      root,
-    );
-    assert.equal(history.status, "valid");
-
-    // Recovery reconstructs the same terminal owner and never re-dispatches.
-    const recovered = createPiSkillRunCoordinator({
-      root,
-      prepare,
-      resolveModel: async () => MODEL,
-      execution: () => {
-        dispatches += 1;
-        return createPiTextProviderSource({ steps: [SUBMIT("submit-replay")] });
-      },
-    });
-    const state = await recovered.recover(result.requestId);
-    assert.equal(state.status, "succeeded");
-    assert.equal(dispatches, 1);
-    await removeRuntimePath(root).catch(() => false);
-  });
 
   it("waits on a durable file question and resumes the same request once answered", async function () {
     const root = joinPath(

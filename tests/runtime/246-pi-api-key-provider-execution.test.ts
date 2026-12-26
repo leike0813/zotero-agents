@@ -1607,6 +1607,650 @@ describe("Pi API-key Provider execution", function () {
     }
   });
 
+  it("extracts controlled HTTP failure causes without copying provider prose", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    const requestId = "req_0123456789abcdef";
+    const cases = [
+      {
+        name: "unsupported parameter",
+        status: 400,
+        failureCode: "provider_http_error",
+        error: {
+          type: "invalid_request_error",
+          code: "unsupported_parameter",
+          param: "reasoning_effort",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "unsupported_parameter",
+          parameter: "reasoning_effort",
+          providerErrorCode: "unsupported_parameter",
+          providerErrorType: "invalid_request_error",
+        },
+      },
+      {
+        name: "context length",
+        status: 400,
+        failureCode: "provider_http_error",
+        error: {
+          type: "invalid_request_error",
+          code: "context_length_exceeded",
+          param: "messages",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "context_length_exceeded",
+          parameter: "messages",
+          providerErrorCode: "context_length_exceeded",
+        },
+      },
+      {
+        name: "parameter without code",
+        status: 400,
+        failureCode: "provider_http_error",
+        error: {
+          type: "invalid_request_error",
+          param: "temperature",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "invalid_parameter",
+          parameter: "temperature",
+          providerErrorType: "invalid_request_error",
+        },
+      },
+      {
+        name: "missing model",
+        status: 404,
+        failureCode: "provider_http_error",
+        error: {
+          type: "not_found_error",
+          code: "model_not_found",
+          param: "model",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "model_not_found",
+          parameter: "model",
+          providerErrorCode: "model_not_found",
+        },
+      },
+      {
+        name: "permission",
+        status: 403,
+        failureCode: "provider_auth_failed",
+        error: {
+          type: "permission_error",
+          code: "permission_denied",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "permission_denied",
+          providerErrorCode: "permission_denied",
+          providerErrorType: "permission_error",
+        },
+      },
+      {
+        name: "authentication",
+        status: 401,
+        failureCode: "provider_auth_failed",
+        error: {
+          type: "authentication_error",
+          code: "invalid_api_key",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "authentication_failed",
+          providerErrorCode: "invalid_api_key",
+          providerErrorType: "authentication_error",
+        },
+      },
+      {
+        name: "quota",
+        status: 429,
+        failureCode: "provider_rate_limited",
+        error: {
+          type: "insufficient_quota",
+          code: "insufficient_quota",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "insufficient_quota",
+          providerErrorCode: "insufficient_quota",
+          providerErrorType: "insufficient_quota",
+        },
+      },
+      {
+        name: "rate limit",
+        status: 429,
+        failureCode: "provider_rate_limited",
+        error: {
+          type: "rate_limit_error",
+          code: "rate_limit_exceeded",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "rate_limit",
+          providerErrorCode: "rate_limit_exceeded",
+          providerErrorType: "rate_limit_error",
+        },
+      },
+      {
+        name: "overloaded",
+        status: 503,
+        failureCode: "provider_unavailable",
+        error: {
+          type: "overloaded_error",
+          code: "overloaded",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "overloaded",
+          providerErrorCode: "overloaded",
+          providerErrorType: "overloaded_error",
+        },
+      },
+      {
+        name: "content filter",
+        status: 400,
+        failureCode: "provider_http_error",
+        error: {
+          type: "invalid_request_error",
+          code: "content_policy_violation",
+          param: "input",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "content_filter",
+          parameter: "input",
+          providerErrorCode: "content_policy_violation",
+        },
+      },
+      {
+        name: "output limit",
+        status: 400,
+        failureCode: "provider_http_error",
+        error: {
+          type: "invalid_request_error",
+          code: "max_output_tokens",
+          param: "max_output_tokens",
+          message: "private-provider-canary",
+        },
+        expected: {
+          cause: "output_limit",
+          parameter: "max_output_tokens",
+          providerErrorCode: "max_output_tokens",
+        },
+      },
+    ] as const;
+
+    for (const item of cases) {
+      const observed: unknown[] = [];
+      const prepared = createPiProviderSource(selection, {
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              error: item.error,
+              private: "fixture-secret",
+            }),
+            {
+              status: item.status,
+              headers: {
+                "content-type": "application/json",
+                "x-request-id": requestId,
+              },
+            },
+          ),
+      });
+      const stream = await prepared.source({
+        sessionId: `http-cause-${item.name}`,
+        turnId: "turn",
+        invocationId: "turn:invocation:0",
+        model: prepared.model,
+        context: normalizeContext({
+          messages: [
+            { role: "user", content: "private-prompt-canary", timestamp: 0 },
+          ],
+        }),
+        signal: new AbortController().signal,
+        onFailureEvidence: (evidence) => observed.push(evidence),
+      });
+      const result = await stream.result();
+      assert.equal(result.errorMessage, item.failureCode, item.name);
+      assert.deepInclude(
+        observed[0],
+        {
+          stage: "http",
+          httpStatus: item.status,
+          requestId,
+          ...item.expected,
+        },
+        item.name,
+      );
+      const serialized = JSON.stringify(observed);
+      assert.notInclude(serialized, "private-provider-canary", item.name);
+      assert.notInclude(serialized, "private-prompt-canary", item.name);
+      assert.notInclude(serialized, "fixture-secret", item.name);
+    }
+  });
+
+  it("extracts an unsupported parameter from the approved message-only shape", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    const observed: unknown[] = [];
+    const prepared = createPiProviderSource(selection, {
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              message: "Unsupported parameter: 'reasoning_effort'.",
+            },
+            private: "private-provider-canary",
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const stream = await prepared.source({
+      sessionId: "message-only",
+      turnId: "turn",
+      invocationId: "turn:invocation:0",
+      model: prepared.model,
+      context: normalizeContext({
+        messages: [
+          { role: "user", content: "private-prompt-canary", timestamp: 0 },
+        ],
+      }),
+      signal: new AbortController().signal,
+      onFailureEvidence: (evidence) => observed.push(evidence),
+    });
+    assert.equal((await stream.result()).stopReason, "error");
+    assert.deepEqual(observed, [
+      {
+        stage: "http",
+        httpStatus: 400,
+        cause: "unsupported_parameter",
+        parameter: "reasoning_effort",
+      },
+    ]);
+    const serialized = JSON.stringify(observed);
+    assert.notInclude(serialized, "Unsupported parameter");
+    assert.notInclude(serialized, "private-provider-canary");
+    assert.notInclude(serialized, "private-prompt-canary");
+  });
+
+  it("does not guess a cause from plain HTTP 503 or 403 responses", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    for (const status of [503, 403] as const) {
+      const observed: unknown[] = [];
+      const prepared = createPiProviderSource(selection, {
+        fetch: async () => new Response("private-response", { status }),
+      });
+      const stream = await prepared.source({
+        sessionId: `plain-http-${status}`,
+        turnId: "turn",
+        invocationId: "turn:invocation:0",
+        model: prepared.model,
+        context: normalizeContext({
+          messages: [
+            { role: "user", content: "private-prompt-canary", timestamp: 0 },
+          ],
+        }),
+        signal: new AbortController().signal,
+        onFailureEvidence: (evidence) => observed.push(evidence),
+      });
+      await stream.result();
+      assert.deepEqual(observed, [{ stage: "http", httpStatus: status }]);
+    }
+  });
+
+  it("drops unapproved provider metadata from failure evidence and legacy detail", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    const observed: unknown[] = [];
+    let legacy = "";
+    const prepared = createPiProviderSource(selection, {
+      onHttpFailure: (detail) => {
+        legacy = detail;
+      },
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              type: "private-type-canary",
+              code: "private-code-canary",
+              param: "private-param-canary",
+              message: "private-message-canary",
+            },
+            request_id: "private-request-canary",
+          }),
+          {
+            status: 400,
+            headers: {
+              "content-type": "application/json",
+              "x-request-id": "private-header-canary",
+            },
+          },
+        ),
+    });
+    const stream = await prepared.source({
+      sessionId: "unsafe-metadata",
+      turnId: "turn",
+      invocationId: "turn:invocation:0",
+      model: prepared.model,
+      context: normalizeContext({
+        messages: [
+          { role: "user", content: "private-prompt-canary", timestamp: 0 },
+        ],
+      }),
+      signal: new AbortController().signal,
+      onFailureEvidence: (evidence) => observed.push(evidence),
+    });
+    await stream.result();
+    assert.deepEqual(observed, [{ stage: "http", httpStatus: 400 }]);
+    assert.equal(legacy, "HTTP 400");
+    assert.notInclude(JSON.stringify({ observed, legacy }), "canary");
+  });
+
+  it("classifies controlled network failure causes without exposing exception prose", async function () {
+    await putPiCredential({
+      id: "fixture-key",
+      label: "Fixture",
+      material: { kind: "api-key", secret: "fixture-secret" },
+    });
+    const cases = [
+      {
+        name: "connection refused",
+        error: Object.assign(new TypeError("private-network-canary"), {
+          cause: { code: "ECONNREFUSED" },
+        }),
+        cause: "connection_refused",
+      },
+      {
+        name: "dns",
+        error: Object.assign(new TypeError("private-network-canary"), {
+          cause: { code: "ENOTFOUND" },
+        }),
+        cause: "dns",
+      },
+      {
+        name: "tls",
+        error: Object.assign(new TypeError("private-network-canary"), {
+          cause: { code: "CERT_HAS_EXPIRED" },
+        }),
+        cause: "tls",
+      },
+      {
+        name: "timeout",
+        error: Object.assign(new Error("private-network-canary"), {
+          name: "TimeoutError",
+          code: "ETIMEDOUT",
+        }),
+        cause: "timeout",
+      },
+      {
+        name: "stream interrupted",
+        error: Object.assign(new TypeError("private-network-canary"), {
+          cause: { code: "ECONNRESET" },
+        }),
+        cause: "stream_interrupted",
+      },
+    ] as const;
+    for (const item of cases) {
+      const observed: unknown[] = [];
+      const prepared = createPiProviderSource(selection, {
+        fetch: async () => {
+          throw item.error;
+        },
+      });
+      const stream = await prepared.source({
+        sessionId: `network-cause-${item.name}`,
+        turnId: "turn",
+        invocationId: "turn:invocation:0",
+        model: prepared.model,
+        context: normalizeContext({
+          messages: [
+            { role: "user", content: "private-prompt-canary", timestamp: 0 },
+          ],
+        }),
+        signal: new AbortController().signal,
+        onFailureEvidence: (evidence) => observed.push(evidence),
+      });
+      const result = await stream.result();
+      assert.equal(result.stopReason, "error", item.name);
+      assert.deepInclude(
+        observed[0],
+        { stage: "network", cause: item.cause },
+        item.name,
+      );
+      assert.notInclude(
+        JSON.stringify(observed),
+        "private-network-canary",
+        item.name,
+      );
+    }
+  });
+
+  it("extracts controlled ChatGPT HTTP and stream failure causes", async function () {
+    await putPiCredential({
+      id: "fixture-chatgpt-failure",
+      label: "Fixture ChatGPT",
+      material: {
+        kind: "chatgpt",
+        access: "access",
+        refresh: "refresh",
+        idToken: "id-token",
+        expiresAt: Date.now() + 60_000,
+        issuer: "https://auth.openai.com",
+        subject: "fixture-subject",
+        clientId: "fixture-client",
+        scope: ["chatgpt.tokens.use.direct"],
+      },
+    });
+    const chatGPTSelection = {
+      ...selection,
+      provider: "openai",
+      authVariant: "chatgpt" as const,
+      credentialRef: "fixture-chatgpt-failure",
+      api: "openai-responses" as const,
+      baseUrl: "https://api.openai.com/v1",
+      policy: { ...selection.policy, maxTokens: 0 },
+    };
+    const chatGPTAuth = {
+      resolvePiChatGPTAccess: async () => "access-token",
+      assertPiChatGPTInferenceAllowed: async () => undefined,
+      pausePiChatGPTInference: async () => undefined,
+    };
+    const requestId = "req_0123456789abcdef";
+
+    const run = async (response: Response) => {
+      const observed: unknown[] = [];
+      let terminal: unknown;
+      const prepared = createPiProviderSource(chatGPTSelection, {
+        chatGPTAuth,
+        fetch: async () => response,
+      });
+      const stream = await prepared.source({
+        sessionId: "chatgpt-failure",
+        turnId: "turn",
+        invocationId: "turn:invocation:0",
+        model: prepared.model,
+        context: normalizeContext({
+          messages: [
+            { role: "user", content: "private-prompt-canary", timestamp: 0 },
+          ],
+        }),
+        signal: new AbortController().signal,
+        onFailureEvidence: (evidence) => observed.push(evidence),
+        onProviderTerminal: (value) => {
+          terminal = value;
+        },
+      });
+      await stream.result();
+      return { observed, terminal };
+    };
+
+    const httpFailure = await run(
+      new Response(
+        JSON.stringify({
+          error: {
+            type: "invalid_request_error",
+            code: "unsupported_parameter",
+            param: "reasoning_effort",
+            message: "private-provider-canary",
+          },
+        }),
+        {
+          status: 400,
+          headers: {
+            "content-type": "application/json",
+            "x-request-id": requestId,
+          },
+        },
+      ),
+    );
+    assert.deepInclude(httpFailure.observed[0], {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+      providerErrorCode: "unsupported_parameter",
+      providerErrorType: "invalid_request_error",
+      requestId,
+    });
+    assert.deepInclude(httpFailure.terminal, {
+      status: "failed",
+      httpStatus: 400,
+      requestId,
+    });
+
+    const streamFailure = await run(
+      new Response(
+        'event: response.failed\ndata: {"type":"response.failed","response":{"id":"resp_failed","status":"failed","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"private-provider-canary"}}}\n\n',
+        {
+          headers: {
+            "content-type": "text/event-stream",
+            "x-request-id": requestId,
+          },
+        },
+      ),
+    );
+    assert.deepInclude(streamFailure.observed[0], {
+      stage: "response",
+      cause: "rate_limit",
+      providerErrorCode: "rate_limit_exceeded",
+      providerErrorType: "rate_limit_error",
+    });
+    assert.deepInclude(streamFailure.terminal, {
+      status: "failed",
+      requestId,
+    });
+    const serialized = JSON.stringify([httpFailure, streamFailure]);
+    assert.notInclude(serialized, "private-provider-canary");
+    assert.notInclude(serialized, "private-prompt-canary");
+  });
+
+  it("maps ChatGPT incomplete terminal reasons to controlled failure evidence", async function () {
+    await putPiCredential({
+      id: "fixture-chatgpt-incomplete-evidence",
+      label: "Fixture ChatGPT",
+      material: {
+        kind: "chatgpt",
+        access: "access",
+        refresh: "refresh",
+        idToken: "id-token",
+        expiresAt: Date.now() + 60_000,
+        issuer: "https://auth.openai.com",
+        subject: "fixture-subject",
+        clientId: "fixture-client",
+        scope: ["chatgpt.tokens.use.direct"],
+      },
+    });
+    for (const [reason, cause] of [
+      ["content_filter", "content_filter"],
+      ["max_output_tokens", "output_limit"],
+    ] as const) {
+      const provider = createPiProviderSource(
+        {
+          ...selection,
+          provider: "openai",
+          authVariant: "chatgpt",
+          credentialRef: "fixture-chatgpt-incomplete-evidence",
+          api: "openai-responses",
+          baseUrl: "https://api.openai.com/v1",
+          policy: { ...selection.policy, maxTokens: 0 },
+        },
+        {
+          chatGPTAuth: {
+            resolvePiChatGPTAccess: async () => "access-token",
+            assertPiChatGPTInferenceAllowed: async () => undefined,
+            pausePiChatGPTInference: async () => undefined,
+          },
+          fetch: async () =>
+            new Response(
+              `event: response.incomplete\ndata: ${JSON.stringify({
+                type: "response.incomplete",
+                response: {
+                  id: `resp_${reason}`,
+                  status: "incomplete",
+                  incomplete_details: { reason },
+                  usage: {
+                    input_tokens: 8,
+                    output_tokens: 2,
+                    total_tokens: 10,
+                  },
+                },
+              })}\n\n`,
+              { headers: { "content-type": "text/event-stream" } },
+            ),
+        },
+      );
+      const session = new PiRuntime().openSession({
+        sessionId: `incomplete-evidence-${reason}`,
+        ...provider,
+      });
+      try {
+        const result = await session.runTurn({
+          turnId: "turn",
+          messages: [{ role: "user", text: "private-prompt-canary" }],
+        }).result;
+        assert.equal(result.status, "failed", reason);
+        if (result.status === "failed") {
+          assert.equal(
+            result.failure.code,
+            "provider_response_incomplete",
+            reason,
+          );
+          assert.deepInclude(
+            result.failure.evidence,
+            { stage: "response", cause },
+            reason,
+          );
+        }
+        assert.notInclude(
+          JSON.stringify(result),
+          "private-prompt-canary",
+          reason,
+        );
+      } finally {
+        session.dispose();
+      }
+    }
+  });
+
   for (const [status, code] of [
     [429, "provider_rate_limited"],
     [503, "provider_unavailable"],

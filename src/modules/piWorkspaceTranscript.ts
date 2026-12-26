@@ -11,6 +11,9 @@ import {
   type PiOwnerRef,
   type PiTranscriptEntry,
 } from "./piTranscriptStore";
+import { presentPiFailure } from "./piFailurePresentation";
+import { safePiFailureEvidence } from "../shared/piFailureContract";
+import { getStringOrFallback } from "../utils/locale";
 
 type Message = Extract<
   AssistantWorkspaceTranscriptItem,
@@ -234,14 +237,27 @@ function projectItem(
       label: "Compacted",
       text: "",
     };
-  if (entry.kind === "turn_terminal" && payload.status === "failed")
+  if (entry.kind === "turn_terminal" && payload.status === "failed") {
+    const failureCode =
+      typeof payload.failure === "string" && payload.failure.trim()
+        ? payload.failure.trim()
+        : "";
+    const failure = presentPiFailure(
+      failureCode,
+      safePiFailureEvidence(payload.failureEvidence),
+      typeof payload.httpFailure === "string" ? payload.httpFailure : undefined,
+    );
     return {
       ...base,
       itemKind: "status",
       level: "error",
-      label: "Failed",
-      text: [payload.failure, payload.httpFailure].filter(Boolean).join(" · "),
+      label: getStringOrFallback(
+        "task-dashboard-pi-ops-failed" as never,
+        "Failed",
+      ),
+      text: failure.summary,
     };
+  }
   throw new Error("pi_index_corrupt");
 }
 

@@ -15,7 +15,10 @@ import {
 } from "../../src/modules/piRuntime";
 import { fauxTurn } from "../fixtures/pi/fauxTurn";
 import { estimatePiInvocationCost } from "../../src/shared/piUsageContract";
-import { getPiFailurePolicy } from "../../src/shared/piFailureContract";
+import {
+  getPiFailurePolicy,
+  PreparationError,
+} from "../../src/shared/piFailureContract";
 import { createPiOwner } from "../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import {
@@ -40,6 +43,58 @@ async function observe(events: AsyncIterable<PiRuntimeEvent>) {
 }
 
 describe("PiRuntime physical settlement", function () {
+  it("links failure evidence to the final physical request after a retry", async function () {
+    const { model } = createPiTextProviderSource({ steps: [] });
+    const session = new PiRuntime().openSession({
+      sessionId: "retry-evidence",
+      model,
+      source: async (request) => {
+        request.onFailureEvidence?.({
+          stage: "http",
+          httpStatus: 429,
+          cause: "rate_limit",
+        });
+        await request.onProviderRetry?.({
+          terminal: { status: "failed", code: "provider_rate_limited" },
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 0,
+            },
+          },
+          usageCompleteness: "unknown",
+        });
+        request.onProviderTerminal?.({
+          status: "failed",
+          code: "provider_http_error",
+          httpStatus: 400,
+          unsupportedParameter: "reasoning_effort",
+        });
+        throw new PiModelStreamFailure("provider_http_error");
+      },
+    });
+    const turn = session.runTurn({ turnId: "second", messages: [] });
+    const result = await turn.result;
+    await turn.settled;
+    session.dispose();
+    assert.equal(result.status, "failed");
+    if (result.status === "failed")
+      assert.deepInclude(result.failure.evidence, {
+        invocationId: "second:invocation:1",
+        httpStatus: 400,
+        cause: "unsupported_parameter",
+        parameter: "reasoning_effort",
+      });
+  });
+
   it("retains terminal evidence across a physical retry", async function () {
     const base = createPiTextProviderSource({ steps: [{ text: "ok" }] });
     let retryAllowed: boolean | undefined;
@@ -877,6 +932,25 @@ describe("PiRuntime structured agent turn", function () {
       session.dispose();
     });
   }
+
+  it("preserves a preparation budget rejection without propagating arbitrary exception text", async function () {
+    const session = new PiRuntime().openSession({
+      sessionId: "budget",
+      ...createPiTextProviderSource({ steps: [] }),
+    });
+    const turn = session.runTurn({
+      turnId: "budget-1",
+      messages: [],
+      prepareInvocation: () => {
+        throw new PreparationError("context_budget_exceeded");
+      },
+    });
+    const result = await turn.result;
+    session.dispose();
+    assert.equal(result.status, "failed");
+    if (result.status === "failed")
+      assert.equal(result.failure.code, "context_budget_exceeded");
+  });
 
   it("fails closed when preparation throws without a canonical invocation or assistant message", async function () {
     const { model, source } = createPiTextProviderSource({

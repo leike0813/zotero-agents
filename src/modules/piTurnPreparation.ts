@@ -1,5 +1,9 @@
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
+  PreparationError,
+  type PiPreparationFailureCode,
+} from "../shared/piFailureContract";
+import {
   normalizeContext,
   type AssistantMessage,
   type Message,
@@ -17,18 +21,7 @@ export type PiPreparationIntent =
   | "initial"
   | "continuation"
   | "manual_compaction";
-export type PiPreparationFailureCode =
-  | "preparation_contract_invalid"
-  | "transcript_integrity_failed"
-  | "preparation_waiting"
-  | "recovery_required"
-  | "resource_untrusted"
-  | "model_capability_incompatible"
-  | "context_budget_exceeded"
-  | "compaction_unsafe"
-  | "compaction_failed"
-  | "compaction_stale"
-  | "record_failed";
+export type { PiPreparationFailureCode } from "../shared/piFailureContract";
 
 export type PiInstructionSource = {
   source: "global" | "owner" | "managed_control" | "external_workspace";
@@ -414,12 +407,6 @@ export const PI_TRANSCRIPT_NON_CONTEXT_KINDS: ReadonlySet<string> = new Set([
   "skill_run_reservation",
   "skill_run_apply_inputs",
 ]);
-
-class PreparationError extends Error {
-  constructor(readonly code: PiPreparationFailureCode) {
-    super(code);
-  }
-}
 
 function fail(code: PiPreparationFailureCode): never {
   throw new PreparationError(code);

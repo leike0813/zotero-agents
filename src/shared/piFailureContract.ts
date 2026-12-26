@@ -9,6 +9,25 @@
  * that produced them, if anywhere.
  */
 
+export type PiPreparationFailureCode =
+  | "preparation_contract_invalid"
+  | "transcript_integrity_failed"
+  | "preparation_waiting"
+  | "recovery_required"
+  | "resource_untrusted"
+  | "model_capability_incompatible"
+  | "context_budget_exceeded"
+  | "compaction_unsafe"
+  | "compaction_failed"
+  | "compaction_stale"
+  | "record_failed";
+
+export class PreparationError extends Error {
+  constructor(readonly code: PiPreparationFailureCode) {
+    super(code);
+  }
+}
+
 export type PiFailureOrigin =
   | "pi_runtime"
   | "pi_provider_execution"
@@ -43,7 +62,85 @@ export type PiFailurePolicy = {
   retryable: boolean;
 };
 
+const causes = [
+  "unsupported_parameter",
+  "invalid_parameter",
+  "context_length_exceeded",
+  "model_not_found",
+  "insufficient_quota",
+  "permission_denied",
+  "authentication_failed",
+  "rate_limit",
+  "overloaded",
+  "content_filter",
+  "timeout",
+  "connection_refused",
+  "dns",
+  "tls",
+  "stream_interrupted",
+  "output_limit",
+] as const;
+
+// A provider may echo user input in any field, including code and param.
+const parameters = new Set([
+  "model",
+  "messages",
+  "input",
+  "instructions",
+  "tools",
+  "tool_choice",
+  "parallel_tool_calls",
+  "response_format",
+  "stream",
+  "stream_options",
+  "temperature",
+  "top_p",
+  "top_k",
+  "max_tokens",
+  "max_output_tokens",
+  "max_completion_tokens",
+  "reasoning_effort",
+  "reasoning",
+  "reasoning.effort",
+  "reasoning.summary",
+  "thinking",
+  "stop",
+  "frequency_penalty",
+  "presence_penalty",
+  "seed",
+  "n",
+  "store",
+  "text",
+  "text.verbosity",
+  "service_tier",
+  "include",
+]);
+const providerCodes = new Set<string>([
+  ...causes,
+  "invalid_request_error",
+  "invalid_api_key",
+  "rate_limit_exceeded",
+  "unsupported_value",
+  "invalid_value",
+  "invalid_param",
+  "billing_hard_limit_reached",
+  "server_error",
+  "access_denied",
+  "quota_exceeded",
+  "content_policy_violation",
+  "max_output_tokens",
+  "insufficient_permissions",
+  "insufficient_balance",
+  "subscription_sharing_usage_limit_exceeded",
+]);
+
 export type PiFailureEvidence = {
+  cause?: (typeof causes)[number];
+  parameter?: string;
+  providerErrorCode?: string;
+  providerErrorType?: string;
+  requestId?: string;
+  toolName?: string;
   stage: string;
   exceptionType?: string;
   httpStatus?: number;
@@ -51,12 +148,27 @@ export type PiFailureEvidence = {
   invocationId?: string;
 };
 
+// Older transcripts can contain arbitrary text after the status prefix.
+export function legacyPiHttpStatus(value: unknown): number | undefined {
+  const match =
+    typeof value === "string" && /^HTTP ([45]\d\d)(?:$| · )/.exec(value);
+  return match ? Number(match[1]) : undefined;
+}
+
 export function safePiFailureEvidence(
   value: unknown,
 ): PiFailureEvidence | undefined {
   if (!value || typeof value !== "object") return;
   const { stage, exceptionType, httpStatus, capability, invocationId } =
     value as PiFailureEvidence;
+  const {
+    cause,
+    parameter,
+    providerErrorCode,
+    providerErrorType,
+    requestId,
+    toolName,
+  } = value as PiFailureEvidence;
   if (
     ![
       "preparation",
@@ -66,6 +178,7 @@ export function safePiFailureEvidence(
       "network",
       "response",
       "tool",
+      "skill_result",
       "title",
       "compaction",
       "writeback",
@@ -75,6 +188,30 @@ export function safePiFailureEvidence(
     return;
   return {
     stage,
+    ...(stage === "tool" &&
+    typeof toolName === "string" &&
+    /^(?:ask_user|subagent|skill|submit_skill_result|web_fetch|web_search|mcp|read|write|edit|grep|find|ls|bash|powershell|shell|zotero_[a-z][a-z0-9_]{1,80})$/.test(
+      toolName,
+    )
+      ? { toolName }
+      : {}),
+    ...(cause && causes.includes(cause) ? { cause } : {}),
+    ...(parameter && parameters.has(parameter) ? { parameter } : {}),
+    ...(typeof providerErrorCode === "string" &&
+    (providerCodes.has(providerErrorCode) ||
+      /^\d{1,8}$/.test(providerErrorCode))
+      ? { providerErrorCode }
+      : {}),
+    ...(typeof providerErrorType === "string" &&
+    /^(?:insufficient_quota|(?:invalid_request|authentication|permission|not_found|rate_limit|api|overloaded|bad_request|server|insufficient_quota)_error)$/.test(
+      providerErrorType,
+    )
+      ? { providerErrorType }
+      : {}),
+    ...(typeof requestId === "string" &&
+    /^(?:req_)?[a-f0-9-]{16,64}$/i.test(requestId)
+      ? { requestId }
+      : {}),
     ...(exceptionType &&
     [
       "Error",
@@ -96,7 +233,7 @@ export function safePiFailureEvidence(
       : {}),
     ...(capability === "performance.now" ? { capability } : {}),
     ...(typeof invocationId === "string" &&
-    /^[a-zA-Z0-9_.:@+-]{1,256}$/.test(invocationId)
+    /^(?!sk-)[a-zA-Z0-9_.:@+-]{1,256}$/.test(invocationId)
       ? { invocationId }
       : {}),
   };
@@ -215,9 +352,27 @@ export function isPiModelFailureCode(
   return typeof code === "string" && Object.hasOwn(MODEL_POLICY, code);
 }
 
-const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
+const POLICY = {
   ...MODEL_POLICY,
   // Runtime / preparation
+  preparation_contract_invalid: {
+    level: "error",
+    category: "input",
+    retryable: false,
+  },
+  preparation_waiting: {
+    level: "warn",
+    category: "lifecycle",
+    retryable: false,
+  },
+  resource_untrusted: { level: "warn", category: "policy", retryable: false },
+  context_budget_exceeded: {
+    level: "error",
+    category: "resource",
+    retryable: false,
+  },
+  compaction_unsafe: { level: "error", category: "input", retryable: false },
+  compaction_stale: { level: "warn", category: "persistence", retryable: true },
   model_failed: { level: "error", category: "execution", retryable: true },
   runtime_failed: { level: "error", category: "execution", retryable: true },
   preparation_failed: {
@@ -385,7 +540,58 @@ const POLICY: Readonly<Record<string, PiFailurePolicy>> = {
     category: "persistence",
     retryable: true,
   },
-};
+} satisfies Record<string, PiFailurePolicy>;
+
+export type PiFailureCode = keyof typeof POLICY;
+
+// Local operation codes retain their original execution policy.
+const operationCodes = [
+  "pi_path_invalid",
+  "pi_path_outside_workspace",
+  "pi_path_private_owner",
+  "pi_path_link_unverified",
+  "pi_path_missing",
+  "pi_path_inspection_unavailable",
+  "pi_owner_quota_exceeded",
+  "pi_managed_cleanup_pending",
+  "pi_skill_not_active",
+  "pi_skill_runtime_unavailable",
+  "pi_skill_changed",
+  "pi_skill_path_invalid",
+  "runtime_temporary_in_use",
+  "mcp_local_network_denied",
+  "mcp_arguments_invalid",
+  "mcp_catalog_invalid",
+  "mcp_source_missing",
+  "mcp_canceled",
+  "skill_run_canceled",
+  "pi_execution_checkpoint_unavailable",
+  "owner_recovery_hold",
+  "skill_run_recovery_hold",
+  "skill_run_recovery_unsafe",
+  "prepared_snapshot_unavailable",
+  "skill_run_checkpoint_missing",
+  "pi_file_not_regular",
+  "pi_file_binary",
+  "pi_file_too_large",
+  "pi_image_too_large",
+  "pi_file_not_editable",
+  "pi_file_failed",
+  "pi_file_state_unknown",
+  "pi_edit_ambiguous",
+  "pi_edit_overlap",
+  "pi_search_not_directory",
+  "pi_shell_private_storage_unavailable",
+] as const;
+export type PiOperationFailureCode = (typeof operationCodes)[number];
+export function isPiOperationFailureCode(
+  code: unknown,
+): code is PiOperationFailureCode {
+  return (
+    typeof code === "string" &&
+    (operationCodes as readonly string[]).includes(code)
+  );
+}
 
 // An unmapped code is still a failure. It must never degrade to info-level:
 // a code this table has not seen is a gap in the table, not a benign event.
@@ -399,8 +605,7 @@ export function getPiFailurePolicy(
   code: string,
   _origin?: string,
 ): PiFailurePolicy {
-  const policy = POLICY[code];
-  return policy ? { ...policy } : { ...UNMAPPED };
+  return isPiFailureCode(code) ? { ...POLICY[code] } : { ...UNMAPPED };
 }
 
 /**
@@ -408,7 +613,7 @@ export function getPiFailurePolicy(
  * stored code is classified structurally and reported as an evidence gap
  * rather than trusted as a known classification.
  */
-export function isPiFailureCode(code: unknown): code is string {
+export function isPiFailureCode(code: unknown): code is PiFailureCode {
   return typeof code === "string" && Object.hasOwn(POLICY, code);
 }
 

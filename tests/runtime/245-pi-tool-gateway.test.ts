@@ -422,7 +422,7 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.notProperty(receipts[0], "details");
   });
 
-  it("rejects invalid or oversized executor failure details", async function () {
+  it("drops invalid or oversized executor failure details while keeping the known code", async function () {
     for (const details of [
       { unsafe: new Error("private cause") },
       { oversized: "x".repeat(2048) },
@@ -443,9 +443,92 @@ describe("Pi Tool Gateway shared behavior", function () {
         ])
       ).results[0];
       assert.equal(result.status, "failed");
-      assert.equal(result.failure?.code, "execution_failed");
+      assert.equal(result.failure?.code, "not_found");
       assert.notProperty(result.failure || {}, "details");
     }
+    const invalidRetryable = await turn([
+      fixture({
+        execute: async () => ({
+          status: "failed",
+          effectCertainty: "confirmed_none",
+          code: "not_found",
+          retryable: "yes" as never,
+          details: { reason: "missing" },
+        }),
+      }).definition,
+    ]);
+    const kept = (
+      await invalidRetryable.executeBatch([
+        { callId: "retry", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(kept.failure?.code, "not_found");
+    assert.equal(kept.failure?.retryable, false);
+    assert.deepEqual(kept.failure?.details, { reason: "missing" });
+  });
+
+  it("preserves known executor and preflight failures instead of execution_failed", async function () {
+    const thrown = await turn([
+      fixture({
+        execute: async () => {
+          throw new Error("pi_path_invalid");
+        },
+      }).definition,
+    ]);
+    const known = (
+      await thrown.executeBatch([
+        { callId: "known", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(known.status, "state_unknown");
+    assert.equal(known.failure?.code, "pi_path_invalid");
+
+    const raw = await turn([
+      fixture({
+        execute: async () => {
+          throw new Error("private path C:\\Users\\owner\\secret.txt");
+        },
+      }).definition,
+    ]);
+    const safe = (
+      await raw.executeBatch([
+        { callId: "raw", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(safe.failure?.code, "execution_failed");
+    assert.notInclude(JSON.stringify(safe), "secret.txt");
+
+    const guessed = await turn([
+      fixture({
+        execute: async () => {
+          throw new Error("pi_private_secret");
+        },
+      }).definition,
+    ]);
+    const rejectedPrefix = (
+      await guessed.executeBatch([
+        { callId: "prefix", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(rejectedPrefix.failure?.code, "execution_failed");
+    assert.notInclude(JSON.stringify(rejectedPrefix), "pi_private_secret");
+
+    const preflight = await turn(
+      [
+        plannedFixture({
+          preflight: async () => {
+            throw new Error("pi_owner_quota_exceeded");
+          },
+        }).definition,
+      ],
+      { policy: { authorizedKeys: ["outside"] } },
+    );
+    const rejected = (
+      await preflight.executeBatch([
+        { callId: "plan", name: "fixture_mutate", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(rejected.failure?.code, "pi_owner_quota_exceeded");
   });
 
   it("invalidates approval when effective execution deadline changes", async function () {

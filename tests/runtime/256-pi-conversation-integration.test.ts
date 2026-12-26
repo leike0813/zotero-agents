@@ -11,12 +11,18 @@ import { writePiSkill } from "./piSkillFixture";
 import { readOwnerAudit } from "./piOwnerAuditRead";
 import { createPiConversationCoordinator } from "../../src/modules/piConversation";
 import { createPiRuntimeLifecycle } from "../../src/modules/piRuntimeLifecycle";
-import { inspectPiOwner } from "../../src/modules/piOwnerPersistence";
+import {
+  appendPiConversationFact,
+  inspectPiOwner,
+} from "../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
 import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeSqliteAdapter";
 import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
-import { createPiTextProviderSource } from "../../src/modules/piRuntime";
+import {
+  PiModelStreamFailure,
+  createPiTextProviderSource,
+} from "../../src/modules/piRuntime";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import {
   createPiConversationWorkspaceSurfaceAdapter,
@@ -928,6 +934,164 @@ describe("Pi Conversation integration", function () {
     await coordinator.dispose();
   });
 
+  it("links safe failure evidence to the final failure identity live and after reopening", async function () {
+    const evidence = {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+      providerErrorType: "invalid_request_error",
+      providerErrorCode: "unsupported_parameter",
+      requestId: "req_0123456789abcdef",
+    };
+    let fail = true;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () => {
+        const execution = createPiTextProviderSource({
+          steps: [{ text: "Done" }],
+        });
+        return {
+          model: execution.model,
+          source: (input) => {
+            if (fail)
+              throw new PiModelStreamFailure(
+                "provider_http_error",
+                undefined,
+                evidence,
+              );
+            return execution.source(input);
+          },
+        };
+      },
+      definitions: async () => [],
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    const result = await (await coordinator.send(id, "First")).result;
+    assert.equal(result.status, "failed");
+    const view = await coordinator.readModel(id);
+    assert.equal(view.failure, "provider_http_error");
+    assert.isString(view.failureId);
+    assert.equal(view.failureEvidence?.stage, "http");
+    assert.equal(view.failureEvidence?.httpStatus, 400);
+    assert.equal(view.failureEvidence?.cause, "unsupported_parameter");
+    assert.equal(view.failureEvidence?.parameter, "reasoning_effort");
+    assert.equal(
+      view.failureEvidence?.providerErrorType,
+      "invalid_request_error",
+    );
+    assert.equal(
+      view.failureEvidence?.providerErrorCode,
+      "unsupported_parameter",
+    );
+    assert.equal(view.failureEvidence?.requestId, "req_0123456789abcdef");
+    assert.isUndefined(view.httpFailure);
+    const entries = (
+      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+    ).entries;
+    const observed = entries.find((entry) => entry.kind === "failure_observed");
+    assert.deepEqual(
+      (observed?.payload as { evidence?: unknown }).evidence,
+      view.failureEvidence,
+    );
+    const terminal = entries
+      .filter((entry) => entry.kind === "turn_terminal")
+      .at(-1)!;
+    assert.equal(
+      (terminal.payload as { failureId?: string }).failureId,
+      view.failureId,
+    );
+    assert.equal(
+      (terminal.payload as { failure?: string }).failure,
+      view.failure,
+    );
+    assert.deepEqual(
+      (terminal.payload as { failureEvidence?: unknown }).failureEvidence,
+      view.failureEvidence,
+    );
+    assert.notProperty(terminal.payload as object, "httpFailure");
+
+    const restored = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+    });
+    const historical = await restored.readModel(id);
+    assert.equal(historical.status, "failed");
+    assert.equal(historical.failure, view.failure);
+    assert.equal(historical.failureId, view.failureId);
+    assert.deepEqual(historical.failureEvidence, view.failureEvidence);
+    assert.isUndefined(historical.httpFailure);
+
+    fail = false;
+    assert.equal(
+      (await (await coordinator.send(id, "Second")).result).status,
+      "completed",
+    );
+    const after = await coordinator.readModel(id);
+    assert.isUndefined(after.failure);
+    assert.isUndefined(after.failureId);
+    assert.isUndefined(after.failureEvidence);
+    await coordinator.dispose();
+    await restored.dispose();
+  });
+
+  it("keeps reading legacy httpFailure notices without writing them on new records", async function () {
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () => {
+        const execution = createPiTextProviderSource({
+          steps: [{ text: "Done" }],
+        });
+        return {
+          model: execution.model,
+          source: () => {
+            throw new Error("private-legacy-failure");
+          },
+        };
+      },
+      definitions: async () => [],
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    await (
+      await coordinator.send(id, "First")
+    ).result;
+    const entries = (
+      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+    ).entries;
+    const terminal = entries
+      .filter((entry) => entry.kind === "turn_terminal")
+      .at(-1)!;
+    assert.notProperty(terminal.payload as object, "httpFailure");
+    await appendPiConversationFact(
+      { kind: "conversation", ownerId: id },
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: terminal.turnId || "legacy-turn",
+          status: "failed",
+          failure: "provider_http_error",
+          httpFailure: "HTTP 503 · upstream unavailable",
+        },
+        ...(terminal.turnId ? { turnId: terminal.turnId } : {}),
+      },
+      root,
+    );
+    const restored = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+    });
+    const view = await restored.readModel(id);
+    assert.equal(view.status, "failed");
+    assert.equal(view.failure, "provider_http_error");
+    assert.equal(view.httpFailure, "HTTP 503 · upstream unavailable");
+    await coordinator.dispose();
+    await restored.dispose();
+  });
+
   it("keeps the failure observation out of the next model context", async function () {
     const contexts: string[][] = [];
     const coordinator = createPiConversationCoordinator({
@@ -1141,6 +1305,11 @@ describe("Pi Conversation integration", function () {
       (gatewayFailures[0].payload as { effectCertainty: string })
         .effectCertainty,
       "unknown",
+    );
+    assert.equal(
+      (gatewayFailures[0].payload as { evidence?: { stage?: string } }).evidence
+        ?.stage,
+      "tool",
     );
     const turnTerminal = entries
       .filter((entry) => entry.kind === "turn_terminal")

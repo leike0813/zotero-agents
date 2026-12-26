@@ -17,6 +17,8 @@ import { streamSimple as streamOpenAIResponses } from "@earendil-works/pi-ai/api
 import type { ResponseFunctionWebSearch } from "openai/resources/responses/responses";
 import type { PiProviderTerminal } from "./piRuntime";
 import type { PiUsageMeasurement } from "../shared/piUsageContract";
+import type { PiFailureEvidence } from "../shared/piFailureContract";
+import { classifyPiProviderFailure } from "./piProviderFailure";
 import { PiModelStreamFailure } from "./piRuntime";
 
 export const PI_CHATGPT_TOOL_NAMESPACE = "zotero_agents" as const;
@@ -154,6 +156,7 @@ export type PiChatGPTResponsesOptions = {
   onProviderStreamEvent?: (event: unknown) => void;
   onRetry?: (failure: PiChatGPTAttemptFailure) => Promise<boolean>;
   onTerminal?: (terminal: PiProviderTerminal) => void;
+  onFailureEvidence?: (evidence: PiFailureEvidence) => void;
   onCompletedResponse?: (response: PiChatGPTCompletedResponse) => void;
   retryDelay?: (retry: number, signal: AbortSignal) => Promise<void>;
 };
@@ -560,6 +563,13 @@ export function streamPiChatGPTResponses(
     started = true;
     output.push({ type: "start", partial: message });
   };
+  const reportStreamFailure = (value: unknown) => {
+    const evidence = classifyPiProviderFailure(value, {
+      requestId: attemptRequestId,
+    });
+    if (evidence) options.onFailureEvidence?.(evidence);
+    return evidence;
+  };
 
   void (async () => {
     for (let retry = 0; retry <= 2 && !finished; retry++) {
@@ -736,12 +746,35 @@ export function streamPiChatGPTResponses(
               lastUsage = measured.usage;
               lastCompleteness = measured.completeness;
               lastMeasurement = measured.measurement;
+              const failureEvidence = reportStreamFailure(raw);
               terminal = {
                 status: "failed",
                 code: "provider_response_failed",
                 ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
                 ...(responseId(response?.id)
                   ? { responseId: responseId(response?.id) }
+                  : {}),
+                ...(failureEvidence?.cause === "unsupported_parameter" &&
+                failureEvidence.parameter
+                  ? { unsupportedParameter: failureEvidence.parameter }
+                  : {}),
+              };
+            } else if (type === "error") {
+              responseFailed = true;
+              const failureEvidence = reportStreamFailure(raw);
+              const failureResponse = object(raw.response)
+                ? raw.response
+                : undefined;
+              terminal = {
+                status: "failed",
+                code: "provider_response_failed",
+                ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
+                ...(responseId(failureResponse?.id)
+                  ? { responseId: responseId(failureResponse?.id) }
+                  : {}),
+                ...(failureEvidence?.cause === "unsupported_parameter" &&
+                failureEvidence.parameter
+                  ? { unsupportedParameter: failureEvidence.parameter }
                   : {}),
               };
             }
@@ -956,34 +989,43 @@ export function streamPiChatGPTResponses(
           }
         }
       } catch (error) {
-        const code =
-          completedResponse !== undefined
-            ? "provider_response_failed"
-            : error instanceof PiModelStreamFailure
-              ? error.code
-              : options.signal.aborted
-                ? "aborted"
-                : "provider_stream_error";
+        const preservedTerminal =
+          terminal &&
+          (terminal.status === "failed" || terminal.status === "incomplete")
+            ? terminal
+            : undefined;
+        const code = options.signal.aborted
+          ? "aborted"
+          : preservedTerminal?.status === "failed"
+            ? preservedTerminal.code
+            : preservedTerminal?.status === "incomplete"
+              ? "provider_response_incomplete"
+              : completedResponse !== undefined
+                ? "provider_response_failed"
+                : error instanceof PiModelStreamFailure
+                  ? error.code
+                  : "provider_stream_error";
         failureCode = code;
-        const terminal: PiProviderTerminal = options.signal.aborted
+        const finalTerminal: PiProviderTerminal = options.signal.aborted
           ? { status: "aborted", code: "aborted" }
-          : !(error instanceof PiModelStreamFailure) &&
-              attemptStatus !== undefined &&
-              attemptStatus >= 200 &&
-              attemptStatus < 300
-            ? { status: "missing", code: "provider_terminal_missing" }
-            : {
-                status: "failed",
-                code:
-                  code === "provider_response_failed"
-                    ? "provider_response_failed"
-                    : "provider_stream_error",
-                ...(attemptStatus !== undefined
-                  ? { httpStatus: attemptStatus }
-                  : {}),
-                ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
-              };
-        options.onTerminal?.(terminal);
+          : (preservedTerminal ??
+            (!(error instanceof PiModelStreamFailure) &&
+            attemptStatus !== undefined &&
+            attemptStatus >= 200 &&
+            attemptStatus < 300
+              ? { status: "missing", code: "provider_terminal_missing" }
+              : {
+                  status: "failed",
+                  code:
+                    code === "provider_response_failed"
+                      ? "provider_response_failed"
+                      : "provider_stream_error",
+                  ...(attemptStatus !== undefined
+                    ? { httpStatus: attemptStatus }
+                    : {}),
+                  ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
+                }));
+        options.onTerminal?.(finalTerminal);
         fail(
           {
             role: "assistant",
@@ -996,7 +1038,7 @@ export function streamPiChatGPTResponses(
             timestamp: Date.now(),
           },
           !options.signal.aborted &&
-            terminal.status === "missing" &&
+            finalTerminal.status === "missing" &&
             code === "provider_stream_error"
             ? "provider_terminal_missing"
             : code,

@@ -19,7 +19,11 @@ import type {
   PiPhysicalSettlement,
 } from "./piRuntimeLifecycle";
 import { preparePiSubagentFiles } from "./piSubagentFiles";
-import { piSubagentWriteTarget } from "./piToolInputDiagnostics";
+import {
+  piSafeFailureCode,
+  piSubagentWriteTarget,
+  piThrownFailureCode,
+} from "./piToolInputDiagnostics";
 import {
   freezePiToolGatewayTurn,
   PI_TOOL_MAX_DEADLINE_MS,
@@ -328,8 +332,8 @@ export async function freezePiOwnerGateway({
             );
             paths = preview.paths;
             await preview.cleanup();
-          } catch {
-            code = "pi_path_invalid";
+          } catch (error) {
+            code = piThrownFailureCode(error, "pi_path_invalid");
           }
         }
         plans.push({
@@ -479,9 +483,9 @@ async function runBatch(
             ctx,
           );
           Object.assign(result, outcome);
-        } catch {
+        } catch (error) {
           result.status = "failed";
-          result.code = "execution_failed";
+          result.code = piThrownFailureCode(error);
         }
         result.elapsedMs = Math.max(0, Date.now() - start);
         update();
@@ -800,17 +804,17 @@ async function runChild(
         code: exceeded
           ? "context_budget_exceeded"
           : result.status === "failed"
-            ? result.failure.code
+            ? piSafeFailureCode(result.failure.code)
             : "execution_failed",
       };
     } finally {
       signal.removeEventListener("abort", abort);
       session.dispose();
     }
-  } catch {
+  } catch (error) {
     return prepared && task.mode === "write"
       ? { status: "state_unknown", code: "state_unknown" }
-      : { status: "failed", code: "execution_failed" };
+      : { status: "failed", code: piThrownFailureCode(error) };
   } finally {
     const cleanup = Promise.all(held)
       .then(async (states) => {

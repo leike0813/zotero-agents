@@ -142,7 +142,7 @@ export type AssistantWorkspaceActionPayloadMap = {
   "copy-diagnostics": AssistantWorkspaceEmptyActionPayload;
   // C18: user-selected built-in Agent diagnostic export. The host owns the
   // save target; the action itself carries no path.
-  "open-diagnostics": AssistantWorkspaceEmptyActionPayload;
+  "open-diagnostics": { failureId?: string };
   "export-diagnostics": AssistantWorkspaceEmptyActionPayload;
   // C19: explicit recovery. The check only observes authoritative evidence
   // and reassesses the owner; the continue resumes a resolved owner. Neither

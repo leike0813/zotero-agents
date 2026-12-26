@@ -1607,66 +1607,6 @@ export function buildDashboardSnapshotLabels(
       "task-dashboard-pi-ops-uncertain",
       "Status unknown",
     ),
-    piOpsMissingClock: localize(
-      "task-dashboard-pi-ops-missing-clock",
-      "The runtime is missing performance.now(), so the model response stream cannot be created",
-    ),
-    piOpsUpdate: localize(
-      "task-dashboard-pi-ops-update",
-      "Update the plugin and restart Zotero",
-    ),
-    piOpsCredentials: localize(
-      "task-dashboard-pi-ops-credentials",
-      "Credentials are missing or expired",
-    ),
-    piOpsCheckSettings: localize(
-      "task-dashboard-pi-ops-check-settings",
-      "Check model and credential settings",
-    ),
-    piOpsNetwork: localize(
-      "task-dashboard-pi-ops-network",
-      "Unable to connect to the model service",
-    ),
-    piOpsCheckNetwork: localize(
-      "task-dashboard-pi-ops-check-network",
-      "Check the network and service address",
-    ),
-    piOpsTimeout: localize(
-      "task-dashboard-pi-ops-timeout",
-      "Model request timed out",
-    ),
-    piOpsRateLimit: localize(
-      "task-dashboard-pi-ops-rate-limit",
-      "Request was rate limited",
-    ),
-    piOpsRetryLater: localize(
-      "task-dashboard-pi-ops-retry-later",
-      "Try again later",
-    ),
-    piOpsProvider: localize(
-      "task-dashboard-pi-ops-provider",
-      "Model service returned an error",
-    ),
-    piOpsNotSubmitted: localize(
-      "task-dashboard-pi-ops-not-submitted",
-      "The agent ended without submitting a Skill result",
-    ),
-    piOpsUnknown: localize(
-      "task-dashboard-pi-ops-unknown",
-      "Existing records are insufficient to determine the cause",
-    ),
-    piOpsInspect: localize(
-      "task-dashboard-pi-ops-inspect",
-      "Inspect audit events or export a diagnostic bundle",
-    ),
-    piOpsWriteback: localize(
-      "task-dashboard-pi-ops-writeback",
-      "Workflow writeback failed",
-    ),
-    piOpsCheckWriteback: localize(
-      "task-dashboard-pi-ops-check-writeback",
-      "Check the writeback receipt, confirm the impact, then retry",
-    ),
     piOpsError: localize(
       "task-dashboard-pi-ops-error",
       "Operation failed. Refresh and try again.",

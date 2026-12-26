@@ -2092,7 +2092,7 @@ function App() {
     return (
       <>
         <Header
-          title="模型工作台"
+          title="模型与提供商"
           description="连接一次，在各模型卡片中设置默认用途。"
           action={
             <div class="row">
@@ -3608,7 +3608,11 @@ function App() {
               </button>
               <div class="nav-group">模型</div>
               {(
-                [["connections", "↗", "模型工作台"]] as [Page, string, string][]
+                [["connections", "↗", "模型与提供商"]] as [
+                  Page,
+                  string,
+                  string,
+                ][]
               ).map(([key, symbol, name]) => (
                 <button
                   type="button"
@@ -4417,7 +4421,7 @@ function App() {
                     </label>
                     {!nativeConnections(searchDraft).length && (
                       <div class="banner">
-                        尚无适用连接。请先在模型工作台添加此服务商连接。
+                        尚无适用连接。请先在模型与提供商添加此服务商连接。
                       </div>
                     )}
                     <label class="field">

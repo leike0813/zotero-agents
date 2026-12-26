@@ -330,7 +330,7 @@ const ASSISTANT_WORKSPACE_ACTION_DEFINITIONS = {
   },
   "open-diagnostics": {
     scope: "selected-owner",
-    payloadKeys: [],
+    payloadKeys: ["failureId"],
   },
   "export-diagnostics": {
     scope: "selected-owner",
@@ -1071,6 +1071,7 @@ export type AssistantWorkspaceDetailsFieldId =
   keyof typeof ASSISTANT_WORKSPACE_DETAILS_FIELD_REGISTRY;
 
 export type AssistantWorkspaceOwnerDetails = {
+  failureId?: string;
   status: "ready" | "failed";
   title: string;
   subtitle: string | null;

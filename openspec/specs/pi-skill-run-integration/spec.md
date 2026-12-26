@@ -93,8 +93,21 @@ Recovery SHALL reconstruct one explicitly named owner from durable preparation, 
 - **THEN** it presents recovery_required and dispatches neither tool nor model automatically
 
 ### Requirement: Workspace uses bounded shared source controls
+Pi Skill Runs SHALL share the lane and source shell, canonical actions, Reply region, permission drawer, notifications and bounded transcript pagination. Each admission SHALL select its owner. Interactive launches SHALL focus the exact run once. Auto runs and later updates SHALL preserve foreground focus. Attention SHALL include waiting_user, waiting_permission and actionable recovery_required. Only terminal owners SHALL archive, without Restore.
 
-Pi Skill Runs SHALL use the existing lane/source shell, canonical actions, Reply region, permission drawer, notifications and bounded transcript pagination. Interactive launch SHALL focus the originating or fallback window once and select the exact owner; Auto and later updates SHALL not steal focus. Attention SHALL include waiting_user, waiting_permission and actionable recovery_required. Only terminal owners SHALL archive, without Restore.
+#### Scenario: Auto admission selects without foregrounding
+- **WHEN** an Auto Pi Skill Run owner is admitted
+- **THEN** it becomes the selected Pi Skill Runs owner
+- **AND** the sidebar is not opened, switched or focused
+
+#### Scenario: Interactive admission foregrounds the exact owner
+- **WHEN** an interactive Pi Skill Run owner is admitted
+- **THEN** the originating or fallback window focuses Assistant Workspace on the Pi Skill Runs source with that owner selected
+
+#### Scenario: Selection falls back after the selected owner disappears
+- **WHEN** the selected owner is archived or deleted, or a process starts without a selection
+- **THEN** the panel selects the most recently updated remaining owner
+- **AND** an empty owner list leaves no owner selected
 
 #### Scenario: A model streams while the Reply draft is unchanged
 
@@ -179,3 +192,71 @@ The workspace SHALL display the effective task outcome while preserving the inde
 - **WHEN** navigation or the selected panel reads a live or restored run
 - **THEN** pending and claimed writeback SHALL display as applying, failed writeback SHALL display its failure, and only successful or skipped writeback MAY display completion
 - **AND** presentation SHALL NOT change the provider outcome or replay writeback
+
+### Requirement: Workflow activates the prepared main Skill before dispatch
+A Pi Skill Run SHALL activate the Workflow-selected `skill_id` through the same owner activation contract before its first model request. Auxiliary activations SHALL remain subordinate to the prepared main contract and the original capability envelope.
+
+#### Scenario: Workflow starts a tag-regulator step
+- **WHEN** literature-analysis schedules tag-regulator with workspace reuse
+- **THEN** the first model request includes the prepared tag-regulator instructions, inputs, parameters, file bindings and output contract without a preliminary model selection or fabricated tool call
+- **AND** any declared Python environment is prepared before dispatch and no previous step's activation transfers
+
+#### Scenario: Auxiliary instructions conflict
+- **WHEN** an auxiliary Skill requests another output schema, result owner, tool grant or writeback target
+- **THEN** the main run retains its frozen instructions and run directives, submission validation, single sealed outcome, policy and Workflow writeback ownership
+- **AND** the auxiliary activation does not spawn an independent Workflow
+
+### Requirement: Native preparation is independent of ACP materialization
+New Pi runs SHALL consume the selected registry package and its managed inventory directly while preserving shared v1 preparation and finalization. They SHALL NOT require ACP shared catalog generation, workspace wrappers, proxies or per-task copies of the package tree.
+
+#### Scenario: ACP catalog cannot be built
+- **WHEN** the registered package and normal Pi prerequisites are available but the ACP shared catalog is unavailable
+- **THEN** Pi can prepare and execute with the original package layout and no ACP materialization
+- **AND** ACP keeps its own materialization and legacy behavior, and external SkillRunner remains unchanged
+
+#### Scenario: Legacy owner recovery
+- **WHEN** a pre-change Pi run has prepared main inputs but no activation event
+- **THEN** recovery uses its original prepared facts without silently rebinding the installed package or replaying execution
+- **AND** failure to restore mandatory authoritative state triggers safe recovery rather than substituting another package
+
+### Requirement: Explain missing submission
+A completed turn without a sealed submission SHALL report the known contract failure and distinguish related tool evidence from the agent's explanation. Terminal runs SHALL hide unattended restart controls.
+
+#### Scenario: Delegation fails before the agent stops
+- **WHEN** the agent ends without submitting after a failed batch
+- **THEN** the run fails without writeback and the owner can inspect the related failure evidence
+
+#### Scenario: The agent recovers
+- **WHEN** a valid output is sealed after a failed call
+- **THEN** the earlier failure does not override successful settlement
+
+### Requirement: Independent failure and writeback axes
+
+Provider failures, tool failures and Workflow writeback receipts SHALL remain separate facts and presentation axes. Provider and tool failures SHALL use the shared localized explanation and canonical `failureId`. Writeback failure SHALL remain a Workflow apply receipt outcome with its own localized explanation and receipt evidence. No layer SHALL overwrite another layer's status or failure identity.
+
+#### Scenario: Writeback fails after provider success
+
+- **WHEN** a Skill Run seals a valid provider result and the Workflow writeback receipt later fails
+- **THEN** the provider outcome remains successful while writeback is shown as failed with its localized explanation
+- **AND** no provider failure or replacement `failureId` is invented
+
+#### Scenario: Provider fails before writeback
+
+- **WHEN** a Skill Run fails during model or tool execution and no writeback is attempted
+- **THEN** the failure explains the provider or tool cause and suggestion
+- **AND** the run is not presented as a failed writeback
+
+### Requirement: Recovered tool failures and legacy Skill Runs
+
+A recovered tool error SHALL remain visible in history without failing a later valid provider result. Skill Run failure updates SHALL preserve unrelated Workspace region DOM identity. Historical runs without structured evidence SHALL use compatibility presentation without migration or invented evidence.
+
+#### Scenario: Tool error is recovered
+
+- **WHEN** a tool call fails but a later valid result is sealed and accepted
+- **THEN** the earlier tool observation remains inspectable
+- **AND** it does not replace the successful provider outcome with a terminal failure
+
+#### Scenario: Legacy Skill Run failure
+
+- **WHEN** a historical Skill Run has a legacy failure code without structured evidence
+- **THEN** it renders the shared compatibility explanation without migration or invented evidence
