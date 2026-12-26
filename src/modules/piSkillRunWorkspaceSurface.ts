@@ -5,6 +5,7 @@ import {
   projectAssistantWorkspaceModelOptionGroup,
   type AssistantWorkspaceDetailsAction,
   type AssistantWorkspaceDetailsFieldId,
+  type AssistantWorkspaceOwnerDetails,
   type AssistantWorkspaceOwner,
   type AssistantWorkspaceOwnerNavigation,
   type AssistantWorkspacePublicationKind,
@@ -24,7 +25,8 @@ import {
   summarizePiUsageForDisplay,
   formatPiUsageDetails,
 } from "../shared/piUsageContract";
-import { piFailureSummary } from "./piFailurePresentation";
+import type { PiFailureEvidence } from "../shared/piFailureContract";
+import { presentPiFailure } from "./piFailurePresentation";
 import { getStringOrFallback } from "../utils/locale";
 
 function usageLabel(
@@ -77,34 +79,71 @@ function displayText(value: unknown): string | null {
   return text || null;
 }
 
+function safePiReceiptCode(value: unknown): string | null {
+  const code = displayText(value);
+  return code && /^[a-z][a-z0-9_]{1,95}$/.test(code) ? code : null;
+}
+
 function projectPiSkillRunDisplay(source: {
   status: string;
   applyState?: string;
-  applyError?: string;
   applyReceipt?: { status: string; code?: string };
   failure?: string;
+  failureEvidence?: PiFailureEvidence;
+  failureId?: string;
   httpFailure?: string;
   outcome?: { status: string; error?: string };
 }) {
   const { status: providerStatus, applyReceipt: receipt, outcome } = source;
-  const providerError = [
+  const providerFailed = [
     "failed",
     "recovery_required",
     "state_unknown",
-  ].includes(providerStatus)
-    ? displayText(source.failure) ||
-      displayText(outcome?.error) ||
-      displayText(source.httpFailure)
-    : null;
+  ].includes(providerStatus);
+  const failureCode =
+    displayText(source.failure) || displayText(outcome?.error);
+  const failure =
+    providerFailed &&
+    (failureCode || source.httpFailure || source.failureEvidence)
+      ? presentPiFailure(
+          failureCode || "",
+          source.failureEvidence,
+          source.httpFailure,
+        )
+      : undefined;
   const applyState =
     providerStatus === "succeeded"
       ? (source.applyState ?? receipt?.status ?? "pending")
       : null;
+  const failureId = displayText(source.failureId)?.slice(0, 256) ?? null;
   const writebackFailed = applyState === "failed";
   const writebackPending = applyState === "pending" || applyState === "claimed";
+  const writebackFailure = writebackFailed
+    ? presentPiFailure("writeback_failed")
+    : undefined;
+  const receiptCode = writebackFailed ? safePiReceiptCode(receipt?.code) : null;
+  const writebackTechnicalDetails = writebackFailure
+    ? [
+        ...writebackFailure.technicalDetails,
+        ...(receiptCode
+          ? [
+              getStringOrFallback(
+                "assistant-panel-field-stop-reason" as never,
+                "Stop reason",
+              ) +
+                " · " +
+                receiptCode,
+            ]
+          : []),
+      ]
+    : [];
   return {
     providerStatus,
-    providerError,
+    failure,
+    writebackFailure,
+    writebackTechnicalDetails,
+    receiptCode,
+    failureId,
     status: writebackPending
       ? "applying"
       : writebackFailed
@@ -113,19 +152,7 @@ function projectPiSkillRunDisplay(source: {
     applyState: writebackPending ? "running" : applyState,
     writebackFailed,
     writebackPending,
-    error: writebackFailed
-      ? [
-          getStringOrFallback(
-            "assistant-panel-status-apply-failed" as never,
-            "Apply failed",
-          ),
-          source.applyError || receipt?.code,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : source.failure && providerError
-        ? piFailureSummary(source.failure, source.httpFailure)
-        : providerError,
+    error: failure?.summary ?? writebackFailure?.summary ?? null,
   };
 }
 
@@ -321,7 +348,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
                         ? "waiting_user"
                         : busy
                           ? "running"
-                          : display.providerError
+                          : display.failure
                             ? "error"
                             : "hidden",
                 message:
@@ -474,92 +501,109 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
               value: String(value ?? "").trim(),
               format: "text" as const,
             });
-            return {
+            const sections: AssistantWorkspaceOwnerDetails["sections"] = [
+              {
+                sectionId: "run" as const,
+                collapsed: false,
+                items: [
+                  item("title", model.taskName || owner.requestId),
+                  item("updated", model.updatedAt),
+                  item("status", model.status),
+                  item("mode", model.mode),
+                  item("skill", model.skillId),
+                  item("runtime", runtimeLabel),
+                  item("model", model.model?.modelId),
+                  item(
+                    "run-error",
+                    display.failure?.summary ??
+                      display.writebackFailure?.summary ??
+                      (model.submissionContext ? display.error : undefined),
+                  ),
+                  item(
+                    "last-error",
+                    model.submissionContext?.readonlyConflicts
+                      ? getStringOrFallback(
+                          "assistant-panel-subagent-readonly-conflict" as never,
+                          "Read-only subtasks requested write access",
+                        ) +
+                          " × " +
+                          model.submissionContext.readonlyConflicts
+                      : model.submissionContext?.lastFailedTool,
+                  ),
+                  item("agent", model.submissionContext?.explanation),
+                ].filter((entry) => entry.value),
+              },
+              {
+                sectionId: "usage" as const,
+                collapsed: false,
+                items: [
+                  item("input-tokens", usageDetails.inputTokens),
+                  item("output-tokens", usageDetails.outputTokens),
+                  item("cost", usageDetails.cost),
+                  ...(mainUsage === null
+                    ? []
+                    : [item("usage-main", mainUsage)]),
+                  ...(compactionUsage === null
+                    ? []
+                    : [item("usage-compaction", compactionUsage)]),
+                ],
+              },
+              {
+                sectionId: "validation" as const,
+                collapsed: true,
+                items: [
+                  item("apply-result", model.applyReceipt?.status),
+                  item("applied-at", model.applyReceipt?.applyKey),
+                  item(
+                    "stop-reason",
+                    safePiReceiptCode(model.applyReceipt?.code),
+                  ),
+                  item("terminal", model.terminalAck),
+                  item("validation-status", model.outcome?.status),
+                ].filter((entry) => entry.value),
+              },
+              ...(display.failure?.technicalDetails.length ||
+              display.writebackTechnicalDetails.length
+                ? [
+                    {
+                      sectionId: "diagnostics" as const,
+                      collapsed: true,
+                      items: [
+                        {
+                          fieldId: "diagnostics" as const,
+                          value: [
+                            ...(display.failure?.technicalDetails ?? []),
+                            ...display.writebackTechnicalDetails,
+                          ].join("\n"),
+                          format: "code" as const,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ].filter((section) => section.items.length > 0);
+            const actions: AssistantWorkspaceOwnerDetails["actions"] = [
+              "copy-id",
+              ...(display.error ? ["open-diagnostics" as const] : []),
+              "export-diagnostics",
+              ...restartConsentActions,
+              ...(model.status === "recovery_required"
+                ? ["check-owner-recovery" as const]
+                : []),
+              ...(model.canContinueRecovery
+                ? ["continue-owner-recovery" as const]
+                : []),
+            ];
+            const details = {
               status: "ready" as const,
               title: model.taskName || owner.requestId,
               subtitle: owner.requestId,
-              sections: [
-                {
-                  sectionId: "run" as const,
-                  collapsed: false,
-                  items: [
-                    item("title", model.taskName || owner.requestId),
-                    item("updated", model.updatedAt),
-                    item("status", model.status),
-                    item("mode", model.mode),
-                    item("skill", model.skillId),
-                    item("runtime", runtimeLabel),
-                    item("model", model.model?.modelId),
-                    item(
-                      "run-error",
-                      Array.from(
-                        new Set(
-                          [
-                            model.submissionContext
-                              ? display.error
-                              : display.providerError,
-                            model.httpFailure,
-                          ]
-                            .map(displayText)
-                            .filter((value): value is string => !!value),
-                        ),
-                      ).join(" · "),
-                    ),
-                    item(
-                      "last-error",
-                      model.submissionContext?.readonlyConflicts
-                        ? getStringOrFallback(
-                            "assistant-panel-subagent-readonly-conflict" as never,
-                            "Read-only subtasks requested write access",
-                          ) +
-                            " × " +
-                            model.submissionContext.readonlyConflicts
-                        : model.submissionContext?.lastFailedTool,
-                    ),
-                    item("agent", model.submissionContext?.explanation),
-                  ].filter((entry) => entry.value),
-                },
-                {
-                  sectionId: "usage" as const,
-                  collapsed: false,
-                  items: [
-                    item("input-tokens", usageDetails.inputTokens),
-                    item("output-tokens", usageDetails.outputTokens),
-                    item("cost", usageDetails.cost),
-                    ...(mainUsage === null
-                      ? []
-                      : [item("usage-main", mainUsage)]),
-                    ...(compactionUsage === null
-                      ? []
-                      : [item("usage-compaction", compactionUsage)]),
-                  ],
-                },
-                {
-                  sectionId: "validation" as const,
-                  collapsed: true,
-                  items: [
-                    item("apply-result", model.applyReceipt?.status),
-                    item("applied-at", model.applyReceipt?.applyKey),
-                    item("stop-reason", model.applyReceipt?.code),
-                    item("terminal", model.terminalAck),
-                    item("validation-status", model.outcome?.status),
-                  ].filter((entry) => entry.value),
-                },
-              ].filter((section) => section.items.length > 0),
-              actions: [
-                "copy-id",
-                ...(display.error ? ["open-diagnostics" as const] : []),
-                "export-diagnostics",
-                ...restartConsentActions,
-                ...(model.status === "recovery_required"
-                  ? ["check-owner-recovery" as const]
-                  : []),
-                ...(model.canContinueRecovery
-                  ? ["continue-owner-recovery" as const]
-                  : []),
-              ],
+              sections,
+              actions,
               error: null,
+              ...(display.failureId ? { failureId: display.failureId } : {}),
             };
+            return details;
           },
         },
       });

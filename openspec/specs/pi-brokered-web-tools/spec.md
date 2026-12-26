@@ -28,6 +28,12 @@ The system SHALL offer only curated Exa/Tavily/Brave MCP, direct Brave/SearXNG/P
 - **WHEN** an explicit test targets a complete saved disabled source
 - **THEN** only that source executes under existing permission/credential policy without enabling it or selecting a fallback source
 
+#### Scenario: Existing saved search order
+
+- **WHEN** an older saved list has room for another source and contains neither the DeepSeek source nor a conflicting identifier
+- **THEN** settings SHALL append DeepSeek Web Search disabled and preserve existing order and enablement
+- **AND** the user SHALL be able to select a saved DeepSeek model card without supplying another secret or a search model override
+
 ### Requirement: Search test evidence follows saved source identity
 
 Explicit tests SHALL identify source/request/configuration/credential identity and require actual complete source search evidence. Tests SHALL NOT retry, change enablement/order, certify other sources, resume tasks or lift model subscription pause. Enablement/order-only edits SHALL preserve applicable evidence; endpoint, authentication or native model changes SHALL invalidate it. Applicable billing SHALL be disclosed before dispatch.

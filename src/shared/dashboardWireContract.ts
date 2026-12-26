@@ -15,6 +15,7 @@
  */
 
 import type { SynthesisSidecarObservationEvent } from "../../packages/synthesis-contracts/src/sidecarObservability";
+import type { PiFailureEvidence } from "./piFailureContract";
 
 // ---------------------------------------------------------------------------
 // iframe -> host
@@ -73,6 +74,8 @@ export type PiOperationsRow = {
   stage?: string;
   reason?: string;
   suggestion?: string;
+  technicalDetails?: string[];
+  evidence?: PiFailureEvidence;
   exceptionType?: string;
   httpStatus?: number;
   turnId?: string;

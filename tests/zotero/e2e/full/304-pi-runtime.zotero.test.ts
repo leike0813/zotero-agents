@@ -274,6 +274,25 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         const results = JSON.parse((batch?.payload as {text?: string})?.text || "{}");
         assert.deepEqual(results.value?.tasks?.map((task: {status: string}) => task.status),
           ["completed","completed"], JSON.stringify(results.failure));
+        const rejected = await coordinator.send(
+          conversationId, "[system-e2e:unsupported-parameter]", async () => true,
+        );
+        assert.equal((await rejected.result).status, "failed");
+        const failed = await coordinator.readModel(conversationId);
+        assert.deepInclude(failed.failureEvidence, {
+          httpStatus: 400, cause: "unsupported_parameter", parameter: "reasoning_effort",
+        });
+        const stored = await inspectPiOwner({ kind: "conversation", ownerId: conversationId });
+        const observed = stored.entries.find((entry) =>
+          entry.kind === "failure_observed" &&
+          (entry.payload as { failureId?: string }).failureId === failed.failureId);
+        assert.isDefined(observed);
+        assert.notInclude(JSON.stringify(stored.entries), "private-provider-echo");
+        const recovered = await coordinator.send(
+          conversationId, "PI-01 after rejection", async () => true,
+        );
+        assert.equal((await recovered.result).status, "completed");
+        assert.isUndefined((await coordinator.readModel(conversationId)).failureEvidence);
         assert.isTrue(owner.entries.some(entry => entry.kind === "tool_call_receipt" &&
           (entry.payload as {name?:string}).name === "zotero_context_get_current_view" &&
           (entry.payload as {outcome?:string}).outcome === "completed"));

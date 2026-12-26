@@ -15,7 +15,10 @@ import { resolveNativeAbortControllerConstructor } from "../utils/wait";
 import { resolveRuntimeToolkit } from "../utils/runtimeBridge";
 import {
   createPiFailureCore,
+  PreparationError,
+  safePiFailureEvidence,
   type PiFailureEffectCertainty,
+  type PiFailureEvidence,
   type PiFailureOrigin,
 } from "../shared/piFailureContract";
 import {
@@ -35,7 +38,6 @@ import {
 } from "./piProviderExecution";
 import {
   PiRuntime,
-  PiModelStreamFailure,
   type PiRuntimeModelSource,
   type PiTurnResult,
   type PiRuntimeMessage,
@@ -70,7 +72,12 @@ import {
   type PiSkillRoots,
   type PiSkillSession,
 } from "./piSkillActivation";
-import { piOwnerPaths, type PiTranscriptEntry } from "./piTranscriptStore";
+import {
+  piOwnerPaths,
+  readPiTranscriptPage,
+  readPiVisibleTranscriptPage,
+  type PiTranscriptEntry,
+} from "./piTranscriptStore";
 import {
   ensureRuntimeDirectoryStrict,
   resolveRuntimePathIdentity,
@@ -227,6 +234,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       thoughtId: string;
       unread: boolean;
       failure?: string;
+      failureId?: string;
+      failureEvidence?: PiFailureEvidence;
       httpFailure?: string;
       composerError?: string;
       sendAdmissionRevision: number;
@@ -295,6 +304,77 @@ export function createPiConversationCoordinator(options: Options = {}) {
       states.set(conversationId, current);
     }
     return current;
+  }
+  const failureHistoryChecked = new WeakSet<object>();
+  const failureHistoryInFlight = new WeakMap<object, Promise<void>>();
+  async function hydrateFailureHistory(
+    conversationId: string,
+    current: ReturnType<typeof state>,
+  ) {
+    if (failureHistoryChecked.has(current)) return;
+    if (current.status !== "failed" || current.failure || current.failureId)
+      return;
+    const inFlight = failureHistoryInFlight.get(current);
+    if (inFlight) return inFlight;
+    const task = (async () => {
+      const ownerRef = ref(conversationId);
+      // Tail-first bounded page: no full transcript scan on owner first paint.
+      const visible = await readPiVisibleTranscriptPage(
+        ownerRef,
+        {},
+        options.root,
+      );
+      let terminal: PiTranscriptEntry | undefined;
+      for (const entry of visible.entries)
+        if (entry.kind === "turn_terminal") terminal = entry;
+      if (!terminal) return;
+      const payload = terminal.payload as {
+        status?: unknown;
+        failure?: unknown;
+        failureId?: unknown;
+        failureEvidence?: unknown;
+        httpFailure?: unknown;
+      };
+      if (payload.status !== "failed") return;
+      const failureId =
+        typeof payload.failureId === "string" ? payload.failureId : undefined;
+      let evidence = safePiFailureEvidence(payload.failureEvidence);
+      if (!evidence && failureId) {
+        const page = await readPiTranscriptPage(
+          ownerRef,
+          { cursor: Math.max(0, visible.total - 100), limit: 100 },
+          options.root,
+        );
+        for (let index = page.entries.length - 1; index >= 0; index--) {
+          const entry = page.entries[index];
+          if (entry.kind !== "failure_observed") continue;
+          const core = entry.payload as {
+            failureId?: unknown;
+            evidence?: unknown;
+          };
+          if (core.failureId !== failureId) continue;
+          evidence ||= safePiFailureEvidence(core.evidence);
+          break;
+        }
+      }
+      if (current.status !== "failed" || current.failure || current.failureId)
+        return;
+      if (typeof payload.failure === "string")
+        current.failure = payload.failure;
+      if (failureId) current.failureId = failureId;
+      if (evidence) current.failureEvidence = evidence;
+      if (typeof payload.httpFailure === "string")
+        current.httpFailure = payload.httpFailure;
+    })();
+    failureHistoryInFlight.set(current, task);
+    try {
+      await task;
+      failureHistoryChecked.add(current);
+    } catch {
+      // Leave it unchecked so a later read can retry after an I/O failure.
+    } finally {
+      failureHistoryInFlight.delete(current);
+    }
   }
   function metadata(conversationId: string) {
     const value = getPiConversationMetadata(conversationId);
@@ -471,6 +551,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       if (current.status !== "waiting_permission") {
         current.status = "recovery_required";
         current.failure = "pi_execution_checkpoint_unavailable";
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         emit(conversationId, ["control", "details"]);
       }
       return;
@@ -590,6 +672,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
   async function readModel(conversationId: string) {
     const owner = metadata(conversationId);
     const current = state(conversationId);
+    await hydrateFailureHistory(conversationId, current);
     const projection = getPiConversationProjection(conversationId);
     let model: PiModelSelectionSnapshot | undefined;
     try {
@@ -608,6 +691,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
     return {
       ...owner,
       ...publicState,
+      failureId: current.failureId,
+      failureEvidence: current.failureEvidence,
       counts: projection?.counts,
       model,
       usage: {
@@ -1007,13 +1092,18 @@ export function createPiConversationCoordinator(options: Options = {}) {
         // The gateway owns the tool failure, so it commits the canonical core
         // here and returns its identity. Audit and the turn projection reuse
         // that id instead of re-describing the cause.
-        recordFailure: async (failure) =>
-          (
+        recordFailure: async (failure, call) => {
+          const toolName = tools.find(
+            (tool) => tool.capabilityId === call.capabilityId,
+          )?.name;
+          return (
             await failureFact(conversationId, failure.code, turnId, {
               origin: "pi_tool_gateway",
+              evidence: { stage: "tool", ...(toolName ? { toolName } : {}) },
               effectCertainty: failureEffectCertainty(failure.effectCertainty),
             })
-          ).failureId,
+          ).failureId;
+        },
       },
       audit: {
         owner: ref(conversationId),
@@ -1306,9 +1396,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       }
       if (prepared.failure.code !== "record_failed" || attempt === 2) {
         state(conversationId).failure = prepared.failure.code;
-        if (prepared.failure.code === "model_capability_incompatible")
-          throw new PiModelStreamFailure(prepared.failure.code);
-        throw new Error(prepared.failure.code);
+        throw new PreparationError(prepared.failure.code);
       }
     }
     throw new Error("record_failed");
@@ -1322,6 +1410,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
     const current = state(conversationId);
     current.status = "busy";
     current.turnId = turnId;
+    current.failureId = undefined;
+    current.failureEvidence = undefined;
     current.httpFailure = undefined;
     const session = options.execution
       ? new PiRuntime().openSession({
@@ -1338,9 +1428,6 @@ export function createPiConversationCoordinator(options: Options = {}) {
             ...createPiProviderSource(model, {
               ...providerAdmission(conversationId),
               audit: { owner: ref(conversationId), root: options.root },
-              onHttpFailure: (detail) => {
-                if (current.turnId === turnId) current.httpFailure = detail;
-              },
             }),
           });
     // Declared before the turn exists: the Runtime may emit events while the
@@ -1532,6 +1619,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
           }
         } catch {
           current.failure = "persistence_failed";
+          current.failureId = undefined;
+          current.failureEvidence = undefined;
           current.status = "recovery_required";
           current.abort?.();
           throw new Error("persistence_failed");
@@ -1559,15 +1648,19 @@ export function createPiConversationCoordinator(options: Options = {}) {
       // that references it. Both share one identity: propagation, the owner
       // projection and audit all point at this failureId.
       let failureId: string | undefined;
+      let failureEvidence: PiFailureEvidence | undefined;
       let failureCommitted = true;
       let terminalCommitted = false;
       if (result.status === "failed") {
         try {
-          failureId = (
-            await failureFact(conversationId, result.failure.code, turnId, {
-              evidence: result.failure.evidence,
-            })
-          ).failureId;
+          const core = await failureFact(
+            conversationId,
+            result.failure.code,
+            turnId,
+            { evidence: result.failure.evidence },
+          );
+          failureId = core.failureId;
+          failureEvidence = core.evidence;
           result = { ...result, failure: { ...result.failure, failureId } };
           // The turn observed this failure, so the coordinator records the
           // evidence. The Gateway records its own separately, and a
@@ -1586,11 +1679,14 @@ export function createPiConversationCoordinator(options: Options = {}) {
           // owner requires recovery and records the evidence gap instead of
           // publishing a terminal for a fact that was never written.
           failureId = undefined;
+          failureEvidence = undefined;
           failureCommitted = false;
         }
       }
       if (!failureCommitted) {
         current.failure = "persistence_failed";
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         current.status = "recovery_required";
         result = persistenceFailure();
         recordPiRuntimeAudit({
@@ -1615,10 +1711,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
               ...(result.status === "failed"
                 ? {
                     failure: result.failure.code,
-                    ...(current.httpFailure
-                      ? { httpFailure: current.httpFailure }
-                      : {}),
                     ...(failureId ? { failureId } : {}),
+                    ...(failureEvidence ? { failureEvidence } : {}),
                   }
                 : {}),
             },
@@ -1627,6 +1721,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
           terminalCommitted = true;
         } catch {
           current.failure = "persistence_failed";
+          current.failureId = undefined;
+          current.failureEvidence = undefined;
           current.status = "recovery_required";
           result = persistenceFailure();
         }
@@ -1637,6 +1733,17 @@ export function createPiConversationCoordinator(options: Options = {}) {
             : result.status === "failed"
               ? "failed"
               : "idle";
+      if (
+        result.status === "failed" &&
+        failureId &&
+        result.failure.failureId === failureId
+      ) {
+        current.failureId = failureId;
+        current.failureEvidence = failureEvidence;
+      } else {
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
+      }
       if (result.status === "failed") {
         current.failure ||= result.failure.code;
         appendRuntimeLog({
@@ -1782,6 +1889,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
     current.status = "busy";
     current.abort = () => controller.abort();
     current.failure = undefined;
+    current.failureId = undefined;
+    current.failureEvidence = undefined;
+    current.httpFailure = undefined;
     current.composerError = undefined;
     emit(conversationId, ["control"]);
     try {
@@ -1958,6 +2068,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       } else {
         current.status = "failed";
         current.failure = "admission_failed";
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         setComposerError(conversationId, "pi_conversation_action_failed");
       }
       emit(conversationId, ["control"]);
@@ -1982,6 +2094,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
     const controller = new Controller();
     current.abort = () => controller.abort();
     current.failure = undefined;
+    current.failureId = undefined;
+    current.failureEvidence = undefined;
+    current.httpFailure = undefined;
     current.status = "busy";
     emit(conversationId, ["control"]);
     const turnId = id("compaction");
@@ -2019,6 +2134,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       await releaseLease(conversationId, false);
       if (controller.signal.aborted) {
         current.failure = undefined;
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         current.status = "idle";
         return;
       }
@@ -2231,6 +2348,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
     } catch {
       current.status = "recovery_required";
       current.failure = "persistence_failed";
+      current.failureId = undefined;
+      current.failureEvidence = undefined;
       await releaseLease(conversationId, false);
     } finally {
       if (!runtimeOwnsAbort) current.abort = undefined;
@@ -2644,11 +2763,15 @@ export function createPiConversationCoordinator(options: Options = {}) {
     if (assessment.hasHolds) {
       current.status = "recovery_required";
       current.failure = "owner_recovery_hold";
+      current.failureId = undefined;
+      current.failureEvidence = undefined;
     } else if (current.status === "recovery_required") {
       // Cleared holds restore the owner to its canonical resting state; the
       // next real prompt is a new foreground turn, not an automatic resume.
       current.status = "idle";
       current.failure = undefined;
+      current.failureId = undefined;
+      current.failureEvidence = undefined;
     }
     emit(conversationId, ["control", "navigation", "details"]);
     return {

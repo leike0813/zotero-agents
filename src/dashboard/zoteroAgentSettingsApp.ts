@@ -2165,7 +2165,7 @@ export function createZoteroAgentSettingsController(
           items: [
             {
               id: "connections" as const,
-              label: text(labels(), "navWorkbench", "Model workbench"),
+              label: text(labels(), "navWorkbench", "Models and providers"),
               badge: connections().length
                 ? String(connections().length)
                 : undefined,
@@ -2375,7 +2375,7 @@ export function createZoteroAgentSettingsController(
     const selected = connectionById(selectedConnection());
     return {
       labels: labels(),
-      title: text(labels(), "workbenchTitle", "Model workbench"),
+      title: text(labels(), "workbenchTitle", "Models and providers"),
       description: text(
         labels(),
         "workbenchHelp",
@@ -3523,7 +3523,7 @@ export function createZoteroAgentSettingsController(
               : text(
                   labels(),
                   "webNoCompatibleConnection",
-                  "No compatible connection yet. Add this provider's connection in the model workbench first.",
+                  "No compatible connection yet. Add this provider's connection under Models and providers first.",
                 ),
           }
         : null,
@@ -3868,7 +3868,11 @@ export function createZoteroAgentSettingsController(
         emptyHint: null,
         paging: { canPrevious: false, canNext: false, page: 1, pageCount: 1 },
         custom: null,
-        closeLabel: text(labels(), "backToWorkbench", "Back to workbench"),
+        closeLabel: text(
+          labels(),
+          "backToWorkbench",
+          "Back to models and providers",
+        ),
         pending: false,
         failure: null,
       };
@@ -3912,7 +3916,11 @@ export function createZoteroAgentSettingsController(
         : text(labels(), "catalogEmpty", "No model matches."),
       paging: catalogPaging(),
       custom: customDraft ? buildCustomModelForm(customDraft) : null,
-      closeLabel: text(labels(), "backToWorkbench", "Back to workbench"),
+      closeLabel: text(
+        labels(),
+        "backToWorkbench",
+        "Back to models and providers",
+      ),
       pending: isPending(picker.connectionId, "pi-upsert-model"),
       failure: state.failures[picker.connectionId] || null,
     };

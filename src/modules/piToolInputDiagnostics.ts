@@ -1,5 +1,42 @@
 import Ajv2020, { type ErrorObject } from "ajv/dist/2020";
 import type { JsonValue } from "../workflows/types";
+import {
+  isPiFailureCode,
+  isPiOperationFailureCode,
+} from "../shared/piFailureContract";
+
+const SAFE_FAILURE_CODE = /^[a-z][a-z0-9_]{1,127}$/;
+
+/** Bounds an executor-returned failure code to a safe identifier. */
+export function piSafeFailureCode(
+  value: unknown,
+  fallback = "execution_failed",
+): string {
+  return typeof value === "string" && SAFE_FAILURE_CODE.test(value)
+    ? value
+    : fallback;
+}
+
+/** Recovers only a bounded project failure code from a thrown error. */
+export function piThrownFailureCode(
+  error: unknown,
+  fallback = "execution_failed",
+): string {
+  const candidates: unknown[] = [];
+  if (error && typeof error === "object") {
+    candidates.push((error as { code?: unknown }).code);
+    if (error instanceof Error) candidates.push(error.message);
+  } else if (typeof error === "string") candidates.push(error);
+  for (const candidate of candidates) {
+    if (
+      typeof candidate === "string" &&
+      SAFE_FAILURE_CODE.test(candidate) &&
+      (isPiFailureCode(candidate) || isPiOperationFailureCode(candidate))
+    )
+      return candidate;
+  }
+  return fallback;
+}
 
 export function piSubagentWriteTarget(scope?: {
   temporary?: boolean;

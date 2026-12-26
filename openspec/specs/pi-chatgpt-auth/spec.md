@@ -34,6 +34,12 @@ User-initiated authorization SHALL own one bounded active attempt with fresh sta
 - **WHEN** a callback has wrong or duplicated state or an OAuth error
 - **THEN** no code is exchanged and no secret or callback URL enters UI/diagnostics
 
+#### Scenario: Browser reports the callback outcome
+
+- **WHEN** the loopback listener accepts or rejects an authorization callback
+- **THEN** it SHALL return a self-contained, centered UTF-8 status page with the packaged project icon when available, light and dark themes, and motion only when reduced motion is not requested
+- **AND** the page SHALL distinguish receipt from rejection and direct the user back to Zotero to confirm sign-in without exposing callback parameters, loading external resources or claiming token exchange succeeded
+
 ### Requirement: ID validation and granted plan permission are distinct
 
 The system SHALL verify RS256 ID tokens against fixed OpenAI JWKS, including issuer, issued-client audience, expiry, nonce and subject. Key refresh SHALL be bounded. Only token-response granted scopes SHALL enable plan usage; a verified login missing direct-plan permission SHALL remain signed in with inference disabled.

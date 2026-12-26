@@ -229,14 +229,153 @@ describe("Pi failure contract", function () {
     });
   }
 
-  it("distinguishes a known missing submission from an unidentified failure", async function () {
-    const { piFailureLabels } =
-      await import("../../src/modules/piFailurePresentation");
-    assert.equal(
-      piFailureLabels("skill_result_not_submitted")[0],
-      "NotSubmitted",
+  it("retains verified provider facts without copying arbitrary details", function () {
+    const evidence = {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+      providerErrorType: "invalid_request_error",
+      providerErrorCode: "unsupported_parameter",
+      requestId: "req_0123456789abcdef",
+    };
+    const failure = (fields: unknown) =>
+      createPiFailureCore({
+        origin: "pi_provider_execution",
+        code: "provider_http_error",
+        failureId: "f1",
+        evidence: JSON.parse(JSON.stringify(fields)),
+      }).evidence;
+    assert.deepEqual(failure({ ...evidence, message: "private" }), evidence);
+    const unsafe = Object.fromEntries(
+      [
+        "parameter",
+        "cause",
+        "providerErrorType",
+        "providerErrorCode",
+        "requestId",
+        "toolName",
+        "invocationId",
+      ].map((key) => [key, "sk-private-value"]),
     );
-    assert.notEqual(piFailureLabels("skill_reported_failure")[0], "Unknown");
+    assert.deepEqual(failure({ ...unsafe, stage: "http" }), { stage: "http" });
+  });
+
+  it("explains the selected attempt and keeps technical data out of the summary", async function () {
+    const { presentPiFailure } =
+      await import("../../src/modules/piFailurePresentation");
+    const result = presentPiFailure(
+      "provider_http_error",
+      {
+        stage: "http",
+        httpStatus: 400,
+        cause: "unsupported_parameter",
+        parameter: "reasoning_effort",
+      },
+      "HTTP 401 · private",
+    );
+    assert.include(result.summary, "reasoning_effort");
+    assert.notInclude(result.summary, "provider_http_error");
+    assert.include(result.technicalDetails.join(" "), "400");
+    assert.notMatch(JSON.stringify(result), /private|401/);
+    const quota = presentPiFailure("provider_rate_limited", {
+      stage: "http",
+      httpStatus: 429,
+      cause: "insufficient_quota",
+    });
+    assert.match(quota.reason, /quota|balance/i);
+    assert.notEqual(
+      quota.suggestion,
+      presentPiFailure("provider_rate_limited").suggestion,
+    );
+    assert.match(
+      presentPiFailure("provider_auth_failed", {
+        stage: "http",
+        httpStatus: 403,
+      }).reason,
+      /access|permission/i,
+    );
+    assert.match(
+      presentPiFailure("skill_result_not_submitted").reason,
+      /submit/i,
+    );
+    assert.match(presentPiFailure("skill_reported_failure").reason, /skill/i);
+    assert.match(
+      presentPiFailure("model_failed", { stage: "stream_init" }).reason,
+      /stream/i,
+    );
+    assert.match(
+      presentPiFailure("legacy_failure", undefined, "HTTP 503 · private")
+        .reason,
+      /503/,
+    );
+    assert.notInclude(
+      JSON.stringify(
+        presentPiFailure("sk-private", undefined, "HTTP 503 · private"),
+      ),
+      "private",
+    );
+  });
+
+  it("does not turn stale model diagnostics into a tool, cancellation or writeback cause", async function () {
+    const { presentPiFailure } =
+      await import("../../src/modules/piFailurePresentation");
+    for (const code of [
+      "canceled",
+      "writeback_failed",
+      "tool_effect_unknown",
+      "persistence_failed",
+    ]) {
+      const report = presentPiFailure(code, undefined, "HTTP 429");
+      assert.notInclude(report.summary, "429", code);
+      assert.notInclude(report.technicalDetails.join(" "), "429", code);
+    }
+    assert.notMatch(
+      presentPiFailure("tool_effect_unknown", { stage: "tool" }).reason,
+      /did not complete successfully/i,
+    );
+  });
+
+  it("preserves a registered tool name and a rejected ChatGPT parameter", async function () {
+    const { presentPiFailure } =
+      await import("../../src/modules/piFailurePresentation");
+    const tool = presentPiFailure("policy_denied", {
+      stage: "tool",
+      toolName: "subagent",
+    });
+    assert.include(tool.summary, "subagent");
+    const model = presentPiFailure("unsupported_model", {
+      stage: "provider",
+      parameter: "temperature",
+      cause: "unsupported_parameter",
+    });
+    assert.include(model.summary, "temperature");
+    assert.match(model.reason, /parameter/i);
+  });
+
+  it("explains tool and recovery codes without attributing them to the model", async function () {
+    const { presentPiFailure } =
+      await import("../../src/modules/piFailurePresentation");
+    const denied = presentPiFailure("mcp_local_network_denied", {
+      stage: "tool",
+      toolName: "powershell",
+    });
+    assert.include(denied.reason, "powershell");
+    assert.match(denied.reason, /policy|permission/i);
+    assert.match(presentPiFailure("skill_run_canceled").reason, /cancel/i);
+    assert.match(
+      presentPiFailure("pi_execution_checkpoint_unavailable").reason,
+      /recovery/i,
+    );
+    assert.match(presentPiFailure("pi_path_missing").reason, /path/i);
+  });
+
+  it("marks a missing diagnostic record separately from the failure explanation", async function () {
+    const { presentPiFailure } =
+      await import("../../src/modules/piFailurePresentation");
+    const prior = presentPiFailure("model_failed");
+    assert.match(prior.technicalDetails.join(" "), /no additional/i);
+    assert.match(prior.reason, /model/i);
   });
 
   it("classifies each known code into one level, category and retryability", function () {

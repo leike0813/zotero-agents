@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
 import { memo } from "preact/compat";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import {
   equalBySignature,
   stableRegionSignature,
@@ -57,7 +57,7 @@ export const PiOperationsRegion = memo(
     const scroll = useRef<HTMLDivElement>(null);
     const lastScroll = useRef(0);
     useEffect(() => setSearch(q.search || ""), [q.search]);
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (scroll.current) scroll.current.scrollTop = d ? 0 : lastScroll.current;
     }, [d?.id]);
     const kind = (r: PiOperationsRow) =>
@@ -192,7 +192,7 @@ export const PiOperationsRegion = memo(
             {d.reason && (
               <div class="pi-ops-callout">
                 <strong>{d.reason}</strong>
-                <p>{d.suggestion}</p>
+                {d.suggestion && <p>{d.suggestion}</p>}
               </div>
             )}
             <div class="pi-ops-bar">
@@ -226,6 +226,16 @@ export const PiOperationsRegion = memo(
                   </>
                 ))}
             </dl>
+            {d.technicalDetails?.length ? (
+              <details class="pi-ops-technical">
+                <summary>{t("Details")}</summary>
+                <ul>
+                  {d.technicalDetails.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
             <h3>{t("Timeline")}</h3>
             <table>
               <tbody>
@@ -368,8 +378,10 @@ export const PiOperationsRegion = memo(
                           )}
                         </td>
                         <td>
-                          {r.activity || r.operation || "—"}
-                          {r.code && <div class="pi-ops-muted">{r.code}</div>}
+                          {r.reason || r.activity || r.operation || "—"}
+                          {r.suggestion && (
+                            <div class="pi-ops-muted">{r.suggestion}</div>
+                          )}
                         </td>
                         <td>{formatTime(r.updatedAt)}</td>
                         <td>

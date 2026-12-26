@@ -2910,7 +2910,7 @@ describe("Assistant Workspace chrome components", function () {
       });
     });
 
-    it("honors collapsed: true sections and copies path/json fields via delegated handler", async function () {
+    it("honors collapsed: true sections and copies path/json/code fields via delegated handler", async function () {
       const copied: string[] = [];
       const origClipboard = Object.getOwnPropertyDescriptor(
         environment.window.navigator,
@@ -2958,6 +2958,19 @@ describe("Assistant Workspace chrome components", function () {
                   },
                 ],
               },
+              {
+                id: "diagnostics",
+                title: "Diagnostics",
+                collapsed: false,
+                entries: [
+                  {
+                    id: "diagnostics",
+                    label: "Recent diagnostics",
+                    value: "Error code · provider_http_error\nHTTP 400",
+                    kind: "code",
+                  },
+                ],
+              },
             ],
           }),
         );
@@ -2969,7 +2982,7 @@ describe("Assistant Workspace chrome components", function () {
         const copyButtons = mount.querySelectorAll<HTMLButtonElement>(
           '[data-assistant-details-copy="true"]',
         );
-        assert.lengthOf(copyButtons, 2);
+        assert.lengthOf(copyButtons, 3);
         copyButtons[0].click();
         await new Promise((resolve) => setTimeout(resolve, 10));
         assert.deepEqual(copied, ["/tmp/zotero-run-42"]);
@@ -2977,6 +2990,12 @@ describe("Assistant Workspace chrome components", function () {
           copyButtons[0].getAttribute("data-assistant-copy-state"),
           "copied",
         );
+        copyButtons[2].click();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.deepEqual(copied, [
+          "/tmp/zotero-run-42",
+          "Error code · provider_http_error\nHTTP 400",
+        ]);
       } finally {
         if (origClipboard) {
           Object.defineProperty(
@@ -5821,6 +5840,151 @@ describe("Pi Conversation managed chrome identity", function () {
         kind: "transcript",
         payload: readyTranscript(4, "Answer more"),
         form: "snapshot",
+      });
+      assertRegionSubtreesPreserved(regions, baseline);
+    });
+  });
+
+  it("projects failure diagnostics and failureId into the details drawer action", async function () {
+    const { projectAssistantWorkspacePanel } =
+      await import("../../src/sidebar/assistantPanelModel.js");
+    const summary =
+      "The model does not support this parameter\nCheck the request parameters and model compatibility";
+    const technical = "Error code · provider_http_error\nHTTP 400";
+    const project = (failureId?: string) =>
+      projectAssistantWorkspacePanel(
+        {
+          source: "pi-conversations",
+          navigation: navigationPayload(),
+          selection: {
+            owner: piOwner,
+            control: ownerControlPayload(),
+            composer: composerPayload(),
+            presentation: {
+              ...presentationPayload(),
+              notice: { tone: "danger", text: summary },
+            },
+            details: {
+              ...detailsPayload(),
+              actions: [...detailsPayload().actions, "open-diagnostics"],
+              ...(failureId ? { failureId } : {}),
+              sections: [
+                ...detailsPayload().sections,
+                {
+                  sectionId: "diagnostics",
+                  collapsed: true,
+                  items: [
+                    {
+                      fieldId: "diagnostics",
+                      value: technical,
+                      format: "code",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {},
+        { composerPlaceholder: "Ask Zotero Agent" },
+      );
+    const panel = project("failure-conv-1");
+    assert.deepEqual(panel.context.notice, { tone: "danger", text: summary });
+    const diagnostics = panel.drawers.details.find(
+      (section: any) => section.id === "diagnostics",
+    );
+    assert.isOk(diagnostics);
+    assert.isTrue(diagnostics.collapsible);
+    assert.deepEqual(
+      diagnostics.entries.map((entry: any) => [
+        entry.id,
+        entry.kind,
+        entry.value,
+      ]),
+      [["diagnostics", "code", technical]],
+    );
+    assert.deepEqual(
+      panel.actions.details.find(
+        (item: any) => item.action === "open-diagnostics",
+      )?.payload,
+      { failureId: "failure-conv-1" },
+    );
+    assert.deepEqual(
+      project().actions.details.find(
+        (item: any) => item.action === "open-diagnostics",
+      )?.payload,
+      {},
+    );
+  });
+
+  it("renders failure diagnostics and preserves managed regions across transcript streams", function () {
+    withPiChild((child, publish) => {
+      const summary =
+        "The model does not support this parameter\nCheck the request parameters and model compatibility";
+      const technical = "Error code · provider_http_error\nHTTP 400";
+      publish({
+        owner: piOwner,
+        kind: "owner-presentation",
+        payload: {
+          ...presentationPayload(),
+          notice: { tone: "danger", text: summary },
+        },
+      });
+      publish({
+        owner: piOwner,
+        kind: "owner-details",
+        payload: {
+          ...detailsPayload(),
+          failureId: "failure-conv-1",
+          sections: [
+            ...detailsPayload().sections,
+            {
+              sectionId: "diagnostics",
+              collapsed: true,
+              items: [
+                { fieldId: "diagnostics", value: technical, format: "code" },
+              ],
+            },
+          ],
+        },
+      });
+      publish({ owner: piOwner, kind: "plan", payload: { items: [] } });
+      publish({
+        owner: piOwner,
+        kind: "permission",
+        payload: { request: null },
+      });
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: readyTranscript(1, "Answer"),
+        form: "snapshot",
+      });
+
+      const banner = child.document.querySelector('[data-role="banner"]')!;
+      assert.include(banner.textContent || "", summary);
+      const details = child.document.querySelector(
+        '[data-role="details-drawer"]',
+      )!;
+      assert.include(details.textContent || "", "provider_http_error");
+      const diagnosticsSection = details.querySelector<HTMLDetailsElement>(
+        'details[data-assistant-details-kind="diagnostics"]',
+      );
+      assert.isOk(diagnosticsSection);
+      assert.isFalse(diagnosticsSection!.open);
+      diagnosticsSection!.open = true;
+      assert.isTrue(diagnosticsSection!.open);
+      assert.isOk(
+        details.querySelector('[data-assistant-details-copy="true"]'),
+        "technical failure details reuse the existing copy entry",
+      );
+      const regions = regionElements(child.document);
+      const baseline = captureRegionSubtrees(regions);
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: streamingDelta(1, 2, " more"),
+        form: "delta",
       });
       assertRegionSubtreesPreserved(regions, baseline);
     });

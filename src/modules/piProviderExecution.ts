@@ -41,6 +41,11 @@ import {
   type PiChatGPTCompletedResponse,
 } from "./piChatGPTProvider";
 import {
+  chatGPTAuthFailureEvidence,
+  classifyPiNetworkFailure,
+  inspectPiHttpFailure,
+} from "./piProviderFailure";
+import {
   PiModelStreamFailure,
   type PiModelFailureCode,
   type PiRuntimeModelInput,
@@ -434,75 +439,6 @@ type ProviderStreamHandle = {
   ) => import("../shared/piUsageContract").PiUsageMeasurement | undefined;
 };
 
-async function safeHttpFailure(response: Response): Promise<string> {
-  const status = `HTTP ${response.status}`;
-  if (Number(response.headers.get("content-length")) > 16384) return status;
-  try {
-    const reader = response.clone().body?.getReader();
-    if (!reader) return status;
-    const bytes = new Uint8Array(16384);
-    let offset = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (offset + value.length > bytes.length) {
-        void reader.cancel().catch(() => undefined);
-        return status;
-      }
-      bytes.set(value, offset);
-      offset += value.length;
-    }
-    const body = JSON.parse(
-      new TextDecoder().decode(bytes.subarray(0, offset)),
-    );
-    const error = body?.error;
-    const type =
-      typeof error?.type === "string" &&
-      /^(invalid_request|authentication|permission|not_found|rate_limit|api|overloaded|bad_request)_error$/.test(
-        error.type,
-      )
-        ? error.type
-        : "";
-    // Providers can echo prompts and credentials in free-form messages.
-    const invalid =
-      typeof error?.message === "string" &&
-      /^invalid params, \d{3} \((\d{1,8})\)$/.exec(error.message);
-    const code = invalid
-      ? `invalid params (${invalid[1]})`
-      : /^\d{1,8}$/.test(String(error?.code))
-        ? String(error.code)
-        : "";
-    const requestId = body?.request_id ?? response.headers.get("x-request-id");
-    const id =
-      typeof requestId === "string" &&
-      /^(?:req_)?[a-f0-9-]{16,64}$/i.test(requestId)
-        ? requestId
-        : "";
-    return [status, type, code, id].filter(Boolean).join(" · ");
-  } catch {
-    return status;
-  }
-}
-
-async function subscriptionQuotaFailure(response: Response): Promise<boolean> {
-  const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > 16_384) return false;
-  try {
-    const text = await response.clone().text();
-    if (new TextEncoder().encode(text).length > 16_384) return false;
-    const body = JSON.parse(text) as {
-      error?: { code?: unknown };
-      code?: unknown;
-    };
-    return (
-      body.error?.code === "subscription_sharing_usage_limit_exceeded" ||
-      body.code === "subscription_sharing_usage_limit_exceeded"
-    );
-  } catch {
-    return false;
-  }
-}
-
 function chatGPTAuthFailureCode(error: unknown): PiModelFailureCode {
   if (typeof error !== "object" || !error || !("code" in error))
     return "provider_chatgpt_auth_failed";
@@ -653,6 +589,8 @@ async function openPiProviderStream(
         identityRevision: chatGPTIdentityRevision,
       });
     } catch (error) {
+      const evidence = chatGPTAuthFailureEvidence(error);
+      if (evidence) callbacks.onFailureEvidence?.(evidence);
       throw new PiModelStreamFailure(chatGPTAuthFailureCode(error));
     }
   } else {
@@ -705,43 +643,44 @@ async function openPiProviderStream(
           );
         } catch (error) {
           failureCode = chatGPTAuthFailureCode(error);
+          const evidence = chatGPTAuthFailureEvidence(error);
+          if (evidence) callbacks.onFailureEvidence?.(evidence);
           throw new PiModelStreamFailure(failureCode);
         }
       }
       const response = await (admission.fetch || globalThis.fetch)(clean);
-      if (
-        selection.authVariant === "chatgpt" &&
-        response.status === 429 &&
-        (await subscriptionQuotaFailure(response))
-      ) {
-        failureCode = "provider_plan_quota_exceeded";
-        try {
-          await (
-            admission.chatGPTAuth?.pausePiChatGPTInference ||
-            pausePiChatGPTInference
-          )(selection.credentialRef!, chatGPTIdentityRevision!);
-        } catch {
-          // A pause persistence issue cannot expose response data or replace the provider failure.
-        }
-      }
-      if (!response.ok && selection.authVariant !== "chatgpt") {
-        callbacks.onFailureEvidence?.({
-          stage: "http",
-          httpStatus: response.status,
-        });
-        failureCode =
-          response.status === 401 || response.status === 403
-            ? "provider_auth_failed"
-            : response.status === 429
-              ? "provider_rate_limited"
-              : response.status >= 500
-                ? "provider_unavailable"
-                : "provider_http_error";
-        if (admission.onHttpFailure) {
+      if (!response.ok) {
+        const inspection = await inspectPiHttpFailure(response);
+        callbacks.onFailureEvidence?.(inspection.evidence);
+        if (
+          selection.authVariant === "chatgpt" &&
+          response.status === 429 &&
+          inspection.quotaExceeded
+        ) {
+          failureCode = "provider_plan_quota_exceeded";
           try {
-            admission.onHttpFailure(await safeHttpFailure(response));
+            await (
+              admission.chatGPTAuth?.pausePiChatGPTInference ||
+              pausePiChatGPTInference
+            )(selection.credentialRef!, chatGPTIdentityRevision!);
           } catch {
-            // A diagnostic observer must not change the transport outcome.
+            // A pause persistence issue cannot expose response data or replace the provider failure.
+          }
+        } else if (selection.authVariant !== "chatgpt") {
+          failureCode =
+            response.status === 401 || response.status === 403
+              ? "provider_auth_failed"
+              : response.status === 429
+                ? "provider_rate_limited"
+                : response.status >= 500
+                  ? "provider_unavailable"
+                  : "provider_http_error";
+          if (admission.onHttpFailure) {
+            try {
+              admission.onHttpFailure(inspection.detail);
+            } catch {
+              // A diagnostic observer must not change the transport outcome.
+            }
           }
         }
       }
@@ -750,10 +689,8 @@ async function openPiProviderStream(
     } catch (error) {
       if (error instanceof PiModelStreamFailure) throw error;
       failureCode = signal.aborted ? "aborted" : "provider_network_error";
-      callbacks.onFailureEvidence?.({
-        stage: "network",
-        exceptionType: error instanceof Error ? error.name : undefined,
-      });
+      const evidence = classifyPiNetworkFailure(error);
+      if (evidence) callbacks.onFailureEvidence?.(evidence);
       finish(undefined);
       throw new PiModelStreamFailure(failureCode);
     }
@@ -786,6 +723,7 @@ async function openPiProviderStream(
             ? { onRetry: callbacks.onProviderRetry }
             : {}),
         onTerminal: callbacks.onProviderTerminal,
+        onFailureEvidence: callbacks.onFailureEvidence,
         onCompletedResponse: admission.onChatGPTCompletedResponse,
         forceWebSearch: admission.forceChatGPTWebSearch,
         onProviderStreamEvent: admission.onChatGPTProviderStreamEvent,

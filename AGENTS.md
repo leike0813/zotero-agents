@@ -487,6 +487,16 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - 导出入口只有两处：所选 Pi owner 的 Details drawer（scoped）与独立 Zotero Agent 设置的诊断维护分区（global）。保存路径由宿主 picker 决定，取消选路径不执行导出也不发布结果；导出绑定动作到达时捕获的 owner，picker 打开期间切换选择不得改写目标。入口是普通详情按钮，不新增 managed region，transcript、loading 与 streaming 更新仍须保持其它 region 的 DOM identity。
 - 诊断保持被动：不得新增 health 面板、定时巡检、主动探针、存活端点或后台导出。Diagnostic Mode 与 `PI_RUNTIME_AUDIT_DEBUG_ENABLED` 只放宽记录时刻的 tier 准入，不调度任何动作。
 
+# Pi 故障诊断与用户可见性硬约束
+
+- `src/shared/piFailureContract.ts` 的 `PiFailureEvidence` 只保存白名单有界结构化事实，包括可选 `cause`（固定联合）、`parameter`、`providerErrorCode`、`providerErrorType`、`requestId`、`toolName` 及既有 `stage` / `exceptionType` / `httpStatus` / `capability` / `invocationId`；捕获、canonical 写入、投影和展示前均经 `safePiFailureEvidence`。未知或畸形值丢弃；provider 正文、头、异常消息、提示词、工具载荷、路径、凭据和自由文本不得进入证据或用户主文案。`evidence.cause` 是项目白名单标签，不是原生异常 cause 链。
+- `src/modules/piFailurePresentation.ts` 是用户可见解释的唯一事实源。`presentPiFailure(code, evidence?, legacyHttp?)` 返回全本地化的 `{ title, reason, suggestion, technicalDetails, summary }`；`summary` 包含用户原因与建议，不得包含失败码、provider 错误码/类型、请求 ID、调用 ID 或旧文本；技术标识只能在 `technicalDetails`、详情或诊断视图展示。`piFailureSummary(code, legacyHttp?, evidence?)` 保持既有两参调用兼容。
+- 每次物理模型尝试只归属自己的 `invocationId` 与证据；开始重试前清空前次证据，前次尝试以自身调用证据结算。重试成功不得产生最终 failure 或 `failureId`；只有最终观察到的失败提交唯一 `failure_observed` 核心与 `failureId`，同一失败重复结算复用该身份，新的不同失败获得新身份。
+- Conversation、Skill Run、transcript 终态、Dashboard Built-in Agent 行/详情/时间线及诊断复制必须共用同一解释契约，普通模式直接呈现本地化原因与建议，不得各自维护码表或注入原始 provider 文案。历史记录缺少证据或 `failureId` 时走兼容呈现，不迁移、不补造身份；未知 code 显示无法识别并建议查看详情，旧 `httpFailure` 仅可恢复有界 `HTTP 4xx/5xx` 前缀。
+- Provider 失败、工具失败和 Workflow 写回回执是独立事实与展示轴。工具失败经后续成功恢复时保留历史观察但不否定成功结果；写回失败只更新写回状态与本地化解释，不得改写 provider 终态或 `failureId`；provider 失败不得显示为写回失败或完成。
+- 故障和重试更新只更新所属 owner 状态、transcript 行、详情区域或 Dashboard 受影响行；不得进入无关 chrome/region 的 signature，不得清空或重建 transcript 窗口、抽屉、Dashboard 筛选、分页、滚动和其他 surface。技术详情只在既有详情或诊断入口展开。
+- 该能力必须在普通模式且不依赖 Diagnostic Mode 的前提下通过 Zotero 7、9、10 验收，覆盖安全证据、历史兼容、工具恢复、写回独立和 DOM identity；未实际运行的宿主或检查必须保留为未完成，不得用 Node-only 或单宿主结果替代。
+
 # Workflow Host Runtime Adaptation硬约束
 
 - `src/modules/runtimePersistence.ts` 是跨运行时文件系统 adapter 选择的唯一事实源；Workflow Host、输入物化、图片准备、附件导入等模块不得自行选择 `IOUtils`、`OS.File`、Node filesystem 或 Components stream。

@@ -8,7 +8,7 @@ C20 的验收依据是 [#26](https://github.com/leike0813/zotero-agents/issues/2
 
 三个实施 change 已归档；阶段验证见 `openspec/changes/archive/` 下各 change 的 `verification.md`，不得据此完成 C20。当前完整候选声明为 core/ai 1.11.0、独立目录和 SIWC，并纳入两个 owner 的原生 subagent 工具。旧阶段及旧版本工件保留原身份，不能重新标记为当前候选的通过证据。
 
-当前 1.11.0 与 subagent 开发实现仍属于未提交候选内容。SDK 升级需验证固定依赖解析、seed 独立性、既有目录/配置/缓存保留、Runtime 归一化与完整请求准备、取消和未知效果边界，以及 Zotero 浏览器 bundle 无 Node 运行时依赖。Subagent 需按下方 OpenSpec change 验收；源码存在或 Node 定向通过本身不构成候选证据。尚未取得的结果保持 missing。
+2026-12-25 的[开发验证记录](../../openspec/changes/archive/2026-12-25-upgrade-builtin-pi-sdk-to-1-11/tasks.md)绑定 Pi 1.11.0、开发包摘要和 Windows 定向宿主结果。[C20 关闭记录](../../openspec/changes/archive/2026-12-25-verify-builtin-pi-runtime-release/verification.md)保留未通过结论及缺证项。用户确认的 ChatGPT 订阅和实机模型请求只计入实际验证范围。正式发布前仍须按下文对同一干净候选采集完整证据。
 
 Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证据保留于 `.scaffold/pi-upgrade/windows-evidence/`。macOS 10 x64/arm64 保持 missing / nonblocking visibility。Windows 的 `ZOTERO_TEST_ENTRY` 须使用正斜杠路径，例如 `(Join-Path $env:TEMP 'pi-upgrade-20261003-windows').Replace('\','/')`；反斜杠会使 scaffold 的 glob 漏收入口，只有 host-facts 的通过不能计入 Pi 准入。本机矩阵缓存使用 `D:/Workspace/Artifact/Zotero-Skills/zotero-hosts-cache`，其中 Zotero 10 是矩阵固定的 10.0.1；手工实机树中的 10.0.2 不替代它。
 

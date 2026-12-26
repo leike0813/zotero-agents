@@ -316,6 +316,61 @@ describe("dashboard A2c integration (src/dashboard)", function () {
     });
   });
 
+  it("shows localized failure reasons, suggestions and technical details", function () {
+    const { root, controller } = createWiredApp();
+    const snapshot = makeSnapshot({ selectedTabKey: "pi-operations" });
+    const record = {
+      ownerKind: "conversation" as const,
+      ownerId: "c",
+      id: "conversation:c:7",
+      status: "failed",
+      updatedAt: snapshot.generatedAt,
+      title: "Synthetic turn",
+      code: "provider_http_error",
+      reason: "Calling model · HTTP 400 · reasoning_effort",
+      suggestion: "Check the request parameters and model compatibility",
+      technicalDetails: [
+        "Error code · provider_http_error",
+        "HTTP 400",
+        "Service request ID · req_0123456789abcdef",
+      ],
+    };
+    const view = snapshot.piOperationsView!;
+    view.rows = [record];
+    view.total = 1;
+    view.query.section = "failures";
+    controller.applySnapshot(snapshot);
+    assert.include(root.textContent, record.reason);
+    assert.include(root.textContent, record.suggestion);
+    assert.notInclude(root.textContent, "req_0123456789abcdef");
+    const search = root.querySelector('input[type="search"]');
+    const list = root.querySelector<HTMLElement>(".pi-ops-list")!;
+    list.scrollTop = 120;
+    controller.applySnapshot({
+      ...snapshot,
+      piOperationsView: {
+        ...view,
+        rows: [{ ...record, reason: "New diagnostic" }],
+      },
+    });
+    assert.include(root.textContent, "New diagnostic");
+    assert.strictEqual(root.querySelector('input[type="search"]'), search);
+    assert.strictEqual(root.querySelector(".pi-ops-list"), list);
+    assert.equal(list.scrollTop, 120);
+    controller.applySnapshot({
+      ...snapshot,
+      piOperationsView: {
+        ...view,
+        detail: record,
+        query: { ...view.query, detail: record.id },
+      },
+    });
+    assert.include(root.textContent, record.reason);
+    assert.include(root.textContent, record.suggestion);
+    assert.include(root.textContent, "Error code · provider_http_error");
+    assert.include(root.textContent, "req_0123456789abcdef");
+  });
+
   it("mounts each surface mutually exclusively under main as the selected tab changes", function () {
     const { root, renderer } = createWiredApp();
     const snapshot = makeSnapshot();

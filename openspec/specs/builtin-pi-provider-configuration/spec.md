@@ -203,3 +203,12 @@ Built-in API-key and custom endpoint connections SHALL allow adding and editing 
 #### Scenario: ChatGPT subscription connection attempts to save a custom model
 - **WHEN** a save supplies `customModel` on a connection whose `authVariant` is `chatgpt`
 - **THEN** the configuration owner rejects the save before persistence
+
+### Requirement: Execution SDK upgrades preserve independent model data
+
+SDK upgrades SHALL preserve the pinned seed, compatible public snapshot, profile cache, saved bindings and provider defaults.
+
+#### Scenario: Execution SDK is upgraded
+
+- **WHEN** Pi core/ai is upgraded to 1.11.0
+- **THEN** the independently pinned seed, compatible snapshot, profile cache, saved bindings and defaults remain available without implicit migration or reset

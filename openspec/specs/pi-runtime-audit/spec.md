@@ -100,3 +100,10 @@ Authentication, registration pause/resume and actual invocation evidence SHALL u
 
 - **WHEN** a login or refresh fails with native response detail
 - **THEN** audit records only allowed structural status and correlation without that detail
+
+### Requirement: Bounded operations reads
+Operations queries SHALL project structural facts only, isolate unavailable owners and report gaps without loading all transcripts or changing audit retention.
+
+#### Scenario: Bounded operations reads
+- **WHEN** one owner has unreadable evidence between two valid owners
+- **THEN** both valid histories remain available and completeness is qualified

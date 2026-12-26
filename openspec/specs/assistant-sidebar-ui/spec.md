@@ -1433,3 +1433,46 @@ All Assistant sidebar pages, chrome components, popovers, transcript enhancement
 - **THEN** transcript action handling uses container-level delegation without allocating per-chunk listeners
 - **AND** non-transcript chrome regions, open/closed popovers, and focused composer textareas remain undisturbed with zero full-panel layout thrash.
 
+### Requirement: Transcript hides empty assistant/thought rows and deduplicates turn headers
+
+The shared transcript renderer SHALL omit empty non-streaming assistant messages (without revision metadata) and empty non-streaming thoughts with zero virtual-scroll height. Within one assistant turn (since the last user or system message), continuation assistant messages after an earlier visible assistant message SHALL omit repeated `Assistant` role and timestamp headers while keeping revision badges and per-message copy buttons accessible.
+
+#### Scenario: Hidden empty assistant and thought rows contribute zero virtual height
+
+- **GIVEN** a virtualized transcript page includes an empty or whitespace-only non-streaming assistant message or thought row between visible items
+- **WHEN** the transcript renders
+- **THEN** those empty rows are omitted from the DOM
+- **AND** they contribute zero virtual height without inserting inter-page spacers.
+
+#### Scenario: Continuation assistant messages omit repeated role headers within one turn
+
+- **GIVEN** a turn contains a user message followed by an assistant message, intervening thought or tool rows, and one or more subsequent assistant messages
+- **WHEN** rendered in `plain` or `bubble` mode
+- **THEN** the first visible assistant message displays its role and timestamp header
+- **AND** subsequent assistant messages in the same turn omit the repeated role and timestamp header while keeping their copy button (and revision badge when present) accessible
+- **AND** the first assistant message after a new user message displays its role header again.
+
+### Requirement: Transcript failure status uses shared presentation
+
+Transcript failure status SHALL use the shared localized summary rather than a raw failure code in the primary row. Detailed identifiers SHALL remain available through existing details or Dashboard views.
+
+#### Scenario: Model failure arrives after streamed output
+
+- **WHEN** a turn that streamed visible text ends with a failure
+- **THEN** the transcript shows the same localized failure summary as the owner status and Dashboard
+- **AND** unrelated Workspace regions and the existing transcript scroll position retain their DOM identity
+
+#### Scenario: Details exposes technical identifiers
+
+- **WHEN** the user opens failure details after seeing the primary explanation
+- **THEN** the details region exposes only sanitized technical identifiers
+- **AND** opening or closing details does not rebuild the transcript or unrelated chrome
+
+### Requirement: Failure updates preserve managed region identity
+
+Failure arrival, detail updates, retry settlement and repeated identical states SHALL update only the affected transcript item, owner status, banner or details region. They SHALL NOT rebuild toolbar, plan, hint, reply, drawers, other chrome or the transcript virtual list. Region signatures SHALL include only visible failure text and open state.
+
+#### Scenario: Repeated failure state does not recreate transcript
+
+- **WHEN** the same owner failure is projected again with unchanged visible text
+- **THEN** the transcript window and failure row are not cleared or rebuilt

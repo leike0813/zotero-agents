@@ -53,6 +53,8 @@ import { rejectedPiToolCall } from "../shared/piToolGatewayContract";
 import { piPreDispatchDetails } from "./piToolInputDiagnostics";
 import {
   isPiModelFailureCode,
+  PreparationError,
+  type PiPreparationFailureCode,
   safePiFailureEvidence,
   type PiFailureEvidence,
   type PiModelFailureCode,
@@ -303,6 +305,7 @@ export type PiRuntimeProviderSource = {
 };
 
 export type PiTurnFailureCode =
+  | Exclude<PiPreparationFailureCode, "recovery_required">
   | "model_failed"
   | "persistence_failed"
   | "runtime_failed"
@@ -1572,10 +1575,12 @@ export class PiRuntime {
           });
           prepareFailed = true;
           invocationSuppressed = true;
-          failure =
-            error instanceof PiModelStreamFailure
+          const code =
+            error instanceof PiModelStreamFailure ||
+            error instanceof PreparationError
               ? error.code
               : "preparation_failed";
+          failure = code === "recovery_required" ? "preparation_failed" : code;
         }
       };
       agent.streamFunction = async (streamModel, context, streamOptions) => {
@@ -1680,13 +1685,40 @@ export class PiRuntime {
                 context: providerContext,
                 signal,
                 onFailureEvidence: (observed) => {
-                  evidence = safePiFailureEvidence({
+                  const safe = safePiFailureEvidence({
                     ...observed,
                     invocationId,
                   });
+                  if (safe) evidence = { ...safe, ...evidence };
                 },
                 onProviderTerminal: (terminalEvidence) => {
                   providerTerminal = terminalEvidence;
+                  if (terminalEvidence.status === "failed") {
+                    const { httpStatus, requestId, unsupportedParameter } =
+                      terminalEvidence;
+                    evidence = safePiFailureEvidence({
+                      stage: httpStatus ? "http" : "response",
+                      ...evidence,
+                      invocationId,
+                      ...(httpStatus && { httpStatus }),
+                      ...(requestId && { requestId }),
+                      ...(unsupportedParameter && {
+                        cause: "unsupported_parameter",
+                        parameter: unsupportedParameter,
+                      }),
+                    });
+                  } else if (terminalEvidence.status === "incomplete") {
+                    const { reason } = terminalEvidence;
+                    evidence = safePiFailureEvidence({
+                      stage: "response",
+                      ...evidence,
+                      invocationId,
+                      cause:
+                        reason === "max_output_tokens"
+                          ? "output_limit"
+                          : reason,
+                    });
+                  }
                 },
                 onProviderRetry: async ({
                   terminal: priorTerminal,
@@ -1764,13 +1796,17 @@ export class PiRuntime {
                 forwarded.push(event);
               }
             } catch (error) {
-              evidence ??= safePiFailureEvidence({
+              evidence = safePiFailureEvidence({
                 stage: "provider",
-                invocationId,
                 exceptionType: error instanceof Error ? error.name : undefined,
-                ...(error instanceof PiModelStreamFailure
-                  ? error.evidence
-                  : {}),
+                ...(error instanceof PiModelStreamFailure &&
+                  error.unsupportedParameter && {
+                    cause: "unsupported_parameter",
+                    parameter: error.unsupportedParameter,
+                  }),
+                ...(error instanceof PiModelStreamFailure && error.evidence),
+                ...evidence,
+                invocationId,
               });
               if (!terminal)
                 forwarded.push({

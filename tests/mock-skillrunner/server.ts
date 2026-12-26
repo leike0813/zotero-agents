@@ -363,6 +363,25 @@ export async function startMockSkillRunnerServer(args: {
           ? (payload.messages as Array<Record<string, unknown>>)
           : [];
         const joined = messages.map(messageText).join("\n");
+        const last = messages.at(-1);
+        if (
+          last?.role === "user" &&
+          messageText(last).includes("[system-e2e:unsupported-parameter]")
+        ) {
+          res.statusCode = 400;
+          res.setHeader("content-type", "application/json");
+          res.end(
+            JSON.stringify({
+              error: {
+                code: "unsupported_parameter",
+                type: "invalid_request_error",
+                param: "reasoning_effort",
+                message: "private-provider-echo",
+              },
+            }),
+          );
+          return;
+        }
         const pi04Sequence = joined.includes("[system-e2e:pi04-sequence:v1");
         const pi04Parent = joined.match(
           /\[system-e2e:pi04-sequence:v1:(\d+):([A-Za-z0-9]+)\]/,
