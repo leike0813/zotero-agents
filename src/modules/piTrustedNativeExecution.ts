@@ -545,6 +545,7 @@ export async function createPiTrustedNativeExecution(args: {
   workspaceRoot: string;
   ownerRoot: string;
   mode: "trusted" | "restricted";
+  workspaceOnly?: boolean;
   resolveSkill?: SkillResolver;
   mainSkill?: string;
   python?: { executable: string; skillRoot: string };
@@ -562,6 +563,9 @@ export async function createPiTrustedNativeExecution(args: {
     return {
       definitions: [] as PiGatewayToolDefinition[],
       workspaceRoot: args.workspaceRoot,
+      resolveWorkspaceFile: async (_path: string): Promise<never> => {
+        throw new Error("pi_path_inspection_unavailable");
+      },
       runtimeCapability: {
         identity: `pi-native-unavailable:${args.mode}`,
         availableCapabilityIds: [] as string[],
@@ -646,6 +650,10 @@ export async function createPiTrustedNativeExecution(args: {
     .catch(() => "");
   // Shared owner quota key for in-flight private staging reservations.
   const stagedBytesKey = await resolveOwnerKey(root, args.ownerRoot);
+  const managedRef = (path: string) => path.trim().startsWith("managed:");
+  function assertWorkspacePath(path: string) {
+    if (skillUri(path) || managedRef(path)) throw new Error("pi_path_invalid");
+  }
   function assertPublic(key: string) {
     const normalized = key.replace(/\\/g, "/");
     if (
@@ -1461,8 +1469,9 @@ export async function createPiTrustedNativeExecution(args: {
   // aliases, private owner paths, external paths and links are rejected.
   const storedAttachmentStagingRoot = joinPath(args.ownerRoot, "staging");
 
-  async function resolveStoredAttachmentSource(inputPath: string) {
+  async function resolveWorkspaceFile(inputPath: string) {
     if (skillUri(inputPath)) throw new Error("pi_skill_path_invalid");
+    if (managedRef(inputPath)) throw new Error("pi_path_invalid");
     const identity = await resolveRuntimePathIdentity({
       root,
       path: String(inputPath || ""),
@@ -1471,9 +1480,14 @@ export async function createPiTrustedNativeExecution(args: {
     const info = await statRuntimePathStrict(identity.path);
     if (!info.exists || !info.isFile)
       throw new Error("pi_managed_file_not_regular");
-    if (info.size > MANAGED_FILE_MAX_BYTES)
-      throw new Error("pi_managed_file_too_large");
     return { path: identity.path, size: info.size };
+  }
+
+  async function resolveStoredAttachmentSource(inputPath: string) {
+    const file = await resolveWorkspaceFile(inputPath);
+    if (file.size > MANAGED_FILE_MAX_BYTES)
+      throw new Error("pi_managed_file_too_large");
+    return file;
   }
 
   // `createZoteroHostPreparedFiles` buffers whole files for its digest, so cap
@@ -1601,18 +1615,14 @@ export async function createPiTrustedNativeExecution(args: {
     executeFile: (input: FileArgs, path: string) => Promise<PiGatewayExecution>,
   ): PiGatewayToolDefinition => {
     const resolvePath = async (inputPath: string) => {
+      if (args.workspaceOnly) assertWorkspacePath(inputPath);
       if (skillUri(inputPath)) {
         if (name !== "read") throw new Error("pi_skill_path_invalid");
         return (await skillPath(inputPath, false, args.resolveSkill)).identity;
       }
-      if (name === "read") {
-        // The model is given a safe managed ref; the owner path stays out of
-        // durable conversation state. Resolve it to the exact snapshot only.
-        if (
-          String(inputPath || "")
-            .trim()
-            .startsWith("managed:")
-        ) {
+      if (name === "read" && !args.workspaceOnly) {
+        // Resolve managed refs to the exact snapshot without exposing owner paths.
+        if (managedRef(inputPath)) {
           const snapshot = await resolveUserFileSnapshot(inputPath);
           if (!snapshot) throw new Error("pi_snapshot_ref_invalid");
           return await resolveRuntimePathIdentity({
@@ -1701,9 +1711,11 @@ export async function createPiTrustedNativeExecution(args: {
           path: {
             type: "string",
             minLength: 1,
-            description: args.resolveSkill
-              ? "Workspace path, managed:sha256:<hex> attachment, or skill://<name>/<path> in an activated Skill."
-              : "Workspace path or managed:sha256:<hex> attachment.",
+            description: args.workspaceOnly
+              ? "Public workspace file path."
+              : args.resolveSkill
+                ? "Workspace path, managed:sha256:<hex> attachment, or skill://<name>/<path> in an activated Skill."
+                : "Workspace path or managed:sha256:<hex> attachment.",
           },
           offset: boundedLimit(Number.MAX_SAFE_INTEGER),
           limit: boundedLimit(VISIBLE_LINES),
@@ -1906,6 +1918,7 @@ export async function createPiTrustedNativeExecution(args: {
       additionalProperties: false,
     });
     async function searchScope(path: string) {
+      if (args.workspaceOnly) assertWorkspacePath(path);
       const skill = skillUri(path)
         ? await skillPath(path, true, args.resolveSkill)
         : undefined;
@@ -2034,9 +2047,10 @@ export async function createPiTrustedNativeExecution(args: {
       definitions.push({
         capabilityId: `pi.broker.${name}`,
         name,
-        description: args.resolveSkill
-          ? `${name} in the workspace or an activated skill://<name>/ directory without a subprocess`
-          : `${name} in the workspace without a subprocess`,
+        description:
+          args.resolveSkill && !args.workspaceOnly
+            ? `${name} in the workspace or an activated skill://<name>/ directory without a subprocess`
+            : `${name} in the workspace without a subprocess`,
         schema: searchSchema(name),
         minimumEffects: ["bounded-read"],
         maxResultBytes: 256 * 1024,
@@ -2625,6 +2639,7 @@ export async function createPiTrustedNativeExecution(args: {
   return {
     definitions,
     workspaceRoot: root,
+    resolveWorkspaceFile,
     materializeOrReuse,
     materializeOrReuseMany,
     commitGeneratedOutputs,

@@ -743,6 +743,106 @@ describe("PiRuntime structured agent turn", function () {
     session.dispose();
   });
 
+  it("passes raw calls and applies finishInvocation without extra dispatch", async function () {
+    const { model, source } = createPiTextProviderSource({
+      steps: [
+        {
+          toolCalls: [
+            {
+              callId: "valid",
+              name: "fixture_read",
+              arguments: { query: "x" },
+            },
+            { callId: "rejected", name: "fixture_read", arguments: {} },
+          ],
+        },
+        { text: "final" },
+      ],
+    });
+    const session = new PiRuntime().openSession({
+      sessionId: "finish-raw-calls",
+      model,
+      source,
+    });
+    let calls: string[] = [];
+    let allCalls: string[] = [];
+    const finished: string[][] = [];
+    let invocations = 0;
+    const result = await session.runTurn({
+      turnId: "finish-raw-calls",
+      messages: [{ role: "user", text: "go" }],
+      tools: [
+        {
+          name: "fixture_read",
+          description: "Read",
+          schema: {
+            type: "object",
+            properties: { query: { type: "string" } },
+            required: ["query"],
+            additionalProperties: false,
+          },
+          execute: async () => ({ text: "inline" }),
+        },
+      ],
+      executeTools: async (batch) => {
+        calls = batch.calls.map((call) => call.callId);
+        allCalls = (batch.allCalls ?? []).map((call) => call.callId);
+        return {
+          results: batch.calls.map((call) => ({
+            callId: call.callId,
+            name: call.name,
+            text: "{}",
+            isError: false,
+          })),
+        };
+      },
+      finishInvocation: async (finishedCalls) => {
+        finished.push(finishedCalls.map((call) => call.callId));
+        return finished.length === 1 ? "continue" : "end";
+      },
+      onEvent: (event) => {
+        if (event.kind === "invocation_started") invocations += 1;
+      },
+    }).result;
+    assert.deepEqual(result, { status: "completed", text: "final" });
+    assert.deepEqual(calls, ["valid"]);
+    assert.deepEqual(allCalls, ["valid", "rejected"]);
+    assert.deepEqual(finished, [["valid", "rejected"], []]);
+    assert.equal(invocations, 2);
+    session.dispose();
+  });
+
+  it("settles finishInvocation rejection as persistence_failed without another dispatch", async function () {
+    const { model, source } = createPiTextProviderSource({
+      steps: [{ text: "done" }, { text: "unused" }],
+    });
+    const session = new PiRuntime().openSession({
+      sessionId: "finish-persist",
+      model,
+      source,
+    });
+    let invocations = 0;
+    let finishCalls = 0;
+    const result = await session.runTurn({
+      turnId: "finish-persist",
+      messages: [{ role: "user", text: "go" }],
+      finishInvocation: async () => {
+        finishCalls += 1;
+        throw new Error("sink unavailable");
+      },
+      onEvent: (event) => {
+        if (event.kind === "invocation_started") invocations += 1;
+      },
+    }).result;
+    assert.equal(
+      result.status === "failed" && result.failure.code,
+      "persistence_failed",
+    );
+    assert.equal(finishCalls, 1);
+    assert.equal(invocations, 1);
+    session.dispose();
+  });
+
   it("halts with waiting_permission without a second model call or pending tool result", async function () {
     const { model, source } = createPiTextProviderSource({
       steps: [
@@ -756,6 +856,7 @@ describe("PiRuntime structured agent turn", function () {
       source,
     });
     const events: PiRuntimeEvent[] = [];
+    let finishCalls = 0;
     const turn = session.runTurn({
       turnId: "t-perm",
       messages: [{ role: "user", text: "go" }],
@@ -773,12 +874,17 @@ describe("PiRuntime structured agent turn", function () {
         ],
       }),
       executeTools: async () => ({ results: [], suspended: true }),
+      finishInvocation: async () => {
+        finishCalls += 1;
+        return "continue";
+      },
       onEvent: (event) => {
         events.push(event);
       },
     });
     const result = await turn.result;
     assert.equal(result.status, "waiting_permission");
+    assert.equal(finishCalls, 0);
     assert.equal(
       events.some((event) => event.kind === "tool_result"),
       false,

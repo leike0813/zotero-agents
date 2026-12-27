@@ -123,6 +123,8 @@ import {
 } from "./piProviderExecution";
 import {
   failureEffectCertainty,
+  freezePiToolGatewayTurn,
+  type PiGatewayTurnInput,
   type PiGatewayToolDefinition,
   type PiGatewayPendingCall,
   type PiGatewayCallResult,
@@ -276,6 +278,7 @@ type State = PiTranscriptState & {
   pending: PiGatewayPendingCall[];
   interactionBatch?: UserInteractionBatchV1;
   guard: PiRuntimeLoopGuardState;
+  repairRounds: number;
   sealed?: {
     callId: string;
     result: JsonValue;
@@ -329,6 +332,7 @@ type State = PiTranscriptState & {
   localEndpoint?: string;
   originWindow?: unknown;
 };
+const MAX_SUBMISSION_REPAIRS = 3;
 const id = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 const ref = (ownerId: string) => ({ kind: "skill_run" as const, ownerId });
@@ -609,6 +613,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       revision: entries.length,
       pending: [],
       guard: { cycles: [] },
+      repairRounds: 0,
       counts: { user: 0, assistant: 0, tool: 0, thought: 0 },
       usage: piSkillRunUsageView(piOwnerUsageTotalsFor(entries)),
       usageInvocationIds: new Set(),
@@ -677,7 +682,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                 ? payload.runtimeDir
                 : payload.workspaceDir,
           } as AcpSkillRunnerWorkspace;
-      } else if (entry.kind === "skill_run_guard")
+      } else if (entry.kind === "skill_run_repair") state.repairRounds++;
+      else if (entry.kind === "skill_run_guard")
         state.guard = {
           cycles: Array.isArray(payload.cycles) ? payload.cycles : [],
           stall: (payload as PiRuntimeLoopGuardState).stall,
@@ -996,6 +1002,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         requestId: state.requestId,
         backend: { id: "builtin-pi", type: "builtin-pi" },
         skillId: state.skillId,
+        repairRounds: state.repairRounds,
         error: {
           phase: phase as "execute" | "prepare" | "finalize",
           category:
@@ -1401,7 +1408,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       workspaceRoot,
       resolveSkill: skills?.resolve,
       mainSkill: skills && state.prepared!.skillId,
-      mode: "trusted",
+      mode: state.repairRounds ? "restricted" : "trusted",
+      workspaceOnly: state.repairRounds > 0,
       ...(skills && state.pythonExecutable
         ? {
             python: {
@@ -1414,10 +1422,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   }
   class SkillRuntimePreparationError extends Error {}
 
-  async function definitions(state: State, signal: AbortSignal) {
-    if (options.definitions) return options.definitions(state.requestId);
+  async function prepareSkills(state: State, signal: AbortSignal) {
     const prepared = state.prepared!;
-    if (!state.pythonExecutable && prepared.runnerJson.runtime) {
+    if (
+      !state.repairRounds &&
+      !state.pythonExecutable &&
+      prepared.runnerJson.runtime
+    ) {
       const { prepareSkillPythonRuntime } =
         await import("./acp/skillRun/acpRuntimeDependencyWrapper");
       try {
@@ -1444,6 +1455,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         fact(state.requestId, "skill_activation", activation, turnId),
     });
     state.registry = undefined;
+  }
+
+  async function definitions(state: State, signal: AbortSignal) {
+    if (options.definitions) return options.definitions(state.requestId);
     const native = await nativeWorkspace(state, state.skills);
     if (
       state.pythonExecutable &&
@@ -1470,7 +1485,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const broker = resolveZoteroHostCapabilityBroker();
     return [
       ...native.definitions,
-      state.skills.definition,
+      state.skills!.definition,
       ...createPiAcquisitionTools(broker.acquisition, state.acquisition),
       ...createZoteroNativeToolDefinitions({
         broker,
@@ -1551,6 +1566,14 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       ),
     ];
   }
+  function artifactResolver(state: State) {
+    let workspace: ReturnType<typeof nativeWorkspace> | undefined;
+    return async (path: string) => {
+      workspace ??= nativeWorkspace(state);
+      const native = await workspace;
+      return (await native.resolveWorkspaceFile(path)).path;
+    };
+  }
   async function resultDefinition(
     state: State,
   ): Promise<PiGatewayToolDefinition> {
@@ -1583,6 +1606,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         const validation = await validateSkillRunSubmission({
           payload: value.result,
           prepared,
+          resolveArtifactFile: artifactResolver(state),
         });
         if (!validation.ok)
           return {
@@ -1599,7 +1623,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                 ? {
                     reason: validation.artifactFailure,
                     suggestion:
-                      "Check artifact paths and ensure each referenced manifest is readable, valid JSON in the workspace.",
+                      "Ensure every referenced artifact exists in the workspace and each manifest is a readable JSON object of file paths.",
                   }
                 : {
                     reason: "output_contract",
@@ -1688,17 +1712,21 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         });
   }
 
-  async function gateway(
-    state: State,
-    turnId: string,
-    tools: PiGatewayToolDefinition[],
-    signal: AbortSignal,
-  ) {
+  async function gateway(state: State, turnId: string, signal: AbortSignal) {
+    if (!options.definitions) await prepareSkills(state, signal);
+    const repair = state.repairRounds
+      ? await nativeWorkspace(state)
+      : undefined;
+    const tools = [
+      ...(repair?.definitions ?? (await definitions(state, signal))),
+      ...(!state.sealed ? [await resultDefinition(state)] : []),
+      ...(state.mode === "interactive" && !repair ? [askDefinition] : []),
+    ];
     // The owner lease owns the absolute turn deadline and the process-wide
     // physical claim. A tool can therefore never outlive its budget, and its
     // resource claim is released only on real executor settlement.
     const lease = leases.get(state.requestId);
-    return freezePiOwnerGateway({
+    const input: PiGatewayTurnInput = {
       owner: ref(state.requestId),
       onUpdate(callId, value) {
         const update = updatePiSubagentProgress(state, callId, value, turnId);
@@ -1769,7 +1797,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           "workspace-mutation",
           "external-egress",
         ],
-        authorizedKeys: [],
+        authorizedKeys: repair ? [repair.outputResourceKey] : [],
         maxConcurrent: 4,
       },
       hooks: {
@@ -1811,6 +1839,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           : {}),
       },
       signal,
+    };
+    if (repair) return freezePiToolGatewayTurn(input);
+    return freezePiOwnerGateway({
+      ...input,
       subagent: {
         model: state.model,
         lease,
@@ -1849,9 +1881,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       `Main Skill ${prepared.skillId} (skill://${prepared.skillId}/). Follow the prepared task contract over auxiliary guidance.`,
       prepared.instructions.skillMd?.content,
       prepared.instructions.run?.content,
-      state.pythonExecutable
-        ? "Use the Shell tool's prepared Python interpreter and Skill root for all relative script examples in the Skill instructions. Keep the task workspace as the working directory."
-        : undefined,
+      state.repairRounds
+        ? `Submission repair ${state.repairRounds} of ${MAX_SUBMISSION_REPAIRS}. No result has been accepted. Check the prepared output schema and any rejection feedback. Only inspect or repair workspace files as needed, then call submit_skill_result alone with protocolVersion 1 and the complete result. Do not repeat the task or finish with text.`
+        : state.pythonExecutable
+          ? "Use the Shell tool's prepared Python interpreter and Skill root for all relative script examples in the Skill instructions. Keep the task workspace as the working directory."
+          : undefined,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -2243,10 +2277,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     state: State,
     tools: PiGatewayTurn,
     calls: readonly PiRuntimeToolCall[],
+    allCalls = calls,
   ) {
     if (
-      calls.some((call) => call.name === "submit_skill_result") &&
-      calls.length !== 1
+      allCalls.some((call) => call.name === "submit_skill_result") &&
+      allCalls.length !== 1
     )
       return {
         results: calls.map((call) => ({
@@ -2261,7 +2296,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         })),
       };
     const asks =
-      state.mode === "interactive"
+      state.mode === "interactive" && !state.repairRounds
         ? calls.filter((call) => call.name === "ask_user")
         : [];
     const ordinary = calls.filter((call) => !asks.includes(call));
@@ -2333,8 +2368,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const { finalizeSkillRun } = await import("./skillRunFinalizer");
     const result = await finalizeSkillRun({
       payload: state.sealed!.result,
+      resolveArtifactFile: artifactResolver(state),
       backend: { id: "builtin-pi", type: "builtin-pi" },
-      repairRounds: 0,
+      repairRounds: state.repairRounds,
       prepared,
     });
     if (!result.ok)
@@ -2484,9 +2520,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       const signal =
         anySignal([controller.signal, leases.get(state.requestId)?.signal]) ??
         controller.signal;
-      let available: PiGatewayToolDefinition[];
+      let tools: PiGatewayTurn;
       try {
-        available = await definitions(state, signal);
+        tools = await gateway(state, turnId, signal);
       } catch (error) {
         if (state.outcome) return state.outcome;
         if (controller.signal.aborted || disposed || lifecycle.closed)
@@ -2498,15 +2534,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           );
         throw error;
       }
-      const allDefinitions = [
-        ...available,
-        ...(!state.sealed ? [await resultDefinition(state)] : []),
-        ...(state.mode === "interactive" ? [askDefinition] : []),
-      ];
-      // Tool dispatch inherits the owner's lease. Without it a tool could run
-      // its full hard maximum long after the turn budget expired.
-      const tools = await gateway(state, turnId, allDefinitions, signal);
-      const frozen = await frozenFacts(state, tools.catalog);
+      let preparedRound = state.repairRounds;
+      let frozen = await frozenFacts(state, tools.catalog);
       if (state.outcome) return state.outcome;
       if (controller.signal.aborted || state.status === "suspended")
         return deferred(state);
@@ -2590,7 +2619,40 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
               () => {},
             ),
         },
-        async prepareInvocation({ invocationId, invocationIndex, signal }) {
+        async finishInvocation(calls) {
+          if (
+            calls.length &&
+            !calls.some((call) => call.name === "submit_skill_result")
+          )
+            return;
+          if (
+            state.status !== "running" ||
+            state.sealed ||
+            !state.prepared?.schemas.output?.document ||
+            state.repairRounds >= MAX_SUBMISSION_REPAIRS
+          )
+            return "end";
+          await fact(
+            state.requestId,
+            "skill_run_repair",
+            { reason: calls.length ? "rejected" : "missing" },
+            turnId,
+          );
+          state.repairRounds++;
+          return signal.aborted || state.status !== "running"
+            ? "end"
+            : "continue";
+        },
+        async prepareInvocation({
+          invocationId,
+          invocationIndex,
+          signal: invocationSignal,
+        }) {
+          if (preparedRound !== state.repairRounds) {
+            if (!preparedRound) tools = await gateway(state, turnId, signal);
+            frozen = await frozenFacts(state, tools.catalog);
+            preparedRound = state.repairRounds;
+          }
           assistantId = id("assistant");
           thoughtId = id("thought");
           state.streamingItem = undefined;
@@ -2601,13 +2663,18 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
               frozen,
               invocationId,
               invocationIndex > 0,
-              signal,
+              invocationSignal,
             )),
             tools: modelTools(tools.catalog.tools, state),
           };
         },
         executeTools: async (batch) => {
-          const settled = await runBatch(state, tools, batch.calls);
+          const settled = await runBatch(
+            state,
+            tools,
+            batch.calls,
+            batch.allCalls,
+          );
           // Persist elapsed time at a safe continuation point.
           if (!settled.suspended && openInvocations.size === 0)
             await snapshotBudget(state, turnId, true);
@@ -3126,16 +3193,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           const signal =
             anySignal([controller.signal, leases.get(requestId)?.signal]) ??
             controller.signal;
-          const tools = await gateway(
-            state,
-            turnId,
-            [
-              ...(await definitions(state, signal)),
-              await resultDefinition(state),
-              ...(state.mode === "interactive" ? [askDefinition] : []),
-            ],
-            signal,
-          );
+          const tools = await gateway(state, turnId, signal);
           if (decision === "approve" && pending.call.name === "skill") {
             state.skills?.project(await frozenFacts(state, tools.catalog));
           }
@@ -3312,6 +3370,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           requestId,
           backend: { id: "builtin-pi", type: "builtin-pi" },
           skillId: state.skillId,
+          repairRounds: state.repairRounds,
         }),
       });
     });

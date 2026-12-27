@@ -598,6 +598,8 @@ describe("Pi owner lifecycle integration", function () {
       (result.responseJson as { error: { code: string } }).error.code,
       "skill_result_not_submitted",
     );
+    // This fixture has no output schema, so another invocation cannot repair it.
+    assert.nestedPropertyVal(result.responseJson, "provenance.repairRounds", 0);
     const history = await inspectPiOwner(
       { kind: "skill_run", ownerId: result.requestId },
       root,

@@ -398,6 +398,7 @@ export const PI_TRANSCRIPT_NON_CONTEXT_KINDS: ReadonlySet<string> = new Set([
   "skill_run_archive",
   "skill_run_selection",
   "skill_run_guard",
+  "skill_run_repair",
   "skill_run_result_sealed",
   "skill_run_interaction_draft",
   "execution_checkpoint",

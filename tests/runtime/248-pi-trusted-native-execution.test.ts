@@ -927,6 +927,70 @@ describe("Pi Trusted Native execution", function () {
     assert.deepInclude(again.value as object, { text: "hello snapshot" });
   });
 
+  it("restricts native tools to public workspace files when workspaceOnly is enabled", async function () {
+    const base = await mkdtemp(join(tmpdir(), "pi-native-workspace-only-"));
+    const root = join(base, "workspace");
+    const ownerRoot = join(root, ".owner");
+    await mkdir(root);
+    const source = join(base, "source.txt");
+    await writeFile(source, "snapshot\n");
+    const native = await createPiTrustedNativeExecution({
+      workspaceRoot: root,
+      ownerRoot,
+      mode: "restricted",
+      workspaceOnly: true,
+    });
+    const tool = (name: string) =>
+      native.definitions.find((item) => item.name === name)!;
+    const context = {
+      signal: new AbortController().signal,
+      onUpdate: () => undefined,
+    };
+    const call = async (name: string, args: Record<string, unknown>) => {
+      await tool(name).classify(args as never);
+      return tool(name).execute(args as never, context);
+    };
+    try {
+      const [snapshot] = await native.snapshotUserFiles([{ path: source }]);
+      for (const [name, args] of [
+        ["write", { path: "a.txt", content: "ok" }],
+        ["read", { path: "a.txt" }],
+        ["edit", { path: "a.txt", edits: [{ oldText: "ok", newText: "yes" }] }],
+        ["grep", { pattern: "yes" }],
+        ["find", { pattern: "*.txt" }],
+        ["ls", {}],
+      ] as const)
+        assert.equal((await call(name, args)).status, "completed", name);
+      for (const [name, args] of [
+        ["read", { path: "skill://demo/asset.txt" }],
+        ["read", { path: snapshot.ref }],
+        ["read", { path: snapshot.path }],
+        ["write", { path: snapshot.path, content: "blocked" }],
+        [
+          "edit",
+          {
+            path: snapshot.path,
+            edits: [{ oldText: "snapshot", newText: "blocked" }],
+          },
+        ],
+        ["grep", { path: "skill://demo/", pattern: "needle" }],
+        ["ls", { path: snapshot.path }],
+      ] as const) {
+        await expectFailure(
+          () => tool(name).classify(args as never),
+          /pi_path_/,
+        );
+        assert.equal(
+          (await tool(name).execute(args as never, context)).status,
+          "failed",
+        );
+      }
+      assert.equal(await readFile(snapshot.path, "utf8"), "snapshot\n");
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("enforces combined snapshot limits with all-or-nothing preflight", async function () {
     this.timeout(30000);
     const base = await mkdtemp(join(tmpdir(), "pi-native-snap-limit-"));

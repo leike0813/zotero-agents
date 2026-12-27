@@ -187,6 +187,8 @@ export type PiRuntimeToolBatch = {
   turnId: string;
   assistantText: string;
   calls: readonly PiRuntimeToolCall[];
+  /** Raw assistant tool calls, including SDK-rejected calls. */
+  allCalls?: readonly PiRuntimeToolCall[];
   signal: AbortSignal;
 };
 
@@ -417,6 +419,9 @@ export type PiRuntimeTurnInput = {
   prepareInvocation?: PiRuntimePrepareInvocation;
   beforeToolCall?: PiRuntimeBeforeToolCall;
   executeTools?: PiRuntimeExecuteTools;
+  finishInvocation?: (
+    calls: readonly PiRuntimeToolCall[],
+  ) => Promise<"continue" | "end" | undefined>;
   loopGuard?: PiRuntimeLoopGuardInput;
   onEvent?: (event: PiRuntimeEvent) => Promise<void> | void;
   /** Actual provider completion; late evidence is separate from UI events. */
@@ -1429,6 +1434,7 @@ export class PiRuntime {
             turnId: input.turnId,
             assistantText: batchText,
             calls,
+            allCalls: invocationCalls,
             signal,
           });
           for (const result of outcome.results)
@@ -1874,17 +1880,30 @@ export class PiRuntime {
         });
         return undefined;
       };
-      agent.finishTurn = () =>
-        suppressing ||
-        suspending ||
-        failure === "persistence_failed" ||
-        guardBlocked ||
-        batchSuspended ||
-        batchUnknown ||
-        batchWaitingUser ||
-        batchSuspendedRun
-          ? { action: "end" }
-          : undefined;
+      agent.finishTurn = async (turn) => {
+        if (
+          suppressing ||
+          suspending ||
+          failure ||
+          guardBlocked ||
+          batchSuspended ||
+          batchUnknown ||
+          batchWaitingUser ||
+          batchSuspendedRun ||
+          turn.message.stopReason === "error" ||
+          turn.message.stopReason === "aborted"
+        )
+          return { action: "end" };
+        if (!input.finishInvocation) return undefined;
+        try {
+          const action = await input.finishInvocation(invocationCalls);
+          return action ? { action } : undefined;
+        } catch {
+          persistenceFailed = true;
+          failure = "persistence_failed";
+          return { action: "end" };
+        }
+      };
       const unsubscribe = agent.subscribe(async (event) => {
         if (terminal || (suppressing && event.type !== "tool_execution_end"))
           return;

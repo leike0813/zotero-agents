@@ -108,6 +108,7 @@ describe("Pi Skill Run integration", function () {
         properties: {
           error: { type: "object" },
           manifest: { type: "string", "x-type": "artifact-manifest" },
+          artifact: { type: "string", "x-type": "artifact" },
         },
         additionalProperties: true,
       }),
@@ -143,6 +144,34 @@ describe("Pi Skill Run integration", function () {
       runnerJson: {},
     });
   }
+
+  it("repairs a text-only stop in the same run and seals exactly one explicit result", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            { text: '{"answer":0}' },
+            {
+              toolCalls: [
+                {
+                  name: "submit_skill_result",
+                  callId: "correct",
+                  arguments: { protocolVersion: 1, result: { answer: 42 } },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const result = await coordinator.execute(request());
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(result.resultJson, { answer: 42 });
+    assert.nestedPropertyVal(result.responseJson, "provenance.repairRounds", 1);
+    await coordinator.dispose();
+  });
 
   it("explains an unsubmitted output from the same turn live and after reopening", async function () {
     const tasks = [1, 2].map((n) => ({
@@ -819,28 +848,158 @@ describe("Pi Skill Run integration", function () {
     await coordinator.dispose();
   });
 
-  it("lets the agent correct an unreadable manifest without echoing its path", async function () {
+  it("shares the repair limit across mixed, invalid and missing submissions", async function () {
+    let workspace = "";
+    const submit = (callId: string, protocolVersion: number) => ({
+      name: "submit_skill_result",
+      callId,
+      arguments: { protocolVersion, result: { answer: 42 } },
+    });
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async (args) => {
+        const prepared = await prepare(args);
+        workspace = prepared.workspace.workspaceDir;
+        return prepared;
+      },
+      resolveModel: async () => model,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                submit("mixed", 2),
+                {
+                  name: "write",
+                  callId: "forbidden",
+                  arguments: { path: "unexpected.txt", content: "bad" },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  name: "ask_user",
+                  callId: "forbidden-question",
+                  arguments: {
+                    questions: [{ kind: "text", prompt: "Continue?" }],
+                  },
+                },
+              ],
+            },
+            { toolCalls: [submit("wrong", 2)] },
+            { text: "Done" },
+            { toolCalls: [submit("wrong-again", 2)] },
+            { toolCalls: [submit("too-late", 1)] },
+          ],
+        }),
+    });
+    const args = request();
+    Object.assign(args.request, {
+      runtime_options: { execution_mode: "interactive" },
+    });
+    const result = await coordinator.execute(args);
+    assert.equal(result.status, "failed");
+    assert.nestedInclude(result.responseJson, {
+      "error.code": "skill_result_not_submitted",
+      "provenance.repairRounds": 3,
+    });
+    assert.notInclude(await fs.readdir(workspace), "unexpected.txt");
+    await coordinator.dispose();
+  });
+
+  it("rejects a missing artifact and an external manifest before sealing", async function () {
+    const external = path.join(root, "outside.json");
+    await fs.writeFile(external, "{}");
     const coordinator = createPiSkillRunCoordinator({
       root,
       prepare,
       resolveModel: async () => model,
       execution: () =>
         createPiTextProviderSource({
-          steps: [{ manifest: "private-missing.json" }, { answer: 42 }].map(
-            (result, index) => ({
-              toolCalls: [
-                {
-                  name: "submit_skill_result",
-                  callId: "submit-" + index,
-                  arguments: { protocolVersion: 1, result },
-                },
-              ],
-            }),
-          ),
+          steps: [
+            { artifact: "missing.txt" },
+            { manifest: external },
+            { answer: 42 },
+          ].map((result, index) => ({
+            toolCalls: [
+              {
+                name: "submit_skill_result",
+                callId: "artifact-" + index,
+                arguments: { protocolVersion: 1, result },
+              },
+            ],
+          })),
         }),
     });
     const result = await coordinator.execute(request());
-    assert.equal(result.status, "succeeded");
+    assert.deepEqual(result.resultJson, { answer: 42 });
+    assert.nestedPropertyVal(result.responseJson, "provenance.repairRounds", 2);
+    await coordinator.dispose();
+  });
+
+  it("lets the agent correct an unreadable manifest without echoing its path", async function () {
+    const catalogs: string[][] = [];
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      execution: () => {
+        const manifest = "private-missing.json";
+        const submit = (callId: string) => ({
+          toolCalls: [
+            {
+              name: "submit_skill_result",
+              callId,
+              arguments: { protocolVersion: 1, result: { manifest } },
+            },
+          ],
+        });
+        const script = createPiTextProviderSource({
+          steps: [
+            submit("missing"),
+            {
+              toolCalls: [
+                {
+                  name: "write",
+                  callId: "fix",
+                  arguments: { path: manifest, content: "{}" },
+                },
+              ],
+            },
+            submit("fixed"),
+          ],
+        });
+        return {
+          ...script,
+          source(input) {
+            catalogs.push(
+              getCurrentTools(input.context.messages).map((tool) => tool.name),
+            );
+            return script.source(input);
+          },
+        };
+      },
+    });
+    const result = await coordinator.execute(request());
+    assert.equal(
+      result.status,
+      "succeeded",
+      JSON.stringify(result.responseJson),
+    );
+    assert.nestedPropertyVal(result.responseJson, "provenance.repairRounds", 1);
+    assert.lengthOf(catalogs, 3);
+    assert.include(catalogs[0], "subagent");
+    for (const tools of catalogs.slice(1))
+      assert.sameMembers(tools, [
+        "read",
+        "ls",
+        "find",
+        "grep",
+        "write",
+        "edit",
+        "submit_skill_result",
+      ]);
     const { entries } = await inspectPiOwner(
       { kind: "skill_run", ownerId: result.requestId },
       root,
@@ -2209,7 +2368,7 @@ describe("Pi Skill Run integration", function () {
     assert.equal(answer.answers[1].answer.kind, "unanswered");
   });
 
-  it("interrupts Auto into the same suspended request and continues without ask_user", async function () {
+  it("restores an interrupted Auto repair on the same request without ask_user", async function () {
     let requestId = "";
     let focuses = 0;
     let release!: () => void;
@@ -2217,7 +2376,7 @@ describe("Pi Skill Run integration", function () {
       release = resolve;
     });
     let first = true;
-    const coordinator = createPiSkillRunCoordinator({
+    const options = {
       root,
       prepare,
       resolveModel: async () => model,
@@ -2245,9 +2404,14 @@ describe("Pi Skill Run integration", function () {
         const execution = createPiTextProviderSource({
           steps: [{ text: "pending" }],
         });
+        let initial = true;
         return {
           model: execution.model,
-          source: async (input) => {
+          source: async (input: Parameters<typeof execution.source>[0]) => {
+            if (initial) {
+              initial = false;
+              return execution.source(input);
+            }
             release();
             await new Promise<void>((resolve) =>
               input.signal.addEventListener("abort", () => resolve(), {
@@ -2258,7 +2422,8 @@ describe("Pi Skill Run integration", function () {
           },
         };
       },
-    });
+    };
+    const coordinator = createPiSkillRunCoordinator(options);
     const args = request();
     args.onProgress = (event) => {
       if (event.type === "request-created") requestId = String(event.requestId);
@@ -2268,12 +2433,17 @@ describe("Pi Skill Run integration", function () {
     await coordinator.interrupt(requestId);
     assert.equal((await coordinator.readModel(requestId)).status, "suspended");
     assert.isFalse((await coordinator.list())[0].attention);
-    const result = await coordinator.reply(requestId, "Continue");
     assert.equal((await running).status, "deferred");
+    await coordinator.dispose();
+    const reopened = createPiSkillRunCoordinator(options);
+    await reopened.recover(requestId);
+    const result = await reopened.reply(requestId, "Continue");
     assert.equal(result.requestId, requestId);
     assert.equal(result.status, "succeeded", JSON.stringify(result));
-    assert.equal((await coordinator.readModel(requestId)).mode, "auto");
+    assert.nestedPropertyVal(result.responseJson, "provenance.repairRounds", 1);
+    assert.equal((await reopened.readModel(requestId)).mode, "auto");
     assert.equal(focuses, 0);
+    await reopened.dispose();
   });
 
   it("selects every admitted owner and focuses only interactive launches", async function () {
@@ -2643,7 +2813,7 @@ describe("Pi Skill Run integration", function () {
       mutationId: "limit-decline",
     });
     await restored.waitForSequenceOutcome(result.requestId);
-    assert.equal(invocations, 1);
+    assert.equal(invocations, 4, "one resumed attempt and three repairs");
     assert.equal(
       (await restored.readProviderResult(result.requestId)).error,
       "skill_result_not_submitted",
