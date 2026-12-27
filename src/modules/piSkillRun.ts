@@ -3806,40 +3806,16 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           summary.retained++;
           continue;
         }
-        if (state.outcome && state.applyReceipt && state.applyInputs) {
-          await reattachWorkflowApply(state);
-          summary.retained++;
-          continue;
-        }
         // A finalized result is not complete until the Workflow applied it. The
         // apply seam runs on an in-memory run state a restart cannot rebuild,
         // so the owner can only reattach through the existing Workflow slot
         // coordinator. Without a restored reservation and captured apply
         // inputs the apply input is unavailable: that is a hold, never a
         // second finalizer and never a replay.
-        if (state.outcome && !state.applyReceipt) {
-          if (!state.reservation || !state.applyInputs) {
-            summary.holds++;
-            if (state.status !== "recovery_required")
-              await setStatus(
-                state,
-                "recovery_required",
-                "skill_run_apply_input_unavailable",
-              );
-            continue;
-          }
-          const slot = restoredSlots.get(state.reservation.submissionUnitId);
-          if (!slot || !(await slot.ensureSlot("host-apply"))) {
-            summary.holds++;
-            await setStatus(
-              state,
-              "recovery_required",
-              "skill_run_apply_slot_unavailable",
-            );
-            continue;
-          }
+        if (state.outcome) {
           await reattachWorkflowApply(state);
-          summary.retained++;
+          if (state.terminalAck) summary.retained++;
+          else summary.holds++;
           continue;
         }
         if (assessment.hasHolds) {
@@ -3852,8 +3828,17 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             );
           continue;
         }
-        if (state.status !== "running" || !state.prepared) {
+        if (state.status !== "running") {
           summary.retained++;
+          continue;
+        }
+        if (!state.prepared) {
+          summary.holds++;
+          await setStatus(
+            state,
+            "recovery_required",
+            "prepared_snapshot_unavailable",
+          );
           continue;
         }
         if (!assessment.safeToResume) {
@@ -3882,14 +3867,16 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           continue;
         }
         if (lifecycle.closed) break;
-        const restartModel = options.resolveModel
-          ? await options.resolveModel(state.selection)
-          : resolvePiModelSelection({
-              kind: "skillRun",
-              ownerSelection: state.selection,
-              catalog: await loadPiModelCatalog(),
-              credentials: listPiCredentials(),
-            });
+        const restartModel = await resolveRunModel(state).catch(() => null);
+        if (!restartModel) {
+          await setStatus(
+            state,
+            "recovery_required",
+            "skill_run_model_unavailable",
+          );
+          summary.holds++;
+          continue;
+        }
         if (
           restartModel.authVariant === "chatgpt" &&
           !(await startupRestartConsentAllows(state, restartModel))
@@ -3918,6 +3905,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         summary.continued++;
       } catch {
         summary.holds++;
+        if (state.status === "running" && !state.outcome)
+          await setStatus(
+            state,
+            "recovery_required",
+            "skill_run_recovery_hold",
+          ).catch(() => undefined);
       }
     }
     return summary;
@@ -4027,7 +4020,14 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
    * run whose apply is still claimed stays a hold instead of being re-applied.
    */
   async function reattachWorkflowApply(state: State) {
-    const inputs = state.applyInputs!;
+    const inputs = state.applyInputs;
+    const hold = async (code: string) => {
+      if (state.status !== "recovery_required" || state.failure !== code)
+        await setStatus(state, "recovery_required", code);
+    };
+    if (state.applyReceipt?.status === "claimed")
+      return hold("skill_run_apply_claimed");
+    if (!inputs) return hold("skill_run_apply_input_unavailable");
     const outcome = state.outcome!;
     const ackId = [inputs.workflowRunId, inputs.jobId]
       .filter(Boolean)
@@ -4036,16 +4036,14 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     // claimed effect for apply work that was never attempted, so an existing
     // receipt is only ever completed, never re-issued.
     if (state.applyReceipt) {
-      if (state.applyReceipt.status === "claimed") {
-        // The effect is unconfirmed. Nothing in this owner can prove it, so the
-        // run holds and no second claim is ever created.
-        await setStatus(state, "recovery_required", "skill_run_apply_claimed");
-        return;
-      }
       if (!state.terminalAck) await acknowledgeTerminal(state.requestId, ackId);
       await releaseRestoredSlot(state);
       return;
     }
+    if (!state.reservation) return hold("skill_run_apply_input_unavailable");
+    const slot = restoredSlots.get(state.reservation.submissionUnitId);
+    if (!slot || !(await slot.ensureSlot("host-apply")))
+      return hold("skill_run_apply_slot_unavailable");
     if (outcome.status !== "succeeded") {
       // A non-succeeded run has no apply effect to prove, so the existing
       // claim/receipt/ack owners complete it idempotently.
@@ -4061,11 +4059,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     // not prove it. The approved contract makes missing apply input a hold, so
     // the run waits for the Workflow's own apply path instead of claiming a
     // success this owner cannot verify.
-    await setStatus(
-      state,
-      "recovery_required",
-      "skill_run_apply_input_unavailable",
-    );
+    return hold("skill_run_apply_input_unavailable");
   }
   /**
    * A recovered run keeps its original slot until the whole chain settled:
@@ -4244,7 +4238,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         "recovery_required",
       ].includes(state.status),
       recoveryActions:
-        state.status === "recovery_required" ? ["cancel-run"] : [],
+        state.status === "recovery_required" &&
+        !states.get(state.requestId)?.outcome
+          ? ["cancel-run"]
+          : [],
       canArchive: terminal(state.status),
       messageCount: state.counts.user + state.counts.assistant,
     }));

@@ -833,6 +833,46 @@ describe("Pi owner lifecycle integration", function () {
     });
   }
 
+  it("isolates missing preparation between recoverable owners and blocks unaccounted admission", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      queue: new WorkflowSubmissionQueue(),
+    });
+    for (const ownerId of ["a", "b", "c"]) {
+      const owner = { kind: "skill_run" as const, ownerId };
+      await createPiOwner(owner, root);
+      await appendPiOwnerFact(
+        owner,
+        {
+          kind: "skill_run_admitted",
+          payload: { skillId: "skill", taskName: ownerId, mode: "auto" },
+        },
+        root,
+      );
+      await appendPiOwnerFact(
+        owner,
+        {
+          kind: "skill_run_status",
+          payload: { status: ownerId === "b" ? "running" : "waiting_user" },
+        },
+        root,
+      );
+    }
+    assert.isFalse(await coordinator.restoreReservations());
+    assert.include(await coordinator.reconcile(), {
+      holds: 1,
+      retained: 2,
+      continued: 0,
+    });
+    const reopened = createPiSkillRunCoordinator({ root });
+    assert.include(await reopened.readModel("b"), {
+      status: "recovery_required",
+      failure: "prepared_snapshot_unavailable",
+    });
+    await reopened.dispose();
+    await coordinator.dispose();
+  });
+
   it("reconciles a running Skill Run without replaying its unknown tool work", async function () {
     // A run interrupted mid-flight: dispatched, still running, with a tool
     // call whose authoritative outcome has never been observed.
@@ -1057,6 +1097,7 @@ describe("Pi owner lifecycle integration", function () {
 
   for (const { continuation, mode } of [
     { continuation: "startup", mode: "auto" },
+    { continuation: "model unavailable", mode: "auto" },
     { continuation: "explicit", mode: "auto" },
     { continuation: "startup", mode: "interactive" },
   ] as const) {
@@ -1115,7 +1156,7 @@ describe("Pi owner lifecycle integration", function () {
           kind: "skill_run_status",
           payload: {
             status:
-              continuation === "startup" ? "running" : "recovery_required",
+              continuation === "explicit" ? "recovery_required" : "running",
           },
         },
         root,
@@ -1136,7 +1177,7 @@ describe("Pi owner lifecycle integration", function () {
       // to be restored first. Reconcile alone must never dispatch without one.
       const unreconciled = await restarted.reconcile();
       assert.equal(unreconciled.continued, 0);
-      assert.equal(unreconciled.holds, continuation === "startup" ? 1 : 0);
+      assert.equal(unreconciled.holds, continuation === "explicit" ? 0 : 1);
       assert.equal(dispatched, 0, "no reservation, no dispatch");
       assert.isFalse(
         (await restarted.readModel(requestId)).canContinueRecovery,
@@ -1156,7 +1197,7 @@ describe("Pi owner lifecycle integration", function () {
           kind: "skill_run_status",
           payload: {
             status:
-              continuation === "startup" ? "running" : "recovery_required",
+              continuation === "explicit" ? "recovery_required" : "running",
           },
         },
         root,
@@ -1175,12 +1216,16 @@ describe("Pi owner lifecycle integration", function () {
       queued.start();
       const lifecycle = createPiRuntimeLifecycle({ capacity: 4 });
       let resumedEntered = false;
+      let unavailable = continuation === "model unavailable";
       const withSlot = createPiSkillRunCoordinator({
         root,
         queue: queued,
         lifecycle,
         prepare: prepareFor(root),
-        resolveModel: async () => model,
+        resolveModel: async () => {
+          if (unavailable) throw new Error("unavailable");
+          return model;
+        },
         definitions: async () => [],
         execution: () => {
           dispatched++;
@@ -1208,9 +1253,16 @@ describe("Pi owner lifecycle integration", function () {
         "the durable reservation was restored",
       );
       const reconciled = await withSlot.reconcile();
-      assert.equal(reconciled.holds, 0);
+      assert.equal(reconciled.holds, unavailable ? 1 : 0);
+      if (unavailable) {
+        assert.include(await withSlot.readModel(requestId), {
+          status: "recovery_required",
+          failure: "skill_run_model_unavailable",
+        });
+        unavailable = false;
+      }
       assert.equal(reconciled.continued, continuation === "startup" ? 1 : 0);
-      if (continuation === "explicit") {
+      if (continuation !== "startup") {
         assert.equal(
           dispatched,
           0,
@@ -1356,6 +1408,79 @@ describe("Pi owner lifecycle integration", function () {
     assert.isFalse(readable, "a deleted owner must not be readable");
     await coordinator.dispose();
   });
+
+  for (const claimed of [true, false]) {
+    it(`offers diagnostics without replay for blocked writeback (claimed: ${claimed})`, async function () {
+      const owner = {
+        kind: "skill_run" as const,
+        ownerId: "blocked-writeback",
+      };
+      await createPiOwner(owner, root);
+      await appendPiOwnerFact(
+        owner,
+        {
+          kind: "skill_run_admitted",
+          payload: { skillId: "skill", taskName: "task", mode: "auto" },
+        },
+        root,
+      );
+      await appendPiOwnerFact(
+        owner,
+        {
+          kind: "skill_run_outcome",
+          payload: {
+            result: {
+              status: "succeeded",
+              requestId: owner.ownerId,
+              fetchType: "result",
+            },
+          },
+        },
+        root,
+      );
+      if (claimed)
+        await appendPiOwnerFact(
+          owner,
+          {
+            kind: "skill_run_apply_receipt",
+            payload: {
+              applyKey: "pi-skill-apply:blocked-writeback",
+              status: "claimed",
+            },
+          },
+          root,
+        );
+      const coordinator = createPiSkillRunCoordinator({ root });
+      await coordinator.reconcile();
+      await coordinator.reconcile();
+      const model = await coordinator.readModel(owner.ownerId);
+      assert.equal(model.outcome?.status, "succeeded");
+      assert.equal(model.applyReceipt?.status, claimed ? "claimed" : undefined);
+      assert.equal(
+        model.failure,
+        claimed
+          ? "skill_run_apply_claimed"
+          : "skill_run_apply_input_unavailable",
+      );
+      const regions = await createPiSkillRunsWorkspaceSurfaceAdapter(
+        coordinator,
+      ).readOwnerRegions({
+        owner: createPiSkillRunsWorkspaceOwner(owner.ownerId),
+        kinds: ["owner-control", "owner-details"],
+      });
+      assert.isFalse(regions["owner-control"]!.execution.canCancel);
+      assert.isEmpty(
+        (await coordinator.list()).find(
+          (row) => row.requestId === owner.ownerId,
+        )!.recoveryActions,
+      );
+      const actions = regions["owner-details"]!.actions;
+      assert.include(actions, "open-diagnostics");
+      assert.notInclude(actions, "check-owner-recovery");
+      assert.notInclude(actions, "continue-owner-recovery");
+      await coordinator.dispose();
+    });
+  }
 
   for (const inputsPresent of [true, false]) {
     it(`settles a recovered terminal apply receipt (inputs present: ${inputsPresent})`, async function () {

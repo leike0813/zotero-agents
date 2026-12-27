@@ -400,6 +400,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 # Pi Skill Run 执行硬约束
 
+- 启动恢复逐任务处理。运行中的任务缺少准备快照或无法解析模型时，保留原请求并记录恢复原因。已有执行结果但写回受阻时展示诊断，禁止提供取消、检查执行恢复或继续推理的操作。
+
 - `piSkillRun.ts` 只由 Workflow 的 `builtin-pi` / `skillrunner.job.v1` admission 创建 owner。模式在 admission 固定；新 ACP 与 Pi 请求共享 `skillRunPreparation.ts` / `skillRunFinalizer.ts` v1，缺少版本的既有 ACP owner 保持 legacy。
 - 成功必须通过独占、schema 有效的 `submit_skill_result` 单次封存；provider outcome、Workflow ApplyReceipt 与 terminal ack 各自持久化。取消不能覆盖封存结果，未知或未结算效果不得重放。
 - `ask_user` 仅用于 Interactive，由共享 `userInteractionContract.ts` 定义多问题、owner 文件引用与 revision CAS；普通工具结算后才能发布等待。Interrupt 保持原 request 并暂停，继续仅接受文本。

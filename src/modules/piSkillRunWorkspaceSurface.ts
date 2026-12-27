@@ -278,7 +278,9 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
         "assistant-workspace-source-zotero-agent" as never,
         "Zotero Agent",
       );
-      const terminal = TERMINAL_STATUSES.includes(display.providerStatus);
+      const terminal =
+        TERMINAL_STATUSES.includes(display.providerStatus) ||
+        (model.status === "recovery_required" && !!model.outcome);
       const busy = display.providerStatus === "running";
       const usageSummary = summarizePiUsageForDisplay(
         model.usage.purposeTotals,
@@ -587,7 +589,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
               ...(display.error ? ["open-diagnostics" as const] : []),
               "export-diagnostics",
               ...restartConsentActions,
-              ...(model.status === "recovery_required"
+              ...(model.status === "recovery_required" && !terminal
                 ? ["check-owner-recovery" as const]
                 : []),
               ...(model.canContinueRecovery
