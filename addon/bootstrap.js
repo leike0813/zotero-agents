@@ -99,7 +99,15 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
     `${rootURI}/content/scripts/__addonRef__.js`,
     ctx,
   );
-  await Zotero.__addonInstance__.hooks.onStartup(version);
+  const plugin = Zotero.__addonInstance__;
+  await plugin.hooks.onStartup(
+    version,
+    reason === ADDON_UPGRADE || reason === ADDON_DOWNGRADE,
+    () =>
+      Services.prefs
+        .getChildList(plugin.data.config.prefsPrefix + ".")
+        .some((key) => Services.prefs.prefHasUserValue(key)),
+  );
 }
 
 async function onMainWindowLoad({ window }, reason) {

@@ -23,6 +23,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   tagVocabularyStagedJson: string;
   literatureMigrationOnboardingMarkerJson: string;
   seenReleaseAnnouncementsJson: string;
+  firstAnnouncementVersion: string;
   collectSkillRunFeedbackEnabled: boolean;
   markdownReaderEnabled: boolean;
   assistantExecutionDisplayMode: string;

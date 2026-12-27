@@ -57,7 +57,10 @@ import { resolveDashboardLiteratureMigrationService } from "./modules/dashboard/
 import { createLiteratureMigrationOnboardingCoordinator } from "./modules/literatureMigrationOnboarding";
 import { createReleaseAnnouncement } from "./modules/releaseAnnouncement";
 import {
-  currentReleaseAnnouncement,
+  announcementAssets,
+  initialAnnouncementVersion,
+  selectAnnouncementIds,
+  type AnnouncementAction,
   localizeReleaseAnnouncement,
 } from "./modules/releaseAnnouncementContent";
 import { openReleaseAnnouncementDialog } from "./modules/releaseAnnouncementDialog";
@@ -239,6 +242,7 @@ let startupAddonVersion = "";
 let releaseAnnouncement:
   | ReturnType<typeof createReleaseAnnouncement>
   | undefined;
+let announcementPreview: typeof releaseAnnouncement;
 let literatureMigrationOnboarding: ReturnType<
   typeof createLiteratureMigrationOnboardingCoordinator
 > | null = null;
@@ -880,8 +884,28 @@ export async function ensureWorkflowRegistryAndMenu(
   }
 }
 
-async function onStartup(addonVersion?: string) {
+async function onStartup(
+  addonVersion?: string,
+  upgraded = false,
+  hasProfile?: () => boolean,
+) {
   startupAddonVersion = String(addonVersion || "").trim();
+  // Capture the profile before other startup services write their preferences.
+  if (startupAddonVersion && hasProfile) {
+    try {
+      if (!getPref("firstAnnouncementVersion"))
+        setPref(
+          "firstAnnouncementVersion",
+          initialAnnouncementVersion(
+            startupAddonVersion,
+            upgraded,
+            hasProfile(),
+          ),
+        );
+    } catch (error) {
+      console.warn("[release-announcement] profile detection failed", error);
+    }
+  }
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
@@ -1060,26 +1084,72 @@ function openMigrationDashboard(runId?: string) {
   }).catch((error) => console.warn("[migration] open dashboard failed", error));
 }
 
-function scheduleStartupDialogs() {
-  if (!addon.data.initialized || releaseAnnouncement || !Zotero.getMainWindow())
-    return;
-  const content = currentReleaseAnnouncement;
-  const announcement = createReleaseAnnouncement({
-    id: content.id,
-    debug: isDebugModeEnabled(),
-    hasSeen: (id) => seenReleaseAnnouncements().includes(id),
-    markSeen: (id) =>
+function openAnnouncementAction(action: AnnouncementAction) {
+  const window = Zotero.getMainWindow();
+  if (action === "migration") return openMigrationDashboard();
+  const task =
+    action === "workspace"
+      ? openAssistantWorkspaceSidebar({ window })
+      : onPrefsEvent(
+          {
+            content: "openPreferencesPane",
+            settings: "openZoteroAgentSettings",
+            help: "openHelpCenter",
+          }[action],
+          { window },
+        );
+  void task.catch((error) =>
+    console.warn("[release-announcement] action failed", error),
+  );
+}
+
+function createAnnouncementWindow(debug: boolean) {
+  const ids = selectAnnouncementIds({
+    ids: Object.keys(announcementAssets),
+    version: startupAddonVersion,
+    firstVersion: String(getPref("firstAnnouncementVersion") || "legacy"),
+    seen: seenReleaseAnnouncements(),
+    debug,
+  });
+  return createReleaseAnnouncement({
+    ids,
+    hasMigration: ids.some((id) =>
+      announcementAssets[id]?.actions?.includes("migration"),
+    ),
+    debug,
+    markSeen: (shown) =>
       setPref(
         "seenReleaseAnnouncementsJson",
-        JSON.stringify([...new Set([...seenReleaseAnnouncements(), id])]),
+        JSON.stringify([...new Set([...seenReleaseAnnouncements(), ...shown])]),
       ),
     openDialog: (events) =>
       openReleaseAnnouncementDialog({
-        ...localizeReleaseAnnouncement(content),
+        pages: ids.map((id) =>
+          localizeReleaseAnnouncement(id, announcementAssets[id]),
+        ),
+        debug,
+        onAction: openAnnouncementAction,
         ...events,
       }),
     openMigration: openMigrationDashboard,
   });
+}
+
+function previewAnnouncements() {
+  if (
+    !isDebugModeEnabled() ||
+    releaseAnnouncement?.focus() ||
+    announcementPreview?.focus()
+  )
+    return;
+  announcementPreview = createAnnouncementWindow(true);
+  announcementPreview.start();
+}
+
+function scheduleStartupDialogs() {
+  if (!addon.data.initialized || releaseAnnouncement || !Zotero.getMainWindow())
+    return;
+  const announcement = createAnnouncementWindow(isDebugModeEnabled());
   releaseAnnouncement = announcement;
   try {
     announcement.start();
@@ -1242,11 +1312,7 @@ function scheduleLiteratureMigrationOnboarding() {
       showReminder: async ({ choose }) => {
         const announcement = releaseAnnouncement;
         if (announcement) {
-          if (
-            currentReleaseAnnouncement.migration &&
-            (await announcement.offerMigration(choose))
-          )
-            return;
+          if (await announcement.offerMigration(choose)) return;
           await announcement.closed;
           if (announcement !== releaseAnnouncement) return;
         }
@@ -1324,6 +1390,15 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
       run: () => {
         registerSelectionSampleMenu();
         registerAcpBackendRefreshCacheDiagnosticMenu();
+        addon.data.ztoolkit.Menu.register("menuTools", {
+          tag: "menuitem",
+          id: `${addon.data.config.addonRef}-preview-announcements`,
+          label: localizedMessage(
+            "release-announcement-preview",
+            "Preview release announcements",
+          ),
+          commandListener: previewAnnouncements,
+        });
       },
     });
   }
@@ -1511,6 +1586,8 @@ async function runShutdownStepWithTimeout(
 async function onShutdown(): Promise<void> {
   const announcement = releaseAnnouncement;
   releaseAnnouncement = undefined;
+  announcementPreview?.close();
+  announcementPreview = undefined;
   literatureMigrationOnboarding?.shutdown();
   announcement?.close();
 

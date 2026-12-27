@@ -27,6 +27,7 @@ declare namespace _ZoteroTypes {
       "tagVocabularyStagedJson": string;
       "literatureMigrationOnboardingMarkerJson": string;
       "seenReleaseAnnouncementsJson": string;
+      "firstAnnouncementVersion": string;
       "collectSkillRunFeedbackEnabled": boolean;
       "markdownReaderEnabled": boolean;
       "assistantStreamingRenderEnabled": boolean;

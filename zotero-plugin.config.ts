@@ -1,5 +1,5 @@
 import { defineConfig } from "zotero-plugin-scaffold";
-import type { Plugin } from "esbuild";
+import type { BuildOptions, Plugin } from "esbuild";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
@@ -11,6 +11,10 @@ import {
 } from "./scripts/patch-zotero-test-runner";
 import { stageDirectSynthesisBundle } from "./scripts/run-zotero-direct";
 import { profileSpan } from "./scripts/test-profile";
+import {
+  loadReleaseAnnouncements,
+  RELEASE_ANNOUNCEMENTS_DEFINE,
+} from "./scripts/release-announcements";
 import {
   dashboardSynthesisSidecarRegionElisionPlugin,
   runtimeDiagnosticsSideEffectsPlugin,
@@ -541,6 +545,22 @@ export default defineConfig({
 
   build: {
     hooks: {
+      "build:init": async (ctx) => {
+        const announcements = await loadReleaseAnnouncements();
+        const mainBundle = ctx.build.esbuildOptions.find(
+          (option: BuildOptions) =>
+            option.entryPoints === "src/index.ts" ||
+            (Array.isArray(option.entryPoints) &&
+              option.entryPoints.includes("src/index.ts")),
+        );
+        if (!mainBundle) {
+          throw new Error("release_announcements_main_bundle_missing");
+        }
+        mainBundle.define = {
+          ...mainBundle.define,
+          [RELEASE_ANNOUNCEMENTS_DEFINE]: JSON.stringify(announcements),
+        };
+      },
       "build:bundle": (ctx) => writePiRuntimeBuildIdentity(ctx.dist),
       "build:pack": (ctx) => {
         assertPiRuntimeBuildPublishable(ctx.dist);

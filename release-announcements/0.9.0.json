@@ -1,0 +1,258 @@
+{
+  "actions": ["migration"],
+  "locales": {
+    "de": {
+      "title": "Hintergrundbetrieb, neue Oberfläche und semantische Suche",
+      "intro": "Seit Version 0.8.4 ist viel Zeit vergangen. Neben den sichtbaren Änderungen an der Oberfläche haben wir auch unter der Haube vieles neu aufgebaut. Danke für Ihre Geduld.",
+      "highlights": [
+        {
+          "title": "Wissensorganisation und Indexierung laufen jetzt im Hintergrund",
+          "body": "Die Synthese-Arbeitsumgebung (Synthesis) arbeitet nun als eigener Hintergrundprozess. Zeitaufwendige Schritte wie der Aufbau des Suchindex blockieren das Zotero-Hauptfenster nicht mehr, sodass Sie währenddessen ungestört lesen und suchen können."
+        },
+        {
+          "title": "Komplett neu aufgebaute Oberfläche für flüssigere Bedienung",
+          "body": "Dashboard, Assistenten-Seitenleiste und Synthesis-Arbeitsbereich wurden von Grund auf erneuert und aktualisieren sich nun getrennt voneinander. Wenn der Assistent etwa eine längere Antwort schreibt, wird nur der laufende Gesprächsbereich neu gezeichnet."
+        },
+        {
+          "title": "Artikel nach Bedeutung statt exaktem Titel finden",
+          "body": "Sobald Sie in den Einstellungen die optionale semantische Suche aktivieren und den Index erstellen, können Sie Artikel und bereits zusammengestellte Topic-Abschnitte in eigenen Worten durchsuchen, selbst wenn Ihnen genaue Schlüsselwörter entfallen sind."
+        },
+        {
+          "title": "Literaturanalyse ergänzt Bewertungen, auch nachträglich allein",
+          "body": "Die Literaturanalyse berechnet nun zusätzlich eine Bewertung. Bei älteren Einträgen, deren Zitationsdaten bereits migriert wurden und bei denen Zusammenfassung, Referenzen und Zitationsanalyse vollständig und gültig vorliegen, ergänzt ein erneuter Lauf automatisch nur die fehlende Bewertung, ohne die gesamte Analyse zu wiederholen."
+        }
+      ],
+      "notice": "Wenn Sie mit einer älteren Version Literatur-Notizen erstellt haben, nutzt das gespeicherte Format für References und Citation Analysis noch den alten Stand. Öffnen Sie {dashboard} → {migrations}, prüfen Sie im Assistenten zuerst die Vorschau und führen Sie die Migration erst nach Ihrer Bestätigung aus."
+    },
+    "en-US": {
+      "title": "Background processing, rebuilt interface, and search by meaning",
+      "intro": "It has been a long stretch since 0.8.4. Beyond the changes you can see on screen, we rebuilt a large share of the internals as well. Thank you for waiting patiently for this release.",
+      "highlights": [
+        {
+          "title": "Indexing and research organization now run in the background",
+          "body": "The Synthesis research workbench now runs as a dedicated background service. Time-consuming work like building search indexes no longer ties up the main Zotero window, so you can keep browsing your library and reading PDFs."
+        },
+        {
+          "title": "Rebuilt interface for smoother everyday interaction",
+          "body": "We reconstructed the plugin's entire front end. The Dashboard, chat sidebar, and Synthesis workbench now update independently, so when the assistant streams a long reply, only the conversation area refreshes instead of slowing down the rest of the screen."
+        },
+        {
+          "title": "Find papers by meaning in your own words",
+          "body": "After turning on optional semantic search and building the index, you can search across your papers and organized Topic sections by describing what you remember, even when the exact words from the title slip your mind."
+        },
+        {
+          "title": "Literature analysis adds paper scoring, with score-only backfill",
+          "body": "Literature analysis now scores papers as well. For older papers whose citation data is already migrated and whose digest, references, and citation analysis notes are all present and valid, running analysis again fills in just the score instead of repeating the full run."
+        }
+      ],
+      "notice": "If you generated literature notes with an older version, the storage format for References and Citation Analysis has been updated. Open {dashboard} → {migrations}, review the preview list in the migration wizard first, and apply the update only after confirming."
+    },
+    "es-ES": {
+      "title": "Proceso en segundo plano, interfaz renovada y búsqueda por significado",
+      "intro": "Ha pasado bastante tiempo desde la versión 0.8.4. Además de lo que se ve en pantalla, también hemos rehecho buena parte del funcionamiento interno. Gracias por esperar con paciencia esta actualización.",
+      "highlights": [
+        {
+          "title": "La indexación y la organización temática pasan a segundo plano",
+          "body": "El entorno de investigación Synthesis ahora funciona en un servicio independiente en segundo plano. Las tareas lentas, como construir el índice, ya no frenan la ventana principal de Zotero, así que puedes seguir buscando y leyendo artículos con normalidad."
+        },
+        {
+          "title": "Interfaz reconstruida para responder con más fluidez",
+          "body": "Hemos vuelto a construir todas las pantallas del complemento. El panel de control, la barra lateral de conversación y Synthesis ahora se actualizan por separado: cuando el asistente escribe una respuesta larga, solo se refresca esa conversación."
+        },
+        {
+          "title": "Encuentra artículos por su significado con tus propias palabras",
+          "body": "Al activar la búsqueda semántica opcional y generar el índice, puedes buscar artículos y secciones Topic ya organizadas explicando la idea con tus palabras, aunque no recuerdes los términos exactos del título."
+        },
+        {
+          "title": "El análisis bibliográfico incorpora puntuación, con modo solo puntuación",
+          "body": "Ahora el análisis de literatura también asigna una puntuación a cada artículo. En trabajos antiguos cuyos datos de citas ya estén migrados y cuyas notas de resumen, referencias y análisis de citas sigan completas y vigentes, volver a ejecutarlo solo añade la puntuación sin repetir todo el proceso."
+        }
+      ],
+      "notice": "Si generaste notas de literatura con una versión anterior, el formato guardado de References y Citation Analysis ha cambiado. Abre {dashboard} → {migrations}, revisa primero la vista previa en el asistente y aplica la migración solo cuando confirmes que todo es correcto."
+    },
+    "fr-FR": {
+      "title": "Traitement en arrière-plan, interface refondue et recherche par le sens",
+      "intro": "Beaucoup de temps s’est écoulé depuis la version 0.8.4. Au-delà des nouveautés visibles à l’écran, nous avons également reconstruit une grande partie des rouages internes. Merci pour votre patience.",
+      "highlights": [
+        {
+          "title": "L’indexation et la synthèse tournent désormais en arrière-plan",
+          "body": "L’espace de recherche Synthesis s’exécute maintenant dans un service d’arrière-plan indépendant. Les tâches longues comme la création de l’index ne ralentissent plus la fenêtre principale de Zotero : vous pouvez continuer à parcourir votre bibliothèque et lire vos PDF."
+        },
+        {
+          "title": "Une interface reconstruite pour plus de fluidité",
+          "body": "Toutes les vues du plugin ont été reconstruites. Le tableau de bord, la barre latérale de discussion et l’espace Synthesis se mettent désormais à jour séparément. Quand l’assistant rédige une longue réponse, seule la zone de conversation se rafraîchit."
+        },
+        {
+          "title": "Retrouvez des articles par le sens avec vos propres mots",
+          "body": "Une fois la recherche sémantique facultative activée et l’index créé, vous pouvez retrouver des articles et des sections Topic déjà organisées en décrivant une idée avec vos propres termes, même si les mots exacts du titre vous échappent."
+        },
+        {
+          "title": "L’analyse ajoute une note, avec rattrapage rapide pour les anciens articles",
+          "body": "L’analyse de littérature attribue désormais une note à chaque article. Pour les documents plus anciens dont les citations ont déjà été migrées et dont le résumé, les références et l’analyse des citations restent complets et valides, une nouvelle exécution complète uniquement la note sans refaire toute l’analyse."
+        }
+      ],
+      "notice": "Si vous avez généré des notes avec une ancienne version, le format des données References et Citation Analysis a évolué. Ouvrez {dashboard} → {migrations}, vérifiez d’abord l’aperçu dans l’assistant, puis lancez la migration après confirmation."
+    },
+    "it-IT": {
+      "title": "Esecuzione in background, interfaccia rinnovata e ricerca per significato",
+      "intro": "È passato molto tempo dalla 0.8.4. Oltre ai cambiamenti visibili sullo schermo, abbiamo riscritto buona parte delle fondamenta interne. Grazie per la pazienza nell’aspettare questa versione.",
+      "highlights": [
+        {
+          "title": "Indicizzazione e organizzazione della ricerca ora in background",
+          "body": "L’area di ricerca Synthesis ora gira come servizio separato in background. Le operazioni lunghe, come la creazione dell’indice, non rallentano più la finestra principale di Zotero, così puoi continuare a cercare e leggere articoli senza interruzioni."
+        },
+        {
+          "title": "Interfaccia ricostruita per un’interazione più fluida",
+          "body": "Abbiamo rifatto l’intero front-end del plugin. Pannello di controllo, barra laterale della chat e Synthesis ora si aggiornano in modo indipendente: quando l’assistente genera una risposta lunga, si aggiorna solo la conversazione in corso."
+        },
+        {
+          "title": "Trova gli articoli per significato con parole tue",
+          "body": "Attivando la ricerca semantica opzionale e creando l’indice, puoi cercare tra i tuoi articoli e le sezioni Topic già organizzate descrivendo il concetto con parole tue, anche se non ricordi le parole esatte del titolo."
+        },
+        {
+          "title": "L’analisi della letteratura aggiunge il punteggio, senza ripetere tutto",
+          "body": "Ora l’analisi assegna anche un punteggio all’articolo. Per gli articoli meno recenti con dati di citazione già migrati e note di riassunto, riferimenti e analisi delle citazioni complete e valide, un nuovo avvio calcola automaticamente solo il punteggio mancante."
+        }
+      ],
+      "notice": "Se hai creato note di letteratura con una versione precedente, il formato dei dati References e Citation Analysis è stato aggiornato. Apri {dashboard} → {migrations}, controlla prima l’anteprima nella procedura guidata e applica la migrazione solo dopo aver confermato."
+    },
+    "ja-JP": {
+      "title": "バックグラウンド処理、画面の全面刷新、意味での文献検索",
+      "intro": "0.8.4 から長い時間が経ちました。画面上の変化だけでなく、裏側の仕組みも大きく作り直しています。このバージョンまでお待ちいただき、ありがとうございます。",
+      "highlights": [
+        {
+          "title": "知識整理とインデックス作成をバックグラウンドへ分離",
+          "body": "総合研究ワークベンチ（Synthesis）が独立したバックグラウンドプロセスで動くようになりました。インデックス作成のような時間のかかる処理の間も、Zotero のメイン画面で普段どおり文献を探したり PDF を読んだりできます。"
+        },
+        {
+          "title": "プラグイン画面を全面再構築し、動作をより軽快に",
+          "body": "ダッシュボード、チャットサイドバー、Synthesis ワークベンチの各画面を作り直し、それぞれ独立して更新されるようになりました。たとえばアシスタントが長い回答を出力している間も、更新されるのは会話欄だけで他の操作を重くしません。"
+        },
+        {
+          "title": "自分の言葉で、意味から論文を探せるように",
+          "body": "設定でオプションのセマンティック検索を有効にしてインデックスを作ると、タイトルの正確な単語を覚えていなくても、自然な表現で関連論文や整理済みのトピック小節（Topic）を検索できます。"
+        },
+        {
+          "title": "文献分析に論文スコアを追加、既存文献はスコアのみ補完",
+          "body": "文献分析で論文スコアも算出するようになりました。引用データの移行が済んでおり、要約・参考文献・引用分析の 3 ノートがそろって有効な過去の文献は、再実行すると自動でスコアだけを補完します。全体をやり直す必要はありません。"
+        }
+      ],
+      "notice": "以前のバージョンで作成した文献ノートでは、References と Citation Analysis の保存形式が古くなっています。{dashboard} → {migrations} を開き、移行ウィザードのプレビューを確認したうえで移行を適用してください。"
+    },
+    "ko-KR": {
+      "title": "백그라운드 실행, 전면 개편된 화면, 의미 기반 논문 검색",
+      "intro": "0.8.4 이후 꽤 오랜 시간이 흘렀습니다. 눈에 보이는 화면 변화뿐 아니라 보이지 않는 내부 구조까지 함께 다듬었습니다. 기다려 주셔서 감사합니다.",
+      "highlights": [
+        {
+          "title": "지식 정리와 색인 작업을 백그라운드로 분리",
+          "body": "종합 연구 워크벤치(Synthesis)가 이제 독립된 백그라운드 서비스로 동작합니다. 색인 생성처럼 시간이 걸리는 작업이 돌아가는 동안에도 Zotero 기본 창에서 평소처럼 문헌을 찾고 논문을 읽을 수 있습니다."
+        },
+        {
+          "title": "플러그인 화면 전면 재구성으로 더 가벼워진 반응 속도",
+          "body": "대시보드, 오른쪽 대화 사이드바, Synthesis 워크벤치까지 각 화면을 새로 구성해 서로 독립적으로 갱신되도록 바꿨습니다. 어시스턴트가 긴 답변을 출력하는 중에도 해당 대화 영역만 새로 고쳐 다른 화면이 버벅이지 않습니다."
+        },
+        {
+          "title": "제목 키워드 대신 자신의 말로 의미 검색",
+          "body": "설정에서 선택 기능인 시맨틱 검색을 켜고 색인을 만들어 두면, 논문 제목의 정확한 단어가 기억나지 않아도 자연스러운 문장으로 관련 논문과 정리된 주제 섹션(Topic)을 찾을 수 있습니다."
+        },
+        {
+          "title": "문헌 분석에 논문 점수 추가, 기존 문헌은 점수만 보완",
+          "body": "이제 문헌 분석이 논문 점수도 함께 매깁니다. 인용 데이터 마이그레이션을 마쳤고 요약·참고문헌·인용 분석 노트 세 가지가 모두 유효한 기존 문헌은 다시 실행할 때 전체를 반복하지 않고 점수만 자동으로 채워 넣습니다."
+        }
+      ],
+      "notice": "이전 버전에서 생성한 문헌 노트의 References와 Citation Analysis 저장 형식이 변경되었습니다. {dashboard} → {migrations}를 열어 마이그레이션 마법사의 미리보기 목록을 먼저 확인한 뒤 적용해 주세요."
+    },
+    "pt-BR": {
+      "title": "Execução em segundo plano, interface reconstruída e busca por significado",
+      "intro": "Passou bastante tempo desde a versão 0.8.4. Além do que aparece na tela, também reconstruímos boa parte do funcionamento interno. Obrigado por esperar com paciência por esta versão.",
+      "highlights": [
+        {
+          "title": "Indexação e organização de pesquisa agora rodam em segundo plano",
+          "body": "O espaço de pesquisa Synthesis agora funciona em um serviço dedicado em segundo plano. Tarefas demoradas, como montar o índice, não travam mais a janela principal do Zotero, permitindo que você continue consultando e lendo artigos normalmente."
+        },
+        {
+          "title": "Interface reconstruída para uma resposta mais leve e fluida",
+          "body": "Refizemos todas as telas do plugin. Painel de controle, barra lateral de conversa e Synthesis agora se atualizam de forma independente: quando o assistente escreve uma resposta longa, apenas a área da conversa é atualizada."
+        },
+        {
+          "title": "Encontre artigos pelo significado com suas próprias palavras",
+          "body": "Depois de ativar a busca semântica opcional e gerar o índice, você pode pesquisar artigos e seções Topic já organizadas descrevendo o assunto do seu jeito, mesmo sem lembrar as palavras exatas do título."
+        },
+        {
+          "title": "Análise de literatura agora atribui nota, com modo somente nota",
+          "body": "A análise de literatura passou a dar uma nota para cada artigo. Em itens antigos cujos dados de citação já foram migrados e cujas notas de resumo, referências e análise de citações continuam completas e válidas, rodar novamente preenche apenas a nota sem repetir toda a análise."
+        }
+      ],
+      "notice": "Se você gerou notas de literatura em uma versão anterior, o formato de armazenamento de References e Citation Analysis foi atualizado. Abra {dashboard} → {migrations}, confira primeiro a prévia no assistente e aplique a migração somente depois de confirmar."
+    },
+    "ru-RU": {
+      "title": "Фоновая работа, обновлённый интерфейс и поиск по смыслу",
+      "intro": "С версии 0.8.4 прошло немало времени. Помимо заметных изменений на экране, мы переработали большую часть внутренней основы. Спасибо, что терпеливо ждали это обновление.",
+      "highlights": [
+        {
+          "title": "Индексация и работа со знаниями перенесены в фон",
+          "body": "Исследовательская среда Synthesis теперь работает как отдельный фоновый процесс. Длительные операции вроде построения индекса больше не замедляют главное окно Zotero — вы можете спокойно искать и читать статьи."
+        },
+        {
+          "title": "Полностью перестроенный интерфейс для более плавной работы",
+          "body": "Мы заново собрали все экраны плагина. Панель управления, боковая панель чата и Synthesis теперь обновляются независимо друг от друга: когда помощник печатает длинный ответ, перерисовывается только область диалога."
+        },
+        {
+          "title": "Поиск статей по смыслу своими словами",
+          "body": "Если включить дополнительный семантический поиск и построить индекс, вы сможете искать публикации и уже собранные разделы Topic обычным описанием идеи, даже если точные слова из названия вылетели из головы."
+        },
+        {
+          "title": "Анализ литературы добавляет оценку, для старых статей — без полного перезапуска",
+          "body": "Теперь анализ литературы также выставляет оценку статье. Для более старых работ, у которых данные цитирования уже перенесены, а заметки с конспектом, списком литературы и анализом цитирования полны и актуальны, повторный запуск автоматически допишет только оценку."
+        }
+      ],
+      "notice": "Если вы создавали заметки литературы в старой версии, формат хранения References и Citation Analysis обновился. Откройте {dashboard} → {migrations}, сначала просмотрите список изменений в мастере и применяйте миграцию только после подтверждения."
+    },
+    "zh-CN": {
+      "title": "后台运行、全新界面与语义搜索",
+      "intro": "从 0.8.4 到 0.9.0 隔了挺长一段时间。除了看得见的界面翻新，我们把很多底层机制也重新打磨了一遍。感谢你耐心等到这一版。",
+      "highlights": [
+        {
+          "title": "知识整理与建索引转入后台，不再卡住主窗口",
+          "body": "综合研究工作台（Synthesis）现在由独立的后台进程运行。建立索引这类较耗时的工作都会在后台完成，期间可以照常在 Zotero 主窗口翻看目录、检索条目或阅读论文。"
+        },
+        {
+          "title": "重做整个插件界面，交互更轻快流畅",
+          "body": "我们重新构建了插件的各个页面。无论是任务面板、右侧对话栏还是综合研究工作台，每个区域都可以各自独立刷新。比如助手正在逐字输出长回复时，只更新正在输出的对话区，不会拖慢其他界面。"
+        },
+        {
+          "title": "用自己的话按意思找论文",
+          "body": "在设置中开启可选的语义检索并建好索引后，哪怕记不清论文标题里的原词，也可以直接用自然语言搜索相关论文和已经整理好的主题综述小节（Topic）。"
+        },
+        {
+          "title": "文献分析新增论文评分，旧文献支持只补评分",
+          "body": "文献分析现在会同时给出论文评分。如果你的旧文献已经完成引文迁移，且摘要、参考文献和引文分析三份笔记齐全有效，再次运行时会自动只补齐评分，不用重跑完整分析。"
+        }
+      ],
+      "notice": "如果你之前用旧版本生成过文献笔记，其中 References 与 Citation Analysis 的存储格式已经更新。建议打开 {dashboard} → {migrations}，跟着迁移向导先看一遍预览清单，确认无误后再应用迁移。"
+    },
+    "zh-TW": {
+      "title": "背景執行、全新介面與語意搜尋",
+      "intro": "從 0.8.4 到 0.9.0 隔了一段不短的時間。除了看得見的介面翻新，我們也把許多底層機制重新打磨了一遍。謝謝你耐心等到這一版。",
+      "highlights": [
+        {
+          "title": "知識整理與建索引移到背景，不再卡住主視窗",
+          "body": "綜合研究工作台（Synthesis）現在改由獨立的背景程序執行。建立索引這類較耗時的工作都會在背景完成，期間可以照常在 Zotero 主視窗翻閱目錄、檢索項目或閱讀論文。"
+        },
+        {
+          "title": "重做整個外掛介面，互動更輕快流暢",
+          "body": "我們重新建構了外掛的各個頁面。無論是任務面板、右側對話欄還是綜合研究工作台，每個區域都可以各自獨立更新。例如助手正在逐字輸出長回覆時，只會更新正在輸出的對話區，不會拖慢其他畫面。"
+        },
+        {
+          "title": "用自己的話依意思找論文",
+          "body": "在設定中啟用選用的語意檢索並建好索引後，即使記不清論文標題裡的原詞，也能直接用自然語言搜尋相關論文，以及已經整理好的主題綜述小節（Topic）。"
+        },
+        {
+          "title": "文獻分析新增論文評分，舊文獻支援只補評分",
+          "body": "文獻分析現在會同時給出論文評分。如果你的舊文獻已經完成引文遷移，且摘要、參考文獻與引文分析三份筆記齊全有效，再次執行時會自動只補齊評分，不必重跑完整分析。"
+        }
+      ],
+      "notice": "如果你之前用舊版本產生過文獻筆記，其中 References 與 Citation Analysis 的儲存格式已經更新。建議開啟 {dashboard} → {migrations}，跟著遷移精靈先檢視預覽清單，確認無誤後再套用遷移。"
+    }
+  }
+}
