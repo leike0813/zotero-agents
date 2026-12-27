@@ -9,6 +9,7 @@ import { resolveBackendDisplayName } from "../../../backends/displayName";
 import {
   listPiModelConfigurationChoices,
   loadPiProviderConfigurationState,
+  resolvePiModelSelection,
 } from "../../piProviderConfiguration";
 import {
   resolveProvider,
@@ -700,6 +701,61 @@ function piWorkflowChoices(options: Record<string, unknown>) {
   };
 }
 
+function piWorkflowOverride(options: Record<string, unknown>) {
+  if (!options.piConfigurationId && !options.piReasoning) return undefined;
+  const { selected } = piWorkflowChoices(options);
+  const reasoning = selected?.reasoning.find(
+    (level) => level === options.piReasoning,
+  );
+  if (!selected || (options.piReasoning && !reasoning))
+    throw invalidPiSelection();
+  return { configurationId: selected.id, reasoning };
+}
+
+async function piWorkflowReady(options: Record<string, unknown>) {
+  if (typeof __PI_RUNTIME_ENABLED__ !== "undefined" && !__PI_RUNTIME_ENABLED__)
+    return false;
+  try {
+    const explicit = piWorkflowOverride(options);
+    if (!explicit) {
+      const { defaults } = loadPiProviderConfigurationState();
+      if (!defaults.skillRun && !defaults.global) return false;
+    }
+    const { loadPiModelCatalog } = await import("../../piModelCatalog");
+    const { listPiCredentials } = await import("../../piCredentialStore");
+    resolvePiModelSelection({
+      kind: "skillRun",
+      catalog: await loadPiModelCatalog(),
+      credentials: listPiCredentials(),
+      explicit,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function invalidPiSelection() {
+  return new Error(
+    getStringOrFallback(
+      "workflow-settings-pi-invalid" as any,
+      "The selected model or reasoning effort is unavailable. Please choose again.",
+    ),
+  );
+}
+
+export async function resolveWorkflowExecutionSubmission(
+  args: Parameters<typeof resolveWorkflowSettingsSubmission>[0],
+) {
+  const submission = resolveWorkflowSettingsSubmission(args);
+  if (
+    args.backend.type === BUILTIN_PI_BACKEND_TYPE &&
+    !(await piWorkflowReady(submission.settings.providerOptions || {}))
+  )
+    throw invalidPiSelection();
+  return submission;
+}
+
 export function resolveWorkflowSettingsSubmission(args: {
   workflow: LoadedWorkflow;
   backend: BackendInstance;
@@ -716,30 +772,19 @@ export function resolveWorkflowSettingsSubmission(args: {
     }),
   });
   const options = settings.providerOptions;
-  if (
-    args.backend.type === BUILTIN_PI_BACKEND_TYPE &&
-    (options.piConfigurationId || options.piReasoning)
-  ) {
-    const { selected } = piWorkflowChoices(options);
-    if (
-      !selected ||
-      (options.piReasoning &&
-        !selected.reasoning.some((level) => level === options.piReasoning))
-    )
-      throw new Error(
-        getStringOrFallback(
-          "workflow-settings-pi-invalid" as any,
-          "The selected model or reasoning effort is unavailable. Please choose again.",
-        ),
-      );
-    options.piConfigurationId = selected.id;
-  }
+  let providerOptions = options;
   if (args.backend.type === BUILTIN_PI_BACKEND_TYPE) {
+    const explicit = piWorkflowOverride(options);
     delete options.piConnectionId;
+    if (explicit)
+      providerOptions = {
+        ...options,
+        piConfigurationId: explicit.configurationId,
+      };
   }
   const runtimeProviderOptions = validateProviderOptionsForBackend({
     backend: args.backend,
-    providerOptions: settings.providerOptions,
+    providerOptions,
   });
   return {
     settings,
@@ -1339,19 +1384,32 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
     : getWorkflowSettings(args.workflow.manifest.id);
   const merged = mergeExecutionOptions(saved, args.draft);
   const profileFromMerged = String(merged.backendId || "").trim();
-  const canAutoSelectProfile = requiresBackendProfile && profiles.length > 0;
-  const selectedProfile = profiles.some(
-    (profile) => profile.id === profileFromMerged,
-  )
-    ? profileFromMerged
-    : canAutoSelectProfile &&
-        (profiles.length === 1 || args.autoSelectFallbackProfile === true)
-      ? profiles[0].id
-      : "";
   const piIndex = profiles.findIndex(
     (profile) => profile.id === BUILTIN_PI_BACKEND_ID,
   );
   if (piIndex > 0) profiles.unshift(...profiles.splice(piIndex, 1));
+  let selectedProfile =
+    profiles.find((profile) => profile.id === profileFromMerged)?.id || "";
+  let piReady: boolean | undefined;
+  if (
+    !selectedProfile &&
+    profiles.length &&
+    (profiles.length === 1 || args.autoSelectFallbackProfile)
+  ) {
+    selectedProfile = profiles[0].id;
+    if (piIndex >= 0 && profiles.length > 1)
+      piReady = await piWorkflowReady(merged.providerOptions || {});
+    if (piReady === false) {
+      selectedProfile =
+        availableBackends.find(
+          (backend) =>
+            backend.id !== BUILTIN_PI_BACKEND_ID &&
+            backend.enabled !== false &&
+            (backend.type !== ACP_BACKEND_TYPE ||
+              isAcpBackendConnectionTestPassed(backend)),
+        )?.id ?? BUILTIN_PI_BACKEND_ID;
+    }
+  }
   const selectedBackend = selectedProfile
     ? availableBackends.find((entry) => entry.id === selectedProfile)
     : undefined;
@@ -1462,6 +1520,10 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
     profiles,
     profileEditable,
     profileMissing,
+    piModelUnavailable:
+      args.forSubmission === true &&
+      selectedBackend?.type === BUILTIN_PI_BACKEND_TYPE &&
+      !(piReady ?? (await piWorkflowReady(uiProviderOptions))),
     selectedProfile,
     workflowParams,
     providerOptions: uiProviderOptions,
@@ -1585,7 +1647,7 @@ export async function resolveWorkflowExecutionContext(args: {
     normalizedWorkflowParams: schemaNormalizedWorkflowParams,
   });
   assertRequiredWorkflowParameters(args.workflow.manifest, workflowParams);
-  const submission = resolveWorkflowSettingsSubmission({
+  const submission = await resolveWorkflowExecutionSubmission({
     workflow: args.workflow,
     backend,
     settings: merged,

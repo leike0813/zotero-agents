@@ -3,8 +3,10 @@ import manifest from "../../package.json";
 import { getPref, setPref } from "../../src/utils/prefs";
 import {
   buildWorkflowSettingsUiDescriptor,
+  updateWorkflowSettings,
   rebaseWorkflowProviderOptionsForModelProviderChange,
   resolveWorkflowSettingsSubmission,
+  resolveWorkflowExecutionSubmission,
 } from "../../src/modules/workflow/settings/workflowSettings";
 import { builtinPiBackendInstance } from "../../src/backends/registry";
 import {
@@ -144,7 +146,11 @@ describe("Pi provider configuration", function () {
   });
 
   it("offers the Skill Run default without pinning it and resets effort on model change", async function () {
-    upsertPiProviderConnection(connection({ credentialRef: "key-a" }));
+    await savePiProviderConnection({
+      connection: connection({ credentialRef: "key-a" }),
+      catalog,
+      secret: "test-secret",
+    });
     upsertPiModelConfiguration(card(), catalog);
     upsertPiModelConfiguration(
       card({ id: "other", modelId: other.id }),
@@ -165,6 +171,41 @@ describe("Pi provider configuration", function () {
       },
     } as Parameters<typeof buildWorkflowSettingsUiDescriptor>[0]["workflow"];
     const context = { workflow, candidateBackends: [backend] };
+    const external = {
+      id: "external",
+      type: "skillrunner" as const,
+      baseUrl: "http://localhost",
+    };
+    const firstUse = {
+      workflow,
+      candidateBackends: [external, backend],
+      autoSelectFallbackProfile: true,
+      ignoreSavedSettings: true,
+    };
+    const priorSettings = getPref("workflowSettingsJson");
+    try {
+      updateWorkflowSettings(workflow.manifest.id, { backendId: external.id });
+      const reopened = await buildWorkflowSettingsUiDescriptor({
+        ...firstUse,
+        ignoreSavedSettings: false,
+      });
+      assert.equal(reopened.selectedProfile, external.id);
+    } finally {
+      setPref("workflowSettingsJson", priorSettings);
+    }
+    assert.equal(
+      (await buildWorkflowSettingsUiDescriptor(firstUse)).selectedProfile,
+      backend.id,
+    );
+    assert.equal(
+      (
+        await buildWorkflowSettingsUiDescriptor({
+          ...firstUse,
+          draft: { backendId: external.id },
+        })
+      ).selectedProfile,
+      external.id,
+    );
     const form = await buildWorkflowSettingsUiDescriptor({
       ...context,
       forSubmission: true,
@@ -182,6 +223,13 @@ describe("Pi provider configuration", function () {
       "high",
     );
     assert.notProperty(form.providerOptions, "piConfigurationId");
+    assert.isFalse(form.piModelUnavailable);
+    const inherited = await resolveWorkflowExecutionSubmission({
+      workflow,
+      backend,
+      settings: {},
+    });
+    assert.notProperty(inherited.settings.providerOptions, "piConfigurationId");
     const submission = resolveWorkflowSettingsSubmission({
       workflow,
       backend,
@@ -191,6 +239,51 @@ describe("Pi provider configuration", function () {
       piConfigurationId: "card",
       piReasoning: "high",
     });
+    assert.notProperty(
+      submission.settings.providerOptions,
+      "piConfigurationId",
+    );
+    const stored = getPref("piCredentialEncryptedJson");
+    setPref("piCredentialEncryptedJson", "");
+    try {
+      assert.isTrue(
+        (
+          await buildWorkflowSettingsUiDescriptor({
+            ...context,
+            forSubmission: true,
+          })
+        ).piModelUnavailable,
+      );
+      for (const providerOptions of [{}, { piConfigurationId: "other" }]) {
+        const accepted = await resolveWorkflowExecutionSubmission({
+          workflow,
+          backend,
+          settings: { providerOptions },
+        }).then(
+          () => true,
+          () => false,
+        );
+        assert.isFalse(accepted);
+      }
+      assert.equal(
+        (
+          await buildWorkflowSettingsUiDescriptor({
+            ...firstUse,
+            candidateBackends: [backend, external],
+          })
+        ).selectedProfile,
+        external.id,
+      );
+      const unconfigured = await buildWorkflowSettingsUiDescriptor({
+        ...firstUse,
+        forSubmission: true,
+        candidateBackends: [{ ...external, enabled: false }, backend],
+      });
+      assert.equal(unconfigured.selectedProfile, backend.id);
+      assert.isTrue(unconfigured.piModelUnavailable);
+    } finally {
+      setPref("piCredentialEncryptedJson", stored);
+    }
     assert.deepEqual(
       rebaseWorkflowProviderOptionsForModelProviderChange({
         ...context,
@@ -260,7 +353,7 @@ describe("Pi provider configuration", function () {
       ["card-claude"],
       "models are filtered to the selected provider connection",
     );
-    const switchedSubmission = resolveWorkflowSettingsSubmission({
+    const switchedSubmission = await resolveWorkflowExecutionSubmission({
       workflow,
       backend,
       settings: { providerOptions: scopedForm.providerOptions },

@@ -2,7 +2,7 @@
 
 ## 1. Offizielle Workflow-Pakete installieren
 
-Das Plugin selbst enthält keine Geschäftslogik. Nach der Installation des Plugins müssen Sie zunächst die offiziellen Workflow-Pakete installieren:
+Das Plugin selbst enthält keine Geschäftslogik. Nach der Installation des Plugins müssen Sie zunächst das offizielle Inhalts-Paket für Workflows installieren:
 
 1. Klicken Sie mit der rechten Maustaste auf einen beliebigen Zotero-Eintrag → **Zotero Agents** → **📦 Install Official Workflow Packages**
 2. Warten Sie, bis der Download und die Installation abgeschlossen sind
@@ -10,9 +10,23 @@ Das Plugin selbst enthält keine Geschäftslogik. Nach der Installation des Plug
 
 Sie können die offiziellen Pakete auch jederzeit über **Zotero → Einstellungen → Zotero Agents** installieren oder aktualisieren.
 
+Offizielle Inhalts-Pakete werden unabhängig über die Kanäle `stable` / `beta` / `dev` verteilt, und das Plugin prüft beim Start automatisch auf Aktualisierungen.
+
 ## 2. Ein Backend konfigurieren
 
-### ACP-Backend (empfohlen)
+### Integrierter Agent (empfohlen)
+
+Weder eine lokale Agent-CLI noch ein separater Backend-Dienst ist erforderlich. Der integrierte Agent verbindet sich direkt in Zotero mit Modelldiensten und nutzt entweder Ihren ChatGPT-Tarif oder einen API-Schlüssel.
+
+1. Öffnen Sie **Zotero → Einstellungen → Zotero Agents** und klicken Sie auf **Einstellungen des integrierten Agenten öffnen** (oder **Extras → Backend Manager → Built-in Agent**)
+2. Wählen Sie unter **Erste Schritte** die Option **ChatGPT-Tarif verwenden** und schließen Sie Anmeldung sowie Tarifbestätigung im Browser ab, oder wählen Sie **API-Schlüssel eines Modelldiensts verwenden**, den Dienst aus und speichern Sie den API-Schlüssel
+3. Fügen Sie bei Bedarf ein Modell hinzu, wählen Sie das Standardmodell für Unterhaltungen und Skill Runs und schließen Sie das Einstellungsfenster
+
+Die Nutzung des ChatGPT-Tarifs sowie Gebühren des Modellanbieters gelten für Unterhaltungen, Workflows und Verbindungstests.
+
+Externe Backends bleiben im Backend Manager verfügbar:
+
+### ACP-Backend
 
 ACP eignet sich, wenn Sie bereits einen kompatiblen Agenten verwenden. Prüfen Sie vor dem Hinzufügen im Backend-Manager, welche Installation und Anmeldung das Preset voraussetzt.
 
@@ -51,7 +65,17 @@ Wenn Sie persistente Hintergrundverarbeitung oder LAN-Freigabe benötigen, könn
 
 > Detaillierte Anweisungen finden Sie im [Backend Manager](#doc/backends%2Fbackend-manager).
 
-## 3. Vollständiger Workflow
+## 3. Erste Unterhaltung und erster Workflow
+
+### Erste Unterhaltung starten
+
+Öffnen Sie die Seitenleiste über die Symbolleiste oder **Extras → Sidebar öffnen**. Wählen Sie unter **Unterhaltungen** den Eintrag **Zotero Agent**, wählen Sie bei Bedarf in der Symbolleiste ein Standardmodell, markieren Sie einen Eintrag und stellen Sie Ihre Frage. Wenn kein nutzbares Modell konfiguriert ist, klicken Sie auf **Konfigurieren**, um die Einstellungen des integrierten Agenten zu öffnen.
+
+### Ersten Workflow ausführen
+
+Klicken Sie mit der rechten Maustaste auf ein Paper (oder dessen `.md`-Anhang) → **Zotero Agents → Literaturanalyse**. Prüfen Sie vor dem Absenden Backend und Modell in den Ausführungseinstellungen. Wurde kein Backend ausdrücklich gewählt, bevorzugen Workflows mit Unterstützung für den integrierten Agenten ihn, sofern ein nutzbares Modell vorhanden ist; gespeicherte oder ausdrücklich gewählte externe Backends bleiben verfügbar. Ist kein nutzbares Modell vorhanden, öffnen Sie die Einstellungen direkt aus dem Workflow und kehren Sie zurück, ohne Ihren Entwurf zu verlieren. Ein vollständiger Lauf erstellt oder aktualisiert vier Notizen: **Digest**, **Referenzen**, **Zitationsanalyse** und **Literaturbewertung**.
+
+## 4. Vollständiger Workflow
 
 Nachfolgend wird ein vollständiger End-to-End-Workflow beschrieben. Es wird empfohlen, jeden Schritt der Reihe nach auszuprobieren. Wählen Sie zunächst ein Paper mit PDF-Anhang aus Ihrer Bibliothek aus.
 

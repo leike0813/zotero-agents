@@ -569,6 +569,7 @@ export type WorkflowSettingsDialogActionName =
   | "toggle-persist"
   | "resize-to-content"
   | "refresh-acp-runtime-cache"
+  | "open-zotero-agent-settings"
   | "refresh-skillrunner-model-cache"
   | "confirm"
   | "cancel";
@@ -582,6 +583,7 @@ export type WorkflowSettingsDialogActionPayloadMap = {
     changedOrigin?: "choice" | "text" | string;
   }>;
   "toggle-persist": DashboardActionPayloadShape<{ checked: boolean }>;
+  "open-zotero-agent-settings": DashboardEmptyActionPayload;
   "resize-to-content": DashboardActionPayloadShape<{
     contentHeight: number;
   }>;
@@ -919,6 +921,7 @@ export type DashboardWorkflowSettingsDescriptor = {
   profiles: DashboardWorkflowSettingsProfile[];
   profileEditable: boolean;
   profileMissing: boolean;
+  piModelUnavailable?: boolean;
   selectedProfile: string;
   workflowParams: Record<string, unknown>;
   providerOptions: Record<string, unknown>;

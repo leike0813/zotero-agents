@@ -64,7 +64,7 @@ Zotero Agents は AI Agent を Zotero に直接組み込み、エンドツーエ
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
 | **プラガブルワークフロー** | **Assistant サイドバーとワークスペース** | **Synthesis Workbench** | **Host Bridge エコシステム** |
-| プラグインシェルから独立してインストールされる疎結合なワークフローパッケージ。ACP、Skill-Runner、HTTP、ローカルステップに対応 | ACP 経由でライブなライブラリコンテキストを相手に Agent とチャットし、スキル実行を監視し、グループ化されたモデルを切り替え、書き込み操作を承認 | 引用グラフ、正規参考文献、概念、タグ、トピックレポート/スライド、任意のベクトル検索を担う Rust ベースのネイティブ Sidecar | `zotero-bridge` CLI、MCP Server、同梱の Library Agent スキル、外部自動化向け Hermes Librarian プロファイル |
+| プラグインシェルから独立してインストールされる疎結合なワークフローパッケージ。組み込み Agent、ACP、Skill-Runner、HTTP、ローカルステップに対応 | 組み込み Agent または ACP 経由でライブなライブラリコンテキストを相手に Agent とチャットし、スキル実行を監視し、グループ化されたモデルを切り替え、書き込み操作を承認 | 引用グラフ、正規参考文献、概念、タグ、トピックレポート/スライド、任意のベクトル検索を担う Rust ベースのネイティブ Sidecar | `zotero-bridge` CLI、MCP Server、同梱の Library Agent スキル、外部自動化向け Hermes Librarian プロファイル |
 
 ---
 
@@ -88,7 +88,8 @@ Zotero Agents は AI Agent を Zotero に直接組み込み、エンドツーエ
 ### システム要件
 
 - [Zotero 7、9、または 10](https://www.zotero.org/download/)（`≥ 7.0`）
-- **ACP バックエンド（推奨）**: ローカルにインストールされた任意の ACP 対応 Agent CLI、または `npx` 起動プリセット用の Node.js/npm
+- **組み込み Agent（推奨）**: Zotero 内で ChatGPT プランまたはモデルサービスの API キーを直接利用。ローカルの Agent CLI や別個のバックエンドサービスは不要
+- **ACP バックエンド（任意）**: ローカルにインストールされた任意の ACP 対応 Agent CLI、または `npx` 起動プリセット用の Node.js/npm
 - **Skill-Runner バックエンド（任意）**: 実行中の [Skill-Runner](https://github.com/leike0813/Skill-Runner) インスタンス（Docker 推奨）
 - **MinerU PDF 解析（任意）**: [MinerU](https://mineru.net) の API トークン（またはセルフホストの互換 HTTP エンドポイント）
 
@@ -98,11 +99,12 @@ Zotero Agents は AI Agent を Zotero に直接組み込み、エンドツーエ
 
 | バックエンドの種類 | 推奨度 | ユースケース | セットアップ |
 | --- | --- | --- | --- |
-| **ACP** | 🥇 第一選択 | **38 個の組み込みプリセット**（OpenCode、Codex、Claude Code、Gemini CLI、Hermes、Qwen Code、Copilot、Kilo、Cursor など）を介してローカル Agent CLI に直接接続。任意で `npx` 管理キャッシュと分離環境を利用可能 | バックエンドマネージャー → ACP → **プリセットからACPプロファイルを追加** |
-| **Skill-Runner (Docker)** | 🥈 推奨 | Zotero のライフサイクルから切り離された常駐バックグラウンドサービス。LAN 共有に対応 | Docker Compose でデプロイし、バックエンドマネージャーに Base URL を追加 |
-| **Skill-Runner (ローカルワンクリック)** | 🥉 フォールバック | Zotero とともに起動・停止し、Zotero を閉じると実行中のジョブも終了 | 設定でワンクリックデプロイ |
+| **組み込み Agent** | 🥇 第一選択 | Zotero 内で ChatGPT プランまたはモデルサービスの API キーを接続し、ローカル CLI なしで会話と対応ワークフローに利用 | `Zotero → 設定 → Zotero Agents` → **組み込み Agent の設定を開く**（またはバックエンドマネージャー → Built-in Agent） |
+| **ACP** | 外部オプション | **38 個の組み込みプリセット**（OpenCode、Codex、Claude Code、Gemini CLI、Hermes、Qwen Code、Copilot、Kilo、Cursor など）を介してローカル Agent CLI に直接接続。任意で `npx` 管理キャッシュと分離環境を利用可能 | バックエンドマネージャー → ACP → **プリセットからACPプロファイルを追加** |
+| **Skill-Runner (Docker)** | 常駐外部オプション | Zotero のライフサイクルから切り離された常駐バックグラウンドサービス。LAN 共有に対応 | Docker Compose でデプロイし、バックエンドマネージャーに Base URL を追加 |
+| **Skill-Runner (ローカルワンクリック)** | ローカル代替 | Zotero とともに起動・停止し、Zotero を閉じると実行中のジョブも終了 | 設定でワンクリックデプロイ |
 
-> 最小限またはゼロのセットアップで使える組み込みバックエンドがほかに 2 種類あります。**Generic HTTP**（**MinerU** などの HTTP API ワークフローで使用され、`MinerU Official` プリセットを同梱）と **Pass-Through**（ノートのエクスポート/インポート、バンドル転送、タグ監査などの純粋なローカル操作）です。
+> 組み込み Agent は ChatGPT プランまたはモデルサービスの API キーを使用するため、各プロバイダーの利用規約が適用されます。最小限またはゼロのセットアップで使える組み込みバックエンドがほかに 2 種類あります。**Generic HTTP**（**MinerU** などの HTTP API ワークフローで使用され、`MinerU Official` プリセットを同梱）と **Pass-Through**（ノートのエクスポート/インポート、バンドル転送、タグ監査などの純粋なローカル操作）です。
 
 ---
 
@@ -114,7 +116,7 @@ Zotero Agents は AI Agent を Zotero に直接組み込み、エンドツーエ
 
 ### 2️⃣ 公式ワークフローパッケージのインストール
 
-プラグインはビジネスロジックをハードコードしない実行シェルとして提供されます。セットアップ直後に公式ワークフローパッケージをインストールしてください:
+プラグインはビジネスロジックをハードコードしない実行シェルとして提供されます。セットアップ直後に公式コンテンツパッケージをインストールしてください:
 
 - Zotero の任意のアイテムを右クリック → `Zotero Agents` → **公式 Workflow パッケージをインストール**
 - または `Zotero → 設定 → Zotero Agents` からいつでもインストール/更新できます
@@ -123,21 +125,27 @@ Zotero Agents は AI Agent を Zotero に直接組み込み、エンドツーエ
 
 ### 3️⃣ バックエンドの設定
 
-**オプション A — ACP Agent を接続（推奨）**
+**オプション A — 組み込み Agent（推奨）**
+
+`Zotero → 設定 → Zotero Agents` → **組み込み Agent の設定を開く**（または `ツール → バックエンドマネージャー → Built-in Agent`）を開きます。**ChatGPT プランを使う** を選んでブラウザでログインしプラン利用を確認するか、**モデルサービスの API キーを使う** を選んでサービスと API キーを保存します。必要ならモデルを追加し、会話と Skill Run の既定モデルを選んで設定を閉じます。ローカルの Agent CLI は不要です。
+
+**オプション B — 外部 ACP Agent を接続**
 
 `ツール` → `バックエンドマネージャー` → **ACP** タブ → **プリセットからACPプロファイルを追加** → Agent を選択（例: OpenCode、Codex、Claude Code、Gemini CLI、Kilo Code）→ 必要に応じて `Use npx` または `Isolated environment` を切り替え → **保存**。
 
-**オプション B — PDF → Markdown 用に MinerU を設定（任意、推奨）**
+**オプション C — PDF → Markdown 用に MinerU を設定（任意、推奨）**
 
 [mineru.net](https://mineru.net) で登録して API トークンを取得 → `ツール` → `バックエンドマネージャー` → **Generic HTTP** タブ → **プリセットから Generic HTTP Profile を追加** → `MinerU Official` を選択 → トークンを貼り付け → **保存**。
 
-**オプション C — Docker Skill-Runner（常駐バックグラウンド実行向け）**
+**オプション D — Docker Skill-Runner（常駐バックグラウンド実行向け）**
 
 [Docker 常駐デプロイガイド](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment) に従ってデプロイし、バックエンドマネージャーの **SkillRunner** タブでインスタンスの Base URL を追加します。
 
-### 4️⃣ 右クリックで実行
+### 4️⃣ 初回の会話とワークフローを始める
 
-論文（またはその Markdown 添付ファイル）を右クリック → `Zotero Agents` → **文献分析**。実行が完了すると、アイテムの下に 4 つの構造化ノートが現れます: **要約**、**参考文献**、**引用分析**、**論文スコア**。
+ツールバーまたは `ツール → サイドバーを開く` からサイドバーを開き、**会話** レーンで **Zotero Agent** に現在のアイテムやライブラリについて質問します。利用可能なモデルがない場合は **設定** をクリックして組み込み Agent の設定を開きます。
+
+次に論文（またはその Markdown 添付）を右クリック → `Zotero Agents` → **文献分析** を実行します。送信前に実行設定でバックエンドとモデルを確認してください。バックエンドを明示選択していない場合、組み込み Agent に対応するワークフローは利用可能なモデルがあれば優先して使用し、保存済みまたは明示選択した外部バックエンドも引き続き利用できます。利用可能なモデルがない場合は、ワークフロー内から設定を開き、設定後に戻っても未保存の下書きは保持されます。完了すると、アイテムの下に 4 つの構造化ノートが表示されます: **要約**、**参考文献**、**引用分析**、**論文スコア**。
 
 > オンボーディングの完全なウォークスルー: [はじめにガイド](https://leike0813.github.io/zotero-agents/getting-started)。
 
@@ -271,7 +279,7 @@ Dashboard → トピックプランナー（任意: ライブラリを計画ト�
 <details>
 <summary>公式ワークフロー 21 個 + Debug Probe を展開</summary>
 
-Skill-Runner 契約を使用するすべてのワークフローは、**ACP または Skill-Runner のどちらのバックエンドでも**実行できます — 送信前にワークフロー実行設定でバックエンド、モデル、モードを選択してください。
+Skill-Runner 契約を使用するワークフローは、**組み込み Agent、ACP、または Skill-Runner のバックエンド**で実行できます — 送信前に実行設定でバックエンド、モデル、モードを選択してください。下の「バックエンド」列は各ワークフローの外部オプションを示します。
 
 ### 文献処理
 
@@ -412,7 +420,7 @@ Host Bridge はレイヤー化されたスキルアーキテクチャを公開�
 - **疎結合コンテンツパッケージ**: プラグインのリリースを待たずに、公式ワークフローを `stable`、`beta`、`dev` チャンネルでインストール・更新
 - **宣言的マニフェストとフック**: `workflow.json` と軽量 JS モジュールで、メタデータ、パラメータ、`validateSelection` ルール、`preflight`、`buildRequest`、`applyResult` フックを定義
 - **シーケンスオーケストレーション**: ファイルハンドオフ、ワークスペース分離、リカバリを備えた複数スキルの連鎖
-- **マルチバックエンドルーティング**: 同じ Skill-Runner 契約ワークフローを ACP または Skill-Runner で実行。Generic HTTP と Pass-Through ワークフローも併存
+- **マルチバックエンドルーティング**: 同じ Skill-Runner 契約ワークフローを組み込み Agent、ACP、または Skill-Runner で実行。Generic HTTP と Pass-Through ワークフローも併存
 - **11 言語ローカライズ**: 組み込み UI と公式ワークフローパッケージは `en-US`、`zh-CN`、`zh-TW`、`fr-FR`、`ja-JP`、`de`、`es-ES`、`pt-BR`、`ko-KR`、`it-IT`、`ru-RU` で提供
 
 > カスタムワークフローのガイド: [カスタム Workflow ドキュメント](https://leike0813.github.io/zotero-agents/workflows/custom/)。
@@ -443,7 +451,7 @@ Zotero 内の任意の `.md` 添付ファイルを**ダブルクリック**す�
 
 ## AI エンジンとコスト
 
-Zotero Agents は特定のモデルベンダーに縛りません。お使いの Agent サブスクリプション、Coding Plan、無料枠、API キーを直接接続できます — **中間業者なし、トークン課金の上乗せなし**。バックエンドマネージャーには、主要な Coding Agent と CLI をカバーする **38 個の組み込み ACP プリセット**があります。
+Zotero Agents は特定のモデルベンダーに縛りません。組み込み Agent で ChatGPT プランまたはモデルサービスの API キーを Zotero 内で直接利用するか、お使いの Agent サブスクリプション、Coding Plan、無料枠、API キーを外部バックエンド経由で接続できます — **中間業者なし、トークン課金の上乗せなし**。バックエンドマネージャーには、主要な Coding Agent と CLI をカバーする **38 個の組み込み ACP プリセット**があります。
 
 ### Token コストが気になりますか
 
@@ -499,7 +507,7 @@ flowchart TD
 
     subgraph Metadata [疎結合コンテンツパッケージ]
         Manifest[workflow.json + フックスクリプト]
-        Config[バックエンドルーティング: ACP · Skill-Runner · HTTP · Pass-Through]
+        Config[バックエンドルーティング: 組み込み Agent · ACP · Skill-Runner · HTTP · Pass-Through]
     end
 
     Engine --> Manifest
@@ -598,7 +606,7 @@ npm run build             # フレッシュネスチェック + ヘルプドキ�
 
 完全なユーザーマニュアルは [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/) で公開されています（9 言語で利用可能）。
 
-インストール、公式ワークフローパッケージ、ACP / Skill-Runner / Generic HTTP バックエンドのセットアップ、バックエンドマネージャー、すべての公式ワークフロー、Dashboard、Assistant サイドバー、Synthesis Workbench、ベクトル検索、WebDAV 同期、Host Bridge / MCP / Hermes Librarian、設定、カスタムワークフロー開発をカバーしています。
+インストール、公式コンテンツパッケージ、組み込み Agent / ACP / Skill-Runner / Generic HTTP バックエンドのセットアップ、バックエンドマネージャー、すべての公式ワークフロー、Dashboard、Assistant サイドバー、Synthesis Workbench、ベクトル検索、WebDAV 同期、Host Bridge / MCP / Hermes Librarian、設定、カスタムワークフロー開発をカバーしています。
 
 ---
 

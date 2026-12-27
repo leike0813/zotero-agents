@@ -1,4 +1,6 @@
 import { assert } from "chai";
+import { savePiModelFixture } from "../helpers/piModelConfigurationFixture";
+import { getPref, setPref } from "../../src/utils/prefs";
 import { config } from "../../package.json";
 import { nativeFixtureMutations as handlers } from "../helpers/nativeFixtureMutations";
 import { buildSelectionContext } from "../helpers/workflowSelectionContext";
@@ -2862,20 +2864,68 @@ describe("workflow settings execution", function () {
   itNodeOnly(
     "resolves skillrunner sequence workflow selection to Built-in Pi provider",
     async function () {
-      updateWorkflowSettings("literature-analysis", {
-        backendId: "builtin-pi",
-      });
-      const loaded = await loadWorkflowManifests(workflowsPath());
-      const workflow = loaded.workflows.find(
-        (entry) => entry.manifest.id === "literature-analysis",
-      );
-      assert.isOk(workflow);
-      const context = await resolveWorkflowExecutionContext({
-        workflow: workflow!,
-      });
-      assert.equal(context.backend.type, "builtin-pi");
-      assert.equal(context.providerId, "builtin-pi");
-      assert.equal(context.requestKind, "skillrunner.sequence.v1");
+      const prior = getPref("piProviderConfigurationJson");
+      try {
+        setPref("piProviderConfigurationJson", "");
+        updateWorkflowSettings("literature-analysis", {
+          backendId: "builtin-pi",
+        });
+        const loaded = await loadWorkflowManifests(workflowsPath());
+        const workflow = loaded.workflows.find(
+          (entry) => entry.manifest.id === "literature-analysis",
+        );
+        assert.isOk(workflow);
+        const available = await resolveWorkflowExecutionContext({
+          workflow: workflow!,
+        }).then(
+          () => true,
+          () => false,
+        );
+        assert.isFalse(available);
+        const provider = "local-test";
+        const baseUrl = "http://localhost:8000/v1";
+        const api = "openai-completions";
+        savePiModelFixture(
+          {
+            id: "local",
+            label: "Local",
+            provider,
+            api,
+            baseUrl,
+            authVariant: "none",
+            enabled: true,
+            modelId: "test",
+          },
+          {
+            models: [
+              {
+                id: "test",
+                name: "Test",
+                provider,
+                api,
+                baseUrl,
+                source: "overlay",
+                input: ["text"],
+                contextWindow: 8192,
+                maxTokens: 512,
+                supportsTools: true,
+                reasoning: ["off"],
+              },
+            ],
+          },
+        );
+        const context = await resolveWorkflowExecutionContext({
+          workflow: workflow!,
+          executionOptionsOverride: {
+            providerOptions: { piConfigurationId: "local" },
+          },
+        });
+        assert.equal(context.backend.type, "builtin-pi");
+        assert.equal(context.providerId, "builtin-pi");
+        assert.equal(context.requestKind, "skillrunner.sequence.v1");
+      } finally {
+        setPref("piProviderConfigurationJson", prior);
+      }
     },
   );
 

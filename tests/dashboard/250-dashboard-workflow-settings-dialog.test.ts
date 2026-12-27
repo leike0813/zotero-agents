@@ -318,6 +318,34 @@ describe("dashboard WorkflowSettingsDialogRegion (src/dashboard)", function () {
     );
   });
 
+  it("keeps a first-use Pi draft while settings are open and allows cancel", async function () {
+    const snapshot = makeSnapshot() as any;
+    snapshot.form.piModelUnavailable = true;
+    snapshot.labels.configurePi = "Configure";
+    const actions: CapturedAction[] = [];
+    const container = renderDialog(snapshot, actions);
+    assert.isTrue(footerButton(container, "Confirm").disabled);
+    const topic = fieldRow(container, "topic").querySelector<HTMLInputElement>(
+      "input",
+    )!;
+    topic.value = "pending topic";
+    dispatchCommit(topic);
+    footerButton(container, "Configure").click();
+    assert.equal(actions.at(-1)?.action, "open-zotero-agent-settings");
+    snapshot.form.piModelUnavailable = false;
+    snapshot.form.providerSchemaEntries = [];
+    renderDialog(snapshot, actions, container);
+    await flushPreactUpdates();
+    assert.isFalse(footerButton(container, "Confirm").disabled);
+    assert.equal(
+      fieldRow(container, "topic").querySelector<HTMLInputElement>("input")!
+        .value,
+      "pending topic",
+    );
+    footerButton(container, "Cancel").click();
+    assert.equal(actions.at(-1)?.action, "cancel");
+  });
+
   it("clears unacknowledged Pi effort when choosing another model", async function () {
     const snapshot = makeSnapshot() as any;
     snapshot.form.workflowSchemaEntries = [];
@@ -1138,5 +1166,4 @@ describe("dashboard WorkflowSettingsDialogRegion (src/dashboard)", function () {
     );
     assert.equal(confirmProviderOptions().model, "gpt-5-mini");
   });
-
 });

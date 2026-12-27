@@ -103,6 +103,7 @@ export type WorkflowSettingsDialogForm = {
   requiresBackendProfile: boolean;
   profileEditable: boolean;
   profileMissing: boolean;
+  piModelUnavailable?: boolean;
   profiles: WorkflowSettingsDialogProfile[];
   selectedProfile: string;
   workflowSchemaEntries: WorkflowSettingsSchemaEntry[];
@@ -185,6 +186,7 @@ export function projectWorkflowSettingsDialogSelection(
       requiresBackendProfile: rawForm.requiresBackendProfile === true,
       profileEditable: rawForm.profileEditable === true,
       profileMissing: rawForm.profileMissing === true,
+      piModelUnavailable: rawForm.piModelUnavailable === true,
       profiles: (Array.isArray(rawForm.profiles) ? rawForm.profiles : [])
         .filter((entry) => entry && typeof entry === "object")
         .map((entry) => ({
@@ -873,6 +875,7 @@ export const WorkflowSettingsDialogRegion = memo(
 
     const runEntries = form.runSchemaEntries;
     const confirmDisabled =
+      form.piModelUnavailable === true ||
       form.profileMissing === true ||
       form.runtimeCatalogCacheState === "missing";
 
@@ -1056,6 +1059,15 @@ export const WorkflowSettingsDialogRegion = memo(
             <span>{toText(labels.persistLabel)}</span>
           </label>
           <div class="settings-actions">
+            {form.piModelUnavailable && (
+              <button
+                type="button"
+                class="settings-btn"
+                onClick={() => onAction("open-zotero-agent-settings", {})}
+              >
+                {toText(labels.configurePi)}
+              </button>
+            )}
             {form.canRefreshAcpRuntimeCache === true
               ? renderRefreshButton(
                   "acp",
