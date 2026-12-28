@@ -1,12 +1,12 @@
 {
   "schema": "host-bridge.release-set.v4",
   "channel": "stable",
-  "releaseSetId": "hbrs-4941ab678f4af83ec61ecda8",
+  "releaseSetId": "hbrs-d1fb7b09e2a753c3d04d2a2e",
   "status": "planned",
-  "payloadDigest": "sha256:4941ab678f4af83ec61ecda8dea7dc1310fa17abcad8b22a085127e6899d04c0",
+  "payloadDigest": "sha256:d1fb7b09e2a753c3d04d2a2ec55ef04617bd3b8f59b3e8d163d556ebed3a1f69",
   "source": {
     "repository": "leike0813/zotero-agents",
-    "commit": "ad5dfb629d9494142c214d67427298be9317184d"
+    "commit": "b592c451852b2e77e19e2254f9cf701698099331"
   },
   "protocol": "host-bridge.v2",
   "cliSchema": "zotero-bridge.cli.v5",
@@ -80,10 +80,10 @@
   "surfaces": {
     "cliBundle": {
       "version": "0.5.3",
-      "contentDigest": "da2974300c61bf2321b40f7a6f56321b06895e18955b63d1741fffbf02c2ee36",
+      "contentDigest": "d846fcb35338536957ab5c3fe33e1d3f1f579b2958e526025ef58cbe9a58abc5",
       "repository": "leike0813/zotero-agents",
       "mutableRef": "host-bridge/zotero-bridge-cli-bundle",
-      "immutableTag": "host-bridge/hbrs-4941ab678f4af83ec61ecda8",
+      "immutableTag": "host-bridge/hbrs-d1fb7b09e2a753c3d04d2a2e",
       "cliIdentity": {
         "schema": "host-bridge.surface-identity.v6",
         "protocol": "host-bridge.v2",
@@ -94,11 +94,11 @@
       }
     },
     "libraryAgent": {
-      "version": "0.5.3",
-      "contentDigest": "b6db48e41ea693eec610b82e88676f7c0ce3e73aa5c87762b908463c7f154bee",
+      "version": "0.5.4",
+      "contentDigest": "7d4f916833beb89a5904a0259bbca1d42565a5b00422cece1bf2a6ce332e28db",
       "repository": "leike0813/zotero-library-agent-bundle",
       "mutableRef": "main",
-      "immutableTag": "host-bridge/hbrs-4941ab678f4af83ec61ecda8",
+      "immutableTag": "host-bridge/hbrs-d1fb7b09e2a753c3d04d2a2e",
       "cliIdentity": {
         "schema": "host-bridge.surface-identity.v6",
         "protocol": "host-bridge.v2",
@@ -109,11 +109,11 @@
       }
     },
     "librarianProfile": {
-      "version": "0.5.3",
-      "contentDigest": "09823439e877a8c77f9de53a26793ec711c75f03729a54609fa35b64b03108b1",
+      "version": "0.5.4",
+      "contentDigest": "1fe291815ab1ef3ea5cf0c4187ea10bb91da62d70be40609ad2bee427b219b36",
       "repository": "leike0813/zotero-librarian-profile",
       "mutableRef": "main",
-      "immutableTag": "host-bridge/hbrs-4941ab678f4af83ec61ecda8",
+      "immutableTag": "host-bridge/hbrs-d1fb7b09e2a753c3d04d2a2e",
       "cliIdentity": {
         "schema": "host-bridge.surface-identity.v6",
         "protocol": "host-bridge.v2",

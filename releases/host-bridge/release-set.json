@@ -6,7 +6,7 @@
   "payloadDigest": "sha256:d1fb7b09e2a753c3d04d2a2ec55ef04617bd3b8f59b3e8d163d556ebed3a1f69",
   "source": {
     "repository": "leike0813/zotero-agents",
-    "commit": "cc0fca3faeba39923d429b95d6daa99fd82b8c17"
+    "commit": "b592c451852b2e77e19e2254f9cf701698099331"
   },
   "protocol": "host-bridge.v2",
   "cliSchema": "zotero-bridge.cli.v5",
