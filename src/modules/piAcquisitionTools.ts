@@ -10,7 +10,10 @@ import {
   getHostBridgeFileDescriptor,
   releaseHostBridgeUploadedFileLease,
 } from "./runtimeFileRegistry";
-import type { PiGatewayToolDefinition } from "./piToolGateway";
+import type {
+  PiGatewayCallResult,
+  PiGatewayToolDefinition,
+} from "./piToolGateway";
 import type { ZoteroHostAcquisition } from "./zoteroHost/zoteroHostAcquisition";
 import {
   AcquisitionError,
@@ -22,6 +25,24 @@ import {
   ACQUISITION_REASONS,
   type AcquisitionInputs,
 } from "./zoteroHost/zoteroHostAcquisitionTypes";
+
+export function acquisitionProgress(
+  results: readonly PiGatewayCallResult[],
+): string | undefined {
+  // Only the ready positions matter, never changing call IDs or page content.
+  const ready = results.flatMap(({ name, status, value }, index) =>
+    (name === "zotero_acquisition_observe" ||
+      name === "zotero_acquisition_get_download") &&
+    status === "completed" &&
+    value &&
+    typeof value === "object" &&
+    "state" in value &&
+    value.state === "ready"
+      ? [index]
+      : [],
+  );
+  return ready.length ? ready.join(",") : undefined;
+}
 
 // Acquisition reasons come from the shared acquisition contract; the remaining
 // codes are defined by the authority/owner and have no untrusted payload.

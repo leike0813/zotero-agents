@@ -144,7 +144,10 @@ import {
 import { createZoteroNativeToolDefinitions } from "./zoteroNativeToolCatalog";
 import { createPiSynthesisToolDefinitions } from "./piSynthesisToolCatalog";
 import { resolveZoteroHostCapabilityBroker } from "./zoteroHostCapabilityBroker";
-import { createPiAcquisitionTools } from "./piAcquisitionTools";
+import {
+  acquisitionProgress,
+  createPiAcquisitionTools,
+} from "./piAcquisitionTools";
 import {
   hasAcquisitionGrant,
   issueAcquisitionGrant,
@@ -2339,7 +2342,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       await createInteraction(state, asks);
       return { results, waitingUser: true };
     }
-    return { results };
+    return { results, progress: acquisitionProgress(executed.results) };
   }
   async function recordResult(
     state: State,

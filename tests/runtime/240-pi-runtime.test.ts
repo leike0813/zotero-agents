@@ -14,6 +14,7 @@ import {
   type PiTurnResult,
 } from "../../src/modules/piRuntime";
 import { fauxTurn } from "../fixtures/pi/fauxTurn";
+import { acquisitionProgress } from "../../src/modules/piAcquisitionTools";
 import { estimatePiInvocationCost } from "../../src/shared/piUsageContract";
 import {
   getPiFailurePolicy,
@@ -1488,6 +1489,38 @@ describe("PiRuntime whole-run LoopGuard", function () {
         results: [{ ...ok, isError: round % 2 === 1 }],
       });
     assert.isFalse(errored.isCycleBlocked());
+  });
+
+  it("continues when acquisition becomes ready on the fifth identical poll", async function () {
+    for (const name of [
+      "zotero_acquisition_observe",
+      "zotero_acquisition_get_download",
+    ]) {
+      const guard = createPiRuntimeLoopGuard();
+      for (let i = 0; i < 9; i++) {
+        const callId = String(i);
+        const value = {
+          state:
+            i >= 4 ? "ready" : name.endsWith("observe") ? "loading" : "running",
+        };
+        await guard.recordToolBatch({
+          calls: [{ name, callId, arguments: {} }],
+          results: [
+            { name, callId, text: JSON.stringify(value), isError: false },
+          ],
+          progress: acquisitionProgress([
+            {
+              name,
+              callId,
+              value,
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+            },
+          ]),
+        });
+        assert.equal(guard.isCycleBlocked(), i === 8);
+      }
+    }
   });
 
   it("stalls same-tool non-retryable rejections and resets only on real progress", async function () {
