@@ -388,9 +388,10 @@ describe("PiRuntime structural audit boundaries", function () {
       },
       audit: { owner, root },
     });
+    const privatePrompt = "private prompt for invocation audit";
     const result = await session.runTurn({
       turnId: "invocation-audit-turn",
-      messages: [{ role: "user", text: "hi" }],
+      messages: [{ role: "user", text: privatePrompt }],
     }).result;
     assert.isString(result.status);
     // Turn boundaries and invocation boundaries both come from the Runtime,
@@ -406,7 +407,7 @@ describe("PiRuntime structural audit boundaries", function () {
         .every((fact) => fact.component === "pi-provider"),
       "the Runtime declares the provider origin it owns",
     );
-    assert.notInclude(JSON.stringify(facts), "hi");
+    assert.notInclude(JSON.stringify(facts), privatePrompt);
     assert.notInclude(JSON.stringify(facts), "audit.invalid");
     session.dispose();
   });
