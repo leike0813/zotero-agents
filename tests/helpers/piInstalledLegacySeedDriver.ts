@@ -175,7 +175,14 @@ function startBackendSaveAlertDismissal(
     const windows = Services.wm.getEnumerator("");
     while (windows.hasMoreElements()) {
       const win = windows.getNext() as Window;
-      const dialog = win.document?.querySelector("dialog") as any;
+      // Gecko exposes the window before the dialog has initialized its buttons.
+      if (
+        win.document?.documentURI !==
+          "chrome://global/content/commonDialog.xhtml" ||
+        win.document.readyState !== "complete"
+      )
+        continue;
+      const dialog = win.document.querySelector("dialog") as any;
       const accept =
         dialog?.getButton?.("accept") ||
         win.document?.querySelector('[dlgtype="accept"],#button0');
@@ -311,7 +318,6 @@ async function seedAcpChatHistory(win: Window): Promise<AcpHistoryIdentity> {
   const backendId = ACP_BACKEND_ID;
   let owner: any = null;
   let status = "";
-  let groupsReady = false;
   const unsubscribe = observeChildPublications(shell, (publication) => {
     const publicationOwner = publication?.owner;
     if (publication?.publicationKind === "owner-navigation") {
@@ -321,11 +327,6 @@ async function seedAcpChatHistory(win: Window): Promise<AcpHistoryIdentity> {
         selectedOwner.backendId === backendId
       )
         owner = selectedOwner;
-      const groups = Array.isArray(publication.payload?.groups)
-        ? publication.payload.groups
-        : [];
-      if (groups.some((group: any) => group?.groupId === backendId))
-        groupsReady = true;
     }
     if (
       publication?.publicationKind === "owner-control" &&
@@ -338,13 +339,10 @@ async function seedAcpChatHistory(win: Window): Promise<AcpHistoryIdentity> {
   });
 
   try {
-    postShell("set-tab", { tab: "acp-chat" });
-    await until(
-      () => (groupsReady ? true : undefined),
-      "pi_legacy_seed_acp_group_missing",
-      60_000,
-    );
-    postChild("new-conversation", { groupId: backendId }, null);
+    // Navigation may have been published before this observer attached.
+    await postShell("ready");
+    await postShell("set-tab", { tab: "acp-chat" });
+    await postChild("new-conversation", { groupId: backendId }, null);
     const acpOwner = await until(
       () => owner || undefined,
       "pi_legacy_seed_acp_owner_missing",

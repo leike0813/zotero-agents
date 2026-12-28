@@ -60,6 +60,8 @@ matrix worker 复用 `build-root` 中已构建的插件。修改生产模块后�
 
 ## 收集命令
 
+跨宿主验收使用同一份候选 XPI。设置 `ZOTERO_TEST_CONTENT_CHANNEL` 和 `ZOTERO_TEST_CONTENT_VERSION` 后，兼容性测试会安装并核对该频道的内容包。需要固定发布快照时，将 `ZOTERO_TEST_CONTENT_FEED_COMMIT` 设为官方工作流仓库 `content-feed` 分支已核验的完整提交 SHA。隔离 profile 的主、备用订阅地址都会指向该提交，安装器仍校验包摘要和版本。
+
 构建对照使用独立输出目录，测量期间保持源码和测试定义不变。构建控制只用于这对工件。
 
 ```shell
