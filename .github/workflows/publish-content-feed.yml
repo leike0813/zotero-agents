@@ -27,7 +27,6 @@ jobs:
     env:
       CONTENT_FEED_GITHUB_REPO: leike0813/zotero-agents-workflows
       CONTENT_PACKAGE_CHANNELS: ${{ inputs.channels }}
-      RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
     steps:
       - name: Setup JS
         uses: zotero-plugin-dev/workflows/setup-js@main
@@ -54,6 +53,8 @@ jobs:
           path: artifacts/content-packages
 
       - name: Check content feed publish token
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
         run: |
           if [ -z "${RELEASE_PAT}" ]; then
             echo "RELEASE_PAT secret is required to publish zotero-agents-workflows from this repository." >&2
@@ -62,7 +63,7 @@ jobs:
 
       - name: Publish GitHub release assets
         env:
-          GH_TOKEN: ${{ env.RELEASE_PAT }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
         run: |
           VERSION="$(node --import tsx scripts/content-package/content-package-version.ts "$CONTENT_PACKAGE_CHANNELS")"
           TAG="official-workflows-v${VERSION}"
@@ -74,7 +75,12 @@ jobs:
             artifacts/content-packages/*/packages/*.zip \
             artifacts/content-packages/*/packages/*.zip.sha256
 
-      - name: Publish content-feed branch to GitHub content repo
+      - name: Distribute selected assets and publish verified subscriptions
+        id: distribute
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
         run: >-
           node --import tsx scripts/content-package/publish-content-package-feeds.ts
           --repo "$CONTENT_FEED_GITHUB_REPO"
@@ -83,4 +89,5 @@ jobs:
           --revision "$GITHUB_SHA"
 
       - name: Verify published content feeds
+        if: ${{ !cancelled() && steps.distribute.outcome != 'skipped' }}
         run: npm run check:content-package-release -- --channels "$CONTENT_PACKAGE_CHANNELS"

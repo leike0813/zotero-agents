@@ -36,6 +36,7 @@ declare namespace _ZoteroTypes {
       "workflowDir": string;
       "skillDir": string;
       "contentFeedChannel": string;
+      "contentKnownPublicationsJson": string;
       "contentStableFeedUrl": string;
       "contentStableFeedMirrorUrl": string;
       "contentBetaFeedUrl": string;

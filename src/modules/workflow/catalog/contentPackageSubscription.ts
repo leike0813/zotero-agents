@@ -1,7 +1,13 @@
-import { getPref } from "../../../utils/prefs";
+import { getPref, setPref } from "../../../utils/prefs";
 import { joinPath } from "../../../utils/path";
 import semver from "semver";
 import pkg from "../../../../package.json";
+import {
+  contentFeedBaseline,
+  contentFeedUrl,
+  enabledContentMirrors,
+  type ContentMirrorId,
+} from "../../../shared/contentPackageSources";
 import {
   copyRuntimeDirectory,
   ensureRuntimeDirectory,
@@ -67,7 +73,15 @@ export type ContentFeedDocument = {
   debug_content: boolean;
   revision: string;
   updated_at: string;
+  publication_sequence?: number;
   packages: ContentFeedPackage[];
+};
+
+export type ContentKnownPublication = {
+  sequence: number;
+  sha256: string;
+  version?: string;
+  source?: string;
 };
 
 export type ContentPackageManifest = {
@@ -87,6 +101,9 @@ export type ContentPackageInstallState = {
   installed_at: string;
   source_url: string;
   feed_revision: string;
+  feed_url?: string;
+  feed_source?: string;
+  publication_sequence?: number;
   package: ContentFeedPackage;
   package_manifest: ContentPackageManifest;
   official_root: string;
@@ -121,19 +138,25 @@ export type ContentPackageStatus = {
   feeds: Array<{
     kind: ContentFeedSourceKind;
     url: string;
+    source?: string;
   }>;
+  knownPublication?: ContentKnownPublication;
 };
 
 type FeedFetchSuccess = {
   kind: ContentFeedSourceKind;
   url: string;
+  source: string;
   feed: ContentFeedDocument;
+  sequence?: number;
 };
 
 type FeedFetchFailure = {
   kind: ContentFeedSourceKind;
   url: string;
+  source?: string;
   error: string;
+  code?: string;
 };
 
 type FeedResolution = {
@@ -147,6 +170,8 @@ export type ContentPackageCheckResult =
       ok: true;
       status: ContentPackageStatus;
       selectedFeedUrl: string;
+      selectedSource: string;
+      publicationSequence?: number;
       feed: ContentFeedDocument;
       package: ContentFeedPackage;
       action: ContentPackageAction;
@@ -220,14 +245,12 @@ type ZipEntry = {
   data: Uint8Array;
 };
 
-const DEFAULT_PUBLISHED_CONTENT_REPO = "leike0813/zotero-agents-workflows";
-const DEFAULT_CONTENT_BRANCH = "content-feed";
-const DEFAULT_GITHUB_RAW = `https://raw.githubusercontent.com/${DEFAULT_PUBLISHED_CONTENT_REPO}/${DEFAULT_CONTENT_BRANCH}`;
-const DEFAULT_GITEE_RAW = `https://gitee.com/${DEFAULT_PUBLISHED_CONTENT_REPO}/raw/${DEFAULT_CONTENT_BRANCH}`;
 const STATE_FILE_NAME = "content-package-install-state.json";
 const CONTENT_INSTALL_SCHEMA = "zotero-agents.content-install-state.v1";
 const CONTENT_FEED_SCHEMA = "zotero-agents.content-feed.v1";
 const CONTENT_PACKAGE_SCHEMA = "zotero-agents.content-package.v1";
+const OFFICIAL_FEED_TOTAL_BUDGET_MS = 15_000;
+const OFFICIAL_PRIMARY_FEED_BUDGET_MS = 5_000;
 export const CONTENT_API_VERSION = "3.0.0";
 
 const CONTENT_PACKAGE_INSTALL_PROGRESS_STEPS: Array<{
@@ -413,8 +436,57 @@ function defaultFeedUrl(
   channel: ContentFeedChannel,
   source: ContentFeedSourceKind,
 ) {
-  const base = source === "primary" ? DEFAULT_GITHUB_RAW : DEFAULT_GITEE_RAW;
-  return `${base}/${channel}/feed.json`;
+  if (source === "primary") {
+    return contentFeedUrl("github", channel);
+  }
+  const mirror = enabledContentMirrors[0];
+  return mirror ? contentFeedUrl(mirror, channel) : "";
+}
+
+type ContentFeedSourceId = "github" | ContentMirrorId | "custom";
+
+type ConfiguredFeedSource = {
+  kind: ContentFeedSourceKind;
+  url: string;
+  source: ContentFeedSourceId;
+};
+
+function dedupeFeedSources(sources: ConfiguredFeedSource[]) {
+  const seen = new Set<string>();
+  return sources.filter((source) => {
+    if (!source.url || seen.has(source.url)) {
+      return false;
+    }
+    seen.add(source.url);
+    return true;
+  });
+}
+
+function getCustomFeedSources(channel: ContentFeedChannel) {
+  return dedupeFeedSources(
+    (["primary", "mirror"] as const)
+      .map((kind) => ({
+        kind,
+        url: normalizeString(getPref(feedPrefKey(channel, kind))),
+        source: "custom" as const,
+      }))
+      .filter((source) => source.url),
+  );
+}
+
+function getOfficialFeedSources(channel: ContentFeedChannel) {
+  return dedupeFeedSources([
+    {
+      kind: "primary",
+      url: contentFeedUrl("github", channel),
+      source: "github",
+    },
+    ...enabledContentMirrors.map((mirror) => ({
+      kind: "mirror" as const,
+      url: contentFeedUrl(mirror, channel),
+      source: mirror,
+    })),
+  ]);
 }
 
 export function getOfficialContentRoot() {
@@ -433,6 +505,76 @@ export function getContentPackageInstallStatePath() {
   return joinPath(getRuntimePersistencePaths().stateDir, STATE_FILE_NAME);
 }
 
+type ContentKnownPublicationMap = Partial<
+  Record<ContentFeedChannel, ContentKnownPublication>
+>;
+
+function normalizeKnownPublication(
+  value: unknown,
+): ContentKnownPublication | undefined {
+  const entry = value as Partial<ContentKnownPublication> | undefined;
+  if (!entry || typeof entry !== "object") {
+    return undefined;
+  }
+  const sequence = entry.sequence;
+  const sha256 = normalizeString(entry.sha256).toLowerCase();
+  if (
+    typeof sequence !== "number" ||
+    !Number.isSafeInteger(sequence) ||
+    sequence < 0 ||
+    !/^sha256:[a-f0-9]{64}$/.test(sha256)
+  ) {
+    return undefined;
+  }
+  const version = normalizeString(entry.version);
+  const source = normalizeString(entry.source);
+  return {
+    sequence,
+    sha256,
+    ...(version ? { version } : {}),
+    ...(source ? { source } : {}),
+  };
+}
+
+function readKnownPublications(): ContentKnownPublicationMap {
+  const raw = normalizeString(getPref("contentKnownPublicationsJson"));
+  if (!raw) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const record = parsed as Record<string, unknown>;
+    const result: ContentKnownPublicationMap = {};
+    for (const channel of ["stable", "beta", "dev"] as const) {
+      const entry = normalizeKnownPublication(record[channel]);
+      if (entry) {
+        result[channel] = entry;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function getKnownPublication(
+  channel: ContentFeedChannel,
+): ContentKnownPublication {
+  const baseline = contentFeedBaseline[channel];
+  const saved = readKnownPublications()[channel];
+  if (
+    saved &&
+    (saved.sequence > baseline.sequence ||
+      (saved.sequence === baseline.sequence &&
+        saved.sha256 === baseline.sha256))
+  )
+    return saved;
+  return { ...baseline };
+}
+
 export function getConfiguredContentFeedChannel() {
   const channel = normalizeChannel(getPref("contentFeedChannel"));
   return channel === "dev" && !isDebugModeEnabled() ? "stable" : channel;
@@ -440,14 +582,10 @@ export function getConfiguredContentFeedChannel() {
 
 export function getConfiguredContentFeedUrls(channel?: ContentFeedChannel) {
   const resolvedChannel = channel || getConfiguredContentFeedChannel();
-  return (["primary", "mirror"] as const)
-    .map((kind) => ({
-      kind,
-      url:
-        normalizeString(getPref(feedPrefKey(resolvedChannel, kind))) ||
-        defaultFeedUrl(resolvedChannel, kind),
-    }))
-    .filter((entry) => entry.url);
+  const customSources = getCustomFeedSources(resolvedChannel);
+  return customSources.length > 0
+    ? customSources
+    : getOfficialFeedSources(resolvedChannel);
 }
 
 function parseJsonObject(raw: string, label: string) {
@@ -496,7 +634,7 @@ function normalizeFeedPackage(
   const entry = value as Partial<ContentFeedPackage> | undefined;
   const id = normalizeString(entry?.id);
   const version = normalizeString(entry?.version);
-  const packageChannel = normalizeChannel(entry?.channel);
+  const packageChannel = normalizeString(entry?.channel).toLowerCase();
   if (!id) {
     throw new Error("feed package id is missing");
   }
@@ -509,7 +647,7 @@ function normalizeFeedPackage(
   return {
     id,
     version,
-    channel: packageChannel,
+    channel: packageChannel as ContentFeedChannel,
     debug_content: entry?.debug_content === true,
     min_plugin_version: normalizeString(entry?.min_plugin_version) || undefined,
     content_api: normalizeString(entry?.content_api) || undefined,
@@ -523,7 +661,27 @@ function normalizeFeedDocument(raw: unknown): ContentFeedDocument {
   if (feed?.schema !== CONTENT_FEED_SCHEMA) {
     throw new Error("content feed schema is invalid");
   }
-  const channel = normalizeChannel(feed.channel);
+  const rawChannel = normalizeString(feed.channel).toLowerCase();
+  if (
+    rawChannel !== "stable" &&
+    rawChannel !== "beta" &&
+    rawChannel !== "dev"
+  ) {
+    throw new Error("content feed channel is invalid");
+  }
+  const channel = rawChannel as ContentFeedChannel;
+  const publicationSequence =
+    feed.publication_sequence === undefined
+      ? undefined
+      : feed.publication_sequence;
+  if (
+    publicationSequence !== undefined &&
+    (typeof publicationSequence !== "number" ||
+      !Number.isSafeInteger(publicationSequence) ||
+      publicationSequence < 0)
+  ) {
+    throw new Error("feed publication_sequence is invalid");
+  }
   const packages = Array.isArray(feed.packages)
     ? feed.packages.map((entry) => normalizeFeedPackage(entry, channel))
     : [];
@@ -537,6 +695,9 @@ function normalizeFeedDocument(raw: unknown): ContentFeedDocument {
     debug_content: feed.debug_content === true,
     revision: normalizeString(feed.revision),
     updated_at: normalizeString(feed.updated_at),
+    ...(publicationSequence !== undefined
+      ? { publication_sequence: publicationSequence }
+      : {}),
     packages,
   };
 }
@@ -548,7 +709,15 @@ function normalizePackageManifest(raw: unknown): ContentPackageManifest {
   }
   const id = normalizeString(manifest.id);
   const version = normalizeString(manifest.version);
-  const channel = normalizeChannel(manifest.channel);
+  const rawChannel = normalizeString(manifest.channel).toLowerCase();
+  if (
+    rawChannel !== "stable" &&
+    rawChannel !== "beta" &&
+    rawChannel !== "dev"
+  ) {
+    throw new Error("content package manifest channel is invalid");
+  }
+  const channel = rawChannel as ContentFeedChannel;
   if (!id) {
     throw new Error("content package manifest id is missing");
   }
@@ -657,6 +826,7 @@ export async function getContentPackageStatus(
 ): Promise<ContentPackageStatus> {
   const resolvedChannel = channel || getConfiguredContentFeedChannel();
   const installState = await resolveEffectiveContentPackageInstallState();
+  const customSources = getCustomFeedSources(resolvedChannel);
   return {
     channel: resolvedChannel,
     debugMode: isDebugModeEnabled(),
@@ -667,6 +837,9 @@ export async function getContentPackageStatus(
     installed: installState.installed,
     ...(installState.staleState ? { staleState: installState.staleState } : {}),
     feeds: getConfiguredContentFeedUrls(resolvedChannel),
+    ...(customSources.length === 0
+      ? { knownPublication: getKnownPublication(resolvedChannel) }
+      : {}),
   };
 }
 
@@ -750,9 +923,9 @@ async function withContentResponse<T>(
   }
 }
 
-async function fetchJson(url: string) {
-  return withContentResponse(url, 15_000, (response, wait) =>
-    wait(response.json(), "content feed", 15_000),
+async function fetchJson(url: string, timeoutMs = 15_000) {
+  return withContentResponse(url, timeoutMs, (response, wait) =>
+    wait(response.json(), "content feed", timeoutMs),
   );
 }
 
@@ -882,26 +1055,256 @@ function checkPackageCompatibility(
   return undefined;
 }
 
-async function resolveFeed(
+function feedValidationError(
+  code:
+    | "channel_mismatch"
+    | "invalid_feed"
+    | "conflict"
+    | "stale"
+    | "unverifiable",
+  message: string,
+) {
+  return Object.assign(new Error(message), { code });
+}
+
+function normalizeFeedResponse(raw: unknown) {
+  try {
+    return normalizeFeedDocument(raw);
+  } catch (error) {
+    throw feedValidationError("invalid_feed", compactError(error));
+  }
+}
+
+function toFeedFailure(
+  source: { kind: ContentFeedSourceKind; url: string; source?: string },
+  error: unknown,
+): FeedFetchFailure {
+  const details = error as {
+    code?: string;
+    httpStatus?: number;
+    kind?: string;
+  };
+  let code = details?.code;
+  if (!code) {
+    if (error instanceof BoundedWaitError) {
+      code = error.kind === "timed-out" ? "timeout" : "canceled";
+    } else if (details?.httpStatus) {
+      code = "http";
+    } else {
+      code = "network";
+    }
+  }
+  return {
+    kind: source.kind,
+    url: source.url,
+    ...(source.source ? { source: source.source } : {}),
+    error: compactError(error),
+    code,
+  };
+}
+
+function allFeedsFailed(failures: FeedFetchFailure[], code?: string) {
+  const detail = failures
+    .map(
+      (failure) =>
+        `${failure.url} (${failure.code || "error"}: ${failure.error})`,
+    )
+    .join("; ");
+  return Object.assign(
+    new Error(
+      detail
+        ? `all content feeds failed: ${detail}`
+        : "all content feeds failed",
+    ),
+    {
+      failures,
+      ...(code || failures.some((failure) => failure.code === "conflict")
+        ? { code: code || "feed_mirror_mismatch" }
+        : {}),
+    },
+  );
+}
+
+async function readOfficialFeed(
+  source: ConfiguredFeedSource,
+  channel: ContentFeedChannel,
+  timeoutMs: number,
+) {
+  const feed = normalizeFeedResponse(await fetchJson(source.url, timeoutMs));
+  if (feed.channel !== channel) {
+    throw feedValidationError(
+      "channel_mismatch",
+      `content feed channel ${feed.channel} does not match ${channel}`,
+    );
+  }
+  return feed;
+}
+
+function packageIdentity(entry: ContentFeedPackage) {
+  return JSON.stringify({
+    id: entry.id,
+    version: entry.version,
+    channel: entry.channel,
+    debug_content: entry.debug_content,
+    min_plugin_version: entry.min_plugin_version || "",
+    content_api: entry.content_api || "",
+    requires: entry.requires || {},
+    sha256: entry.artifact.sha256,
+    size: entry.artifact.size,
+  });
+}
+
+function validateOfficialFeed(
+  feed: ContentFeedDocument,
+  known: ContentKnownPublication,
+) {
+  const entry = latestPackage(feed);
+  const sequence = feed.publication_sequence ?? known.sequence;
+  if (sequence < known.sequence)
+    throw feedValidationError(
+      "stale",
+      `Publication ${sequence} predates ${known.sequence}`,
+    );
+  if (
+    sequence === known.sequence &&
+    (entry.artifact.sha256 !== known.sha256 ||
+      (known.version && entry.version !== known.version))
+  ) {
+    throw feedValidationError(
+      feed.publication_sequence === undefined ? "unverifiable" : "conflict",
+      "Package does not match the verified publication",
+    );
+  }
+  return sequence;
+}
+
+async function resolveOfficialFeed(
   channel: ContentFeedChannel,
 ): Promise<FeedResolution> {
-  const sources = getConfiguredContentFeedUrls(channel);
+  const deadline = Date.now() + OFFICIAL_FEED_TOTAL_BUDGET_MS;
+  const [primary, ...mirrors] = getOfficialFeedSources(channel);
+  const failures: FeedFetchFailure[] = [];
+  async function attempt(source: ConfiguredFeedSource, budget: number) {
+    try {
+      const feed = await readOfficialFeed(source, channel, budget);
+      return { ...source, feed };
+    } catch (error) {
+      failures.push(toFeedFailure(source, error));
+      return undefined;
+    }
+  }
+  type Candidate = ConfiguredFeedSource & {
+    feed: ContentFeedDocument;
+    sequence: number;
+  };
+  // Re-read the per-channel floor after network waits. Another check may have finished first.
+  function select(
+    results: Awaited<ReturnType<typeof attempt>>[],
+  ): FeedResolution | undefined {
+    const known = getKnownPublication(channel);
+    const valid: Candidate[] = [];
+    for (const result of results) {
+      if (!result) continue;
+      try {
+        valid.push({
+          ...result,
+          sequence: validateOfficialFeed(result.feed, known),
+        });
+      } catch (error) {
+        failures.push(toFeedFailure(result, error));
+      }
+    }
+    valid.sort((a, b) => b.sequence - a.sequence);
+    const selected = valid[0];
+    if (!selected) return;
+    const successes = valid.filter(
+      (candidate) => candidate.sequence === selected.sequence,
+    );
+    const entry = latestPackage(selected.feed);
+    const identity = packageIdentity(entry);
+    if (
+      successes.some(
+        (candidate) =>
+          packageIdentity(latestPackage(candidate.feed)) !== identity,
+      )
+    ) {
+      for (const source of successes)
+        failures.push(
+          toFeedFailure(
+            source,
+            feedValidationError(
+              "conflict",
+              "Different packages for the same publication",
+            ),
+          ),
+        );
+      throw allFeedsFailed(failures, "feed_mirror_mismatch");
+    }
+    for (const source of valid.slice(successes.length)) {
+      failures.push({
+        kind: source.kind,
+        url: source.url,
+        source: source.source,
+        code: "older",
+        error: "A newer publication is available",
+      });
+    }
+    const all = readKnownPublications();
+    const record = {
+      sequence: selected.sequence,
+      sha256: entry.artifact.sha256,
+      version: entry.version,
+      source: selected.source,
+    };
+    if (JSON.stringify(all[channel]) !== JSON.stringify(record)) {
+      all[channel] = record;
+      setPref("contentKnownPublicationsJson", JSON.stringify(all));
+    }
+    return { selected, successes, failures };
+  }
+  const first = select([
+    await attempt(
+      primary,
+      mirrors.length
+        ? OFFICIAL_PRIMARY_FEED_BUDGET_MS
+        : OFFICIAL_FEED_TOTAL_BUDGET_MS,
+    ),
+  ]);
+  if (first) return first;
+  const remaining = deadline - Date.now();
+  if (remaining > 0 && mirrors.length) {
+    const fallback = select(
+      await Promise.all(mirrors.map((source) => attempt(source, remaining))),
+    );
+    if (fallback) return fallback;
+  }
+  throw allFeedsFailed(failures);
+}
+
+async function resolveCustomFeed(
+  sources: ConfiguredFeedSource[],
+): Promise<FeedResolution> {
   const failures: FeedFetchFailure[] = [];
   for (const source of sources) {
     try {
-      const selected = {
-        ...source,
-        feed: normalizeFeedDocument(await fetchJson(source.url)),
-      };
+      const feed = normalizeFeedResponse(await fetchJson(source.url));
+      const selected: FeedFetchSuccess = { ...source, feed };
       return { selected, successes: [selected], failures };
     } catch (error) {
-      failures.push({
-        ...source,
-        error: compactError(error),
-      });
+      failures.push(toFeedFailure(source, error));
     }
   }
-  throw Object.assign(new Error("all content feeds failed"), { failures });
+  throw allFeedsFailed(failures);
+}
+
+async function resolveFeed(
+  channel: ContentFeedChannel,
+): Promise<FeedResolution> {
+  const customSources = getCustomFeedSources(channel);
+  if (customSources.length > 0) {
+    return resolveCustomFeed(customSources);
+  }
+  return resolveOfficialFeed(channel);
 }
 
 function latestPackage(feed: ContentFeedDocument) {
@@ -966,8 +1369,15 @@ export async function checkContentPackageUpdate(args?: {
     );
     return {
       ok: true,
-      status,
+      status:
+        resolution.selected.source === "custom"
+          ? status
+          : { ...status, knownPublication: getKnownPublication(channel) },
       selectedFeedUrl: resolution.selected.url,
+      selectedSource: resolution.selected.source,
+      ...(resolution.selected.sequence !== undefined
+        ? { publicationSequence: resolution.selected.sequence }
+        : {}),
       feed: resolution.selected.feed,
       package: entry,
       action,
@@ -978,11 +1388,16 @@ export async function checkContentPackageUpdate(args?: {
       artifactFeedUrls: resolution.successes.map((source) => source.url),
     };
   } catch (error) {
+    const errorCode =
+      error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code || "")
+        : "";
     return {
       ok: false,
       status,
       code:
-        compactError(error) === "content feed mirror mismatch"
+        errorCode === "feed_mirror_mismatch" ||
+        compactError(error).startsWith("content feed mirror mismatch")
           ? "feed_mirror_mismatch"
           : "feed_unavailable",
       message: compactError(error),
@@ -1130,24 +1545,73 @@ function resolveArtifactUrl(feedUrl: string, artifactPath: string) {
   return new URL(artifactPath, feedUrl).toString();
 }
 
+function artifactUrlBelongsToSource(url: string, source: string) {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    if (source === "github") {
+      return (
+        hostname === "github.com" ||
+        hostname.endsWith(".github.com") ||
+        hostname === "githubusercontent.com" ||
+        hostname.endsWith(".githubusercontent.com")
+      );
+    }
+    if (source === "gitee") {
+      return (
+        hostname === "gitee.com" ||
+        hostname.endsWith(".gitee.com") ||
+        hostname.endsWith(".giteeusercontent.com")
+      );
+    }
+    if (source === "gitcode") {
+      return hostname === "gitcode.com" || hostname.endsWith(".gitcode.com");
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function prioritizeArtifactUrls(urls: string[], source?: string) {
+  const deduped = Array.from(
+    new Set(urls.map(normalizeString).filter(Boolean)),
+  );
+  if (!source || source === "custom") {
+    return deduped;
+  }
+  const local = deduped.filter((url) =>
+    artifactUrlBelongsToSource(url, source),
+  );
+  if (local.length === 0) {
+    return deduped;
+  }
+  return [...local, ...deduped.filter((url) => !local.includes(url))];
+}
+
 function resolveArtifactUrls(args: {
   feedUrls: string[];
   artifact: ContentFeedArtifact;
+  preferredSource?: string;
 }) {
-  const explicit = [args.artifact.url, ...(args.artifact.mirrors || [])]
-    .map(normalizeString)
-    .filter(Boolean);
-  const urls = explicit.length
-    ? explicit
-    : args.feedUrls
+  const explicit = prioritizeArtifactUrls(
+    [args.artifact.url || "", ...(args.artifact.mirrors || [])],
+    args.preferredSource,
+  );
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  return Array.from(
+    new Set(
+      args.feedUrls
         .map((feedUrl) =>
           args.artifact.path
             ? resolveArtifactUrl(feedUrl, args.artifact.path)
             : "",
         )
         .map(normalizeString)
-        .filter(Boolean);
-  return Array.from(new Set(urls));
+        .filter(Boolean),
+    ),
+  );
 }
 
 async function writeEntriesToStagingRoot(args: {
@@ -1260,6 +1724,7 @@ async function copyRuntimeDirectoryCompat(args: {
 async function fetchPackageBytesWithFallback(args: {
   feedUrls: string[];
   artifact: ContentFeedArtifact;
+  preferredSource?: string;
   onDownload: (download: ContentPackageDownloadProgress) => void;
 }) {
   const downloadFailures: ContentPackageDownloadFailure[] = [];
@@ -1367,12 +1832,18 @@ export async function installContentPackageFromFeed(args?: {
   }
 
   try {
-    const feedUrls = [
-      check.selectedFeedUrl,
-      ...getConfiguredContentFeedUrls(channel).map((source) => source.url),
-    ];
+    const feedUrls = Array.from(
+      new Set(
+        [
+          check.selectedFeedUrl,
+          ...check.artifactFeedUrls,
+          ...getConfiguredContentFeedUrls(channel).map((source) => source.url),
+        ].filter(Boolean),
+      ),
+    );
     const artifact = await fetchPackageBytesWithFallback({
       feedUrls,
+      preferredSource: check.selectedSource,
       artifact: check.package.artifact,
       onDownload: (download) => emitProgress("download-package", download),
     });
@@ -1406,6 +1877,11 @@ export async function installContentPackageFromFeed(args?: {
       installed_at: new Date().toISOString(),
       source_url: artifact.sourceUrl,
       feed_revision: check.feed.revision,
+      ...(check.selectedFeedUrl ? { feed_url: check.selectedFeedUrl } : {}),
+      ...(check.selectedSource ? { feed_source: check.selectedSource } : {}),
+      ...(check.publicationSequence !== undefined
+        ? { publication_sequence: check.publicationSequence }
+        : {}),
       package: check.package,
       package_manifest: manifest,
       official_root: getOfficialContentRoot(),

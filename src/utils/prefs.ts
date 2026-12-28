@@ -38,6 +38,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   contentBetaFeedMirrorUrl: string;
   contentDevFeedUrl: string;
   contentDevFeedMirrorUrl: string;
+  contentKnownPublicationsJson: string;
   runtimeRoot: string;
   hostBridgeLanEnabled: boolean;
   hostBridgePinPortEnabled: boolean;

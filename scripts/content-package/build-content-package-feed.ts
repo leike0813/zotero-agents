@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { contentAssetUrl } from "../../src/shared/contentPackageSources";
 
 import pkg from "../../package.json" with { type: "json" };
 import { createZipFromNamedFiles } from "../../src/providers/skillrunner/zipTransport";
@@ -25,7 +26,6 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_CHANNELS: Channel[] = ["stable", "dev"];
 const DEBUG_CHANNELS = new Set<Channel>(["dev"]);
 const CONTENT_VERSION_FILE = "content-package.version.json";
-const DEFAULT_RELEASE_REPO = "leike0813/zotero-agents-workflows";
 let trackedContentSourceFiles: Promise<Set<string> | null> | undefined;
 
 type GeneratedAtCommandRunner = (
@@ -248,18 +248,14 @@ function releaseTagForVersion(version: string) {
   return `official-workflows-v${version}`;
 }
 
-function releaseBaseUrl(version: string) {
+function releaseUrl(version: string, file: string) {
   const override = String(process.env.CONTENT_PACKAGE_RELEASE_BASE_URL || "")
     .trim()
     .replace(/\/+$/, "");
   if (override) {
-    return override;
+    return override + "/" + file;
   }
-  return `https://github.com/${DEFAULT_RELEASE_REPO}/releases/download/${releaseTagForVersion(version)}`;
-}
-
-function releaseMirrorBaseUrl(version: string) {
-  return `https://gitee.com/${DEFAULT_RELEASE_REPO}/releases/download/${releaseTagForVersion(version)}`;
+  return contentAssetUrl("github", releaseTagForVersion(version), file);
 }
 
 async function collectFiles(root: string): Promise<string[]> {
@@ -513,10 +509,7 @@ async function writeChannel(args: {
         requires: contentPackage.requires,
         artifact: {
           path: `packages/${packageFileName}`,
-          url: `${releaseBaseUrl(contentPackage.version)}/${packageFileName}`,
-          mirrors: [
-            `${releaseMirrorBaseUrl(contentPackage.version)}/${packageFileName}`,
-          ],
+          url: releaseUrl(contentPackage.version, packageFileName),
           sha256: digest,
           size: zipBytes.byteLength,
         },

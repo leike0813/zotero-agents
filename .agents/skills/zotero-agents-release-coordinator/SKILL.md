@@ -9,9 +9,9 @@ Use this skill from the repository root.
 
 This skill is the release gatekeeper for Zotero Agents. It coordinates local
 checks, content feed publication, Host Bridge release-set publication, GitHub
-synchronization, plugin release execution, and failed-release recovery. Gitee
-publication is a separate, user-run synchronization command and is never a
-canonical release gate.
+synchronization, plugin release execution, and failed-release recovery.
+Content distribution includes the enabled mirrors. Plugin releases and
+Host Bridge receipts remain independent of mirror availability.
 
 ## Runtime Model
 
@@ -96,9 +96,10 @@ CI `test:gate:release` and the local gates supply separate evidence.
   grant commit, push or publication authority.
 - Before real Zotero testing, install/update the matching channel's published
   content. Publication freshness alone does not prove the test profile has it.
-- Optional Gitee synchronization defaults to the formal `version`. To mirror
-  a dev release, explicitly select `--content-only --content-version X.Y.Z-dev.N`
-  only when the user requests Gitee synchronization. Copy the published bytes.
+- Check the distribution step for each enabled mirror and selected channel.
+  Report partial success separately from GitHub publication. For activation,
+  failures and retries read `docs/dev/content-package-mirrors.md`. Never run
+  the separate Gitee command as a distribution retry.
 
 ## Commands That Require User Confirmation
 
@@ -151,8 +152,8 @@ deletes a release, reverts a version bump, or reruns a failed release target:
 - Do not mark evidence flags passed unless the command passed or the user
   explicitly supplied that evidence.
 - Do not use a temporary script to decide semantic release scope.
-- Do not inspect Gitee or wait for Gitee while deciding whether the canonical
-  release is complete.
+- Verify GitHub independently of mirror availability. A content distribution
+  is complete only after all enabled public subscriptions have been read back.
 - Do not rebuild packages or plugin assets for Gitee; copy immutable GitHub
   release assets.
 

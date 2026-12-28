@@ -567,11 +567,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - Host Bridge stable/dev 的版本计数、release-set 与完成 receipt 独立；stable 仅从 `main` 发布，dev 仅从 `dev` 发布。双轨发布、准备和恢复先读取 `host-bridge-release-pipeline` Skill；CLI 版本改变时须取得对应版本的七平台预构建，不能仅修改清单提升频道。
 - Host Bridge workflow、校验、receipt、同步和恢复脚本不得进入 CLI build fingerprint；构建身份仅由 CLI 源码、Cargo 输入和 build recipe 决定。
 - Host Bridge 完成条件是所选频道的三表面远端验证、可变指针推进、complete receipt 和对应源码分支 finalize 全部成功。
-- Gitee 同步不属于任何 GitHub 正式发布主线，只能在用户单独要求时运行 `npm run sync:gitee-release`。
-
-# 发布流程硬约束
-
-- GitHub `main`、GitHub tag/release 与 GitHub content feed 是正式发布的唯一事实源；正式发布门禁和 Host Bridge release receipt 不得依赖 Gitee 状态。
-- Gitee 发布只能通过独立的 `npm run sync:gitee-release` 命令执行。除非用户在当前任务中单独明确要求，Agent 不得自动执行、轮询或等待该命令。
+- GitHub `main`、GitHub tag/release 与 GitHub content feed 是正式发布的唯一事实源。插件发布、构建预检和 Host Bridge release receipt 独立于镜像状态。
+- 内容包发布自动分发到 `src/shared/contentPackageSources.ts` 中已验收且获准启用的镜像。只更新选中频道，匿名校验附件后再发布订阅；部分失败保留已成功结果并报告未完成。启用条件与恢复见 `docs/dev/content-package-mirrors.md`。
+- 独立的 `npm run sync:gitee-release` 仅在用户单独明确要求时运行，不与内容包工作流并行。
 - Gitee 同步必须复用 GitHub 已发布的插件和 content package 原始字节，不得为 Gitee 重新构建产物、修改版本、创建修复提交或重新触发正式发布流程。
 - content package 的 GitHub release asset 是不可变产物：同名同版本仅允许复用 SHA-256 一致的文件；内容不同必须提升 content package 版本。

@@ -495,7 +495,7 @@ export function resolveMirrorUrls(artifact?: ContentFeedArtifact) {
       `content feed artifact declares no Gitee mirror URL: ${mirrors.join(", ")}`,
     );
   }
-  return mirrors;
+  return mirrors.filter(isGitee);
 }
 
 async function fetchOk(
@@ -741,6 +741,14 @@ async function syncWorkflowPackage(args: {
   const tag = `official-workflows-v${args.workflowVersion}`;
   const dir = path.join(WORK_DIR, "workflow-package", tag);
   const refs = captureGithubContentRefs(tag);
+  // A whole-branch push would also advance unrelated, independently released channels.
+  for (const channel of CONTENT_PACKAGE_CHANNELS) {
+    const feed = await fetchCanonicalFeed(channel, refs.feedCommit);
+    if ("publication_sequence" in feed)
+      throw new Error(
+        "Use the channel-scoped content distribution workflow for sequenced feeds",
+      );
+  }
   const { channels, files: assetNames } = resolvePublishedContentAssets(
     releaseAssetNames(WORKFLOW_REPO, tag),
     args.workflowVersion,

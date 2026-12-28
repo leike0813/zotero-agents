@@ -1,4 +1,9 @@
 import { assert } from "chai";
+import {
+  prepareDistribution,
+  type MirrorTarget,
+} from "../../scripts/content-package/distribute-content";
+import { contentAssetUrl } from "../../src/shared/contentPackageSources";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -151,6 +156,135 @@ async function git(args: string[], cwd?: string) {
 }
 
 describe("content package release scripts", function () {
+  it("reports anonymous feed rate limiting without treating it as stale cache", async function () {
+    const { options } = distributionFixture();
+    const original = options.request;
+    options.request = async (url) =>
+      url.includes("api.gitcode.com") ? response({}, 429) : original(url);
+    const prepared = await prepareDistribution(options);
+    await expectRejects(prepared.publishMirrors(), /gitcode.*HTTP 429/);
+  });
+  it("waits for branch visibility and leaves a newer mirror untouched", async function () {
+    const { options, published, input } = distributionFixture();
+    const original = options.request;
+    let stale = true;
+    options.request = async (url) => {
+      if (url.includes("gitee.com") && url.endsWith("feed.json") && stale)
+        return response(input.feed);
+      return original(url);
+    };
+    options.wait = async () => {
+      stale = false;
+    };
+    options.targets[1].api.readFeed = async () => ({
+      sha: "newer",
+      content: JSON.stringify({ ...input.feed, publication_sequence: 9 }),
+    });
+    const result = await prepareDistribution(options);
+    await expectRejects(result.publishMirrors(), /gitcode.*stale mirror/);
+    assert.isFalse(stale);
+    assert.deepEqual([...published.keys()], ["gitee/stable"]);
+  });
+
+  it("does not accept a checksum document with the wrong file or extra text", async function () {
+    const { input, options, files } = distributionFixture();
+    files.set(
+      input.feed.packages[0].artifact.url + ".sha256",
+      new TextEncoder().encode(
+        input.feed.packages[0].artifact.sha256 + "  other.zip\n",
+      ),
+    );
+    await expectRejects(prepareDistribution(options), /checksum/);
+    assert.equal(files.size, 2);
+  });
+  function distributionFixture() {
+    const { feed, bytes, digest, fileName } = makeFeed({ channel: "stable" });
+    const tag = "official-workflows-v1.2.3";
+    feed.packages[0].artifact.url = contentAssetUrl("github", tag, fileName);
+    const files = new Map<string, Uint8Array>();
+    const checksum = new TextEncoder().encode(digest + "  " + fileName + "\n");
+    files.set(feed.packages[0].artifact.url, bytes);
+    files.set(feed.packages[0].artifact.url + ".sha256", checksum);
+    const published = new Map<string, string>();
+    function target(id: MirrorTarget["id"]): MirrorTarget {
+      return {
+        id,
+        api: {
+          async ensureRelease() {},
+          async putAsset(t, n, b) {
+            const key = contentAssetUrl(id, t, n);
+            if (!files.has(key)) files.set(key, b);
+          },
+          async readFeed() {
+            return null;
+          },
+          async writeFeed(channel, content) {
+            published.set(id + "/" + channel, content);
+          },
+        },
+      };
+    }
+    const input = {
+      feed,
+      bytes,
+      checksum,
+      previous: undefined as
+        | import("../../scripts/content-package/check-content-package-release").ContentFeedDocument
+        | undefined,
+    };
+    const options = {
+      run: 10,
+      inputs: [input],
+      targets: [target("gitee"), target("gitcode")],
+      request: async (url: string) => {
+        const data = files.get(url);
+        if (data) return response(data);
+        const value = published.get(
+          url.includes("gitee.com") ? "gitee/stable" : "gitcode/stable",
+        );
+        return value ? response(value) : response("", 404);
+      },
+      wait: async () => {},
+    };
+    return { input, options, files, published, tag, fileName };
+  }
+
+  it("publishes only verified mirrors, repairs an incomplete publication and rejects stale retries", async function () {
+    const { options, input, files, published, tag, fileName } =
+      distributionFixture();
+    const bad = contentAssetUrl("gitee", tag, fileName);
+    files.set(bad, new Uint8Array([1]));
+    const first = await prepareDistribution(options);
+    assert.deepEqual(first.feeds[0].packages[0].artifact.mirrors, [
+      contentAssetUrl("gitcode", tag, fileName),
+    ]);
+    await expectRejects(first.publishMirrors(), /incomplete/);
+    assert.deepEqual([...published.keys()], ["gitcode/stable"]);
+    assert.deepEqual([...files.get(bad)!], [1]);
+    files.delete(bad);
+    input.previous = first.feeds[0];
+    const repaired = await prepareDistribution(options);
+    await repaired.publishMirrors();
+    assert.equal(
+      published.get("gitee/stable"),
+      published.get("gitcode/stable"),
+    );
+    assert.isAbove(
+      repaired.feeds[0].publication_sequence!,
+      first.feeds[0].publication_sequence!,
+    );
+    input.previous = repaired.feeds[0];
+    const retry = await prepareDistribution(options);
+    assert.deepEqual(retry.feeds, repaired.feeds);
+    await expectRejects(prepareDistribution({ ...options, run: 9 }), /stale/);
+  });
+
+  it("rejects shared corruption before any mirror receives bytes", async function () {
+    const { input, options, files } = distributionFixture();
+    input.checksum = new Uint8Array();
+    await expectRejects(prepareDistribution(options), /checksum/);
+    assert.equal(files.size, 2);
+  });
   let tempRoot = "";
 
   beforeEach(async function () {
