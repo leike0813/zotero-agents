@@ -1,5 +1,6 @@
 import { getPref, setPref } from "../../../utils/prefs";
 import { joinPath } from "../../../utils/path";
+import { delay } from "../../../utils/runtimeCompatibility";
 import semver from "semver";
 import pkg from "../../../../package.json";
 import {
@@ -27,6 +28,7 @@ import {
 } from "../../../utils/runtimeBridge";
 import {
   BoundedWaitError,
+  parseRetryAfterMs,
   resolveNativeAbortControllerConstructor,
   waitForBoundedPromise,
 } from "../../../utils/wait";
@@ -157,6 +159,7 @@ type FeedFetchFailure = {
   source?: string;
   error: string;
   code?: string;
+  httpStatus?: number;
 };
 
 type FeedResolution = {
@@ -249,7 +252,7 @@ const STATE_FILE_NAME = "content-package-install-state.json";
 const CONTENT_INSTALL_SCHEMA = "zotero-agents.content-install-state.v1";
 const CONTENT_FEED_SCHEMA = "zotero-agents.content-feed.v1";
 const CONTENT_PACKAGE_SCHEMA = "zotero-agents.content-package.v1";
-const OFFICIAL_FEED_TOTAL_BUDGET_MS = 15_000;
+const FEED_TOTAL_BUDGET_MS = 15_000;
 const OFFICIAL_PRIMARY_FEED_BUDGET_MS = 5_000;
 export const CONTENT_API_VERSION = "3.0.0";
 
@@ -909,6 +912,10 @@ async function withContentResponse<T>(
       throw Object.assign(new Error(`HTTP ${response.status}`), {
         code: "http",
         httpStatus: response.status,
+        retryAfterMs:
+          response.status === 429
+            ? parseRetryAfterMs(response.headers?.get?.("Retry-After"))
+            : undefined,
       });
     }
     return await consume(response, wait);
@@ -923,10 +930,24 @@ async function withContentResponse<T>(
   }
 }
 
-async function fetchJson(url: string, timeoutMs = 15_000) {
-  return withContentResponse(url, timeoutMs, (response, wait) =>
-    wait(response.json(), "content feed", timeoutMs),
-  );
+async function fetchJson(url: string, timeoutMs: number, retryOn429: boolean) {
+  const deadline = Date.now() + timeoutMs;
+  const read = (budget: number) =>
+    withContentResponse(url, budget, (response, wait) =>
+      wait(response.json(), "content feed", budget),
+    );
+  try {
+    return await read(timeoutMs);
+  } catch (error) {
+    const http = error as { httpStatus?: number; retryAfterMs?: number };
+    if (!retryOn429 || http?.httpStatus !== 429) throw error;
+    const backoff = http.retryAfterMs ?? 1000;
+    if (backoff >= deadline - Date.now()) throw error;
+    await delay(backoff);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw error;
+    return read(remaining);
+  }
 }
 
 async function fetchBytes(
@@ -1100,6 +1121,7 @@ function toFeedFailure(
     ...(source.source ? { source: source.source } : {}),
     error: compactError(error),
     code,
+    ...(details?.httpStatus ? { httpStatus: details.httpStatus } : {}),
   };
 }
 
@@ -1123,21 +1145,6 @@ function allFeedsFailed(failures: FeedFetchFailure[], code?: string) {
         : {}),
     },
   );
-}
-
-async function readOfficialFeed(
-  source: ConfiguredFeedSource,
-  channel: ContentFeedChannel,
-  timeoutMs: number,
-) {
-  const feed = normalizeFeedResponse(await fetchJson(source.url, timeoutMs));
-  if (feed.channel !== channel) {
-    throw feedValidationError(
-      "channel_mismatch",
-      `content feed channel ${feed.channel} does not match ${channel}`,
-    );
-  }
-  return feed;
 }
 
 function packageIdentity(entry: ContentFeedPackage) {
@@ -1180,13 +1187,21 @@ function validateOfficialFeed(
 
 async function resolveOfficialFeed(
   channel: ContentFeedChannel,
+  [primary, ...mirrors]: ConfiguredFeedSource[],
 ): Promise<FeedResolution> {
-  const deadline = Date.now() + OFFICIAL_FEED_TOTAL_BUDGET_MS;
-  const [primary, ...mirrors] = getOfficialFeedSources(channel);
+  const deadline = Date.now() + FEED_TOTAL_BUDGET_MS;
   const failures: FeedFetchFailure[] = [];
   async function attempt(source: ConfiguredFeedSource, budget: number) {
     try {
-      const feed = await readOfficialFeed(source, channel, budget);
+      const feed = normalizeFeedResponse(
+        await fetchJson(source.url, budget, !mirrors.length),
+      );
+      if (feed.channel !== channel) {
+        throw feedValidationError(
+          "channel_mismatch",
+          `content feed channel ${feed.channel} does not match ${channel}`,
+        );
+      }
       return { ...source, feed };
     } catch (error) {
       failures.push(toFeedFailure(source, error));
@@ -1265,9 +1280,7 @@ async function resolveOfficialFeed(
   const first = select([
     await attempt(
       primary,
-      mirrors.length
-        ? OFFICIAL_PRIMARY_FEED_BUDGET_MS
-        : OFFICIAL_FEED_TOTAL_BUDGET_MS,
+      mirrors.length ? OFFICIAL_PRIMARY_FEED_BUDGET_MS : FEED_TOTAL_BUDGET_MS,
     ),
   ]);
   if (first) return first;
@@ -1287,7 +1300,13 @@ async function resolveCustomFeed(
   const failures: FeedFetchFailure[] = [];
   for (const source of sources) {
     try {
-      const feed = normalizeFeedResponse(await fetchJson(source.url));
+      const feed = normalizeFeedResponse(
+        await fetchJson(
+          source.url,
+          FEED_TOTAL_BUDGET_MS,
+          source === sources.at(-1),
+        ),
+      );
       const selected: FeedFetchSuccess = { ...source, feed };
       return { selected, successes: [selected], failures };
     } catch (error) {
@@ -1297,14 +1316,20 @@ async function resolveCustomFeed(
   throw allFeedsFailed(failures);
 }
 
-async function resolveFeed(
-  channel: ContentFeedChannel,
-): Promise<FeedResolution> {
-  const customSources = getCustomFeedSources(channel);
-  if (customSources.length > 0) {
-    return resolveCustomFeed(customSources);
-  }
-  return resolveOfficialFeed(channel);
+const pendingFeeds = new Map<string, Promise<FeedResolution>>();
+
+function resolveFeed(channel: ContentFeedChannel): Promise<FeedResolution> {
+  const sources = getConfiguredContentFeedUrls(channel);
+  const key = JSON.stringify([channel, sources]);
+  const pending = pendingFeeds.get(key);
+  if (pending) return pending;
+  const request = (
+    sources[0]?.source === "custom"
+      ? resolveCustomFeed(sources)
+      : resolveOfficialFeed(channel, sources)
+  ).finally(() => pendingFeeds.delete(key));
+  pendingFeeds.set(key, request);
+  return request;
 }
 
 function latestPackage(feed: ContentFeedDocument) {

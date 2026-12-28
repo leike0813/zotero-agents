@@ -462,6 +462,88 @@ describe("content package subscription", function () {
     }
   });
 
+  it("shares an in-flight feed check but reads again after settlement", async function () {
+    useOfficialStable();
+    const { feed } = makeRelease("1.0.0", 1);
+    const requests = mockContentFetch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return jsonResponse(feed);
+    });
+    const results = await Promise.all([
+      checkContentPackageUpdate(),
+      checkContentPackageUpdate(),
+    ]);
+    results.forEach(expectOk);
+    assert.lengthOf(requests, 1);
+    expectOk(await checkContentPackageUpdate());
+    assert.lengthOf(requests, 2);
+  });
+
+  for (const hint of ["seconds", "date", "absent"] as const) {
+    it(`backs off once on feed 429 with Retry-After ${hint}`, async function () {
+      const now = Date.UTC(2026, 0, 1);
+      const waitMs = hint === "absent" ? 1000 : 2000;
+      const headers = new Headers();
+      if (hint === "seconds") headers.set("Retry-After", "2");
+      if (hint === "date")
+        headers.set("Retry-After", new Date(now + waitMs).toUTCString());
+      setPref("contentStableFeedMirrorUrl", "");
+      const { feed } = makeRelease("1.0.0", 1);
+      const started = Promise.withResolvers<void>();
+      const requests = mockContentFetch(() => {
+        started.resolve();
+        return requests.length === 1
+          ? new Response(null, { status: 429, headers })
+          : jsonResponse(feed);
+      });
+      mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+      const checking = checkContentPackageUpdate();
+      await started.promise;
+      await flushMicrotasks();
+      mock.timers.tick(waitMs - 1);
+      await flushMicrotasks();
+      assert.lengthOf(requests, 1);
+      mock.timers.tick(1);
+      expectOk(await checking);
+      assert.lengthOf(requests, 2);
+    });
+  }
+
+  it("preserves 429 diagnostics and respects the retry and deadline limits", async function () {
+    useOfficialStable();
+    let hint = "15";
+    const requests = mockContentFetch(
+      () =>
+        new Response(null, { status: 429, headers: { "Retry-After": hint } }),
+    );
+    const limited = await checkContentPackageUpdate();
+    expectFailed(limited);
+    assert.lengthOf(requests, 1);
+    assert.equal(limited.failures[0].httpStatus, 429);
+
+    hint = "0";
+    expectFailed(await checkContentPackageUpdate());
+    assert.lengthOf(requests, 3);
+  });
+
+  it("uses an available mirror before retrying a rate-limited primary", async function () {
+    useOfficialStable(["gitee"]);
+    const urls = officialFeedUrls();
+    const { feed } = makeRelease("1.0.0", 1);
+    const requests = mockContentFetch((url) =>
+      url === urls.github
+        ? new Response(null, { status: 429 })
+        : jsonResponse(feed),
+    );
+    const result = await checkContentPackageUpdate();
+    expectOk(result);
+    assert.equal(result.selectedSource, "gitee");
+    assert.deepEqual(
+      requests.map((entry) => entry.url),
+      [urls.github, urls.gitee],
+    );
+  });
+
   it("returns a valid primary feed without waiting for the mirror", async function () {
     const zip = makePackageZip();
     const primaryFeed = makeFeed({ zip, revision: "rev-1" });

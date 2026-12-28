@@ -1,7 +1,9 @@
 # content-package-subscription Specification
 
 ## Purpose
-TBD - created by archiving change add-content-package-subscriptions. Update Purpose after archive.
+
+Define how the plugin checks subscription feeds, selects a compatible workflow and skill package, and verifies and installs it while preserving the previous installation on failure.
+
 ## Requirements
 ### Requirement: Official content SHALL resolve authoritative subscription feeds
 
@@ -180,6 +182,22 @@ Official Workflow package installation SHALL expose a shared progress snapshot w
 ### Requirement: Content requests SHALL have bounded fallback
 
 Feed reads SHALL have a 15-second total deadline. Each ZIP candidate SHALL have a 15-second header deadline, 30-second inactivity deadline and 120-second total deadline. Timeout SHALL stop the attempt and permit sequential fallback.
+
+#### Scenario: Concurrent checks for the same subscription
+
+- **WHEN** checks overlap for the same channel and ordered source configuration
+- **THEN** they SHALL share the in-flight feed resolution, including fallback and backoff, and release it after success or failure so a subsequent check reads again
+
+#### Scenario: The primary feed is rate-limited
+
+- **WHEN** the primary feed returns HTTP 429 and a fallback source is configured
+- **THEN** the client SHALL proceed to the configured fallback without retrying the primary
+
+#### Scenario: A feed is rate-limited without a remaining fallback
+
+- **WHEN** the only official source or the last custom source returns HTTP 429
+- **THEN** the client SHALL retry at most once within the remaining read deadline, honoring Retry-After seconds or HTTP date and otherwise waiting one second
+- **AND** the client SHALL skip the retry if the delay consumes the remaining budget and preserve the HTTP status in failed source diagnostics
 
 #### Scenario: Headers or body stall
 

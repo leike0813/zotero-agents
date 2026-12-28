@@ -8,6 +8,7 @@ import {
   type SynthesisRetrievalConnection,
 } from "../../../packages/synthesis-contracts/src";
 import {
+  parseRetryAfterMs,
   resolveNativeAbortControllerConstructor,
   waitForBoundedPromise,
   type CancellationSignal,
@@ -321,21 +322,6 @@ type AssociationFailure = {
   retryAfterMs?: number;
 };
 
-/**
- * Respects a service wait hint instead of a blind backoff. Seconds and
- * HTTP-date forms are supported; unparsable hints fall back to undefined.
- */
-function parseRetryAfterMs(headers?: Record<string, string>) {
-  const raw = headers?.["retry-after"] ?? headers?.["Retry-After"];
-  if (!raw) return undefined;
-  const seconds = Number(raw.trim());
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.round(seconds * 1000);
-  }
-  const date = Date.parse(raw);
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : undefined;
-}
-
 function openAiVectors(
   text: string,
   count: number,
@@ -539,7 +525,10 @@ export function createSynthesisEmbeddingProvider(options?: {
       return {
         retryable: retryableStatus(response.status),
         reason: `embedding_http_${response.status}`,
-        retryAfterMs: parseRetryAfterMs(response.headers),
+        retryAfterMs: parseRetryAfterMs(
+          response.headers?.["retry-after"] ??
+            response.headers?.["Retry-After"],
+        ),
       };
     }
     return ["openai", "voyage"].includes(args.service.connection.protocol)
