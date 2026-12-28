@@ -918,6 +918,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       )
         state.prepared = prepared;
     }
+    // Another reader may have published a live owner while we loaded its files.
+    const live = states.get(requestId);
+    if (live) return live;
     states.set(requestId, state);
     publishProjection(state);
     return state;

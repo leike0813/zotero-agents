@@ -272,19 +272,19 @@ function waitForSkillRunnerRequest(
 describe("System E2E Phase 2 ACP and SkillRunner", function () {
   this.timeout(240_000);
 
+  let ownsStdioBridge = false;
   before(function () {
     assert.isTrue(isSystemE2ERun());
+    ownsStdioBridge = Zotero.isWin && !getWindowsStdioBridgeSnapshot();
   });
 
   after(async function () {
-    const bridgePid = getAcpWebSocketBridgeSnapshot()?.pid;
-    await shutdownAcpWebSocketBridgeService();
-    if (bridgePid) {
-      assert.isFalse(
-        await processIsAlive(bridgePid),
-        "ACP test bridge must exit",
-      );
-    }
+    if (!ownsStdioBridge) return;
+    const pid = getWindowsStdioBridgeSnapshot()?.pid;
+    await shutdownWindowsStdioBridgeService();
+    assert.isNull(getWindowsStdioBridgeSnapshot());
+    if (pid)
+      assert.isFalse(await processIsAlive(pid), "stdio bridge must exit");
   });
 
   // prettier-ignore
@@ -2804,10 +2804,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
         if (conversationId) {
           await disconnectAcpConversation({ backendId, conversationId });
           await deleteActiveAcpConversation({ backendId, conversationId });
-        }
-        if (Zotero.isWin) {
-          await shutdownWindowsStdioBridgeService();
-          assert.isNull(getWindowsStdioBridgeSnapshot());
         }
         if (workspaceDir) await removeRuntimePath(workspaceDir);
         setPref("backendsConfigJson", previousBackendConfig);

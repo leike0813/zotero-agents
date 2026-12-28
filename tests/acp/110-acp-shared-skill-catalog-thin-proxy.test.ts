@@ -152,6 +152,13 @@ describe("ACP shared skill catalog thin proxy overlay", function () {
         catalog.entriesById.demo.catalogSkillRoot,
         path.join("catalog"),
       );
+      const runner = catalog.entriesById.demo.runnerJsonPath;
+      await fs.unlink(runner);
+      await buildAcpSharedSkillCatalog({
+        registry,
+        catalogRootDir: path.join(root, "catalog"),
+      });
+      assert.equal(JSON.parse(await fs.readFile(runner, "utf8")).id, "demo");
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

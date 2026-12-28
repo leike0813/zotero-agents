@@ -4224,6 +4224,30 @@ async function createMetadataPaperItem(
   return item;
 }
 
+function attachmentExecutionFailure(
+  status: "failed" | "unknown" | "repair_required",
+  ref: ReturnType<typeof canonicalItemRef>,
+  message: string,
+) {
+  const phase = status === "repair_required" ? "cleanup" : "commit";
+  const recovery =
+    status === "repair_required"
+      ? "manual_repair"
+      : status === "failed"
+        ? "retry_same_operation"
+        : "reconcile";
+  return new MutationAuthorityExecutionError(
+    status,
+    "execution_failed",
+    phase,
+    recovery,
+    { phase, recovery },
+    message,
+    [{ kind: "item", ref }],
+    status === "repair_required" ? [{ kind: "item", ref }] : [],
+  );
+}
+
 function optionalEnrichmentFailure(
   item: Zotero.Item,
   code: string,
@@ -4236,19 +4260,10 @@ function optionalEnrichmentFailure(
       : nativeMutations.attachmentFailureStatus(error);
   if (status === "unknown" || status === "repair_required") {
     if (error instanceof MutationAuthorityExecutionError) throw error;
-    const itemRef = canonicalItemRef(item);
-    throw new MutationAuthorityExecutionError(
+    throw attachmentExecutionFailure(
       status,
-      "execution_failed",
-      status === "repair_required" ? "cleanup" : "commit",
-      status === "repair_required" ? "manual_repair" : "reconcile",
-      {
-        phase: status === "repair_required" ? "cleanup" : "commit",
-        recovery: status === "repair_required" ? "manual_repair" : "reconcile",
-      },
+      canonicalItemRef(item),
       error instanceof Error ? error.message : fallbackMessage,
-      [{ kind: "item", ref: itemRef }],
-      status === "repair_required" ? [{ kind: "item", ref: itemRef }] : [],
     );
   }
   return {
@@ -14647,16 +14662,12 @@ async function executeAttachmentMutation(
               );
             } catch (error) {
               if (error instanceof MutationAuthorityExecutionError) throw error;
-              throw new MutationAuthorityExecutionError(
-                "unknown",
-                "execution_failed",
-                "commit",
-                "reconcile",
-                { phase: "commit", recovery: "reconcile" },
+              throw attachmentExecutionFailure(
+                nativeMutations.attachmentFailureStatus(error) ?? "unknown",
+                attachmentRef,
                 error instanceof Error
                   ? error.message
                   : "attachment replacement failed",
-                [{ kind: "item", ref: attachmentRef }],
               );
             }
             return withZoteroHostSlice(control, async () => {

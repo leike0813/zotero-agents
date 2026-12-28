@@ -222,10 +222,12 @@ describe("Pi Skill Run integration", function () {
     });
     await coordinator.dispose();
     const reopened = createPiSkillRunCoordinator(options);
-    assert.deepEqual(
-      (await reopened.readModel(result.requestId)).submissionContext,
-      modelView.submissionContext,
-    );
+    const [, view] = await Promise.all([
+      reopened.archive(result.requestId),
+      ...Array.from({ length: 4 }, () => reopened.readModel(result.requestId)),
+    ]);
+    assert.deepEqual(view.submissionContext, modelView.submissionContext);
+    assert.isTrue((await reopened.readModel(result.requestId)).archived);
     await reopened.dispose();
   });
 

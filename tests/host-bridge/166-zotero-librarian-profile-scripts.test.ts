@@ -736,10 +736,11 @@ describe("zotero-librarian resident service", function () {
     const hostProfile = path.join(temp, "host-profile.json");
     fs.writeFileSync(hostProfile, "{}");
     const home = path.join(temp, "home");
+    const localAppData = path.join(home, "AppData", "Local");
     const result = runInstaller(["--source-root", sourceRoot], {
       HOME: home,
       USERPROFILE: home,
-      LOCALAPPDATA: path.join(home, "AppData", "Local"),
+      LOCALAPPDATA: localAppData,
       ZOTERO_LIBRARIAN_STATE_DIR: path.join(temp, "state"),
       ZOTERO_BRIDGE_HOST_PROFILE: hostProfile,
     });

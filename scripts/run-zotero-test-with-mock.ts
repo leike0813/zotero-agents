@@ -627,8 +627,8 @@ export function terminateExactProcess(processId: number) {
   return waitForExactProcessExit(processId);
 }
 
-async function waitForExactProcessExit(processId: number) {
-  const deadline = Date.now() + 5_000;
+async function waitForExactProcessExit(processId: number, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       process.kill(processId, 0);
@@ -640,7 +640,7 @@ async function waitForExactProcessExit(processId: number) {
   throw new Error("system_e2e_restart_process_still_alive");
 }
 
-type WindowsStdioBridgeProcess = {
+type WindowsOwnerChild = {
   ProcessId: number;
   ParentProcessId: number;
   CreationDate: string;
@@ -648,8 +648,8 @@ type WindowsStdioBridgeProcess = {
 };
 
 export function selectWindowsRestartStdioBridges(
-  before: readonly WindowsStdioBridgeProcess[],
-  after: readonly WindowsStdioBridgeProcess[],
+  before: readonly WindowsOwnerChild[],
+  after: readonly WindowsOwnerChild[],
   ownerPid: number,
   scaffoldRoot: string,
 ) {
@@ -685,16 +685,16 @@ export function selectWindowsRestartStdioBridges(
   });
 }
 
-async function queryWindowsStdioBridges(): Promise<
-  WindowsStdioBridgeProcess[]
-> {
+async function queryWindowsOwnerChildren(
+  ownerPid: number,
+): Promise<WindowsOwnerChild[]> {
   const { stdout } = await promisify(execFile)(
     "powershell.exe",
     [
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "Get-CimInstance Win32_Process -Filter \"Name = 'zotero-stdio-bridge.exe'\" | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath | ConvertTo-Json -Compress",
+      `Get-CimInstance Win32_Process -Filter "ParentProcessId = ${ownerPid}" | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath | ConvertTo-Json -Compress`,
     ],
     { windowsHide: true, timeout: 10_000 },
   );
@@ -703,20 +703,28 @@ async function queryWindowsStdioBridges(): Promise<
 }
 
 async function terminateSystemE2EOwner(
-  processId: number,
+  { processId, caseId }: SystemE2ERestartRequest,
   scaffoldRoot: string,
 ) {
   if (process.platform !== "win32") return terminateExactProcess(processId);
-  const before = await queryWindowsStdioBridges();
+  const before = await queryWindowsOwnerChildren(processId);
   await terminateExactProcess(processId);
+  const after = await queryWindowsOwnerChildren(processId);
   // The stdio bridge can retain the retired owner's workspace and pipe handles.
   for (const bridge of selectWindowsRestartStdioBridges(
     before,
-    await queryWindowsStdioBridges(),
+    after,
     processId,
     scaffoldRoot,
   )) {
     await terminateExactProcess(bridge.ProcessId);
+  }
+  // PI-05's 60-second shell retains its working directory after the host exits.
+  if (caseId === "PI-05") {
+    for (const child of after) {
+      if (/[\\/](pwsh|powershell)\.exe$/i.test(child.ExecutablePath))
+        await waitForExactProcessExit(child.ProcessId, 70_000);
+    }
   }
 }
 
@@ -897,7 +905,7 @@ async function main() {
             await terminateExactProcess(requestedRestart.processId);
           else
             await terminateSystemE2EOwner(
-              requestedRestart.processId,
+              requestedRestart,
               resolveSystemE2EScaffoldRoot(testEnv),
             );
           return requestedRestart;
@@ -924,10 +932,18 @@ async function main() {
       persistence = persistence.then(() =>
         persistRunManifest(manifestPath, collector.snapshot()),
       );
-      await persistence;
       // Windows may still be enumerating bridge processes when the event is persisted.
       // Acknowledge an owner restart only after observing the requested exit.
-      if (requestedRestart) await restartBoundary;
+      if (!requestedRestart) return persistence;
+      await Promise.all([
+        persistence,
+        restartBoundary!.catch((error) => {
+          restartRequest = undefined;
+          restartBoundary = undefined;
+          console.error("[system-e2e-restart]", requestedRestart.caseId, error);
+          throw error;
+        }),
+      ]);
     });
     systemE2ERun = {
       env: {

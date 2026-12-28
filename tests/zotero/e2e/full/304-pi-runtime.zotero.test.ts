@@ -17,6 +17,7 @@ import {
   inspectPiOwner,
 } from "../../../../src/modules/piOwnerPersistence";
 import { getPiSkillRunCoordinator } from "../../../../src/modules/piSkillRun";
+import { listRuntimeLogs } from "../../../../src/modules/runtimeLogManager";
 import {
   ensureRuntimeDirectoryStrict,
   getRuntimePersistencePaths,
@@ -41,6 +42,7 @@ import {
 import { observeSystemE2EHealth } from "../../../../scripts/system-e2e/healthGate";
 import { emitZoteroTestDebug, isSystemE2ERun } from "../../diagnosticBridge";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
+import { emitPiCase } from "../../piCaseResult";
 import { systemE2ECase } from "../../systemE2ECases";
 
 /**
@@ -141,47 +143,6 @@ async function removeConversation(
     : "passed";
 }
 
-async function emitPiCase(args: {
-  caseId: string;
-  result: Awaited<ReturnType<typeof runFamilyLifecycle>>;
-  publicOutcome: string;
-  kind: string;
-  terminalStatus: string;
-  operationId?: string;
-  durableTurns?: number;
-}) {
-  await emitZoteroTestDebug({
-    kind: "system-e2e-family-result",
-    family: {
-      familyId: "PI",
-      caseId: args.caseId,
-      result: args.result.result,
-      publicOutcome: args.result.abort ? undefined : args.publicOutcome,
-      failureCode: args.result.abortCode,
-      typedEvidence: args.result.abort
-        ? []
-        : [
-            {
-              kind: args.kind,
-              schemaVersion: "system-e2e-pi.v1",
-              terminalStatus: args.terminalStatus,
-              ...(args.durableTurns !== undefined
-                ? { durableTurns: args.durableTurns }
-                : {}),
-              ...(args.operationId ? { operationId: args.operationId } : {}),
-            },
-          ],
-      lifecycle: args.result.transitions.map((checkpoint) => ({
-        checkpoint,
-        outcome: "completed",
-      })),
-      cleanup: args.result.cleanup,
-      health: args.result.health,
-      artifacts: [],
-    },
-  });
-}
-
 describe("System E2E Phase 3 builtin Pi runtime", function () {
   this.timeout(240_000);
   let stopEndpointApproval: ReturnType<typeof approvePiFixtureEndpoint>;
@@ -200,7 +161,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
 
   // prettier-ignore
   systemE2ECase("pi-provider-settings", undefined, "configures hosted Agent Settings through the public connection/card/default actions", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     // This same driver also configures the formal installed XPI chains. This
@@ -218,7 +178,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
 
   // prettier-ignore
   systemE2ECase("PI-01", "PI", "PI-01 streams durable conversation turns through the coordinator", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     const root = piRoot("pi-conversation");
@@ -323,7 +282,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
 
   // prettier-ignore
   systemE2ECase("PI-02", "PI", "PI-02 rejects late content after an interrupt", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     const root = piRoot("pi-interrupt");
@@ -442,7 +400,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
 
   // prettier-ignore
   systemE2ECase("PI-03", "PI", "PI-03 seals an Auto Skill Run through the workflow admission path", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     const root = piRoot("pi-auto");
@@ -510,9 +467,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
   // prettier-ignore
   systemE2ECase("PI-05", "PI", "PI-05 preserves an unknown-effect hold across a real restart without replay", async function () {
     const caseId = "PI-05";
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === "PI-05-safe") {
-      this.skip();
-    }
     const resume =
       readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === caseId;
     const checkpointDir = PathUtils.join(
@@ -646,8 +600,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
   });
   // prettier-ignore
   systemE2ECase("PI-04", "PI", "PI-04 waits for a user answer, then continues to a sealed result", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE") === "PI-05-safe")
-      this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     const root = piRoot("pi-interactive");
@@ -902,7 +854,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
 
   // prettier-ignore
   systemE2ECase("PI-07", "PI", "PI-07 admits a workflow that ingests, downloads, and attaches a synthetic PDF", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     this.timeout(240_000);
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
@@ -920,8 +871,13 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
         await configurePiLocalProviderProfile({
           overlayPath: joinNativePath(root, "models.yml"),
           endpoint,
+          // The deterministic peer needs the initial ingest receipt through download polling.
+          contextWindow: 128_000,
         });
-        const fixture = await createPiCapacityFixture({ root });
+        const fixture = await createPiCapacityFixture({
+          root,
+          workflowId: "pi-acquisition-loop",
+        });
         await writeRuntimeTextFile(
           joinNativePath(fixture.skillsRoot, PI_CAPACITY_SKILL_ID, "SKILL.md"),
           `---\nname: pi-capacity-auto\ndescription: Deterministic acquisition loop fixture.\n---\n\n# Pi Acquisition Loop\n\n[system-e2e:pi07-acquisition-loop:v1:${token}]\n`,
@@ -1115,6 +1071,14 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
                 text?: string;
               },
           );
+        if (terminalStatus !== "succeeded") {
+          await emitZoteroTestDebug({
+            kind: "pi-acquisition-failure",
+            terminalStatus,
+            tools: toolResults.map(summarizePiToolResult),
+            facts: owner.entries.slice(-10).map((entry) => entry.kind),
+          });
+        }
         assert.sameMembers(
           [...approvedTools],
           ["zotero_literature_ingest", "zotero_attachment_import"],
@@ -1237,7 +1201,6 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
 
   // prettier-ignore
   systemE2ECase("PI-08", "PI", "PI-08 keeps acquisition tools unavailable to a Conversation without a task grant", async function () {
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     const endpoint = piEndpoint();
     assert.isNotEmpty(endpoint, "deterministic local provider endpoint");
     const root = piRoot("pi08-conversation-no-acquisition");
@@ -1337,95 +1300,112 @@ describe("System E2E Phase 3 builtin Pi runtime", function () {
       const root = piRoot("pi-safe");
       const fixture = await createPiCapacityFixture({ root });
       const previousSkillDir = String(getPref("skillDir") || "");
-      setPref("skillDir", fixture.skillsRoot);
       const previousBackends = String(getPref("backendsConfigJson") || "");
-      const configured = await loadBackendsRegistry();
-      if (
-        configured.fatalError ||
-        !configured.backends.some((entry) => entry.id === BUILTIN_PI_BACKEND_ID)
-      ) {
-        setPref(
-          "backendsConfigJson",
-          JSON.stringify(
-            createBackendsPrefsDocument([builtinPiBackendInstance()]),
-          ),
-        );
-      }
-      await configurePiLocalProviderProfile({
-        overlayPath: joinNativePath(root, "models.yml"),
-        endpoint,
-      });
-      const before = new Set(
-        (await coordinator.list()).map((run) => run.requestId),
-      );
-      const loaded = await loadWorkflowManifests(fixture.workflowDir);
-      const workflow = loaded.workflows.find(
-        (entry) => entry.manifest.id === fixture.workflowId,
-      );
-      assert.isOk(workflow, "the Auto workflow must load");
-      void executeWorkflowFromCurrentSelection({
-        win: Zotero.getMainWindow(),
-        workflow: workflow!,
-        executionOptionsOverride: { backendId: BUILTIN_PI_BACKEND_ID },
-      }).catch(() => undefined);
-      let requestId = "";
-      for (let attempt = 0; attempt < 2_400 && !requestId; attempt += 1) {
-        requestId =
-          (await coordinator.list()).find((run) => !before.has(run.requestId))
-            ?.requestId || "";
-        if (!requestId) await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.isNotEmpty(requestId, "the Auto run must be admitted");
-      const processId = Number(
-        (
-          Zotero.Utilities.Internal as unknown as {
-            getProcessID?: () => number;
-          }
-        ).getProcessID?.() || 0,
-      );
-      assert.isAbove(processId, 0);
-      await IOUtils.makeDirectory(checkpointDir, { ignoreExisting: true });
-      await IOUtils.writeUTF8(
-        statePath,
-        JSON.stringify({ requestId, previousSkillDir, previousBackends }),
-      );
-      // Observe the initial durable budget before dispatch. Write the resume
-      // inputs first so no file IO delays the restart at this narrow boundary.
-      let checkpointed = false;
-      const deadline = Date.now() + 120_000;
-      while (Date.now() < deadline && !checkpointed) {
-        const owner = await inspectPiOwner({
-          kind: "skill_run",
-          ownerId: requestId,
-        });
-        assert.isFalse(
-          owner.entries.some(
-            (entry) => entry.kind === "model_invocation_started",
-          ),
-          "the restart must precede the first model dispatch",
-        );
-        checkpointed =
-          owner.status === "valid" &&
-          owner.entries.some(
-            (entry) =>
-              entry.kind === "execution_checkpoint" &&
-              (entry.payload as { resumeEligible?: boolean }).resumeEligible ===
-                true,
+      try {
+        setPref("skillDir", fixture.skillsRoot);
+        const configured = await loadBackendsRegistry();
+        if (
+          configured.fatalError ||
+          !configured.backends.some((entry) => entry.id === BUILTIN_PI_BACKEND_ID)
+        ) {
+          setPref(
+            "backendsConfigJson",
+            JSON.stringify(
+              createBackendsPrefsDocument([builtinPiBackendInstance()]),
+            ),
           );
-        if (!checkpointed)
-          await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+        await configurePiLocalProviderProfile({
+          overlayPath: joinNativePath(root, "models.yml"),
+          endpoint,
+        });
+        const before = new Set(
+          (await coordinator.list()).map((run) => run.requestId),
+        );
+        const loaded = await loadWorkflowManifests(fixture.workflowDir);
+        const workflow = loaded.workflows.find(
+          (entry) => entry.manifest.id === fixture.workflowId,
+        );
+        assert.isOk(workflow, "the Auto workflow must load");
+        let finished = false;
+        let submissionError: unknown;
+        void executeWorkflowFromCurrentSelection({
+          win: Zotero.getMainWindow(),
+          workflow: workflow!,
+          executionOptionsOverride: { backendId: BUILTIN_PI_BACKEND_ID },
+        }).then(
+          () => { finished = true; },
+          (error) => { submissionError = error; finished = true; },
+        );
+        let requestId = "";
+        for (let attempt = 0; attempt < 2_400 && !requestId; attempt += 1) {
+          const settled = finished;
+          requestId =
+            (await coordinator.list()).find((run) => !before.has(run.requestId))
+              ?.requestId || "";
+          if (settled) break;
+          if (!requestId) await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        if (submissionError) throw submissionError;
+        if (!requestId) {
+          const stages = listRuntimeLogs({ workflowId: fixture.workflowId, order: "desc", limit: 6 })
+            .map((entry) => entry.stage);
+          assert.fail(`Auto admission ${finished ? "ended" : "timed out"} without a run: ${stages.join(", ")}`);
+        }
+        const processId = Number(
+          (
+            Zotero.Utilities.Internal as unknown as {
+              getProcessID?: () => number;
+            }
+          ).getProcessID?.() || 0,
+        );
+        assert.isAbove(processId, 0);
+        await IOUtils.makeDirectory(checkpointDir, { ignoreExisting: true });
+        await IOUtils.writeUTF8(
+          statePath,
+          JSON.stringify({ requestId, previousSkillDir, previousBackends }),
+        );
+        // Observe the initial durable budget before dispatch. Write the resume
+        // inputs first so no file IO delays the restart at this narrow boundary.
+        let checkpointed = false;
+        const deadline = Date.now() + 120_000;
+        while (Date.now() < deadline && !checkpointed) {
+          const owner = await inspectPiOwner({
+            kind: "skill_run",
+            ownerId: requestId,
+          });
+          assert.isFalse(
+            owner.entries.some(
+              (entry) => entry.kind === "model_invocation_started",
+            ),
+            "the restart must precede the first model dispatch",
+          );
+          checkpointed =
+            owner.status === "valid" &&
+            owner.entries.some(
+              (entry) =>
+                entry.kind === "execution_checkpoint" &&
+                (entry.payload as { resumeEligible?: boolean }).resumeEligible ===
+                  true,
+            );
+          if (!checkpointed)
+            await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+        assert.isTrue(
+          checkpointed,
+          "the Auto run must reach a durable checkpoint before restart",
+        );
+        await emitZoteroTestDebug({
+          kind: "system-e2e-owner-restart-request",
+          caseId,
+          operationId: "system-e2e:pi:05-safe",
+          processId,
+        });
+        throw new Error("system_e2e_owner_restart_not_performed");
+      } finally {
+        setPref("skillDir", previousSkillDir);
+        setPref("backendsConfigJson", previousBackends);
       }
-      assert.isTrue(
-        checkpointed,
-        "the Auto run must reach a durable checkpoint before restart",
-      );
-      await emitZoteroTestDebug({
-        kind: "system-e2e-owner-restart-request",
-        caseId,
-        operationId: "system-e2e:pi:05-safe",
-        processId,
-      });
-      throw new Error("system_e2e_owner_restart_not_performed");
     }
     const state = JSON.parse(await IOUtils.readUTF8(statePath)) as {
       requestId: string;

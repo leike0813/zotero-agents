@@ -19,6 +19,7 @@ import {
   setRuntimeLogDiagnosticMode,
 } from "../runtimeLogManager";
 import { readPiTranscriptPage } from "../piTranscriptStore";
+import { openAssistantWorkspaceSidebar } from "../assistant/workspace/assistantWorkspaceSidebar";
 
 type State = Pick<
   DashboardState,
@@ -284,8 +285,6 @@ export async function handlePiOperation(
       state.piNotice =
         result.status === "exported" ? "piOpsExported" : "piOpsError";
     } else if (op === "open") {
-      const { openAssistantWorkspaceSidebar } =
-        await import("../assistant/workspace/assistantWorkspaceSidebar");
       if (owner.kind === "conversation") {
         const { getPiConversationCoordinator } =
           await import("../piConversation");

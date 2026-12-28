@@ -484,12 +484,11 @@ export async function configureInstalledPiBackend(
     overlayPath,
     `providers:\n  xpi-fixture:\n    api: openai-completions\n    baseUrl: ${endpoint}\n    models:\n      - id: xpi-fixture\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n`,
   );
-  // Prepare only the test-owned file reference; the installed catalog owner
-  // reads and adopts it through the ordinary refresh action.
+  // Defaults from a previous fixture cannot resolve against this overlay.
   const state = loadPiProviderConfigurationState();
   setPref(
     "piProviderConfigurationJson",
-    JSON.stringify({ ...state, overlayPath }),
+    JSON.stringify({ ...state, overlayPath, defaults: {} }),
   );
   const manager = await installedPiSettings();
   try {

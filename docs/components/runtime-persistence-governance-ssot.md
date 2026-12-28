@@ -29,7 +29,10 @@ Runtime-scoped data lives under `runtime/` below this root: `{root}/runtime/logs
 - `runtime/acp/chat/conversations/`: plugin-private ACP Chat per-conversation storage; this is not the user-facing workspace and must not live inside `runtime/acp/chat/workspace/`.
 - `runtime/acp/chat/runtime/`: plugin-private ACP Chat backend runtime state.
 - `runtime/acp/skill-runs/`: ACP SkillRunner-compatible run workspaces.
-- `runtime/cache/`: runtime caches.
+- `runtime/cache/`: runtime caches. A current ACP shared skill catalog index
+  protects its whole catalog from expiry because copied files can retain old
+  source timestamps. Before reuse, the catalog checks each skill against the
+  registry tree by path, kind and size and rebuilds incomplete copies.
 - `runtime/tmp/`: temporary runtime files.
 - `legacy/`: discovered old runtime locations surfaced for manual cleanup.
 
@@ -85,7 +88,10 @@ globals.
 
 Windows removal uses Gecko's readonly retry. If recursive directory removal
 fails, the adapter verifies the directory's path identity before removing its
-children through the same native operation. Locked paths retain the bounded
+children through the same native operation. On a failed Windows ZIP removal,
+the adapter requests garbage collection once per removal operation to release
+Gecko entry enumerators that can retain the mapping after reader close.
+Locked paths retain the bounded
 retry window and remain failures if removal cannot complete.
 
 The module exposes two failure semantics intentionally:

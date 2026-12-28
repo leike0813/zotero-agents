@@ -43,7 +43,11 @@ const sleep = (ms: number) =>
  * carries the shared mock's `submit_skill_result` marker, plus the declarative
  * workflow that admits it. No user or externally installed skill is involved.
  */
-export async function createPiCapacityFixture(args: { root: string }) {
+export async function createPiCapacityFixture(args: {
+  root: string;
+  workflowId?: string;
+}) {
+  const workflowId = args.workflowId ?? PI_CAPACITY_AUTO_WORKFLOW_ID;
   const skillsRoot = joinNativePath(args.root, "skills");
   const skillRoot = joinNativePath(skillsRoot, PI_CAPACITY_SKILL_ID);
   await ensureRuntimeDirectoryStrict(joinNativePath(skillRoot, "assets"));
@@ -93,10 +97,7 @@ export async function createPiCapacityFixture(args: { root: string }) {
       content,
     );
   const workflowDir = joinNativePath(args.root, "workflows");
-  const workflowRoot = joinNativePath(
-    workflowDir,
-    PI_CAPACITY_AUTO_WORKFLOW_ID,
-  );
+  const workflowRoot = joinNativePath(workflowDir, workflowId);
   await ensureRuntimeDirectoryStrict(workflowRoot);
   await ensureRuntimeDirectoryStrict(joinNativePath(workflowRoot, "hooks"));
   await writeRuntimeTextFile(
@@ -108,7 +109,7 @@ export async function createPiCapacityFixture(args: { root: string }) {
     JSON.stringify(
       {
         schemaVersion: 2,
-        id: PI_CAPACITY_AUTO_WORKFLOW_ID,
+        id: workflowId,
         label: "Pi Capacity Auto",
         description: "Capacity mixed-load Auto probe.",
         executionModes: ["auto"],
@@ -136,7 +137,7 @@ export async function createPiCapacityFixture(args: { root: string }) {
   return {
     skillsRoot,
     workflowDir,
-    workflowId: PI_CAPACITY_AUTO_WORKFLOW_ID,
+    workflowId,
   };
 }
 

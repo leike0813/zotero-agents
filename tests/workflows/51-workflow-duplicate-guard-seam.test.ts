@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { SYSTEM_E2E_EVENT_URL_PREF } from "../../src/modules/systemE2ETestRun";
 import {
   runWorkflowDuplicateGuardSeam,
   runWorkflowUnitDuplicateGuardSeam,
@@ -46,6 +47,36 @@ function makePreparedUnit(
 }
 
 describe("workflow duplicate guard seam", function () {
+  it("rejects a queued duplicate without opening a modal during System E2E", async function () {
+    let prompted = false;
+    Zotero.Prefs.set(SYSTEM_E2E_EVENT_URL_PREF, "http://127.0.0.1/events", true);
+    try {
+      const result = await runWorkflowUnitDuplicateGuardSeam(
+        {
+          win: {
+            confirm() {
+              prompted = true;
+              return true;
+            },
+          } as _ZoteroTypes.MainWindow,
+          workflowId: "mineru",
+          workflowLabel: "MinerU",
+          units: [makePreparedUnit("paper-a")],
+        },
+        {
+          listActiveWorkflowTasks: () => [],
+          hasActiveOrQueuedWorkflowInput: () => true,
+          appendRuntimeLog: () => undefined,
+        },
+      );
+      assert.isFalse(prompted);
+      assert.isEmpty(result.allowedUnits);
+      assert.equal(result.skippedByDuplicate, 1);
+    } finally {
+      Zotero.Prefs.clear(SYSTEM_E2E_EVENT_URL_PREF, true);
+    }
+  });
+
   it("allows all requests when no running duplicate exists", async function () {
     const requests = [
       {

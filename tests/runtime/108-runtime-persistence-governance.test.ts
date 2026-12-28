@@ -1973,6 +1973,19 @@ describe("runtime persistence governance", function () {
     const freshTmp = path.join(paths.tmpDir, "fresh.tmp");
     const expiredCache = path.join(paths.cacheDir, "expired-cache.json");
     const freshCache = path.join(paths.cacheDir, "fresh-cache.json");
+    const catalog = path.join(
+      paths.cacheDir,
+      "acp-shared-skill-catalog",
+      "catalog-demo",
+    );
+    const index = path.join(catalog, "zotero-skill-catalog.json");
+    const runner = path.join(
+      catalog,
+      "skills",
+      "demo",
+      "assets",
+      "runner.json",
+    );
     const expiredLog = path.join(paths.logsDir, "expired.log");
     const freshLog = path.join(paths.logsDir, "fresh.log");
     for (const file of [
@@ -1980,16 +1993,18 @@ describe("runtime persistence governance", function () {
       freshTmp,
       expiredCache,
       freshCache,
+      index,
+      runner,
       expiredLog,
       freshLog,
     ]) {
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(file, "runtime", "utf8");
     }
-    for (const file of [expiredTmp, expiredCache, expiredLog]) {
+    for (const file of [expiredTmp, expiredCache, expiredLog, runner]) {
       await fs.utimes(file, expiredAt, expiredAt);
     }
-    for (const file of [freshTmp, freshCache, freshLog]) {
+    for (const file of [freshTmp, freshCache, freshLog, index]) {
       await fs.utimes(file, freshAt, freshAt);
     }
 
@@ -2000,6 +2015,7 @@ describe("runtime persistence governance", function () {
     assert.isFalse(await pathExists(expiredLog));
     assert.isTrue(await pathExists(freshTmp));
     assert.isTrue(await pathExists(freshCache));
+    assert.isTrue(await pathExists(runner));
     assert.isTrue(await pathExists(freshLog));
     assert.equal((cleanup.details as any).expiredRuntimeAssetCount, 3);
     assert.deepEqual((cleanup.details as any).expiredRuntimeAssetsDeleted, {
@@ -2007,6 +2023,9 @@ describe("runtime persistence governance", function () {
       cache: 1,
       logs: 1,
     });
+    await fs.utimes(index, expiredAt, expiredAt);
+    await cleanupRuntimePersistenceRetention({ nowMs });
+    assert.isFalse(await pathExists(runner));
   });
 
   it("protects active attachment temporary ownership from cleanup in both directions", async function () {

@@ -459,8 +459,6 @@ describe("Note image atomic apply E2E", function () {
           assert.isAtLeast(stagedPaths.length, 25);
           for (const path of stagedPaths)
             assert.isFalse(await IOUtils.exists(path));
-          // Gecko's ZIP entry enumerator keeps the Windows mapping until GC.
-          if (Zotero.isWin) Components.utils.forceGC();
           await removeRuntimePathStrict(targetPath);
         }
       } catch (error) {
