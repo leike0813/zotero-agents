@@ -15,6 +15,7 @@
  */
 
 import type { SynthesisSidecarObservationEvent } from "../../packages/synthesis-contracts/src/sidecarObservability";
+import type { PiFailureEvidence } from "./piFailureContract";
 
 // ---------------------------------------------------------------------------
 // iframe -> host
@@ -45,7 +46,73 @@ export type DashboardEmptyActionPayload = Record<string, never>;
 type DashboardActionPayloadShape<Fields extends object> = Fields &
   Record<string, unknown>;
 
+export type PiOperationsQuery = {
+  section: "runs" | "failures" | "audit";
+  page: number; // 1-based
+  search?: string;
+  kind?: "conversation" | "skill_run";
+  status?: string;
+  since?: "today" | "week";
+  ownerId?: string; // scope to this owner
+  detail?: string; // row id
+};
+export type PiOperationsRow = {
+  id: string;
+  ownerId: string;
+  ownerKind: "conversation" | "skill_run";
+  title: string;
+  updatedAt: string;
+  status: string;
+  model?: string;
+  provider?: string;
+  activity?: string;
+  usage?: number;
+  durationMs?: number;
+  applyState?: string;
+  failureId?: string;
+  code?: string;
+  stage?: string;
+  reason?: string;
+  suggestion?: string;
+  technicalDetails?: string[];
+  evidence?: PiFailureEvidence;
+  exceptionType?: string;
+  httpStatus?: number;
+  turnId?: string;
+  invocationId?: string;
+  operation?: string;
+  canStop?: boolean;
+};
+export type DashboardPiOperationsView = {
+  query: PiOperationsQuery;
+  rows: PiOperationsRow[];
+  detail?: PiOperationsRow;
+  timeline: PiOperationsRow[];
+  total: number;
+  running: number;
+  waiting: number;
+  failedToday: number;
+  tokensToday?: number;
+  incomplete: boolean;
+  diagnosticMode: boolean;
+  error?: string;
+};
+export type PiOperationsCommand = {
+  op:
+    | "query"
+    | "refresh"
+    | "open"
+    | "stop"
+    | "copy"
+    | "export"
+    | "settings"
+    | "diagnostic";
+  query?: PiOperationsQuery;
+  id?: string;
+};
+
 export type DashboardHostActionName =
+  | "pi-operations"
   | "ready"
   | "select-tab"
   | "acp-trace-recorder-start"
@@ -126,6 +193,7 @@ export type DashboardActionName =
   | DashboardLocalActionName;
 
 export type DashboardActionPayloadMap = {
+  "pi-operations": DashboardActionPayloadShape<PiOperationsCommand>;
   ready: DashboardEmptyActionPayload;
   "select-tab": DashboardActionPayloadShape<{
     tabKey: string;
@@ -407,7 +475,24 @@ export type BackendManagerActionName =
   | "open-nodejs-download"
   | "open-preset-link"
   | "add-acp-preset"
-  | "add-generic-http-preset";
+  | "add-generic-http-preset"
+  // Launch the independent Zotero Agent settings window. This is the only
+  // built-in Agent action here: detailed configuration belongs to that
+  // window's own owner, not to Backend Manager.
+  | "open-zotero-agent-settings";
+
+/**
+ * Fixed registry facts for the built-in Agent backend. This summary never
+ * carries catalog, credential, authentication, MCP, search or maintenance
+ * state, and it never subscribes to those owners.
+ */
+export type BackendManagerBuiltinAgentSnapshot = {
+  id: string;
+  type: string;
+  displayName: string;
+  /** Synthetic local target of the built-in backend; never configurable. */
+  baseUrl: string;
+};
 
 export type BackendManagerActionPayloadMap = {
   ready: DashboardEmptyActionPayload;
@@ -444,6 +529,7 @@ export type BackendManagerActionPayloadMap = {
     presetId: string;
     rows: BackendManagerDialogDraftRow[];
   }>;
+  "open-zotero-agent-settings": DashboardEmptyActionPayload;
 };
 
 export type BackendManagerActionPayload<
@@ -474,6 +560,7 @@ export const WORKFLOW_MODEL_PROVIDER_MODEL_KEYS: Readonly<
 > = {
   acpModelProvider: "acpModelId",
   provider_id: "model",
+  piConnectionId: "piConfigurationId",
 };
 
 export type WorkflowSettingsDialogActionName =
@@ -482,6 +569,7 @@ export type WorkflowSettingsDialogActionName =
   | "toggle-persist"
   | "resize-to-content"
   | "refresh-acp-runtime-cache"
+  | "open-zotero-agent-settings"
   | "refresh-skillrunner-model-cache"
   | "confirm"
   | "cancel";
@@ -495,6 +583,7 @@ export type WorkflowSettingsDialogActionPayloadMap = {
     changedOrigin?: "choice" | "text" | string;
   }>;
   "toggle-persist": DashboardActionPayloadShape<{ checked: boolean }>;
+  "open-zotero-agent-settings": DashboardEmptyActionPayload;
   "resize-to-content": DashboardActionPayloadShape<{
     contentHeight: number;
   }>;
@@ -832,6 +921,7 @@ export type DashboardWorkflowSettingsDescriptor = {
   profiles: DashboardWorkflowSettingsProfile[];
   profileEditable: boolean;
   profileMissing: boolean;
+  piModelUnavailable?: boolean;
   selectedProfile: string;
   workflowParams: Record<string, unknown>;
   providerOptions: Record<string, unknown>;
@@ -1343,6 +1433,7 @@ export type DashboardSnapshot = {
   workflowOptionsView?: DashboardWorkflowOptionsView;
   backendView?: DashboardBackendView;
   runtimeLogsView?: DashboardRuntimeLogsView;
+  piOperationsView?: DashboardPiOperationsView;
   synthesisSidecarView?: DashboardSynthesisSidecarView;
   skillRunnerConnectionAuditView?: {
     generatedAt: string;

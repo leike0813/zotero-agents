@@ -111,7 +111,11 @@ function setBackendsConfigWithManagedLocal(baseUrl = "http://127.0.0.1:29813") {
 }
 
 function setupSkillRunnerLocalRuntimeManagerSuite() {
+  let localAppData: string | undefined;
   beforeEach(function () {
+    Object.assign(Zotero, { isWin: true });
+    localAppData = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = "C:\\Users\\test\\AppData\\Local";
     prevBackendsConfigPref = Zotero.Prefs.get(backendsConfigPrefKey, true);
     prevStatePref = Zotero.Prefs.get(localRuntimeStatePrefKey, true);
     prevVersionPref = Zotero.Prefs.get(localRuntimeVersionPrefKey, true);
@@ -179,6 +183,8 @@ function setupSkillRunnerLocalRuntimeManagerSuite() {
   });
 
   afterEach(async function () {
+    if (localAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = localAppData;
     if (typeof prevBackendsConfigPref === "undefined") {
       Zotero.Prefs.clear(backendsConfigPrefKey, true);
     } else {

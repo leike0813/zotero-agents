@@ -162,6 +162,21 @@ describe("MCP Host Bridge capability mirror", function () {
     );
 
     assert.property(list.inputSchema.properties, "filter");
+    const validate = new Ajv2020({ strict: false }).compile(
+      tools.find((tool: any) => tool.name === "paper_artifacts.read")
+        .inputSchema,
+    );
+    assert.isFalse(validate({}));
+    assert.isTrue(validate({ paperRef: "P1" }));
+    assert.isTrue(validate({ paper_refs: ["P1"] }));
+    const rejected: any = await handleZoteroMcpRequestForTests({
+      jsonrpc: "2.0",
+      id: "missing-reference",
+      method: "tools/call",
+      params: { name: "paper_artifacts.read", arguments: {} },
+    });
+    assert.equal(rejected.error.code, -32602);
+    assert.property(rejected.error.data, "suggestion");
     assert.notProperty(list.inputSchema.properties, "query");
     assert.property(readiness.inputSchema.properties, "filter");
     assert.notProperty(readiness.inputSchema.properties, "query");

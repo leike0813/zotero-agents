@@ -64,7 +64,7 @@ Four subsystems power the plugin:
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
 | **Pluggable Workflows** | **Assistant Sidebar & Workspace** | **Synthesis Workbench** | **Host Bridge Ecosystem** |
-| Decoupled workflow packages installed independently from the plugin shell, supporting ACP, Skill-Runner, HTTP, and local steps | Chat with Agents over live library context via ACP, monitor skill runs, switch grouped models, and approve write actions | Rust-backed native sidecar for citation graphs, canonical references, concepts, tags, topic reports/slides, and optional vector search | `zotero-bridge` CLI, MCP server, bundled Library Agent skills, and Hermes Librarian profile for external automation |
+| Decoupled workflow packages installed independently from the plugin shell, supporting Built-in Agent, ACP, Skill-Runner, HTTP, and local steps | Chat with Agents over live library context via Built-in Agent or ACP, monitor skill runs, switch grouped models, and approve write actions | Rust-backed native sidecar for citation graphs, canonical references, concepts, tags, topic reports/slides, and optional vector search | `zotero-bridge` CLI, MCP server, bundled Library Agent skills, and Hermes Librarian profile for external automation |
 
 ---
 
@@ -88,7 +88,8 @@ Four subsystems power the plugin:
 ### System Requirements
 
 - [Zotero 7, 9, or 10](https://www.zotero.org/download/) (`≥ 7.0`)
-- **ACP backend (recommended)**: Any locally installed ACP-compatible Agent CLI, or Node.js/npm for `npx`-launched presets
+- **Built-in Agent (recommended)**: Use a ChatGPT plan or model-service API key directly in Zotero; no local Agent CLI or separate backend service is required
+- **ACP backend (optional)**: Any locally installed ACP-compatible Agent CLI, or Node.js/npm for `npx`-launched presets
 - **Skill-Runner backend (optional)**: A running [Skill-Runner](https://github.com/leike0813/Skill-Runner) instance (Docker recommended)
 - **MinerU PDF parsing (optional)**: A [MinerU](https://mineru.net) API token (or self-hosted compatible HTTP endpoint)
 
@@ -98,11 +99,12 @@ Four subsystems power the plugin:
 
 | Backend Type | Recommendation | Use Case | Setup |
 | --- | --- | --- | --- |
-| **ACP** | 🥇 First choice | Direct connection to local Agent CLIs via **38 built-in presets** (OpenCode, Codex, Claude Code, Gemini CLI, Hermes, Qwen Code, Copilot, Kilo, Cursor, etc.), with optional `npx` managed cache and isolated environments | Backend Manager → ACP → **Add from Preset** |
-| **Skill-Runner (Docker)** | 🥈 Recommended | Persistent background service decoupled from Zotero's lifecycle; supports LAN sharing | Deploy via Docker Compose, then add Base URL in Backend Manager |
-| **Skill-Runner (One-click Local)** | 🥉 Fallback | Starts and stops with Zotero; closing Zotero terminates running jobs | One-click Deploy in Preferences |
+| **Built-in Agent** | 🥇 First choice | Sign in with a ChatGPT plan or connect a model-service API key in Zotero; use it for chat and compatible workflows without installing a local CLI | Preferences → Zotero Agents → **Open Built-in Agent Settings** (or Backend Manager → Built-in Agent) |
+| **ACP** | External option | Direct connection to local Agent CLIs via **38 built-in presets** (OpenCode, Codex, Claude Code, Gemini CLI, Hermes, Qwen Code, Copilot, Kilo, Cursor, etc.), with optional `npx` managed cache and isolated environments | Backend Manager → ACP → **Add from Preset** |
+| **Skill-Runner (Docker)** | Persistent external option | Persistent background service decoupled from Zotero's lifecycle; supports LAN sharing | Deploy via Docker Compose, then add Base URL in Backend Manager |
+| **Skill-Runner (One-click Local)** | Local fallback | Starts and stops with Zotero; closing Zotero terminates running jobs | One-click Deploy in Preferences |
 
-> Two additional built-in backend types require minimal or zero setup: **Generic HTTP** (used by HTTP API workflows such as **MinerU**, with a built-in `MinerU Official` preset) and **Pass-Through** (pure local operations such as note export/import, bundle transfer, and tag auditing).
+> Built-in Agent uses your ChatGPT plan or model-service API key, so provider usage rules apply. Two additional backend types require minimal or zero setup: **Generic HTTP** (used by HTTP API workflows such as **MinerU**, with a built-in `MinerU Official` preset) and **Pass-Through** (pure local operations such as note export/import, bundle transfer, and tag auditing).
 
 ---
 
@@ -114,7 +116,7 @@ Download the `.xpi` file from [Releases](https://github.com/leike0813/zotero-age
 
 ### 2️⃣ Install Official Workflow Packages
 
-The plugin ships as an execution shell with no hardcoded business logic. Install the official workflow package right after setup:
+The plugin ships as an execution shell with no hardcoded business logic. Install the official content package right after setup:
 
 - Right-click any item in Zotero → `Zotero Agents` → **Install Official Workflow Packages**
 - Or install/update anytime from `Zotero → Settings → Zotero Agents`
@@ -123,21 +125,27 @@ Official packages are distributed independently across three release channels (`
 
 ### 3️⃣ Configure a Backend
 
-**Option A — Connect an ACP Agent (Recommended)**
+**Option A — Built-in Agent (Recommended)**
+
+Open `Zotero → Settings → Zotero Agents` → **Open Built-in Agent Settings** (or `Tools → Backend Manager → Built-in Agent`). Choose **Use a ChatGPT plan** and complete browser sign-in and plan confirmation, or choose **Use a model service API key**, select the service, and save its API key. Add a model if needed, choose the default model for conversations and Skill Runs, then close settings. No local Agent CLI installation is required.
+
+**Option B — Connect an External ACP Agent**
 
 Open `Tools` → `Backend Manager` → **ACP** tab → **Add from Preset** → pick your Agent (for example OpenCode, Codex, Claude Code, Gemini CLI, or Kilo Code) → toggle `Use npx` or `Isolated environment` if desired → **Save**.
 
-**Option B — Configure MinerU for PDF → Markdown (Optional, Recommended)**
+**Option C — Configure MinerU for PDF → Markdown (Optional, Recommended)**
 
 Register at [mineru.net](https://mineru.net) to get an API token → `Tools` → `Backend Manager` → **Generic HTTP** tab → **Add Generic HTTP Profile from Preset** → select `MinerU Official` → paste your token → **Save**.
 
-**Option C — Docker Skill-Runner (For persistent background execution)**
+**Option D — Docker Skill-Runner (For persistent background execution)**
 
 Follow the [Docker Persistent Deployment guide](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment), then add the instance Base URL under the **SkillRunner** tab in Backend Manager.
 
-### 4️⃣ Right-Click and Run
+### 4️⃣ Start Your First Conversation and Workflow
 
-Right-click a paper (or its Markdown attachment) → `Zotero Agents` → **Literature Analysis**. When the run finishes, four structured notes appear under the item: **Digest**, **References**, **Citation Analysis**, and **Literature Score**.
+Open the sidebar from the toolbar or `Tools → Open Sidebar`, keep **Conversations** selected, and ask **Zotero Agent** about the current item or library. If no usable model is configured, choose **Configure** to open Built-in Agent settings.
+
+Then right-click a paper (or its Markdown attachment) → `Zotero Agents` → **Literature Analysis**. Before submitting, check the backend and model in the workflow settings. When no backend was explicitly chosen, workflows that support Built-in Agent prefer it if a usable model is available; saved or explicitly selected external backends remain available. If no usable model is available, open settings from the workflow and return without losing your draft. When the run finishes, four structured notes appear under the item: **Digest**, **References**, **Citation Analysis**, and **Literature Score**.
 
 > Full onboarding walkthrough: [Getting Started Guide](https://leike0813.github.io/zotero-agents/getting-started).
 
@@ -271,7 +279,7 @@ Use **Collection Collector** to match library papers to a collection's semantic 
 <details>
 <summary>Expand all 21 official workflows + Debug Probe</summary>
 
-All workflows using the Skill-Runner contract run on **either ACP or Skill-Runner backends** — pick the backend, model, and mode in workflow run settings before submitting.
+Workflows using the Skill-Runner contract can run on **Built-in Agent, ACP, or Skill-Runner backends** — pick the backend, model, and mode in workflow run settings before submitting. The Backend column below lists the external options for each workflow.
 
 ### Literature Processing
 
@@ -412,7 +420,7 @@ The plugin itself is a **generic execution shell** — all domain workflows ship
 - **Decoupled Content Packages**: Install and update official workflows across `stable`, `beta`, and `dev` channels without waiting for a plugin release
 - **Declarative Manifests & Hooks**: Define metadata, parameters, `validateSelection` rules, `preflight`, `buildRequest`, and `applyResult` hooks in `workflow.json` + lightweight JS modules
 - **Sequence Orchestration**: Chain multiple skills with file handoff, workspace isolation, and recovery
-- **Multi-Backend Routing**: Run the same Skill-Runner contract workflow on ACP or Skill-Runner, alongside Generic HTTP and Pass-Through workflows
+- **Multi-Backend Routing**: Run the same Skill-Runner contract workflow on Built-in Agent, ACP, or Skill-Runner, alongside Generic HTTP and Pass-Through workflows
 - **11-Language Localization**: Built-in UI and official workflow packages ship in `en-US`, `zh-CN`, `zh-TW`, `fr-FR`, `ja-JP`, `de`, `es-ES`, `pt-BR`, `ko-KR`, `it-IT`, and `ru-RU`
 
 > Custom workflow guide: [Custom Workflows Documentation](https://leike0813.github.io/zotero-agents/workflows/custom/).
@@ -443,7 +451,7 @@ Rendered via `markdown-it` with HTML sanitization. You can disable the built-in 
 
 ## AI Engines & Costs
 
-Zotero Agents does not lock you into any model vendor. Connect your own Agent subscription, Coding Plan, free tier, or API key directly — **no middleman and no token markup**. Backend Manager includes **38 built-in ACP presets** covering major Coding Agents and CLIs.
+Zotero Agents does not lock you into any model vendor. Use Built-in Agent with a ChatGPT plan or model-service API key directly in Zotero, or connect your own Agent subscription, Coding Plan, free tier, or API key through an external backend — **no middleman and no token markup**. Backend Manager includes **38 built-in ACP presets** covering major Coding Agents and CLIs.
 
 ### Worried about Token costs?
 
@@ -499,7 +507,7 @@ flowchart TD
 
     subgraph Metadata [Decoupled Content Packages]
         Manifest[workflow.json + hook scripts]
-        Config[Backend Routing: ACP · Skill-Runner · HTTP · Pass-Through]
+        Config[Backend Routing: Built-in Agent · ACP · Skill-Runner · HTTP · Pass-Through]
     end
 
     Engine --> Manifest
@@ -598,7 +606,7 @@ See `scriptComments` in [package.json](package.json) for the complete grouped co
 
 The complete user manual is hosted at [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/) (available in 9 languages).
 
-It covers installation, official workflow packages, ACP / Skill-Runner / Generic HTTP backend setup, Backend Manager, every official workflow, Dashboard, Assistant Sidebar, Synthesis Workbench, Vector Search, WebDAV sync, Host Bridge / MCP / Hermes Librarian, Preferences, and custom workflow development.
+It covers installation, official content packages, Built-in Agent / ACP / Skill-Runner / Generic HTTP backend setup, Backend Manager, every official workflow, Dashboard, Assistant Sidebar, Synthesis Workbench, Vector Search, WebDAV sync, Host Bridge / MCP / Hermes Librarian, Preferences, and custom workflow development.
 
 ---
 

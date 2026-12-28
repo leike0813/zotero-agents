@@ -1,7 +1,9 @@
 import { assert } from "chai";
 import { createZoteroHostAcquisition } from "../../src/modules/zoteroHost/zoteroHostAcquisition";
+import { createPiAcquisitionTools } from "../../src/modules/piAcquisitionTools";
 import { listNativeAcquisitionProfiles } from "../../src/modules/zoteroHost/zoteroHostAcquisitionNative";
 import {
+  AcquisitionError,
   issueAcquisitionGrant,
   revokeAcquisitionGrant,
   bindAcquisitionParent,
@@ -19,6 +21,109 @@ function confirmedGrant(input: Parameters<typeof issueAcquisitionGrant>[0]) {
 }
 
 describe("Zotero native acquisition owner", function () {
+  it("exposes only live Pi task acquisition operations and rechecks a frozen tool", async function () {
+    const owner = { kind: "pi-skill-run" as const, ownerId: "pi-task" };
+    const scope = {
+      ...owner,
+      grantId: issueAcquisitionGrant({ ...owner, isLive: () => true }),
+    };
+    let calls = 0;
+    const api = {
+      profiles: async () => {
+        calls++;
+        return { profiles: [] };
+      },
+    } as ReturnType<typeof createZoteroHostAcquisition>;
+    try {
+      assert.isEmpty(createPiAcquisitionTools(api, undefined));
+      const tools = createPiAcquisitionTools(api, scope);
+      assert.notInclude(
+        tools.map((tool) => tool.name),
+        "zotero_acquisition_sign_out_profile",
+      );
+      const list = tools.find(
+        (tool) => tool.name === "zotero_acquisition_profiles",
+      )!;
+      const context = { signal: new AbortController().signal, onUpdate() {} };
+      assert.include(await list.execute({}, context), {
+        status: "completed",
+        effectCertainty: "confirmed_complete",
+      });
+      revokeAcquisitionGrant(scope.grantId);
+      assert.isEmpty(createPiAcquisitionTools(api, scope));
+      const rejected = await list.execute({}, context);
+      assert.equal(rejected.status, "failed");
+      assert.equal(rejected.code, "permission_denied");
+      assert.equal(rejected.effectCertainty, "confirmed_none");
+      assert.equal((rejected.details as any)?.reason, "task_grant_invalid");
+      assert.equal(calls, 1);
+    } finally {
+      revokeAcquisitionGrant(scope.grantId);
+    }
+  });
+
+  it("keeps post-effect rejection uncertain and drops untrusted reasons", async function () {
+    const context = { signal: new AbortController().signal, onUpdate() {} };
+    const owner = { kind: "pi-skill-run" as const, ownerId: "pi-task" };
+    const makeScope = () => ({
+      ...owner,
+      grantId: issueAcquisitionGrant({ ...owner, isLive: () => true }),
+    });
+    const tool = (
+      api: Partial<ReturnType<typeof createZoteroHostAcquisition>>,
+      scope: ReturnType<typeof makeScope>,
+      name: string,
+    ) =>
+      createPiAcquisitionTools(
+        api as ReturnType<typeof createZoteroHostAcquisition>,
+        scope,
+      ).find((entry) => entry.name === name)!;
+
+    // Post-effect revocation: the API returned, so the result stays unknown.
+    const postScope = makeScope();
+    try {
+      const post = await tool(
+        {
+          release: async () => {
+            revokeAcquisitionGrant(postScope.grantId);
+            return { sessionRef: "s", state: "released" };
+          },
+        },
+        postScope,
+        "zotero_acquisition_release",
+      ).execute({ sessionRef: "s" }, context);
+      assert.equal(post.code, "permission_denied");
+      assert.equal(post.effectCertainty, "unknown");
+      assert.equal((post.details as any)?.reason, "task_grant_invalid");
+      assert.notInclude((post.details as any)?.suggestion, "retry");
+    } finally {
+      revokeAcquisitionGrant(postScope.grantId);
+    }
+
+    // Unknown native failure: no private text, no retry hint, no reason.
+    const failScope = makeScope();
+    try {
+      const failed = await tool(
+        {
+          navigate: async () => {
+            throw new AcquisitionError(
+              "invalid_request",
+              "untrusted_reason_text",
+            );
+          },
+        },
+        failScope,
+        "zotero_acquisition_navigate",
+      ).execute({ pageRef: "p", url: "https://example.org" }, context);
+      assert.equal(failed.code, "invalid_request");
+      assert.equal(failed.effectCertainty, "unknown");
+      assert.isUndefined((failed.details as any)?.reason);
+      assert.notInclude(JSON.stringify(failed), "untrusted_reason_text");
+    } finally {
+      revokeAcquisitionGrant(failScope.grantId);
+    }
+  });
+
   let cloneDescriptor: PropertyDescriptor | undefined;
   beforeEach(function () {
     cloneDescriptor = Object.getOwnPropertyDescriptor(

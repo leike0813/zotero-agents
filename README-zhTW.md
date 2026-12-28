@@ -64,7 +64,7 @@ Zotero Agents 把 AI Agent 直接帶進 Zotero，讓整個文獻庫成為端到�
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
 | **可插拔工作流程** | **Assistant 側邊欄與工作區** | **Synthesis 文獻綜述工作台** | **Host Bridge 外部生態** |
-| 業務邏輯以獨立工作流程包安裝，與外掛本體解耦，支援 ACP、Skill-Runner、HTTP 與本機步驟 | 透過 ACP 圍繞即時文獻庫上下文與 Agent 對話、監看 Skill 執行、分組切換模型並審批寫入操作 | 由 Rust 原生 Sidecar 驅動，承載引文圖譜、規範參考文獻、概念、標籤、主題報告／投影片與選用向量搜尋 | `zotero-bridge` CLI、MCP Server、內建 Library Agent Skills 與 Hermes Librarian 設定檔，供外部自動化使用 |
+| 業務邏輯以獨立工作流程包安裝，與外掛本體解耦，支援內建 Agent、ACP、Skill-Runner、HTTP 與本機步驟 | 透過內建 Agent 或 ACP 圍繞即時文獻庫上下文與 Agent 對話、監看 Skill 執行、分組切換模型並審批寫入操作 | 由 Rust 原生 Sidecar 驅動，承載引文圖譜、規範參考文獻、概念、標籤、主題報告／投影片與選用向量搜尋 | `zotero-bridge` CLI、MCP Server、內建 Library Agent Skills 與 Hermes Librarian 設定檔，供外部自動化使用 |
 
 ---
 
@@ -88,7 +88,8 @@ Zotero Agents 把 AI Agent 直接帶進 Zotero，讓整個文獻庫成為端到�
 ### 系統需求
 
 - [Zotero 7、9 或 10](https://www.zotero.org/download/)（`≥ 7.0`）
-- **ACP 後端（推薦）**：本機已安裝任意支援 ACP 的 Agent CLI，或具備 Node.js／npm 以透過 `npx` 啟動預設
+- **內建 Agent（推薦）**：在 Zotero 內直接使用 ChatGPT 方案或模型服務 API Key，無需安裝本機 Agent CLI 或獨立後端服務
+- **ACP 後端（選用）**：本機已安裝任意支援 ACP 的 Agent CLI，或具備 Node.js／npm 以透過 `npx` 啟動預設
 - **Skill-Runner 後端（選用）**：執行中的 [Skill-Runner](https://github.com/leike0813/Skill-Runner) 執行個體（推薦 Docker）
 - **MinerU PDF 解析（選用）**：[MinerU](https://mineru.net) API Token（或相容的自架 HTTP 端點）
 
@@ -98,11 +99,12 @@ Zotero Agents 把 AI Agent 直接帶進 Zotero，讓整個文獻庫成為端到�
 
 | 後端類型 | 推薦度 | 適用情境 | 設定方式 |
 | --- | --- | --- | --- |
-| **ACP** | 🥇 首選 | 透過 **38 個內建預設**（OpenCode、Codex、Claude Code、Gemini CLI、Hermes、Qwen Code、Copilot、Kilo、Cursor 等）直接連線本機 Agent CLI，可選用 `npx` 託管快取與隔離環境 | 後端管理員 → ACP → **從預設新增** |
-| **Skill-Runner（Docker）** | 🥈 推薦 | 獨立於 Zotero 生命週期的常駐背景服務；支援區域網路共享 | 以 Docker Compose 部署，再於後端管理員填入 Base URL |
-| **Skill-Runner（一鍵本機）** | 🥉 備援 | 隨 Zotero 啟停；關閉 Zotero 會終止執行中的任務 | 於設定中一鍵部署 |
+| **內建 Agent** | 🥇 首選 | 在 Zotero 內連接 ChatGPT 方案或模型服務 API Key，無需安裝本機 CLI 即可用於對話與相容的工作流程 | `Zotero → 設定 → Zotero Agents` → **開啟內建 Agent 設定**（或後端管理員 → Built-in Agent） |
+| **ACP** | 外部選項 | 透過 **38 個內建預設**（OpenCode、Codex、Claude Code、Gemini CLI、Hermes、Qwen Code、Copilot、Kilo、Cursor 等）直接連線本機 Agent CLI，可選用 `npx` 託管快取與隔離環境 | 後端管理員 → ACP → **從預設新增** |
+| **Skill-Runner（Docker）** | 常駐外部選項 | 獨立於 Zotero 生命週期的常駐背景服務；支援區域網路共享 | 以 Docker Compose 部署，再於後端管理員填入 Base URL |
+| **Skill-Runner（一鍵本機）** | 本機備援 | 隨 Zotero 啟停；關閉 Zotero 會終止執行中的任務 | 於設定中一鍵部署 |
 
-> 另外兩種內建後端類型幾乎或完全無需設定：**Generic HTTP**（供 **MinerU** 等 HTTP API 工作流程使用，內建 `MinerU Official` 預設）與 **Pass-Through**（純本機操作，例如筆記匯出／匯入、Bundle 傳輸與標籤稽核）。
+> 內建 Agent 使用你的 ChatGPT 方案或模型服務 API Key，適用對應服務商的使用規則。另外兩種內建後端類型幾乎或完全無需設定：**Generic HTTP**（供 **MinerU** 等 HTTP API 工作流程使用，內建 `MinerU Official` 預設）與 **Pass-Through**（純本機操作，例如筆記匯出／匯入、Bundle 傳輸與標籤稽核）。
 
 ---
 
@@ -114,7 +116,7 @@ Zotero Agents 把 AI Agent 直接帶進 Zotero，讓整個文獻庫成為端到�
 
 ### 2️⃣ 安裝官方工作流程套件
 
-外掛本體是通用執行外殼，不硬編碼任何業務邏輯。安裝完成後，請立即安裝官方工作流程套件：
+外掛本體是通用執行外殼，不硬編碼任何業務邏輯。安裝完成後，請立即安裝官方內容包：
 
 - 在 Zotero 中對任意項目按右鍵 → `Zotero Agents` → **安裝官方工作流程套件**
 - 或隨時在 `Zotero → 設定 → Zotero Agents` 中安裝／更新
@@ -123,21 +125,27 @@ Zotero Agents 把 AI Agent 直接帶進 Zotero，讓整個文獻庫成為端到�
 
 ### 3️⃣ 設定後端
 
-**選項 A — 連接 ACP Agent（推薦）**
+**選項 A — 內建 Agent（推薦）**
+
+開啟 `Zotero → 設定 → Zotero Agents` → **開啟內建 Agent 設定**（或 `工具 → 後端管理員 → Built-in Agent`）。選擇 **使用 ChatGPT 方案** 並完成瀏覽器登入與方案確認，或選擇 **使用 API Key**，選定服務並儲存 API Key。如有需要可新增模型，再為對話與 Skill Run 選擇預設模型，然後關閉設定。無需安裝本機 Agent CLI。
+
+**選項 B — 連接外部 ACP Agent**
 
 開啟 `工具` → `後端管理員` → **ACP** 分頁 → **從預設新增** → 選擇你的 Agent（例如 OpenCode、Codex、Claude Code、Gemini CLI 或 Kilo Code）→ 視需要勾選 `使用 npx` 或 `隔離環境` → **儲存**。
 
-**選項 B — 設定 MinerU 將 PDF 轉為 Markdown（選用，建議）**
+**選項 C — 設定 MinerU 將 PDF 轉為 Markdown（選用，建議）**
 
 在 [mineru.net](https://mineru.net) 註冊取得 API Token → `工具` → `後端管理員` → **Generic HTTP** 分頁 → **從預設新增 Generic HTTP 設定檔** → 選擇 `MinerU Official` → 貼上你的 Token → **儲存**。
 
-**選項 C — Docker Skill-Runner（適合持續背景執行）**
+**選項 D — Docker Skill-Runner（適合持續背景執行）**
 
 依照 [Docker 常駐部署指南](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment) 操作，接著在後端管理員的 **SkillRunner** 分頁填入該執行個體的 Base URL。
 
-### 4️⃣ 按右鍵執行
+### 4️⃣ 開始首次對話並執行工作流程
 
-對論文（或其 Markdown 附件）按右鍵 → `Zotero Agents` → **文獻分析**。執行完成後，該項目下會出現四份結構化筆記：**摘要**、**參考文獻**、**引文分析** 與 **文獻評分**。
+從工具列或 `工具 → 開啟側邊欄` 開啟側邊欄，保持在 **對話** 通道，選取一篇文獻後向 **Zotero Agent** 提問，或直接詢問目前文獻庫。尚未設定可用模型時，點擊 **設定** 開啟內建 Agent 設定。
+
+接著對論文（或其 Markdown 附件）按右鍵 → `Zotero Agents` → **文獻分析**。提交前在執行設定中確認後端與模型。未明確選擇後端時，支援內建 Agent 的工作流程會在存在可用模型時優先使用它；已儲存或明確選擇的外部後端仍可使用。沒有可用模型時，可從工作流程內進入設定，完成後返回，未儲存草稿會保留。執行完成後，該項目下會出現四份結構化筆記：**摘要**、**參考文獻**、**引文分析** 與 **文獻評分**。
 
 > 完整新手入門演練：[快速開始指南](https://leike0813.github.io/zotero-agents/getting-started)。
 
@@ -271,7 +279,7 @@ Dashboard → 主題規劃器（選用：將文獻庫聚類為規劃主題與主
 <details>
 <summary>展開全部 21 個官方工作流程 + 除錯探針</summary>
 
-所有採用 Skill-Runner 契約的工作流程，皆可在 **ACP 或 Skill-Runner 後端**上執行——提交前請先在執行設定中選擇後端、模型與模式。
+採用 Skill-Runner 契約的工作流程可在 **內建 Agent、ACP 或 Skill-Runner 後端**上執行——提交前請先在執行設定中選擇後端、模型與模式。下表的「後端」欄列出各工作流程的外部選項。
 
 ### 文獻處理
 
@@ -412,7 +420,7 @@ Host Bridge 發佈分層的 Skill 架構，讓外部 Agent 能依你想要的自
 - **解耦內容套件**：不需等待外掛發行，即可透過 `stable`、`beta` 與 `dev` 頻道安裝與更新官方工作流程
 - **宣告式 Manifest 與 Hook**：在 `workflow.json` + 輕量 JS 模組中定義中繼資料、參數、`validateSelection` 規則，以及 `preflight`、`buildRequest`、`applyResult` 等 Hook
 - **序列編排**：串接多個 Skill，支援檔案交接、工作區隔離與復原
-- **多後端路由**：同一套 Skill-Runner 契約工作流程可執行於 ACP 或 Skill-Runner，並相容 Generic HTTP 與 Pass-Through 工作流程
+- **多後端路由**：同一套 Skill-Runner 契約工作流程可執行於內建 Agent、ACP 或 Skill-Runner，並相容 Generic HTTP 與 Pass-Through 工作流程
 - **11 種語言在地化**：內建 UI 與官方工作流程套件支援 `en-US`、`zh-CN`、`zh-TW`、`fr-FR`、`ja-JP`、`de`、`es-ES`、`pt-BR`、`ko-KR`、`it-IT` 與 `ru-RU`
 
 > 自訂工作流程指南：[自訂工作流程文件](https://leike0813.github.io/zotero-agents/workflows/custom/)。
@@ -443,7 +451,7 @@ Host Bridge 發佈分層的 Skill 架構，讓外部 Agent 能依你想要的自
 
 ## AI 引擎與費用
 
-Zotero Agents 不會把你綁定在任何模型供應商上。你可以直接接上自己的 Agent 訂閱、Coding Plan、免費額度或 API Key——**沒有中間商，也不加價 Token**。後端管理員內建 **38 個 ACP 預設**，涵蓋主流 Coding Agent 與 CLI。
+Zotero Agents 不會把你綁定在任何模型供應商上。你可以在 Zotero 內用內建 Agent 連接 ChatGPT 方案或模型服務 API Key，也可以透過外部後端接上自己的 Agent 訂閱、Coding Plan、免費額度或 API Key——**沒有中間商，也不加價 Token**。後端管理員內建 **38 個 ACP 預設**，涵蓋主流 Coding Agent 與 CLI。
 
 ### 擔心 Token 費用嗎？
 
@@ -499,7 +507,7 @@ flowchart TD
 
     subgraph Metadata [解耦內容套件]
         Manifest[workflow.json + Hook 腳本]
-        Config[後端路由：ACP · Skill-Runner · HTTP · Pass-Through]
+        Config[後端路由：內建 Agent · ACP · Skill-Runner · HTTP · Pass-Through]
     end
 
     Engine --> Manifest
@@ -598,7 +606,7 @@ npm run build             # 新鮮度檢查 + 說明文件 + 外掛/XPI 建置 +
 
 完整使用者手冊託管於 [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/)（提供 9 種語言）。
 
-內容涵蓋安裝、官方工作流程套件、ACP／Skill-Runner／Generic HTTP 後端設定、後端管理員、所有官方工作流程、Dashboard、Assistant 側邊欄、Synthesis 文獻綜述工作台、向量搜尋、WebDAV 同步、Host Bridge／MCP／Hermes Librarian、設定，以及自訂工作流程開發。
+內容涵蓋安裝、官方內容包、內建 Agent／ACP／Skill-Runner／Generic HTTP 後端設定、後端管理員、所有官方工作流程、Dashboard、Assistant 側邊欄、Synthesis 文獻綜述工作台、向量搜尋、WebDAV 同步、Host Bridge／MCP／Hermes Librarian、設定，以及自訂工作流程開發。
 
 ---
 

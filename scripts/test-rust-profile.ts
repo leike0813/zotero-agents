@@ -7,12 +7,12 @@ import pkg from "../package.json";
 type RustProfileScript =
   | "test:synthesis-rust-sidecar"
   | "test:host-bridge:rust"
-  | "test:acp-ws-bridge:rust";
+  | "test:stdio-bridge:rust";
 
 const RUST_PROFILE_SCRIPTS = new Set<string>([
   "test:synthesis-rust-sidecar",
   "test:host-bridge:rust",
-  "test:acp-ws-bridge:rust",
+  "test:stdio-bridge:rust",
 ]);
 
 type RustSample = {

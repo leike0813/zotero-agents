@@ -1,6 +1,6 @@
 # Backend Manager
 
-The Backend Manager is the unified dialog for managing all backend configurations. Through it, you can add, edit, delete, and verify backend connections.
+The Backend Manager is the unified dialog for managing backend profiles. Through it, you can add, edit, delete, and verify ACP, SkillRunner, and Generic HTTP connections. The built-in Zotero Agent is shown here as a read-only summary that launches its own settings window.
 
 ## How to Open
 
@@ -158,6 +158,25 @@ Generic HTTP backends are used to send requests to any HTTP service, primarily f
 | **Authentication** | No       | Select `none` or `bearer`                                        |
 | **Auth Token**     | No       | Bearer Token (only fill in when authentication is set to bearer) |
 | **Timeout**        | No       | Request timeout (milliseconds)                                   |
+
+## Built-in Agent
+
+The Built-in Agent tab shows a fixed summary: the backend name and its local target. It offers no editing controls, because connections, models, credentials, ChatGPT registrations, MCP tool sources, search sources, and maintenance all belong to the independent Zotero Agent settings window.
+
+Click **Open Zotero Agent Settings** to launch it, or focus it if it is already open. Both windows can stay open at the same time, and opening the settings window never saves or discards your Backend Profile drafts. Reopening it keeps the drafts you were editing.
+
+The settings window is also reachable without going through the Backend Manager:
+
+- **Preferences**: **Settings → Zotero Skills → Backends → Open Zotero Agent Settings**, to the left of **Open Backend Manager**
+- **Sidebar**: when a Pi conversation or Skill Run reports that no usable configuration exists, **Configure** opens the settings window directly
+
+### Failure messages
+
+Built-in Agent conversations, Skill Runs and their transcript rows share the same localized failure explanation. In normal mode, a failure shows the user-facing reason and a suggested next step. Technical identifiers such as the project failure code, HTTP status, provider error type, request ID and invocation ID appear only in details, copied diagnostics or the Dashboard **Built-in Agent** tab.
+
+Model request failures, tool failures and Workflow writeback failures are reported independently. A tool call that fails and later recovers does not turn a successful result into a failure. When a Skill Run succeeds but Workflow writeback fails, the run keeps its successful execution outcome and shows the writeback failure separately.
+
+Older history without structured failure evidence stays readable. It shows a compatible explanation from the saved failure code and safe HTTP status without guessing missing details. To inspect a current or historical failure, open the owner's details or the Dashboard **Built-in Agent** tab and use the matching failure record or diagnostic export.
 
 ## Backend Capability Detection
 

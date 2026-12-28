@@ -39,6 +39,7 @@ const MAIN_REGION_MOUNTS = [
   "products",
   "workflow-options",
   "runtime-logs",
+  "pi-operations",
   "synthesis-sidecar",
   "skillrunner-audit",
   "acp-trace-replay",
@@ -50,6 +51,7 @@ const TAB_KEYS = [
   "products",
   "workflow-options",
   "runtime-logs",
+  "pi-operations",
   "synthesis-sidecar",
   "skillrunner-connection-audit",
   "acp-trace-replay",
@@ -61,6 +63,7 @@ const MOUNT_BY_TAB_KEY: Record<string, string> = {
   products: "products",
   "workflow-options": "workflow-options",
   "runtime-logs": "runtime-logs",
+  "pi-operations": "pi-operations",
   "synthesis-sidecar": "synthesis-sidecar",
   "skillrunner-connection-audit": "skillrunner-audit",
   "acp-trace-replay": "acp-trace-replay",
@@ -103,6 +106,7 @@ function makeSnapshot(
       { key: "products", label: "Products", group: "system" },
       { key: "workflow-options", label: "Options", group: "system" },
       { key: "runtime-logs", label: "Logs", group: "system" },
+      { key: "pi-operations", label: "Agent", group: "system" },
       { key: "synthesis-sidecar", label: "Sidecar", group: "system" },
       { key: "skillrunner-connection-audit", label: "Audit", group: "system" },
       { key: "acp-trace-replay", label: "Replay", group: "system" },
@@ -116,6 +120,17 @@ function makeSnapshot(
       workflows: [],
       selectedWorkflowId: "",
       saveState: "idle",
+    },
+    piOperationsView: {
+      query: { section: "runs", page: 1 },
+      rows: [],
+      timeline: [],
+      total: 0,
+      running: 0,
+      waiting: 0,
+      failedToday: 0,
+      incomplete: false,
+      diagnosticMode: false,
     },
     runtimeLogsView: {
       filters: {},
@@ -252,6 +267,109 @@ describe("dashboard A2c integration (src/dashboard)", function () {
     }
     return mounts;
   }
+
+  it("opens a specific failure and keeps its identity when exporting", function () {
+    const { root, controller, sentActions } = createWiredApp();
+    const snapshot = makeSnapshot({ selectedTabKey: "pi-operations" });
+    const record = {
+      ownerKind: "conversation" as const,
+      ownerId: "c",
+      id: "conversation:c:7",
+      status: "failed",
+      updatedAt: snapshot.generatedAt,
+      title: "Synthetic turn",
+      code: "provider_rate_limited",
+      reason: "Fixture reason",
+      httpStatus: 429,
+    };
+    const view = snapshot.piOperationsView!;
+    view.rows = [record];
+    view.total = 1;
+    view.query.section = "failures";
+    controller.applySnapshot(snapshot);
+    const link = root.querySelector<HTMLButtonElement>(".pi-ops-link")!;
+    link.click();
+    assert.deepInclude(sentActions.at(-1), {
+      action: "pi-operations",
+      payload: {
+        op: "query",
+        query: { section: "failures", page: 1, detail: record.id },
+      },
+    });
+    controller.applySnapshot({
+      ...snapshot,
+      labels: { piOpsExport: "Export fixture" },
+      piOperationsView: {
+        ...view,
+        detail: record,
+        query: { ...view.query, detail: record.id },
+      },
+    });
+    assert.include(root.textContent, record.reason);
+    assert.include(root.textContent, "429");
+    Array.from(root.querySelectorAll("button"))
+      .find((b) => b.textContent === "Export fixture")!
+      .click();
+    assert.deepEqual(sentActions.at(-1), {
+      action: "pi-operations",
+      payload: { op: "export", id: record.id },
+    });
+  });
+
+  it("shows localized failure reasons, suggestions and technical details", function () {
+    const { root, controller } = createWiredApp();
+    const snapshot = makeSnapshot({ selectedTabKey: "pi-operations" });
+    const record = {
+      ownerKind: "conversation" as const,
+      ownerId: "c",
+      id: "conversation:c:7",
+      status: "failed",
+      updatedAt: snapshot.generatedAt,
+      title: "Synthetic turn",
+      code: "provider_http_error",
+      reason: "Calling model · HTTP 400 · reasoning_effort",
+      suggestion: "Check the request parameters and model compatibility",
+      technicalDetails: [
+        "Error code · provider_http_error",
+        "HTTP 400",
+        "Service request ID · req_0123456789abcdef",
+      ],
+    };
+    const view = snapshot.piOperationsView!;
+    view.rows = [record];
+    view.total = 1;
+    view.query.section = "failures";
+    controller.applySnapshot(snapshot);
+    assert.include(root.textContent, record.reason);
+    assert.include(root.textContent, record.suggestion);
+    assert.notInclude(root.textContent, "req_0123456789abcdef");
+    const search = root.querySelector('input[type="search"]');
+    const list = root.querySelector<HTMLElement>(".pi-ops-list")!;
+    list.scrollTop = 120;
+    controller.applySnapshot({
+      ...snapshot,
+      piOperationsView: {
+        ...view,
+        rows: [{ ...record, reason: "New diagnostic" }],
+      },
+    });
+    assert.include(root.textContent, "New diagnostic");
+    assert.strictEqual(root.querySelector('input[type="search"]'), search);
+    assert.strictEqual(root.querySelector(".pi-ops-list"), list);
+    assert.equal(list.scrollTop, 120);
+    controller.applySnapshot({
+      ...snapshot,
+      piOperationsView: {
+        ...view,
+        detail: record,
+        query: { ...view.query, detail: record.id },
+      },
+    });
+    assert.include(root.textContent, record.reason);
+    assert.include(root.textContent, record.suggestion);
+    assert.include(root.textContent, "Error code · provider_http_error");
+    assert.include(root.textContent, "req_0123456789abcdef");
+  });
 
   it("mounts each surface mutually exclusively under main as the selected tab changes", function () {
     const { root, renderer } = createWiredApp();

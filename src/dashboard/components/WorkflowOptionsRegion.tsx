@@ -58,6 +58,7 @@ export type WorkflowSettingsFieldOption = {
   value: string;
   label: string;
   description?: string;
+  separatorAfter?: boolean;
 };
 
 // Narrowed page-side projection of the wire's unknown
@@ -328,7 +329,9 @@ export function isNonNegativeIntegerWorkflowField(
 }
 
 export function isWarningProviderOptionKey(key: string): boolean {
-  return key === "autoApproveAcpPermissions";
+  return (
+    key === "autoApproveAcpPermissions" || key === "autoApprovePiPermissions"
+  );
 }
 
 // ACP ids are backend-declared: their stored value must survive the mount.
@@ -1168,6 +1171,21 @@ function fixedProfileLabel(descriptor: WorkflowSettingsDescriptorView): string {
   return fixed ? String(fixed.label || "") : "-";
 }
 
+export function workflowProfileSelectOptions(
+  profiles: WorkflowSettingsProfileOption[] | null | undefined,
+): WorkflowSettingsFieldOption[] {
+  const options: WorkflowSettingsFieldOption[] = (
+    Array.isArray(profiles) ? profiles : []
+  ).map((entry) => ({
+    value: String((entry && entry.id) || ""),
+    label: String((entry && entry.label) || ""),
+  }));
+  if (options.length > 1 && options[0].value.trim() === "builtin-pi") {
+    options[0].separatorAfter = true;
+  }
+  return options;
+}
+
 export const WorkflowOptionsRegion = memo(
   function WorkflowOptionsRegion(props: DashboardWorkflowOptionsRegionProps) {
     const { selection, onAction } = props;
@@ -1340,13 +1358,9 @@ export const WorkflowOptionsRegion = memo(
                           </div>
                           {descriptor.profileEditable === true ? (
                             <CustomSelectIsland
-                              options={(Array.isArray(descriptor.profiles)
-                                ? descriptor.profiles
-                                : []
-                              ).map((entry) => ({
-                                value: String((entry && entry.id) || ""),
-                                label: String((entry && entry.label) || ""),
-                              }))}
+                              options={workflowProfileSelectOptions(
+                                descriptor.profiles,
+                              )}
                               value={draft.backendId}
                               controlClassName="workflow-settings-banner-profile-select"
                               onValueChange={(value) => {

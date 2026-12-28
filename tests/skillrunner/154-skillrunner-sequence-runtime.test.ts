@@ -2,6 +2,7 @@ import { assert } from "chai";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { JobRecord } from "../../src/jobQueue/manager";
+import { resolveWorkflowJobTerminalResolution } from "../../src/modules/workflowExecution/terminalResolution";
 import { parseWorkflowManifestFromText } from "../../src/workflows/loaderContracts";
 import { compileDeclarativeRequest } from "../../src/workflows/declarativeRequestCompiler";
 import { assertRequestPayloadContract } from "../../src/providers/requestContracts";
@@ -337,6 +338,170 @@ describe("skillrunner.sequence.v1 runtime", function () {
         },
       ],
     );
+  });
+
+  it("preserves Pi sequence cancellation when the local job throws", function () {
+    const state = initializeSequenceRunState({
+      workflowRunId: "pi-cancel-job",
+      workflowId: "pi",
+      jobId: "job",
+      backend: {
+        id: "builtin-pi",
+        type: "builtin-pi",
+        baseUrl: "local://builtin-pi",
+      },
+      request: {
+        kind: "skillrunner.sequence.v1",
+        steps: [{ id: "a", skill_id: "one", mode: "auto" }],
+        final_step_id: "a",
+      },
+    });
+    applySequenceRunEvent({
+      type: "sequence.step.terminal",
+      sequenceRunId: state.sequenceRunId,
+      stepIndex: 0,
+      requestId: "canceled-step",
+      status: "canceled",
+    });
+    const resolution = resolveWorkflowJobTerminalResolution({
+      workflowRunId: "pi-cancel",
+      jobId: "job",
+      queue: {
+        getJob: () => ({
+          state: "failed",
+          request: state.request,
+          meta: { backendType: state.backendType },
+        }),
+      } as any,
+    });
+    assert.equal(resolution.slotStatus, "canceled");
+  });
+
+  it("passes sequence workspace intent for builtin-pi job steps", async function () {
+    const sourcePath = path.resolve("sequence-input.md");
+    const calls: Array<{
+      request: Record<string, any>;
+      orchestrationContext: Record<string, any>;
+    }> = [];
+    await executeSkillRunnerSequence({
+      request: {
+        kind: "skillrunner.sequence.v1",
+        steps: [
+          {
+            id: "prepare",
+            skill_id: "prepare-skill",
+            mode: "auto",
+            workspace: "new",
+            input: { source_path: sourcePath },
+          },
+          {
+            id: "finish",
+            skill_id: "finish-skill",
+            mode: "auto",
+            workspace: "reuse-workflow",
+            handoff: {
+              bindings: [{ kind: "value", target: "/input/handoff" }],
+            },
+          },
+        ],
+        final_step_id: "finish",
+      },
+      backend: {
+        id: "builtin-pi",
+        type: "builtin-pi",
+        baseUrl: "local://builtin-pi",
+      } as any,
+      providerOptions: {},
+      skillDisplayById: {},
+      workflowId: "pi-sequence-contract",
+      workflowLabel: "Pi sequence contract",
+      workflowRunId: "pi-sequence-run",
+      jobId: "pi-sequence-job",
+      appendRuntimeLog: () => {},
+      executeWithProvider: async ({ request, orchestrationContext }) => {
+        calls.push({
+          request: request as Record<string, any>,
+          orchestrationContext: (orchestrationContext || {}) as Record<
+            string,
+            any
+          >,
+        });
+        return {
+          status: "succeeded",
+          requestId: `remote-${calls.length}`,
+          fetchType: "result",
+          resultJson: { handoff: { ready: true } },
+          responseJson: {},
+        };
+      },
+    });
+    assert.deepEqual(
+      calls.map(({ request }) => request.kind),
+      ["skillrunner.job.v1", "skillrunner.job.v1"],
+    );
+    assert.deepEqual(
+      calls.map(
+        ({ orchestrationContext }) =>
+          orchestrationContext.sequenceWorkspaceMode,
+      ),
+      ["new", "reuse"],
+    );
+    assert.deepEqual(
+      calls.map(({ request }) => request.input.handoff),
+      [undefined, { handoff: { ready: true } }],
+    );
+    assert.deepEqual(calls[0].request.upload_files, [
+      { key: "source_path", path: sourcePath },
+    ]);
+    assert.notProperty(calls[1].request.runtime_options, "workspace");
+  });
+
+  it("rejects a Pi file handoff outside the producing workspace before dispatch", async function () {
+    let dispatched = 0;
+    let failure: unknown;
+    try {
+      await executeSkillRunnerSequence({
+        request: {
+          kind: "skillrunner.sequence.v1",
+          steps: [
+            { id: "a", skill_id: "one", mode: "auto" },
+            {
+              id: "b",
+              skill_id: "two",
+              mode: "auto",
+              handoff: {
+                bindings: [
+                  { kind: "file", source: "file", target: "/input/source" },
+                ],
+              },
+            },
+          ],
+          final_step_id: "b",
+        },
+        backend: {
+          id: "builtin-pi",
+          type: "builtin-pi",
+          baseUrl: "local://builtin-pi",
+        },
+        workflowId: "pi",
+        workflowRunId: "pi-outside",
+        jobId: "job",
+        appendRuntimeLog: () => {},
+        executeWithProvider: async () => ({
+          status: "succeeded",
+          requestId: String(++dispatched),
+          fetchType: "result",
+          workspaceDir: path.resolve("workspace"),
+          resultJson: { file: "../private.txt" },
+          responseJson: {},
+        }),
+      });
+    } catch (error) {
+      failure = error;
+    }
+    assert.instanceOf(failure, Error);
+    assert.equal(dispatched, 1);
+    assert.equal(getSequenceRunState("pi-outside")?.status, "failed");
   });
 
   it("emits persisted skill display metadata for continuation steps", async function () {

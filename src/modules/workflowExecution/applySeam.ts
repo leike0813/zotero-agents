@@ -31,6 +31,46 @@ import {
   detachAcpSkillRunControllerAfterApplyResult,
   markAcpSkillRunApplyResult,
 } from "../acp/skillRun/acpSkillRunActions";
+import { BUILTIN_PI_BACKEND_TYPE } from "../../config/defaults";
+
+type PiSkillRunApplyReceipt = {
+  status: "succeeded" | "failed" | "skipped";
+  code?: string;
+};
+
+type PiSkillRunApplyClaim =
+  | { status: "claimed"; applyKey: string }
+  | { status: "terminal"; applyKey: string; receipt?: PiSkillRunApplyReceipt }
+  | { status: "recovery_required"; applyKey: string; code?: string };
+
+type PiSkillRunApplyModule = {
+  readPiSkillRunProviderResult?: (requestId: string) => Promise<
+    | {
+        status: "succeeded" | "failed" | "canceled" | "deferred";
+        requestId: string;
+        [key: string]: unknown;
+      }
+    | undefined
+  >;
+  claimPiSkillRunApply?: (requestId: string) => Promise<PiSkillRunApplyClaim>;
+  recordPiSkillRunApplyReceipt?: (
+    requestId: string,
+    receipt: PiSkillRunApplyReceipt,
+  ) => Promise<void>;
+  acknowledgePiSkillRunTerminal?: (
+    requestId: string,
+    ackId: string,
+  ) => Promise<void>;
+};
+
+async function loadPiSkillRunApplyModule(): Promise<PiSkillRunApplyModule> {
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    return (await import("../../modules/piSkillRun").catch(
+      () => ({}),
+    )) as PiSkillRunApplyModule;
+  }
+  return {};
+}
 
 type RunResultLike = {
   status?: string;
@@ -153,6 +193,7 @@ type ApplySeamDeps = {
   createWorkflowResultContext: typeof createWorkflowResultContext;
   collectSkillRunFeedback: typeof collectSkillRunFeedbackSidecar;
   resolveWorkflowJobTerminalResolution: typeof resolveWorkflowJobTerminalResolution;
+  loadPiSkillRunApplyModule: typeof loadPiSkillRunApplyModule;
 };
 
 const defaultApplySeamDeps: ApplySeamDeps = {
@@ -164,6 +205,7 @@ const defaultApplySeamDeps: ApplySeamDeps = {
   createWorkflowResultContext,
   collectSkillRunFeedback: collectSkillRunFeedbackSidecar,
   resolveWorkflowJobTerminalResolution,
+  loadPiSkillRunApplyModule,
 };
 
 function getSequenceSteps(result: RunResultLike) {
@@ -219,12 +261,13 @@ function buildAggregateRequestIndexSet(runState: WorkflowRunState) {
   return indexes;
 }
 
-async function createSequenceApplyContext(args: {
+export async function createSequenceApplyContext(args: {
   result: RunResultLike;
   manifest: WorkflowRunState["workflow"]["manifest"];
-  deps: ApplySeamDeps;
+  deps?: ApplySeamDeps;
   resources: RunResultBundleHandle[];
 }) {
+  const deps = args.deps ?? defaultApplySeamDeps;
   const steps = getSequenceSteps(args.result);
   if (steps.length === 0) {
     return undefined;
@@ -246,12 +289,12 @@ async function createSequenceApplyContext(args: {
       String(stepResult.requestId || "").trim() ||
       String(step.request_id || "").trim() ||
       "sequence-step";
-    const resource = await args.deps.openRunResultBundleReader({
+    const resource = await deps.openRunResultBundleReader({
       result: stepResult,
       requestId,
     });
     args.resources.push(resource);
-    const resultContext = await args.deps.createWorkflowResultContext({
+    const resultContext = await deps.createWorkflowResultContext({
       runResult: stepResult,
       bundleReader: resource.bundleReader,
       manifest: args.manifest,
@@ -366,6 +409,101 @@ export async function runWorkflowApplySeam(
       }
       continue;
     }
+    let builtinPiApplyTarget: string | undefined;
+    let builtinPiApply: PiSkillRunApplyModule | undefined;
+    const builtinPiRequestId =
+      job &&
+      String(job.meta.backendType || "").trim() === BUILTIN_PI_BACKEND_TYPE &&
+      (isPendingWorkflowJobState(job.state) || job.state === "succeeded") &&
+      ["deferred", "succeeded"].includes(
+        (job.result as RunResultLike | undefined)?.status || "",
+      )
+        ? String(
+            (job.result as RunResultLike | undefined)?.requestId ||
+              job.meta.requestId ||
+              "",
+          ).trim()
+        : "";
+    if (job && builtinPiRequestId) {
+      const applyModule = await resolved.loadPiSkillRunApplyModule();
+      const claim = applyModule.claimPiSkillRunApply
+        ? await applyModule.claimPiSkillRunApply(builtinPiRequestId)
+        : undefined;
+      if (claim?.status === "recovery_required") {
+        failed += 1;
+        const reason = claim.code || "skill_run_recovery_required";
+        failureReasons.push(
+          `job-${i} (request_id=${builtinPiRequestId}): ${reason}`,
+        );
+        jobOutcomes.push({
+          index: i,
+          taskLabel,
+          succeeded: false,
+          terminalState: "failed",
+          reason,
+          jobId: job.id,
+          requestId: builtinPiRequestId,
+        });
+        resolved.appendRuntimeLog({
+          level: "error",
+          scope: "job",
+          workflowId: args.runState.workflow.manifest.id,
+          jobId: job.id,
+          requestId: builtinPiRequestId,
+          stage: "apply-recovery-required",
+          message:
+            "workflow apply not rerun because the Pi Skill Run effect state is unknown",
+          details: { index: i, taskLabel, reason },
+        });
+        continue;
+      }
+      if (claim?.status === "terminal") {
+        if (claim.receipt?.status === "failed") {
+          failed += 1;
+          const reason = claim.receipt.code || "workflow apply failed";
+          failureReasons.push(
+            `job-${i} (request_id=${builtinPiRequestId}): ${reason}`,
+          );
+          jobOutcomes.push({
+            index: i,
+            taskLabel,
+            succeeded: false,
+            terminalState: "failed",
+            reason,
+            jobId: job.id,
+            requestId: builtinPiRequestId,
+          });
+        } else {
+          succeeded += 1;
+          jobOutcomes.push({
+            index: i,
+            taskLabel,
+            succeeded: true,
+            terminalState: "succeeded",
+            jobId: job.id,
+            requestId: builtinPiRequestId,
+          });
+        }
+        continue;
+      }
+      if (
+        claim?.status === "claimed" &&
+        applyModule.readPiSkillRunProviderResult
+      ) {
+        const ownerResult =
+          await applyModule.readPiSkillRunProviderResult(builtinPiRequestId);
+        if (ownerResult && ownerResult.status !== "deferred") {
+          // The owner sealed the outcome; the Workflow owns the apply.
+          job.state = "succeeded";
+          if (!(job.result as RunResultLike | undefined)?.sequence) {
+            job.result = ownerResult as RunResultLike;
+          }
+          builtinPiApplyTarget = builtinPiRequestId;
+          builtinPiApply = applyModule;
+        }
+      }
+    }
+
     if (!job || job.state !== "succeeded") {
       const recoverableRequestId = getSkillRunnerRequestIdFromJob(job as any);
       const jobResultStatus = getJobResultStatus(job as any);
@@ -833,6 +971,19 @@ export async function runWorkflowApplySeam(
           },
         });
       }
+      if (builtinPiApplyTarget) {
+        await builtinPiApply
+          ?.recordPiSkillRunApplyReceipt?.(builtinPiApplyTarget, {
+            status: "succeeded",
+          })
+          .catch(() => undefined);
+        await builtinPiApply
+          ?.acknowledgePiSkillRunTerminal?.(
+            builtinPiApplyTarget,
+            `${args.runState.runId}:${job.id}`,
+          )
+          .catch(() => undefined);
+      }
       succeeded += 1;
       jobOutcomes.push({
         index: i,
@@ -870,6 +1021,20 @@ export async function runWorkflowApplySeam(
         error,
         args.messageFormatter,
       );
+      if (builtinPiApplyTarget) {
+        await builtinPiApply
+          ?.recordPiSkillRunApplyReceipt?.(builtinPiApplyTarget, {
+            status: "failed",
+            code: "workflow_apply_failed",
+          })
+          .catch(() => undefined);
+        await builtinPiApply
+          ?.acknowledgePiSkillRunTerminal?.(
+            builtinPiApplyTarget,
+            `${args.runState.runId}:${job.id}`,
+          )
+          .catch(() => undefined);
+      }
       const structuredApplyResult =
         error && typeof error === "object" && "structuredResult" in error
           ? (error as { structuredResult?: unknown }).structuredResult

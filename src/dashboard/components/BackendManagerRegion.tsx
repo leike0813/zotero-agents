@@ -10,6 +10,7 @@
 import { memo } from "preact/compat";
 
 export type { BackendManagerActionEnvelope } from "../../shared/dashboardWireContract";
+import type { BackendManagerBuiltinAgentSnapshot } from "../../shared/dashboardWireContract";
 import { CustomSelect } from "../../shared/customSelect";
 import { equalBySignature } from "../../shared/regionEquality";
 
@@ -100,6 +101,7 @@ export type BackendManagerSnapshot = {
   initialProviderType?: string;
   providers: BackendManagerProviderView[];
   rows: BackendManagerDraftRow[];
+  builtinAgent?: BackendManagerBuiltinAgentSnapshot;
   skillRunnerHealth: Record<
     string,
     {
@@ -148,11 +150,13 @@ export type BackendManagerBodySelection = {
   hasGenericHttpPresets: boolean;
   labels: BackendManagerLabels;
   rows: BackendManagerBodyRowEntry[];
+  builtinAgent?: BackendManagerBuiltinAgentSnapshot;
 };
 
 export type BackendManagerFooterSelection = {
   status: { text: string; tone: string } | null;
   labels: BackendManagerLabels;
+  showProfileSave?: boolean;
 };
 
 export type BackendManagerAcpPresetDialogState = {
@@ -223,6 +227,7 @@ export type BackendManagerRegionHandlers = {
   cancelGenericHttpDialog(): void;
   confirmGenericHttpDialog(presetId: string): void;
   openPresetLink(url: string): void;
+  openZoteroAgentSettings(): void;
 };
 
 // ---------------------------------------------------------------------------
@@ -730,71 +735,82 @@ export const BackendManagerBodyRegion = memo(function BackendManagerBodyRegion(
         handlers.reportBodyScroll((event.target as HTMLElement).scrollTop)
       }
     >
-      <section class="backend-provider-section">
-        <header class="backend-provider-header">
-          <h2 class="backend-provider-title">{selection.providerTitle}</h2>
-          <div class="backend-provider-actions">
-            {selection.providerType === "acp" ? (
+      {selection.builtinAgent ? (
+        <button
+          type="button"
+          class="backend-button primary"
+          data-zs-action="open-zotero-agent-settings"
+          onClick={() => handlers.openZoteroAgentSettings()}
+        >
+          {labelText(labels, "piOpenSettings", "Open Built-in Agent Settings")}
+        </button>
+      ) : (
+        <section class="backend-provider-section">
+          <header class="backend-provider-header">
+            <h2 class="backend-provider-title">{selection.providerTitle}</h2>
+            <div class="backend-provider-actions">
+              {selection.providerType === "acp" ? (
+                <button
+                  type="button"
+                  class="backend-button"
+                  onClick={() => handlers.openAcpPresetDialog()}
+                >
+                  {labelText(labels, "addAcpPreset", "Add ACP Preset")}
+                </button>
+              ) : null}
+              {selection.providerType === "generic-http" &&
+              selection.hasGenericHttpPresets ? (
+                <button
+                  type="button"
+                  class="backend-button"
+                  onClick={() => handlers.openGenericHttpPresetDialog()}
+                >
+                  {labelText(
+                    labels,
+                    "addGenericHttpPreset",
+                    "Add Generic HTTP Preset",
+                  )}
+                </button>
+              ) : null}
               <button
                 type="button"
                 class="backend-button"
-                onClick={() => handlers.openAcpPresetDialog()}
+                onClick={() => handlers.addRow()}
               >
-                {labelText(labels, "addAcpPreset", "Add ACP Preset")}
+                {providerAddLabel(labels, {
+                  type: selection.providerType,
+                  label: selection.providerLabel,
+                })}
               </button>
-            ) : null}
-            {selection.providerType === "generic-http" &&
-            selection.hasGenericHttpPresets ? (
-              <button
-                type="button"
-                class="backend-button"
-                onClick={() => handlers.openGenericHttpPresetDialog()}
-              >
-                {labelText(
-                  labels,
-                  "addGenericHttpPreset",
-                  "Add Generic HTTP Preset",
-                )}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              class="backend-button"
-              onClick={() => handlers.addRow()}
-            >
-              {providerAddLabel(labels, {
-                type: selection.providerType,
-                label: selection.providerLabel,
-              })}
-            </button>
+            </div>
+          </header>
+          <div class="backend-provider-rows">
+            {selection.rows.length === 0 ? (
+              <p class="backend-empty">
+                {labelText(labels, "noProfiles", "No profiles configured.")}
+              </p>
+            ) : (
+              selection.rows.map((entry) =>
+                entry.row.type === "acp" ? (
+                  <AcpRow
+                    key={entry.index}
+                    labels={labels}
+                    entry={entry}
+                    handlers={handlers}
+                  />
+                ) : (
+                  <HttpRow
+                    key={entry.index}
+                    labels={labels}
+                    entry={entry}
+                    handlers={handlers}
+                  />
+                ),
+              )
+            )}
           </div>
-        </header>
-        <div class="backend-provider-rows">
-          {selection.rows.length === 0 ? (
-            <p class="backend-empty">
-              {labelText(labels, "noProfiles", "No profiles configured.")}
-            </p>
-          ) : (
-            selection.rows.map((entry) =>
-              entry.row.type === "acp" ? (
-                <AcpRow
-                  key={entry.index}
-                  labels={labels}
-                  entry={entry}
-                  handlers={handlers}
-                />
-              ) : (
-                <HttpRow
-                  key={entry.index}
-                  labels={labels}
-                  entry={entry}
-                  handlers={handlers}
-                />
-              ),
-            )
-          )}
-        </div>
-      </section>
+        </section>
+      )}
     </section>
   );
 }, regionEqual);
@@ -823,13 +839,15 @@ export const BackendManagerFooterRegion = memo(
           >
             {labelText(labels, "cancel", "Cancel")}
           </button>
-          <button
-            type="button"
-            class="backend-button primary"
-            onClick={() => handlers.save()}
-          >
-            {labelText(labels, "save", "Save")}
-          </button>
+          {selection.showProfileSave !== false ? (
+            <button
+              type="button"
+              class="backend-button primary"
+              onClick={() => handlers.save()}
+            >
+              {labelText(labels, "save", "Save")}
+            </button>
+          ) : null}
         </div>
       </footer>
     );

@@ -171,6 +171,7 @@ describe("markdown attachment open probe", function () {
   });
 
   it("installs a pull bridge after the reader frame loads", async function () {
+    Object.assign(Zotero, { isWin: true });
     const frameListeners = new Map<string, Array<() => void>>();
     const frameWindow = {
       location: {

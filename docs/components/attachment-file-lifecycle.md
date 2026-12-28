@@ -111,6 +111,12 @@ or silently renaming an existing attachment target.
 
 ## Stored replacement and file sync
 
+Before moving the old directory, the native owner copies private Workspace
+staging into an exclusive `runtime/tmp/workflow-attachment-import` directory
+and verifies the complete file set against the prepared digest. Staging already
+in that category is reused. If a custom runtime root and Zotero storage are on
+different Windows drives or shares, replacement fails before the backup move.
+
 Stored replacement compares the complete main-plus-companion content set and
 leaves identical content and sync state untouched. A changed set marks the
 attachment `to_upload`, including when only a companion changes. It advances
@@ -119,9 +125,9 @@ comparison observes the update, while preserving the last-synchronized hash
 and time used to detect remote conflicts. The normal Zotero sync path performs
 remote comparison; replacement never forces an upload over remote evidence.
 
-If a replacement is confirmed failed, rollback restores the previous complete
-file set and sync state. If the native outcome is uncertain, recovery files
-remain available for diagnosis and repair.
+After a successful rollback the Broker reports `failed`. A backup cleanup
+failure reports `repair_required` with the attachment reference. An uncertain
+native outcome remains `unknown` and requires reconciliation.
 
 ## Runtime file transfer
 

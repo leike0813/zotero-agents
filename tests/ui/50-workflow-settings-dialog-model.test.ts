@@ -30,6 +30,7 @@ describe("workflow Host settings dialog model", function () {
       "provider_id",
       "acpModelProvider",
       "acpModelId",
+      "piConfigurationId",
     ]) {
       assert.isTrue(
         isWorkflowSettingsStructuralRefreshChange({

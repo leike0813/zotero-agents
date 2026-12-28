@@ -24,6 +24,27 @@ export function buildAssistantPanelLabels() {
       cancelling: l("assistant-panel-action-cancelling", "Cancelling..."),
       cancelRun: l("assistant-panel-action-cancel-run", "Cancel Task"),
       archive: l("assistant-panel-action-archive", "Archive"),
+      restore: l("assistant-panel-action-restore", "Restore"),
+      delete: l("assistant-panel-action-delete", "Delete permanently"),
+      deleteConfirm: l(
+        "assistant-panel-action-delete-confirm",
+        "Permanently delete this conversation? This cannot be undone.",
+      ),
+      rename: l("assistant-panel-action-rename", "Rename"),
+      compactConversation: l(
+        "assistant-panel-action-compact-conversation",
+        "Compact",
+      ),
+      addResource: l("assistant-panel-action-add-resource", "Add resources"),
+      addResourceSelection: l(
+        "assistant-panel-action-add-resource-selection",
+        "Current selection",
+      ),
+      addResourceFiles: l(
+        "assistant-panel-action-add-resource-files",
+        "Files...",
+      ),
+      removeResource: l("assistant-panel-action-remove-resource", "Remove"),
       close: l("assistant-panel-action-close", "Close"),
       details: l("assistant-panel-action-details", "Details"),
       runs: l("assistant-panel-action-runs", "Runs"),
@@ -32,6 +53,7 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-action-manage-backends",
         "Manage Backends",
       ),
+      agentSettings: l("zotero-agent-settings-window-title", "Agent Settings"),
       executionDisplayMode: l(
         "assistant-panel-action-execution-display-mode",
         "Display mode",
@@ -68,6 +90,30 @@ export function buildAssistantPanelLabels() {
       copyDiagnostics: l(
         "assistant-panel-action-copy-diagnostics",
         "Copy Diagnostics",
+      ),
+      openDiagnostics: l(
+        "assistant-panel-action-open-diagnostics",
+        "View diagnostics",
+      ),
+      exportDiagnostics: l(
+        "assistant-panel-action-export-diagnostics",
+        "Export diagnostics",
+      ),
+      checkRecovery: l(
+        "assistant-panel-action-check-recovery",
+        "Check recovery",
+      ),
+      continueRecovery: l(
+        "assistant-panel-action-continue-recovery",
+        "Continue",
+      ),
+      enableUnattendedRestart: l(
+        "assistant-panel-action-enable-unattended-restart",
+        "Allow unattended restart",
+      ),
+      disableUnattendedRestart: l(
+        "assistant-panel-action-disable-unattended-restart",
+        "Disallow unattended restart",
       ),
       cancelQueuedWorkflowUnit: l(
         "workflow-queue-cancel",
@@ -114,6 +160,16 @@ export function buildAssistantPanelLabels() {
       ),
     },
     fields: {
+      usage: l("assistant-panel-field-usage" as never, "Usage"),
+      inputTokens: l(
+        "assistant-panel-field-input-tokens" as never,
+        "Input tokens",
+      ),
+      outputTokens: l(
+        "assistant-panel-field-output-tokens" as never,
+        "Output tokens",
+      ),
+      cost: l("assistant-panel-field-cost" as never, "Estimated cost"),
       target: l("assistant-panel-field-target", "Target"),
       agent: l("assistant-panel-field-agent", "Agent"),
       session: l("assistant-panel-field-session", "Session"),
@@ -133,6 +189,10 @@ export function buildAssistantPanelLabels() {
       skill: l("assistant-panel-field-skill", "Skill"),
       connection: l("assistant-panel-field-connection", "Connection"),
       hostBridge: l("assistant-panel-field-host-bridge", "Host Bridge"),
+      piConcurrency: l(
+        "assistant-panel-field-pi-concurrency",
+        "Pi concurrency",
+      ),
       mcp: l("assistant-panel-field-mcp", "MCP"),
       autoReply: l("assistant-panel-field-auto-reply", "Auto reply"),
       mode: l("assistant-panel-field-mode", "Mode"),
@@ -273,8 +333,15 @@ export function buildAssistantPanelLabels() {
         "Queued to resume",
       ),
       unavailable: l("assistant-panel-drawer-unavailable", "Unavailable"),
+      archived: l("assistant-panel-drawer-archived", "Archived"),
       emptyTasks: l("assistant-panel-drawer-empty-tasks", "No runs."),
       emptyContexts: l("assistant-panel-drawer-empty-contexts", "No entries."),
+      usageMain: l("assistant-panel-field-usage-main", "Main usage"),
+      usageTitle: l("assistant-panel-field-usage-title", "Title usage"),
+      usageCompaction: l(
+        "assistant-panel-field-usage-compaction",
+        "Compaction usage",
+      ),
     },
     details: {
       title: l("assistant-panel-details-title", "Details"),
@@ -312,6 +379,7 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-details-section-revision-summary",
         "Revision Summary",
       ),
+      usage: l("assistant-panel-details-section-usage", "Usage"),
       diagnostics: l(
         "assistant-panel-details-section-diagnostics",
         "Diagnostics",
@@ -338,6 +406,32 @@ export function buildAssistantPanelLabels() {
       ),
     },
     reply: {
+      resources: l("assistant-panel-reply-resources", "Resources"),
+      addResources: l("assistant-panel-reply-add-resources", "Add resources"),
+      addResourceSelection: l(
+        "assistant-panel-reply-add-resource-selection",
+        "Current selection",
+      ),
+      addResourceFiles: l(
+        "assistant-panel-reply-add-resource-files",
+        "Files...",
+      ),
+      removeResource: l(
+        "assistant-panel-reply-remove-resource",
+        "Remove resource",
+      ),
+      resourcesFull: l(
+        "assistant-panel-reply-resources-full",
+        "Resource limit reached",
+      ),
+      resourceError: l(
+        "assistant-panel-reply-resource-error",
+        "Could not add the resource.",
+      ),
+      actionError: l(
+        "assistant-panel-reply-action-error",
+        "The action could not be completed.",
+      ),
       submitting: l("assistant-panel-reply-submitting", "Submitting…"),
       placeholderAcpSkill: l(
         "assistant-panel-reply-placeholder-acp-skill",
@@ -546,6 +640,20 @@ export function buildAssistantPanelLabels() {
       thinking: l("assistant-panel-transcript-thinking", "Thought"),
       status: l("assistant-panel-transcript-status", "Status"),
       tool: l("assistant-panel-transcript-tool", "Tool"),
+      subagent: l("assistant-panel-transcript-subagent", "Subagent"),
+      taskDetails: l("assistant-panel-transcript-task-details", "Task details"),
+      taskCompleted: l(
+        "assistant-panel-transcript-task-completed",
+        "completed",
+      ),
+      taskFailed: l("assistant-panel-transcript-task-failed", "failed"),
+      taskCanceled: l("assistant-panel-transcript-task-canceled", "canceled"),
+      taskUnknown: l(
+        "assistant-panel-transcript-task-unknown",
+        "outcome unknown",
+      ),
+      taskQueued: l("assistant-panel-transcript-task-queued", "queued"),
+      taskRunning: l("assistant-panel-transcript-task-running", "running"),
       toolActivity: l(
         "assistant-panel-transcript-tool-activity",
         "Tool activity",
@@ -590,11 +698,25 @@ export function buildAssistantPanelLabels() {
       tokens: l("assistant-panel-usage-tokens", "tokens"),
     },
     status: {
+      cleanupIncomplete: l(
+        "assistant-panel-status-cleanup-incomplete",
+        "Cleanup incomplete",
+      ),
+      deleting: l("assistant-panel-status-deleting", "Deleting"),
+      archived: l("assistant-panel-status-archived", "Archived"),
+      recoveryRequired: l(
+        "assistant-panel-status-recovery-required",
+        "Needs recovery",
+      ),
       overall: l("assistant-panel-status-overall", "Overall"),
       backend: l("assistant-panel-status-backend", "Backend"),
       apply: l("assistant-panel-status-apply", "Apply"),
       running: l("assistant-panel-status-running", "Running"),
       ready: l("assistant-panel-status-ready", "Ready"),
+      piConcurrencyHigh: l(
+        "assistant-panel-status-pi-concurrency-high",
+        "Zotero may respond more slowly",
+      ),
       starting: l("assistant-panel-status-starting", "Starting"),
       fallback: l("assistant-panel-status-fallback", "Fallback"),
       recovering: l("assistant-panel-status-recovering", "Recovering"),

@@ -1,5 +1,6 @@
 import {
   assertRuntimePathBudget,
+  assertRuntimeRenameVolume,
   acquireRuntimeTemporaryOwnership,
   copyRuntimeFile,
   ensureRuntimeDirectory,
@@ -13,6 +14,7 @@ import {
   readRuntimeTextFile,
   replacePrivateRuntimeTextFileAtomically,
   removeRuntimePath,
+  reserveRuntimeTemporaryDirectory,
   runtimePathExists,
   scanRuntimeTree,
   setRuntimeFileModificationTime,
@@ -111,6 +113,16 @@ async function writeReplacementJournal(
   );
 }
 
+const replacementCategory = "workflow-attachment-import";
+
+function isReplacementStage(path: string) {
+  const root = joinPath(
+    getRuntimePersistencePaths().tmpDir,
+    replacementCategory,
+  );
+  return getParentPath(path).replace(/\\/g, "/") === root.replace(/\\/g, "/");
+}
+
 function assertReplacementJournal(
   value: unknown,
 ): asserts value is StoredAttachmentReplacementJournal {
@@ -152,13 +164,10 @@ function assertReplacementJournal(
   const storageRoot = normalized(journal.storageRoot!);
   const backupRoot = normalized(journal.backupRoot!);
   const stagingRoot = normalized(journal.stagingRoot!);
-  const tmpRoot = normalized(
-    joinPath(getRuntimePersistencePaths().tmpDir, "workflow-attachment-import"),
-  );
   if (
     !storageRoot ||
     !backupRoot.startsWith(`${storageRoot}.replace-backup-`) ||
-    !stagingRoot.startsWith(`${tmpRoot}/`)
+    !isReplacementStage(stagingRoot)
   ) {
     throw new Error(
       "repair_required: attachment replacement paths are invalid",
@@ -544,6 +553,52 @@ async function importStoredAttachment(args: {
   }
 }
 
+// A private Workspace can be on a different volume from the Zotero library.
+async function stageReplacement(
+  prepared: ResolvedPreparedStoredAttachment,
+  digest: string,
+) {
+  if (isReplacementStage(prepared.stagingDirectory)) return prepared;
+  const files = [
+    {
+      path: prepared.mainPath,
+      relativePath: prepared.snapshot.main.relativePath,
+    },
+    ...prepared.companionPaths,
+  ];
+  const stage = await reserveRuntimeTemporaryDirectory({
+    category: replacementCategory,
+    policy: "native",
+    relativePaths: files.map(({ relativePath }) => ({ path: relativePath })),
+  });
+  try {
+    for (const file of files) {
+      await copyRuntimeFile({
+        sourcePath: file.path,
+        targetPath: joinPath(stage.path, file.relativePath),
+      });
+    }
+    if ((await fileSetDigest(stage.path)) !== digest)
+      throw new Error("Managed attachment staging content changed");
+    await prepared.cleanup();
+    return {
+      stagingDirectory: stage.path,
+      cleanup: stage.cleanup,
+      complete() {
+        stage.release();
+        prepared.complete();
+      },
+    };
+  } catch (error) {
+    try {
+      await stage.cleanup();
+    } catch (cleanupError) {
+      throw attachCleanupFailure(error, cleanupError);
+    }
+    throw error;
+  }
+}
+
 async function replaceStoredAttachment(args: {
   operationId: string;
   prepared: ResolvedPreparedStoredAttachment;
@@ -600,6 +655,7 @@ async function replaceStoredAttachmentOnce(args: {
   }
   try {
     assertStoredAttachmentDestinations(args.prepared, storageRoot);
+    assertRuntimeRenameVolume(getRuntimePersistencePaths().tmpDir, storageRoot);
   } catch (error) {
     let primaryError = nativeFailure(error, "failed");
     try {
@@ -647,6 +703,7 @@ async function replaceStoredAttachmentOnce(args: {
   const newFilename = args.prepared.snapshot.main.relativePath;
   const newContentType = derivedMimeType(newFilename);
   const journalPath = await replacementJournalPath(args.operationId);
+  const stage = await stageReplacement(args.prepared, newDigest);
   const journal: StoredAttachmentReplacementJournal = {
     schema: ATTACHMENT_REPLACEMENT_JOURNAL_SCHEMA,
     operationId: args.operationId,
@@ -654,7 +711,7 @@ async function replaceStoredAttachmentOnce(args: {
     attachmentKey: String(args.attachment.key || ""),
     storageRoot,
     backupRoot,
-    stagingRoot: args.prepared.stagingDirectory,
+    stagingRoot: stage.stagingDirectory,
     oldFilename,
     oldContentType,
     newFilename,
@@ -671,7 +728,7 @@ async function replaceStoredAttachmentOnce(args: {
     await writeReplacementJournal(journalPath, journal);
   } catch (error) {
     try {
-      await args.prepared.cleanup();
+      await stage.cleanup();
     } catch (cleanupError) {
       throw attachCleanupFailure(error, cleanupError);
     }
@@ -686,7 +743,7 @@ async function replaceStoredAttachmentOnce(args: {
     journal.phase = "old_backed_up";
     await writeReplacementJournal(journalPath, journal);
     await moveRuntimePath({
-      sourcePath: args.prepared.stagingDirectory,
+      sourcePath: stage.stagingDirectory,
       targetPath: storageRoot,
     });
     newMoved = true;
@@ -702,7 +759,7 @@ async function replaceStoredAttachmentOnce(args: {
       if (newMoved) {
         await moveRuntimePath({
           sourcePath: storageRoot,
-          targetPath: args.prepared.stagingDirectory,
+          targetPath: stage.stagingDirectory,
         });
       }
       if (oldMoved) {
@@ -715,7 +772,7 @@ async function replaceStoredAttachmentOnce(args: {
           oldModificationTime,
         );
       }
-      await args.prepared.cleanup();
+      await stage.cleanup();
       await removeRuntimePath(journalPath);
     } catch (cleanupError) {
       primaryError = attachCleanupFailure(
@@ -741,7 +798,7 @@ async function replaceStoredAttachmentOnce(args: {
     try {
       await moveRuntimePath({
         sourcePath: storageRoot,
-        targetPath: args.prepared.stagingDirectory,
+        targetPath: stage.stagingDirectory,
       });
       await moveRuntimePath({
         sourcePath: backupRoot,
@@ -759,7 +816,7 @@ async function replaceStoredAttachmentOnce(args: {
         }
         await args.attachment.saveTx();
       }, "effect");
-      await args.prepared.cleanup();
+      await stage.cleanup();
       await removeRuntimePath(journalPath);
     } catch (cleanupError) {
       primaryError = attachCleanupFailure(
@@ -770,7 +827,7 @@ async function replaceStoredAttachmentOnce(args: {
     }
     throw primaryError;
   }
-  args.prepared.complete();
+  stage.complete();
 
   try {
     const removed = await removeRuntimePath(backupRoot);

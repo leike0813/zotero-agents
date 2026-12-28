@@ -5,10 +5,11 @@ import {
   listRuntimeLogs,
 } from "../../runtimeLogManager";
 import {
+  appendRuntimeTextFile as appendRuntimeTextFileImpl,
   readRuntimeTextFile,
   writeRuntimeTextFile,
 } from "../../runtimePersistence";
-import { createAcpAuditAppendCore } from "../diagnostics/acpAuditAppendCore";
+import { createRuntimeAuditAppendQueue } from "../../runtimeAuditAppendQueue";
 import type { SessionNotification } from "../../acpProtocol";
 import {
   getAcpSkillRunRecord,
@@ -36,7 +37,10 @@ const MAX_OBJECT_KEYS = 200;
 const SENSITIVE_KEY_PATTERN =
   /(authorization|token|secret|password|api[-_]?key|cookie|bearer)/i;
 
-const auditCore = createAcpAuditAppendCore({
+const auditCore = createRuntimeAuditAppendQueue({
+  sink: async ({ path, lines }) => {
+    await appendRuntimeTextFileImpl(path, lines.join(""));
+  },
   log: (event) => {
     if (event.kind === "overflow") {
       recordAuditOverflow({

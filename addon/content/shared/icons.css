@@ -229,6 +229,11 @@
   mask-image: url("../icons/material-symbols/add.svg");
 }
 
+.zs-icon-attach-file {
+  -webkit-mask-image: url("../icons/material-symbols/attach_file.svg");
+  mask-image: url("../icons/material-symbols/attach_file.svg");
+}
+
 .zs-icon-link {
   -webkit-mask-image: url("../icons/material-symbols/link.svg");
   mask-image: url("../icons/material-symbols/link.svg");

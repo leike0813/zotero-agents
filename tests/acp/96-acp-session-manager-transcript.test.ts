@@ -2404,7 +2404,7 @@ describe("acp session manager", function () {
         active: true,
         kinds: ["status"],
       }),
-      ["owner-control", "composer"],
+      ["owner-control", "composer", "owner-navigation"],
     );
     assert.deepEqual(
       resolveAcpChatWorkspacePublicationKinds(base, {
@@ -2413,7 +2413,7 @@ describe("acp session manager", function () {
         active: true,
         kinds: ["permission"],
       }),
-      ["permission", "owner-control"],
+      ["permission", "owner-control", "owner-navigation"],
     );
     for (const kind of [
       "transcript-append",
@@ -2897,5 +2897,66 @@ describe("acp session manager", function () {
     persisted = loadAcpConversationState(ACP_OPENCODE_BACKEND_ID);
     assert.equal(persisted.snapshot.chatDisplayMode, "bubble");
     assert.equal(persisted.snapshot.statusExpanded, true);
+  });
+
+  it("ignores leading whitespace-only assistant chunks before tool calls while preserving interior whitespace", async function () {
+    setAssistantExecutionDisplayMode("live");
+    useScriptedPrompt(async (adapter, args) => {
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Planning tool call" },
+        },
+      });
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "\n\n" },
+        },
+      });
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: { sessionUpdate: "tool_call", toolCallId: "tool-ws-1" },
+      });
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "   " },
+        },
+      });
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Hello" },
+        },
+      });
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "\n\n" },
+        },
+      });
+      await adapter.emitSessionUpdate({
+        sessionId: args.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "World" },
+        },
+      });
+      return { stopReason: "end_turn" };
+    });
+
+    await sendAcpConversationPrompt({ message: "Whitespace test" });
+    const items = await readActiveTranscriptItems();
+    assert.deepEqual(
+      items.map((item) => item.kind),
+      ["message", "thought", "tool_call", "message"],
+    );
+    assert.equal((items[3] as { text?: string }).text, "Hello\n\nWorld");
   });
 });

@@ -2308,7 +2308,10 @@ function SlidesReportOverlay(props: {
 }) {
   const { detail, concepts, t, standalone } = props;
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reportEntries = useMemo(
     () => projectReportConceptEntries(concepts, detail.topicId),
     [concepts, detail.topicId],
@@ -2335,7 +2338,16 @@ function SlidesReportOverlay(props: {
     reportTitle: detail.report.title || detail.title,
   };
 
-  useEffect(() => () => closeConceptBubble(), []);
+  useEffect(
+    () => () => {
+      closeConceptBubble();
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const container = hostRef.current;
@@ -2362,11 +2374,28 @@ function SlidesReportOverlay(props: {
   }, [signature, detail.report.body]);
 
   const handleCopy = () => {
-    if (!detail.report.body || typeof navigator === "undefined") return;
-    void navigator.clipboard?.writeText(detail.report.body).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
+    if (!detail.report.body) return;
+    const setFeedback = (state: "copied" | "failed") => {
+      setCopyState(state);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopyState("idle");
+      }, 1800);
+    };
+    const writeText =
+      typeof navigator !== "undefined"
+        ? navigator.clipboard?.writeText?.bind(navigator.clipboard)
+        : undefined;
+    if (!writeText) {
+      setFeedback("failed");
+      return;
+    }
+    void writeText(detail.report.body)
+      .then(() => setFeedback("copied"))
+      .catch(() => setFeedback("failed"));
   };
 
   return (
@@ -2384,9 +2413,11 @@ function SlidesReportOverlay(props: {
           <strong>{detail.report.title || t("synthesis-report-title")}</strong>
           <div class="ts-modal-actions">
             <button type="button" class="ts-chrome-btn" onClick={handleCopy}>
-              {copied
+              {copyState === "copied"
                 ? t("synthesis-action-copied")
-                : t("synthesis-action-copy-markdown")}
+                : copyState === "failed"
+                  ? t("synthesis-action-copy-failed")
+                  : t("synthesis-action-copy-markdown")}
             </button>
             {!standalone ? (
               <button

@@ -84,6 +84,9 @@ const SYNTHESIS_SIDECAR_DIAGNOSTICS_AVAILABLE =
     : __debug_mode__ && __synthesis_sidecar_diagnostics_enabled__;
 
 export type DashboardState = {
+  piQuery?: DashboardSelection["piQuery"];
+  piView?: DashboardSnapshot["piOperationsView"];
+  piNotice?: string;
   backends: BackendInstance[];
   backendLoadError?: string;
   selectedTabKey: string;
@@ -210,6 +213,9 @@ function dashboardSelectedSurfaceSignatureInput(snapshot: DashboardSnapshot) {
       workflowOptionsView: snapshot.workflowOptionsView,
     };
   }
+  if (surfaceKey === "pi-operations") {
+    return { surfaceKey, piOperationsView: snapshot.piOperationsView };
+  }
   if (surfaceKey === "runtime-logs") {
     return {
       surfaceKey,
@@ -275,6 +281,7 @@ export type MountedTaskDashboardRuntime = {
 };
 
 export type DashboardSelection = {
+  piQuery?: import("../../shared/dashboardWireContract").PiOperationsQuery;
   literatureMigrationRunId?: string;
   tabKey?: string;
   workflowId?: string;
@@ -1450,6 +1457,11 @@ export async function buildDashboardSnapshot(args: {
       group: "system" as const,
     },
     {
+      key: "pi-operations",
+      label: (labels as Record<string, string>).piOpsTab || "Built-in Agent",
+      group: "system" as const,
+    },
+    {
       key: "migrations",
       label: labels.tabMigrations,
       group: "system" as const,
@@ -1669,6 +1681,17 @@ export async function buildDashboardSnapshot(args: {
     return finalizeDashboardSnapshot(snapshot);
   }
 
+  if (resolvedSelectedTabKey === "pi-operations") {
+    if (
+      typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+      __PI_RUNTIME_ENABLED__
+    ) {
+      const { readPiOperations } = await import("./piOperations");
+      snapshot.piOperationsView = await readPiOperations(args.state, labels);
+      args.state.piView = snapshot.piOperationsView;
+    }
+    return finalizeDashboardSnapshot(snapshot);
+  }
   if (resolvedSelectedTabKey === "runtime-logs") {
     const { getRuntimeLogDiagnosticMode, getRuntimeLogSummary } =
       await import("../runtimeLogManager");

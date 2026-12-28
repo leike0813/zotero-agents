@@ -19,7 +19,7 @@ import {
   rebaseWorkflowProviderOptionsForBackendChange,
   rebaseWorkflowProviderOptionsForModelProviderChange,
   reconcileWorkflowProviderOptionsChange,
-  resolveWorkflowSettingsSubmission,
+  resolveWorkflowExecutionSubmission,
   resolveWorkflowAcpCacheState,
   type WorkflowProviderOptionsChange,
 } from "./workflowSettings";
@@ -27,6 +27,7 @@ import type { BackendInstance } from "../../../backends/types";
 import { computeAcpBackendConfigFingerprint } from "../../../backends/identity";
 import {
   ACP_BACKEND_TYPE,
+  BUILTIN_PI_BACKEND_TYPE,
   DEFAULT_BACKEND_TYPE,
 } from "../../../config/defaults";
 import { loadBackendsRegistry } from "../../../backends/registry";
@@ -68,6 +69,7 @@ type WorkflowSettingsDialogSnapshot = {
     noRunOptions: string;
     noProfiles: string;
     blockedNoProfile: string;
+    configurePi: string;
     workflowSettingsNumberInvalid: string;
     workflowSettingsPositiveIntegerRequired: string;
     workflowSettingsParameterRequired: string;
@@ -92,6 +94,7 @@ type WorkflowSettingsDialogSnapshot = {
     requiresBackendProfile: boolean;
     profileEditable: boolean;
     profileMissing: boolean;
+    piModelUnavailable?: boolean;
     profiles: Array<{ id: string; label: string }>;
     selectedProfile: string;
     workflowSchemaEntries: Array<{
@@ -190,7 +193,7 @@ type WorkflowSettingsDialogResult =
 function localize(
   key: string,
   fallback: string,
-  options?: { args?: Record<string, unknown> },
+  options?: { args?: Record<string, unknown>; branch?: string },
 ) {
   try {
     const value = String(
@@ -373,6 +376,7 @@ export async function openWorkflowSettingsWebDialog(args: {
     ? args.candidateBackends
     : (await loadBackendsRegistry()).backends;
   let descriptor = await buildWorkflowSettingsUiDescriptor({
+    forSubmission: true,
     workflow: args.workflow,
     draft: args.initialDraft,
     candidateBackends,
@@ -540,6 +544,11 @@ export async function openWorkflowSettingsWebDialog(args: {
           "workflow-settings-submit-blocked-no-profile",
           "No backend profile available. Please configure one first.",
         ),
+        configurePi: localize(
+          "pref-zotero-agent-settings",
+          "Open Built-in Agent Settings",
+          { branch: "label" },
+        ),
         workflowSettingsNumberInvalid: localize(
           "workflow-settings-number-invalid",
           "Please enter a valid number.",
@@ -606,6 +615,7 @@ export async function openWorkflowSettingsWebDialog(args: {
         requiresBackendProfile: descriptor.requiresBackendProfile,
         profileEditable: descriptor.profileEditable,
         profileMissing: descriptor.profileMissing,
+        piModelUnavailable: descriptor.piModelUnavailable,
         profiles: descriptor.profiles,
         selectedProfile,
         workflowSchemaEntries: descriptor.workflowSchemaEntries,
@@ -660,6 +670,7 @@ export async function openWorkflowSettingsWebDialog(args: {
     let nextDescriptor: typeof descriptor;
     try {
       nextDescriptor = await buildWorkflowSettingsUiDescriptor({
+        forSubmission: true,
         workflow: args.workflow,
         draft: sourceDraft,
         candidateBackends,
@@ -783,6 +794,21 @@ export async function openWorkflowSettingsWebDialog(args: {
     }
   };
 
+  const refreshPiSettings = async () => {
+    if (descriptor.providerId !== BUILTIN_PI_BACKEND_TYPE || !frameWindow)
+      return;
+    try {
+      if (!(await refreshDescriptor())) return;
+      providerValidationError = "";
+    } catch {
+      providerValidationError = localize(
+        "workflow-settings-pi-invalid",
+        "Check the model settings.",
+      );
+    }
+    pushSnapshot("workflow-settings-dialog:snapshot");
+  };
+
   const handleAction = async (
     envelope: WorkflowSettingsDialogActionEnvelope,
   ) => {
@@ -794,6 +820,23 @@ export async function openWorkflowSettingsWebDialog(args: {
       const payload = isObject(envelope.payload) ? envelope.payload : {};
       if (action === "ready") {
         pushSnapshot("workflow-settings-dialog:init");
+        return;
+      }
+      if (
+        action === "open-zotero-agent-settings" &&
+        descriptor.piModelUnavailable
+      ) {
+        try {
+          const { openZoteroAgentSettings } =
+            await import("./zoteroAgentSettings");
+          await openZoteroAgentSettings({ window: dialog?.window });
+        } catch {
+          providerValidationError = localize(
+            "task-dashboard-pi-ops-error",
+            "Operation failed. Refresh and try again.",
+          );
+          pushSnapshot("workflow-settings-dialog:snapshot");
+        }
         return;
       }
       if (action === "update-draft") {
@@ -997,18 +1040,23 @@ export async function openWorkflowSettingsWebDialog(args: {
           if (!backend && descriptor.requiresBackendProfile)
             throw new Error("Selected backend is unavailable.");
           if (backend)
-            finalExecutionOptions = resolveWorkflowSettingsSubmission({
-              workflow: args.workflow,
-              backend,
-              settings: finalExecutionOptions,
-            }).settings;
+            finalExecutionOptions = (
+              await resolveWorkflowExecutionSubmission({
+                workflow: args.workflow,
+                backend,
+                settings: finalExecutionOptions,
+              })
+            ).settings;
           providerValidationError = "";
         } catch (error) {
           providerValidationError =
             error instanceof Error ? error.message : String(error);
+          if (backend?.type === BUILTIN_PI_BACKEND_TYPE)
+            await refreshDescriptor();
           pushSnapshot("workflow-settings-dialog:snapshot");
           return;
         }
+        if (!frameWindow || dialog?.window?.closed) return;
         result = {
           status: "confirmed",
           executionOptions: finalExecutionOptions,
@@ -1072,7 +1120,15 @@ export async function openWorkflowSettingsWebDialog(args: {
           void handleAction(data as WorkflowSettingsDialogActionEnvelope);
         };
         dialogWindow.addEventListener("message", onMessage);
+        dialogWindow.addEventListener("focus", refreshPiSettings);
+        const observer = Zotero.Prefs.registerObserver?.(
+          `${config.prefsPrefix}.piProviderConfigurationJson`,
+          refreshPiSettings,
+          true,
+        );
         removeMessageListener = () => {
+          if (observer !== undefined) Zotero.Prefs.unregisterObserver(observer);
+          dialogWindow.removeEventListener("focus", refreshPiSettings);
           dialogWindow.removeEventListener("message", onMessage);
         };
         pushSnapshot("workflow-settings-dialog:snapshot");

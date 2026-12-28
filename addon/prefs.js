@@ -1,5 +1,10 @@
 pref("skillRunnerEndpoint", "http://127.0.0.1:8030");
 pref("backendsConfigJson", "");
+pref("piProviderConfigurationJson", "");
+pref("piCredentialEncryptedJson", "");
+pref("piMcpSourceRegistryJson", "");
+pref("piWebSourcesJson", "");
+pref("piFakeIpCompatibility", false);
 pref("workflowSettingsJson", "");
 pref("skillRunnerModelCacheJson", "");
 pref("skillRunnerDeferredTasksJson", "");
@@ -19,6 +24,7 @@ pref("skillRunnerLocalRuntimeStateJson", "");
 pref("tagVocabularyStagedJson", "");
 pref("literatureMigrationOnboardingMarkerJson", "");
 pref("seenReleaseAnnouncementsJson", "[]");
+pref("firstAnnouncementVersion", "");
 pref("collectSkillRunFeedbackEnabled", false);
 pref("markdownReaderEnabled", true);
 pref("assistantStreamingRenderEnabled", true);

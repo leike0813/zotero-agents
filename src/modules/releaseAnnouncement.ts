@@ -1,19 +1,21 @@
 type DialogEvents = {
-  onShown(): void;
+  onShown(id: string): void;
+  onReadAll(): void;
   onClosed(): void;
   onMigration(): void;
 };
 
 type AnnouncementWindow = {
+  focus(): void;
   close(): void;
   showMigrationPreview(): void;
 };
 
 export function createReleaseAnnouncement(options: {
-  id: string;
+  ids: string[];
+  hasMigration: boolean;
   debug: boolean;
-  hasSeen(id: string): boolean;
-  markSeen(id: string): void;
+  markSeen(ids: string[]): void;
   openDialog(events: DialogEvents): AnnouncementWindow;
   openMigration(): void;
 }) {
@@ -37,14 +39,17 @@ export function createReleaseAnnouncement(options: {
     if (started) return;
     started = true;
     try {
-      if (!options.debug && options.hasSeen(options.id)) {
+      if (!options.ids.length) {
         onClosed();
         return;
       }
       dialog = options.openDialog({
-        onShown: () => {
+        onShown: (id) => {
           finishLoading(true);
-          if (!options.debug) options.markSeen(options.id);
+          if (!options.debug) options.markSeen([id]);
+        },
+        onReadAll: () => {
+          if (!options.debug) options.markSeen(options.ids);
         },
         onClosed,
         onMigration: () => {
@@ -63,12 +68,21 @@ export function createReleaseAnnouncement(options: {
   }
 
   async function offerMigration(choose: (choice: "open" | "later") => void) {
-    if (!(await loaded) || !dialog) return false;
+    if (!options.hasMigration || !(await loaded) || !dialog) return false;
     dialog.showMigrationPreview();
     chooseMigration = choose;
     await closed;
     return true;
   }
 
-  return { start, closed, offerMigration, close: () => dialog?.close() };
+  return {
+    start,
+    closed,
+    offerMigration,
+    close: () => dialog?.close(),
+    focus: () => {
+      dialog?.focus();
+      return !!dialog;
+    },
+  };
 }

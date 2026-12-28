@@ -208,6 +208,9 @@ function bindPrefEvents() {
   const backendManageButton = doc.querySelector(
     `#zotero-prefpane-${config.addonRef}-backend-manage`,
   ) as XUL.Button | null;
+  const zoteroAgentSettingsButton = doc.querySelector(
+    `#zotero-prefpane-${config.addonRef}-zotero-agent-settings`,
+  ) as XUL.Button | null;
   const webDavSyncEnabledCheckbox = doc.querySelector(
     `#zotero-prefpane-${config.addonRef}-webdav-sync-enabled`,
   ) as HTMLInputElement | null;
@@ -2256,6 +2259,14 @@ function bindPrefEvents() {
     });
   }
 
+  if (zoteroAgentSettingsButton) {
+    zoteroAgentSettingsButton.addEventListener("command", () => {
+      void addon.hooks.onPrefsEvent("openZoteroAgentSettings", {
+        window: addon.data.prefs?.window,
+      });
+    });
+  }
+
   bindXulButtonActivation(openHelpButton, () => {
     void addon.hooks.onPrefsEvent("openHelpCenter", {
       window: addon.data.prefs?.window,
@@ -2717,15 +2728,50 @@ function bindPrefEvents() {
   }
 
   if (runtimeDataCopyRootButton) {
+    let runtimeDataCopyTimer: ReturnType<typeof setTimeout> | null = null;
+    const originalLabel =
+      runtimeDataCopyRootButton.getAttribute("label") ||
+      runtimeDataCopyRootButton.label ||
+      "";
+    const setCopyButtonFeedback = (state: "idle" | "copied" | "failed") => {
+      if (runtimeDataCopyTimer !== null) {
+        clearTimeout(runtimeDataCopyTimer);
+        runtimeDataCopyTimer = null;
+      }
+      const nextLabel =
+        state === "copied"
+          ? getStringOrFallback("assistant-panel-transcript-copied", "Copied")
+          : state === "failed"
+            ? getStringOrFallback(
+                "assistant-panel-transcript-copy-failed",
+                "Copy failed",
+              )
+            : originalLabel ||
+              getStringOrFallback("pref-runtime-data-copy-root", "Copy Path");
+      if (nextLabel) {
+        runtimeDataCopyRootButton.setAttribute("label", nextLabel);
+      }
+      if (state !== "idle") {
+        runtimeDataCopyTimer = setTimeout(() => {
+          runtimeDataCopyTimer = null;
+          setCopyButtonFeedback("idle");
+        }, 1400);
+      }
+    };
     runtimeDataCopyRootButton.addEventListener("command", () => {
       const text = lastRuntimeDataRoot;
       const nav = (addon.data.prefs?.window.navigator ||
         globalThis.navigator) as
         | { clipboard?: { writeText?: (text: string) => Promise<void> } }
         | undefined;
-      if (text && typeof nav?.clipboard?.writeText === "function") {
-        void nav.clipboard.writeText(text);
+      if (!text || typeof nav?.clipboard?.writeText !== "function") {
+        setCopyButtonFeedback("failed");
+        return;
       }
+      void nav.clipboard
+        .writeText(text)
+        .then(() => setCopyButtonFeedback("copied"))
+        .catch(() => setCopyButtonFeedback("failed"));
     });
   }
 

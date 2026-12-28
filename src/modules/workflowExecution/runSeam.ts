@@ -11,6 +11,7 @@ import { executeWithProvider } from "../../providers/registry";
 import {
   ACP_SKILL_RUN_REQUEST_KIND,
   ACP_BACKEND_TYPE,
+  BUILTIN_PI_BACKEND_TYPE,
   DEFAULT_BACKEND_TYPE,
   SKILLRUNNER_SEQUENCE_REQUEST_KIND,
 } from "../../config/defaults";
@@ -41,6 +42,7 @@ import type { LoadedWorkflow } from "../../workflows/types";
 import { getLoadedWorkflowEntries } from "../workflow/catalog/workflowRuntime";
 import { executeSequenceStepApply } from "./sequenceStepApply";
 import { acpSequenceStepLifecycle } from "./acpSequenceStepLifecycle";
+import { piSequenceStepLifecycle } from "./piSequenceStepLifecycle";
 import { resolveSkillRunnerExecutionModeFromRequest } from "../skillRunner/run/skillRunnerExecutionMode";
 import {
   mapSkillRunnerProgressLifecycle,
@@ -74,6 +76,7 @@ import {
 import { selectAcpSkillRun } from "../acp/skillRun/acpSkillRunWorkspaceSelection";
 
 export type RunSeamDeps = {
+  getPiSkillRunCoordinator?: typeof import("../piSkillRun").getPiSkillRunCoordinator;
   createQueue: (
     config: ConstructorParameters<typeof JobQueueManager>[0],
   ) => JobQueueManager;
@@ -113,6 +116,56 @@ function findWorkflowById(workflows: LoadedWorkflow[], workflowId: string) {
     return null;
   }
   return workflows.find((entry) => entry.manifest.id === normalized) || null;
+}
+
+export function createSequenceStepApply(
+  backend: BuiltPreparedWorkflowUnit["executionContext"]["backend"],
+  runId: string,
+  runtime?: BuiltPreparedWorkflowUnit["runtime"],
+  resolved: Pick<
+    RunSeamDeps,
+    "getLoadedWorkflowEntries" | "executeSequenceStepApply"
+  > = defaultRunSeamDeps,
+): ApplySequenceStepResult {
+  return async (stepApply) => {
+    const applyWorkflow = findWorkflowById(
+      resolved.getLoadedWorkflowEntries(),
+      stepApply.applyWorkflowId,
+    );
+    if (!applyWorkflow) {
+      throw new Error(
+        `sequence step apply workflow not found: ${stepApply.applyWorkflowId}`,
+      );
+    }
+    const parent =
+      resolveTargetParentRefFromRequest(stepApply.sequenceRequest) || null;
+    return resolved.executeSequenceStepApply({
+      workflow: applyWorkflow,
+      parent,
+      request: stepApply.stepRequest,
+      runResult: {
+        ...stepApply.stepResult,
+        resultJson: stepApply.output,
+        backendId: String(backend.id || "").trim() || undefined,
+        backendType: String(backend.type || "").trim() || undefined,
+        runId,
+        sequence: {
+          workflow_run_id: stepApply.workflowRunId,
+          final_step_id: stepApply.sequenceRequest.final_step_id,
+          steps: stepApply.sequenceSteps,
+        },
+      },
+      sequenceStep: {
+        id: stepApply.step.id,
+        index: stepApply.stepIndex,
+        workflowId: stepApply.applyWorkflowId,
+        skillId: stepApply.step.skill_id,
+        finalStep: stepApply.finalStep,
+        phase: "sequence-step",
+      },
+      runtime: runtime,
+    });
+  };
 }
 
 function normalizeText(value: unknown) {
@@ -191,13 +244,16 @@ function observeWorkflowRunTerminal(args: {
       return;
     }
     let settled = false;
+    let dispatchSettled = false;
     let removeSkillRunnerSubscription: () => void = () => {};
     let removeAcpSubscription: () => void = () => {};
     let removeSequenceSubscription: () => void = () => {};
+    let removeBuiltinPiSubscription: () => void = () => {};
     const cleanup = () => {
       removeSkillRunnerSubscription();
       removeAcpSubscription();
       removeSequenceSubscription();
+      removeBuiltinPiSubscription();
     };
     const settle = () => {
       if (settled) {
@@ -236,7 +292,11 @@ function observeWorkflowRunTerminal(args: {
       }
       if (
         !settled &&
-        observations.every((observation) => observation.kind !== "pending")
+        observations.every(
+          (observation) =>
+            observation.kind !== "pending" &&
+            (dispatchSettled || observation.kind !== "local-ready"),
+        )
       ) {
         settle();
       }
@@ -255,7 +315,35 @@ function observeWorkflowRunTerminal(args: {
         }
       },
     );
-    void args.idlePromise.then(check, check);
+    // Built-in Pi Skill Runs seal in the owner; the Workflow owns apply, so a
+    // seal must re-drive terminal resolution instead of orphaning the run.
+    if (
+      typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+      __PI_RUNTIME_ENABLED__
+    ) {
+      void import("../../modules/piSkillRun")
+        .then((module) => {
+          if (settled) {
+            return;
+          }
+          const subscribe = (
+            module as {
+              subscribePiSkillRunChanges?: (
+                listener: (change: unknown) => void,
+              ) => () => void;
+            }
+          ).subscribePiSkillRunChanges;
+          if (typeof subscribe === "function") {
+            removeBuiltinPiSubscription = subscribe(() => check());
+          }
+        })
+        .catch(() => undefined);
+    }
+    const dispatched = () => {
+      dispatchSettled = true;
+      check();
+    };
+    void args.idlePromise.then(dispatched, dispatched);
     check();
   });
 }
@@ -327,6 +415,18 @@ export function runWorkflowExecutionSeam(
   const dispatchWithAcquisition: typeof executeWithProvider = async (
     dispatch,
   ) => {
+    const declaration =
+      args.prepared.workflow.manifest.execution?.zoteroHostAccess;
+    if (
+      dispatch.backend.type === "builtin-pi" &&
+      declaration?.acquisition &&
+      declaration.required !== false
+    ) {
+      return resolved.executeWithProvider({
+        ...dispatch,
+        workflowAcquisition: true,
+      });
+    }
     if (
       dispatch.backend.type !== "skillrunner" ||
       args.prepared.workflow.manifest.execution?.zoteroHostAccess
@@ -389,56 +489,12 @@ export function runWorkflowExecutionSeam(
         const backendType = normalizeText(
           args.prepared.executionContext.backend.type,
         );
-        const applySequenceStepResult: ApplySequenceStepResult | undefined =
-          backendType === "acp" || backendType === DEFAULT_BACKEND_TYPE
-            ? async (stepApply) => {
-                const applyWorkflow = findWorkflowById(
-                  resolved.getLoadedWorkflowEntries(),
-                  stepApply.applyWorkflowId,
-                );
-                if (!applyWorkflow) {
-                  throw new Error(
-                    `sequence step apply workflow not found: ${stepApply.applyWorkflowId}`,
-                  );
-                }
-                const parent =
-                  resolveTargetParentRefFromRequest(
-                    stepApply.sequenceRequest,
-                  ) || null;
-                return resolved.executeSequenceStepApply({
-                  workflow: applyWorkflow,
-                  parent,
-                  request: stepApply.stepRequest,
-                  runResult: {
-                    ...stepApply.stepResult,
-                    resultJson: stepApply.output,
-                    backendId:
-                      String(
-                        args.prepared.executionContext.backend.id || "",
-                      ).trim() || undefined,
-                    backendType:
-                      String(
-                        args.prepared.executionContext.backend.type || "",
-                      ).trim() || undefined,
-                    runId,
-                    sequence: {
-                      workflow_run_id: stepApply.workflowRunId,
-                      final_step_id: stepApply.sequenceRequest.final_step_id,
-                      steps: stepApply.sequenceSteps,
-                    },
-                  },
-                  sequenceStep: {
-                    id: stepApply.step.id,
-                    index: stepApply.stepIndex,
-                    workflowId: stepApply.applyWorkflowId,
-                    skillId: stepApply.step.skill_id,
-                    finalStep: stepApply.finalStep,
-                    phase: "sequence-step",
-                  },
-                  runtime: args.prepared.runtime,
-                });
-              }
-            : undefined;
+        const applySequenceStepResult = createSequenceStepApply(
+          args.prepared.executionContext.backend,
+          runId,
+          args.prepared.runtime,
+          resolved,
+        );
         const sequenceTraceContext: Pick<
           ProviderOrchestrationContext,
           "parentWorkflowRunId" | "semanticTraceContext"
@@ -453,6 +509,15 @@ export function runWorkflowExecutionSeam(
           sequenceTraceContext.parentWorkflowRunId = runId;
           sequenceTraceContext.semanticTraceContext = traceContext;
         }
+        const pi =
+          backendType === BUILTIN_PI_BACKEND_TYPE &&
+          (typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+            __PI_RUNTIME_ENABLED__)
+            ? (
+                resolved.getPiSkillRunCoordinator ??
+                (await import("../piSkillRun")).getPiSkillRunCoordinator
+              )()
+            : undefined;
         return executeSkillRunnerSequence({
           request: job.request as SkillRunnerSequenceRequestV1,
           backend: args.prepared.executionContext.backend,
@@ -464,11 +529,31 @@ export function runWorkflowExecutionSeam(
           jobId: job.id,
           submissionId: args.submissionLineage?.submissionId,
           submissionUnitId: args.submissionLineage?.submissionUnitId,
-          executeWithProvider: dispatchWithAcquisition,
+          executeWithProvider: pi
+            ? (dispatch) =>
+                dispatchWithAcquisition({
+                  ...dispatch,
+                  providerOptions: {
+                    ...dispatch.providerOptions,
+                    originWindow: args.prepared.executionContext.sourceWindow,
+                  },
+                  orchestrationContext: {
+                    ...dispatch.orchestrationContext,
+                    executionBudgetMs:
+                      args.prepared.workflow.manifest.execution?.timeout_ms,
+                  },
+                })
+            : dispatchWithAcquisition,
           applySequenceStepResult,
           appendRuntimeLog: resolved.appendRuntimeLog,
-          lifecycle:
-            backendType === ACP_BACKEND_TYPE
+          lifecycle: pi
+            ? piSequenceStepLifecycle(
+                pi,
+                args.submissionLineage
+                  ? () => args.submissionLineage!.slot.ensureSlot("host-apply")
+                  : undefined,
+              )
+            : backendType === ACP_BACKEND_TYPE
               ? acpSequenceStepLifecycle
               : undefined,
           ...sequenceTraceContext,
@@ -499,8 +584,23 @@ export function runWorkflowExecutionSeam(
         requestKind: args.prepared.executionContext.requestKind,
         request: job.request,
         backend: args.prepared.executionContext.backend,
-        providerOptions: args.prepared.executionContext.providerOptions,
-        orchestrationContext,
+        providerOptions: {
+          ...(args.prepared.executionContext.providerOptions || {}),
+          ...(args.prepared.executionContext.sourceWindow &&
+          args.prepared.executionContext.backend.type === "builtin-pi"
+            ? { originWindow: args.prepared.executionContext.sourceWindow }
+            : {}),
+        },
+        orchestrationContext: {
+          ...orchestrationContext,
+          ...(args.prepared.workflow.manifest.execution?.timeout_ms ===
+          undefined
+            ? {}
+            : {
+                executionBudgetMs:
+                  args.prepared.workflow.manifest.execution.timeout_ms,
+              }),
+        },
         onProgress: (event) => {
           runtime.reportProgress(event);
         },

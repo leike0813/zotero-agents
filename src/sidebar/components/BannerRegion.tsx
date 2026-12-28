@@ -3,6 +3,8 @@
 import { memo } from "preact/compat";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import { ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS } from "../../shared/assistantWireContract";
+
 import { resolveAcpHarnessIcon } from "../../shared/acpHarnessIcons";
 import {
   equalBySignature,
@@ -535,6 +537,7 @@ function BannerActionButton(props: {
         (variantClass ? ` ${variantClass}` : "")
       }
       disabled={disabled}
+      aria-haspopup={action.opensMenu === true ? "menu" : undefined}
       aria-busy={busy ? "true" : undefined}
       aria-label={label}
       title={label}
@@ -609,20 +612,34 @@ export const BannerRegion = memo(
       ? (context.actions as PanelActionRecord[])
       : [];
 
+    const newConversationAction =
+      actions.find((a) => safeText(a.action) === "new-conversation") || null;
+    const newConversationOpensMenu = newConversationAction?.opensMenu === true;
+
+    // Actions that open the shell conversation menu must emit an unowned
+    // open-conversation-menu control envelope; direct creation actions flow
+    // straight through with their canonical payload.
+    const onAction: PanelActionHandler = (name, payload) =>
+      props.onAction(
+        name === "new-conversation" && newConversationOpensMenu
+          ? ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS.OPEN_CONVERSATION_MENU
+          : name,
+        name === "new-conversation" && newConversationOpensMenu ? {} : payload,
+      );
+
     const backendSelector =
       selectors.find((s) => safeText(s.id) === "backend") || null;
     const ownerSelector =
       selectors.find((s) => safeText(s.id) === "owner") || null;
-    const isDualChat = Boolean(backendSelector && ownerSelector);
-    const otherSelectors = isDualChat
+    const hasSessionPicker = Boolean(ownerSelector);
+    const hasBackendPicker = Boolean(backendSelector && ownerSelector);
+    const otherSelectors = hasSessionPicker
       ? selectors.filter((s) => {
           const id = safeText(s.id);
           return id !== "backend" && id !== "owner";
         })
       : selectors;
 
-    const newConversationAction =
-      actions.find((a) => safeText(a.action) === "new-conversation") || null;
     const connectAction =
       actions.find((a) => {
         const name = safeText(a.action);
@@ -691,7 +708,7 @@ export const BannerRegion = memo(
 
     // In ACP Chat, the main status badge already represents connection state,
     // so omit the redundant acp-connection indicator from expanded Row 3.
-    const expandedIndicators = isDualChat
+    const expandedIndicators = hasBackendPicker
       ? indicators.filter((entry) => safeText(entry.id) !== "acp-connection")
       : indicators;
     const hasStatusRow = Boolean(status) || expandedIndicators.length > 0;
@@ -717,20 +734,22 @@ export const BannerRegion = memo(
           class="assistant-banner-collapsed-view"
           data-banner-view="collapsed"
         >
-          {isDualChat ? (
+          {hasSessionPicker ? (
             <>
-              <BannerBackendPicker
-                selector={backendSelector!}
-                compact={true}
-                ownerKey={ownerKey}
-                onAction={props.onAction}
-              />
+              {hasBackendPicker ? (
+                <BannerBackendPicker
+                  selector={backendSelector!}
+                  compact={true}
+                  ownerKey={ownerKey}
+                  onAction={onAction}
+                />
+              ) : null}
               <BannerSessionPicker
                 selector={ownerSelector!}
                 compact={true}
                 ownerKey={ownerKey}
                 fallbackTitle={subtitle || title}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             </>
           ) : (
@@ -778,7 +797,7 @@ export const BannerRegion = memo(
                 action={newConversationAction}
                 iconClass="zs-icon-add"
                 compact={true}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             ) : null}
             {connectionAction ? (
@@ -788,7 +807,7 @@ export const BannerRegion = memo(
                 variantClass={useDisconnect ? "is-disconnect" : "is-connect"}
                 compact={true}
                 busy={connectionBusy}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             ) : null}
             {authenticateAction ? (
@@ -797,7 +816,7 @@ export const BannerRegion = memo(
                 iconClass="zs-icon-key"
                 variantClass="is-auth-needed"
                 compact={true}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             ) : null}
             {cancelRunAction ? (
@@ -806,21 +825,21 @@ export const BannerRegion = memo(
                 iconClass="zs-icon-cancel"
                 variantClass="is-danger"
                 compact={true}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             ) : null}
             {otherActions.map((action, index) => (
               <PanelAction
                 key={safeText(action.action) || index}
                 action={action}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             ))}
             {switchAction ? (
               <BannerAutoApproveSwitch
                 action={switchAction}
                 compact={true}
-                onAction={props.onAction}
+                onAction={onAction}
               />
             ) : null}
           </div>
@@ -832,23 +851,30 @@ export const BannerRegion = memo(
           <div
             class={
               "assistant-banner-expanded-context" +
-              (isDualChat ? " is-chat" : "")
+              (hasSessionPicker ? " is-chat" : "")
             }
           >
-            {isDualChat ? (
-              <div class="assistant-banner-expanded-selectors">
-                <BannerBackendPicker
-                  selector={backendSelector!}
-                  compact={false}
-                  ownerKey={ownerKey}
-                  onAction={props.onAction}
-                />
+            {hasSessionPicker ? (
+              <div
+                class={
+                  "assistant-banner-expanded-selectors" +
+                  (hasBackendPicker ? "" : " is-single")
+                }
+              >
+                {hasBackendPicker ? (
+                  <BannerBackendPicker
+                    selector={backendSelector!}
+                    compact={false}
+                    ownerKey={ownerKey}
+                    onAction={onAction}
+                  />
+                ) : null}
                 <BannerSessionPicker
                   selector={ownerSelector!}
                   compact={false}
                   ownerKey={ownerKey}
                   fallbackTitle={subtitle || title}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               </div>
             ) : (
@@ -889,7 +915,7 @@ export const BannerRegion = memo(
                     {otherSelectors.map((selector, index) => (
                       <SelectControl
                         selector={selector}
-                        onAction={props.onAction}
+                        onAction={onAction}
                         ownerKey={ownerKey}
                         key={safeText(selector.id) || index}
                       />
@@ -909,7 +935,7 @@ export const BannerRegion = memo(
                   iconClass="zs-icon-add"
                   variantClass="is-primary"
                   compact={false}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               ) : null}
               {connectionAction ? (
@@ -921,7 +947,7 @@ export const BannerRegion = memo(
                   variantClass={useDisconnect ? "is-disconnect" : "is-connect"}
                   compact={false}
                   busy={connectionBusy}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               ) : null}
               {authenticateAction ? (
@@ -930,7 +956,7 @@ export const BannerRegion = memo(
                   iconClass="zs-icon-key"
                   variantClass="is-warning"
                   compact={false}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               ) : null}
               {cancelRunAction ? (
@@ -939,21 +965,21 @@ export const BannerRegion = memo(
                   iconClass="zs-icon-cancel"
                   variantClass="is-danger"
                   compact={false}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               ) : null}
               {otherActions.map((action, index) => (
                 <PanelAction
                   key={safeText(action.action) || index}
                   action={action}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               ))}
               {switchAction ? (
                 <BannerAutoApproveSwitch
                   action={switchAction}
                   compact={false}
-                  onAction={props.onAction}
+                  onAction={onAction}
                 />
               ) : null}
             </div>

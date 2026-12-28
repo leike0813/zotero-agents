@@ -1678,6 +1678,15 @@ describe("Synthesis native client composition", function () {
       ROOT,
       fixture,
     );
+    for (const kind of ["unstable absolute path", "unstable timestamp"]) {
+      assert.isTrue(
+        errors.some(
+          (error) =>
+            error.startsWith(`${kind}:`) && error.includes("dtoSemantics"),
+        ),
+        kind,
+      );
+    }
     assert.isTrue(
       errors.some((error) =>
         error.startsWith(

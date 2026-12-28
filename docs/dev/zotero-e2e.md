@@ -49,9 +49,12 @@ R9 / Stage 1 候选验收的 XPI、sidecar 安装身份与六个阻塞 cell 的�
 `npm run test:zotero:compatibility:prepare -- --gate=acceptance --install-candidate-xpi`
 校验已经构建的 XPI，再用相同 `--gate=acceptance --install-candidate-xpi`
 运行各个 `--mode=behavior --suite=full --domain=e2e` cell。worker 在 catalog
-之前通过 Zotero AddonManager 安装 XPI，验收 lane 仅投影 Phase 1 的
-`300`–`302` 测试文件；Windows 默认使用短的隔离根，避免 sidecar session
-配置路径超过系统限制。`release` lane 仍只接收 tag 候选。
+之前通过 Zotero AddonManager 安装 XPI。验收 lane 复用同一个 `tests/zotero/e2e/full`
+runner（不再复制 `300`–`302` 到平行目录），family 集合由 catalog 选中，PI family 用
+`ZOTERO_SYSTEM_E2E_FAMILIES=PI` 定向运行；Windows 默认使用短的隔离根，避免 sidecar
+session 配置路径超过系统限制。XPI 升级路径用
+`--mode=xpi-smoke --previous-xpi <baseline>.xpi`（先装旧版、再由 suite 安装候选），与
+`--install-candidate-xpi` 的 e2e 路径互不影响。`release` lane 仍只接收 tag 候选。
 固定 Linux XPI 的 Zotero 7/9/10 Phase 1 cell 均已通过；三个 Windows cell
 已有全通过的 dirty-source 诊断结果，但仍需 clean、same-source receipt，
 六 cell 验收决策保持 `pending`。
@@ -85,6 +88,12 @@ outer runner 在 `artifacts/test-diagnostics/system-e2e/<runId>/run-manifest.jso
 | `PM`  | `PM-01`–`PM-04` | public maintenance submit/get/continue/retry/cancel 与 durable receipt             |
 | `CG`  | `CG-01`         | public Citation Graph view/rebuild 与 typed `basis_mismatch`                       |
 | `HB`  | `HB-01`–`HB-03` | Host Bridge CLI mutation、`mutation get-operation` 与 note projection              |
+
+HB-03 并发发起重启请求和 CLI 写入。runner 收到匹配的 admission 检查点并观察到宿主退出后才确认请求。若宿主未退出，测试恢复审批设置并清理本次检查点。无人值守 System E2E 遇到重复工作流输入时按拒绝处理，保留冲突复查和跳过记录。
+
+Windows 上 PI-05 的 PowerShell 测试命令会休眠 60 秒。终止宿主后，runner 等待该宿主的 PowerShell 子进程释放工作目录，最多等待 70 秒，再复制现场并恢复测试。
+
+PI-07 以独立的 `pi-acquisition-loop` 工作流运行交互式采集，避免与 PI-05-safe 的 Auto 恢复请求共用提交身份。PI-09 会在隔离测试配置中设置模型连接，仅在设置 `ZOTERO_PI_SYNTHESIS_TOOLS=1` 时注册。重启后由 runner 按已完成的用例 ID 裁剪，尚未执行的用例继续运行。
 
 sidecar 提供 `reference-after-first-page` 和 `maintenance-after-admission` 两个 test-private checkpoint。`HB-03` 另在 canonical mutation durable admission 后使用一次性、operation-scoped hold；outer runner 命中 hold 后终止准确的 Zotero PID，复制当前 scaffold profile/data，并在同一 invocation 内重启该 case。所有 checkpoint 默认不 armed、等待有界并在使用后清理，不属于 capability、DTO、CLI 或 MCP surface。checkpoint marker 和内部调用顺序不作为通过证据；恢复后只断言 public canonical mutation evidence、note projection、cleanup 与 Suite Health Gate。
 
@@ -154,6 +163,8 @@ MinerU token。必需单元不会自动重试，Manifest 未 complete、失败�
 ## Phase 2 ACP 与 SkillRunner catalog
 
 ### Production Workflow happy-path capture
+
+WF-01 离线整例限时 90 分钟。每次执行前，选库与选条目共用 60 秒时限，等待时 `current.json` 标记 `phase: "selection"`。私有 live 取证保留人工等待时间。
 
 `308-builtin-workflow-happy-path.zotero.test.ts` 中的 `WF-01` 验证全部 20 种
 非 debug workflow 的业务正确性。默认使用合成文献、MinerU HTTP peer 和

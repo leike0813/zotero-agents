@@ -15,6 +15,42 @@ The stable layering is:
 
 The architecture has one fact source and deliberately separate public surfaces. Adding a broker member does not implicitly expose it to workflows, Host Bridge, or MCP.
 
+Pi's `zoteroNativeToolCatalog.ts` is another explicit local projection. With
+trusted mutation identity and evidence callbacks it exposes sixteen reads and
+twenty-three business writes; with a trusted navigation target it adds seven
+foreground-only navigation tools. The sixteenth read is bounded lexical item
+search, returning the canonical search result envelope with opaque paging and no
+source path. When an optional lazy Synthesis client resolver is supplied the
+catalog also exposes Synthesis evidence search and Topic search reads, for
+eighteen reads. All three search tools reuse the canonical protocol schema
+localizer shared with MCP. The Saved Search read returns portable refs and
+display names with default 25 and maximum 100.
+Eleven default writes cover item creation,
+metadata, tags and relations; ordinary note creation/content; collection
+creation, metadata and membership; and attachment metadata. Twelve enhanced
+writes cover item type, attachment import/replacement/move, Trash/restore,
+custom/conversation notes and Digest/References/Citation Analysis/Score.
+Enhanced is an additional Gateway authorization key, using the same
+`zotero-mutation` effect and canonical execution owner.
+
+Each business schema removes caller operation identity and accepts `dryRun`.
+Dry runs prepare the real domain plan without writes; ordinary calls prepare
+before approval and revalidate before execution. Logical lists and expanded
+writes share a limit of 100. Nested artifact payloads keep their own canonical
+bounds. Ordinary note content excludes embedded images. Stored-file inputs
+use regular owner Workspace paths; managed authoring accepts semantic fields
+without storage schema or computed basis wrappers. Custom/conversation note
+targets explicitly select parent creation or existing-note replacement.
+
+The Gateway settles every call's domain preflight before batch effects. A
+prepared call supplies bounded public admission facts and a domain digest,
+plus private execute/dispose closures. Waiting releases staged resources;
+continuation prepares again, and changed facts require a replacement approval
+with the original source turn and call. Operation identity, generated reference
+IDs and complete domain receipts are durable canonical transcript facts.
+Gateway evidence references the domain receipt; model results contain bounded
+semantic outcomes and recovery facts. Unknown effects stop automatic replay.
+
 `src/workflows/workflowHostContract.ts` owns the Workflow Host Contract
 Identity: the current version, declared top-level capability identities,
 diagnostic availability probes, version resolution, and contract-variant
@@ -36,8 +72,9 @@ Canonical mutations cover item metadata/type/tag/related changes, collections an
 
 It projects bounded library reads, canonical mutations, notes, attachments,
 status tags, and the other members declared by the single runtime manifest.
-Broker navigation members remain private to Host Bridge and MCP unless a future
-Workflow Host contract explicitly names them.
+Broker navigation members are exposed through the Host Bridge/MCP projections
+and through the Pi native tool catalog's foreground-only navigation tools; the
+`WorkflowHostApi` contract still does not name them.
 
 The main read, navigation and mutation entry points are:
 
@@ -196,6 +233,14 @@ Identity lookup compiles the existing native Search conditions and UNIONs their 
 
 Every write has effect-free preparation with private revision/state and file evidence. Public preview exposes safe plan facts and `domainPlanDigest`. Approval wait triggers preparation again; changed digests require renewed approval. Execute revalidates inside the admitted native slice before effects, without silently refreshing a stale plan.
 
+Prepared mutation identity is one domain plan digest over caller scope, operationId, normalized semantic digest, observation digest, plan digest and, for file operations, the immutable staged-file fingerprint. The private prepared token and its TTL are deliberately excluded, so a continuation of the same domain re-prepares the same digest. A `stored_file` request declares its content manifest, and preparation verifies that declaration against the staged snapshot (relative path, byte size and SHA-256) before admission, so a changed declaration fails without reserving or performing a write.
+
+`piTrustedNativeExecution.ts` owns the C08 trusted native owner-file capability that produces that declared manifest. `prepareStoredAttachment(path, signal)` accepts only regular public Workspace paths through the shared lexical/resolved verifier and rejects managed snapshot aliases, private owner paths, external paths, links and missing files. It copies through the shared attachment stager into private owner staging and returns the immutable prepared reference, the private prepared-files capability that resolves and disposes staging, the safe snapshot facts (`identity`, `main`, `companions`, each file carrying relative path, byte size and bare SHA-256) and a cleanup callback. Source and staging paths never appear in that manifest; the catalog prefixes `sha256:` when it assembles the attachment-content wire shape.
+
+Per-file size is 256 MiB, and staging shares the 2 GiB owner quota with manifest-managed copies and agent-written Workspace bytes. Preparation reserves in-flight staging against that quota before copying, rebinds the reservation to the real staged size afterwards, and rechecks the quota, so concurrent preparations cannot each pass the same check and a source that grows during the copy is rejected rather than silently staged. Every exit path disposes private staging; a failed cleanup reports `pi_managed_cleanup_pending` and retains the reservation until cleanup is confirmed, so private residue keeps counting against the quota. Cancellation is observed at the copy boundaries, the reservation follows the prepared-files lifetime, and ownership transfer without removal does not release it.
+
+Semantic managed-artifact authoring goes through the trusted `normalizeManagedAuthoring` control rather than a storage operation. It reuses the canonical Source Reference, Citation and Score validators, returns the complete versioned artifact plus the Source Reference IDs the Broker generated once for entries that arrived without one, reuses supplied IDs for missing entries in order on approval continuations, accepts an explicit ID only when it already belongs to the parent's current References artifact, and fails closed on duplicate IDs, an unrelated retained ID or an ambiguous parent singleton. The public canonical mutations never expose the private expected binding or a parallel artifact writer.
+
 `zoteroHostMutationAuthority.ts` owns durable admission through pluginStateStore SQLite. Caller scope plus operationId binds operation kind and normalized semantic digest; only the insert winner executes. Replay checks stored identity before resource acquisition or preflight. Success is returned only after terminal evidence is durable. Interrupted started records and post-effect evidence failures become unknown. Known terminal evidence remains for 30 days; unknown/repair_required is retained. Expiry removes evidence but retains an identity tombstone permanently. Observation returns running, settled or unavailable and propagates storage failure.
 
 Bridge/MCP/CLI use the stable profile-local host-bridge caller namespace and `mutation.get_operation`; generic HTTP operation history remains separate. Workflow explicitly projects mutations.getOperation with its caller scope. Neither observation nor replay reconstructs a historical outcome from current item state.
@@ -210,9 +255,11 @@ UI/dialog/editor capabilities are host interactions, not agent defaults. They sh
 
 ## Navigation Boundary
 
-Navigation uses the request-admission window resolver, revalidated before UI effects. The seven interactive navigation capabilities require no per-call approval; automated and invalid scopes are rejected by the transport adapter. Results describe exact selection or native dispatch, never durable mutation completion or OS foreground placement. Cancellation after effects begin does not roll back UI state or convert a dispatched result to effect-free cancellation.
+Navigation uses the request-admission window resolver, revalidated before UI effects. The seven interactive navigation capabilities require no per-call approval; automated and invalid scopes are rejected by the transport adapter. Results describe exact selection or native dispatch, never durable mutation completion or OS foreground placement. Cancellation after effects begin does not roll back UI state or convert a dispatched result to effect-free cancellation. `ZoteroNavigationCallControl.onEffectStarted` is the trusted in-process notification issued synchronously after that final revalidation and immediately before the first UI effect, including a Reader tab reservation or loaded-Reader selection, so callers can separate a confirmed no-effect failure from an unknown one; it stays outside portable DTOs and durable evidence.
 
 Exact Reader locations reuse the captured window's built-in Reader tab or initialize a window-owned tab through the native existing-tab opening path. Private tab identity is checked across main windows before opening; native global reuse is disabled. Initialization and the normalized location command must complete before reporting dispatch. A focus change during native loading cannot authorize a replacement tab in another window. Precreating a tab is already a UI effect: subsequent failure can leave that tab present, does not establish location dispatch, and does not authorize automatic replay or UI rollback. This is an internal Zotero compatibility seam, verified against the pinned 7/9/10 hosts, not a public caller-supplied window or tab identifier.
+
+`revealItems` waits for the native item tree to finish loading before selecting items, including after a fallback Library or Trash row change. Collection-tree selection alone does not prove that the item tree is ready.
 
 ## Library Page Query Boundary
 

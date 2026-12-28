@@ -41,7 +41,7 @@ const VIRTUAL_RENDER_WINDOW_LIMIT = 120;
 const VIRTUAL_RENDER_BUFFER = 20;
 const VIRTUAL_ESTIMATED_ROW_HEIGHT = 88;
 const VIRTUAL_PAGE_LOAD_THRESHOLD_PX = 320;
-const VIRTUAL_ROW_HEIGHT_CHANGE_THRESHOLD = 1;
+const VIRTUAL_ROW_HEIGHT_CHANGE_THRESHOLD = 0.01;
 const virtualTranscriptStates = new WeakMap();
 const transcriptBottomStickStates = new WeakMap();
 
@@ -52,6 +52,10 @@ function finiteNumber(value, fallback) {
 
 function positiveInteger(value, fallback) {
   return Math.max(1, Math.floor(finiteNumber(value, fallback)));
+}
+
+function positiveHeight(value, fallback) {
+  return Math.max(1, finiteNumber(value, fallback));
 }
 
 function nonNegativeInteger(value, fallback) {
@@ -85,8 +89,7 @@ function getVirtualTranscriptState(container) {
       resizeRaf: null,
       resizeRafUsesTimeout: false,
       lastMeasuredWidth: 0,
-      anchorScrollActive: false,
-      anchorScrollTarget: null,
+      anchorScroll: null,
       latestOptions: null,
       lastVirtual: null,
       lastAnchor: null,
@@ -215,8 +218,7 @@ function resetVirtualTranscriptState(state, ownerKey) {
   state.loadingCursors = new Set();
   state.renderScheduled = false;
   state.renderToken += 1;
-  state.anchorScrollActive = false;
-  state.anchorScrollTarget = null;
+  state.anchorScroll = null;
   state.latestOptions = null;
   state.lastVirtual = null;
   state.lastAnchor = null;
@@ -578,28 +580,18 @@ function pruneVirtualTranscriptRowHeights(state) {
   });
 }
 
-function virtualTranscriptEstimatedText(item) {
-  const source = item || {};
-  return [
-    source.text,
-    source.summary,
-    source.resultSummary,
-    source.inputSummary,
-    source.title,
-    Array.isArray(source.items)
-      ? source.items
-          .map(function (entry) {
-            return virtualTranscriptEstimatedText(entry);
-          })
-          .join(" ")
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-function estimatedVirtualRowHeight(entry, estimatedHeight) {
-  const textLength = virtualTranscriptEstimatedText(entry && entry.item).length;
+function estimatedVirtualRowHeight(entry, estimatedHeight, options) {
+  const item = entry.item || {};
+  const kind = item.itemKind;
+  if (kind === "permission" || kind === "status")
+    return Math.min(estimatedHeight, 56);
+  if (
+    kind === "tool-call" ||
+    (kind === "thought" && !options.expandedIds?.has(thoughtToggleKey(item)))
+  ) {
+    return Math.min(estimatedHeight, 44);
+  }
+  const textLength = String(item.text || "").length;
   if (textLength <= 160) return estimatedHeight;
   const estimatedLines = Math.ceil(textLength / 80);
   return Math.max(estimatedHeight, Math.min(4096, 44 + estimatedLines * 22));
@@ -612,19 +604,20 @@ function measuredVirtualRowHeight(
   estimatedHeight,
   mode,
   isFoldedToolMember,
+  options,
 ) {
   const heights = virtualRowHeightsForMode(state, mode);
   if (heights && heights.has(key)) {
     const stored = Number(heights.get(key));
     if (Number.isFinite(stored) && stored === 0) return 0;
-    return positiveInteger(stored, estimatedHeight);
+    return positiveHeight(stored, estimatedHeight);
   }
   if (isFoldedToolMember) return 0;
-  return estimatedVirtualRowHeight(entry, estimatedHeight);
+  return estimatedVirtualRowHeight(entry, estimatedHeight, options);
 }
 
 function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
-  const estimatedHeight = positiveInteger(
+  const estimatedHeight = positiveHeight(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
@@ -648,6 +641,8 @@ function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
         previousEntry.item &&
         previousEntry.item.itemKind === "tool-call",
       );
+    const isZeroHeightMember =
+      isFoldedToolMember || isHiddenEmptyTranscriptItem(entry.item);
     const key = virtualTranscriptEntryKey(entry);
     const height = measuredVirtualRowHeight(
       state,
@@ -655,7 +650,8 @@ function buildVirtualTranscriptLayout(entries, state, options, totalRows) {
       key,
       estimatedHeight,
       mode,
-      isFoldedToolMember,
+      isZeroHeightMember,
+      options,
     );
     positions.push({
       entry,
@@ -711,10 +707,23 @@ function buildVirtualTranscriptLoadingGap(args) {
         finiteNumber(container.clientHeight, 0),
       ),
     );
-  const estimatedHeight = positiveInteger(
+  const estimatedHeight = positiveHeight(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
+  // A moving tail can leave a hole between two cached pages.
+  const positions = layout.positions;
+  if (positions.at(-1).index - positions[0].index + 1 > positions.length) {
+    for (let i = 1; i < positions.length; i++) {
+      const before = positions[i - 1];
+      const after = positions[i];
+      if (before.bottom >= viewportBottom) break;
+      if (after.index > before.index + 1 && after.top > viewportTop) {
+        requestVirtualTranscriptPage(state, options, before.index + 1);
+        break;
+      }
+    }
+  }
   const sentinelHeight = Math.min(estimatedHeight, 96);
   const topGapHeight = Math.max(0, finiteNumber(firstPosition.top, 0));
   if (
@@ -826,7 +835,7 @@ function isVirtualSpacerAnchor(anchor) {
 
 function setVirtualScrollTop(container, state, nextScrollTop) {
   if (!container) return;
-  const target = Math.max(0, Math.floor(finiteNumber(nextScrollTop, 0)));
+  const target = Math.max(0, finiteNumber(nextScrollTop, 0));
   const current = finiteNumber(container.scrollTop, 0);
   if (Math.abs(current - target) < 1) {
     container.setAttribute(
@@ -835,52 +844,39 @@ function setVirtualScrollTop(container, state, nextScrollTop) {
     );
     return;
   }
-  if (state) {
-    state.anchorScrollActive = true;
-    state.anchorScrollTarget = target;
-  }
-  container.setAttribute("data-assistant-transcript-anchor-scroll", "true");
   container.scrollTop = target;
+  const actual = finiteNumber(container.scrollTop, 0);
   container.setAttribute(
     "data-assistant-transcript-last-scroll-top",
-    String(finiteNumber(container.scrollTop, 0)),
+    String(actual),
   );
-  Promise.resolve().then(function () {
-    if (
-      state &&
-      state.anchorScrollActive &&
-      state.anchorScrollTarget === target
-    ) {
-      state.anchorScrollActive = false;
-      state.anchorScrollTarget = null;
+  if (!state) return;
+  const pending = { target: actual };
+  state.anchorScroll = pending;
+  container.setAttribute("data-assistant-transcript-anchor-scroll", "true");
+  transcriptAnimationFrame(function () {
+    if (state.anchorScroll === pending) {
+      transcriptAnimationFrame(() =>
+        clearAnchorScroll(container, state, pending),
+      );
     }
-    container.removeAttribute("data-assistant-transcript-anchor-scroll");
   });
 }
 
+function clearAnchorScroll(container, state, pending) {
+  if (state.anchorScroll !== pending) return;
+  state.anchorScroll = null;
+  container.removeAttribute("data-assistant-transcript-anchor-scroll");
+}
+
 function isProgrammaticAnchorScroll(container, state) {
-  if (!container) return false;
-  if (
-    container.getAttribute("data-assistant-transcript-anchor-scroll") !==
-      "true" &&
-    !(state && state.anchorScrollActive)
-  ) {
+  const pending = state && state.anchorScroll;
+  if (!pending) return false;
+  if (Math.abs(finiteNumber(container.scrollTop, 0) - pending.target) > 2) {
+    clearAnchorScroll(container, state, pending);
     return false;
   }
-  const current = finiteNumber(container.scrollTop, 0);
-  const target =
-    state && typeof state.anchorScrollTarget === "number"
-      ? state.anchorScrollTarget
-      : current;
-  if (Math.abs(current - target) <= 2) {
-    return true;
-  }
-  if (state) {
-    state.anchorScrollActive = false;
-    state.anchorScrollTarget = null;
-  }
-  container.removeAttribute("data-assistant-transcript-anchor-scroll");
-  return false;
+  return true;
 }
 
 function captureDomScrollAnchor(container, virtual) {
@@ -977,10 +973,15 @@ function restoreVirtualScrollAnchor(
         return entry.index === anchor.index;
       });
     if (!fallbackPosition) return false;
+    let paddingTop = 0;
+    if (typeof window !== "undefined" && window.getComputedStyle) {
+      paddingTop =
+        parseFloat(window.getComputedStyle(container).paddingTop) || 0;
+    }
     setVirtualScrollTop(
       container,
       state,
-      fallbackPosition.top - finiteNumber(anchor.viewportDelta, 0),
+      fallbackPosition.top + paddingTop - finiteNumber(anchor.viewportDelta, 0),
     );
     return true;
   }
@@ -1325,7 +1326,7 @@ function createVirtualTranscriptSpacer(key, kind) {
 }
 
 function updateVirtualTranscriptSpacer(spacer, height, kind) {
-  spacer.style.height = Math.max(0, Math.floor(Number(height) || 0)) + "px";
+  spacer.style.height = Math.max(0, Number(height) || 0) + "px";
   spacer.setAttribute("data-assistant-virtual-spacer-kind", kind);
 }
 
@@ -1341,8 +1342,7 @@ function updateVirtualTranscriptLoadingGap(loading, gap, options) {
     "loading",
     "Loading transcript...",
   );
-  loading.style.height =
-    Math.max(24, Math.floor(Number(gap && gap.height) || 0)) + "px";
+  loading.style.height = Math.max(24, Number(gap && gap.height) || 0) + "px";
   loading.setAttribute("role", "status");
   loading.setAttribute("aria-live", "polite");
   loading.setAttribute(
@@ -1484,6 +1484,8 @@ function reconcileVirtualTranscriptChildren(
   virtual,
   options,
 ) {
+  const first = container.firstElementChild;
+  if (first?.classList.contains("assistant-transcript-empty")) first.remove();
   const descriptors = buildVirtualTranscriptDomDescriptors(rows, virtual);
   const chrome = new Map();
   Array.from(container.children || []).forEach(function (child) {
@@ -1559,10 +1561,11 @@ function measuredElementHeight(node, fallback) {
 }
 
 function measureVirtualTranscriptRows(container, state, options, dirtyRowKeys) {
-  if (!container || !state) return false;
+  if (!container || !state || finiteNumber(container.clientHeight, 0) <= 0)
+    return false;
   const heights = virtualRowHeightsForMode(state, options && options.mode);
   if (!heights) return false;
-  const estimatedHeight = positiveInteger(
+  const estimatedHeight = positiveHeight(
     options.estimatedRowHeight,
     VIRTUAL_ESTIMATED_ROW_HEIGHT,
   );
@@ -1593,13 +1596,13 @@ function measureVirtualTranscriptRows(container, state, options, dirtyRowKeys) {
     const memberKeys = memberKeysRaw
       ? memberKeysRaw.split("\u001f").filter(Boolean)
       : [primaryKey];
-    const height = positiveInteger(
+    const height = positiveHeight(
       measuredElementHeight(row, estimatedHeight),
       estimatedHeight,
     );
     const hasPrevious = heights.has(primaryKey);
     const previous = hasPrevious
-      ? nonNegativeInteger(heights.get(primaryKey), estimatedHeight)
+      ? finiteNumber(heights.get(primaryKey), estimatedHeight)
       : 0;
     if (
       !hasPrevious ||
@@ -1690,9 +1693,12 @@ function installVirtualTranscriptScrollHandler(container, state) {
     if (
       container.getAttribute(
         "data-assistant-transcript-programmatic-scroll",
-      ) === "true" ||
-      isProgrammaticAnchorScroll(container, state)
-    ) {
+      ) === "true"
+    )
+      return;
+    if (isProgrammaticAnchorScroll(container, state)) {
+      // Paging runs after the stickiness listener, so both ignore this scroll.
+      clearAnchorScroll(container, state, state.anchorScroll);
       return;
     }
     state.lastAnchor = null;
@@ -1963,18 +1969,12 @@ function installAssistantTranscriptStickiness(container, threshold) {
     );
     const currentScrollTop = finiteNumber(container.scrollTop, 0);
     if (
-      container.getAttribute("data-assistant-transcript-anchor-scroll") ===
-      "true"
-    ) {
-      const state = virtualTranscriptStates.get(container);
-      if (isProgrammaticAnchorScroll(container, state)) {
-        container.setAttribute(
-          "data-assistant-transcript-last-scroll-top",
-          String(currentScrollTop),
-        );
-        return;
-      }
-    }
+      isProgrammaticAnchorScroll(
+        container,
+        virtualTranscriptStates.get(container),
+      )
+    )
+      return;
     if (
       container.getAttribute(
         "data-assistant-transcript-programmatic-scroll",
@@ -1998,6 +1998,11 @@ function installAssistantTranscriptStickiness(container, threshold) {
       "data-assistant-transcript-last-scroll-top",
       String(currentScrollTop),
     );
+    if (
+      currentScrollTop === previousScrollTop &&
+      container.getAttribute("data-assistant-transcript-stick") === "false"
+    )
+      return;
     if (currentScrollTop < previousScrollTop) {
       container.setAttribute("data-assistant-transcript-stick", "false");
       syncScrollToBottomButton(container);
@@ -2009,6 +2014,19 @@ function installAssistantTranscriptStickiness(container, threshold) {
     );
     syncScrollToBottomButton(container);
   });
+  container.addEventListener(
+    "wheel",
+    function (event) {
+      if (event.deltaY >= 0 || container.scrollTop <= 0) return;
+      cancelAssistantTranscriptBottomStick(container);
+      container.setAttribute("data-assistant-transcript-stick", "false");
+      container.removeAttribute(
+        "data-assistant-transcript-programmatic-scroll",
+      );
+      syncScrollToBottomButton(container);
+    },
+    { passive: true },
+  );
 }
 
 function shouldStickAssistantTranscript(container, threshold) {
@@ -2227,10 +2245,33 @@ function createItemPresentationRow(item) {
   });
 }
 
+function isHiddenEmptyTranscriptItem(item) {
+  if (!item || typeof item !== "object") return true;
+  const kind = String(item.itemKind || item.rowKind || "");
+  if (kind === "plan") return true;
+  if (
+    kind === "message" &&
+    String(item.role || "assistant") === "assistant" &&
+    String(item.status || "").trim() !== "streaming" &&
+    !String(item.text || "").trim() &&
+    !(item.revision && Number(item.revision.count || 0) > 0)
+  ) {
+    return true;
+  }
+  if (
+    kind === "thought" &&
+    String(item.status || "").trim() !== "streaming" &&
+    !String(item.text || "").trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function buildPresentationItemRows(items) {
   return (Array.isArray(items) ? items : [])
     .filter(function (item) {
-      return item && item.itemKind !== "plan";
+      return !isHiddenEmptyTranscriptItem(item);
     })
     .map(createItemPresentationRow)
     .filter(Boolean);
@@ -2296,19 +2337,49 @@ function formatThoughtTailPreview(text) {
   return "…" + normalized.slice(-THOUGHT_PREVIEW_MAX_CHARS);
 }
 
+function thoughtToggleKey(item) {
+  return "thought-expand:item:" + String(item.itemId);
+}
+
 function withThoughtExpansion(item, _mode, expandedIds) {
   if (!item || item.rowKind !== "thought") return item;
   const hasSet = expandedIds && typeof expandedIds.has === "function";
-  const toggleKey = "thought-expand:" + String(item.rowKey || "");
+  const toggleKey = thoughtToggleKey(item);
   return Object.assign({}, item, {
     expanded: hasSet ? expandedIds.has(toggleKey) : false,
     thoughtToggleKey: toggleKey,
   });
 }
 
-function buildTranscriptRenderItems(items, mode, expandedIds) {
+function hasPriorAssistantMessageInTurn(virtual) {
+  if (!virtual || !Array.isArray(virtual.positions)) return false;
+  const startIndex = nonNegativeInteger(virtual.startIndex, 0);
+  for (let index = virtual.positions.length - 1; index >= 0; index -= 1) {
+    const position = virtual.positions[index];
+    if (!position || position.index >= startIndex) continue;
+    const item = position.entry && position.entry.item;
+    if (isHiddenEmptyTranscriptItem(item)) continue;
+    if (item.itemKind === "message") {
+      return String(item.role || "assistant") === "assistant";
+    }
+  }
+  return false;
+}
+
+function buildTranscriptRenderItems(items, mode, expandedIds, virtual) {
+  let seenAssistantInTurn = hasPriorAssistantMessageInTurn(virtual);
   const presentationRows = buildPresentationItemRows(items).map(function (row) {
-    return withThoughtExpansion(row, mode, expandedIds);
+    const withThought = withThoughtExpansion(row, mode, expandedIds);
+    if (withThought.rowKind === "message") {
+      const role = String(withThought.role || "assistant");
+      if (role === "assistant") {
+        const assistantContinuation = seenAssistantInTurn;
+        seenAssistantInTurn = true;
+        return Object.assign({}, withThought, { assistantContinuation });
+      }
+      seenAssistantInTurn = false;
+    }
+    return withThought;
   });
   if (mode !== "bubble") return presentationRows;
   const entries = [];
@@ -2399,6 +2470,17 @@ function updateTranscriptClasses(row, item, options) {
     "is-error",
     String(item.status || "").trim() === "error",
   );
+  row.classList.toggle(
+    "is-assistant-continuation",
+    kind === "message" &&
+      role === "assistant" &&
+      item.assistantContinuation === true,
+  );
+  row.classList.toggle(
+    "has-revision",
+    kind === "message" &&
+      Boolean(item.revision && Number(item.revision.count || 0) > 0),
+  );
   if (item.rowKind === "tool-activity-group") {
     row.classList.add("is-tool-activity-group");
     row.classList.toggle("is-expanded", item.expanded === true);
@@ -2420,7 +2502,60 @@ function appendToolDisplay(parent, tool, options) {
     compactAssistantToolName(tool, fallback),
   );
   setAssistantTooltip(badge, tooltip);
+  if (tool && tool.toolKind === "subagent")
+    badge.textContent = transcriptLabel(options, "subagent", "Subagent");
   parent.appendChild(badge);
+  if (Array.isArray(tool && tool.progressTasks) && tool.progressTasks.length) {
+    const list = el("div", "assistant-transcript-subagent-tasks");
+    const row = parent.closest && parent.closest("[data-assistant-item-kind]");
+    const expandedTaskIds = row && row.__assistantSubagentExpandedTaskIds;
+    tool.progressTasks.forEach(function (task) {
+      const details = el("details", "assistant-transcript-subagent-task");
+      details.setAttribute("data-task-id", String(task.id || ""));
+      details.open = !!(
+        expandedTaskIds && expandedTaskIds.has(String(task.id || ""))
+      );
+      details.addEventListener("toggle", function () {
+        if (!row) return;
+        if (!(row.__assistantSubagentExpandedTaskIds instanceof Set))
+          row.__assistantSubagentExpandedTaskIds = new Set();
+        if (details.open)
+          row.__assistantSubagentExpandedTaskIds.add(String(task.id || ""));
+        else
+          row.__assistantSubagentExpandedTaskIds.delete(String(task.id || ""));
+      });
+      const statusLabel =
+        {
+          queued: "taskQueued",
+          running: "taskRunning",
+          completed: "taskCompleted",
+          failed: "taskFailed",
+          canceled: "taskCanceled",
+          state_unknown: "taskUnknown",
+        }[String(task.status || "")] || "taskUnknown";
+      const summaryLine = el(
+        "summary",
+        "",
+        transcriptLabel(options, statusLabel, String(task.status || "")) +
+          " · " +
+          String(task.model || "") +
+          " · " +
+          String(task.mode || "") +
+          " · " +
+          (Math.max(0, Number(task.elapsedMs) || 0) / 1000).toFixed(1) +
+          "s",
+      );
+      summaryLine.setAttribute(
+        "aria-label",
+        transcriptLabel(options, "taskDetails", "Task details"),
+      );
+      details.appendChild(summaryLine);
+      const text = [task.text, task.code].filter(Boolean).join("\n");
+      if (text) details.appendChild(el("pre", "", text));
+      list.appendChild(details);
+    });
+    parent.appendChild(list);
+  }
   const summary = compactAssistantToolSummary(tool);
   if (summary) {
     const summaryNode = el(
@@ -2515,18 +2650,24 @@ function renderPresentationRow(row, item, options) {
   row.onkeydown = null;
   if (item.rowKind === "message") {
     const role = String(item.role || "assistant");
+    const isAssistantContinuation =
+      role === "assistant" && item.assistantContinuation === true;
     row.__assistantMessageCopyText = String(item.text || "");
-    meta.appendChild(
-      el(
-        "span",
-        "assistant-transcript-role",
-        transcriptLabel(options, role, role),
-      ),
-    );
+    if (!isAssistantContinuation) {
+      meta.appendChild(
+        el(
+          "span",
+          "assistant-transcript-role",
+          transcriptLabel(options, role, role),
+        ),
+      );
+    }
     renderRevisionBadge(meta, item.revision, undefined, options);
-    meta.appendChild(
-      el("span", "assistant-transcript-time", formattedTime(item.createdAt)),
-    );
+    if (!isAssistantContinuation) {
+      meta.appendChild(
+        el("span", "assistant-transcript-time", formattedTime(item.createdAt)),
+      );
+    }
     if (role === "user" || role === "assistant") {
       const labels = transcriptLabels(options);
       const copyBtn = el("button", "assistant-message-copy-button");
@@ -2813,6 +2954,7 @@ function transcriptItemSignature(item, options) {
     source.itemIds && source.itemIds.join(","),
     source.rowKind,
     source.role,
+    source.assistantContinuation ? "cont" : "head",
     source.status,
     source.label,
     source.text,
@@ -2824,6 +2966,7 @@ function transcriptItemSignature(item, options) {
     source.toolKind,
     source.inputSummary,
     source.resultSummary,
+    JSON.stringify(source.progressTasks || []),
     expanded,
     source.revision && source.revision.count,
     source.revision && source.revision.status,
@@ -2836,6 +2979,7 @@ function transcriptItemSignature(item, options) {
               entry && entry.toolName,
               entry && entry.summary,
               entry && entry.resultSummary,
+              JSON.stringify((entry && entry.progressTasks) || []),
             ].join(":");
           })
           .join("|")
@@ -2966,6 +3110,7 @@ function applyAssistantTranscriptEffectsUnsafe(options) {
     rawItems,
     opts.mode === "bubble" ? "bubble" : "plain",
     opts.expandedIds,
+    virtual,
   );
   const desiredKeys = new Set(
     rows.map(function (row) {
@@ -2999,12 +3144,17 @@ function applyAssistantTranscriptEffectsUnsafe(options) {
     const touchesChangedItem = presentation.itemIds.some(function (itemId) {
       return changedItemIds.has(itemId);
     });
+    const continuationChanged =
+      !!row &&
+      presentation.rowKind === "message" &&
+      row.classList.contains("is-assistant-continuation") !==
+        (presentation.assistantContinuation === true);
     if (!row) {
       row = createRow(presentation, { variant: opts.variant });
       nodeMap.set(rowKey, row);
       dirtyRowKeys.add(rowKey);
       insertedRows += 1;
-    } else if (membershipChanged || touchesChangedItem) {
+    } else if (membershipChanged || touchesChangedItem || continuationChanged) {
       dirtyRowKeys.add(rowKey);
     }
     row.setAttribute("data-assistant-item-ids", representedItemIds);
@@ -3266,7 +3416,12 @@ function renderAssistantTranscript(options) {
       rawItems = virtual.items.length ? virtual.items : rawItems;
     }
   }
-  const items = buildTranscriptRenderItems(rawItems, mode, opts.expandedIds);
+  const items = buildTranscriptRenderItems(
+    rawItems,
+    mode,
+    opts.expandedIds,
+    virtual,
+  );
   container.classList.add("assistant-transcript");
   container.classList.toggle("plain-mode", mode === "plain");
   container.classList.toggle("bubble-mode", mode === "bubble");

@@ -13,6 +13,7 @@ import {
   getSkillRunnerBackendHealthState,
   markSkillRunnerBackendHealthFailure,
   markSkillRunnerBackendHealthSuccess,
+  markSkillRunnerBackendProbeStarted,
   resetSkillRunnerBackendHealthRegistryForTests,
 } from "../../src/modules/skillRunner/connection/skillRunnerBackendHealthRegistry";
 import {
@@ -353,13 +354,13 @@ export function registerSkillRunnerTaskReconcilerStateRestoreTests() {
       assert.equal(mapSkillRunnerBackendStatusToJobState("unknown"), "running");
     });
 
-    it("restores waiting runs without polling backend jobs", async function () {
+    it("checks waiting runs on recovery but not on ordinary health probes", async function () {
       const counts: Record<string, number> = {};
       installFetchRouter(
         {
           "/v1/jobs/req-waiting": {
             request_id: "req-waiting",
-            status: "succeeded",
+            status: "waiting_user",
           },
         },
         counts,
@@ -380,9 +381,42 @@ export function registerSkillRunnerTaskReconcilerStateRestoreTests() {
       await reconciler.drain();
 
       const tasks = listWorkflowTasks();
-      assert.equal(counts["/v1/jobs/req-waiting"] || 0, 0);
+      markSkillRunnerBackendProbeStarted(TEST_SKILLRUNNER_BACKEND_ID);
+      markSkillRunnerBackendHealthSuccess(TEST_SKILLRUNNER_BACKEND_ID);
+      await reconciler.drain();
+      assert.equal(counts["/v1/jobs/req-waiting"], 1);
       assert.equal(tasks[0]?.state, "waiting_user");
       assert.equal(tasks[0]?.canReply, true);
+    });
+
+    it("checks newly reachable waiting runs independently and retains history", async function () {
+      for (const requestId of ["first", "missing", "offline", "changed"]) {
+        persistRun({
+          requestId,
+          state: "waiting_user",
+          executionMode: "interactive",
+        });
+      }
+      installFetchRouter({
+        "/v1/jobs/first": { request_id: "first", status: "waiting_user" },
+        "/v1/jobs/offline": () => {
+          throw new Error("connection lost");
+        },
+        "/v1/jobs/changed": { request_id: "changed", status: "waiting_auth" },
+      });
+      const reconciler = createTrackedReconciler();
+      reconciler.start();
+      markSkillRunnerBackendHealthSuccess(TEST_SKILLRUNNER_BACKEND_ID);
+      await reconciler.drain();
+      const status = (requestId: string) =>
+        getSkillRunnerRunRecordByRequest({
+          backendId: TEST_SKILLRUNNER_BACKEND_ID,
+          requestId,
+        })?.status;
+      assert.equal(status("first"), "waiting_user");
+      assert.equal(status("missing"), "failed");
+      assert.equal(status("offline"), "waiting_user");
+      assert.equal(status("changed"), "waiting_auth");
     });
 
     it("hands running recovery runs to foreground continuation once", async function () {

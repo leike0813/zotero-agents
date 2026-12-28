@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { npmCommand } from "../test-run-report";
-import { createHostBridgeReleasePlan } from "./host-bridge-release-plan";
+import {
+  createHostBridgeReleasePlan,
+  SURFACE_KEYS,
+} from "./host-bridge-release-plan";
 import { resolveExactCliReleaseIntent } from "./host-bridge-version-intent";
 import { bumpHostBridgeCliPatchVersion } from "./host-bridge-cli-release-governance.mjs";
 import { checkHostBridgeCliPrebuildFreshness } from "./check-host-bridge-cli-prebuild-freshness.mjs";
@@ -63,6 +66,11 @@ export async function prepareHostBridgeRelease(
   }
   if (!args.write)
     return { schema: "host-bridge.prepare-result.v1", status: "planned", plan };
+  if (plan.unexplainedSurfaces.length) {
+    throw new Error(
+      `Unexplained Host Bridge payload changes: ${plan.unexplainedSurfaces.join(", ")}`,
+    );
+  }
   const branch = execFileSync("git", ["branch", "--show-current"], {
     cwd: root,
     encoding: "utf8",
@@ -87,14 +95,8 @@ export async function prepareHostBridgeRelease(
       "contracts/host-bridge/surfaces.json",
     );
     const definitions = loadHostBridgeSurfaceDefinitions(definitionsPath);
-    const names = {
-      "zotero-bridge-cli": "cliBundle",
-      "zotero-library-agent": "libraryAgent",
-      "zotero-librarian": "librarianProfile",
-    } as const;
     for (const surface of definitions.surfaces) {
-      surface.patch =
-        plan.surfacePatches[names[surface.id as keyof typeof names]];
+      surface.patch = plan.surfacePatches[SURFACE_KEYS[surface.kind]];
     }
     writeHostBridgeSurfaceDefinitions({ definitionsPath, definitions });
   }

@@ -22,7 +22,11 @@ import {
   type AssistantWorkspacePublication,
   type AssistantWorkspacePublicationKind,
 } from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
-import { parseAssistantWorkspaceTranscriptPageRequest } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
+import {
+  parseAssistantWorkspaceTranscriptPageRequest,
+  normalizeAssistantWorkspaceTranscriptItem,
+  createAssistantWorkspaceTranscriptMutation,
+} from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
 import type { AssistantWorkspaceTranscriptRegion } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
 import { AssistantWorkspacePublicationCoordinator } from "../../src/modules/assistant/publication/assistantWorkspacePublicationCoordinator.js";
 import {
@@ -277,6 +281,40 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     assert.lengthOf(after.composer!.runtimeOptions!.model.options, 1);
   });
 
+  it("toggles ACP Skill Run auto-approve through handleChildAction and publishes updated policy", async function () {
+    const before = await readAcpSkillRunWorkspaceRegions({
+      requestId: "request-1",
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(before["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+    const host = {
+      win: {} as _ZoteroTypes.MainWindow,
+      activeTarget: "library" as const,
+      activeTab: "acp-skills" as const,
+      readyTabGenerations: new Map(),
+      tabStates: new Map(),
+      publicationRuntime: null,
+    } as never;
+    await handleChildAction(host, "library", {
+      source: "acp-skills",
+      owner: skillsOwner,
+      action: "set-auto-approve-permissions",
+      actionId: "toggle-auto-approve",
+      payload: { enabled: true },
+    });
+    const after = await readAcpSkillRunWorkspaceRegions({
+      requestId: "request-1",
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(after["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+  });
+
   beforeEach(async function () {
     // Reset sequence mirrors tests/skillrunner/107 beforeEach; the acp-chat side is
     // cleaned by installAcpSessionManagerTestHooks like the 96-* suites.
@@ -467,6 +505,60 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
         ],
       },
     };
+  });
+
+  it("clears tool progress and skips a rejected page without blocking its successor", async function () {
+    const tool = {
+      id: "tool",
+      kind: "tool_call",
+      createdAt: "2026-07-21T00:00:00.000Z",
+    };
+    const item = normalizeAssistantWorkspaceTranscriptItem(tool);
+    assert.deepInclude(
+      createAssistantWorkspaceTranscriptMutation({
+        op: "patch_item",
+        itemId: tool.id,
+        beforeItem: { ...tool, progressTasks: [{ id: "previous" }] },
+        afterItem: tool,
+      }),
+      { patch: { progressTasks: [] } },
+    );
+    const owner = skillrunnerOwner;
+    const posts: string[] = [];
+    let rejectNext = false;
+    const coordinator = new AssistantWorkspacePublicationCoordinator({
+      scopeKey: "rejection",
+      getActiveOwner: () => owner,
+      post(publication) {
+        assertAssistantWorkspacePublication(publication);
+        if (rejectNext) {
+          rejectNext = false;
+          throw new Error("invalid page");
+        }
+        posts.push(publication.publicationId);
+        return true;
+      },
+    });
+    const region = {
+      ...skillrunnerTranscript,
+      page: { ...skillrunnerTranscript.page!, items: [item] },
+    };
+    const send = (cause: "activation" | "page-request") =>
+      coordinator.publishTranscriptSnapshot({ owner, cause, region })!
+        .publicationId;
+    const first = send("activation");
+    rejectNext = true;
+    const rejected = coordinator.waitForPostedPublication(send("page-request"));
+    const last = send("page-request");
+    coordinator.acknowledge({
+      publicationId: first,
+      stage: "render-complete",
+      outcome: "accepted",
+      reason: null,
+      failure: null,
+    });
+    assert.deepEqual(posts, [first, last]);
+    assert.isUndefined(await rejected);
   });
 
   it("defines one exhaustive strict registry for all three sources", function () {
@@ -702,14 +794,14 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     );
     assert.deepInclude(ASSISTANT_WORKSPACE_ACTION_REGISTRY["select-run"], {
       scope: "target-owner",
-      sources: ["acp-skills"],
+      sources: ["pi-skill-runs", "acp-skills"],
       payloadKeys: [],
     });
     assert.deepInclude(
       ASSISTANT_WORKSPACE_ACTION_REGISTRY["new-conversation"],
       {
         scope: "navigation-group",
-        sources: ["acp-chat"],
+        sources: ["pi-conversations", "acp-chat"],
         payloadKeys: ["groupId"],
       },
     );
@@ -717,7 +809,13 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
       ASSISTANT_WORKSPACE_ACTION_REGISTRY["request-owner-details"],
       {
         scope: "selected-owner",
-        sources: ["acp-chat", "acp-skills", "skillrunner"],
+        sources: [
+          "pi-conversations",
+          "acp-chat",
+          "pi-skill-runs",
+          "acp-skills",
+          "skillrunner",
+        ],
         payloadKeys: [],
       },
     );
@@ -726,14 +824,14 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     // Decision 4).
     assert.deepInclude(ASSISTANT_WORKSPACE_ACTION_REGISTRY["cancel-run"], {
       scope: "selected-owner",
-      sources: ["acp-skills", "skillrunner"],
+      sources: ["pi-skill-runs", "acp-skills", "skillrunner"],
       payloadKeys: [],
     });
     assert.deepInclude(
       ASSISTANT_WORKSPACE_ACTION_REGISTRY["cancel-queued-workflow-unit"],
       {
         scope: "global",
-        sources: ["acp-skills", "skillrunner"],
+        sources: ["pi-skill-runs", "acp-skills", "skillrunner"],
         payloadKeys: ["queueId"],
       },
     );
@@ -927,6 +1025,7 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
       kinds: ["permission"],
     });
     const request = regions.permission?.request;
+    const pendingNavigation = getAcpChatWorkspaceOwnerNavigation();
     if (!request) {
       throw new Error("permission fixture seed missing pending request");
     }
@@ -935,6 +1034,17 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
       optionId: "allow-once",
     });
     await promptPromise;
+    assert.equal(
+      pendingNavigation.entries.find(
+        (entry) => entry.owner.ownerKey === owner.ownerKey,
+      )?.attention,
+      "permission-required",
+    );
+    assert.isNull(
+      getAcpChatWorkspaceOwnerNavigation().entries.find(
+        (entry) => entry.owner.ownerKey === owner.ownerKey,
+      )?.attention,
+    );
     assert.doesNotThrow(() =>
       assertAssistantWorkspacePublication(
         assistantWorkspaceTestPublication({
@@ -1115,6 +1225,106 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     const result = runtime.schedule({ adapter, change: {}, context: {} });
     assert.equal(result.status, "dropped");
     assert.equal(mapCalls, 0);
+  });
+
+  it("publishes background source navigation without materializing its owner", async function () {
+    const posts: AssistantWorkspacePublication[] = [];
+    let navigationReads = 0;
+    let activity: "opposite-active" | "inactive-source" = "opposite-active";
+    const adapter = defineAssistantWorkspacePublicationAdapter({
+      source: "acp-chat" as const,
+      supportedKinds: expectedKinds,
+      selectedOwner: () => chatOwner,
+      mapChange: () => ({
+        owner: chatOwner,
+        targetsActiveOwner: true,
+        publicationKinds: [
+          "owner-navigation",
+          "composer",
+          "transcript",
+        ] as const,
+      }),
+      readOwnerNavigation: async () => {
+        navigationReads += 1;
+        return chatNavigation;
+      },
+      readOwnerRegions: async () => {
+        throw new Error("background owner read");
+      },
+      readTranscriptPage: async () => {
+        throw new Error("background transcript read");
+      },
+    });
+    const coordinator = new AssistantWorkspacePublicationCoordinator({
+      scopeKey: "background-navigation",
+      getActiveOwner: () => null,
+      post: (publication) => {
+        posts.push(publication);
+        return true;
+      },
+    });
+    const runtime = new AssistantWorkspacePublicationRuntime({
+      coordinator,
+      activity: () => activity,
+    });
+    runtime.schedule({ adapter, change: {}, context: {} });
+    runtime.schedule({ adapter, change: {}, context: {} });
+    await runtime.flush();
+    assert.equal(navigationReads, 1);
+    assert.deepEqual(
+      posts.map((entry) => entry.publicationKind),
+      ["owner-navigation"],
+    );
+    activity = "inactive-source";
+    runtime.schedule({ adapter, change: {}, context: {} });
+    await runtime.flush();
+    assert.equal(navigationReads, 1);
+  });
+
+  it("drops navigation from an old document and republishes an unchanged baseline for its replacement", async function () {
+    const posts: AssistantWorkspacePublication[] = [];
+    let generation = "first";
+    let release: (() => void) | undefined;
+    const adapter = {
+      source: "pi-conversations" as const,
+      readOwnerNavigation: async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return {
+          ...chatNavigation,
+          selectedOwner: null,
+          groups: [],
+          entries: [],
+        };
+      },
+    };
+    const runtime = new AssistantWorkspacePublicationRuntime({
+      coordinator: new AssistantWorkspacePublicationCoordinator({
+        scopeKey: "navigation-generation",
+        getActiveOwner: () => null,
+        post: (publication) => {
+          posts.push(publication);
+          return true;
+        },
+      }),
+      activity: () => "opposite-active",
+      initializationGeneration: () => generation,
+    });
+    runtime.scheduleNavigation(adapter, true);
+    const stale = runtime.flush();
+    generation = "second";
+    release!();
+    await stale;
+    assert.lengthOf(posts, 0);
+    for (const next of ["second", "third"]) {
+      generation = next;
+      runtime.scheduleNavigation(adapter, true);
+      const fresh = runtime.flush();
+      release!();
+      await fresh;
+    }
+    assert.lengthOf(posts, 2);
   });
 
   it("drops an owner mismatch before any region read", async function () {
@@ -1714,6 +1924,43 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
       { navigationReads: 1, transcriptReads: 1, regionReads: 1 },
     );
 
+    const switchStart = posts.length;
+    const pendingPage = runtime.requestTranscriptPage({
+      adapter,
+      context: {},
+      owner: skillrunnerOwner,
+      cause: "page-request",
+    });
+    runtime.leaveTab(adapter.source);
+    const returning = runtime.initialize({
+      adapter,
+      context: {},
+      cause: "initialization",
+    });
+    assert.strictEqual(
+      returning,
+      runtime.initialize({ adapter, context: {}, cause: "activation" }),
+    );
+    await returning;
+    assert.isUndefined(await pendingPage);
+    assert.deepEqual(
+      { navigationReads, transcriptReads, regionReads },
+      {
+        navigationReads: 2,
+        transcriptReads: 3,
+        regionReads: 2,
+      },
+    );
+    const statuses = () =>
+      posts
+        .slice(switchStart)
+        .flatMap((post) =>
+          post.publicationKind === "transcript" &&
+          post.publicationForm === "snapshot"
+            ? [post.payload.status]
+            : [],
+        );
+    assert.deepEqual(statuses(), ["ready"]);
     generation = "document-2";
     await runtime.initialize({
       adapter,
@@ -1722,9 +1969,9 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     });
     assert.deepEqual(
       { navigationReads, transcriptReads, regionReads },
-      { navigationReads: 2, transcriptReads: 2, regionReads: 2 },
+      { navigationReads: 3, transcriptReads: 4, regionReads: 3 },
     );
-    assert.isNotEmpty(posts);
+    assert.deepEqual(statuses(), ["ready", "loading", "ready"]);
   });
 
   it("prevents a superseded owner initialization from publishing stale regions", async function () {

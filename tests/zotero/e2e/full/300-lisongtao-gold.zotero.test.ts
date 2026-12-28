@@ -41,9 +41,9 @@ import { resolveHostBridgeCliBinary } from "../../../../src/modules/hostBridge/c
 import { getHostBridgeToken } from "../../../../src/modules/hostBridge/server/hostBridgeAuth";
 import { getHostBridgeServerStatus } from "../../../../src/modules/hostBridge/server/hostBridgeServer";
 import {
-  getAcpWebSocketBridgeSnapshot,
-  shutdownAcpWebSocketBridgeService,
-} from "../../../../src/modules/acp/transport/acpWebSocketBridgeService";
+  getWindowsStdioBridgeSnapshot,
+  shutdownWindowsStdioBridgeService,
+} from "../../../../src/platform/windowsStdioBridgeService";
 import { setDefaultSynthesisClientCompositionFactoryForTests } from "../../../../src/modules/synthesisClient/defaultClient";
 import {
   createBackendsPrefsDocument,
@@ -1186,7 +1186,8 @@ describe("Synthesis E2E gold library", function () {
           acp: { agentFamily: "codex" },
         };
         let acpConversationId = "";
-        const ownsAcpBridge = Zotero.isWin && !getAcpWebSocketBridgeSnapshot();
+        const ownsStdioBridge =
+          Zotero.isWin && !getWindowsStdioBridgeSnapshot();
         let acpWorkspaceDir = "";
         const acpSearchBursts: Array<{
           size: number;
@@ -1500,7 +1501,7 @@ describe("Synthesis E2E gold library", function () {
             }
           } finally {
             try {
-              if (ownsAcpBridge) await shutdownAcpWebSocketBridgeService();
+              if (ownsStdioBridge) await shutdownWindowsStdioBridgeService();
               if (acpWorkspaceDir) await removeRuntimePath(acpWorkspaceDir);
             } finally {
               try {

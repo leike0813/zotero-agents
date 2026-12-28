@@ -22,6 +22,7 @@ import {
   ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS,
   ASSISTANT_WORKSPACE_FORBIDDEN_WIRE_FIELDS,
   ASSISTANT_WORKSPACE_MESSAGE_TYPES,
+  ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS,
   ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS,
   ASSISTANT_WORKSPACE_PUBLICATION_ENVELOPE_KEYS,
   ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS,
@@ -53,6 +54,9 @@ const transcriptDeltaKeys = ASSISTANT_WORKSPACE_TRANSCRIPT_DELTA_KEYS;
 
 const publicationPayloadKeys = ASSISTANT_WORKSPACE_PUBLICATION_PAYLOAD_KEYS;
 
+const optionalPublicationPayloadKeys =
+  ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS;
+
 const permissionRequestKeys = ASSISTANT_WORKSPACE_PERMISSION_REQUEST_KEYS;
 
 // Re-exported aggregate kept for compatibility with existing consumers
@@ -80,6 +84,25 @@ function hasExactKeys(value, keys) {
   );
 }
 
+// Required keys must all be present; declared optional keys may be present.
+function hasPayloadKeys(value, kind) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const required = publicationPayloadKeys[kind] || [];
+  const optional = optionalPublicationPayloadKeys[kind] || [];
+  const allowed = required.concat(optional);
+  const actual = Object.keys(value);
+  return (
+    required.every(function (key) {
+      return actual.indexOf(key) >= 0;
+    }) &&
+    actual.every(function (key) {
+      return allowed.indexOf(key) >= 0;
+    })
+  );
+}
+
 function hasForbiddenWireField(value) {
   if (!value || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(hasForbiddenWireField);
@@ -96,13 +119,13 @@ function validPublicationPayload(publication) {
       : hasExactKeys(payload, transcriptDeltaKeys);
   }
   if (
-    !hasExactKeys(
-      payload,
-      assistantWorkspacePublicationPayloadKeys(
+    !hasPayloadKeys(payload, publication.publicationKind) ||
+    Object.keys(payload || {}).some(function (key) {
+      return !assistantWorkspacePublicationPayloadKeys(
         publication.publicationKind,
         payload,
-      ),
-    )
+      ).includes(key);
+    })
   ) {
     return false;
   }
@@ -111,7 +134,8 @@ function validPublicationPayload(publication) {
     return (
       hasExactKeys(request, permissionRequestKeys) &&
       (request.approvalKind === "acp-tool" ||
-        request.approvalKind === "zotero-write") &&
+        request.approvalKind === "zotero-write" ||
+        request.approvalKind === "pi-tool") &&
       hasExactKeys(request.tool, ["title", "callId"]) &&
       hasExactKeys(request.review, ["requestedAt", "command", "preview"]) &&
       Array.isArray(request.options) &&
@@ -244,6 +268,22 @@ function validPublicationEnvelope(publication, source) {
     (!hasExactKeys(owner, ["source", "ownerKey", "requestId", "runKey"]) ||
       !text(owner.runKey) ||
       owner.ownerKey !== (text(owner.requestId) || text(owner.runKey)))
+  ) {
+    return false;
+  }
+  if (
+    source === "pi-conversations" &&
+    (!hasExactKeys(owner, ["source", "ownerKey", "conversationId"]) ||
+      !text(owner.conversationId) ||
+      owner.ownerKey !== text(owner.conversationId))
+  ) {
+    return false;
+  }
+  if (
+    source === "pi-skill-runs" &&
+    (!hasExactKeys(owner, ["source", "ownerKey", "requestId"]) ||
+      !text(owner.requestId) ||
+      owner.ownerKey !== text(owner.requestId))
   ) {
     return false;
   }
@@ -388,6 +428,26 @@ function createPageRequest(owner, cursor, limit) {
   ) {
     canonicalOwner = {
       source: "acp-skills",
+      ownerKey: text(owner.ownerKey),
+      requestId: text(owner.requestId),
+    };
+  } else if (
+    owner.source === "pi-conversations" &&
+    text(owner.conversationId) &&
+    text(owner.ownerKey) === text(owner.conversationId)
+  ) {
+    canonicalOwner = {
+      source: "pi-conversations",
+      ownerKey: text(owner.ownerKey),
+      conversationId: text(owner.conversationId),
+    };
+  } else if (
+    owner.source === "pi-skill-runs" &&
+    text(owner.requestId) &&
+    text(owner.ownerKey) === text(owner.requestId)
+  ) {
+    canonicalOwner = {
+      source: "pi-skill-runs",
       ownerKey: text(owner.ownerKey),
       requestId: text(owner.requestId),
     };
@@ -1024,7 +1084,9 @@ function childSource() {
   );
   return source === "acp-chat" ||
     source === "acp-skills" ||
-    source === "skillrunner"
+    source === "skillrunner" ||
+    source === "pi-conversations" ||
+    source === "pi-skill-runs"
     ? source
     : "";
 }
@@ -1064,6 +1126,22 @@ function canonicalActionOwner(source, value) {
     hasExactKeys(owner, ["source", "ownerKey", "requestId", "runKey"]) &&
     text(owner.runKey) &&
     text(owner.ownerKey) === (text(owner.requestId) || text(owner.runKey))
+  ) {
+    return clone(owner);
+  }
+  if (
+    source === "pi-conversations" &&
+    hasExactKeys(owner, ["source", "ownerKey", "conversationId"]) &&
+    text(owner.conversationId) &&
+    text(owner.ownerKey) === text(owner.conversationId)
+  ) {
+    return clone(owner);
+  }
+  if (
+    source === "pi-skill-runs" &&
+    hasExactKeys(owner, ["source", "ownerKey", "requestId"]) &&
+    text(owner.requestId) &&
+    text(owner.ownerKey) === text(owner.requestId)
   ) {
     return clone(owner);
   }
@@ -1229,10 +1307,13 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
     queuedCollapsed: true,
     runningCollapsed: false,
     unavailableCollapsed: false,
+    archivedCollapsed: true,
     drawerGroupCollapsed: new Map(),
     expandedTranscriptRows: new Set(),
     replyDraft: "",
     replyDraftByOwner: new Map(),
+    pendingReplyAdmissionOwnerKey: "",
+    pendingReplyAdmissionRevision: 0,
     executionDisplayMode: "live",
     transcriptPaginationVirtualizationEnabled: true,
     replySubmissions: new Map(),
@@ -1635,12 +1716,19 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
 
   function renderTranscriptPage(owner, page, transcriptRevision) {
     transcriptRenderer.renderAssistantTranscript({
-      container: elements.transcript,
+      ...transcriptRenderOptions(owner),
       items: page.items,
       virtualized: ui.transcriptPaginationVirtualizationEnabled !== false,
-      ownerKey: owner.ownerKey,
       page,
       transcriptRevision,
+    });
+    return true;
+  }
+
+  function transcriptRenderOptions(owner) {
+    return {
+      container: elements.transcript,
+      ownerKey: owner?.ownerKey,
       mode: ui.chatDisplayMode,
       variant: source === "acp-chat" ? "acp-chat" : "skillrunner",
       expandedIds: ui.expandedTranscriptRows,
@@ -1650,13 +1738,7 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         labels && labels.assistantPanel && labels.assistantPanel.transcript
           ? labels.assistantPanel.transcript
           : labels.transcript || {},
-      emptyText:
-        text(
-          labels &&
-            labels.assistantPanel &&
-            labels.assistantPanel.transcript &&
-            labels.assistantPanel.transcript.empty,
-        ) || "",
+      emptyText: text(labels?.assistantPanel?.transcript?.empty) || "",
       onRequestPage: function (request) {
         const cursor = Number(request && request.cursor);
         if (!Number.isFinite(cursor)) return;
@@ -1672,19 +1754,57 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         );
       },
       onToggleExpanded: function (id) {
-        if (ui.expandedTranscriptRows.has(id)) {
+        if (ui.expandedTranscriptRows.has(id))
           ui.expandedTranscriptRows.delete(id);
-        } else {
-          ui.expandedTranscriptRows.add(id);
-        }
+        else ui.expandedTranscriptRows.add(id);
         renderTranscript();
       },
-    });
-    return true;
+    };
+  }
+
+  // Pi Conversations clear the composer only after the host durably admits
+  // the turn: the coordinator bumps composer.sendAdmissionRevision on
+  // admission, so a preflight/busy state never clears an unadmitted draft.
+  function applyPendingReplyAdmission() {
+    if (source !== "pi-conversations") return;
+    const ownerKey = text(ui.pendingReplyAdmissionOwnerKey);
+    if (!ownerKey) return;
+    const owner = selectedOwner(snapshot);
+    if (!owner || text(owner.ownerKey) !== ownerKey) {
+      ui.pendingReplyAdmissionOwnerKey = "";
+      ui.pendingReplyAdmissionRevision = 0;
+      return;
+    }
+    const composer =
+      snapshot && snapshot.selection ? snapshot.selection.composer : null;
+    const revision =
+      composer && typeof composer.sendAdmissionRevision === "number"
+        ? composer.sendAdmissionRevision
+        : 0;
+    if (!(revision > ui.pendingReplyAdmissionRevision)) return;
+    ui.pendingReplyAdmissionOwnerKey = "";
+    ui.pendingReplyAdmissionRevision = 0;
+    ui.replyDraft = "";
+    ui.replyDraftByOwner.set(ownerKey, "");
+    const input =
+      elements.composer &&
+      elements.composer.querySelector(".assistant-panel-reply-input");
+    if (input) input.value = "";
   }
 
   function handlePanelAction(action, data) {
     const payload = data && typeof data === "object" ? data : {};
+    if (
+      action ===
+      ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS.OPEN_CONVERSATION_MENU
+    ) {
+      sendAction(
+        ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS.OPEN_CONVERSATION_MENU,
+        {},
+        null,
+      );
+      return;
+    }
     if (action === "open-context-drawer") {
       ui.contextDrawerOpen = true;
       renderPanel();
@@ -1791,6 +1911,18 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
       return;
     }
     captureReplyDraft();
+    if (source === "pi-conversations" && action === "send-prompt") {
+      const pendingOwner = selectedOwner(snapshot);
+      const composer =
+        snapshot && snapshot.selection ? snapshot.selection.composer : null;
+      ui.pendingReplyAdmissionOwnerKey = pendingOwner
+        ? text(pendingOwner.ownerKey)
+        : "";
+      ui.pendingReplyAdmissionRevision =
+        composer && typeof composer.sendAdmissionRevision === "number"
+          ? composer.sendAdmissionRevision
+          : 0;
+    }
     const routed = resolvePanelActionEnvelope(
       action,
       payload,
@@ -1940,6 +2072,7 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
 
   function renderPanel(preserveDraft) {
     if (preserveDraft !== true) captureReplyDraft();
+    applyPendingReplyAdmission();
     const permission =
       snapshot.selection &&
       snapshot.selection.permission &&
@@ -2030,22 +2163,12 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
       result.snapshot.selection.transcript;
     const page = rendererPage(region);
     return transcriptRenderer.applyAssistantTranscriptEffectsExact({
-      container: elements.transcript,
+      ...transcriptRenderOptions(owner),
       effect,
       affectedItems: effect.affectedItems || [],
       virtualized:
         !!page && ui.transcriptPaginationVirtualizationEnabled !== false,
-      ownerKey: owner ? owner.ownerKey : undefined,
       page: page || undefined,
-      mode: ui.chatDisplayMode,
-      variant: source === "acp-chat" ? "acp-chat" : "skillrunner",
-      expandedIds: ui.expandedTranscriptRows,
-      renderMarkdown: markdown,
-      formatTime,
-      labels:
-        labels && labels.assistantPanel && labels.assistantPanel.transcript
-          ? labels.assistantPanel.transcript
-          : labels.transcript || {},
       onEffectRendered: function (observation) {
         sendAction(
           ASSISTANT_WORKSPACE_CHILD_CONTROL_ACTIONS.PUBLICATION_RENDER_OBSERVATION,
@@ -2208,8 +2331,20 @@ function createAssistantWorkspaceAcpChildRuntime(source) {
         ? payload.configuration
         : {};
     const mode = text(config.executionDisplayMode);
+    const previousExecutionDisplayMode = ui.executionDisplayMode;
     ui.executionDisplayMode =
       mode === "boundary" || mode === "silent" ? mode : "live";
+    if (
+      source.startsWith("pi-") &&
+      (previousExecutionDisplayMode === "silent") !==
+        (ui.executionDisplayMode === "silent")
+    ) {
+      const owner = selectedOwner(snapshot);
+      transcriptRenderer.resetAssistantTranscriptVirtualState(
+        elements.transcript,
+        owner ? owner.ownerKey : "",
+      );
+    }
     ui.transcriptPaginationVirtualizationEnabled =
       config.transcriptPaginationVirtualizationEnabled !== false;
     actionRegistry =

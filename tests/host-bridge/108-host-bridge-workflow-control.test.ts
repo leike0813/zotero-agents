@@ -384,6 +384,7 @@ describe("host bridge workflow control", function () {
     assert.deepEqual(compatibleBackendTypesForManifest(entry.manifest), [
       "skillrunner",
       "acp",
+      "builtin-pi",
     ]);
     assert.deepEqual(projectWorkflowManifestContract(entry.manifest), {
       executionModes: ["interactive"],
@@ -391,7 +392,7 @@ describe("host bridge workflow control", function () {
       resourceRequirements: entry.manifest.resourceRequirements,
       providerRequirements: {
         requestKind: "skillrunner.sequence.v1",
-        acceptedProviderTypes: ["skillrunner", "acp"],
+        acceptedProviderTypes: ["skillrunner", "acp", "builtin-pi"],
       },
       requiredWorkflowOptions: ["scope"],
       resultEvidence: {
@@ -411,7 +412,7 @@ describe("host bridge workflow control", function () {
         ...entry.manifest,
         provider: "acp",
       }),
-      ["acp", "skillrunner"],
+      ["acp", "skillrunner", "builtin-pi"],
     );
     assert.deepEqual(
       compatibleBackendTypesForManifest({

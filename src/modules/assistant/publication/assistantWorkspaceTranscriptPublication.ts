@@ -38,6 +38,15 @@ export type AssistantWorkspaceTranscriptItem =
       inputSummary: string | null;
       resultSummary: string | null;
       summary: string | null;
+      progressTasks?: Array<{
+        id: string;
+        status: string;
+        mode: string;
+        model: string;
+        elapsedMs: number;
+        text?: string;
+        code?: string;
+      }>;
       status: "pending" | "in-progress" | "completed" | "failed";
     })
   | (AssistantWorkspaceTranscriptItemBase & {
@@ -130,6 +139,24 @@ export function parseAssistantWorkspaceTranscriptPageRequest(
     const runKey = String(owner.runKey || "").trim();
     if (!runKey || ownerKey !== (requestId || runKey)) return null;
     canonicalOwner = { source: "skillrunner", ownerKey, requestId, runKey };
+  } else if (owner.source === "pi-conversations") {
+    if (!hasExactKeys(owner, ["source", "ownerKey", "conversationId"])) {
+      return null;
+    }
+    const conversationId = String(owner.conversationId || "").trim();
+    if (!conversationId || ownerKey !== conversationId) return null;
+    canonicalOwner = {
+      source: "pi-conversations",
+      ownerKey,
+      conversationId,
+    };
+  } else if (owner.source === "pi-skill-runs") {
+    if (!hasExactKeys(owner, ["source", "ownerKey", "requestId"])) {
+      return null;
+    }
+    const requestId = String(owner.requestId || "").trim();
+    if (!requestId || ownerKey !== requestId) return null;
+    canonicalOwner = { source: "pi-skill-runs", ownerKey, requestId };
   } else {
     return null;
   }
@@ -468,6 +495,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
   const createdAt = String(source.createdAt || "");
   const updatedAt = source.updatedAt ? String(source.updatedAt) : null;
   if (!itemId) throw new Error("assistant-workspace-transcript-item-id");
+  const state = source.state ?? source.status;
   if (itemKind === "message") {
     const revisionSource = asRecord(source.revision);
     return {
@@ -480,10 +508,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
           ? source.role
           : "assistant",
       text: String(source.text || ""),
-      status:
-        source.state === "streaming" || source.state === "error"
-          ? source.state
-          : "complete",
+      status: state === "streaming" || state === "error" ? state : "complete",
       revision: revisionSource
         ? {
             count: Math.max(0, Number(revisionSource.count) || 0),
@@ -507,10 +532,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       createdAt,
       updatedAt,
       text: String(source.text || ""),
-      status:
-        source.state === "streaming" || source.state === "error"
-          ? source.state
-          : "complete",
+      status: state === "streaming" || state === "error" ? state : "complete",
     };
   }
   if (itemKind === "tool_call" || itemKind === "tool-call") {
@@ -526,6 +548,9 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       inputSummary: source.inputSummary ? String(source.inputSummary) : null,
       resultSummary: source.resultSummary ? String(source.resultSummary) : null,
       summary: source.summary ? String(source.summary) : null,
+      progressTasks: Array.isArray(source.progressTasks)
+        ? source.progressTasks
+        : [],
       status:
         source.state === "in_progress" || source.status === "in-progress"
           ? "in-progress"

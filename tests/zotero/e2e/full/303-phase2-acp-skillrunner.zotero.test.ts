@@ -29,9 +29,9 @@ import {
 import { deletePluginRunStoreEntry } from "../../../../src/modules/pluginStateStore";
 import { probeAcpBackendRuntimeOptions } from "../../../../src/modules/acp/transport/acpBackendProbe";
 import {
-  getAcpWebSocketBridgeSnapshot,
-  shutdownAcpWebSocketBridgeService,
-} from "../../../../src/modules/acp/transport/acpWebSocketBridgeService";
+  getWindowsStdioBridgeSnapshot,
+  shutdownWindowsStdioBridgeService,
+} from "../../../../src/platform/windowsStdioBridgeService";
 import { createWorkflowHostApi } from "../../../../src/workflows/hostApi";
 import { getPref, setPref } from "../../../../src/utils/prefs";
 import {
@@ -272,19 +272,19 @@ function waitForSkillRunnerRequest(
 describe("System E2E Phase 2 ACP and SkillRunner", function () {
   this.timeout(240_000);
 
+  let ownsStdioBridge = false;
   before(function () {
     assert.isTrue(isSystemE2ERun());
+    ownsStdioBridge = Zotero.isWin && !getWindowsStdioBridgeSnapshot();
   });
 
   after(async function () {
-    const bridgePid = getAcpWebSocketBridgeSnapshot()?.pid;
-    await shutdownAcpWebSocketBridgeService();
-    if (bridgePid) {
-      assert.isFalse(
-        await processIsAlive(bridgePid),
-        "ACP test bridge must exit",
-      );
-    }
+    if (!ownsStdioBridge) return;
+    const pid = getWindowsStdioBridgeSnapshot()?.pid;
+    await shutdownWindowsStdioBridgeService();
+    assert.isNull(getWindowsStdioBridgeSnapshot());
+    if (pid)
+      assert.isFalse(await processIsAlive(pid), "stdio bridge must exit");
   });
 
   // prettier-ignore
@@ -2805,10 +2805,6 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
           await disconnectAcpConversation({ backendId, conversationId });
           await deleteActiveAcpConversation({ backendId, conversationId });
         }
-        if (Zotero.isWin) {
-          await shutdownAcpWebSocketBridgeService();
-          assert.isNull(getAcpWebSocketBridgeSnapshot());
-        }
         if (workspaceDir) await removeRuntimePath(workspaceDir);
         setPref("backendsConfigJson", previousBackendConfig);
         return conversationId ? "passed" : "indeterminate";
@@ -2917,7 +2913,7 @@ describe("System E2E Phase 2 ACP owner restart", function () {
         "AC-05 backend must load",
       );
       let executionError = "";
-      void executeWorkflowFromCurrentSelection({
+      const workflowRun = executeWorkflowFromCurrentSelection({
         win: Zotero.getMainWindow() as _ZoteroTypes.MainWindow,
         workflow: workflow!,
         executionOptionsOverride: { backendId: backend.id },
@@ -2928,13 +2924,36 @@ describe("System E2E Phase 2 ACP owner restart", function () {
         (run) => run.backendId === backend.id,
       );
       for (let attempt = 0; attempt < 150; attempt += 1) {
-        if (active?.inputManifestPath && (await IOUtils.exists(evidencePath))) {
-          const peer = await IOUtils.readUTF8(evidencePath);
-          if (peer.includes('"method":"initialize"')) break;
+        // Capture a run that is actually executing. The peer evidence file is
+        // appended to, and the runtime probe already ran this fixture once in
+        // "normal" mode, so only a line this run's stalled peer appended counts:
+        // matching the probe's initialize would break before the real run starts.
+        if (active?.status === "running" && active.inputManifestPath) {
+          if (await IOUtils.exists(evidencePath)) {
+            const peer = await IOUtils.readUTF8(evidencePath);
+            if (peer.includes('"mode":"startup-stall"')) break;
+          }
+        }
+        // A settled run will never become running, so stop and let the
+        // assertions below report the real status instead of polling to
+        // exhaustion and hiding it behind a timeout. waiting_user is excluded
+        // because it is a live state this case can legitimately restarts from.
+        if (
+          active &&
+          ["failed", "canceled", "failed_retriable"].includes(active.status)
+        ) {
+          break;
         }
         await new Promise((resolve) => setTimeout(resolve, 100));
         active = listAcpSkillRuns().find((run) => run.backendId === backend.id);
       }
+      // The poll can end while the workflow is still mid-flight. Settle it
+      // within a bounded window so the real error surfaces instead of being
+      // swallowed by the detached promise.
+      await Promise.race([
+        workflowRun,
+        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+      ]);
       assert.isOk(
         active,
         JSON.stringify({
@@ -2955,8 +2974,53 @@ describe("System E2E Phase 2 ACP owner restart", function () {
         }),
       );
       assert.isNotEmpty(active!.inputManifestPath);
+      // The record carries a precomputed path, so only the file proves the run
+      // actually reached its input stage.
+      assert.isTrue(
+        await IOUtils.exists(active!.inputManifestPath!),
+        JSON.stringify({
+          status: active!.status,
+          requestId: active!.requestId,
+          error: active!.error,
+          executionError,
+          peerEvidence: await IOUtils.readUTF8(evidencePath),
+          runtimeLogs: listRuntimeLogs({
+            workflowId: workflow!.manifest.id,
+            limit: 40,
+          }).map((entry) => ({
+            stage: entry.stage,
+            message: entry.message,
+            details: entry.details,
+            error: entry.error?.message,
+          })),
+          tasks: listWorkflowTasks().filter(
+            (task) => task.backendId === backend.id,
+          ),
+        }),
+      );
       assert.isTrue(await IOUtils.exists(evidencePath));
-      assert.equal(active!.status, "running");
+      assert.equal(
+        active!.status,
+        "running",
+        JSON.stringify({
+          requestId: active!.requestId,
+          backendId: active!.backendId,
+          status: active!.status,
+          error: active!.error,
+          inputManifestPath: active!.inputManifestPath,
+          executionError,
+          peerEvidence: await IOUtils.readUTF8(evidencePath),
+          runtimeLogs: listRuntimeLogs({
+            requestId: active!.requestId,
+            limit: 40,
+          }).map((entry) => ({
+            stage: entry.stage,
+            message: entry.message,
+            details: entry.details,
+            error: entry.error?.message,
+          })),
+        }),
+      );
       assert.isTrue(
         listWorkflowTasks().some(
           (task) => task.requestId === active!.requestId,
@@ -3182,70 +3246,97 @@ describe("System E2E Phase 2 SkillRunner apply restart", function () {
           (run) =>
             run.backendId === backend.id && !previousRunKeys.has(run.runKey),
         );
-      const findParentRef = (run: ReturnType<typeof findRun>) =>
-        (run?.requestPayload as {
-          targetParentRef?: { libraryId: number; key: string };
-        })?.targetParentRef;
-      try {
-        await Promise.race([
-          waitUntil(() => applyEntered, 60_000, "SR-02 apply hook"),
-          pending.then(() => {
-            throw new Error("system_e2e_apply_finished_before_restart");
-          }),
-        ]);
-        const run = findRun();
-        assert.isOk(run);
-        assert.isNotEmpty(run!.requestId);
-        assert.equal(run!.apply.state, "running");
-        const parentRef = findParentRef(run);
-        assert.isOk(parentRef);
-        const parent = Zotero.Items.getByLibraryAndKey(
-          parentRef!.libraryId,
-          parentRef!.key,
-        );
-        assert.isOk(parent);
-        assert.isEmpty(parent!.getTags());
-        const processId = Number(
-          (Zotero.Utilities.Internal as any).getProcessID?.() || 0,
-        );
-        assert.isAbove(processId, 0);
-        await IOUtils.writeUTF8(
-          statePath,
-          JSON.stringify({
-            operationId,
-            processId,
-            backendId: backend.id,
-            runKey: run!.runKey,
-            requestId: run!.requestId,
-            parentRef,
-            previousBackendConfig,
-          }),
-        );
-        await emitZoteroTestDebug({
-          kind: "system-e2e-owner-restart-request",
-          caseId: "SR-02",
-          operationId,
-          processId,
-        });
-        await Zotero.Promise.delay(30_000);
-        throw new Error("system_e2e_owner_restart_not_performed");
-      } finally {
-        releaseApply();
-        await pending.catch(() => undefined);
-        const run = findRun();
-        if (run) deletePluginRunStoreEntry("skillrunner", run.runKey);
-        const parentRef = findParentRef(run);
-        if (parentRef) {
-          const parent = Zotero.Items.getByLibraryAndKey(
-            parentRef.libraryId,
-            parentRef.key,
-          );
-          if (parent) await parent.eraseTx();
+      let run = findRun();
+      for (let attempt = 0; attempt < 20_000; attempt += 1) {
+        run = findRun();
+        if (
+          run &&
+          listSkillRunnerRunEvents(run.runKey).some(
+            (event) => event.type === "apply.started",
+          )
+        )
+          break;
+        if (run && ["failed", "canceled", "succeeded"].includes(run.status)) {
+          break;
         }
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      assert.isOk(run);
+      const events = listSkillRunnerRunEvents(run!.runKey);
+      // The record's requestId is assigned by a separate submit fact and can
+      // still be empty here, but apply.started always carries the request
+      // identity of the apply this case restarts. Persist that one, because the
+      // resumed phase filters runtime logs by it to prove no replay happened.
+      const applyStarted = events.find(
+        (event) => event.type === "apply.started",
+      );
+      const requestId = String(applyStarted?.requestId || run!.requestId || "");
+      const started = !!applyStarted;
+      const settled = events.some(
+        (event) =>
+          event.type === "apply.succeeded" || event.type === "apply.failed",
+      );
+      const parentRefValue = (
+        run!.requestPayload as {
+          targetParentRef?: { libraryId: number; key: string };
+        }
+      )?.targetParentRef;
+      // The restart boundary is the started-but-unsettled apply. Report it as
+      // such before any downstream identity assertion, so a missed window is
+      // never disguised as an unrelated empty-value failure.
+      if (!started || settled) {
+        // Report why the window was missed instead of a bare boundary error.
+        const diagnosis = JSON.stringify({
+          runKey: run!.runKey,
+          requestId: run!.requestId,
+          status: run!.status,
+          submitPhase: run!.submitPhase,
+          applyState: run!.apply,
+          resultState: run!.result,
+          error: run!.error,
+          eventTypes: events.map((event) => event.type),
+        });
+        await pending;
+        deletePluginRunStoreEntry("skillrunner", run!.runKey);
+        const parent = parentRefValue
+          ? Zotero.Items.getByLibraryAndKey(
+              parentRefValue.libraryId,
+              parentRefValue.key,
+            )
+          : null;
+        if (parent) await parent.eraseTx();
         setPref("backendsConfigJson", previousBackendConfig);
         setDebugModeOverrideForTests();
-        await IOUtils.remove(statePath, { ignoreAbsent: true });
+        throw new Error(
+          `system_e2e_apply_started_external_boundary_not_hit: ${diagnosis}`,
+        );
       }
+      assert.isNotEmpty(requestId);
+      assert.isOk(parentRefValue);
+      const processId = Number(
+        (Zotero.Utilities.Internal as any).getProcessID?.() || 0,
+      );
+      assert.isAbove(processId, 0);
+      await IOUtils.writeUTF8(
+        statePath,
+        JSON.stringify({
+          operationId,
+          processId,
+          backendId: backend.id,
+          runKey: run!.runKey,
+          requestId,
+          parentRef: parentRefValue,
+          previousBackendConfig,
+          checkpointUsed: false,
+        }),
+      );
+      await emitZoteroTestDebug({
+        kind: "system-e2e-owner-restart-request",
+        caseId: "SR-02",
+        operationId,
+        processId,
+      });
+      throw new Error("system_e2e_owner_restart_not_performed");
     }
 
     const state = JSON.parse(await IOUtils.readUTF8(statePath)) as {

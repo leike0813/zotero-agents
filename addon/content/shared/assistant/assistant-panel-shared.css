@@ -546,6 +546,10 @@ summary,
   min-width: 0;
 }
 
+.assistant-banner-expanded-selectors.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .assistant-banner-picker-trigger {
   display: flex;
   align-items: center;
@@ -613,11 +617,26 @@ summary,
 .assistant-banner-expanded-task-header .assistant-panel-meta-pill {
   flex: 0 1 auto;
   min-width: 0;
+  align-items: center;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.assistant-banner-expanded-task-header
+  .assistant-panel-meta-pill:first-child:not(:last-child) {
+  flex: 0 0 auto;
+  max-width: 48%;
+}
+
+.assistant-banner-expanded-task-header .assistant-panel-meta-pill > strong {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .assistant-banner-expanded-task-header .assistant-panel-meta-pill > span {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -762,6 +781,11 @@ summary,
 
 .assistant-banner-expanded-status .assistant-panel-indicator-value {
   display: inline;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Backend & Session Picker Popover List */
@@ -2164,7 +2188,7 @@ summary,
 
 .assistant-panel-meta-pill {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   min-height: auto;
   padding: 0;
@@ -2173,13 +2197,15 @@ summary,
   background: transparent;
   color: var(--asst-muted);
   font-size: 12px;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .assistant-panel-meta-pill strong {
+  flex: 0 0 auto;
   color: var(--asst-muted);
   font-weight: 600;
   font-size: 11px;
+  white-space: nowrap;
 }
 
 .assistant-panel-indicators {
@@ -2207,8 +2233,10 @@ summary,
 }
 
 .assistant-panel-indicator-label {
+  flex: 0 0 auto;
   color: var(--asst-muted);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .assistant-panel-indicator-value {
@@ -2600,6 +2628,70 @@ summary,
   background: var(--asst-surface-soft);
 }
 
+.assistant-panel-reply-resources {
+  padding: 6px 28px 0 8px;
+}
+
+.assistant-panel-reply-resource-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-panel-reply-resource {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--asst-line);
+  border-radius: var(--asst-radius-sm);
+  background: var(--asst-surface-soft);
+  color: var(--asst-text-soft);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.assistant-panel-reply-resource.is-unavailable {
+  border-color: var(--asst-danger);
+  color: var(--asst-danger);
+}
+
+.assistant-panel-reply-resource-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-panel-reply-resource-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--asst-muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.assistant-panel-reply-resource-remove:hover:not(:disabled),
+.assistant-panel-reply-resource-remove:focus-visible {
+  background: var(--zs-surface-hover);
+  color: var(--asst-text);
+}
+
 .assistant-panel-reply-input {
   width: 100%;
   min-height: 36px;
@@ -2683,6 +2775,28 @@ summary,
   color: var(--asst-text);
 }
 
+.assistant-panel-reply-footer .assistant-panel-reply-resource-add {
+  flex: 0 0 auto;
+  width: 26px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.assistant-panel-reply-footer .assistant-panel-reply-resource-add:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.assistant-panel-reply-footer
+  .assistant-panel-reply-resource-add:hover:not(:disabled)
+  .assistant-composer-control-icon,
+.assistant-panel-reply-footer
+  .assistant-panel-reply-resource-add:focus-visible
+  .assistant-composer-control-icon {
+  color: var(--asst-text);
+}
+
 .assistant-composer-control-icon {
   flex: 0 0 auto;
   --zs-icon-size: 14px;
@@ -2761,6 +2875,10 @@ summary,
   .assistant-panel-reply-footer .assistant-composer-picker-trigger {
     padding: 0 6px;
     gap: 0;
+  }
+
+  .assistant-panel-reply-footer .assistant-panel-reply-resource-add {
+    padding: 0;
   }
 }
 
@@ -2850,6 +2968,16 @@ summary,
 
 .assistant-details-quick-action:hover:not(:disabled) .zs-icon {
   color: var(--asst-accent);
+}
+
+.assistant-details-quick-action[data-assistant-copy-state="copied"],
+.assistant-details-quick-action[data-assistant-copy-state="copied"] .zs-icon {
+  color: var(--asst-success);
+}
+
+.assistant-details-quick-action[data-assistant-copy-state="failed"],
+.assistant-details-quick-action[data-assistant-copy-state="failed"] .zs-icon {
+  color: var(--asst-danger);
 }
 
 .assistant-panel-context-entry {
@@ -3999,6 +4127,36 @@ details.assistant-panel-details-section[open]
   text-transform: uppercase;
 }
 
+.assistant-transcript-row.is-assistant-continuation:not(.has-revision) {
+  position: relative;
+}
+
+.assistant-transcript.plain-mode
+  .assistant-transcript-row.is-assistant-continuation {
+  padding-top: 4px;
+}
+
+.assistant-transcript-row.is-assistant-continuation:not(.has-revision)
+  > .assistant-transcript-meta {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.assistant-transcript.bubble-mode
+  .assistant-transcript-row.is-assistant-continuation:not(.has-revision)
+  > .assistant-transcript-meta {
+  top: 6px;
+  right: 8px;
+}
+
+.assistant-transcript-row.is-assistant-continuation:not(.has-revision)
+  .assistant-message-copy-button {
+  pointer-events: auto;
+}
+
 .assistant-message-copy-button {
   margin-left: auto;
   display: inline-flex;
@@ -4663,6 +4821,10 @@ details.assistant-panel-details-section[open]
   .assistant-banner-expanded-selectors {
     grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
     gap: 4px;
+  }
+
+  .assistant-banner-expanded-selectors.is-single {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .assistant-banner-picker-trigger {

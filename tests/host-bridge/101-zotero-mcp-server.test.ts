@@ -1,4 +1,8 @@
 import { assert } from "chai";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { withMockCanonicalIngestIdentityDatabase } from "../helpers/canonicalIngestIdentityDatabase";
 import {
   clearRuntimeLogs,
@@ -37,6 +41,13 @@ import {
   type ZoteroHostCanonicalMutationControl,
 } from "../../src/modules/zoteroHostCapabilityBroker";
 import { createFailClosedZoteroHostCapabilityBroker } from "../helpers/zoteroHostCapabilityBrokerHarness";
+import { getPref, setPref } from "../../src/utils/prefs";
+import {
+  putPiCredential,
+  deletePiCredential,
+} from "../../src/modules/piCredentialStore";
+import { createPiMcpToolSources } from "../../src/modules/piMcpToolSources";
+import { applyPiMcpSourceChange } from "../../src/modules/piMcpSourceRegistry";
 
 const ZOTERO_MCP_TOOL_GET_CURRENT_VIEW = "context.get_current_view";
 const ZOTERO_MCP_TOOL_GET_SELECTED_ITEMS = "context.get_selected_items";
@@ -253,14 +264,9 @@ async function createMcpSdkClient(args: {
   if (isRealZoteroRuntime()) {
     throw new Error("MCP SDK client is only available in Node tests");
   }
-  const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
-    dynamicImport<typeof import("@modelcontextprotocol/sdk/client/index.js")>(
-      "@modelcontextprotocol/sdk/client/index.js",
-    ),
-    dynamicImport<
-      typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js")
-    >("@modelcontextprotocol/sdk/client/streamableHttp.js"),
-  ]);
+  const { Client, StreamableHTTPClientTransport } = await dynamicImport<
+    typeof import("@modelcontextprotocol/client")
+  >("@modelcontextprotocol/client");
   const client = new Client({
     name: args.name,
     version: "0.0.0",
@@ -555,10 +561,18 @@ describe("embedded Zotero MCP server protocol", function () {
       listItems.description,
       "compact parent Zotero library item summaries",
     );
+    const initialized = await handleZoteroMcpRequestForTests({
+      jsonrpc: "2.0",
+      id: "guide",
+      method: "initialize",
+      params: {},
+    });
     assert.include(
-      listItems.description,
-      "Up to nine ordinary tool requests may be in flight",
+      (initialized as any).result.instructions,
+      "zotero_mcp_inflight_limit",
     );
+    assert.notInclude(listItems.description, "zotero_mcp_inflight_limit");
+    assert.equal(listItems.inputSchema.properties.limit.default, 25);
     const noteDetail = (response as any).result.tools.find(
       (tool: { name: string }) => tool.name === ZOTERO_MCP_TOOL_GET_NOTE_DETAIL,
     );
@@ -709,7 +723,22 @@ describe("embedded Zotero MCP server protocol", function () {
     assert.strictEqual(unknown.error.code, -32602);
     assert.match(unknown.error.message, /unknown|additional/i);
     assert.strictEqual(wrongType.error.code, -32602);
-    assert.isNotEmpty(wrongType.error.data.details.violations);
+    assert.isTrue(
+      wrongType.error.data.details.violations.some(
+        (v: { path?: string; actualType?: string }) =>
+          v.path === "/query" && v.actualType === "number",
+      ),
+    );
+    for (const args of [[], null, "not an object"]) {
+      const invalid: any = await handleZoteroMcpRequestForTests({
+        jsonrpc: "2.0",
+        id: "invalid-envelope",
+        method: "tools/call",
+        params: { name: ZOTERO_MCP_TOOL_GET_CURRENT_VIEW, arguments: args },
+      });
+      assert.equal(invalid.error?.code, -32602);
+      assert.property(invalid.error.data, "suggestion");
+    }
   });
 
   it("returns 202 with no body for Streamable HTTP notifications", async function () {
@@ -2806,6 +2835,102 @@ describe("embedded Zotero MCP server protocol", function () {
     } finally {
       await client.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("discovers and calls an automatically admitted outbound Pi MCP source over HTTP", async function () {
+    if (isRealZoteroRuntime()) this.skip();
+    this.timeout(15000);
+    const priorRegistry = String(getPref("piMcpSourceRegistryJson") || "");
+    const token = configureZoteroMcpServerForTests({
+      resolveZoteroHostCapabilityBroker: () =>
+        createFailClosedZoteroHostCapabilityBroker({
+          context: {
+            getCurrentView: () => ({
+              target: "library",
+              libraryId: 7,
+              libraryIds: [7],
+              selectionEmpty: true,
+              currentItem: null,
+              selectedSources: [],
+            }),
+          },
+        }),
+    });
+    const server = await createNodeMcpTestServer();
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    assert.isObject(address);
+    const url = `http://127.0.0.1:${(address as { port: number }).port}/mcp`;
+    // The Node shard has no Mozilla HTTP transport, so this integration test
+    // drives the official client over Node fetch. Brokered HTTP policy is
+    // covered by tests/runtime/262-pi-brokered-web-network.test.ts.
+    const runtime = createPiMcpToolSources({
+      openClient: async (source, invalidate) => {
+        const client = new Client(
+          { name: "zotero-agents", version: "0.9.0" },
+          { listMaxPages: 16 },
+        );
+        client.setNotificationHandler(
+          "notifications/tools/list_changed",
+          async () => invalidate(),
+        );
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(String(source.url)), {
+            requestInit: { headers: { Authorization: `Bearer ${token}` } },
+            fetch: globalThis.fetch,
+          }),
+        );
+        return client;
+      },
+    });
+    try {
+      await putPiCredential({
+        id: "mcp-http-fixture",
+        label: "HTTP fixture",
+        namespace: "mcp-source",
+        material: { kind: "mcp-secret", secret: `Bearer ${token}` },
+      });
+      await applyPiMcpSourceChange({
+        sources: [
+          {
+            id: "host-fixture",
+            label: "Host fixture",
+            transport: "http",
+            url,
+            enabled: true,
+            authentication: { kind: "apiKey", field: "Authorization" },
+            bindings: [{ field: "Authorization", secret: `Bearer ${token}` }],
+            approveLocalNetwork: true,
+          },
+        ],
+      });
+      const found = await runtime.testSource("host-fixture");
+      const tool = found.find(
+        (entry) => entry.name === ZOTERO_MCP_TOOL_GET_CURRENT_VIEW,
+      );
+      assert.isOk(tool);
+      const catalog = await runtime.getCatalogForTurn();
+      assert.isOk(
+        catalog.tools.find(
+          (entry) => entry.name === ZOTERO_MCP_TOOL_GET_CURRENT_VIEW,
+        ),
+      );
+      const result = await runtime.callTool(
+        catalog,
+        "host-fixture",
+        tool!.name,
+        {},
+        new AbortController().signal,
+      );
+      assert.equal(result.status, "completed");
+    } finally {
+      await runtime.dispose();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      setPref("piMcpSourceRegistryJson", priorRegistry);
+      await deletePiCredential("mcp-http-fixture", "mcp-source");
     }
   });
 

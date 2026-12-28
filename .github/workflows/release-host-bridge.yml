@@ -75,6 +75,7 @@ jobs:
           release_set_id="$(jq -r .releaseSetId releases/host-bridge/release-set.json)"
           test "$release_set_id" = "${{ inputs.release_set_id }}"
           test "$(jq -r .prebuildRequired .host-bridge-plan.json)" = "false"
+          jq -e '.unexplainedSurfaces == []' .host-bridge-plan.json
           cli_aggregate="$(jq -r .cli.binaryAggregateSha256 releases/host-bridge/release-set.json)"
           echo "release_set_id=$release_set_id" >> "$GITHUB_OUTPUT"
           echo "cli_aggregate=$cli_aggregate" >> "$GITHUB_OUTPUT"
@@ -139,7 +140,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: host-bridge-release-${{ needs.plan.outputs.release_set_id }}
-          path: host-bridge-artifacts
+          # Keep the profile's .gitignore without uploading the prebuild checkout.
+          include-hidden-files: true
+          path: |
+            host-bridge-artifacts/surfaces
+            host-bridge-artifacts/finalize
+            host-bridge-artifacts/prebuild.commit
           if-no-files-found: error
 
   publish:
@@ -172,6 +178,7 @@ jobs:
           HOST_BRIDGE_SOURCE_COMMIT="${{ inputs.source_sha }}" npm run render:host-bridge-surface
           test "$(jq -r .releaseSetId releases/host-bridge/release-set.json)" = "${{ inputs.release_set_id }}"
           test "$(jq -r .source.commit releases/host-bridge/release-set.json)" = "${{ inputs.source_sha }}"
+          npx tsx scripts/host-bridge/materialize-host-bridge-surfaces.ts --verify-root=host-bridge-artifacts/surfaces
           npx tsx scripts/host-bridge/host-bridge-release-controller.ts init \
             --release-set=releases/host-bridge/release-set.json \
             --receipt=release-receipt.json \
@@ -241,16 +248,21 @@ jobs:
           record_surface libraryAgent .publish/library.commit pending
           publish_surface profile host-bridge-artifacts/surfaces/librarian-profile leike0813/zotero-librarian-profile "$(jq -r .surfaces.librarianProfile.mutableRef releases/host-bridge/release-set.json)"
           record_surface librarianProfile .publish/profile.commit complete
-      - name: Verify immutable manifests
+      - name: Verify immutable tags and payloads
         shell: bash
         run: |
           set -euo pipefail
           printf 'verify\n' > .release-step
           release_id="${{ needs.plan.outputs.release_set_id }}"
-          verify_manifest() {
-            repo="$1"; source="$2"
-            gh api "repos/$repo/contents/manifest.json?ref=host-bridge/$release_id" --jq .content | base64 -d > .remote-manifest.json
-            diff -u <(jq -S . "$source/manifest.json") <(jq -S . .remote-manifest.json)
+          verified="$(mktemp -d)"
+          export_remote_tag() {
+            local name="$1" target="$verified/$2" work=".publish/$1"
+            git -C "$work" fetch --no-tags origin "refs/tags/host-bridge/$release_id"
+            local commit
+            commit="$(git -C "$work" rev-parse 'FETCH_HEAD^{commit}')"
+            test "$commit" = "$(cat ".publish/$name.commit")"
+            mkdir "$target"
+            git -C "$work" archive "$commit" | tar -x -C "$target"
           }
           record_verification() {
             surface="$1"; commit_file="$2"; step_status="$3"
@@ -259,11 +271,12 @@ jobs:
               --surface-status=verified --surface="$surface" \
               "--$surface-commit=$(cat "$commit_file")"
           }
-          verify_manifest leike0813/zotero-agents host-bridge-artifacts/surfaces/cli-bundle
+          export_remote_tag cli cli-bundle
+          export_remote_tag library library-agent
+          export_remote_tag profile librarian-profile
+          npx tsx scripts/host-bridge/materialize-host-bridge-surfaces.ts --verify-root="$verified"
           record_verification cliBundle .publish/cli.commit pending
-          verify_manifest leike0813/zotero-library-agent-bundle host-bridge-artifacts/surfaces/library-agent
           record_verification libraryAgent .publish/library.commit pending
-          verify_manifest leike0813/zotero-librarian-profile host-bridge-artifacts/surfaces/librarian-profile
           record_verification librarianProfile .publish/profile.commit complete
       - name: Advance mutable pointers after all immutable surfaces verify
         shell: bash
@@ -297,7 +310,7 @@ jobs:
           git fetch origin "$HOST_BRIDGE_SOURCE_BRANCH"
           changed="$(git diff --name-only "$source_sha..origin/$HOST_BRIDGE_SOURCE_BRANCH" -- \
             rust/zotero-bridge contracts/host-bridge releases/host-bridge skills_src profiles_src workflows_builtin \
-            scripts/host-bridge)"
+            scripts/host-bridge src/workflows/manifestContract.ts src/config/defaults.ts)"
           if [ -n "$changed" ]; then
             printf 'Host Bridge inputs changed while publishing:\n%s\n' "$changed" >&2
             exit 1

@@ -207,7 +207,7 @@ export async function runCiGate(
             [
               "test:synthesis-rust-sidecar",
               "test:host-bridge:rust",
-              "test:acp-ws-bridge:rust",
+              "test:stdio-bridge:rust",
             ].includes(stage.script),
           )) {
             if (interrupted) break;

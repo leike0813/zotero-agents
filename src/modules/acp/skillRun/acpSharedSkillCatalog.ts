@@ -3,11 +3,14 @@ import type {
   PluginSkillRegistrySnapshot,
 } from "../../workflow/catalog/pluginSkillRegistry";
 import {
+  ACP_SKILL_CACHE_DIR,
+  ACP_SKILL_CACHE_INDEX,
+  RUNTIME_TREE_POLICIES,
   copyRuntimeDirectory,
   copyRuntimeTree,
   getRuntimePersistencePaths,
   readRuntimeTextFile,
-  runtimePathExists,
+  scanRuntimeTree,
   writeRuntimeTextFile,
 } from "../../runtimePersistence";
 import { joinPath } from "../../../utils/path";
@@ -96,24 +99,41 @@ async function buildAcpSharedSkillCatalogImpl(args: {
   );
   const baseRoot =
     normalizeString(args.catalogRootDir) ||
-    joinPath(getRuntimePersistencePaths().cacheDir, "acp-shared-skill-catalog");
+    joinPath(getRuntimePersistencePaths().cacheDir, ACP_SKILL_CACHE_DIR);
   const catalogId = buildCatalogId(
     effectiveEntries,
     args.registry.hostBridgePluginSkillBundle,
   );
   const catalogRoot = joinPath(baseRoot, catalogId);
   const skillsRoot = joinPath(catalogRoot, "skills");
-  const indexPath = joinPath(catalogRoot, "zotero-skill-catalog.json");
+  const indexPath = joinPath(catalogRoot, ACP_SKILL_CACHE_INDEX);
   const existingIndex = await readJsonFile(indexPath);
   const canReuse =
     existingIndex?.catalogId === catalogId &&
     Array.isArray(existingIndex.entries);
   const diagnostics: AcpSharedSkillCatalog["diagnostics"] = [];
   const entries: AcpSharedSkillCatalogEntry[] = [];
+  let reused = canReuse;
   for (const entry of effectiveEntries) {
     const catalogSkillRoot = joinPath(skillsRoot, entry.skillId);
-    let catalogTree;
-    if (!canReuse || !(await runtimePathExists(catalogSkillRoot))) {
+    const expected = entry.runtimeTreeManifest?.entries;
+    let catalogTree =
+      canReuse && expected
+        ? await scanRuntimeTree(catalogSkillRoot, RUNTIME_TREE_POLICIES.skill)
+        : undefined;
+    if (
+      !catalogTree ||
+      catalogTree.issues.length ||
+      !expected ||
+      catalogTree.entries.length !== expected.length ||
+      catalogTree.entries.some(
+        (file, i) =>
+          file.relativePath !== expected[i].relativePath ||
+          file.kind !== expected[i].kind ||
+          file.size !== expected[i].size,
+      )
+    ) {
+      reused = false;
       catalogTree = entry.runtimeTreeManifest
         ? await copyRuntimeTree({
             manifest: entry.runtimeTreeManifest,
@@ -129,7 +149,7 @@ async function buildAcpSharedSkillCatalogImpl(args: {
       sourceDir: catalogSkillRoot,
       skillMdPath: joinPath(catalogSkillRoot, "SKILL.md"),
       runnerJsonPath: joinPath(catalogSkillRoot, "assets", "runner.json"),
-      ...(catalogTree ? { runtimeTreeManifest: catalogTree } : {}),
+      runtimeTreeManifest: catalogTree,
     };
     const resourceManifest = await buildAcpSkillResourceManifest(
       catalogEntry,
@@ -173,7 +193,7 @@ async function buildAcpSharedSkillCatalogImpl(args: {
   await writeRuntimeTextFile(indexPath, JSON.stringify(index, null, 2));
   diagnostics.push({
     level: "info",
-    code: canReuse
+    code: reused
       ? "acp_shared_skill_catalog_reused"
       : "acp_shared_skill_catalog_built",
     message: `ACP shared skill catalog ${catalogId} contains ${entries.length} skill(s).`,

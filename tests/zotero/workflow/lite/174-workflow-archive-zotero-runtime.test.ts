@@ -63,8 +63,6 @@ describe("workflow archive Zotero runtime", function () {
       primaryFailure = { error };
     }
     try {
-      // Gecko's ZIP entry enumerator can keep the Windows mapping until GC.
-      if (Zotero.isWin) Components.utils.forceGC();
       await fixture.cleanup();
     } catch (cleanupError) {
       if (!primaryFailure) throw cleanupError;

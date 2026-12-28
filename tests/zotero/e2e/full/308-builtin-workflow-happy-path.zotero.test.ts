@@ -11,7 +11,10 @@ import { createBackendsPrefsDocument } from "../../../../src/backends/registry";
 import type { BackendInstance } from "../../../../src/backends/types";
 import { createAcpBackendFromPresetOptions } from "../../../../src/modules/acp/chat/acpBackendPresets";
 import { probeAcpBackendRuntimeOptions } from "../../../../src/modules/acp/transport/acpBackendProbe";
-import { shutdownAcpWebSocketBridgeService } from "../../../../src/modules/acp/transport/acpWebSocketBridgeService";
+import {
+  getWindowsStdioBridgeSnapshot,
+  shutdownWindowsStdioBridgeService,
+} from "../../../../src/platform/windowsStdioBridgeService";
 import {
   listAcpSkillRuns,
   deleteAcpSkillRunRecords,
@@ -145,7 +148,8 @@ async function importPrivateSource(
 {
   const live = readDiagnosticsEnv("ZOTERO_WORKFLOW_E2E_MODE") === "live";
   describe("Builtin Workflow happy paths", function () {
-    this.timeout(0);
+    // Private capture can pause for an operator between workflows.
+    this.timeout(live ? 0 : 90 * 60_000);
 
     systemE2ECase(
       "WF-01",
@@ -173,6 +177,8 @@ async function importPrivateSource(
           mirror: getPref("contentDevFeedMirrorUrl"),
           workflowDir: getPref("workflowDir"),
         };
+        const ownsStdioBridge =
+          Zotero.isWin && !getWindowsStdioBridgeSnapshot();
         const priorRuns = new Set(
           listAcpSkillRuns().map((run) => run.requestId),
         );
@@ -432,10 +438,32 @@ async function importPrivateSource(
                   "workflow_capture_workflow_missing",
                 );
                 const win = Zotero.getMainWindow() as _ZoteroTypes.MainWindow;
-                await win.ZoteroPane.collectionsView.selectLibrary(1);
-                if (selectedIds.length)
-                  await win.ZoteroPane.selectItems(selectedIds);
-                else win.ZoteroPane.itemsView.selection.clearSelection();
+                await privateWrite("current.json", {
+                  stage,
+                  phase: "selection",
+                });
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const timeout = new Promise<never>((_, reject) => {
+                  timer = setTimeout(
+                    () =>
+                      reject(new Error("workflow_capture_selection_timeout")),
+                    60_000,
+                  );
+                });
+                try {
+                  await Promise.race([
+                    win.ZoteroPane.collectionsView.selectLibrary(1),
+                    timeout,
+                  ]);
+                  if (selectedIds.length)
+                    await Promise.race([
+                      win.ZoteroPane.selectItems(selectedIds),
+                      timeout,
+                    ]);
+                  else win.ZoteroPane.itemsView.selection.clearSelection();
+                } finally {
+                  clearTimeout(timer);
+                }
                 const before = new Set(
                   listAcpSkillRuns().map((run) => run.requestId),
                 );
@@ -1434,7 +1462,7 @@ async function importPrivateSource(
               }
               return "passed" as const;
             } finally {
-              await shutdownAcpWebSocketBridgeService();
+              if (ownsStdioBridge) await shutdownWindowsStdioBridgeService();
             }
           },
           healthGate: () => observeSystemE2EHealth(),

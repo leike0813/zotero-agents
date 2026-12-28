@@ -8,36 +8,46 @@ Help new and returning Zotero users discover changes in the installed release an
 
 ### Requirement: Display the current announcement once per profile
 
-After startup and main-window readiness, the plugin SHALL display the current unseen announcement in a non-modal window. Display history SHALL use the announcement ID and record it only when the body is shown. Multiple main windows SHALL share one announcement per startup.
+The plugin SHALL open one non-modal window after startup and main-window readiness. It SHALL order eligible pages by semantic version and persist only displayed IDs or explicitly dismissed pages per profile.
+
+#### Scenario: First install
+
+- **WHEN** a new profile starts
+- **THEN** show the guide and latest eligible announcement only, excluding older pages on later starts.
 
 #### Scenario: First install or upgrade
 
-- **WHEN** the current announcement ID is new to the profile
-- **THEN** the plugin shows its bundled announcement, including when earlier IDs have already been seen.
+- **WHEN** a user upgrades across several announcements
+- **THEN** show unseen applicable versions oldest first, preserve legacy IDs, and retry pages closed before display on the next start.
 
 #### Scenario: Releases share an announcement
 
-- **WHEN** a later normal startup uses an ID already shown to the profile
-- **THEN** the announcement stays closed, including after an update to another build carrying that ID.
+- **WHEN** no applicable page remains
+- **THEN** do not open a window.
 
 #### Scenario: Window fails to display
 
-- **WHEN** the announcement closes or fails before its body is shown
-- **THEN** the next startup can present it again.
+- **WHEN** the window fails before showing any body
+- **THEN** the same pending pages remain eligible on restart.
 
 #### Scenario: Debug startup
 
-- **WHEN** debug mode is enabled
-- **THEN** each startup shows the current announcement once regardless of display history and preserves the normal profile history.
+- **WHEN** debug is enabled
+- **THEN** show the guide and every bundled page at startup and on demand without consuming normal read history.
 
 ### Requirement: Release content is localized and replaceable
 
-Each release SHALL be able to supply its own announcement ID, introduction, highlights and optional migration guidance. The plugin SHALL render the bundled text offline in all supported UI languages.
+The plugin SHALL discover versioned offline assets at build time, validate all UI languages and expose only supported actions.
 
 #### Scenario: A release has migration guidance
 
-- **WHEN** the user reads the 0.9.0 announcement
-- **THEN** it explains independent Synthesis processing, the frontend rewrite, optional semantic search and the new literature scoring with its score-only rerun for migrated papers, identifies legacy References and Citation Analysis data, and offers an action to open Dashboard → Migrations using the localized navigation labels.
+- **WHEN** the user reads 0.9.0
+- **THEN** preserve the Synthesis, frontend, semantic search, literature scoring and legacy References and Citation Analysis guidance and localized Dashboard migration action.
+
+#### Scenario: First steps
+
+- **WHEN** opening the guide or 0.10.0
+- **THEN** offer built-in Agent settings, with content installation, workspace and help available from the guide.
 
 ### Requirement: Invite voluntary GitHub Stars
 

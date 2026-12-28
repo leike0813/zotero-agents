@@ -4,7 +4,13 @@ import {
   listBackendsForWorkflow,
 } from "../../../backends/registry";
 import type { BackendInstance } from "../../../backends/types";
+import { compatibleBackendTypesForManifest } from "../../../workflows/manifestContract";
 import { resolveBackendDisplayName } from "../../../backends/displayName";
+import {
+  listPiModelConfigurationChoices,
+  loadPiProviderConfigurationState,
+  resolvePiModelSelection,
+} from "../../piProviderConfiguration";
 import {
   resolveProvider,
   resolveProviderById,
@@ -34,6 +40,8 @@ import { getPref, setPref } from "../../../utils/prefs";
 import { resolveWorkflowRequestKind } from "../catalog/workflowRequestKind";
 import {
   ACP_BACKEND_TYPE,
+  BUILTIN_PI_BACKEND_ID,
+  BUILTIN_PI_BACKEND_TYPE,
   ACP_SKILL_RUN_REQUEST_KIND,
   BACKEND_TYPES,
   PASS_THROUGH_BACKEND_TYPE,
@@ -86,6 +94,7 @@ type WorkflowExecutionContext = {
   runOptions: WorkflowRunOptions;
   hostOptions: WorkflowExecutionOptions["hostOptions"];
   providerId: string;
+  sourceWindow?: unknown;
 };
 
 type WorkflowSettingsSchemaEntry = DashboardWorkflowSchemaEntry;
@@ -139,6 +148,37 @@ export function rebaseWorkflowProviderOptionsForModelProviderChange(args: {
     workflow: args.workflow,
     backend,
   });
+  if (providerId === BUILTIN_PI_BACKEND_TYPE) {
+    if (args.changedKey === "piConnectionId") {
+      delete next.piReasoning;
+      const connectionId = String(next.piConnectionId || "").trim();
+      if (!connectionId) {
+        delete next.piConnectionId;
+        delete next.piConfigurationId;
+      } else {
+        const first = piWorkflowChoices(next).connections.find(
+          (entry) => entry.id === connectionId,
+        )?.models[0];
+        if (first) next.piConfigurationId = first.id;
+        else delete next.piConfigurationId;
+      }
+      return next;
+    }
+    if (args.changedKey === "piConfigurationId") {
+      delete next.piReasoning;
+      const configurationId = String(next.piConfigurationId || "").trim();
+      if (!configurationId) {
+        delete next.piConfigurationId;
+        delete next.piConnectionId;
+      } else if (next.piConnectionId) {
+        const matched = piWorkflowChoices(next).models.find(
+          (entry) => entry.id === configurationId,
+        );
+        if (matched) next.piConnectionId = matched.connectionId;
+      }
+      return next;
+    }
+  }
   const modelKey =
     (providerId === ACP_BACKEND_TYPE &&
       args.changedKey === "acpModelProvider") ||
@@ -231,7 +271,10 @@ export function rebaseWorkflowProviderOptionsForBackendChange(args: {
       }) ||
       entry.enum ||
       [];
-    if (typeof value === "string" && allowed.includes(value))
+    if (
+      typeof value === "string" &&
+      (nextBackend?.type === BUILTIN_PI_BACKEND_TYPE || allowed.includes(value))
+    )
       rebased[key] = value;
     else delete restored[key];
   }
@@ -576,6 +619,143 @@ function constrainSkillRunnerProviderOptionsByMode(args: {
   return next;
 }
 
+const PI_REASONING_FALLBACK_LABELS: Record<string, string> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Very high",
+  max: "Max",
+};
+
+function piReasoningOptionLabel(level: string) {
+  return getStringOrFallback(
+    `zotero-agent-settings-reasoning-${level}` as any,
+    PI_REASONING_FALLBACK_LABELS[level] || level,
+  );
+}
+
+function piWorkflowChoices(options: Record<string, unknown>) {
+  const state = loadPiProviderConfigurationState();
+  const models = listPiModelConfigurationChoices({ state });
+  const cardById = new Map(state.configurations.map((item) => [item.id, item]));
+  const shortLabelOf = (item: (typeof models)[number]) => {
+    const card = cardById.get(item.id);
+    const customName = String(card?.customModel?.name || "").trim();
+    return customName || item.modelId || item.label;
+  };
+  const connections = state.connections
+    .map((connection) => {
+      const connectionModels = models.filter(
+        (item) => item.connectionId === connection.id,
+      );
+      return {
+        id: connection.id,
+        label:
+          String(connection.label || "").trim() ||
+          String(connection.provider || "").trim() ||
+          connection.id,
+        models: connectionModels,
+      };
+    })
+    .filter((entry) => entry.models.length > 0);
+  const fallback = state.defaults.skillRun ?? state.defaults.global;
+  const defaultModel = models.find(
+    (item) => item.id === fallback?.configurationId,
+  );
+  const defaultConnection = defaultModel
+    ? connections.find((entry) => entry.id === defaultModel.connectionId)
+    : undefined;
+  const explicitConfigurationId = String(
+    options.piConfigurationId || "",
+  ).trim();
+  const explicitConnectionId = String(options.piConnectionId || "").trim();
+  const selected = explicitConfigurationId
+    ? models.find((item) => item.id === explicitConfigurationId)
+    : explicitConnectionId
+      ? undefined
+      : defaultModel;
+  const selectedConnectionId =
+    explicitConnectionId ||
+    (explicitConfigurationId ? selected?.connectionId || "" : "");
+  const scopedModels = selectedConnectionId
+    ? models.filter((item) => item.connectionId === selectedConnectionId)
+    : defaultConnection
+      ? models.filter((item) => item.connectionId === defaultConnection.id)
+      : models;
+  const reasoning =
+    (!explicitConfigurationId && fallback?.reasoning) ||
+    state.configurations.find((item) => item.id === selected?.id)?.reasoning ||
+    "off";
+  return {
+    connections,
+    models,
+    scopedModels,
+    defaultConnection,
+    defaultModel,
+    selectedConnectionId,
+    selected,
+    reasoning,
+    shortLabelOf,
+  };
+}
+
+function piWorkflowOverride(options: Record<string, unknown>) {
+  if (!options.piConfigurationId && !options.piReasoning) return undefined;
+  const { selected } = piWorkflowChoices(options);
+  const reasoning = selected?.reasoning.find(
+    (level) => level === options.piReasoning,
+  );
+  if (!selected || (options.piReasoning && !reasoning))
+    throw invalidPiSelection();
+  return { configurationId: selected.id, reasoning };
+}
+
+async function piWorkflowReady(options: Record<string, unknown>) {
+  if (typeof __PI_RUNTIME_ENABLED__ !== "undefined" && !__PI_RUNTIME_ENABLED__)
+    return false;
+  try {
+    const explicit = piWorkflowOverride(options);
+    if (!explicit) {
+      const { defaults } = loadPiProviderConfigurationState();
+      if (!defaults.skillRun && !defaults.global) return false;
+    }
+    const { loadPiModelCatalog } = await import("../../piModelCatalog");
+    const { listPiCredentials } = await import("../../piCredentialStore");
+    resolvePiModelSelection({
+      kind: "skillRun",
+      catalog: await loadPiModelCatalog(),
+      credentials: listPiCredentials(),
+      explicit,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function invalidPiSelection() {
+  return new Error(
+    getStringOrFallback(
+      "workflow-settings-pi-invalid" as any,
+      "The selected model or reasoning effort is unavailable. Please choose again.",
+    ),
+  );
+}
+
+export async function resolveWorkflowExecutionSubmission(
+  args: Parameters<typeof resolveWorkflowSettingsSubmission>[0],
+) {
+  const submission = resolveWorkflowSettingsSubmission(args);
+  if (
+    args.backend.type === BUILTIN_PI_BACKEND_TYPE &&
+    !(await piWorkflowReady(submission.settings.providerOptions || {}))
+  )
+    throw invalidPiSelection();
+  return submission;
+}
+
 export function resolveWorkflowSettingsSubmission(args: {
   workflow: LoadedWorkflow;
   backend: BackendInstance;
@@ -591,9 +771,20 @@ export function resolveWorkflowSettingsSubmission(args: {
       options: settings.providerOptions || {},
     }),
   });
+  const options = settings.providerOptions;
+  let providerOptions = options;
+  if (args.backend.type === BUILTIN_PI_BACKEND_TYPE) {
+    const explicit = piWorkflowOverride(options);
+    delete options.piConnectionId;
+    if (explicit)
+      providerOptions = {
+        ...options,
+        piConfigurationId: explicit.configurationId,
+      };
+  }
   const runtimeProviderOptions = validateProviderOptionsForBackend({
     backend: args.backend,
-    providerOptions: settings.providerOptions,
+    providerOptions,
   });
   return {
     settings,
@@ -614,6 +805,19 @@ function normalizeProviderOptionsForUi(args: {
     workflow: args.workflow,
     backend: args.backend,
   });
+  if (effectiveProviderId === BUILTIN_PI_BACKEND_TYPE) {
+    if (next.piConnectionId === "") delete next.piConnectionId;
+    if (next.piConfigurationId === "") delete next.piConfigurationId;
+    if (next.piReasoning === "") delete next.piReasoning;
+    const explicitConfigId = String(next.piConfigurationId || "").trim();
+    if (explicitConfigId && !String(next.piConnectionId || "").trim()) {
+      const card = loadPiProviderConfigurationState().configurations.find(
+        (item) => item.id === explicitConfigId,
+      );
+      if (card) next.piConnectionId = card.connectionId;
+    }
+    return next;
+  }
   if (
     effectiveProviderId === ACP_BACKEND_TYPE &&
     String(args.backend?.type || "").trim() === ACP_BACKEND_TYPE
@@ -728,13 +932,15 @@ export function updateWorkflowSettings(
     merged,
     incoming: next,
   });
+  const providerOptions = { ...normalized.providerOptions };
+  if (normalized.backendId === BUILTIN_PI_BACKEND_ID) {
+    delete providerOptions.piConnectionId;
+  }
   record[normalizedWorkflowId] = {
     ...normalized,
     providerOptionsMode: undefined,
     runOptions: undefined,
-    providerOptions: isObject(normalized.providerOptions)
-      ? { ...normalized.providerOptions }
-      : {},
+    providerOptions,
   };
   writeSettingsRecord(record);
 }
@@ -843,6 +1049,7 @@ function toRunSchemaEntries(
 }
 
 function toProviderSchemaEntries(args: {
+  forSubmission?: boolean;
   workflow: LoadedWorkflow;
   backend: BackendInstance | undefined;
   providerOptions: Record<string, unknown>;
@@ -911,6 +1118,10 @@ function toProviderSchemaEntries(args: {
             "Leave empty to use default; 20 min if skill has no default.",
         )
       : fallback;
+  const pi =
+    providerId === BUILTIN_PI_BACKEND_TYPE
+      ? piWorkflowChoices(args.providerOptions)
+      : undefined;
   const baseEntries = Object.entries(schema).map(([key, entry]) => {
     const enumValues = entry.type === "string" ? toStringEnum(entry.enum) : [];
     const dynamicEnum =
@@ -938,7 +1149,7 @@ function toProviderSchemaEntries(args: {
       optionKey: key,
       entry,
     });
-    return {
+    const field = {
       key,
       type: entry.type,
       title: localizedText.title,
@@ -979,8 +1190,90 @@ function toProviderSchemaEntries(args: {
             }
           : undefined,
     };
+    if (
+      pi &&
+      (key === "piConnectionId" ||
+        key === "piConfigurationId" ||
+        key === "piReasoning")
+    ) {
+      const follow = getStringOrFallback(
+        "workflow-settings-pi-default" as any,
+        "Follow default",
+      );
+      if (key === "piConnectionId") {
+        const defaultLabel = pi.defaultConnection?.label;
+        return {
+          ...field,
+          allowUnset: true,
+          observedValue: "",
+          disabled: pi.connections.length === 0,
+          options: [
+            {
+              value: "",
+              label: defaultLabel ? `${follow} (${defaultLabel})` : follow,
+            },
+            ...pi.connections.map(({ id, label }) => ({ value: id, label })),
+          ],
+        };
+      }
+      if (key === "piConfigurationId") {
+        if (pi.selectedConnectionId) {
+          const choices = pi.scopedModels.map((item) => ({
+            value: item.id,
+            label: pi.shortLabelOf(item),
+          }));
+          return {
+            ...field,
+            allowUnset: false,
+            disabled: choices.length === 0,
+            options: choices,
+          };
+        }
+        const defaultLabel = pi.defaultModel?.label;
+        const choices = pi.scopedModels.map((item) => ({
+          value: item.id,
+          label: pi.defaultConnection ? pi.shortLabelOf(item) : item.label,
+        }));
+        return {
+          ...field,
+          allowUnset: true,
+          observedValue: "",
+          options: [
+            {
+              value: "",
+              label: defaultLabel ? `${follow} (${defaultLabel})` : follow,
+            },
+            ...choices,
+          ],
+        };
+      }
+      const reasoningLabel = pi.reasoning
+        ? piReasoningOptionLabel(pi.reasoning)
+        : "";
+      const choices = (pi.selected?.reasoning ?? []).map((value) => ({
+        value,
+        label: piReasoningOptionLabel(value),
+      }));
+      return {
+        ...field,
+        allowUnset: true,
+        observedValue: "",
+        options: [
+          {
+            value: "",
+            label: reasoningLabel ? `${follow} (${reasoningLabel})` : follow,
+          },
+          ...choices,
+        ],
+      };
+    }
+    return field;
   });
   const filteredEntries = baseEntries.filter((entry) => {
+    if (entry.key === "piConnectionId") return !!pi;
+    if (entry.key === "piConfigurationId") return !!pi;
+    if (entry.key === "piReasoning")
+      return pi?.selected?.reasoning.some((level) => level !== "off");
     if (
       entry.key === "acpModelProvider" &&
       (!entry.enumValues || entry.enumValues.length === 0)
@@ -1028,6 +1321,7 @@ export function resolveWorkflowAcpCacheState(
 }
 
 export async function buildWorkflowSettingsUiDescriptor(args: {
+  forSubmission?: boolean;
   workflow: LoadedWorkflow;
   draft?: WorkflowExecutionOptions;
   candidateBackends?: BackendInstance[];
@@ -1052,18 +1346,11 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
     : isSkillRunnerContractWorkflow(args.workflow)
       ? await listBackendsForWorkflow(args.workflow)
       : await listBackendsForProvider(manifestProviderId);
+  const compatibleTypes = compatibleBackendTypesForManifest(
+    args.workflow.manifest,
+  );
   const availableBackends = rawCandidateBackends.filter((backend) => {
-    if (isSkillRunnerSequenceWorkflow(args.workflow)) {
-      const backendType = String(backend.type || "").trim();
-      if (backendType !== "skillrunner" && backendType !== ACP_BACKEND_TYPE) {
-        return false;
-      }
-    } else if (isSkillRunnerJobWorkflow(args.workflow)) {
-      const backendType = String(backend.type || "").trim();
-      if (backendType !== "skillrunner" && backendType !== ACP_BACKEND_TYPE) {
-        return false;
-      }
-    } else if (String(backend.type || "").trim() !== manifestProviderId) {
+    if (!compatibleTypes.includes(String(backend.type || "").trim())) {
       return false;
     }
     const backendId = String(backend.id || "").trim();
@@ -1083,7 +1370,13 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
   const profiles = requiresBackendProfile
     ? availableBackends.map((backend) => ({
         id: backend.id,
-        label: `${resolveBackendDisplayName(backend.id, backend.displayName)} (${backend.type})`,
+        label:
+          backend.id === BUILTIN_PI_BACKEND_ID
+            ? getStringOrFallback(
+                "backend-manager-pi-title" as any,
+                "Built-in Agent",
+              )
+            : `${resolveBackendDisplayName(backend.id, backend.displayName)} (${backend.type})`,
       }))
     : [];
   const saved = args.ignoreSavedSettings
@@ -1091,15 +1384,32 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
     : getWorkflowSettings(args.workflow.manifest.id);
   const merged = mergeExecutionOptions(saved, args.draft);
   const profileFromMerged = String(merged.backendId || "").trim();
-  const canAutoSelectProfile = requiresBackendProfile && profiles.length > 0;
-  const selectedProfile = profiles.some(
-    (profile) => profile.id === profileFromMerged,
-  )
-    ? profileFromMerged
-    : canAutoSelectProfile &&
-        (profiles.length === 1 || args.autoSelectFallbackProfile === true)
-      ? profiles[0].id
-      : "";
+  const piIndex = profiles.findIndex(
+    (profile) => profile.id === BUILTIN_PI_BACKEND_ID,
+  );
+  if (piIndex > 0) profiles.unshift(...profiles.splice(piIndex, 1));
+  let selectedProfile =
+    profiles.find((profile) => profile.id === profileFromMerged)?.id || "";
+  let piReady: boolean | undefined;
+  if (
+    !selectedProfile &&
+    profiles.length &&
+    (profiles.length === 1 || args.autoSelectFallbackProfile)
+  ) {
+    selectedProfile = profiles[0].id;
+    if (piIndex >= 0 && profiles.length > 1)
+      piReady = await piWorkflowReady(merged.providerOptions || {});
+    if (piReady === false) {
+      selectedProfile =
+        availableBackends.find(
+          (backend) =>
+            backend.id !== BUILTIN_PI_BACKEND_ID &&
+            backend.enabled !== false &&
+            (backend.type !== ACP_BACKEND_TYPE ||
+              isAcpBackendConnectionTestPassed(backend)),
+        )?.id ?? BUILTIN_PI_BACKEND_ID;
+    }
+  }
   const selectedBackend = selectedProfile
     ? availableBackends.find((entry) => entry.id === selectedProfile)
     : undefined;
@@ -1138,6 +1448,7 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
     },
   });
   const providerSchemaEntries = toProviderSchemaEntries({
+    forSubmission: args.forSubmission,
     workflow: args.workflow,
     backend: selectedBackend,
     providerOptions: uiProviderOptions,
@@ -1209,6 +1520,10 @@ export async function buildWorkflowSettingsUiDescriptor(args: {
     profiles,
     profileEditable,
     profileMissing,
+    piModelUnavailable:
+      args.forSubmission === true &&
+      selectedBackend?.type === BUILTIN_PI_BACKEND_TYPE &&
+      !(piReady ?? (await piWorkflowReady(uiProviderOptions))),
     selectedProfile,
     workflowParams,
     providerOptions: uiProviderOptions,
@@ -1332,7 +1647,7 @@ export async function resolveWorkflowExecutionContext(args: {
     normalizedWorkflowParams: schemaNormalizedWorkflowParams,
   });
   assertRequiredWorkflowParameters(args.workflow.manifest, workflowParams);
-  const submission = resolveWorkflowSettingsSubmission({
+  const submission = await resolveWorkflowExecutionSubmission({
     workflow: args.workflow,
     backend,
     settings: merged,
@@ -1352,6 +1667,7 @@ export async function resolveWorkflowExecutionContext(args: {
       ? { queue: { ...merged.hostOptions.queue } }
       : {},
     providerId,
+    sourceWindow: args.executionOptionsOverride?.sourceWindow,
   };
 }
 

@@ -16,6 +16,8 @@ import {
 } from "./pluginStateStore";
 import { clearRuntimeLogs } from "./runtimeLogManager";
 import {
+  ACP_SKILL_CACHE_DIR,
+  ACP_SKILL_CACHE_INDEX,
   collectRuntimeFiles,
   getRuntimePersistencePaths,
   getRuntimeTemporaryRoots,
@@ -187,9 +189,29 @@ async function collectExpiredRuntimeAssets(args?: {
   for (const { owner, root } of roots) {
     const ttlMs = RUNTIME_EXPIRED_ASSET_TTL_MS[owner];
     const files = await collectRuntimeFiles(root);
+    const activeCatalogs = new Set<string>();
+    if (owner === "cache") {
+      // Copied skill files retain source timestamps. The index records last use.
+      for (const file of files) {
+        const parts = runtimeRelativePath(root, file).split("/");
+        if (
+          parts.length !== 3 ||
+          parts[0] !== ACP_SKILL_CACHE_DIR ||
+          parts[2] !== ACP_SKILL_CACHE_INDEX
+        )
+          continue;
+        const modified = (await statRuntimePath(file)).lastModified;
+        if (modified && nowMs - modified < ttlMs) activeCatalogs.add(parts[1]);
+      }
+    }
     const expired = [] as typeof assets;
     let allExpired = files.length > 0;
     for (const file of files) {
+      if (activeCatalogs.size) {
+        const [dir, catalog] = runtimeRelativePath(root, file).split("/", 2);
+        if (dir === ACP_SKILL_CACHE_DIR && activeCatalogs.has(catalog))
+          continue;
+      }
       const stat = await statRuntimePath(file);
       const lastModified = Number(stat.lastModified || 0);
       if (
@@ -892,6 +914,38 @@ export async function cleanupRuntimePersistenceRetention(args?: {
     retentionDays: retention.retentionDays,
     retentionMs: retention.retentionMs,
   };
+  let piDeleted = 0;
+  let piPending = 0;
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    const piPersistence = await import("./piOwnerPersistence");
+    const { getPiRuntimeLifecycle } = await import("./piRuntimeLifecycle");
+    const lifecycle = getPiRuntimeLifecycle();
+    for (const owner of await piPersistence.listPiOwnerInventory()) {
+      if (lifecycle.closed) break;
+      const options = {
+        nowMs,
+        isPhysicallyOccupied: (ref: typeof owner) =>
+          lifecycle.hasPhysicalHold(ref),
+      };
+      try {
+        const result =
+          owner.kind === "skill_run"
+            ? await piPersistence.cleanupPiSkillRun(owner, undefined, options)
+            : await piPersistence.cleanupPiConversation(
+                owner,
+                undefined,
+                options,
+              );
+        if (result.status === "deleted") piDeleted++;
+        else piPending++;
+      } catch {
+        piPending++;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  details.piOwnersDeleted = piDeleted;
+  details.piOwnersCleanupPending = piPending;
   const removedPaths: string[] = [];
   const { cleanupExpiredAcpSkillRunsForRetention } =
     await import("./acp/skillRun/acpSkillRunPersistence");

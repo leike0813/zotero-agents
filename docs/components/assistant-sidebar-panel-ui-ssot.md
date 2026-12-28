@@ -1,7 +1,8 @@
 # Assistant Sidebar Panel UI SSOT
 
 This document is the single source of truth for the shared UI/UX model of the
-Assistant sidebar panels: ACP Chat, ACP Skills, and SkillRunner.
+Assistant sidebar panels: Zotero Agent conversations and skill runs, External
+Agent conversations and skill runs, and SkillRunner.
 
 The ACP Chat/ACP Skills Host, publication, browser-state, and rendering runtime
 boundary is defined by `docs/components/assistant-workspace-acp-surface-ssot.md`.
@@ -21,21 +22,25 @@ state ownership.
 
 ## Shell Contract
 
-The Assistant sidebar SHALL expose one tab shell with three equal-width tabs.
+The Assistant sidebar exposes two navigation rows. The first selects
+Conversations or Skill Runs. The second selects a source: Zotero Agent and
+External Agent for Conversations; Zotero Agent, External Agent and SkillRunner
+for Skill Runs. Source order and defaults come from the shared source registry.
+Each window remembers the selected source in each lane. Both rows use tab
+semantics, roving focus and Left/Right/Home/End keyboard navigation.
 
-Tab order is fixed:
-
-1. ACP Chat
-2. ACP Skills
-3. SkillRunner
+Sources show owner counts and actionable attention. Only the inactive lane
+shows aggregate attention. Visiting a source does not dismiss pending approval,
+questions or recovery. Background navigation publications update these facts
+without reading owner regions or transcript pages.
 
 The old ACP Chat, ACP Skills, and SkillRunner sidebar buttons SHALL be treated
 as deprecated user-facing entries. Internal open functions may remain, but they
 SHALL route to the unified Assistant shell and activate the requested tab.
 
-The shell SHALL only own tab selection, snapshot/action forwarding, and high
-level frame lifecycle. It SHALL NOT reinterpret child panel state or patch child
-panel DOM outside documented bridge contracts.
+The shell owns source selection, publication/action forwarding, frame lifecycle
+and the ACP conversation creation menu. It reads the invoking banner button
+only to anchor the menu and restore focus; child regions retain DOM ownership.
 
 ## Panel Layout Model
 
@@ -139,24 +144,26 @@ The banner presents the current session, run, or task identity and owns current
 context selection and context lifecycle controls.
 
 Primary information SHOULD include the title and main status. Secondary
-  information MAY include backend, engine, model, workspace short id, updated time,
-  runtime dependency state, or validation state.
+information MAY include backend, engine, model, workspace short id, updated time,
+runtime dependency state, or validation state.
 
-  `Workspace` in banners and user-facing details SHALL mean the agent-run
-  directory only. ACP Chat private conversation storage and backend runtime
-  state are plugin-private persistence directories and SHALL NOT be displayed
-  as Workspace. ACP Skills `workspaceDir` remains a run-local agent workspace;
-  its `.acp` and `result` children are runtime/input-manifest/result
-  artifacts, not separate workspaces. Runner-owned result and audit files may
-  be nested under per-run child directories such as `result/<skillId>.n/` and
-  `.acp/<skillId>.n/` when multiple ACP skill runs share one workspace.
+`Workspace` in banners and user-facing details SHALL mean the agent-run
+directory only. ACP Chat private conversation storage and backend runtime
+state are plugin-private persistence directories and SHALL NOT be displayed
+as Workspace. ACP Skills `workspaceDir` remains a run-local agent workspace;
+its `.acp` and `result` children are runtime/input-manifest/result
+artifacts, not separate workspaces. Runner-owned result and audit files may
+be nested under per-run child directories such as `result/<skillId>.n/` and
+`.acp/<skillId>.n/` when multiple ACP skill runs share one workspace.
 
 The banner SHALL be flexible but height-bounded. Overflow or low-priority
 metadata belongs in a details drawer, not in the main conversation layout.
 
 Only service availability belongs in banner LED indicators. Host Bridge and
-Zotero MCP use the same service-status item projection. Numeric usage belongs
-in the managed gauge; workflow, skill, backend, recovery, connection, session,
+Zotero MCP use the same service-status item projection. Pi conversations use
+the managed usage gauge; Pi skill runs show compact banner usage and expose
+input/output/cost in Details. Unknown and partial usage remain explicit.
+Workflow, skill, backend, recovery, connection, session,
 runtime, and workspace values remain labeled metadata or details sections and
 must not be converted into LEDs.
 
@@ -164,7 +171,7 @@ Banner controls are split into:
 
 - `context selector`: selectors that define the current context, such as ACP
   Chat backend selection, current-backend conversation selection, and creating a
-  new conversation in the currently selected backend
+  new conversation through the shared source picker
 - `context action`: lifecycle actions for the current context, such as ACP Chat
   connect/disconnect/authenticate for the current backend/conversation and ACP
   Skills connect/disconnect/end/cancel for the current run conversation
@@ -198,12 +205,40 @@ belong in the outer toolbar and SHALL NOT be rendered as details actions. ACP
 Chat, ACP Skills, and SkillRunner SHALL all expose backend management from the
 toolbar when hosted by the unified Assistant shell.
 
+Zotero Agent keeps Sessions/Runs and Details in the toolbar. Its Agent Settings
+entry belongs in Details and opens the dedicated local-agent settings window.
+
 SkillRunner details SHALL show current run/task metadata and compact diagnostic
 summaries only. Full conversation history, complete transcript message lists,
 and full raw envelope dumps SHALL NOT be rendered directly in the visible
 details drawer body.
 
 ### Conversation Window
+
+Tool calls without progress use an empty `progressTasks` array in normalized
+pages and updates. Clearing progress removes the previous list. A rejected
+publication must release its waiters and leave the next page and other owners
+able to publish under the same strict wire checks.
+
+Pi Conversation uses `piConversation.ts` to compose the canonical owner,
+Provider, turn preparation and Tool Gateway. Its Zotero catalog retains fourteen
+read tools and adds twenty-three reviewed business writes (eleven default,
+twelve enhanced). Each write supports an effect-free `dryRun` preview; normal
+execution preflights the current Broker plan before permission or effects.
+Enhanced writes require the Gateway's additional authorization key.
+
+The permission region projects the bounded actual admission plan. If approval
+finds changed domain or file facts, the coordinator retains the replacement
+pending call with the original source turn and waits again. Waiting does not
+publish a terminal tool result or invoke the model. Transcript-only updates
+continue to preserve permission and other chrome DOM identity.
+
+Mutation operation identity, generated source IDs and full domain receipts live
+once in the owner's canonical transcript. `piTurnPreparation.ts` excludes these
+facts from model context; successful tool results contain the bounded semantic
+result and receipt ID, while Gateway receipts reference domain evidence. An
+unknown effect stops continuation for reconciliation. Restart recovery remains
+the lifecycle owner's responsibility.
 
 The conversation window is the main scrollable surface and SHALL display only
 conversation or execution-flow messages.
@@ -251,21 +286,25 @@ expressed through `data-assistant-panel-kind`, `data-assistant-item-kind`, and
 `data-assistant-role`, not through page-private transcript classes.
 
 Conversation rendering preferences, such as ACP Chat `Plain transcript` versus
-`Bubble view`, belong to compact panel chrome (`[data-role="view-mode"]` in the
-slim top toolbar) rather than floating over transcript content or consuming a
-dedicated full-width top row.
+`Bubble view`, belong to compact panel chrome (the toolbar display popover,
+`[data-assistant-toolbar-popover="display"]`) rather than floating over
+transcript content or consuming a dedicated full-width top row.
 
 The shared transcript renderer SHALL avoid redundant nested rounded-card chrome
 around rows while strictly preserving the functional divergence between `plain`
 mode (ungrouped single-line borderless tool rows, hidden tool/workspace role
-headers, expanded-by-default thoughts) and `bubble` mode (automatic folding of
-consecutive 2+ `tool-call` items into collapsible `tool-activity-group` items,
-explicit role headers, collapsed-by-default thoughts, directional user/assistant
-bubbles). User and assistant messages expose a keyboard-focusable per-message
-copy handle wired through one container-level delegated click listener reusing
-`copyTextToClipboard`, and scrolling away from the tail reveals a static sibling
-`[data-role="scroll-to-bottom"]` jump button driven directly from existing
-transcript stickiness bookkeeping.
+headers) and `bubble` mode (automatic folding of consecutive 2+ `tool-call`
+items into collapsible `tool-activity-group` items, explicit role headers for
+tool groups, directional user/assistant bubbles). Both modes collapse `thought`
+rows by default with a single-line tail preview toggle, omit empty non-streaming
+assistant/thought rows (including tool-call-only Pi assistant entries), and
+suppress repeated `Assistant` role/time headers on continuation assistant
+messages within the same turn while keeping revision badges and per-message
+copy handles accessible. User and assistant messages expose a keyboard-focusable
+per-message copy handle wired through one container-level delegated click
+listener reusing `copyTextToClipboard`, and scrolling away from the tail reveals
+a static sibling `[data-role="scroll-to-bottom"]` jump button driven directly
+from existing transcript stickiness bookkeeping.
 
 The main grid and conversation region remain mounted when no owner is selected,
 during loading, and while an owner-first switch is in progress. Empty selection
@@ -532,9 +571,17 @@ SHALL show only a bounded recent subset plus `Show more...`. Selecting
 `Show more...` SHALL open the all-session drawer and focus the current backend
 group.
 
-The top-level `+` new conversation action SHALL create a conversation in the
-currently selected backend. Cross-backend creation belongs in the all-session
-drawer and SHALL NOT be folded into the top-level `+` action.
+Conversation creation is scoped to the active source tab: the banner `+` in
+Zotero Agent (`pi-conversations`) directly dispatches `new-conversation` for
+Zotero Agent without offering ACP backends; the banner `+` in External Agent
+(`acp-chat`) opens the shell-owned menu listing only configured External Agent
+backends (disabled when none are configured), with unavailable entries showing
+their reason, and dispatches one canonical `new-conversation` action for the
+chosen ACP group ID. Escape/outside dismissal returns focus; source or document
+changes close the menu. Skill Runs has no creation button. Pi exposes an attach
+resource icon button to the left of Model, plus Model and Reasoning selectors;
+no synthetic mode or external connect/disconnect control is projected for the
+local runtime.
 
 ### ACP Skills
 

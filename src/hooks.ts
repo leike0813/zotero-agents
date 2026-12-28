@@ -57,7 +57,10 @@ import { resolveDashboardLiteratureMigrationService } from "./modules/dashboard/
 import { createLiteratureMigrationOnboardingCoordinator } from "./modules/literatureMigrationOnboarding";
 import { createReleaseAnnouncement } from "./modules/releaseAnnouncement";
 import {
-  currentReleaseAnnouncement,
+  announcementAssets,
+  initialAnnouncementVersion,
+  selectAnnouncementIds,
+  type AnnouncementAction,
   localizeReleaseAnnouncement,
 } from "./modules/releaseAnnouncementContent";
 import { openReleaseAnnouncementDialog } from "./modules/releaseAnnouncementDialog";
@@ -136,7 +139,7 @@ import {
 import { shutdownAcpSessionManager } from "./modules/acp/chat/acpSessionManager";
 import { releaseAcpSkillRunAuditTrailWrites } from "./modules/acp/skillRun/acpSkillRunAuditTrail";
 import { initializeWorkflowProductStorage } from "./modules/workflow/catalog/workflowProductStore";
-import { shutdownAcpWebSocketBridgeService } from "./modules/acp/transport/acpWebSocketBridgeService";
+import { shutdownWindowsStdioBridgeService } from "./platform/windowsStdioBridgeService";
 import { reconcileAcpSkillRunWorkflowTasksOnStartup } from "./modules/acp/skillRun/acpSkillRunStore";
 import { getRuntimePersistencePaths } from "./modules/runtimePersistence";
 import { recoverStoredAttachmentReplacements } from "./modules/zoteroHost/zoteroHostNativeMutations";
@@ -146,7 +149,6 @@ import { shutdownWorkflowNoteImagePreparation } from "./workflows/workflowNoteIm
 import {
   cleanupRuntimePersistenceCategory,
   cleanupRuntimePersistenceIssues,
-  cleanupRuntimePersistenceRetention,
   scanRuntimePersistenceGovernance,
   type RuntimePersistenceCategory,
 } from "./modules/runtimePersistenceGovernance";
@@ -240,6 +242,7 @@ let startupAddonVersion = "";
 let releaseAnnouncement:
   | ReturnType<typeof createReleaseAnnouncement>
   | undefined;
+let announcementPreview: typeof releaseAnnouncement;
 let literatureMigrationOnboarding: ReturnType<
   typeof createLiteratureMigrationOnboardingCoordinator
 > | null = null;
@@ -881,8 +884,28 @@ export async function ensureWorkflowRegistryAndMenu(
   }
 }
 
-async function onStartup(addonVersion?: string) {
+async function onStartup(
+  addonVersion?: string,
+  upgraded = false,
+  hasProfile?: () => boolean,
+) {
   startupAddonVersion = String(addonVersion || "").trim();
+  // Capture the profile before other startup services write their preferences.
+  if (startupAddonVersion && hasProfile) {
+    try {
+      if (!getPref("firstAnnouncementVersion"))
+        setPref(
+          "firstAnnouncementVersion",
+          initialAnnouncementVersion(
+            startupAddonVersion,
+            upgraded,
+            hasProfile(),
+          ),
+        );
+    } catch (error) {
+      console.warn("[release-announcement] profile detection failed", error);
+    }
+  }
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
@@ -958,6 +981,48 @@ async function onStartup(addonVersion?: string) {
   }
   await rescanWorkflowRegistry();
   reconcileRecoveredRuntimeTasksOnStartup();
+  workflowSubmissionQueue.setPiAdmissionBarrier(true);
+  // Compile-time Pi entry: the measurement-only control build keeps the Pi
+  // admission barrier closed and never starts the runtime lifecycle.
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    // The Pi owner tables are created lazily by the state store; make the
+    // assembly ready before any Pi owner or surface can be registered.
+    const { initializePiStateTables } =
+      await import("./modules/pluginStateStore");
+    await initializePiStateTables();
+    const { initializePiChatGPTAuth } = await import("./modules/piChatGPTAuth");
+    await initializePiChatGPTAuth();
+    const { startPiModelCatalog } = await import("./modules/piModelCatalog");
+    await startPiModelCatalog();
+    // Register the Pi Assistant Workspace surfaces before the runtime
+    // lifecycle starts, so no Pi owner can publish into an unbound shell.
+    const { registerPiAssistantWorkspaceSurfaces } =
+      await import("./modules/piAssistantWorkspaceRegistration");
+    registerPiAssistantWorkspaceSurfaces();
+    const { getPiRuntimeLifecycle, startPiRuntimeLifecycle } =
+      await import("./modules/piRuntimeLifecycle");
+    await startPiRuntimeLifecycle({
+      async restoreReservations() {
+        const owners = await import("./modules/piSkillRun");
+        return owners.restorePiSkillRunReservationsOnStartup();
+      },
+      async recover() {
+        const conversations = await import("./modules/piConversation");
+        await conversations.reconcilePiConversationsOnStartup();
+        if (getPiRuntimeLifecycle().closed) return;
+        const owners = await import("./modules/piSkillRun");
+        await owners.reconcilePiSkillRunsOnStartup();
+      },
+      async cleanup() {
+        const { cleanupRuntimePersistenceRetention } =
+          await import("./modules/runtimePersistenceGovernance");
+        await cleanupRuntimePersistenceRetention();
+      },
+    });
+    workflowSubmissionQueue.setPiAdmissionBarrier(
+      !getPiRuntimeLifecycle().skillAdmissionOpen,
+    );
+  }
   workflowSubmissionQueue.start();
   purgeSkillRunnerBackendReconcileState(LEGACY_REMOVED_SKILLRUNNER_BACKEND_ID);
   untrackSkillRunnerBackendHealth(LEGACY_REMOVED_SKILLRUNNER_BACKEND_ID);
@@ -966,11 +1031,6 @@ async function onStartup(addonVersion?: string) {
     onBackendsChanged: refreshWorkflowMenus,
   });
   startSkillRunnerTaskReconciler();
-  void cleanupRuntimePersistenceRetention().catch((error) => {
-    if (typeof console !== "undefined") {
-      console.warn("[runtime-persistence] retention cleanup failed", error);
-    }
-  });
   hydrateLocalRuntimeAutoStartSessionStateFromPersistedState();
   if (!isLocalRuntimeAutoStartPaused()) {
     await runManagedRuntimeStartupPreflightProbe();
@@ -1024,26 +1084,72 @@ function openMigrationDashboard(runId?: string) {
   }).catch((error) => console.warn("[migration] open dashboard failed", error));
 }
 
-function scheduleStartupDialogs() {
-  if (!addon.data.initialized || releaseAnnouncement || !Zotero.getMainWindow())
-    return;
-  const content = currentReleaseAnnouncement;
-  const announcement = createReleaseAnnouncement({
-    id: content.id,
-    debug: isDebugModeEnabled(),
-    hasSeen: (id) => seenReleaseAnnouncements().includes(id),
-    markSeen: (id) =>
+function openAnnouncementAction(action: AnnouncementAction) {
+  const window = Zotero.getMainWindow();
+  if (action === "migration") return openMigrationDashboard();
+  const task =
+    action === "workspace"
+      ? openAssistantWorkspaceSidebar({ window })
+      : onPrefsEvent(
+          {
+            content: "openPreferencesPane",
+            settings: "openZoteroAgentSettings",
+            help: "openHelpCenter",
+          }[action],
+          { window },
+        );
+  void task.catch((error) =>
+    console.warn("[release-announcement] action failed", error),
+  );
+}
+
+function createAnnouncementWindow(debug: boolean) {
+  const ids = selectAnnouncementIds({
+    ids: Object.keys(announcementAssets),
+    version: startupAddonVersion,
+    firstVersion: String(getPref("firstAnnouncementVersion") || "legacy"),
+    seen: seenReleaseAnnouncements(),
+    debug,
+  });
+  return createReleaseAnnouncement({
+    ids,
+    hasMigration: ids.some((id) =>
+      announcementAssets[id]?.actions?.includes("migration"),
+    ),
+    debug,
+    markSeen: (shown) =>
       setPref(
         "seenReleaseAnnouncementsJson",
-        JSON.stringify([...new Set([...seenReleaseAnnouncements(), id])]),
+        JSON.stringify([...new Set([...seenReleaseAnnouncements(), ...shown])]),
       ),
     openDialog: (events) =>
       openReleaseAnnouncementDialog({
-        ...localizeReleaseAnnouncement(content),
+        pages: ids.map((id) =>
+          localizeReleaseAnnouncement(id, announcementAssets[id]),
+        ),
+        debug,
+        onAction: openAnnouncementAction,
         ...events,
       }),
     openMigration: openMigrationDashboard,
   });
+}
+
+function previewAnnouncements() {
+  if (
+    !isDebugModeEnabled() ||
+    releaseAnnouncement?.focus() ||
+    announcementPreview?.focus()
+  )
+    return;
+  announcementPreview = createAnnouncementWindow(true);
+  announcementPreview.start();
+}
+
+function scheduleStartupDialogs() {
+  if (!addon.data.initialized || releaseAnnouncement || !Zotero.getMainWindow())
+    return;
+  const announcement = createAnnouncementWindow(isDebugModeEnabled());
   releaseAnnouncement = announcement;
   try {
     announcement.start();
@@ -1206,11 +1312,7 @@ function scheduleLiteratureMigrationOnboarding() {
       showReminder: async ({ choose }) => {
         const announcement = releaseAnnouncement;
         if (announcement) {
-          if (
-            currentReleaseAnnouncement.migration &&
-            (await announcement.offerMigration(choose))
-          )
-            return;
+          if (await announcement.offerMigration(choose)) return;
           await announcement.closed;
           if (announcement !== releaseAnnouncement) return;
         }
@@ -1288,6 +1390,15 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
       run: () => {
         registerSelectionSampleMenu();
         registerAcpBackendRefreshCacheDiagnosticMenu();
+        addon.data.ztoolkit.Menu.register("menuTools", {
+          tag: "menuitem",
+          id: `${addon.data.config.addonRef}-preview-announcements`,
+          label: localizedMessage(
+            "release-announcement-preview",
+            "Preview release announcements",
+          ),
+          commandListener: previewAnnouncements,
+        });
       },
     });
   }
@@ -1402,13 +1513,22 @@ function handleLibraryArtifactsItemNotification(
 }
 
 const PLUGIN_SHUTDOWN_STEP_TIMEOUT_MS = 3_000;
+let pluginShutdownDeadline: number | undefined;
 
 async function runShutdownStepWithTimeout(
   stage: string,
   runner: () => void | Promise<void>,
   timeoutMs = PLUGIN_SHUTDOWN_STEP_TIMEOUT_MS,
 ) {
+  timeoutMs = Math.max(
+    0,
+    Math.min(
+      timeoutMs,
+      (pluginShutdownDeadline ?? Number.POSITIVE_INFINITY) - Date.now(),
+    ),
+  );
   let settled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const task = Promise.resolve()
     .then(() => runner())
     .then(
@@ -1424,13 +1544,14 @@ async function runShutdownStepWithTimeout(
   const result = await Promise.race([
     task,
     new Promise<{ ok: false; timedOut: true }>((resolve) => {
-      setTimeout(() => {
+      timer = setTimeout(() => {
         if (!settled) {
           resolve({ ok: false, timedOut: true });
         }
       }, timeoutMs);
     }),
   ]);
+  clearTimeout(timer);
   if (result.ok) {
     return;
   }
@@ -1465,8 +1586,38 @@ async function runShutdownStepWithTimeout(
 async function onShutdown(): Promise<void> {
   const announcement = releaseAnnouncement;
   releaseAnnouncement = undefined;
+  announcementPreview?.close();
+  announcementPreview = undefined;
   literatureMigrationOnboarding?.shutdown();
   announcement?.close();
+
+  const piLifecycle =
+    typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__
+      ? await import("./modules/piRuntimeLifecycle")
+      : undefined;
+  pluginShutdownDeadline = piLifecycle
+    ? Date.now() + piLifecycle.PI_SHUTDOWN_BUDGET_MS
+    : undefined;
+  let piOwnersStopping: Promise<void> | undefined;
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    piLifecycle!.getPiRuntimeLifecycle().closeAdmission();
+    workflowSubmissionQueue.setPiAdmissionBarrier(true);
+    piOwnersStopping = Promise.all([
+      import("./modules/piChatGPTAuth").then((module) =>
+        module.shutdownPiChatGPTAuth(pluginShutdownDeadline),
+      ),
+      import("./modules/piModelCatalog").then((module) =>
+        module.shutdownPiModelCatalog({ deadline: pluginShutdownDeadline }),
+      ),
+      import("./modules/piConversation").then((module) =>
+        module.shutdownPiConversations(pluginShutdownDeadline),
+      ),
+      import("./modules/piSkillRun").then((module) =>
+        module.shutdownPiSkillRuns(pluginShutdownDeadline),
+      ),
+    ]).then(() => undefined);
+    void piOwnersStopping.catch(() => undefined);
+  }
   const migration = getLiteratureArtifactMigrationActiveSnapshot();
   if (migration) {
     getLiteratureArtifactMigrationService()?.stop({
@@ -1516,9 +1667,23 @@ async function onShutdown(): Promise<void> {
     "acp-audit-drain",
     releaseAcpSkillRunAuditTrailWrites,
   );
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    await runShutdownStepWithTimeout(
+      "pi-owners-shutdown",
+      () => piOwnersStopping,
+      piLifecycle!.PI_SHUTDOWN_BUDGET_MS,
+    );
+    await runShutdownStepWithTimeout("pi-mcp-sources-shutdown", async () =>
+      (await import("./modules/piMcpRuntimeOwner")).shutdownPiMcpToolSources(),
+    );
+    await runShutdownStepWithTimeout("pi-audit-drain", async () => {
+      const audit = await import("./modules/piRuntimeAudit");
+      await audit.shutdownPiRuntimeAudit(pluginShutdownDeadline!);
+    });
+  }
   await runShutdownStepWithTimeout(
-    "acp-websocket-bridge-shutdown",
-    shutdownAcpWebSocketBridgeService,
+    "stdio-bridge-shutdown",
+    shutdownWindowsStdioBridgeService,
   );
   await runShutdownStepWithTimeout(
     "zotero-mcp-shutdown",
@@ -1527,6 +1692,14 @@ async function onShutdown(): Promise<void> {
   await runShutdownStepWithTimeout(
     "host-bridge-supervisor-stop",
     stopHostBridgeSupervisor,
+  );
+  await runShutdownStepWithTimeout(
+    "zotero-agent-settings-window-close",
+    async () => {
+      const { closeZoteroAgentSettings } =
+        await import("./modules/workflow/settings/zoteroAgentSettings");
+      closeZoteroAgentSettings();
+    },
   );
   await runShutdownStepWithTimeout(
     "skillrunner-async-lifecycle-shutdown",
@@ -1583,8 +1756,12 @@ async function onShutdown(): Promise<void> {
   unregisterToolkitSafely();
   unregisterZoteroPaneStylesheet();
   unregisterLibraryArtifactsNotifierObserver();
-  await unregisterLibraryRatingColumn();
-  await unregisterLibraryArtifactsColumn();
+  await runShutdownStepWithTimeout("rating-column-unregister", async () => {
+    await unregisterLibraryRatingColumn();
+  });
+  await runShutdownStepWithTimeout("artifacts-column-unregister", async () => {
+    await unregisterLibraryArtifactsColumn();
+  });
   uninstallMarkdownAttachmentOpenProbe();
   addon.data.dialog?.window?.close();
   // Remove addon object
@@ -1723,6 +1900,22 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
         window: data.window,
       });
       break;
+    case "openZoteroAgentSettings": {
+      // Lazy edge: the independent settings window owner (and the Pi graph it
+      // composes) must stay out of the plugin entry graph until it is opened.
+      // Compile-time Pi entry: the measurement-only control build has no
+      // settings owner to open, so neither this edge nor the Pi graph behind
+      // it can reach the plugin entry graph.
+      if (
+        typeof __PI_RUNTIME_ENABLED__ === "undefined" ||
+        __PI_RUNTIME_ENABLED__
+      ) {
+        const { openZoteroAgentSettings } =
+          await import("./modules/workflow/settings/zoteroAgentSettings");
+        await openZoteroAgentSettings({ window: data.window });
+      }
+      break;
+    }
     case "openWorkflowSettings":
       await openTaskDashboard({
         initialTabKey: "workflow-options",
