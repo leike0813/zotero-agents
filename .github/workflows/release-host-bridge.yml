@@ -29,6 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  RELEASE_NODE_VERSION: "24"
   HOST_BRIDGE_RELEASE_CHANNEL: ${{ inputs.channel }}
   HOST_BRIDGE_SOURCE_BRANCH: ${{ inputs.channel == 'dev' && 'dev' || 'main' }}
 
@@ -43,13 +44,12 @@ jobs:
     outputs:
       release_set_id: ${{ steps.plan.outputs.release_set_id }}
       cli_aggregate: ${{ steps.plan.outputs.cli_aggregate }}
-      node_version: ${{ steps.recipe.outputs.node_version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
-      - id: recipe
+      - name: Verify publication source
         shell: bash
         run: |
           set -euo pipefail
@@ -58,18 +58,16 @@ jobs:
           test "$GITHUB_REF_NAME" = "$HOST_BRIDGE_SOURCE_BRANCH"
           git fetch origin "$HOST_BRIDGE_SOURCE_BRANCH"
           git merge-base --is-ancestor HEAD "origin/$HOST_BRIDGE_SOURCE_BRANCH"
-          npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/host-bridge/host-bridge-cli-release-governance.mjs recipe --json > .host-bridge-build-recipe.json
-          echo "node_version=$(jq -r .toolchain.node .host-bridge-build-recipe.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ steps.recipe.outputs.node_version }}
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
           cache: npm
       - run: npm ci
       - id: plan
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/host-bridge/host-bridge-cli-release-governance.mjs recipe --json > /dev/null
           npx tsx scripts/host-bridge/host-bridge-release-controller.ts validate --channel="$HOST_BRIDGE_RELEASE_CHANNEL" --ref="$HOST_BRIDGE_SOURCE_BRANCH"
           npm run release:host-bridge:plan -- --channel="$HOST_BRIDGE_RELEASE_CHANNEL" --output=.host-bridge-plan.json
           release_set_id="$(jq -r .releaseSetId releases/host-bridge/release-set.json)"
@@ -98,7 +96,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ needs.plan.outputs.node_version }}
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
           cache: npm
       - run: npm ci
       - name: Restore the verified content-addressed prebuild set
@@ -161,7 +159,7 @@ jobs:
           token: ${{ secrets.HOST_BRIDGE_RELEASE_TOKEN || github.token }}
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ needs.plan.outputs.node_version }}
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
           cache: npm
       - run: npm ci
       - uses: actions/download-artifact@v4
