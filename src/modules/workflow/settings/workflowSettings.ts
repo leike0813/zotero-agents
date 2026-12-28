@@ -6,11 +6,7 @@ import {
 import type { BackendInstance } from "../../../backends/types";
 import { compatibleBackendTypesForManifest } from "../../../workflows/manifestContract";
 import { resolveBackendDisplayName } from "../../../backends/displayName";
-import {
-  listPiModelConfigurationChoices,
-  loadPiProviderConfigurationState,
-  resolvePiModelSelection,
-} from "../../piProviderConfiguration";
+import * as piConfiguration from "../../piProviderConfiguration";
 import {
   resolveProvider,
   resolveProviderById,
@@ -636,9 +632,15 @@ function piReasoningOptionLabel(level: string) {
   );
 }
 
+function piProviders() {
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__)
+    return piConfiguration;
+  throw invalidPiSelection();
+}
+
 function piWorkflowChoices(options: Record<string, unknown>) {
-  const state = loadPiProviderConfigurationState();
-  const models = listPiModelConfigurationChoices({ state });
+  const state = piProviders().loadPiProviderConfigurationState();
+  const models = piProviders().listPiModelConfigurationChoices({ state });
   const cardById = new Map(state.configurations.map((item) => [item.id, item]));
   const shortLabelOf = (item: (typeof models)[number]) => {
     const card = cardById.get(item.id);
@@ -713,26 +715,27 @@ function piWorkflowOverride(options: Record<string, unknown>) {
 }
 
 async function piWorkflowReady(options: Record<string, unknown>) {
-  if (typeof __PI_RUNTIME_ENABLED__ !== "undefined" && !__PI_RUNTIME_ENABLED__)
-    return false;
-  try {
-    const explicit = piWorkflowOverride(options);
-    if (!explicit) {
-      const { defaults } = loadPiProviderConfigurationState();
-      if (!defaults.skillRun && !defaults.global) return false;
+  if (typeof __PI_RUNTIME_ENABLED__ === "undefined" || __PI_RUNTIME_ENABLED__) {
+    try {
+      const explicit = piWorkflowOverride(options);
+      if (!explicit) {
+        const { defaults } = piProviders().loadPiProviderConfigurationState();
+        if (!defaults.skillRun && !defaults.global) return false;
+      }
+      const { loadPiModelCatalog } = await import("../../piModelCatalog");
+      const { listPiCredentials } = await import("../../piCredentialStore");
+      piProviders().resolvePiModelSelection({
+        kind: "skillRun",
+        catalog: await loadPiModelCatalog(),
+        credentials: listPiCredentials(),
+        explicit,
+      });
+      return true;
+    } catch {
+      return false;
     }
-    const { loadPiModelCatalog } = await import("../../piModelCatalog");
-    const { listPiCredentials } = await import("../../piCredentialStore");
-    resolvePiModelSelection({
-      kind: "skillRun",
-      catalog: await loadPiModelCatalog(),
-      credentials: listPiCredentials(),
-      explicit,
-    });
-    return true;
-  } catch {
-    return false;
   }
+  return false;
 }
 
 function invalidPiSelection() {
@@ -811,9 +814,9 @@ function normalizeProviderOptionsForUi(args: {
     if (next.piReasoning === "") delete next.piReasoning;
     const explicitConfigId = String(next.piConfigurationId || "").trim();
     if (explicitConfigId && !String(next.piConnectionId || "").trim()) {
-      const card = loadPiProviderConfigurationState().configurations.find(
-        (item) => item.id === explicitConfigId,
-      );
+      const card = piProviders()
+        .loadPiProviderConfigurationState()
+        .configurations.find((item) => item.id === explicitConfigId);
       if (card) next.piConnectionId = card.connectionId;
     }
     return next;

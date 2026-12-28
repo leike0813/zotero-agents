@@ -44,6 +44,13 @@ import {
 export const piProviderEnvGuardPlugin: Plugin = {
   name: "pi-provider-env-guard",
   setup(build) {
+    // Only the measurement control can drop unused synchronous provider imports.
+    if (build.initialOptions.define?.[PI_RUNTIME_ENABLED_DEFINE] === "false") {
+      build.onResolve({ filter: /\/piProviderConfiguration$/ }, (args) => ({
+        path: path.resolve(args.resolveDir, args.path + ".ts"),
+        sideEffects: false,
+      }));
+    }
     build.onResolve({ filter: /^node:fs$/ }, (args) =>
       args.importer
         .replace(/\\/g, "/")

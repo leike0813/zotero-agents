@@ -86,18 +86,26 @@ describe("Pi Trusted Native in real Zotero", function () {
         (item) => item.name === "bash" || item.name === "powershell",
       );
       assert.isDefined(shell);
+      // PowerShell may expand the host's short Windows path to its long form.
+      const marker = `pi-shell-${Date.now()}`;
+      await writeRuntimeBytes(
+        joinPath(workspaceRoot, "cwd.txt"),
+        new TextEncoder().encode(marker),
+      );
       const result = await shell!.execute(
-        { command: "pwd", timeout: 10 },
+        {
+          command: Zotero.isWin
+            ? "Get-Content -Raw ./cwd.txt"
+            : "cat ./cwd.txt",
+          timeout: 10,
+        },
         {
           signal: new AbortController().signal,
           onUpdate: () => undefined,
         },
       );
       assert.equal(result.status, "completed");
-      assert.include(
-        (result.value as { text: string }).text.toLowerCase(),
-        workspaceRoot.toLowerCase(),
-      );
+      assert.equal((result.value as { text: string }).text.trim(), marker);
       if (Zotero.isWin) {
         const junction = joinPath(workspaceRoot, "junction");
         const target = Zotero.getTempDirectory().path;
