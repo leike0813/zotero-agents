@@ -1,12 +1,12 @@
 {
   "schema": "synthesis-sidecar-runtime-release-receipt.v1",
   "status": "complete",
-  "releaseSetId": "ssrs-3fa1ac9d44cfe5e7c358",
-  "sourceCommit": "cc822f1bdd52cd5e5247d101a2367f985781e7d2",
-  "aggregate": "40164fc96c37667c67bb61d17d75e760fda382ade6ddb7bf5deb81e83c3178e7",
-  "workflowRun": "https://github.com/leike0813/zotero-agents/actions/runs/48332469934",
+  "releaseSetId": "ssrs-a63a1696c99936bd7f87",
+  "sourceCommit": "11b7117bc7514b9edbdb794726b8dac11e61092e",
+  "aggregate": "5238a897ccf409f1797c2c3c7e4f2d297507482c933f54d90ff85bdf9121fc9d",
+  "workflowRun": "https://github.com/leike0813/zotero-agents/actions/runs/52252604405",
   "releasePipelineRevision": "38bfe871b51e980698d462b7d17d6fc3f735e3a7f9450810d0330abbe9720fd9",
-  "updatedAt": "2026-12-09T15:11:16.033Z",
+  "updatedAt": "2026-12-28T08:03:39.151Z",
   "steps": {
     "plan": "complete",
     "prebuild": "complete",
