@@ -1,5 +1,10 @@
 import { assert } from "chai";
 import {
+  PHASE1_FAMILY_DECLARATIONS,
+  runFamilyLifecycle,
+} from "../../../../scripts/system-e2e/familyLifecycle";
+import { observeSystemE2EHealth } from "../../../../scripts/system-e2e/healthGate";
+import {
   getPiCredentialIdentityRevision,
   listPiCredentials,
   putPiCredential,
@@ -23,6 +28,7 @@ import {
 import { getParentPath, joinNativePath } from "../../../../src/platform/path";
 import { getPref, setPref } from "../../../../src/utils/prefs";
 import { emitZoteroTestDebug, isSystemE2ERun } from "../../diagnosticBridge";
+import { emitPiCase } from "../../piCaseResult";
 import { systemE2ECase } from "../../systemE2ECases";
 import {
   ensureDiagnosticsDirectory,
@@ -650,9 +656,7 @@ async function requestInstalledRestart() {
     onDisk.configuration,
     "synthetic_cleanup_configuration_prefs_not_durable",
   );
-  // The restart request is the one emission that must stay on the system-e2e
-  // event sink: the runner's restart parser consumes exactly this event kind.
-  // Every cleanup fact itself goes to the standalone observation artifact.
+  // Only the final startup emits the family result. Keep cleanup facts standalone.
   await emitZoteroTestDebug({
     kind: "system-e2e-owner-restart-request",
     caseId: CASE_ID,
@@ -893,17 +897,49 @@ describe("Pi synthetic retired development cleanup", function () {
       const state = await readState();
       if (state.phase === 1)
         return await assertFirstStartupAndRequestRestart(state);
-      return await assertSecondStartup(state);
+      const result = await runFamilyLifecycle({
+        declaration: PHASE1_FAMILY_DECLARATIONS.PI,
+        execute: async () => {
+          try {
+            await assertSecondStartup(state);
+          } catch (error) {
+            // The lifecycle logs execute errors before the outer catch runs.
+            throw sanitizedPhaseError(error);
+          }
+        },
+        // The installed plugin owns cleanup. Verify the retained credential in place.
+        cleanup: () => {
+          try {
+            const credentials = projectCredentials();
+            return credentials.length === 1 && credentials[0].id === RETAINED_CREDENTIAL
+              ? "passed"
+              : "failed";
+          } catch {
+            return "indeterminate";
+          }
+        },
+        healthGate: () => observeSystemE2EHealth(),
+      });
+      await emitPiCase({
+        caseId: CASE_ID,
+        result,
+        publicOutcome: "pi_synthetic_development_cleanup",
+        kind: "pi-synthetic-development-cleanup",
+        terminalStatus: result.result,
+        operationId: OPERATION_ID,
+      });
+      assert.isFalse(result.abort, result.abortCode);
+      assert.equal(result.result, "passed");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (
-        message === "system_e2e_owner_restart_not_performed" ||
-        message.startsWith("synthetic_cleanup_")
-      )
-        throw error;
-      // A production failure leaves this boundary as one coded fact: no native
-      // error text, absolute path or credential material is printed.
-      throw new Error("synthetic_cleanup_phase_failed");
+      throw sanitizedPhaseError(error);
     }
   });
 });
+
+function sanitizedPhaseError(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  return message === "system_e2e_owner_restart_not_performed" ||
+    message.startsWith("synthetic_cleanup_")
+    ? error
+    : new Error("synthetic_cleanup_phase_failed");
+}
