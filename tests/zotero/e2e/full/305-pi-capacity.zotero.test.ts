@@ -64,6 +64,16 @@ describe("Pi installed XPI capacity workload", function () {
 
   // prettier-ignore
   systemE2ECase("pi-capacity", "PI", "drives the built capacity through installed UI owners", async function () {
+    // The add-on can be active even when content installation or the smoke chain failed.
+    let rootSuite = this.test?.parent;
+    while (rootSuite?.parent) rootSuite = rootSuite.parent;
+    let installedThisRun = false;
+    rootSuite?.eachTest((test: Mocha.Test & { systemE2ECase?: { caseId: string } }) => {
+      if (test.systemE2ECase?.caseId === "candidate-xpi-install")
+        installedThisRun = test.state === "passed";
+    });
+    if (!installedThisRun) throw new Error("pi_capacity_install_not_passed");
+
     const platform = resolvePlatform();
     const zoteroMajor = resolveZoteroMajor();
     const endpoint = String(
