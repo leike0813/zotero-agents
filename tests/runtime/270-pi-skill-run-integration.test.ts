@@ -398,6 +398,14 @@ describe("Pi Skill Run integration", function () {
       assert.lengthOf(workspaces, 2);
       assert.equal(workspaces[0], workspaces[1]);
       for (const id of applied) {
+        const ack = (await coordinator.readModel(id)).terminalAck;
+        assert.isDefined(ack);
+        await coordinator.acknowledgeTerminal(id, "repeated-ack");
+        assert.equal((await coordinator.readModel(id)).terminalAck, ack);
+        assert.equal(
+          (await coordinator.readProviderResult(id)).status,
+          "succeeded",
+        );
         assert.equal(
           coordinator.readProviderProjection(id)?.applyState,
           outerApply && id === applied[0] ? "skipped" : "succeeded",

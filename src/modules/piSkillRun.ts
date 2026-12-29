@@ -2925,6 +2925,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       state.active = undefined;
       state.abort = undefined;
       state.suspend = undefined;
+      releaseAcknowledgedSkills(state);
     }
   }
 
@@ -3344,6 +3345,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       const completion = work.finally(() => {
         state.active = undefined;
         state.abort = undefined;
+        releaseAcknowledgedSkills(state);
         if (
           resume &&
           state.status === "suspended" &&
@@ -4132,8 +4134,19 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     if (queue.releaseRecoveredReservation(unitId)) restoredSlots.delete(unitId);
   }
 
+  // A sequence can acknowledge the result before the executing turn unwinds.
+  function releaseAcknowledgedSkills(state: State) {
+    if (
+      state.terminalAck !== undefined &&
+      !state.active &&
+      !leases.has(state.requestId)
+    )
+      state.skills = undefined;
+  }
+
   async function acknowledgeTerminal(requestId: string, ackId: string) {
     const state = await load(requestId);
+    let committedAck = ackId;
     await commitPiOwnerFacts(
       ref(requestId),
       (entries) => {
@@ -4144,11 +4157,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           fresh.applyReceipt.status === "claimed"
         )
           throw new Error("pi_terminal_ack_not_ready");
-        if (fresh.terminalAck) {
-          state.terminalAck = fresh.terminalAck;
+        if (fresh.terminalAck !== undefined) {
+          committedAck = fresh.terminalAck;
           return [];
         }
-        state.terminalAck = ackId;
         return [
           {
             entryId: "terminal-ack",
@@ -4159,6 +4171,8 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
       options.root,
     );
+    state.terminalAck = committedAck;
+    releaseAcknowledgedSkills(state);
     await releaseRestoredSlot(state);
   }
   async function recoveryContinuation(state: State) {
