@@ -11,6 +11,7 @@ import {
 import { getRuntimePersistencePaths } from "../../src/modules/runtimePersistence";
 import {
   loadPiModelCatalog,
+  loadPiSelectionCatalog,
   normalizePiModelOverlay,
   refreshPiModelCatalog,
   refreshPiChatGPTModelCatalog,
@@ -759,6 +760,15 @@ describe("Pi model catalog", function () {
       const restricted = both.models.find(
         (entry) => entry.credentialRef === ids[1] && entry.id === "gpt-6-luna",
       )!;
+      const selection = await loadPiSelectionCatalog({ root });
+      assert.deepEqual(
+        selection.modelsFor(restricted.provider, restricted.id),
+        both.models.filter(
+          (entry) =>
+            entry.provider === restricted.provider &&
+            entry.id === restricted.id,
+        ),
+      );
       assert.deepEqual(restricted.reasoning, ["off", "low"]);
       assert.isFalse(restricted.supportsTools);
       assert.equal(restricted.contextWindow, 0);
@@ -1030,6 +1040,17 @@ describe("Pi model catalog", function () {
       );
       const first = await refreshPiModelCatalog({ overlayPath, root });
       assert.isAtLeast(first.models.length, 1);
+      const selection = await loadPiSelectionCatalog({ root });
+      assert.equal(selection.revision, first.revision);
+      const matches = selection.modelsFor("custom", "m");
+      assert.deepEqual(
+        matches,
+        first.models.filter((m) => m.provider === "custom" && m.id === "m"),
+      );
+      assert.lengthOf(matches, 1);
+      matches[0].name = "local edit";
+      assert.equal(selection.modelsFor("custom", "m")[0].name, "M");
+      assert.isEmpty(selection.modelsFor("other", "m"));
       const count = first.models.length;
       await fs.writeFile(
         overlayPath,

@@ -329,30 +329,28 @@ async function project(
       ref.kind === "skill_run"
         ? piSkillRunReservationFor(inspection)
         : undefined;
-    upsertPiOwnerRegistry({
-      ownerKind: ref.kind,
-      ownerId: ref.ownerId,
-      entryCount: inspection.entries.length,
-      lastSequence: inspection.entries.length,
-      updatedAt,
-      ...(skillRun ? { skillRun } : {}),
-      ...(reservation ? { reservation } : {}),
-    });
-    if (ref.kind === "conversation") {
-      insertPiConversationMetadata({
-        conversationId: ref.ownerId,
-        createdAt: inspection.header!.createdAt,
+    const conversation =
+      ref.kind === "conversation"
+        ? piConversationProjectionFor(inspection)
+        : undefined;
+    indexPiOperations(ref, inspection.entries, !updateIndex, () => {
+      upsertPiOwnerRegistry({
+        ownerKind: ref.kind,
+        ownerId: ref.ownerId,
+        entryCount: inspection.entries.length,
+        lastSequence: inspection.entries.length,
+        updatedAt,
+        ...(skillRun ? { skillRun } : {}),
+        ...(reservation ? { reservation } : {}),
       });
-      updatePiConversationProjection(
-        ref.ownerId,
-        piConversationProjectionFor(inspection),
-      );
-    }
-    try {
-      indexPiOperations(ref, inspection.entries, !updateIndex);
-    } catch {
-      // The Dashboard can rebuild a missing projection without blocking execution.
-    }
+      if (conversation) {
+        insertPiConversationMetadata({
+          conversationId: ref.ownerId,
+          createdAt: inspection.header!.createdAt,
+        });
+        updatePiConversationProjection(ref.ownerId, conversation);
+      }
+    });
     return "ready";
   } catch {
     return "pending";

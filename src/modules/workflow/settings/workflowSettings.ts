@@ -722,11 +722,11 @@ async function piWorkflowReady(options: Record<string, unknown>) {
         const { defaults } = piProviders().loadPiProviderConfigurationState();
         if (!defaults.skillRun && !defaults.global) return false;
       }
-      const { loadPiModelCatalog } = await import("../../piModelCatalog");
+      const { loadPiSelectionCatalog } = await import("../../piModelCatalog");
       const { listPiCredentials } = await import("../../piCredentialStore");
       piProviders().resolvePiModelSelection({
         kind: "skillRun",
-        catalog: await loadPiModelCatalog(),
+        catalog: await loadPiSelectionCatalog(),
         credentials: listPiCredentials(),
         explicit,
       });

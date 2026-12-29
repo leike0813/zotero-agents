@@ -96,7 +96,7 @@ import {
   type PiRuntimeLoopGuardState,
   unknownPiRuntimeUsage,
 } from "./piRuntime";
-import { loadPiModelCatalog } from "./piModelCatalog";
+import { loadPiSelectionCatalog } from "./piModelCatalog";
 import {
   getPiCredentialIdentityRevision,
   listPiCredentials,
@@ -472,6 +472,26 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     if (state) publishEntries(state, [result.entry]);
     return result.entry;
   };
+  async function commitFacts(
+    requestId: string,
+    facts: { kind: string; payload: unknown }[],
+    turnId?: string,
+  ) {
+    const committed = await commitPiOwnerFacts(
+      ref(requestId),
+      (entries) =>
+        facts.map(({ kind, payload }, index) => ({
+          entryId: `fact-${entries.length + index + 1}-${kind}`,
+          kind,
+          payload: json(payload),
+          ...(turnId ? { turnId } : {}),
+        })),
+      options.root,
+    );
+    for (const entry of committed) projectFact(requestId, entry);
+    const state = states.get(requestId);
+    if (state) publishEntries(state, committed);
+  }
   function projectFact(requestId: string, entry: PiTranscriptEntry) {
     const state = states.get(requestId);
     if (state) {
@@ -981,6 +1001,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         correlation: state.turnId ? { turnId: state.turnId } : {},
         attributes: { kind: "suspended" },
       });
+    publishStatus(state, status, code);
+  }
+  function publishStatus(
+    state: State,
+    status: PiSkillRunStatus,
+    code?: string,
+  ) {
     state.status = status;
     state.failure = code;
     emit(state.requestId, [
@@ -1241,7 +1268,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       (!Number.isFinite(requestedBudget) || requestedBudget <= 0)
     )
       throw new Error("execution_budget_invalid");
-    await fact(requestId, "skill_run_admitted", {
+    const admission = {
       skillRunPipelineVersion: "v1",
       skillId: request.skill_id,
       taskName: request.taskName || request.skill_id,
@@ -1254,13 +1281,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         8 * 60 * 60 * 1000,
         requestedBudget ?? 8 * 60 * 60 * 1000,
       ),
-    });
+    };
     // The Workflow apply inputs are captured once, at admission, while they
     // still exist. The apply seam itself runs on an in-memory run state that a
     // restart cannot rebuild, so these scalars are the only facts a later
     // reattach can honestly use. Anything the apply step needs beyond them is
     // unavailable by construction, and the owner says so rather than guessing.
-    await fact(requestId, "skill_run_apply_inputs", {
+    const applyInputs = {
       workflowId: args.orchestrationContext?.workflowId ?? null,
       workflowRunId: args.orchestrationContext?.workflowRunId ?? null,
       jobId: args.orchestrationContext?.jobId ?? null,
@@ -1268,7 +1295,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       submissionId: args.orchestrationContext?.submissionId ?? null,
       submissionUnitId: args.orchestrationContext?.submissionUnitId ?? null,
       capturedAt: new Date().toISOString(),
-    });
+    };
+    await commitFacts(requestId, [
+      { kind: "skill_run_admitted", payload: admission },
+      { kind: "skill_run_apply_inputs", payload: applyInputs },
+    ]);
     const state = await load(requestId);
     // The Workflow reservation is read back from the queue that admitted this
     // unit and committed as a canonical fact, so a restart rejoins the very
@@ -1713,7 +1744,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       : resolvePiModelSelection({
           kind: "skillRun",
           ownerSelection: state.selection,
-          catalog: await loadPiModelCatalog(),
+          catalog: await loadPiSelectionCatalog(),
           credentials: listPiCredentials(),
         });
   }
@@ -2563,23 +2594,26 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         );
         return deferred(state);
       }
-      await fact(
+      const started = {
+        turnId,
+        preparedDigest: state.prepared!.provenance.snapshotDigest,
+        // Canonical safe selection evidence, written once per turn. The
+        // endpoint and the credential stay in the binding.
+        model: json(projectPiCanonicalSelection(state.model)),
+      };
+      await commitFacts(
         state.requestId,
-        "turn_started",
-        {
-          turnId,
-          preparedDigest: state.prepared!.provenance.snapshotDigest,
-          // Canonical safe selection evidence, written once per turn. The
-          // endpoint and the credential stay in the binding.
-          model: json(projectPiCanonicalSelection(state.model)),
-        },
+        [
+          { kind: "turn_started", payload: started },
+          ...(text
+            ? [{ kind: "message", payload: { role: "user", text } }]
+            : []),
+          { kind: "skill_run_status", payload: { status: "running" } },
+        ],
         turnId,
       );
-      if (text) {
-        await fact(state.requestId, "message", { role: "user", text }, turnId);
-        state.counts.user++;
-      }
-      await setStatus(state, "running");
+      if (text) state.counts.user++;
+      publishStatus(state, "running");
       if (state.outcome) return state.outcome;
       if (controller.signal.aborted) return deferred(state);
       const session = new PiRuntime().openSession({
@@ -3594,7 +3628,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           : resolvePiModelSelection({
               kind: "skillRun",
               explicit: taskSelection,
-              catalog: await loadPiModelCatalog(),
+              catalog: await loadPiSelectionCatalog(),
               credentials: listPiCredentials(),
             });
       } catch {
@@ -4319,7 +4353,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         : resolvePiModelSelection({
             kind: "skillRun",
             explicit: selection,
-            catalog: await loadPiModelCatalog(),
+            catalog: await loadPiSelectionCatalog(),
             credentials: listPiCredentials(),
           });
       const current = await load(requestId);

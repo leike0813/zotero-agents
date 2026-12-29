@@ -26,7 +26,7 @@ import {
   record as recordPiRuntimeAudit,
 } from "./piRuntimeAudit";
 import { appendRuntimeLog } from "./runtimeLogManager";
-import { loadPiModelCatalog } from "./piModelCatalog";
+import { loadPiSelectionCatalog } from "./piModelCatalog";
 import { listPiCredentials } from "./piCredentialStore";
 import {
   loadPiProviderConfigurationState,
@@ -409,7 +409,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       resolvePiModelSelection({
         kind: "conversation",
         ownerSelection,
-        catalog: await loadPiModelCatalog(),
+        catalog: await loadPiSelectionCatalog(),
         credentials: listPiCredentials(),
       }));
   const modelSource = (

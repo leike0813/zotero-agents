@@ -686,14 +686,14 @@ export function createPiBrokeredWebTools(options: Options = {}) {
   const resolveChatGPTSelection =
     options.resolveChatGPTSelection ||
     (async (target: PiWebNativeTarget, modelId: string) => {
-      const [{ loadPiModelCatalog }, { resolvePiModelSelection }] =
+      const [{ loadPiSelectionCatalog }, { resolvePiModelSelection }] =
         await Promise.all([
           import("./piModelCatalog"),
           import("./piProviderConfiguration"),
         ]);
       return resolvePiModelSelection({
         kind: "conversation",
-        catalog: await loadPiModelCatalog(),
+        catalog: await loadPiSelectionCatalog(),
         credentials: listPiCredentials(),
         explicit: { configurationId: target.configurationId, modelId },
       });

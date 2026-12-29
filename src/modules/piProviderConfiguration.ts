@@ -16,6 +16,7 @@ import {
 } from "../shared/piProviderContract";
 import {
   loadedPiChatGPTModels,
+  type loadPiSelectionCatalog,
   type PiCatalog,
   type PiCatalogModel,
 } from "./piModelCatalog";
@@ -203,6 +204,7 @@ function customCatalogModelOf(
 }
 
 type CatalogLike = Pick<PiCatalog, "models">;
+type SelectionCatalog = Awaited<ReturnType<typeof loadPiSelectionCatalog>>;
 
 function deepFreeze<T>(value: T): T {
   if (!value || typeof value !== "object") return value;
@@ -1112,7 +1114,7 @@ function unavailable(reason: string): PiModelAvailability {
 function resolveCard(
   state: PiProviderConfigurationState,
   card: PiModelConfiguration,
-  catalog: CatalogLike,
+  catalog: CatalogLike | SelectionCatalog,
   credentials: readonly Pick<PiCredentialMetadata, "id" | "kind">[],
   reasoningOverride?: PiReasoningLevel,
   modelIdOverride?: string,
@@ -1143,7 +1145,13 @@ function resolveCard(
     )
       return "Pi connection has no usable credential";
   }
-  const found = effectiveModel(catalog, connection, selected);
+  const found = effectiveModel(
+    "modelsFor" in catalog
+      ? { models: catalog.modelsFor(connection.provider, modelId) }
+      : catalog,
+    connection,
+    selected,
+  );
   if (!found) return "Pi model is absent from catalog";
   if (!hasPiModelCapabilities(found.model))
     return "Pi model has incomplete capabilities";
@@ -1527,7 +1535,7 @@ export function piWorkflowSelection(
  */
 export function resolvePiModelSelection(
   args: {
-    catalog: Pick<PiCatalog, "revision" | "models">;
+    catalog: Pick<PiCatalog, "revision" | "models"> | SelectionCatalog;
     credentials?: readonly Pick<PiCredentialMetadata, "id" | "kind">[];
   } & (
     | { kind: "subagent"; parent: PiModelSelectionSnapshot }

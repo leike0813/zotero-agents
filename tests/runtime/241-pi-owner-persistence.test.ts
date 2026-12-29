@@ -670,6 +670,67 @@ describe("Pi owner persistence in Node", function () {
     assert.equal(facts.usageTotals.costUnknown, 1);
   });
 
+  it("isolates audit index failures and recovers an interrupted projection commit", async function () {
+    const db = createNodeSqliteAdapter();
+    let fault: "index" | "commit" | undefined;
+    configurePluginStateTestAdapterFactory(() => ({
+      ...db,
+      run(sql, params) {
+        db.run(sql, params);
+        if (
+          fault === "index" &&
+          sql.includes("INSERT OR REPLACE INTO pi_operations")
+        )
+          throw new Error("injected_index_failure");
+      },
+      transaction(fn) {
+        return db.transaction(() => {
+          const value = fn();
+          if (fault === "commit") throw new Error("injected_commit_failure");
+          return value;
+        });
+      },
+    }));
+    const owners = ["first", "middle", "last"].map((ownerId) => ({
+      kind: "skill_run" as const,
+      ownerId,
+    }));
+    const append = (owner: (typeof owners)[number], entryId: string) =>
+      appendPiOwnerEntry(
+        owner,
+        { entryId, kind: "message", payload: { text: "saved" } },
+        root,
+      );
+    const progress = (owner: (typeof owners)[number]) => [
+      getPiOwnerRegistry(owner.kind, owner.ownerId)?.lastSequence,
+      db.get("SELECT MAX(seq) AS n FROM pi_operations WHERE owner=@id", {
+        id: owner.ownerId,
+      })?.n,
+    ];
+    for (const owner of owners) {
+      await createPiOwner(owner, root);
+      await append(owner, "start");
+      fault = owner === owners[1] ? "index" : undefined;
+      assert.equal((await append(owner, "next")).projection, "ready");
+      fault = undefined;
+    }
+    assert.deepEqual(owners.map(progress), [
+      [2, 2],
+      [2, 1],
+      [2, 2],
+    ]);
+    const middle = owners[1];
+    await rebuildPiOwnerProjections(middle, root);
+    assert.deepEqual(progress(middle), [2, 2]);
+    fault = "commit";
+    assert.equal((await append(middle, "end")).projection, "pending");
+    fault = undefined;
+    assert.deepEqual(progress(middle), [2, 2]);
+    assert.lengthOf((await inspectPiOwner(middle, root)).entries, 3);
+    await rebuildPiOwnerProjections(middle, root);
+    assert.deepEqual(progress(middle), [3, 3]);
+  });
+
   it("rebuilds a failed SQLite projection from canonical JSONL", async function () {
     resetPluginStateStoreForTests();
     configurePluginStateTestAdapterFactory(() => {

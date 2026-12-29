@@ -6,7 +6,7 @@ import {
   loadPiProviderConfigurationState,
   resolvePiModelSelection,
 } from "./piProviderConfiguration";
-import { loadPiModelCatalog } from "./piModelCatalog";
+import { loadPiSelectionCatalog } from "./piModelCatalog";
 import { listPiCredentials } from "./piCredentialStore";
 import { createPiProviderSource } from "./piProviderExecution";
 import {
@@ -311,7 +311,7 @@ export async function freezePiOwnerGateway({
           ? resolvePiModelSelection({
               kind: "subagent",
               parent: options.model,
-              catalog: await loadPiModelCatalog(),
+              catalog: await loadPiSelectionCatalog(),
               credentials: listPiCredentials(),
             })
           : options.model;

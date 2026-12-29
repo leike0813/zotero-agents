@@ -93,6 +93,46 @@ async function rejects(work: () => Promise<unknown>, code: string) {
 }
 
 describe("Pi Tool Gateway foreground admission", function () {
+  it("binds references to the current schema group and keeps each owner's executor", async () => {
+    const id = "urn:fixture:read-input";
+    const create = async (ownerId: string, type: string) => {
+      const base = fixture({
+        name: "base",
+        capabilityId: "fixture.base",
+        schema: {
+          $id: id,
+          type: "object",
+          required: ["path"],
+          properties: { path: { type } },
+        },
+      });
+      const read = fixture({ schema: { $ref: id } });
+      const gateway = await turn([base.definition, read.definition], {
+        owner: { kind: "conversation", ownerId },
+      });
+      return { ...read, gateway };
+    };
+    const first = await create("one", "string");
+    const second = await create("two", "string");
+    const changed = await create("three", "integer");
+    const results = await Promise.all(
+      [first, second, changed].map(({ gateway }) =>
+        gateway.executeBatch([
+          { callId: "read", name: "fixture_read", arguments: { path: "p" } },
+        ]),
+      ),
+    );
+    assert.deepEqual(
+      results.map(({ results: [r] }) => r.failure?.code ?? r.status),
+      ["completed", "completed", "invalid_request"],
+    );
+    assert.deepEqual(
+      [first, second, changed].map((x) => x.executions()),
+      [1, 1, 0],
+    );
+    await rejects(() => turn([first.definition]), "schema_invalid");
+  });
+
   for (const mode of ["interactive", "automatic"] as const) {
     it(`applies live per-owner auto approval within system limits in ${mode} mode`, async function () {
       let enabled = false;

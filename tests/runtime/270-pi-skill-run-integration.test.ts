@@ -14,7 +14,11 @@ import {
   appendPiOwnerFact,
   createPiOwner,
 } from "../../src/modules/piOwnerPersistence";
-import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
+import {
+  listPiOwnerRegistry,
+  resetPluginStateStoreForTests,
+} from "../../src/modules/pluginStateStore";
+import { subscribePiOperations } from "../../src/modules/pluginStateStore/piOperationsTable";
 import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeSqliteAdapter";
 import type { ProviderExecuteArgs } from "../../src/providers/types";
 import type { PiGatewayToolDefinition } from "../../src/modules/piToolGateway";
@@ -166,9 +170,24 @@ describe("Pi Skill Run integration", function () {
           ],
         }),
     });
-    const result = await coordinator.execute(request());
+    const visible = new Set<number>();
+    const unsubscribe = subscribePiOperations(() => {
+      for (const owner of listPiOwnerRegistry("skill_run"))
+        visible.add(owner.lastSequence);
+    });
+    const result = await coordinator.execute(request()).finally(unsubscribe);
     assert.equal(result.status, "succeeded");
     assert.deepEqual(result.resultJson, { answer: 42 });
+    const { entries } = await inspectPiOwner(
+      { kind: "skill_run", ownerId: result.requestId },
+      root,
+    );
+    // A Dashboard refresh must not see a partially admitted run or turn.
+    assert.isTrue(visible.has(entries.at(-1)!.seq));
+    for (const kind of ["skill_run_admitted", "turn_started"]) {
+      const entry = entries.find((item) => item.kind === kind)!;
+      assert.isFalse(visible.has(entry.seq), kind);
+    }
     assert.nestedPropertyVal(result.responseJson, "provenance.repairRounds", 1);
     await coordinator.dispose();
   });

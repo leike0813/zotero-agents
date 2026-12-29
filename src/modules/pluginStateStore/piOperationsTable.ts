@@ -189,10 +189,11 @@ export function createPiOperationsTable(getAdapter: () => SqlAdapter) {
       ref: PiOwnerRef,
       entries: PiTranscriptEntry[],
       rebuild = false,
+      writeOwner?: () => void,
     ) {
       const db = getAdapter();
       const key = { kind: ref.kind, owner: ref.ownerId };
-      db.transaction(() => {
+      const writeIndex = () => {
         if (rebuild)
           db.run(
             "DELETE FROM pi_operations WHERE kind=@kind AND owner=@owner",
@@ -223,8 +224,33 @@ export function createPiOperationsTable(getAdapter: () => SqlAdapter) {
             { ...key, ...record },
           );
         }
+      };
+      const indexed = db.transaction(() => {
+        if (!writeOwner) {
+          writeIndex();
+          return true;
+        }
+        writeOwner();
+        // Dashboard indexing can be retried independently of the owner projection.
+        db.run("SAVEPOINT pi_operations_projection");
+        try {
+          writeIndex();
+          return true;
+        } catch {
+          db.run("ROLLBACK TO pi_operations_projection");
+          return false;
+        } finally {
+          db.run("RELEASE pi_operations_projection");
+        }
       });
-      for (const notify of observers) notify();
+      if (!indexed) return;
+      for (const notify of observers) {
+        try {
+          notify();
+        } catch {
+          // A failed refresh cannot invalidate a committed projection.
+        }
+      }
     },
     pendingPiOperations(after: string) {
       return getAdapter().get(

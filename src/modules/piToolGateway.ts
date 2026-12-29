@@ -549,6 +549,36 @@ function recordPiGatewayEvidence(
     });
 }
 
+// A later schema can reference an earlier $id. Keep the ordered compilation
+// unit intact, without retaining any turn's executors, hooks or permissions.
+const validatorGroups = new Map<string, ValidateFunction[]>();
+const MAX_VALIDATOR_GROUPS = 4;
+
+function compileToolSchemas(schemas: Record<string, unknown>[]) {
+  if (!schemas.length) return [];
+  // copyJson has already sorted object keys. Oversized catalogs still work.
+  const key = schemas.length <= 128 ? JSON.stringify(schemas) : "";
+  const cached = validatorGroups.get(key);
+  if (cached) {
+    validatorGroups.delete(key);
+    validatorGroups.set(key, cached);
+    return cached;
+  }
+  const ajv = new Ajv2020({ allErrors: true, strict: false, logger: false });
+  let validators: ValidateFunction[];
+  try {
+    validators = schemas.map((schema) => ajv.compile(schema));
+  } catch {
+    throw new Error("pi_gateway_schema_invalid");
+  }
+  if (key && utf8.encode(key).byteLength <= 256 * 1024) {
+    if (validatorGroups.size >= MAX_VALIDATOR_GROUPS)
+      validatorGroups.delete(validatorGroups.keys().next().value!);
+    validatorGroups.set(key, validators);
+  }
+  return validators;
+}
+
 export async function freezePiToolGatewayTurn(
   input: PiGatewayTurnInput,
 ): Promise<PiGatewayTurn> {
@@ -568,10 +598,9 @@ export async function freezePiToolGatewayTurn(
     input.policy.maxConcurrent < 1
   )
     throw new Error("pi_gateway_limit_invalid");
-  const ajv = new Ajv2020({ allErrors: true, strict: false, logger: false });
   const names = new Set<string>();
   const capabilities = new Set<string>();
-  const frozen: FrozenDefinition[] = [];
+  const definitions: PiGatewayToolDefinition[] = [];
   for (const definition of input.definitions) {
     if (
       typeof definition.name !== "string" ||
@@ -621,17 +650,20 @@ export async function freezePiToolGatewayTurn(
       string,
       unknown
     >;
-    let validate: ValidateFunction;
-    try {
-      validate = ajv.compile(schema);
-    } catch {
-      throw new Error("pi_gateway_schema_invalid");
-    }
+    definitions.push({
+      ...definition,
+      schema,
+      minimumEffects: [...definition.minimumEffects],
+    });
+  }
+  const validators = compileToolSchemas(definitions.map((item) => item.schema));
+  const frozen: FrozenDefinition[] = [];
+  for (const [index, definition] of definitions.entries()) {
     const descriptorDigest = await digest({
       capabilityId: definition.capabilityId,
       name: definition.name,
       description: definition.description,
-      schema: schema as JsonValue,
+      schema: definition.schema as JsonValue,
       minimumEffects: [...definition.minimumEffects].sort(),
       ...(definition.delegation ? { delegation: definition.delegation } : {}),
       maxResultBytes: definition.maxResultBytes,
@@ -647,10 +679,8 @@ export async function freezePiToolGatewayTurn(
     });
     frozen.push({
       ...definition,
-      schema,
-      minimumEffects: [...definition.minimumEffects],
       descriptorDigest,
-      validate,
+      validate: validators[index],
     });
   }
   if (
@@ -837,16 +867,19 @@ export async function freezePiToolGatewayTurn(
           "Use only JSON values and finite numbers in tool arguments.",
       });
     }
-    if (!definition.validate(call.arguments))
+    if (!definition.validate(call.arguments)) {
+      const errors = definition.validate.errors;
+      definition.validate.errors = null;
       return fail(
         call,
-        definition.validate.errors?.some(
+        errors?.some(
           (error) => error.keyword === "maxItems" && error.params.limit > 0,
         )
           ? "resource_limited"
           : "invalid_request",
-        piInputIssues(definition.validate.errors, call.name, call.arguments),
+        piInputIssues(errors, call.name, call.arguments),
       );
+    }
     const args = deepFreeze(copyJson(call.arguments));
     if (utf8.encode(canonical(args)).byteLength > MAX_ARGUMENT_BYTES) {
       return fail(call, "resource_limited", {

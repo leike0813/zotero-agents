@@ -326,7 +326,7 @@ export function loadedPiChatGPTModels() {
   return owner && !owner.closed ? owner.chatGPTModels : undefined;
 }
 
-function effective(owner: Owner): PiCatalog {
+function composeCatalog(owner: Owner): PiCatalog {
   const base = publicModels(owner.cache.current);
   const overlay = owner.cache.overlay
     ? normalizePiModelOverlay(owner.cache.overlay, base)
@@ -360,7 +360,7 @@ function effective(owner: Owner): PiCatalog {
       owner.cache.epoch,
       accountIdentity,
     ].join("|"),
-    models: clonePiModelFacts(models),
+    models,
     overlayStatus: overlay.length
       ? owner.overlayStatus === "refreshed"
         ? "refreshed"
@@ -382,6 +382,28 @@ function effective(owner: Owner): PiCatalog {
     },
   };
 }
+function effective(owner: Owner): PiCatalog {
+  const catalog = composeCatalog(owner);
+  return { ...catalog, models: clonePiModelFacts(catalog.models) };
+}
+
+/** Preserve all account variants for the resolver without exposing shared rows. */
+export async function loadPiSelectionCatalog(args: { root?: string } = {}) {
+  const owner = getOwner(args.root);
+  await owner.loaded;
+  const { revision, models } = composeCatalog(owner);
+  return {
+    revision,
+    modelsFor(provider: string, id: string) {
+      return clonePiModelFacts(
+        models.filter(
+          (model) => model.provider === provider && model.id === id,
+        ),
+      );
+    },
+  };
+}
+
 function publish(owner: Owner) {
   if (owner.closed) return;
   const catalog = effective(owner);
