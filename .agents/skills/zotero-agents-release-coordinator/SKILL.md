@@ -78,6 +78,18 @@ Before `ready_to_release`, require:
 
 CI `test:gate:release` and the local gates supply separate evidence.
 
+## Pi Acceptance
+
+For v0.10.0 and later, follow the scope preflight in
+`docs/dev/pi-runtime-acceptance.md` before scheduling long probes. Run
+`npm run --silent check:pi-runtime-acceptance -- --plan --xpi <candidate>`.
+When using the latest fully tested published baseline, supply the same
+`--pi-baseline <directory>` to preflight, aggregation and the release gate.
+Inspect the scope and item reasons. Resolve unexpected full fallback before
+starting long probes. Collect current evidence for each candidate item and
+retain failed attempts. Give the gate `--pi-acceptance <summary.json>` and
+`--pi-xpi <candidate>` for independent verification. Keep all local gates.
+
 ## Content Package Version Lines
 
 - `content-package.version.json` is the version source: stable/beta use `version`

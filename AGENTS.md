@@ -414,6 +414,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - Conversation 与 Skill Run 审批产生的工具效果必须取得剩余预算 lease、关联取消信号并保留物理占用；长执行不得占用 owner 命令串行队列。拒绝审批本身不消耗执行槽。
 - Pi owner 写事务只能在自身串行锁范围复用 canonical inspection，索引为可重建投影；默认尾页须同时满足条数/字节限制并保留最新可见记录。失败、取消和超时前已可见文本须以 incomplete-visible 保留并排除于正常模型上下文。
 - `src/modules/piRuntimeLifecycle.ts` 统一协调进程准入、活动预算、维护串行与 shutdown deadline。前台与后台 lane 合计最多 12 个活动 turn、后台最多 10 个；lane 内保持 FIFO，控制操作绕过准入，嵌套 provider/tool 调用继承既有 lease 而不额外占槽。
+- Pi 发布长测前按 [发布范围预检](docs/dev/pi-runtime-acceptance.md#发布范围预检) 运行 `--plan`。复用只限已发布且全量通过的基线，预检、聚合和发布协调使用同一基线目录。当前失败须保留，无法核验时按全量执行。
+
 - Pi 性能告警按实际占槽显示：7–12 槽持续可见，回落到 6 槽时清除。满载后的请求排队等待所属 lane 的空槽。修改准入、告警或容量探针时，按 [Pi 实机验收](docs/dev/pi-runtime-acceptance.md) 区分构建硬上限与最终候选的六并发负载。
 - Conversation 与 Interactive Skill Run 使用 foreground lane；Auto Skill Run（含显式继续）及安全启动续跑使用 background lane。模式在 admission 固定，所有续调用继承当前 turn 的 lease。
 - 物理占用与逻辑结果分离：超时、取消或进程重启只有在执行器实际结算后才释放容量、资源 claim 与 owner 文件；进程重启不证明孤儿执行器已退出，物理占用 hold 阻止清理与按龄删除。

@@ -47,7 +47,30 @@ Pi 1.11 在创建响应流时读取 `performance.now()`。插件启动脚本向�
 
 本次基线工件是 `.scaffold/pi-acceptance/baseline-v0.9.0.xpi`，身份文件 `.scaffold/pi-acceptance/baseline.json`。该文件为本地证据，不能证明 v0.9.0 已发布。升级流程先安装基线并经旧版插件创建受控 ACP/SkillRunner 配置和历史，之后安装较高版本候选并核对保留结果。每日 profile 只能作为只读复制来源。
 
+## 发布范围预检
+
+在干净候选构建完成后、开始长测前运行预检。首次全量验收省略 `--pi-baseline`。后续选择最近一次全量通过且已发布的版本，在独立目录保留该版本原始 `summary.json` 和对应 `zotero-agents.xpi`。这里的目录与安装升级使用的固定 v0.9.0 基线相互独立。
+
+```shell
+npm run --silent check:pi-runtime-acceptance -- --plan \
+  --xpi .scaffold/build/zotero-agents.xpi \
+  --pi-baseline .scaffold/pi-acceptance/last-full
+```
+
+预检只向标准输出写计划，退出成功仅代表生成计划。检查 `plan.scope`、每项 `source` 和 `reason`。正式聚合和发布协调命令都传入同一 `--pi-baseline` 目录。脚本按现行矩阵重算原报告，核对原包身份、摘要、GitHub 非草稿 Release、标签提交与祖先关系。无法核验时查看全量原因，先处理输入问题再决定是否启动长测。
+
+| 范围 | 允许的变更 | 可复用项 |
+| --- | --- | --- |
+| ordinary | 根 README、docs 下 Markdown、OpenSpec 已归档 Markdown、package.json 和 package-lock.json 仅根版本号变化 | Pi 行为、目录、开发清理、人工、容量探索与最终测量 |
+| presentation | 另改内置 Agent 设置标签映射 | 容量探索与人工项 |
+| settings | 另改 Pi 设置接入模块，涉及凭据、模型与搜索服务 | 仅容量探索 |
+| full | 其他路径、测试定义、共享依赖、无法判定或基线无效 | 无 |
+
+混合变更采用各项必测范围的并集。始终采集本次包体、本地检查、完整宿主兼容性、安装和升级证据。基线来源保留旧提交与 XPI 摘要，不能递归复用。保留当前候选全部尝试，有当前记录的项目单独判定，不能用旧结果覆盖失败。安装失败直接结束该轮负载。
+
 ## 运行顺序
+
+以下为全量流程。按预检逐项采集 `source=candidate` 的证据，单独执行其他常规发布门禁。
 
 1. 运行 `npm run test:node`、`npm run lint:check` 和 `npm run build`。运行已有 Workspace identity、安全、持久化、未知效果和 Windows stdio canary 用例，记录对应结果。
 2. 运行 `npm run test:zotero:compatibility:plan -- --gate=release --json` 检查当前矩阵。formal XPI 和完整行为使用现有 matrix/worker；Pi 行为位于 `tests/zotero/e2e/full`，只通过 `npm run test:zotero:e2e` 执行。保持 profile、进程、清理和 suite health 证据。
@@ -281,4 +304,4 @@ npm run test:zotero:compatibility:run -- \
 
 独立观察保存 seed、first-installed-startup、second-installed-startup 的合成计数、保留事实和 cleanup marker，不写入加密 envelope、私有路径或真实账号信息。workspace/effect/unknown 检查使用固定合成持久事实，真实在途工具被打断及不重放另由 PI-05 观察。既有 runner 在每次恢复前观察旧进程退出。该定向运行的完整 Pi 行为组会报告缺项，样本验收以两次真实启动的观察为准。
 
-源码或测试定义变化后重跑 mandatory 验收，不沿用旧人工/性能通过。纯文档或归档复用须明确记录 XPI 字节和测试定义不变的依据。C20 只有全部 mandatory evidence 通过才允许完成验证、同步与归档；不得因基础设施已实现而勾选真实宿主或账号任务。
+源码或测试定义变化后重新执行发布范围预检。C20 只有全部必需证据通过才允许完成验证、同步与归档。不得因基础设施已实现而勾选真实宿主或账号任务。

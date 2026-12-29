@@ -2,6 +2,18 @@ import { assert } from "chai";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createWorkflowArchiveApi } from "../../src/workflows/archive";
+import {
+  buildPiAcceptanceReport,
+  requiredPiEvidence,
+  resolvePiPlan,
+  verifyPiReport,
+  type PiAcceptanceEvidence,
+} from "../../scripts/check-pi-runtime-acceptance";
+import {
+  loadCompatibilityManifest,
+  sha256File,
+} from "../../scripts/zotero-compatibility-fixture";
 
 import {
   analyzeReleaseGate,
@@ -56,6 +68,208 @@ function blockerCodes(report: Awaited<ReturnType<typeof analyzeReleaseGate>>) {
 }
 
 describe("release coordinator gate", function () {
+  it("checks the published baseline, both sides of moves and version-only changes", async () => {
+    await withPackageVersion("0.10.1", async (file) => {
+      const root = path.dirname(file),
+        xpi = path.join(root, "zotero-agents.xpi");
+      const from = "a".repeat(40),
+        to = "b".repeat(40),
+        version = "0.10.0";
+      const stamp = {
+        schema: "zotero-agents.pi-runtime-build.v1",
+        enabled: true,
+        capacity: 12,
+        measurementOnly: false,
+        debug: false,
+        buildTime: "2026-10-01T00:00:00Z",
+        source: { commit: from, clean: true },
+      };
+      await createWorkflowArchiveApi().writeZipAtomic({
+        targetPath: xpi,
+        entries: [
+          {
+            name: "manifest.json",
+            content: { kind: "text", text: JSON.stringify({ version }) },
+          },
+          {
+            name: "content/pi-runtime-build.json",
+            content: { kind: "text", text: JSON.stringify(stamp) },
+          },
+        ],
+      });
+      const prior = {
+        sourceCommit: from,
+        version,
+        xpiSha256: await sha256File(xpi),
+        capacity: 12,
+        dirty: false,
+      };
+      const current = {
+        ...prior,
+        version: "0.10.1",
+        sourceCommit: to,
+        xpiSha256: "c".repeat(64),
+      };
+      const manifest = {
+        ...(await loadCompatibilityManifest(
+          "tests/zotero/compatibility-matrix.json",
+        )),
+        targets: [],
+      };
+      const evidence = requiredPiEvidence(manifest).map(
+        ({ id }): PiAcceptanceEvidence => {
+          const item: PiAcceptanceEvidence = {
+            id,
+            candidate: prior,
+            status: "passed",
+            environment: "controlled",
+            artifact: "results.json",
+            recordedAt: stamp.buildTime,
+          };
+          if (id === "bundle")
+            item.bundle = {
+              sameInputs: true,
+              browserGuardPassed: true,
+              excludedFully: true,
+              rawBytes: 1,
+              gzipBytes: 1,
+              xpiDeltaBytes: 1,
+            };
+          if (id.startsWith("manual:")) {
+            item.confirmer = "tester";
+            item.manual = {
+              zoteroMajor: 10,
+              sourceEvidence: ["live.json"],
+              observed:
+                "streaming login refresh-or-reuse logout unavailable-after-clear reconnect discovery function-continuation actual-completed actual-usage scope-plan-state search-results citations public-content".split(
+                  " ",
+                ),
+            };
+          }
+          if (id.startsWith("performance:"))
+            item.performance = {
+              finalCandidate: true,
+              builtCapacity: 12,
+              workloadCapacity: 6,
+              maxActive: 6,
+              warmupMs: 60000,
+              idleMs: 60000,
+              loadMs: 900000,
+              settleMs: 120000,
+              forcedGc: false,
+              eventLoopP95Ms: 50,
+              maxStallMs: 100,
+              foregroundAdmissionMs: 1,
+              baselineRssBytes: 1,
+              peakRssBytes: 2,
+              settledRssBytes: 1,
+              eventLoss: 0,
+              starvation: 0,
+              overCapacity: 0,
+              unexplainedFailures: 0,
+            };
+          if (id === "capacity-selection")
+            item.capacitySelection = {
+              selected: 6,
+              committedDefault: 12,
+              exploration: [4, 6, 8, 12].flatMap((capacity) =>
+                (["windows-x64", "linux-x64"] as const).map((platform) => ({
+                  capacity,
+                  platform,
+                  passed: true,
+                  artifact: "probe.json",
+                })),
+              ),
+            };
+          return item;
+        },
+      );
+      const original = buildPiAcceptanceReport(prior, manifest, evidence);
+      assert.isTrue(original.accepted);
+      const summary = path.join(root, "summary.json");
+      await fs.writeFile(summary, JSON.stringify(original));
+      const plan = (files: string[], extra = {}, sha = from) =>
+        resolvePiPlan(
+          current,
+          manifest,
+          root,
+          commandRunner({
+            "gh api repos/leike0813/zotero-agents/releases/tags/v0.10.0":
+              JSON.stringify({ tag_name: "v0.10.0", draft: false }),
+            "gh api repos/leike0813/zotero-agents/commits/v0.10.0":
+              JSON.stringify({ sha }),
+            [`git merge-base ${from} ${to}`]: from,
+            [`git diff --no-renames --ignore-submodules=none --name-only -z ${from} ${to} --`]:
+              files.join("\0") + "\0",
+            [`git show ${from}:package.json`]: JSON.stringify({ version }),
+            [`git show ${to}:package.json`]: JSON.stringify({
+              version: current.version,
+              ...extra,
+            }),
+          }),
+        );
+      const ordinary = await plan(["package.json", "README.md"]);
+      assert.equal(ordinary.scope, "ordinary");
+      const fresh = evidence
+        .filter(
+          ({ id }) =>
+            id === "bundle" ||
+            id.startsWith("local:") ||
+            id === "windows:stdio-canary",
+        )
+        .map((item) => ({ ...item, candidate: current }));
+      const report = buildPiAcceptanceReport(
+        current,
+        manifest,
+        fresh,
+        ordinary,
+      );
+      assert.isTrue(verifyPiReport(report, current, manifest, ordinary));
+      assert.isFalse(
+        verifyPiReport(
+          report,
+          current,
+          manifest,
+          await plan(["src/runtime.ts"]),
+        ),
+      );
+      const failedRun = buildPiAcceptanceReport(
+        current,
+        manifest,
+        [...fresh, { ...fresh[0], id: "capacity-selection", status: "failed" }],
+        ordinary,
+      );
+      assert.isFalse(
+        verifyPiReport(
+          { ...failedRun, accepted: true },
+          current,
+          manifest,
+          ordinary,
+        ),
+      );
+      assert.equal(
+        (await plan(["package.json"], { dependencies: { pi: "2" } })).scope,
+        "full",
+      );
+      for (const files of [
+        ["src/runtime.ts"],
+        ["src/runtime.ts", "docs/guide.md"],
+      ])
+        assert.equal((await plan(files)).scope, "full");
+      assert.equal((await plan(["README.md"], {}, to)).scope, "full");
+      const first = original.items[0];
+      first.status = "failed";
+      await fs.writeFile(summary, JSON.stringify(original));
+      assert.equal((await plan(["README.md"])).scope, "full");
+      first.status = "passed";
+      const failed = original.items.find((x) => x.id === "capacity-selection")!;
+      failed.blocking = false;
+      failed.attempts[0].status = "failed";
+      await fs.writeFile(summary, JSON.stringify(original));
+      assert.equal((await plan(["README.md"])).scope, "full");
+    });
+  });
+
   it("blocks Pi releases without candidate acceptance evidence", async function () {
     await withPackageVersion("0.9.0", async (packageJsonPath) => {
       const report = await analyzeReleaseGate({
@@ -75,9 +289,12 @@ describe("release coordinator gate", function () {
       "artifacts/acceptance.json",
       "--pi-xpi",
       ".scaffold/build/candidate.xpi",
+      "--pi-baseline",
+      "artifacts/full",
     ]);
     assert.equal(args.piAcceptancePath, "artifacts/acceptance.json");
     assert.equal(args.piXpiPath, ".scaffold/build/candidate.xpi");
+    assert.equal(args.piBaselinePath, "artifacts/full");
   });
 
   it("rejects a reported pass without required items or matching artifact identity", async () => {
@@ -98,7 +315,16 @@ describe("release coordinator gate", function () {
             version: "0.10.0",
             capacity: 12,
           },
-          items: [],
+          plan: { scope: "ordinary" },
+          items: [
+            {
+              id: "capacity-selection",
+              blocking: false,
+              status: "passed",
+              source: "baseline",
+              attempts: [],
+            },
+          ],
         }),
       );
       const report = await analyzeReleaseGate({
@@ -112,6 +338,7 @@ describe("release coordinator gate", function () {
       });
       assert.include(blockerCodes(report), "pi_acceptance_required");
       assert.isFalse(report.pi_acceptance?.accepted);
+      assert.equal(report.pi_acceptance?.plan?.scope, "full");
     });
   });
 

@@ -6,14 +6,13 @@ import { promisify } from "node:util";
 import semver from "semver";
 import { isWorkflowCatalogInput } from "./host-bridge/host-bridge-workflow-catalog";
 import {
-  buildPiAcceptanceReport,
+  verifyPiReport,
   collectPiCandidate,
+  resolvePiPlan,
+  PI_RELEASE_REPO,
   type PiAcceptanceReport,
 } from "./check-pi-runtime-acceptance";
-import {
-  loadCompatibilityManifest,
-  sha256File,
-} from "./zotero-compatibility-fixture";
+import { loadCompatibilityManifest } from "./zotero-compatibility-fixture";
 
 export type ReleaseGateNextAction =
   | "resolve_blockers"
@@ -78,7 +77,11 @@ export type ReleaseGateReport = {
     test_node_full_passed: boolean;
     lint_check_passed: boolean;
   };
-  pi_acceptance?: { required: boolean; accepted: boolean };
+  pi_acceptance?: {
+    required: boolean;
+    accepted: boolean;
+    plan: PiAcceptanceReport["plan"];
+  };
   remotes: ReleaseGateRemoteState[];
   local_tag: {
     exists: boolean;
@@ -108,11 +111,12 @@ export type ReleaseGateArgs = {
   repo?: string;
   piAcceptancePath?: string;
   piXpiPath?: string;
+  piBaselinePath?: string;
 };
 
 const execFileAsync = promisify(execFile);
 const RELEASE_GATE_SCHEMA = "zotero-agents.release-gate.v2" as const;
-const DEFAULT_REPO = "leike0813/zotero-agents";
+const DEFAULT_REPO = PI_RELEASE_REPO;
 
 const HOST_BRIDGE_PREFIXES = [
   "rust/zotero-bridge/",
@@ -510,30 +514,33 @@ export async function analyzeReleaseGate(
     semver.gte(targetVersion.replace(/^v/i, ""), "0.10.0"),
   );
   let piAccepted = false;
+  let piPlan: PiAcceptanceReport["plan"] = {
+    scope: "full",
+    reason: "candidate_not_verified",
+  };
   if (piRequired) {
-    if (args.piAcceptancePath && args.piXpiPath) {
+    if (args.piXpiPath) {
       try {
-        const input: PiAcceptanceReport = JSON.parse(
-          await fs.readFile(args.piAcceptancePath, "utf8"),
+        const actual = await collectPiCandidate(args.piXpiPath);
+        const manifest = await loadCompatibilityManifest(
+          "tests/zotero/compatibility-matrix.json",
         );
-        const checked = buildPiAcceptanceReport(
-          input.candidate,
-          await loadCompatibilityManifest(
-            "tests/zotero/compatibility-matrix.json",
-          ),
-          input.items.flatMap((item) => item.attempts),
+        piPlan = await resolvePiPlan(
+          actual,
+          manifest,
+          args.piBaselinePath,
+          commandRunner,
+          args.repo,
         );
-        const actual = await collectPiCandidate(
-          args.piXpiPath,
-          checked.candidate.capacity,
-        );
-        piAccepted =
-          input.schema === checked.schema &&
-          checked.accepted &&
-          checked.candidate.sourceCommit === head.stdout.trim() &&
-          actual.dirty === false &&
-          actual.version === checked.candidate.version &&
-          checked.candidate.xpiSha256 === (await sha256File(args.piXpiPath));
+        if (args.piAcceptancePath) {
+          const input: PiAcceptanceReport = JSON.parse(
+            await fs.readFile(args.piAcceptancePath, "utf8"),
+          );
+          piAccepted =
+            verifyPiReport(input, actual, manifest, piPlan) &&
+            actual.sourceCommit === head.stdout.trim() &&
+            normalizeTargetVersion(actual.version) === targetVersion;
+        }
       } catch {
         piAccepted = false;
       }
@@ -713,7 +720,9 @@ export async function analyzeReleaseGate(
       lint_check_passed: args.lintCheckPassed === true,
     },
     ...(piRequired
-      ? { pi_acceptance: { required: true, accepted: piAccepted } }
+      ? {
+          pi_acceptance: { required: true, accepted: piAccepted, plan: piPlan },
+        }
       : {}),
     remotes,
     local_tag: localTag,
@@ -741,6 +750,12 @@ export function parseReleaseGateCliArgs(argv: string[]): ReleaseGateArgs {
   const args: ReleaseGateArgs = {};
   for (let index = 0; index < argv.length; ) {
     const entry = argv[index] || "";
+    if (entry === "--pi-baseline" || entry.startsWith("--pi-baseline=")) {
+      const option = readOptionValue(argv, index, "--pi-baseline");
+      args.piBaselinePath = option.value;
+      index += option.consumed;
+      continue;
+    }
     if (entry === "--pi-acceptance" || entry.startsWith("--pi-acceptance=")) {
       const option = readOptionValue(argv, index, "--pi-acceptance");
       args.piAcceptancePath = option.value;

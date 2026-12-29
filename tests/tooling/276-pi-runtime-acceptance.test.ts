@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { createWorkflowArchiveApi } from "../../src/workflows/archive";
 import {
   buildPiAcceptanceReport,
+  piEvidenceScope,
+  resolvePiPlan,
   requiredPiEvidence,
   renderPiAcceptanceMarkdown,
   compatibilityPiEvidence,
@@ -36,6 +38,26 @@ const loadManifest = () =>
   loadCompatibilityManifest("tests/zotero/compatibility-matrix.json");
 
 describe("Pi runtime acceptance", () => {
+  it("limits reuse to independent paths and unions mixed risks", () => {
+    const labels = "src/modules/workflow/settings/zoteroAgentSettingsLabels.ts";
+    const access =
+      "src/modules/workflow/settings/zoteroAgentSettingsPiAccess.ts";
+    assert.equal(
+      piEvidenceScope(["README.md", "docs/dev/guide.md"]),
+      "ordinary",
+    );
+    assert.equal(piEvidenceScope([labels]), "presentation");
+    assert.equal(piEvidenceScope([access, labels]), "settings");
+    for (const risk of [
+      "src/modules/piRuntimeLifecycle.ts",
+      "package-lock.json",
+      "tests/zotero/performanceProbeDigest.ts",
+      "unknown",
+    ]) {
+      assert.equal(piEvidenceScope([labels, risk]), "full");
+    }
+  });
+
   const finalPerformanceRecord = (
     overrides: Partial<PiCapacityPerformanceRecord> = {},
   ): PiCapacityPerformanceRecord => {
@@ -93,6 +115,82 @@ describe("Pi runtime acceptance", () => {
       ...(workload ? { workload } : {}),
     };
   };
+
+  it("keeps baseline identity separate and never covers a fresh failure", async () => {
+    const manifest = await loadManifest();
+    const baseline = {
+      ...candidate,
+      version: "0.9.9",
+      sourceCommit: "c".repeat(40),
+      xpiSha256: "d".repeat(64),
+    };
+    const failure = performancePiEvidence(
+      finalPerformanceRecord(),
+      candidate,
+      "perf.json",
+    );
+    failure.status = "failed";
+    const ordinary = buildPiAcceptanceReport(candidate, manifest, [failure], {
+      scope: "ordinary",
+      baseline,
+    });
+    assert.deepEqual(ordinary.plan.baseline, baseline);
+    const item = (id: string) => ordinary.items.find((x) => x.id === id)!;
+    assert.equal(item(failure.id).status, "failed");
+    assert.equal(item("performance:windows-x64").source, "baseline");
+    assert.isEmpty(item("capacity-selection").attempts);
+    assert.equal(item("capacity-selection").status, "passed");
+    for (const x of ordinary.items.filter(
+      (x) =>
+        x.id.endsWith(":full") ||
+        x.id.includes(":xpi-") ||
+        x.id === "bundle" ||
+        x.id.startsWith("local:"),
+    ))
+      assert.equal(x.status, "missing");
+    for (const scope of ["presentation", "settings"] as const) {
+      const { items } = buildPiAcceptanceReport(candidate, manifest, [], {
+        scope,
+        baseline,
+      });
+      assert.deepEqual(
+        items.filter((x) => x.source === "baseline").map((x) => x.id),
+        [
+          "capacity-selection",
+          ...(scope === "presentation"
+            ? items.filter((x) => x.id.startsWith("manual:")).map((x) => x.id)
+            : []),
+        ],
+      );
+    }
+  });
+
+  it("requires an original full pass even if a supplied summary claims success", async () => {
+    const manifest = await loadManifest();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-plan-"));
+    try {
+      const summary = buildPiAcceptanceReport(candidate, manifest, []);
+      const next = {
+        ...candidate,
+        version: "0.10.1",
+        sourceCommit: "b".repeat(40),
+      };
+      const file = path.join(root, "summary.json");
+      for (const report of [
+        { ...summary, accepted: true, items: [] },
+        {
+          ...summary,
+          accepted: true,
+          plan: { scope: "ordinary", baseline: candidate },
+        },
+      ]) {
+        await fs.writeFile(file, JSON.stringify(report));
+        assert.equal((await resolvePiPlan(next, manifest, root)).scope, "full");
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 
   it("requires the 12-slot final XPI to prove six simultaneous workload slots", () => {
     const record = finalPerformanceRecord();

@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { promisify, isDeepStrictEqual } from "node:util";
+import semver from "semver";
 import { pathToFileURL } from "node:url";
 import { readZipArchiveEntries } from "./zip-archive";
 import {
@@ -116,7 +117,14 @@ export type PiAcceptanceEvidence = {
   };
 };
 type PiEvidenceAttempt = PiAcceptanceEvidence & { valid: boolean };
+type PiPlan =
+  | { scope: "full"; reason: string; baseline?: never }
+  | {
+      scope: Exclude<ReturnType<typeof piEvidenceScope>, "full">;
+      baseline: PiAcceptanceCandidate;
+    };
 export type PiAcceptanceReport = {
+  plan: PiPlan;
   schema: "zotero-agents.pi-runtime-acceptance.v1";
   candidate: PiAcceptanceCandidate;
   accepted: boolean;
@@ -125,6 +133,8 @@ export type PiAcceptanceReport = {
     blocking: boolean;
     status: PiEvidenceStatus;
     attempts: PiEvidenceAttempt[];
+    source: "baseline" | "candidate";
+    reason: string;
   }>;
 };
 
@@ -199,6 +209,25 @@ function installedKind(id: string) {
     INSTALLED_OBSERVATIONS[parts[2]]
     ? parts[2]
     : undefined;
+}
+
+export function piEvidenceScope(files: string[]) {
+  let scope: "ordinary" | "presentation" | "settings" = "ordinary";
+  for (const file of files) {
+    if (
+      file === "README.md" ||
+      /^(docs|openspec\/changes\/archive)\/.+\.md$/.test(file)
+    )
+      continue;
+    if (file === "src/modules/workflow/settings/zoteroAgentSettingsPiAccess.ts")
+      scope = "settings";
+    else if (
+      file === "src/modules/workflow/settings/zoteroAgentSettingsLabels.ts"
+    ) {
+      if (scope === "ordinary") scope = "presentation";
+    } else return "full";
+  }
+  return scope;
 }
 
 export function requiredPiEvidence(manifest: CompatibilityManifest) {
@@ -487,6 +516,7 @@ export function buildPiAcceptanceReport(
   candidate: PiAcceptanceCandidate,
   manifest: CompatibilityManifest,
   evidence: PiAcceptanceEvidence[],
+  plan: PiPlan = { scope: "full", reason: "no_verified_baseline" },
 ): PiAcceptanceReport {
   const items = requiredPiEvidence(manifest).map((required) => {
     const attempts: PiEvidenceAttempt[] = evidence
@@ -708,16 +738,76 @@ export function buildPiAcceptanceReport(
       .filter((item) => item.valid)
       .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt))
       .at(-1);
-    return { ...required, status: latest?.status ?? "missing", attempts };
+    const { id } = required;
+    const eligible =
+      plan.scope !== "full" &&
+      (id === "capacity-selection" ||
+        (plan.scope !== "settings" && id.startsWith("manual:")) ||
+        (plan.scope === "ordinary" &&
+          (id.startsWith("performance:") ||
+            /^compatibility:.+:(pi|catalog|development-cleanup)$/.test(id))));
+    const reuse = eligible && attempts.length === 0;
+    return {
+      ...required,
+      status:
+        latest?.status ?? (reuse ? ("passed" as const) : ("missing" as const)),
+      attempts,
+      source: reuse ? ("baseline" as const) : ("candidate" as const),
+      reason: attempts.length
+        ? "candidate_evidence"
+        : plan.scope === "full"
+          ? plan.reason
+          : reuse
+            ? "unaffected_by_" + plan.scope
+            : "required_for_" + plan.scope,
+    };
   });
   return {
     schema: "zotero-agents.pi-runtime-acceptance.v1",
+    plan,
     candidate: projectCandidate(candidate),
     accepted:
       validCandidate(candidate) &&
       items.every((item) => !item.blocking || item.status === "passed"),
     items,
   };
+}
+
+export function verifyPiReport(
+  input: PiAcceptanceReport,
+  actual: PiAcceptanceCandidate,
+  manifest: CompatibilityManifest,
+  plan: PiPlan,
+) {
+  if (
+    input.accepted !== true ||
+    !matchingCandidate(actual, input.candidate) ||
+    input.plan?.scope !== plan.scope ||
+    (plan.baseline &&
+      (!input.plan.baseline ||
+        !matchingCandidate(input.plan.baseline, plan.baseline)))
+  )
+    return false;
+  const checked = buildPiAcceptanceReport(
+    actual,
+    manifest,
+    input.items.flatMap((item) => item.attempts),
+    plan,
+  );
+  return (
+    checked.accepted &&
+    input.schema === checked.schema &&
+    checked.items.length === input.items.length &&
+    checked.items.every((required) =>
+      input.items.some(
+        (item) =>
+          item.id === required.id &&
+          item.blocking === required.blocking &&
+          item.status === required.status &&
+          item.source === required.source,
+      ),
+    )
+  );
 }
 
 export function renderPiAcceptanceMarkdown(report: PiAcceptanceReport) {
@@ -727,11 +817,13 @@ export function renderPiAcceptanceMarkdown(report: PiAcceptanceReport) {
     `Candidate: ${report.candidate.sourceCommit} / ${report.candidate.xpiSha256}`,
     `Clean: ${!report.candidate.dirty}; capacity: ${report.candidate.capacity}; accepted: ${report.accepted}`,
     "",
-    "| Evidence | Blocking | Status | Attempts |",
-    "| --- | --- | --- | --- |",
+    `Scope: ${report.plan.scope} / ${report.plan.scope === "full" ? report.plan.reason : report.plan.baseline.sourceCommit + " / " + report.plan.baseline.xpiSha256}`,
+    "",
+    "| Evidence | Blocking | Status | Attempts | Source | Reason |",
+    "| --- | --- | --- | --- | --- | --- |",
     ...report.items.map(
       (item) =>
-        `| ${item.id} | ${item.blocking} | ${item.status} | ${item.attempts.length} |`,
+        `| ${item.id} | ${item.blocking} | ${item.status} | ${item.attempts.length} | ${item.source} | ${item.reason} |`,
     ),
     "",
   ].join("\n");
@@ -854,6 +946,22 @@ export async function collectPiCandidate(
     execFileAsync("git", ["status", "--porcelain"]),
     sha256File(xpiPath),
   ]);
+  return packedCandidate(
+    xpiPath,
+    capacity,
+    head.stdout.trim(),
+    Boolean(status.stdout.trim()),
+    digest,
+  );
+}
+
+function packedCandidate(
+  xpiPath: string,
+  capacity: number,
+  commit: string,
+  dirty: boolean,
+  digest: string,
+) {
   const archive = readZipArchiveEntries(xpiPath, {
     selectedEntries: new Set([
       "manifest.json",
@@ -874,16 +982,119 @@ export async function collectPiCandidate(
     identity.measurementOnly !== false ||
     identity.debug !== false ||
     identity.capacity !== capacity ||
-    identity.source?.commit !== head.stdout.trim()
+    identity.source?.commit !== commit
   )
     throw new Error("pi_candidate_identity_mismatch");
   return {
-    sourceCommit: head.stdout.trim(),
-    dirty: Boolean(status.stdout.trim()) || identity.source?.clean !== true,
+    sourceCommit: commit,
+    dirty: dirty || identity.source?.clean !== true,
     xpiSha256: digest,
     version: String(manifest.version || ""),
     capacity,
   };
+}
+
+export const PI_RELEASE_REPO = "leike0813/zotero-agents";
+
+export async function resolvePiPlan(
+  candidate: PiAcceptanceCandidate,
+  manifest: CompatibilityManifest,
+  directory?: string,
+  run: (command: string, args: string[]) => Promise<{ stdout: string }> = (
+    command,
+    args,
+  ) => execFileAsync(command, args, { maxBuffer: 16 * 1024 * 1024 }),
+  repo = PI_RELEASE_REPO,
+): Promise<PiPlan> {
+  const full = (reason: string): PiPlan => ({ scope: "full", reason });
+  if (!directory) return full("no_verified_baseline");
+  if (!validCandidate(candidate)) return full("invalid_candidate");
+  try {
+    const report: PiAcceptanceReport = JSON.parse(
+      await fs.readFile(path.join(directory, "summary.json"), "utf8"),
+    );
+    const prior = report.candidate;
+    if (
+      !validCandidate(prior) ||
+      prior.capacity !== candidate.capacity ||
+      !semver.lt(prior.version, candidate.version)
+    )
+      return full("invalid_baseline");
+    if (!verifyPiReport(report, prior, manifest, full("baseline")))
+      return full("incomplete_baseline");
+    const xpi = path.join(directory, "zotero-agents.xpi");
+    if (
+      !matchingCandidate(
+        prior,
+        packedCandidate(
+          xpi,
+          prior.capacity,
+          prior.sourceCommit,
+          false,
+          await sha256File(xpi),
+        ),
+      )
+    )
+      return full("baseline_xpi_mismatch");
+    const tag = "v" + prior.version;
+    const gh = async (resource: string) =>
+      JSON.parse(
+        (await run("gh", ["api", "repos/" + repo + "/" + resource])).stdout,
+      );
+    const release = await gh("releases/tags/" + tag);
+    if (
+      release.draft !== false ||
+      release.tag_name !== tag ||
+      (await gh("commits/" + tag)).sha !== prior.sourceCommit
+    )
+      return full("unverified_release");
+    const git = async (...args: string[]) => (await run("git", args)).stdout;
+    const from = prior.sourceCommit,
+      to = candidate.sourceCommit;
+    if ((await git("merge-base", from, to)).trim() !== from || from === to)
+      return full("unrelated_baseline");
+    const diff = await git(
+      "diff",
+      "--no-renames",
+      "--ignore-submodules=none",
+      "--name-only",
+      "-z",
+      from,
+      to,
+      "--",
+    );
+    if (!diff.endsWith("\0")) return full("unknown_diff");
+    const files = diff.slice(0, -1).split("\0");
+    for (const file of ["package.json", "package-lock.json"]) {
+      if (!files.includes(file)) continue;
+      const before = JSON.parse(await git("show", from + ":" + file));
+      const after = JSON.parse(await git("show", to + ":" + file));
+      if (
+        before.version !== prior.version ||
+        after.version !== candidate.version
+      )
+        return full("version_mismatch");
+      before.version = after.version;
+      if (file === "package-lock.json") {
+        if (
+          before.packages[""].version !== prior.version ||
+          after.packages[""].version !== candidate.version
+        )
+          return full("version_mismatch");
+        before.packages[""].version = after.version;
+      }
+      if (!isDeepStrictEqual(before, after))
+        return full("package_inputs_changed");
+    }
+    const scope = piEvidenceScope(
+      files.filter((f) => f !== "package.json" && f !== "package-lock.json"),
+    );
+    return scope === "full"
+      ? full("shared_or_unknown_change")
+      : { scope, baseline: projectCandidate(prior) };
+  } catch {
+    return full("baseline_verification_failed");
+  }
 }
 
 async function main(argv: string[]) {
@@ -893,13 +1104,33 @@ async function main(argv: string[]) {
   };
   const xpi = option("--xpi");
   const out = option("--out");
-  if (!xpi || !out)
+  const preflight = argv.includes("--plan");
+  if (!xpi || (!out && !preflight))
     throw new Error("Required: --xpi PATH --out PATH [--evidence PATH]");
   const candidate = await collectPiCandidate(
     xpi,
     Number(option("--capacity") || 12),
   );
+  const manifest = await loadCompatibilityManifest(
+    "tests/zotero/compatibility-matrix.json",
+  );
+  const plan = await resolvePiPlan(
+    candidate,
+    manifest,
+    option("--pi-baseline"),
+  );
+  if (preflight) {
+    console.log(
+      JSON.stringify(
+        buildPiAcceptanceReport(candidate, manifest, [], plan),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
   const evidencePath = option("--evidence");
+  if (!out) throw new Error("missing_output");
   const evidence: PiAcceptanceEvidence[] = evidencePath
     ? JSON.parse(await fs.readFile(evidencePath, "utf8"))
     : [];
@@ -941,11 +1172,7 @@ async function main(argv: string[]) {
         ),
       );
     }
-  const report = buildPiAcceptanceReport(
-    candidate,
-    await loadCompatibilityManifest("tests/zotero/compatibility-matrix.json"),
-    evidence,
-  );
+  const report = buildPiAcceptanceReport(candidate, manifest, evidence, plan);
   await fs.mkdir(path.dirname(out), { recursive: true });
   await fs.writeFile(`${out}.json`, `${JSON.stringify(report, null, 2)}\n`);
   await fs.writeFile(`${out}.md`, renderPiAcceptanceMarkdown(report));
