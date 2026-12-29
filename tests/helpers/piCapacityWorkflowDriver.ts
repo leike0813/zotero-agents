@@ -97,6 +97,34 @@ export async function createPiCapacityFixture(args: {
       content,
     );
   const workflowDir = joinNativePath(args.root, "workflows");
+  return writeAutoWorkflow(
+    { skillsRoot, workflowDir },
+    workflowId,
+    "Pi Capacity Auto",
+  );
+}
+
+export async function createPiCapacityWorkflows(root: string, count: number) {
+  const first = await createPiCapacityFixture({ root });
+  const workflows = [first];
+  // System E2E rejects repeated inputs while the same workflow is running.
+  for (let i = 2; i <= count; i++) {
+    workflows.push(
+      await writeAutoWorkflow(
+        first,
+        `${first.workflowId}-${i}`,
+        `${first.workflowLabel} ${i}`,
+      ),
+    );
+  }
+  return workflows;
+}
+
+async function writeAutoWorkflow(
+  { skillsRoot, workflowDir }: { skillsRoot: string; workflowDir: string },
+  workflowId: string,
+  workflowLabel: string,
+) {
   const workflowRoot = joinNativePath(workflowDir, workflowId);
   await ensureRuntimeDirectoryStrict(workflowRoot);
   await ensureRuntimeDirectoryStrict(joinNativePath(workflowRoot, "hooks"));
@@ -110,7 +138,7 @@ export async function createPiCapacityFixture(args: {
       {
         schemaVersion: 2,
         id: workflowId,
-        label: "Pi Capacity Auto",
+        label: workflowLabel,
         description: "Capacity mixed-load Auto probe.",
         executionModes: ["auto"],
         version: "0.1.0",
@@ -138,6 +166,7 @@ export async function createPiCapacityFixture(args: {
     skillsRoot,
     workflowDir,
     workflowId,
+    workflowLabel,
   };
 }
 
