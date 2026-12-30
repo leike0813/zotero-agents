@@ -81,14 +81,21 @@ CI `test:gate:release` and the local gates supply separate evidence.
 ## Pi Acceptance
 
 For v0.10.0 and later, follow the scope preflight in
-`docs/dev/pi-runtime-acceptance.md` before scheduling long probes. Run
+`docs/dev/pi-runtime-acceptance.md`. Capacity exploration and final performance
+measurements are independent studies. Run them only on explicit request. Run
 `npm run --silent check:pi-runtime-acceptance -- --plan --xpi <candidate>`.
 When using the latest fully tested published baseline, supply the same
 `--pi-baseline <directory>` to preflight, aggregation and the release gate.
 Inspect the scope and item reasons. Resolve unexpected full fallback before
 starting long probes. Collect current evidence for each candidate item and
-retain failed attempts. Give the gate `--pi-acceptance <summary.json>` and
+retain failed attempts. Reuse passing domains for the same clean candidate and
+host. Rerun only failed or outstanding cases against the complete domain inventory
+and include their outcomes via `--evidence`. A filtered exit code alone cannot
+certify coverage. Give the gate `--pi-acceptance <summary.json>` and
 `--pi-xpi <candidate>` for independent verification. Keep all local gates.
+Supply `--pi-exceptions <decision.json>` only for explicitly approved missing
+manual or catalog observations bound to this candidate. Preserve the original
+report and disclose accepted gaps. Such a report cannot be a full baseline.
 
 ## Content Package Version Lines
 

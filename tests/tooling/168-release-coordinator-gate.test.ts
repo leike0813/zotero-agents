@@ -225,6 +225,39 @@ describe("release coordinator gate", function () {
         ordinary,
       );
       assert.isTrue(verifyPiReport(report, current, manifest, ordinary));
+      const full = await plan(["src/runtime.ts"]);
+      const incomplete = buildPiAcceptanceReport(
+        current,
+        manifest,
+        fresh,
+        full,
+      );
+      const gaps = incomplete.items
+        .filter((x) => x.id.startsWith("manual:"))
+        .map((x) => x.id);
+      assert.isFalse(verifyPiReport(incomplete, current, manifest, full));
+      assert.isTrue(verifyPiReport(incomplete, current, manifest, full, gaps));
+      const missingLint = buildPiAcceptanceReport(
+        current,
+        manifest,
+        fresh.filter((x) => x.id !== "local:lint"),
+        full,
+      );
+      assert.isFalse(
+        verifyPiReport(missingLint, current, manifest, full, [
+          ...gaps,
+          "local:lint",
+        ]),
+      );
+      const failedService = buildPiAcceptanceReport(
+        current,
+        manifest,
+        [...fresh, { ...fresh[0], id: gaps[0], status: "failed" }],
+        full,
+      );
+      assert.isFalse(
+        verifyPiReport(failedService, current, manifest, full, gaps),
+      );
       assert.isFalse(
         verifyPiReport(
           report,
@@ -236,7 +269,7 @@ describe("release coordinator gate", function () {
       const failedRun = buildPiAcceptanceReport(
         current,
         manifest,
-        [...fresh, { ...fresh[0], id: "capacity-selection", status: "failed" }],
+        [...fresh, { ...fresh[0], id: "local:lint", status: "failed" }],
         ordinary,
       );
       assert.isFalse(
@@ -262,7 +295,7 @@ describe("release coordinator gate", function () {
       await fs.writeFile(summary, JSON.stringify(original));
       assert.equal((await plan(["README.md"])).scope, "full");
       first.status = "passed";
-      const failed = original.items.find((x) => x.id === "capacity-selection")!;
+      const failed = original.items.find((x) => x.id === "local:lint")!;
       failed.blocking = false;
       failed.attempts[0].status = "failed";
       await fs.writeFile(summary, JSON.stringify(original));

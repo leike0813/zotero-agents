@@ -38,6 +38,69 @@ const loadManifest = () =>
   loadCompatibilityManifest("tests/zotero/compatibility-matrix.json");
 
 describe("Pi runtime acceptance", () => {
+  it("combines only matching host domains and complete case inventories, retaining newer failures", async () => {
+    const manifest = await loadManifest();
+    const host = manifest.targets.find((x) => x.policy.mainBehavior)!;
+    const id = "compatibility:" + host.id + ":full";
+    const entries: PiAcceptanceEvidence[] = [];
+    const add = (
+      domain: "core" | "ui" | "workflow",
+      status: "passed" | "failed",
+      cases?: { expected: string[]; passed: string[]; failed: string[] },
+    ) =>
+      entries.push({
+        id,
+        candidate,
+        artifact: "run.json",
+        environment: host.id + " " + host.version,
+        recordedAt: new Date(1000 * entries.length).toISOString(),
+        status,
+        behavior: [{ domain, status, cases }],
+      });
+    const state = () =>
+      buildPiAcceptanceReport(candidate, manifest, entries).items.find(
+        (i) => i.id === id,
+      )!.status;
+    add("ui", "passed");
+    add("workflow", "passed");
+    add("core", "failed", {
+      expected: ["a", "b", "c"],
+      passed: ["a"],
+      failed: ["b"],
+    });
+    add("core", "passed", {
+      expected: ["a", "b", "c"],
+      passed: ["b"],
+      failed: [],
+    });
+    assert.notEqual(state(), "passed");
+    add("core", "passed", {
+      expected: ["a", "b", "c"],
+      passed: ["c"],
+      failed: [],
+    });
+    entries.at(-1)!.candidate = { ...candidate, xpiSha256: "1".repeat(64) };
+    assert.notEqual(state(), "passed");
+    entries.at(-1)!.candidate = candidate;
+    assert.equal(state(), "passed");
+    add("core", "failed", {
+      expected: ["a", "b", "c"],
+      passed: [],
+      failed: ["b"],
+    });
+    assert.equal(state(), "failed");
+    add("core", "passed", { expected: ["b"], passed: ["b"], failed: [] });
+    assert.notEqual(state(), "passed");
+    add("core", "passed");
+    assert.equal(state(), "passed");
+    assert.isEmpty(
+      requiredPiEvidence(manifest).filter(
+        (x) =>
+          x.blocking &&
+          (x.id.startsWith("performance:") || x.id === "capacity-selection"),
+      ),
+    );
+  });
   it("limits reuse to independent paths and unions mixed risks", () => {
     const labels = "src/modules/workflow/settings/zoteroAgentSettingsLabels.ts";
     const access =
@@ -137,9 +200,9 @@ describe("Pi runtime acceptance", () => {
     assert.deepEqual(ordinary.plan.baseline, baseline);
     const item = (id: string) => ordinary.items.find((x) => x.id === id)!;
     assert.equal(item(failure.id).status, "failed");
-    assert.equal(item("performance:windows-x64").source, "baseline");
+    assert.equal(item("performance:windows-x64").status, "missing");
     assert.isEmpty(item("capacity-selection").attempts);
-    assert.equal(item("capacity-selection").status, "passed");
+    assert.equal(item("capacity-selection").status, "missing");
     for (const x of ordinary.items.filter(
       (x) =>
         x.id.endsWith(":full") ||
@@ -156,7 +219,6 @@ describe("Pi runtime acceptance", () => {
       assert.deepEqual(
         items.filter((x) => x.source === "baseline").map((x) => x.id),
         [
-          "capacity-selection",
           ...(scope === "presentation"
             ? items.filter((x) => x.id.startsWith("manual:")).map((x) => x.id)
             : []),

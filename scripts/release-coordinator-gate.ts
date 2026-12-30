@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { promisify, isDeepStrictEqual } from "node:util";
 
 import semver from "semver";
 import { isWorkflowCatalogInput } from "./host-bridge/host-bridge-workflow-catalog";
@@ -78,6 +78,7 @@ export type ReleaseGateReport = {
     lint_check_passed: boolean;
   };
   pi_acceptance?: {
+    accepted_gaps?: string[];
     required: boolean;
     accepted: boolean;
     plan: PiAcceptanceReport["plan"];
@@ -110,6 +111,7 @@ export type ReleaseGateArgs = {
   contentPackageReleaseVerified?: boolean;
   repo?: string;
   piAcceptancePath?: string;
+  piExceptionsPath?: string;
   piXpiPath?: string;
   piBaselinePath?: string;
 };
@@ -514,6 +516,7 @@ export async function analyzeReleaseGate(
     semver.gte(targetVersion.replace(/^v/i, ""), "0.10.0"),
   );
   let piAccepted = false;
+  let acceptedGaps: string[] = [];
   let piPlan: PiAcceptanceReport["plan"] = {
     scope: "full",
     reason: "candidate_not_verified",
@@ -536,8 +539,27 @@ export async function analyzeReleaseGate(
           const input: PiAcceptanceReport = JSON.parse(
             await fs.readFile(args.piAcceptancePath, "utf8"),
           );
+          if (args.piExceptionsPath) {
+            const decision = JSON.parse(
+              await fs.readFile(args.piExceptionsPath, "utf8"),
+            );
+            if (
+              decision.version !== actual.version ||
+              !isDeepStrictEqual(decision.candidate, actual) ||
+              !decision.decision?.trim() ||
+              !Number.isFinite(Date.parse(decision.recordedAt))
+            )
+              throw new Error("invalid_pi_decision");
+            const ids = [...decision.scope.live, ...decision.scope.catalog];
+            acceptedGaps = input.items
+              .filter(
+                (x) =>
+                  x.blocking && x.status === "missing" && ids.includes(x.id),
+              )
+              .map((x) => x.id);
+          }
           piAccepted =
-            verifyPiReport(input, actual, manifest, piPlan) &&
+            verifyPiReport(input, actual, manifest, piPlan, acceptedGaps) &&
             actual.sourceCommit === head.stdout.trim() &&
             normalizeTargetVersion(actual.version) === targetVersion;
         }
@@ -721,7 +743,12 @@ export async function analyzeReleaseGate(
     },
     ...(piRequired
       ? {
-          pi_acceptance: { required: true, accepted: piAccepted, plan: piPlan },
+          pi_acceptance: {
+            required: true,
+            accepted: piAccepted,
+            plan: piPlan,
+            ...(acceptedGaps.length ? { accepted_gaps: acceptedGaps } : {}),
+          },
         }
       : {}),
     remotes,
@@ -753,6 +780,12 @@ export function parseReleaseGateCliArgs(argv: string[]): ReleaseGateArgs {
     if (entry === "--pi-baseline" || entry.startsWith("--pi-baseline=")) {
       const option = readOptionValue(argv, index, "--pi-baseline");
       args.piBaselinePath = option.value;
+      index += option.consumed;
+      continue;
+    }
+    if (entry === "--pi-exceptions" || entry.startsWith("--pi-exceptions=")) {
+      const option = readOptionValue(argv, index, "--pi-exceptions");
+      args.piExceptionsPath = option.value;
       index += option.consumed;
       continue;
     }

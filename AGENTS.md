@@ -175,6 +175,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 
 ## E2E 测试约束
 
+- Pi 发布按同一干净候选、XPI 与宿主累计功能验收，保留失败记录，局部复跑只覆盖失败和漏跑项。容量探索和最终性能测量仅按明确请求执行，不阻塞常规发布。证据格式见 `docs/dev/pi-runtime-acceptance.md`。
+
 - `npm test` 是完整常规套件入口；Node-only 使用 `npm run test:node`。gate 的 Node 阶段不得回调 `npm test`。常规 gate 固定离线并清除 live/gold/resume/grep/family 过滤；WF-01 使用既有 runner 的完整 family 选择，PR Linux 10、main/release Linux 7/9/10 为独立阻塞单元，不自动重试。
 
 - `npm run test:deep` 在常规套件上加入超大跨语言压力探针；PR/release 保留完整压力覆盖。性能调查使用 `-- --profile`，并发度使用 `--jobs N`；比较耗时时将覆盖范围变化、Rust 补充采样和同覆盖加速分别报告，详见 `docs/testing-framework.md`。

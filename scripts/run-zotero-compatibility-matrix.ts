@@ -625,7 +625,14 @@ async function runCell(options: CliOptions): Promise<string> {
     execution: {
       mode: options.mode,
       ...(options.mode === "behavior"
-        ? { suite: options.suite, domain: options.domain }
+        ? {
+            suite: options.suite,
+            domain: options.domain,
+            filtered: Boolean(
+              process.env.ZOTERO_TEST_GREP?.trim() ||
+              process.env.ZOTERO_TEST_ENTRY?.trim(),
+            ),
+          }
         : {}),
     },
   });

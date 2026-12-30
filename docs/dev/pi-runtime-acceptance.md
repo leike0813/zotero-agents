@@ -49,7 +49,7 @@ Pi 1.11 在创建响应流时读取 `performance.now()`。插件启动脚本向�
 
 ## 发布范围预检
 
-在干净候选构建完成后、开始长测前运行预检。首次全量验收省略 `--pi-baseline`。后续选择最近一次全量通过且已发布的版本，在独立目录保留该版本原始 `summary.json` 和对应 `zotero-agents.xpi`。这里的目录与安装升级使用的固定 v0.9.0 基线相互独立。
+在干净候选构建完成后运行预检。首次验收省略 `--pi-baseline`。后续可提供最近一次全量通过且已发布的原始 `summary.json` 和 `zotero-agents.xpi`。该目录独立于固定的 v0.9.0 升级基线。
 
 ```shell
 npm run --silent check:pi-runtime-acceptance -- --plan \
@@ -57,13 +57,13 @@ npm run --silent check:pi-runtime-acceptance -- --plan \
   --pi-baseline .scaffold/pi-acceptance/last-full
 ```
 
-预检只向标准输出写计划，退出成功仅代表生成计划。检查 `plan.scope`、每项 `source` 和 `reason`。正式聚合和发布协调命令都传入同一 `--pi-baseline` 目录。脚本按现行矩阵重算原报告，核对原包身份、摘要、GitHub 非草稿 Release、标签提交与祖先关系。无法核验时查看全量原因，先处理输入问题再决定是否启动长测。
+预检成功仅代表生成计划。正式聚合和发布协调使用同一个 `--pi-baseline`，核对原包、GitHub 正式发布和 Git 祖先关系。容量研究独立运行，任何发布范围都不自动调度。
 
 | 范围 | 允许的变更 | 可复用项 |
 | --- | --- | --- |
-| ordinary | 根 README、docs 下 Markdown、OpenSpec 已归档 Markdown、package.json 和 package-lock.json 仅根版本号变化 | Pi 行为、目录、开发清理、人工、容量探索与最终测量 |
-| presentation | 另改内置 Agent 设置标签映射 | 容量探索与人工项 |
-| settings | 另改 Pi 设置接入模块，涉及凭据、模型与搜索服务 | 仅容量探索 |
+| ordinary | 文档、归档及仅版本号变化 | Pi 行为、目录、开发清理、人工 |
+| presentation | 另改内置 Agent 设置标签映射 | 人工项 |
+| settings | 另改 Pi 设置接入模块 | 无 |
 | full | 其他路径、测试定义、共享依赖、无法判定或基线无效 | 无 |
 
 混合变更采用各项必测范围的并集。始终采集本次包体、本地检查、完整宿主兼容性、安装和升级证据。基线来源保留旧提交与 XPI 摘要，不能递归复用。保留当前候选全部尝试，有当前记录的项目单独判定，不能用旧结果覆盖失败。安装失败直接结束该轮负载。
@@ -75,9 +75,17 @@ npm run --silent check:pi-runtime-acceptance -- --plan \
 1. 运行 `npm run test:node`、`npm run lint:check` 和 `npm run build`。运行已有 Workspace identity、安全、持久化、未知效果和 Windows stdio canary 用例，记录对应结果。
 2. 运行 `npm run test:zotero:compatibility:plan -- --gate=release --json` 检查当前矩阵。formal XPI 和完整行为使用现有 matrix/worker；Pi 行为位于 `tests/zotero/e2e/full`，只通过 `npm run test:zotero:e2e` 执行。保持 profile、进程、清理和 suite health 证据。
 3. 同一 source/lock/settings 进行 Pi 开启和测量排除控制构建。控制只排除 Pi 入口/注册，保留 Broker/shared。记录实际 raw/gzip/XPI 差值和浏览器导入检查。大小预算为 raw 20 MiB、gzip 1.5 MiB、XPI 2 MiB；超过任一上限须提供候选绑定的维护者批准。预算统一读取 `src/config/piRuntimeBuild.ts`。
-4. 用构建期容量 4、6、8、12 分别在 Windows/Linux Zotero 10 运行混合负载并保留全部测量。固定 60 秒预热、60 秒 idle baseline、900 秒混合负载、120 秒 settle，不使用真实服务延迟或强制 GC。
-5. 用 12 槽硬上限构建 clean 最终 XPI，在两平台对同一候选运行 6 并发混合负载，按与探索阶段相同的门槛验收。另核验实际占用 7–12 槽时告警可见，降回 6 槽后清除，满载后的请求在队列等待。生产队列为前台保留两个槽。
-6. 逐项采集人工 receipt，聚合 JSON/Markdown；任何 required missing/failed/not_applicable 都阻止验收。发布是独立授权步骤。
+4. 逐项采集人工 receipt 并聚合 JSON 与 Markdown。发布需要独立授权。
+
+### 局部复跑
+
+保留全部原始回执。相同提交、干净工作树、XPI、版本、容量和宿主下，按时间合并 core、ui、workflow。某域尚未运行时，用原命令加 `--domain=ui` 等参数只跑该域。完整域无需用例清单。使用 `ZOTERO_TEST_GREP` 或 `ZOTERO_TEST_ENTRY` 后，单独的成功退出不能证明全域通过。
+
+定向复跑通过 `--evidence` 补交逐次核实的记录。沿用 `compatibility:<target>:full`，environment 为宿主 ID、空格和实际版本。每次的 artifact 指向实际回执，behavior 数组的每项按 domain 和 status 记录。局部结果必须带 cases，例如 `{"domain":"core","status":"failed","cases":{"expected":["a","b","c"],"passed":["a"],"failed":["b"]}}`。使用同一完整清单的稳定、唯一、脱敏用例 ID。重跑 b 和遗漏的 c 时仍列出全部 expected，只在 passed 和 failed 中列出本次观察。清理钩子失败归属关联用例。空结果、清单缩减、其他宿主及未执行用例不能填补缺口。旧单域回执缺少筛选标志时需人工核实完整性并通过同一证据格式提供。
+
+### 按需容量研究
+
+明确要求研究容量时，先在双平台分别探索 4、6、8、12 槽，再用最终候选测量。保留每次观察与原判定。容量结果只决定研究结论，不影响功能验收。
 
 matrix worker 复用 `build-root` 中已构建的插件。修改生产模块后先运行生产 `npm run build`，再运行 `npm run test:zotero:compatibility:prepare -- --gate=main --build-root=.scaffold/build`，使本地行为测试加载新插件与当前源码的本机 sidecar。正式 XPI 按下方安装候选命令准备。
 
@@ -85,7 +93,7 @@ matrix worker 复用 `build-root` 中已构建的插件。修改生产模块后�
 
 Windows 6 槽生产构建在一个前台、四个后台任务并发时，两次测得事件循环 P95 为 190 ms 和 181 ms。据此将 Linux 和 Windows 的混合负载 P95 上限定为 200 ms，等于上限时通过。最长停顿和有预留槽时的前台准入等待仍各不得超过 1 秒。RSS 峰值和静置后增量上限仍为 1 GiB 和 256 MiB。缺失观测、事件丢失、饥饿、超额准入或未解释的失败仍阻止通过。
 
-探针与发布门禁共用 `tests/zotero/performanceProbeDigest.ts` 的 `PI_CAPACITY_LIMITS`。门槛变更后保留历史记录及其原判定，按新候选重新采集两平台的探索和最终测量证据。
+探针与测量评估共用 `tests/zotero/performanceProbeDigest.ts` 中的 `PI_CAPACITY_LIMITS`。
 
 ## 收集命令
 
@@ -192,13 +200,12 @@ npm run check:pi-runtime-acceptance -- \
   --evidence .scaffold/pi-acceptance/evidence.json \
   --bundle .scaffold/pi-acceptance/bundle-record.json \
   --receipt relative/path/to/receipt.json \
-  --performance relative/path/to/performance.json \
   --out .scaffold/pi-acceptance/summary
 ```
 
 可重复提供 `--receipt`、`--bundle` 和 `--performance`；缺失必需项返回 2，输入失败返回 1。输入只有手工确认时才填写 `confirmer`，脚本不会自动生成人工通过。JSON 保存全部尝试，Markdown 列出 blocking/status/attempt count。不能删除失败再把重跑描述为首次通过。
 
-现有 coordinator 使用 `--pi-acceptance .scaffold/pi-acceptance/summary.json --pi-xpi .scaffold/build/zotero-agents.xpi`。它重新计算 summary gates，并核对当前 HEAD 和实际 XPI 字节；Node full/lint、Host Bridge 和 content gates 仍独立生效。不得用一个 `--passed` 开关替代这些证据。
+发布协调使用 `--pi-acceptance <summary.json> --pi-xpi <candidate>` 独立核验。仅经用户逐项批准的缺证可另传 `--pi-exceptions <decision.json>`，包含 version、完整 candidate、recordedAt、decision 和 scope.live、scope.catalog 两个 ID 数组。只适用于没有尝试的人工和目录项，保留原始缺失状态，不能充当完整发布基线。
 
 ## 官方模型目录维护
 

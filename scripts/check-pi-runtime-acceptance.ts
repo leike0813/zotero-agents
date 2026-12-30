@@ -41,6 +41,13 @@ export type PiEvidenceStatus =
   | "failed"
   | "missing"
   | "not_applicable";
+const behaviorDomains = ["core", "ui", "workflow"] as const;
+type BehaviorDomain = (typeof behaviorDomains)[number];
+type BehaviorResult = {
+  domain: BehaviorDomain;
+  status: "passed" | "failed";
+  cases?: { expected: string[]; passed: string[]; failed: string[] };
+};
 export type PiAcceptanceEvidence = {
   id: string;
   candidate: PiAcceptanceCandidate;
@@ -48,6 +55,7 @@ export type PiAcceptanceEvidence = {
   recordedAt: string;
   environment: string;
   artifact: string;
+  behavior?: BehaviorResult[];
   confirmer?: string;
   installed?: {
     hostId: string;
@@ -262,9 +270,6 @@ export function requiredPiEvidence(manifest: CompatibilityManifest) {
   }
   for (const id of [
     "bundle",
-    "performance:linux-x64",
-    "performance:windows-x64",
-    "capacity-selection",
     "local:node-full",
     "local:lint",
     "local:build",
@@ -274,6 +279,12 @@ export function requiredPiEvidence(manifest: CompatibilityManifest) {
     ...LIVE_SMOKE.map((id) => `manual:${id}`),
   ])
     requirements.push({ id, blocking: true });
+  for (const id of [
+    "performance:linux-x64",
+    "performance:windows-x64",
+    "capacity-selection",
+  ])
+    requirements.push({ id, blocking: false });
   return requirements;
 }
 
@@ -512,6 +523,79 @@ function effectiveStatus(
   return "passed";
 }
 
+function projectBehavior(results: BehaviorResult[]): BehaviorResult[] {
+  if (
+    !results.length ||
+    new Set(results.map((x) => x.domain)).size !== results.length
+  )
+    throw new Error("invalid_behavior_domains");
+  return results.map(({ domain, status, cases }) => {
+    if (
+      !behaviorDomains.includes(domain) ||
+      !["passed", "failed"].includes(status)
+    )
+      throw new Error("invalid_behavior_domain");
+    if (!cases) return { domain, status };
+    const { expected, passed, failed } = cases;
+    const ids = new Set(expected);
+    const observed = [...passed, ...failed];
+    if (
+      !expected.length ||
+      ids.size !== expected.length ||
+      !expected.every(safeToken) ||
+      !observed.length ||
+      new Set(observed).size !== observed.length ||
+      !observed.every((x) => ids.has(x)) ||
+      (status === "passed") !== !failed.length
+    )
+      throw new Error("invalid_behavior_cases");
+    return {
+      domain,
+      status,
+      cases: { expected: [...expected].sort(), passed, failed },
+    };
+  });
+}
+
+function behaviorStatus(attempts: PiEvidenceAttempt[]): PiEvidenceStatus {
+  const completed = new Set<BehaviorDomain>();
+  const partial = new Map<
+    BehaviorDomain,
+    { expected: string[]; passed: Set<string> }
+  >();
+  for (const attempt of attempts) {
+    if (!attempt.behavior?.length) {
+      completed.clear();
+      partial.clear();
+      if (attempt.status === "passed")
+        for (const domain of behaviorDomains) completed.add(domain);
+      continue;
+    }
+    for (const { domain, status, cases } of attempt.behavior) {
+      if (!cases) {
+        partial.delete(domain);
+        if (status === "passed") completed.add(domain);
+        else completed.delete(domain);
+        continue;
+      }
+      const state = partial.get(domain) ?? {
+        expected: cases.expected,
+        passed: new Set(completed.has(domain) ? cases.expected : []),
+      };
+      completed.delete(domain);
+      if (!isDeepStrictEqual(state.expected, cases.expected)) {
+        state.passed.clear();
+        continue;
+      }
+      for (const id of cases.failed) state.passed.delete(id);
+      for (const id of cases.passed) state.passed.add(id);
+      partial.set(domain, state);
+      if (state.passed.size === state.expected.length) completed.add(domain);
+    }
+  }
+  return completed.size === behaviorDomains.length ? "passed" : "failed";
+}
+
 export function buildPiAcceptanceReport(
   candidate: PiAcceptanceCandidate,
   manifest: CompatibilityManifest,
@@ -519,12 +603,19 @@ export function buildPiAcceptanceReport(
   plan: PiPlan = { scope: "full", reason: "no_verified_baseline" },
 ): PiAcceptanceReport {
   const items = requiredPiEvidence(manifest).map((required) => {
+    const host = required.id.endsWith(":full")
+      ? manifest.targets.find(
+          (target) => required.id === "compatibility:" + target.id + ":full",
+        )
+      : undefined;
     const attempts: PiEvidenceAttempt[] = evidence
       .filter((item) => item.id === required.id)
       .map((item) => {
         const valid =
           validCandidate(item.candidate) &&
           matchingCandidate(candidate, item.candidate) &&
+          (!item.behavior ||
+            (!!host && item.environment === host.id + " " + host.version)) &&
           safeReference(item.artifact) &&
           safeToken(item.environment) &&
           Number.isFinite(Date.parse(item.recordedAt)) &&
@@ -546,6 +637,9 @@ export function buildPiAcceptanceReport(
           environment: safeToken(item.environment)
             ? item.environment
             : "invalid-environment",
+          ...(item.behavior
+            ? { behavior: projectBehavior(item.behavior) }
+            : {}),
           ...(safeToken(item.confirmer) ? { confirmer: item.confirmer } : {}),
           ...(item.installed && installedKind(item.id)
             ? {
@@ -734,23 +828,26 @@ export function buildPiAcceptanceReport(
             : {}),
         };
       });
-    const latest = attempts
+    const ordered = attempts
       .filter((item) => item.valid)
-      .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt))
-      .at(-1);
+      .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+    const latest = ordered.at(-1);
     const { id } = required;
     const eligible =
       plan.scope !== "full" &&
-      (id === "capacity-selection" ||
-        (plan.scope !== "settings" && id.startsWith("manual:")) ||
+      ((plan.scope !== "settings" && id.startsWith("manual:")) ||
         (plan.scope === "ordinary" &&
-          (id.startsWith("performance:") ||
-            /^compatibility:.+:(pi|catalog|development-cleanup)$/.test(id))));
+          /^compatibility:.+:(pi|catalog|development-cleanup)$/.test(id)));
     const reuse = eligible && attempts.length === 0;
     return {
       ...required,
       status:
-        latest?.status ?? (reuse ? ("passed" as const) : ("missing" as const)),
+        latest && host
+          ? behaviorStatus(
+              ordered.filter((x) => x.environment === latest.environment),
+            )
+          : (latest?.status ??
+            (reuse ? ("passed" as const) : ("missing" as const))),
       attempts,
       source: reuse ? ("baseline" as const) : ("candidate" as const),
       reason: attempts.length
@@ -778,9 +875,10 @@ export function verifyPiReport(
   actual: PiAcceptanceCandidate,
   manifest: CompatibilityManifest,
   plan: PiPlan,
+  acceptedGaps: readonly string[] = [],
 ) {
   if (
-    input.accepted !== true ||
+    !validCandidate(actual) ||
     !matchingCandidate(actual, input.candidate) ||
     input.plan?.scope !== plan.scope ||
     (plan.baseline &&
@@ -795,7 +893,16 @@ export function verifyPiReport(
     plan,
   );
   return (
-    checked.accepted &&
+    input.accepted === checked.accepted &&
+    checked.items.every(
+      (item) =>
+        !item.blocking ||
+        item.status === "passed" ||
+        (item.status === "missing" &&
+          item.attempts.length === 0 &&
+          (item.id.startsWith("manual:") || item.id.endsWith(":catalog")) &&
+          acceptedGaps.includes(item.id)),
+    ) &&
     input.schema === checked.schema &&
     checked.items.length === input.items.length &&
     checked.items.every((required) =>
@@ -870,9 +977,39 @@ export function compatibilityPiEvidence(
     receipt.execution.mode === "behavior" &&
     receipt.execution.suite === "full"
   ) {
-    if (receipt.execution.domain !== "e2e")
-      append("full", ["test-core", "test-ui", "test-workflow"]);
-    else if (receipt.execution.cell?.families.includes("PI"))
+    if (receipt.execution.domain !== "e2e") {
+      const phases = behaviorDomains.map((domain) => "test-" + domain);
+      append("full", phases);
+      const entry = result.at(-1)!;
+      if (
+        receipt.execution.filtered ||
+        (receipt.execution.domain !== "all" &&
+          receipt.execution.filtered !== false)
+      )
+        return [];
+      if (
+        receipt.cleanup.complete &&
+        receipt.host.observedVersion === receipt.host.requestedVersion &&
+        receipt.errors.every((error) => error.code === "test_failed")
+      ) {
+        entry.behavior = behaviorDomains.flatMap((domain) => {
+          const phase = receipt.phases.find(
+            (x) => x.phase === "test-" + domain,
+          );
+          return phase && phase.status !== "skipped"
+            ? [{ domain, status: phase.status }]
+            : [];
+        });
+        if (
+          !entry.behavior.length ||
+          (entry.behavior.every((x) => x.status === "passed") &&
+            receipt.status !== "passed")
+        )
+          delete entry.behavior;
+        else if (receipt.execution.domain !== "all")
+          entry.status = receipt.status === "passed" ? "passed" : "failed";
+      }
+    } else if (receipt.execution.cell?.families.includes("PI"))
       append("pi", [...PI_E2E_PHASES]);
   }
   if (receipt.execution.mode === "xpi-smoke") {
