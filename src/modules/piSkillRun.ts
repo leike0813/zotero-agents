@@ -3978,6 +3978,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     // its state, files and navigation selection so a retry can still finish.
     if (result.status === "deleted") {
       states.delete(requestId);
+      updatePiSkillRunProviderProjection(requestId, null);
       if (selectedId === requestId) selectedId = null;
       emit(requestId, ["navigation", "control"]);
     }

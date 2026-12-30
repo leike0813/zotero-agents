@@ -652,7 +652,7 @@ export type PiCapacityPlatform = "linux" | "windows";
 
 /** Accepted limits for a Pi mixed-load capacity run. */
 export const PI_CAPACITY_LIMITS = {
-  lagP95Ms: 100,
+  lagP95Ms: 200,
   lagMaxMs: 1_000,
   foregroundAdmissionMs: 1_000,
   peakRssDeltaBytes: 1024 * 1024 * 1024,

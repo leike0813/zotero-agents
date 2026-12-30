@@ -7,6 +7,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { assert } from "chai";
+import { readPiSkillRunProviderProjection } from "../../src/providers/builtin-pi/provider";
 import { waitForPromiseSettlement } from "../../src/utils/wait";
 import {
   createPiConversationCoordinator,
@@ -1375,6 +1376,7 @@ describe("Pi owner lifecycle integration", function () {
     const coordinator = createPiSkillRunCoordinator({ root });
     const held = await coordinator.deleteRun("held-run");
     assert.equal(held.status, "cleanup_pending");
+    assert.isDefined(readPiSkillRunProviderProjection("held-run"));
     assert.equal(
       (await inspectPiOwner(ref, root)).status,
       "valid",
@@ -1406,6 +1408,8 @@ describe("Pi owner lifecycle integration", function () {
       readable = false;
     });
     assert.isFalse(readable, "a deleted owner must not be readable");
+    assert.isUndefined(coordinator.readProviderProjection("held-run"));
+    assert.isUndefined(readPiSkillRunProviderProjection("held-run"));
     await coordinator.dispose();
   });
 

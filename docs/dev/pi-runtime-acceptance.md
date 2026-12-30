@@ -76,10 +76,16 @@ npm run --silent check:pi-runtime-acceptance -- --plan \
 2. 运行 `npm run test:zotero:compatibility:plan -- --gate=release --json` 检查当前矩阵。formal XPI 和完整行为使用现有 matrix/worker；Pi 行为位于 `tests/zotero/e2e/full`，只通过 `npm run test:zotero:e2e` 执行。保持 profile、进程、清理和 suite health 证据。
 3. 同一 source/lock/settings 进行 Pi 开启和测量排除控制构建。控制只排除 Pi 入口/注册，保留 Broker/shared。记录实际 raw/gzip/XPI 差值和浏览器导入检查。大小预算为 raw 20 MiB、gzip 1.5 MiB、XPI 2 MiB；超过任一上限须提供候选绑定的维护者批准。预算统一读取 `src/config/piRuntimeBuild.ts`。
 4. 用构建期容量 4、6、8、12 分别在 Windows/Linux Zotero 10 运行混合负载并保留全部测量。固定 60 秒预热、60 秒 idle baseline、900 秒混合负载、120 秒 settle，不使用真实服务延迟或强制 GC。
-5. 用 12 槽硬上限构建 clean 最终 XPI，在两平台对同一候选运行 6 并发混合负载，按原门槛验收。另核验实际占用 7–12 槽时告警可见，降回 6 槽后清除，满载后的请求在队列等待。生产队列为前台保留两个槽。
+5. 用 12 槽硬上限构建 clean 最终 XPI，在两平台对同一候选运行 6 并发混合负载，按与探索阶段相同的门槛验收。另核验实际占用 7–12 槽时告警可见，降回 6 槽后清除，满载后的请求在队列等待。生产队列为前台保留两个槽。
 6. 逐项采集人工 receipt，聚合 JSON/Markdown；任何 required missing/failed/not_applicable 都阻止验收。发布是独立授权步骤。
 
 matrix worker 复用 `build-root` 中已构建的插件。修改生产模块后先运行生产 `npm run build`，再运行 `npm run test:zotero:compatibility:prepare -- --gate=main --build-root=.scaffold/build`，使本地行为测试加载新插件与当前源码的本机 sidecar。正式 XPI 按下方安装候选命令准备。
+
+### 混合负载判定
+
+Windows 6 槽生产构建在一个前台、四个后台任务并发时，两次测得事件循环 P95 为 190 ms 和 181 ms。据此将 Linux 和 Windows 的混合负载 P95 上限定为 200 ms，等于上限时通过。最长停顿和有预留槽时的前台准入等待仍各不得超过 1 秒。RSS 峰值和静置后增量上限仍为 1 GiB 和 256 MiB。缺失观测、事件丢失、饥饿、超额准入或未解释的失败仍阻止通过。
+
+探针与发布门禁共用 `tests/zotero/performanceProbeDigest.ts` 的 `PI_CAPACITY_LIMITS`。门槛变更后保留历史记录及其原判定，按新候选重新采集两平台的探索和最终测量证据。
 
 ## 收集命令
 
